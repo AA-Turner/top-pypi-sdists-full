@@ -668,6 +668,31 @@ size_t countMemoryInstances(SNLDesign* design) {
   return count;
 }
 
+// A memory-inference rejection can still lower to ordinary array registers.
+// Check that the fallback retains real storage and a unique driver on every bit.
+void expectGenericArrayRegisterFallback(
+  SNLSVConstructor& constructor,
+  const std::filesystem::path& svPath,
+  NLLibrary* library,
+  const char* moduleName) {
+  ASSERT_NO_THROW(constructor.construct(svPath));
+  auto* top = library->getSNLDesign(NLName(moduleName));
+  ASSERT_NE(top, nullptr);
+  EXPECT_EQ(0u, countMemoryInstances(top));
+  auto* state = top->getBusNet(NLName("mem_q"));
+  ASSERT_NE(state, nullptr);
+  for (auto* bit : state->getBusBits()) {
+    EXPECT_EQ(1u, countInstanceDrivers(bit));
+  }
+  size_t storageBits = 0;
+  for (auto* instance : top->getInstances()) {
+    if (SNLDesignModeling::isSequential(instance->getModel())) {
+      storageBits += getPrimitiveWidth(instance);
+    }
+  }
+  EXPECT_GE(storageBits, state->getWidth());
+}
+
 }
 
 class SNLSVConstructorTestMemoryInference: public ::testing::Test {
@@ -767,7 +792,7 @@ endmodule
 
   auto dumpedVerilog = dumpTopAndGetVerilogPath(top, "qd_memory_inference_supported");
   std::string dumpedText = readTextFile(dumpedVerilog);
-  EXPECT_NE(std::string::npos, dumpedText.find("naja_mem #("));
+  EXPECT_NE(std::string::npos, dumpedText.find("naja_mem__"));
   EXPECT_NE(std::string::npos, dumpedText.find(".WIDTH(8)"));
   EXPECT_NE(std::string::npos, dumpedText.find(".DEPTH(4)"));
   EXPECT_EQ(std::string::npos, dumpedText.find("module naja_mem #("));
@@ -1044,7 +1069,7 @@ endmodule
 
   auto dumpedVerilog = dumpTopAndGetVerilogPath(top, "qd_memory_inference_reset_init_supported");
   std::string dumpedText = readTextFile(dumpedVerilog);
-  EXPECT_NE(std::string::npos, dumpedText.find("naja_mem #("));
+  EXPECT_NE(std::string::npos, dumpedText.find("naja_mem__"));
   EXPECT_EQ(std::string::npos, dumpedText.find("module naja_mem #("));
   EXPECT_NE(std::string::npos, dumpedText.find(".RST_ENABLE(1)"));
   EXPECT_NE(std::string::npos, dumpedText.find(".RST_ASYNC(1)"));
@@ -1056,8 +1081,8 @@ endmodule
   const auto primitiveDumpPath = dumpedVerilog.parent_path() / "naja_primitives.v";
   ASSERT_TRUE(std::filesystem::exists(primitiveDumpPath));
   std::string primitiveDump = readTextFile(primitiveDumpPath);
-  EXPECT_NE(std::string::npos, primitiveDump.find("module naja_mem #("));
-  EXPECT_NE(std::string::npos, primitiveDump.find("reg [WIDTH-1:0] mem [0:DEPTH-1];"));
+  EXPECT_NE(std::string::npos, primitiveDump.find("module naja_mem__"));
+  EXPECT_NE(std::string::npos, primitiveDump.find("reg [7:0] mem [0:3];"));
 }
 
 TEST_F(SNLSVConstructorTestMemoryInference, parseQDMemoryInferenceAsyncHighResetInitSupported) {
@@ -1330,7 +1355,7 @@ endmodule
     FAIL() << "Expected unsupported sequential array assignment after async reset mismatch";
   } catch (const SNLSVConstructorException& e) {
     const std::string reason = e.what();
-    EXPECT_NE(std::string::npos, reason.find("Unsupported RHS in sequential assignment"));
+    EXPECT_NE(std::string::npos, reason.find("unable to preserve asynchronous reset"));
   }
 }
 
@@ -1441,7 +1466,7 @@ endmodule
     FAIL() << "Expected unsupported sequential array assignment after unknown-bit reset init";
   } catch (const SNLSVConstructorException& e) {
     const std::string reason = e.what();
-    EXPECT_NE(std::string::npos, reason.find("Unsupported RHS in sequential assignment"));
+    EXPECT_NE(std::string::npos, reason.find("unable to preserve asynchronous reset"));
   }
 }
 
@@ -1571,20 +1596,20 @@ endmodule
   EXPECT_EQ("32'b00000100000000110000001000000001", initParam->getValue());
 }
 
-TEST_F(SNLSVConstructorTestMemoryInference, parseQDMemoryInferenceResetInitOversizedEntryFallback) {
+TEST_F(SNLSVConstructorTestMemoryInference, parseQDMemoryInferenceResetInitOversizedEntryTruncated) {
   SNLSVConstructor constructor(library_);
   std::filesystem::path outPath(SNL_SV_DUMPER_TEST_PATH);
-  outPath = outPath / "qd_memory_inference_reset_init_oversized_entry_fallback";
+  outPath = outPath / "qd_memory_inference_reset_init_oversized_entry_truncated";
   if (std::filesystem::exists(outPath)) {
     std::filesystem::remove_all(outPath);
   }
   std::filesystem::create_directory(outPath);
 
-  const auto svPath = outPath / "qd_memory_inference_reset_init_oversized_entry_fallback.sv";
+  const auto svPath = outPath / "qd_memory_inference_reset_init_oversized_entry_truncated.sv";
   std::ofstream svFile(svPath);
   ASSERT_TRUE(svFile.good());
   svFile
-    << R"(module qd_memory_inference_reset_init_oversized_entry_fallback(
+    << R"(module qd_memory_inference_reset_init_oversized_entry_truncated(
   input  logic       clk_i,
   input  logic       rst_ni,
   input  logic [1:0] addr_i,
@@ -1614,14 +1639,15 @@ endmodule
 )";
   svFile.close();
 
-  try {
-    constructor.construct(svPath);
-    FAIL() << "Expected unsupported sequential array assignment after oversized reset init";
-  } catch (const SNLSVConstructorException& e) {
-    const std::string reason = e.what();
-    EXPECT_NE(
-      std::string::npos,
-      reason.find("unsupported statement pattern for sequential lowering"));
+  ASSERT_NO_THROW(constructor.construct(svPath));
+  auto* top = library_->getSNLDesign(NLName("qd_memory_inference_reset_init_oversized_entry_truncated"));
+  ASSERT_NE(nullptr, top);
+  EXPECT_EQ(1u, countMemoryInstances(top));
+  for (auto* inst : top->getInstances()) {
+    if (!NLDB0::isMemory(inst->getModel())) continue;
+    auto* init = inst->getInstParameter(NLName("INIT"));
+    ASSERT_NE(nullptr, init);
+    EXPECT_EQ("32'b00110100001101000011010000110100", init->getValue());
   }
 }
 
@@ -2689,10 +2715,8 @@ endmodule
 )";
   svFile.close();
 
-  expectUnsupportedConstruct(
-    constructor,
-    svPath,
-    {"unsupported statement pattern for sequential lowering"});
+  expectGenericArrayRegisterFallback(
+    constructor, svPath, library_, "qd_memory_inference_casez_fallback");
 }
 
 TEST_F(SNLSVConstructorTestMemoryInference, parseQDMemoryInferenceIfFalseBranchFailureFallback) {
@@ -2736,10 +2760,8 @@ endmodule
 )";
   svFile.close();
 
-  expectUnsupportedConstruct(
-    constructor,
-    svPath,
-    {"unsupported statement pattern for sequential lowering"});
+  expectGenericArrayRegisterFallback(
+    constructor, svPath, library_, "qd_memory_inference_iffalse_branch_failure_fallback");
 }
 
 TEST_F(SNLSVConstructorTestMemoryInference, parseQDMemoryInferenceCaseItemFailureFallback) {
@@ -2783,10 +2805,8 @@ endmodule
 )";
   svFile.close();
 
-  expectUnsupportedConstruct(
-    constructor,
-    svPath,
-    {"unsupported statement pattern for sequential lowering"});
+  expectGenericArrayRegisterFallback(
+    constructor, svPath, library_, "qd_memory_inference_case_item_failure_fallback");
 }
 
 TEST_F(SNLSVConstructorTestMemoryInference, parseQDMemoryInferenceCaseDefaultFailureFallback) {
@@ -2830,10 +2850,8 @@ endmodule
 )";
   svFile.close();
 
-  expectUnsupportedConstruct(
-    constructor,
-    svPath,
-    {"unsupported statement pattern for sequential lowering"});
+  expectGenericArrayRegisterFallback(
+    constructor, svPath, library_, "qd_memory_inference_case_default_failure_fallback");
 }
 
 TEST_F(SNLSVConstructorTestMemoryInference, parseQDMemoryInferenceConditionGuardFailureFallback) {
@@ -2877,7 +2895,7 @@ endmodule
   expectUnsupportedConstruct(
     constructor,
     svPath,
-    {"unsupported statement pattern for sequential lowering"});
+    {"unable to resolve always_comb condition bit"});
 }
 
 TEST_F(
@@ -2921,10 +2939,8 @@ endmodule
 )";
   svFile.close();
 
-  expectUnsupportedConstruct(
-    constructor,
-    svPath,
-    {"unsupported statement pattern for sequential lowering"});
+  expectGenericArrayRegisterFallback(
+    constructor, svPath, library_, "qd_memory_inference_no_indexed_writes_after_late_constant_false_guard");
 }
 
 TEST_F(SNLSVConstructorTestMemoryInference, parseQDMemoryInferenceCaseItemGuardFailureFallback) {
@@ -2970,7 +2986,7 @@ endmodule
   expectUnsupportedConstruct(
     constructor,
     svPath,
-    {"unsupported statement pattern for sequential lowering"});
+    {"unable to resolve always_comb case item match"});
 }
 
 TEST_F(SNLSVConstructorTestMemoryInference, parseQDMemoryInferenceCompoundShadowActionFallback) {
@@ -3009,10 +3025,8 @@ endmodule
 )";
   svFile.close();
 
-  expectUnsupportedConstruct(
-    constructor,
-    svPath,
-    {"unsupported statement pattern for sequential lowering"});
+  expectGenericArrayRegisterFallback(
+    constructor, svPath, library_, "qd_memory_inference_compound_shadow_action_fallback");
 }
 
 TEST_F(SNLSVConstructorTestMemoryInference, parseQDMemoryInferenceNestedBaseCopyFallback) {
@@ -3055,10 +3069,8 @@ endmodule
 )";
   svFile.close();
 
-  expectUnsupportedConstruct(
-    constructor,
-    svPath,
-    {"unsupported statement pattern for sequential lowering"});
+  expectGenericArrayRegisterFallback(
+    constructor, svPath, library_, "qd_memory_inference_nested_base_copy_fallback");
 }
 
 TEST_F(SNLSVConstructorTestMemoryInference, parseQDMemoryInferenceCaseAndForSupported) {
@@ -3286,7 +3298,7 @@ endmodule
   auto dumpedVerilog = dumpTopAndGetVerilogPath(
     top, "qd_memory_inference_shared_sequential_reset_loop_supported");
   std::string dumpedText = readTextFile(dumpedVerilog);
-  EXPECT_NE(std::string::npos, dumpedText.find("naja_mem #("));
+  EXPECT_NE(std::string::npos, dumpedText.find("naja_mem__"));
   EXPECT_EQ(std::string::npos, dumpedText.find("module naja_mem #("));
   EXPECT_NE(
     std::string::npos,
@@ -4407,8 +4419,8 @@ endmodule
 )";
   svFile.close();
 
-  expectUnsupportedConstruct(
-    constructor, svPath, {"Unsupported RHS in sequential assignment"});
+  expectGenericArrayRegisterFallback(
+    constructor, svPath, library_, "qd_memory_inference_shared_sequential_missing_default_chain");
 }
 
 TEST_F(
@@ -4459,8 +4471,8 @@ endmodule
 )";
   svFile.close();
 
-  expectUnsupportedConstruct(
-    constructor, svPath, {"Unsupported RHS in sequential assignment"});
+  expectGenericArrayRegisterFallback(
+    constructor, svPath, library_, "qd_memory_inference_shared_sequential_invalid_default_commit_target");
 }
 
 TEST_F(
@@ -7771,10 +7783,8 @@ endmodule
 )";
   svFile.close();
 
-  expectUnsupportedConstruct(
-    constructor,
-    svPath,
-    {"unsupported statement pattern for sequential lowering"});
+  expectGenericArrayRegisterFallback(
+    constructor, svPath, library_, "qd_next_indexed_commit_selector_mismatch_fallback");
 }
 
 TEST_F(SNLSVConstructorTestMemoryInference, parseQDNextIndexedCommitRhsSelectorMismatchFallback) {
@@ -7820,10 +7830,8 @@ endmodule
 )";
   svFile.close();
 
-  expectUnsupportedConstruct(
-    constructor,
-    svPath,
-    {"unsupported statement pattern for sequential lowering"});
+  expectGenericArrayRegisterFallback(
+    constructor, svPath, library_, "qd_next_indexed_commit_rhs_selector_mismatch_fallback");
 }
 
 TEST_F(SNLSVConstructorTestMemoryInference, parseQDNextDynamicIndexedCommitTargetFallback) {
@@ -7870,15 +7878,8 @@ endmodule
 )";
   svFile.close();
 
-  try {
-    constructor.construct(svPath);
-    FAIL() << "Expected unsupported dynamic indexed commit target";
-  } catch (const SNLSVConstructorException& e) {
-    const std::string reason = e.what();
-    EXPECT_NE(
-      std::string::npos,
-      reason.find("unsupported statement pattern for sequential lowering"));
-  }
+  expectGenericArrayRegisterFallback(
+    constructor, svPath, library_, "qd_next_dynamic_indexed_commit_target_fallback");
 }
 
 TEST_F(SNLSVConstructorTestMemoryInference, parseQDNextIfTrueIndexedCommitFailureFallback) {
@@ -7929,15 +7930,8 @@ endmodule
 )";
   svFile.close();
 
-  try {
-    constructor.construct(svPath);
-    FAIL() << "Expected unsupported indexed commit action in ifTrue branch";
-  } catch (const SNLSVConstructorException& e) {
-    const std::string reason = e.what();
-    EXPECT_NE(
-      std::string::npos,
-      reason.find("unsupported statement pattern for sequential lowering"));
-  }
+  expectGenericArrayRegisterFallback(
+    constructor, svPath, library_, "qd_next_iftrue_indexed_commit_failure_fallback");
 }
 
 TEST_F(SNLSVConstructorTestMemoryInference, parseQDNextIfFalseIndexedCommitFailureFallback) {
@@ -7988,15 +7982,8 @@ endmodule
 )";
   svFile.close();
 
-  try {
-    constructor.construct(svPath);
-    FAIL() << "Expected unsupported indexed commit action in ifFalse branch";
-  } catch (const SNLSVConstructorException& e) {
-    const std::string reason = e.what();
-    EXPECT_NE(
-      std::string::npos,
-      reason.find("unsupported statement pattern for sequential lowering"));
-  }
+  expectGenericArrayRegisterFallback(
+    constructor, svPath, library_, "qd_next_iffalse_indexed_commit_failure_fallback");
 }
 
 TEST_F(SNLSVConstructorTestMemoryInference, parseQDNextIgnoresEmptyAndUnrelatedCommitCandidates) {
@@ -8194,10 +8181,8 @@ endmodule
 )";
   svFile.close();
 
-  expectUnsupportedConstruct(
-    constructor,
-    svPath,
-    {"unsupported statement pattern for sequential lowering"});
+  expectGenericArrayRegisterFallback(
+    constructor, svPath, library_, "qd_next_compound_commit_block_fallback");
 }
 
 TEST_F(SNLSVConstructorTestMemoryInference, parseQDNextSelfCopyCommitBlockFallback) {
@@ -8241,10 +8226,8 @@ endmodule
 )";
   svFile.close();
 
-  expectUnsupportedConstruct(
-    constructor,
-    svPath,
-    {"unsupported statement pattern for sequential lowering"});
+  expectGenericArrayRegisterFallback(
+    constructor, svPath, library_, "qd_next_self_copy_commit_block_fallback");
 }
 
 TEST_F(SNLSVConstructorTestMemoryInference, parseQDNextLocalCommitFieldFallbackSupported) {
@@ -8602,15 +8585,8 @@ endmodule
 )";
   svFile.close();
 
-  try {
-    constructor.construct(svPath);
-    FAIL() << "Expected unsupported out-of-range packed element shadow write";
-  } catch (const SNLSVConstructorException& e) {
-    const std::string reason = e.what();
-    EXPECT_NE(
-      std::string::npos,
-      reason.find("unsupported statement pattern for sequential lowering"));
-  }
+  expectGenericArrayRegisterFallback(
+    constructor, svPath, library_, "qd_memory_inference_out_of_range_packed_element_write_fallback");
 }
 
 TEST_F(SNLSVConstructorTestMemoryInference, parseQDMemoryInferenceIndexedUpRangeWriteSupported) {
@@ -8926,10 +8902,8 @@ endmodule
 )";
     svFile.close();
 
-    expectUnsupportedConstruct(
-      constructor,
-      svPath,
-      {"unsupported statement pattern for sequential lowering"});
+    expectGenericArrayRegisterFallback(
+      constructor, svPath, library, "qd_next_local_commit_equality_operand_failure_fallback");
   }
 }
 
@@ -9044,10 +9018,8 @@ endmodule
 )";
   svFile.close();
 
-  expectUnsupportedConstruct(
-    constructor,
-    svPath,
-    {"unsupported statement pattern for sequential lowering"});
+  expectGenericArrayRegisterFallback(
+    constructor, svPath, library_, "qd_next_local_commit_logical_and_lhs_failure_fallback");
 }
 
 TEST_F(SNLSVConstructorTestMemoryInference, parseQDNextLocalCommitLogicalAndRhsFailureFallback) {
@@ -9096,10 +9068,8 @@ endmodule
 )";
   svFile.close();
 
-  expectUnsupportedConstruct(
-    constructor,
-    svPath,
-    {"unsupported statement pattern for sequential lowering"});
+  expectGenericArrayRegisterFallback(
+    constructor, svPath, library_, "qd_next_local_commit_logical_and_rhs_failure_fallback");
 }
 
 TEST_F(SNLSVConstructorTestMemoryInference, wildcardLocalConditionsKeepMemoryInference) {
@@ -10677,15 +10647,8 @@ endmodule
 )";
   svFile.close();
 
-  try {
-    constructor.construct(svPath);
-    FAIL() << "Expected unsupported dynamic indexed range shadow write";
-  } catch (const SNLSVConstructorException& e) {
-    const std::string reason = e.what();
-    EXPECT_NE(
-      std::string::npos,
-      reason.find("unsupported statement pattern for sequential lowering"));
-  }
+  expectGenericArrayRegisterFallback(
+    constructor, svPath, library_, "qd_memory_inference_dynamic_indexed_range_write_fallback");
 }
 
 TEST_F(SNLSVConstructorTestMemoryInference, parseQDMemoryInferenceCurrentEntryBitsSelectorFallback) {
@@ -10732,7 +10695,7 @@ endmodule
     const std::string reason = e.what();
     EXPECT_NE(
       std::string::npos,
-      reason.find("unsupported statement pattern for sequential lowering"));
+      reason.find("unable to resolve dynamic index bits in always_comb assignment LHS"));
   }
 }
 
@@ -10773,15 +10736,8 @@ endmodule
 )";
   svFile.close();
 
-  try {
-    constructor.construct(svPath);
-    FAIL() << "Expected unsupported out-of-range simple range shadow write";
-  } catch (const SNLSVConstructorException& e) {
-    const std::string reason = e.what();
-    EXPECT_NE(
-      std::string::npos,
-      reason.find("unsupported statement pattern for sequential lowering"));
-  }
+  expectGenericArrayRegisterFallback(
+    constructor, svPath, library_, "qd_memory_inference_out_of_range_simple_range_write_fallback");
 }
 
 TEST_F(SNLSVConstructorTestMemoryInference, parseQDMemoryInferenceWholeEntryWriteDataBitsFallback) {
@@ -10822,7 +10778,7 @@ endmodule
   expectUnsupportedConstruct(
     constructor,
     svPath,
-    {"unsupported statement pattern for sequential lowering"});
+    {"unable to resolve always_comb RHS bits"});
 }
 
 TEST_F(SNLSVConstructorTestMemoryInference, parseQDMemoryInferencePartialWriteAssignBitsFallback) {
@@ -10863,7 +10819,7 @@ endmodule
   expectUnsupportedConstruct(
     constructor,
     svPath,
-    {"unsupported statement pattern for sequential lowering"});
+    {"unable to resolve always_comb RHS bits"});
 }
 
 TEST_F(SNLSVConstructorTestMemoryInference, parseQDMemoryInferenceDuplicateDynamicSelectorPartialWritesSupported) {
@@ -11299,10 +11255,8 @@ endmodule
 )";
   svFile.close();
 
-  expectUnsupportedConstruct(
-    constructor,
-    svPath,
-    {"unsupported statement pattern for sequential lowering"});
+  expectGenericArrayRegisterFallback(
+    constructor, svPath, library_, "qd_memory_inference_sequential_nedge_clock_fallback");
 }
 
 TEST_F(SNLSVConstructorTestMemoryInference, parseQDMemoryInferenceSequentialClockNetFallback) {
@@ -11451,10 +11405,8 @@ endmodule
 )";
   svFile.close();
 
-  expectUnsupportedConstruct(
-    constructor,
-    svPath,
-    {"direct multi-assignment LHS is not an integral signal"});
+  expectGenericArrayRegisterFallback(
+    constructor, svPath, library_, "qd_next_indexed_commit_expression_selector_name_fallback");
 }
 
 TEST_F(
@@ -11782,7 +11734,7 @@ endmodule
   expectUnsupportedConstruct(
     constructor,
     svPath,
-    {"unsupported initial memory initialization", "does not fully cover memory 'mem'"});
+    {"unsupported initial memory initialization", "do not fully cover memory 'mem'"});
 }
 
 TEST_F(SNLSVConstructorTestMemoryInference,
@@ -12856,5 +12808,237 @@ TEST_F(SNLSVConstructorTestMemoryInference, wholeArrayMemoryReadsBehavior) {
       ASSERT_EQ(0, std::system(compile.c_str()));
       ASSERT_EQ(0, std::system(("vvp " + quote(executable)).c_str()));
     }
+  }
+}
+
+
+TEST_F(SNLSVConstructorTestMemoryInference, constantInitialArrayPatternsBehavior) {
+  struct Case { const char* name; const char* declarations; const char* logic; size_t memories; };
+  const Case cases[] = {
+    {"nba_fill", "logic [7:0] mem [0:3];",
+     "initial for (int i=0;i<4;i++) mem[i] <= '0; "
+     "always_ff @(posedge clk) if (we) mem[addr] <= d; assign q=mem[addr];", 1},
+    {"unsized_negative_fill", "logic [4:0] mem [0:3];",
+     "initial for (int i=0;i<4;i++) mem[i] = -1; "
+     "always_ff @(posedge clk) if (we) mem[addr] <= d; assign q=mem[addr];", 1},
+    {"mixed_memory_fill", "logic [7:0] mem[0:3], counter;",
+     "initial begin counter=8'h36; for(int i=0;i<4;i++) mem[i]=0; end "
+     "always_ff @(posedge clk) if(we) begin mem[addr]<=d; counter<=counter+1; end "
+     "assign q=mem[addr]^counter;", 1},
+    {"mixed_fill", "logic [3:0] a [0:1], b [0:1]; logic [7:0] counter;",
+     "initial begin counter=8'h36; for (int i=0;i<2;i++) begin a[i]=4'h5; b[i]=0; end end "
+     "for(genvar k=0;k<2;k++) begin "
+     "always_ff @(posedge clk) if(we) begin a[k]<=d[3:0]+k; b[k]<=d[7:4]-k; end end "
+     "always_ff @(posedge clk) if(we) counter<=counter+1; assign q={a[addr[0]],b[addr[0]]} ^ counter;", 0},
+    {"generated_fill", "parameter W=5; wire [W-1:0] tap[0:1];",
+     "for(genvar k=0;k<2;k++) begin: cells logic [W-1:0] mem [0:2]; "
+     "initial for(int i=0;i<3;i++) mem[i]=0; "
+     "always_ff @(posedge clk) if(we) mem[addr%3]<=d; assign tap[k]=mem[addr%3]; end "
+     "assign q={tap[0][2:0],tap[1]};", 2},
+    {"generated_flop_fill", "parameter W=5; wire [W-1:0] tap[0:1];",
+     "for(genvar k=0;k<2;k++) begin: cells logic [W-1:0] mem [0:2]; "
+     "initial for(int i=0;i<3;i++) mem[i]=0; "
+     "for(genvar j=0;j<3;j++) always_ff @(posedge clk) if(we) mem[j]<=d+j; "
+     "assign tap[k]=mem[addr%3]; end assign q={tap[0][2:0],tap[1]};", 0},
+    {"nonuniform_memories", "logic [3:0] a[0:3],b[0:3]; logic [7:0] counter;",
+     "initial begin a[0]=4'h3; a[1]=4'h9; a[2]=4'h5; a[3]=4'hc; "
+     "b[0]=4'h7; b[1]=4'ha; b[2]=4'h1; b[3]=4'h6; counter=8'h36; end "
+     "always_ff @(posedge clk) if(we) begin a[addr]<=d[3:0]; b[addr]<=d[7:4]; counter<=counter+1; end "
+     "assign q={b[addr],a[addr]}^counter;", 2},
+    {"rom_full", "logic [7:0] mem [0:3];",
+     "initial begin mem[0]=8'h35; mem[1]=8'hc2; mem[2]=8'h97; mem[3]=8'h4a; end "
+     "always @(*) q=mem[addr];", 0},
+    {"rom_sparse", "logic [7:0] mem [3:0];",
+     "initial begin mem[0]=8'h35; mem[2]=8'h97; end assign q=mem[addr];", 0},
+    {"two_memories", "logic [3:0] a[0:3],b[0:3];",
+     "initial for(int i=0;i<4;i++) begin a[i]=4'h9; b[i]<=4'h6; end "
+     "always_ff @(posedge clk) if(we) begin a[addr]<=d[3:0]; b[addr]<=d[7:4]; end "
+     "assign q={b[addr],a[addr]};", 2}
+  };
+  ASSERT_EQ(0, std::system("command -v iverilog >/dev/null 2>&1"));
+  for (const auto& c : cases) {
+    SCOPED_TRACE(c.name);
+    auto* library = NLLibrary::create(library_->getDB(), NLName(c.name));
+    const auto directory = std::filesystem::path(SNL_SV_DUMPER_TEST_PATH) / c.name;
+    std::filesystem::create_directories(directory);
+    const auto source = directory / "initial_arrays.sv";
+    std::ofstream(source) << "module initial_arrays(input logic clk,we,input logic [1:0] addr,"
+      "input logic [7:0] d,output logic [7:0] q);\n" << c.declarations << '\n' << c.logic << "\nendmodule\n";
+    SNLSVConstructor constructor(library);
+    ASSERT_NO_THROW(constructor.construct(source));
+    auto* top = library->getSNLDesign(NLName("initial_arrays"));
+    ASSERT_NE(nullptr, top);
+    EXPECT_EQ(c.memories, countMemoryInstances(top));
+    const auto dumped = dumpTopAndGetVerilogPath(top, std::string(c.name)+"_dump");
+    const auto tb = directory / "tb.sv";
+    std::ofstream(tb) << R"(module tb;
+reg clk=0,we=0; reg [1:0] addr=0; reg [7:0] d=0; wire [7:0] q;
+initial_arrays dut(.*);
+integer i;
+initial begin
+  for(i=0;i<4;i=i+1) begin addr=i; #2; $display("init %d %h",addr,q); end
+  for(i=0;i<40;i=i+1) begin addr=i%4; d=(i*17)^83; we=i%3!=0;
+    #2; clk=1; #2; $display("step %d %h",i,q); clk=0; #2;
+  end
+  $finish;
+end
+endmodule
+)";
+
+    const auto quote = [](const std::filesystem::path& path) { return "'" + path.string() + "'"; };
+    std::array<std::string, 2> traces;
+    for (size_t variant = 0; variant < 2; ++variant) {
+      const auto executable = directory / ("sim" + std::to_string(variant));
+      const auto log = directory / ("trace" + std::to_string(variant));
+      const auto compile = "iverilog -g2012 -s tb -o " + quote(executable) + " " + quote(tb) + " " +
+        quote(variant == 0 ? source : dumped) +
+        (variant == 0 ? "" : " " + quote(dumped.parent_path() / "naja_primitives.v"));
+      ASSERT_EQ(0, std::system(compile.c_str()));
+      ASSERT_EQ(0, std::system(("vvp " + quote(executable) + " > " + quote(log)).c_str()));
+      traces[variant] = readTextFile(log);
+    }
+    EXPECT_EQ(traces[0], traces[1]);
+
+  }
+}
+
+TEST_F(SNLSVConstructorTestMemoryInference, initialArrayDelaysIgnoredAndEventsRejected) {
+  const auto directory = std::filesystem::path(SNL_SV_DUMPER_TEST_PATH) / "initial_timing";
+  std::filesystem::create_directories(directory);
+  for (const std::string& assignment : {"#1 mem[i]=0;", "mem[i]<=#1 0;", "@(posedge clk) mem[i]=0;"}) {
+    SCOPED_TRACE(assignment);
+    auto* library = NLLibrary::create(library_->getDB());
+    const auto source = directory / "timing.sv";
+    std::ofstream(source) << "module timed_init(input logic clk,we,input logic [1:0] addr,input logic [7:0] d,"
+      "output logic [7:0] q); logic [7:0] mem[0:3]; initial for(int i=0;i<4;i++) " << assignment <<
+      " always_ff @(posedge clk) if(we) mem[addr]<=d; assign q=mem[addr]; endmodule\n";
+    SNLSVConstructor constructor(library);
+    if (assignment.starts_with("@")) expectUnsupportedConstruct(constructor, source, {"initial", "timing"});
+    else EXPECT_NO_THROW(constructor.construct(source));
+  }
+}
+
+TEST_F(SNLSVConstructorTestMemoryInference, largeByteEnabledInitialMemoryStaysCompact) {
+  const auto directory = std::filesystem::path(SNL_SV_DUMPER_TEST_PATH) / "large_byte_initial";
+  std::filesystem::create_directories(directory);
+  const auto source = directory / "large_initial.sv";
+  std::ofstream(source) << R"(module large_initial(input logic clk,we,
+input logic [12:0] addr, input logic [31:0] d,input logic [3:0] mask,output logic [31:0] q);
+logic [31:0] mem [0:8191];
+initial for(int i=0;i<8192;i++) mem[i] <= '0;
+always_ff @(posedge clk) if(we) for(int b=0;b<4;b++) if(mask[b]) mem[addr][b*8+:8]<=d[b*8+:8];
+assign q=mem[addr]; endmodule
+)";
+  SNLSVConstructor constructor(library_);
+  ASSERT_NO_THROW(constructor.construct(source));
+  auto* top=library_->getSNLDesign(NLName("large_initial"));
+  ASSERT_NE(nullptr,top);
+  EXPECT_EQ(1u,countMemoryInstances(top));
+  EXPECT_LT(top->getInstances().size(),1000u);
+  for (auto* inst : top->getInstances()) EXPECT_FALSE(NLDB0::isDFF(inst->getModel()));
+  for(auto* inst:top->getInstances()) if(NLDB0::isMemory(inst->getModel())) {
+    EXPECT_EQ(8192u,NLDB0::getMemorySignature(inst).depth);
+    ASSERT_NE(nullptr,inst->getInstParameter(NLName("INIT")));
+    EXPECT_EQ("262144'b"+std::string(262144,'0'),inst->getInstParameter(NLName("INIT"))->getValue());
+  }
+  const auto dumped = dumpTopAndGetVerilogPath(top, "large_byte_initial_dump");
+  const auto tb = directory / "tb.sv";
+  std::ofstream(tb) << R"(module tb;
+reg clk=0,we=0; reg [12:0] addr=0; reg [31:0] d=0; reg [3:0] mask=0; wire [31:0] q;
+large_initial dut(.*); integer i;
+initial begin
+for(i=0;i<32;i=i+1) begin
+  addr=i%2 ? 8191-i : i; #2; $display("before %h",q);
+  d=32'h93b7a5e1^(i*32'd3571); mask=i%16; we=1;
+  #2; clk=1; #2; $display("after %h",q); clk=0; we=0; #2;
+end
+$finish; end endmodule
+)";
+  const auto quote = [](const std::filesystem::path& path) { return "'" + path.string() + "'"; };
+  std::array<std::string, 2> traces;
+  for (size_t variant = 0; variant < 2; ++variant) {
+    const auto executable = directory / ("sim" + std::to_string(variant));
+    const auto log = directory / ("trace" + std::to_string(variant));
+    const auto compile = "iverilog -g2012 -s tb -o " + quote(executable) + " " + quote(tb) + " " +
+      quote(variant == 0 ? source : dumped) +
+      (variant == 0 ? "" : " " + quote(dumped.parent_path() / "naja_primitives.v"));
+    ASSERT_EQ(0, std::system(compile.c_str()));
+    ASSERT_EQ(0, std::system(("vvp " + quote(executable) + " > " + quote(log)).c_str()));
+    traces[variant] = readTextFile(log);
+  }
+  EXPECT_EQ(traces[0], traces[1]);
+
+}
+
+
+TEST_F(SNLSVConstructorTestMemoryInference, signedArrayReadConversionsBehavior) {
+  ASSERT_EQ(0, std::system("command -v iverilog >/dev/null 2>&1"));
+  for (const std::string kind : {"memory", "registers", "rom"}) {
+    SCOPED_TRACE(kind);
+    auto* library = NLLibrary::create(library_->getDB(), NLName(kind));
+    const auto directory = std::filesystem::path(SNL_SV_DUMPER_TEST_PATH) / ("signed_array_" + kind);
+    std::filesystem::create_directories(directory);
+    const auto source = directory / "signed_reads.sv";
+    std::ofstream rtl(source);
+    rtl << R"(module signed_sink(input signed [4:0] a, output [7:0] y);
+assign y=a;
+endmodule
+module signed_reads(input logic clk,we,input logic [1:0] addr,input logic [4:0] d,
+output [79:0] q);
+logic signed [4:0] s [0:3]; logic [4:0] u [3:0];
+initial for(int i=0;i<4;i++) begin s[i]=5'b11111; u[i]=5'b11111; end
+)";
+    if (kind == "memory") {
+      rtl << "always_ff @(posedge clk) if(we) begin s[addr]<=d; u[addr]<=d; end\n";
+    } else if (kind == "registers") {
+      rtl << "for(genvar k=0;k<4;k++) always_ff @(posedge clk) if(we) begin s[k]<=d; u[k]<=d; end\n";
+    }
+    rtl << R"(wire [7:0] plain=s[addr];
+wire [7:0] unsigned_cast=$unsigned(s[addr]);
+wire [7:0] signed_cast=$signed(u[addr]);
+wire [7:0] selected=s[addr][4:0];
+wire [7:0] joined={s[addr]};
+wire [7:0] port_read;
+signed_sink sink(.a(s[addr]),.y(port_read));
+logic [7:0] comb,clocked;
+always_comb comb=s[addr];
+always_ff @(posedge clk) clocked<=s[addr];
+wire [2:0] truncated=s[addr];
+wire [7:0] resized=$signed(3'(s[addr]));
+assign q={plain,unsigned_cast,signed_cast,selected,joined,port_read,comb,clocked,5'b0,truncated,resized};
+endmodule
+)";
+    rtl.close();
+    SNLSVConstructor constructor(library);
+    ASSERT_NO_THROW(constructor.construct(source));
+    auto* top = library->getSNLDesign(NLName("signed_reads"));
+    ASSERT_NE(nullptr, top);
+    EXPECT_EQ(kind == "memory" ? 2u : 0u, countMemoryInstances(top));
+    const auto dumped = dumpTopAndGetVerilogPath(top, "signed_array_" + kind + "_dump");
+    const auto tb = directory / "tb.sv";
+    std::ofstream(tb) << R"(module tb;
+reg clk=0,we=0; reg [1:0] addr=0; reg [4:0] d=0; wire [79:0] q;
+signed_reads dut(.*); integer i,j;
+initial begin
+for(i=0;i<4;i=i+1) begin addr=i; #2; $display("init %d %h",addr,q); end
+for(i=0;i<32;i=i+1) for(j=0;j<4;j=j+1) begin
+  addr=j; d=i; we=1; #2; clk=1; #2; $display("write %d %d %h",i,j,q); clk=0; #2;
+  we=0; addr=(j+1)%4; #2; $display("read %d %h",addr,q);
+end
+$finish; end endmodule
+)";
+    const auto quote = [](const std::filesystem::path& path) { return "'" + path.string() + "'"; };
+    std::array<std::string, 2> traces;
+    for (size_t variant = 0; variant < 2; ++variant) {
+      const auto executable = directory / ("sim" + std::to_string(variant));
+      const auto log = directory / ("trace" + std::to_string(variant));
+      const auto compile = "iverilog -g2012 -s tb -o " + quote(executable) + " " + quote(tb) + " " +
+        quote(variant == 0 ? source : dumped) +
+        (variant == 0 ? "" : " " + quote(dumped.parent_path() / "naja_primitives.v"));
+      ASSERT_EQ(0, std::system(compile.c_str()));
+      ASSERT_EQ(0, std::system(("vvp " + quote(executable) + " > " + quote(log)).c_str()));
+      traces[variant] = readTextFile(log);
+    }
+    EXPECT_EQ(traces[0], traces[1]);
   }
 }

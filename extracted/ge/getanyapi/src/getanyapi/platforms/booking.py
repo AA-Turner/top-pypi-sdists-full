@@ -152,10 +152,8 @@ class BookingNamespace:
         room occupancy and get hotel results (name, price, review score, location)
         as normalized JSON.
 
-        Price: $0.0008 per request.
-
         Example:
-            res = client.booking.search(adults=2, checkIn="2027-01-03", checkOut="2027-01-05", limit=3, query="New York")
+            res = client.booking.search(adults=2, checkIn="2027-01-04", checkOut="2027-01-06", limit=3, query="New York")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "booking.search", dict(input), options
@@ -181,10 +179,8 @@ class AsyncBookingNamespace:
         room occupancy and get hotel results (name, price, review score, location)
         as normalized JSON.
 
-        Price: $0.0008 per request.
-
         Example:
-            res = client.booking.search(adults=2, checkIn="2027-01-03", checkOut="2027-01-05", limit=3, query="New York")
+            res = client.booking.search(adults=2, checkIn="2027-01-04", checkOut="2027-01-06", limit=3, query="New York")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "booking.search", dict(input), options

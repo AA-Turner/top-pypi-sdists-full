@@ -35,6 +35,14 @@ expect_builds()
 
 _BAKE_T0 = time.monotonic()
 
+#: Model families whose full-attention layers carry a gated output even when
+#: config.json omits the ``attn_output_gate`` flag (upstream keeps it private).
+#: Qwen4-Exp and Qwen4-MoE share the gated Qwen-VL attention; both spellings
+#: appear under ``model_type`` and ``text_config.model_type``.
+_OUTPUT_GATED_MODEL_TYPES = frozenset(
+    {"qwen4_exp", "qwen4_exp_text", "qwen4_moe", "qwen4_moe_text"}
+)
+
 
 def _begin(label: str) -> float:
     "Print a progress label and return its start time."
@@ -437,14 +445,26 @@ def attention_score_mods(model_path: str) -> tuple[float, bool]:
 
 
 def attention_output_gated(model_path: str) -> bool:
-    "Check whether model config declares a gated attention output."
+    """Check whether the model's attention output is gated.
+
+    An explicit ``attn_output_gate`` wins wherever it appears. Else the Qwen4
+    family is gated by construction: its config omits the flag, but the
+    checkpoint binds a 2x-wide ``q_proj`` and the o_proj fold must stay off.
+    """
     try:
         with open(os.path.join(model_path, "config.json")) as f:
             cfg = json.load(f)
     except (OSError, ValueError):
         return False
     text = cfg.get("text_config", cfg)
-    return bool(text.get("attn_output_gate", cfg.get("attn_output_gate", False)))
+    for scope in (text, cfg):
+        if isinstance(scope, dict) and "attn_output_gate" in scope:
+            return bool(scope["attn_output_gate"])
+    return any(
+        isinstance(scope, dict)
+        and str(scope.get("model_type", "")).lower() in _OUTPUT_GATED_MODEL_TYPES
+        for scope in (text, cfg)
+    )
 
 
 def _decode_fusions(args):
@@ -641,7 +661,9 @@ def _bake_mla(args, geom) -> None:
     "Build MLA kernel variants for the deployment."
     k_bits = sorted({c.k_bits for c in _resolve_bw_combos(args)})
     block_ms = [1 + args.num_spec_tokens] if args.num_spec_tokens > 0 else []
-    entries = mla_bake_entries(geom, k_bits=k_bits, block_ms=block_ms)
+    from tkv.kernels._jit_common import resolve_archs
+
+    entries = mla_bake_entries(geom, k_bits=k_bits, block_ms=block_ms, target_archs=resolve_archs())
     print("=== TKV precompile (MLA) ===")
     print(f"  model:           {args.model}")
     print(f"  latent:          {geom.kv_lora_rank} NoPE + {geom.qk_rope_head_dim} RoPE")
@@ -928,15 +950,9 @@ def main():
     # fusion      (fuse_q_rot, fuse_oscar_q, fuse_oscar_out), each a .so name
     #             tag. Resolved by _decode_fusions from the runtime's own
     #             per-layer resolvers — see its docstring.
-    # emit_lse    Both False and True are needed in production:
-    #               - emit_lse=True : split-K with multiple splits
-    #                 (reduce phase reads per-split LSE) and the
-    #                 dispatcher's LSE-emitting fallback paths.
-    #               - emit_lse=False: single-block decode and the
-    #                 autotune timing harness (compares both shapes).
-    #             Building only one ⇒ runtime hits "kernel not pre-cached"
-    #             under TKV_NO_JIT=1 and silently falls back to the
-    #             slow path.
+    # emit_lse    Not a build axis: every build carries each split-K reduce both
+    #             with and without the LSE write, and the launch takes the form the
+    #             caller's lse_out asks for (tq_host::reduce_role).
     # emit_aging_scores  Aging-scores emit variant — kernel writes per-key
     #             attention mass into ``aging_scores_out``. Built only
     #             when TKV_COLD_ENABLE=1 (build-time flag); off by
@@ -960,7 +976,6 @@ def main():
     if not bake_swa:
         print("  sliding-window split-K: skipped (the model config declares no sliding layer)")
 
-    lse_variants = [False, True]
     ring_variants = [False, True] if _bakes_ring(args) else [False]
 
     cold_enabled = tkv_flags().cold_enable
@@ -1001,14 +1016,12 @@ def main():
             # fusion warns and continues: this config never requests it, so
             # its failure must not take down the serving startup
             # (_on_pending_fail).
-            def _flag_tag(fusion, lse, ag, vq_k=vq_k, vq_v=vq_v):
+            def _flag_tag(fusion, ag, vq_k=vq_k, vq_v=vq_v):
                 parts = ["fused" if fusion.fuse_q_rot else "legacy"]
                 if fusion.fuse_oscar_q:
                     parts.append("oq")
                 if fusion.fuse_oscar_out:
                     parts.append("oo")
-                if lse:
-                    parts.append("lse")
                 if ag:
                     parts.append("ag")
                 if vq_k or vq_v:
@@ -1036,10 +1049,8 @@ def main():
             _fusions = _head_decode_fusions(primary_of, head_dim)
             primary_of.update({f: p for f, p in _fusions.items() if p or f not in primary_of})
             _rings = ring_variants if lane_dim(head_dim) == head_dim else [False]
-            for fusion, ag, lse, rg in itertools.product(
-                _fusions, ag_variants, lse_variants, _rings
-            ):
-                tag = _flag_tag(fusion, lse, ag) + (",ring" if rg else "")
+            for fusion, ag, rg in itertools.product(_fusions, ag_variants, _rings):
+                tag = _flag_tag(fusion, ag) + (",ring" if rg else "")
                 # ── Unified split-K (BLOCK_M=1, FullAttention) ───────────────
                 # Production single-token decode entry — all
                 # ``tq_splitk_batch_decode`` callers route here.
@@ -1054,8 +1065,8 @@ def main():
                 # boot's warm-autotune tuning core (tkv.runtime._autotune_precompile) is a
                 # stub that carries no soft-cap, ALiBi or relative bias, and builds and times
                 # the plain ladder through compile_decode_and_cs. Only the no-aging,
-                # no-LSE arm, the one that core launches.
-                _mod_sets = [*score_forms, {}] if score_mod and not ag and not lse else score_forms
+                # arm, the one that core launches.
+                _mod_sets = [*score_forms, {}] if score_mod and not ag else score_forms
                 _entries = [
                     (
                         f"  unified-split-K (full) g{gqa_ratio} v{vec_size} "
@@ -1069,7 +1080,6 @@ def main():
                             v_bw,
                             range_policy=_RANGE_FULL,
                             emit_aging_scores=ag,
-                            emit_lse=lse,
                             **fusion._asdict(),
                             tile_tokens=int(tt),
                             min_blocks_per_sm=int(mb),
@@ -1094,8 +1104,8 @@ def main():
 
                 # ── Unified split-K (BLOCK_M=1, SWA, only ag=False) ──────────
                 # The SWA path doesn't emit aging scores; only build
-                # it for the no-aging arm. emit_lse + fuse_q_rot both
-                # fan out so runtime requests don't miss the cache.
+                # it for the no-aging arm. fuse_q_rot fans
+                # out so runtime requests don't miss the cache.
                 if not ag and bake_swa and head_dim in swa_dims:
                     from tkv.kernels.turbo_attn_decode import _RANGE_SWA
 
@@ -1117,7 +1127,6 @@ def main():
                                     v_bw,
                                     range_policy=_RANGE_SWA,
                                     emit_aging_scores=False,
-                                    emit_lse=lse,
                                     **fusion._asdict(),
                                     tile_tokens=int(swa_tt),
                                     min_blocks_per_sm=int(swa_mb),
@@ -1207,7 +1216,6 @@ def main():
                                         tile_tokens=mtp_tt,
                                         **fusion._asdict(),
                                         emit_aging_scores=ag,
-                                        emit_lse=lse,
                                         reduce_nwarps=rw,
                                         row_tile=_rt,
                                         vq_mode_k=vq_k,

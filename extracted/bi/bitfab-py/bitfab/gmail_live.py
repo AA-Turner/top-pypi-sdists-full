@@ -1199,6 +1199,46 @@ def answer_live_gmail_call(
         raise
 
 
+def _stored_mailbox(
+    index: int, stored: dict[str, Any], started_at: str | None
+) -> dict[str, Any] | None:
+    address = stored.get("emailAddress")
+    if not isinstance(address, str):
+        return None
+    credential = stored.get("credential")
+    details = stored.get("details")
+    filled = live_box(
+        index,
+        address,
+        credential if isinstance(credential, str) else None,
+        details if isinstance(details, dict) else None,
+        started_at,
+    )
+    return {**filled, **stored}
+
+
+def load_live_state(ctx: SandboxStartCtx, value: Any) -> dict[str, Any]:
+    given = value if isinstance(value, dict) else {}
+    started_at = given.get("traceStartedAt")
+    if not isinstance(started_at, str):
+        started_at = ctx.trace_started_at
+    mailboxes: list[dict[str, Any]] = []
+    for box in given.get("mailboxes") or []:
+        filled = (
+            _stored_mailbox(len(mailboxes), box, started_at)
+            if isinstance(box, dict)
+            else None
+        )
+        if filled is not None:
+            mailboxes.append(filled)
+    return {
+        **given,
+        "mode": READ_REAL_WRITE_FAKE,
+        "traceStartedAt": started_at,
+        "mailboxes": mailboxes,
+    }
+
+
 def start_live(live: LiveGmail) -> Callable[[SandboxStartCtx], Any]:
     def start(ctx: SandboxStartCtx) -> Any:
         try:

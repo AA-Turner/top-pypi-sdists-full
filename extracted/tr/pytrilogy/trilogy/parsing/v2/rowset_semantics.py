@@ -26,7 +26,6 @@ from trilogy.core.models.author import (
     AggregateWrapper,
     Concept,
     ConceptRef,
-    FilterItem,
     Function,
     Grain,
     Metadata,
@@ -42,6 +41,7 @@ from trilogy.core.statements.author import (
     RowsetDerivationStatement,
     SelectStatement,
 )
+from trilogy.parsing.common import reads_select_aggregate
 
 if TYPE_CHECKING:
     from trilogy.parsing.v2.rules_context import RuleContext
@@ -159,15 +159,6 @@ def _rowset_concept(
         # a lifted arm's select: each output shows as the arm column it computes
         surface = context.concepts.require(body.labels[orig_address.address].address)
     name = _unmangle_alias_name(surface.name, rowset.name)
-    if isinstance(surface.lineage, FilterItem):
-        lineage = surface.lineage
-        if lineage.where == body.where_clause and isinstance(
-            lineage.content, (ConceptRef, Concept)
-        ):
-            name = _unmangle_alias_name(
-                context.concepts.require(lineage.content.address).name,
-                rowset.name,
-            )
     base_namespace = rowset_output_namespace(
         rowset.name, rowset.namespace, surface.namespace
     )
@@ -210,10 +201,15 @@ def _rowset_concept(
     for equivalent_address in orig_concept.equivalent_addresses:
         orig[equivalent_address] = new_concept
     orig_map[new_concept.address] = orig_concept
-    if orig_concept.derivation == Derivation.BASIC and _reads_select_grain(
-        orig_concept.lineage, context
+    if (
+        orig_concept.derivation == Derivation.BASIC
+        and _reads_select_grain(orig_concept.lineage, context)
+    ) or (
+        orig_concept.derivation == Derivation.WINDOW
+        and reads_select_aggregate(orig_concept, context.concepts.get)
     ):
-        # `sum(x) by k + count(y)`: claims `k`, is a value of the select's rows
+        # `sum(x) by k + count(y)`: claims `k`, is a value of the select's rows;
+        # so is a window ordered by `sum(y)`, whatever its partition claims
         new_concept.grain = Grain()
         new_concept.keys = set()
     pre_output.append(new_concept)
@@ -328,6 +324,11 @@ def rowset_to_concepts_v2(
         if x.purpose == Purpose.METRIC and not x.keys and x.grain.components:
             x.keys = set(x.grain.components) - {x.address}
             x.granularity = Granularity.MULTI_ROW
+        # A column of the rowset's identity (`r.v0` grouped by `s`) is no value
+        # of its sibling columns: it is a dimension of the rowset's rows.
+        if x.purpose == Purpose.METRIC and x.address in rowset_grain:
+            x.purpose = Purpose.PROPERTY
+            x.keys = set()
     return RowsetConceptResult(
         concepts=pre_output,
         alias_updates=alias_updates,

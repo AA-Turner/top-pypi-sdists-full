@@ -110,8 +110,6 @@ class IkeaNamespace:
         Search IKEA's US store by keyword and get title, price, rating, and image
         for each product in one normalized response.
 
-        Price: $0.00085 per request.
-
         Example:
             res = client.ikea.search(query="bookshelf")
         """
@@ -134,8 +132,6 @@ class AsyncIkeaNamespace:
 
         Search IKEA's US store by keyword and get title, price, rating, and image
         for each product in one normalized response.
-
-        Price: $0.00085 per request.
 
         Example:
             res = client.ikea.search(query="bookshelf")

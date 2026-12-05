@@ -431,6 +431,46 @@ def is_fix_round_ceiling_reason(reason: str | None) -> bool:
     return "(#2972)" in reason
 
 
+def _is_deadline_merge_only_exit_reason(reason: str | None) -> bool:
+    """#4120: does *reason* carry `coord.drive`'s own "deadline exceeded,
+    but review approved and Test passed" annotation (the `Driver.run` poll
+    loop's deadline branch) — i.e. the drive died on ITS OWN wall-clock
+    budget (#1660: the worker/test/review it was watching keep running on
+    the fleet after this exit), not because any work/fix leg failed, with
+    the board already showing nothing left to spend a fresh budget on but
+    merge/CI.
+
+    Matches as a SUBSTRING, same convention as
+    :func:`_is_merge_gate_block_reason`/
+    :func:`coord.drive.is_review_gate_disagreement_reason` — the stored
+    drive-queue ``own_reason`` wraps this driver's own exit message, so the
+    literal text sits mid-string, never at position 0.
+
+    Not wired into :data:`_PERMANENT_BLOCK_MARKERS` — matching this alone
+    never stamps a permanent block. It IS one of the two shapes
+    `ceiling_exempt_merge_stage_exit` recognises (the other being
+    :func:`_is_merge_gate_block_reason`), but recognising the shape is not
+    enough on its own: this text is only the drive's own last-read,
+    possibly a poll-interval stale, board state — exactly what
+    `_running_merge_gate_reading`'s docstring warns an exemption must never
+    rest on alone. `_reconcile_running` therefore ALSO requires a FRESH
+    live re-derivation (`live_running_merge_gate`, this tick's
+    `coord.merge_queue.entry_gate_status` re-check — never this stale text)
+    to confirm the gate still reads `PLAN_READY` before exempting anything.
+    #4332 (claude-coordinator, following up on #4120's own "Expected #1"
+    left unticked by PR#4329): without this wiring, a drive
+    that dies on ITS OWN deadline with nothing left to fix still burned its
+    #2972 lifetime budget and landed `blocked` — this predicate's accurate
+    WORDING papered over that, but the row stayed stuck exactly like the
+    quadraui#3009 incident until an operator merged by hand. With the live
+    confirmation in place, that dead-end case now falls through to the
+    SAME `merge_only` fast path a merge-gate-shaped death already gets.
+    """
+    if not reason:
+        return False
+    return "(#4120)" in reason and "merge-only wait" in reason
+
+
 def is_review_fix_budget_stop_reason(reason: str | None) -> bool:
     """#4117: does *reason* name ``coord.drive``'s "review requested
     changes after N fix round(s) this drive — stopping" give-up — the
@@ -6756,6 +6796,27 @@ def is_merge_gate_block_reason(reason: str | None) -> bool:
     return _is_merge_gate_block_reason(reason)
 
 
+def is_merge_stage_death_reason(reason: str | None) -> bool:
+    """#4332: does *reason* name EITHER of the two shapes
+    `_reconcile_running`'s #2972 ceiling exemption treats as "nothing left
+    to fix, the only open gate is merge/CI" — :func:`is_merge_gate_block_reason`
+    (#3577's merge-attempted-N-times/stale-CI/gate-divergence shapes) OR
+    :func:`_is_deadline_merge_only_exit_reason` (#4120's own-deadline exit
+    with review approved and Test passed).
+
+    ONE predicate for both callers that need this exact question answered
+    — `_reconcile_running` here, and `coord.commands.drive_queue.
+    _fetch_live_running_merge_gate`'s target filter — so they classify the
+    same death the same way by construction, never by two text matches
+    kept in sync by hand. Before this, the shell-level fetch filtered on
+    `is_merge_gate_block_reason` alone, so a deadline-exit death (named
+    only by the second shape) never got a live probe at all: the dying
+    drive's own stale reading made the case for exemption, but nothing
+    fresh ever confirmed it in production — the exact gap #4332 closes.
+    """
+    return is_merge_gate_block_reason(reason) or _is_deadline_merge_only_exit_reason(reason)
+
+
 def _is_empty_branch_death_reason(reason: str | None) -> bool:
     """#2363: does *reason* name the "claimed success, wrote nothing"
     signature — an acceptance-author or plain work session that exited
@@ -7549,6 +7610,20 @@ def _reconcile_running(
     ordinary, re-evaluable block, so `_reconcile_blocked`'s gate sweep
     (including the merge-only fast path and auto-dispatched stale-rebase
     conflict-fix) can still act on it.
+
+    #4332: the SAME exemption now ALSO fires for a death whose *own_reason*
+    instead matches :func:`_is_deadline_merge_only_exit_reason` — this
+    drive's OWN wall-clock deadline, not a merge attempt, with review
+    already approved and Test already passed at the moment it died. That
+    shape has no FRESH evidence behind the text itself (it is only the
+    dying drive's last board read), so it is never exempted on the text
+    alone — the SAME live *PLAN_READY* re-derivation required below for the
+    merge-gate shapes is required here too. Closes #4120's own "Expected
+    #1", left unticked by PR#4329 (which fixed only the WORDING of this
+    shape's block reason, not the block itself): a drive that dies on
+    deadline with nothing left to fix no longer burns the row's lifetime
+    #2972 budget just because nobody happened to merge it by hand before
+    the next relaunch.
 
     When the gate reading above is confirmed `PLAN_READY` right now —
     approved, green, nothing left but the merge itself — this function
@@ -8460,11 +8535,18 @@ def _reconcile_running(
     # CI-only/blocked-only live re-check, because THAT caller's live re-check
     # never asked about Test/Review in the first place. Unifying the two
     # would mean teaching one of them to re-derive evidence it doesn't need.
-    ceiling_exempt_merge_stage_exit = _is_merge_gate_block_reason(
-        own_reason
-    ) and _running_merge_gate_reading(
-        entry, facts, live_running_merge_gate
-    ) is False
+    #
+    # #4332: `is_merge_stage_death_reason` covers both shapes (merge-gate-
+    # blocked AND #4120's deadline-exit) with ONE predicate — see its own
+    # docstring. The live-confirmation requirement right below is
+    # unconditional either way: `own_reason`'s text is only ever the
+    # trigger to go look for fresh evidence, never the evidence itself.
+    own_reason_is_merge_stage_death = is_merge_stage_death_reason(own_reason)
+    ceiling_exempt_merge_stage_exit = (
+        own_reason_is_merge_stage_death
+        and _running_merge_gate_reading(entry, facts, live_running_merge_gate)
+        is False
+    )
     # #4117: a SECOND, unrelated exemption — `coord.drive`'s own "review
     # requested changes after N fix round(s) this drive — stopping" give-up
     # (:func:`is_review_fix_budget_stop_reason`) is THIS drive session's
@@ -8507,15 +8589,16 @@ def _reconcile_running(
         # the raw `facts.work_leg_count` here would misstate a re-added
         # row's spend as its predecessors' lifetime total.
         row_legs = max(facts.work_leg_count - entry.legs_at_enqueue, 0)
-        # #3577: when own_reason is merge-gate-shaped but the ceiling still
-        # fired (the live/board reading confirmed the gate is NOT
-        # PLAN_READY after all), say why — the same live reason
-        # `_fetch_live_running_merge_gate` already carries — rather than
-        # leaving an operator to wonder why a "merge attempted" death didn't
-        # get the exemption.
+        # #3577/#4332: when own_reason is merge-stage-shaped (either the
+        # `_is_merge_gate_block_reason` shapes, or #4332's deadline-exit
+        # shape) but the ceiling still fired (the live/board reading
+        # confirmed the gate is NOT PLAN_READY after all), say why — the
+        # same live reason `_fetch_live_running_merge_gate` already
+        # carries — rather than leaving an operator to wonder why a death
+        # that looked merge-stage-only didn't get the exemption.
         live_merge_reason = (
             (live_running_merge_gate_reason or {}).get(entry.key)
-            if _is_merge_gate_block_reason(own_reason)
+            if own_reason_is_merge_stage_death
             else None
         )
         gate_note = f" (merge gate: {live_merge_reason})" if live_merge_reason else ""
@@ -8534,13 +8617,39 @@ def _reconcile_running(
             if infra_legs
             else ""
         )
+        # #4120/#4332: `own_reason` names this exact death as a deadline
+        # timeout with review approved and Test passed already on the
+        # board — i.e. the LAST drive session spent zero work/fix legs
+        # discovering anything wrong; it simply ran out of its own
+        # wall-clock budget watching a merge gate it cannot itself resolve.
+        # Reaching THIS branch at all for that shape now means the live
+        # re-derivation above did NOT confirm `PLAN_READY` (otherwise
+        # `ceiling_exempt_merge_stage_exit` would already have exempted it
+        # into `merge_only`, below) — e.g. the gate moved between the
+        # drive's last read and this tick's live probe, or there is no live
+        # probe available at all. The "#2972" ceiling marker and
+        # disposition (`blocked`, no further relaunch) still apply in that
+        # case, but an operator (and `coord board-doctor`) reading
+        # "fix-round ceiling reached" for a row the drive's OWN last read
+        # saw as nothing-left-to-fix is exactly the quadraui#3009 incident
+        # this note exists to head off.
+        deadline_merge_only_note = (
+            " — NOTE (#4120): the triggering exit was a deadline timeout, "
+            "not a failed work/fix leg; review was approved and Test had "
+            "passed at that point, so this row has nothing left to fix — "
+            "the open gate is merge/CI, not this ceiling; see `coord merge "
+            f"--plan --repo {entry.repo}`"
+            if _is_deadline_merge_only_exit_reason(own_reason)
+            else ""
+        )
         reason = (
             f"fix-round ceiling reached across relaunches (#2972): "
             f"{row_legs} work leg(s) already run against this row's own "
             f"budget of {budget} (1 work dispatch + "
             f"{effective_max_fix_rounds(entry, fix_round_config_default)} fix "
             f"round(s)){infra_note} — giving up rather than relaunching with "
-            f"a fresh budget{dispatch_note}{gate_note}. Stopped (#3454): no further "
+            f"a fresh budget{dispatch_note}{gate_note}{deadline_merge_only_note}. "
+            f"Stopped (#3454): no further "
             f"relaunch, gate-clear resume, or auto-dispatched stale-rebase "
             f"conflict-fix "
             f"(from any of this fleet's independent dispatchers) will fire "

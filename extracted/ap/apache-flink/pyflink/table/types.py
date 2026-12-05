@@ -923,7 +923,7 @@ class ArrayType(DataType):
     def from_sql_type(self, obj):
         if not self.need_conversion():
             return obj
-        return obj and [self.element_type.to_sql_type(v) for v in obj]
+        return obj and [self.element_type.from_sql_type(v) for v in obj]
 
 
 class ListViewType(DataType):
@@ -1051,7 +1051,7 @@ class MultisetType(DataType):
     def from_sql_type(self, obj):
         if not self.need_conversion():
             return obj
-        return obj and [self.element_type.to_sql_type(v) for v in obj]
+        return obj and [self.element_type.from_sql_type(v) for v in obj]
 
 
 class RowField(object):
@@ -1491,7 +1491,7 @@ def _infer_type(obj):
     elif isinstance(obj, list):
         for v in obj:
             if v is not None:
-                return ArrayType(_infer_type(obj[0]))
+                return ArrayType(_infer_type(v))
         else:
             return ArrayType(NullType())
     elif isinstance(obj, array):
@@ -1709,7 +1709,8 @@ def _from_java_data_type(j_data_type):
         elif is_instance_of(logical_type, gateway.jvm.TimeType):
             data_type = DataTypes.TIME(logical_type.getPrecision(), logical_type.isNullable())
         elif is_instance_of(logical_type, gateway.jvm.TimestampType):
-            data_type = DataTypes.TIMESTAMP(precision=3, nullable=logical_type.isNullable())
+            data_type = DataTypes.TIMESTAMP(
+                precision=logical_type.getPrecision(), nullable=logical_type.isNullable())
         elif is_instance_of(logical_type, gateway.jvm.BooleanType):
             data_type = DataTypes.BOOLEAN(logical_type.isNullable())
         elif is_instance_of(logical_type, gateway.jvm.TinyIntType):
@@ -1729,7 +1730,8 @@ def _from_java_data_type(j_data_type):
                 TypeError("Unsupported type: %s, ZonedTimestampType is not supported yet."
                           % j_data_type)
         elif is_instance_of(logical_type, gateway.jvm.LocalZonedTimestampType):
-            data_type = DataTypes.TIMESTAMP_WITH_LOCAL_TIME_ZONE(nullable=logical_type.isNullable())
+            data_type = DataTypes.TIMESTAMP_WITH_LOCAL_TIME_ZONE(
+                precision=logical_type.getPrecision(), nullable=logical_type.isNullable())
         elif is_instance_of(logical_type, gateway.jvm.DayTimeIntervalType) or \
                 is_instance_of(logical_type, gateway.jvm.YearMonthIntervalType):
             data_type = _from_java_interval_type(logical_type)
@@ -2195,12 +2197,18 @@ def _create_type_verifier(data_type: DataType, name: str = None):
     return verify
 
 
-def create_arrow_schema(field_names: List[str], field_types: List[DataType]):
+def create_arrow_schema(field_names: List[str], field_types: List[DataType], *,
+                        allow_nested=False, allow_nested_rows=False):
     """
-    Create an Arrow schema with the specified filed names and types.
+    Create an Arrow schema with the specified field names and types.
+
+    Set ``allow_nested`` to include nested rows and timestamps when converting empty tables.
+    Pandas conversion can set ``allow_nested_rows`` without enabling nested zoned timestamps.
     """
     import pyarrow as pa
-    fields = [pa.field(field_name, to_arrow_type(field_type), field_type._nullable)
+    fields = [pa.field(field_name, to_arrow_type(field_type, allow_nested=allow_nested,
+                                                 allow_nested_rows=allow_nested_rows),
+                       field_type._nullable)
               for field_name, field_type in zip(field_names, field_types)]
     return pa.schema(fields)
 
@@ -2271,7 +2279,7 @@ def from_arrow_type(arrow_type, nullable: bool = True) -> DataType:
         raise TypeError("Unsupported data type to convert to Arrow type: " + str(dt))
 
 
-def to_arrow_type(data_type: DataType):
+def to_arrow_type(data_type: DataType, *, allow_nested=False, allow_nested_rows=False):
     """
     Converts the specified Flink data type to pyarrow data type.
     """
@@ -2319,18 +2327,37 @@ def to_arrow_type(data_type: DataType):
         else:
             return pa.timestamp('ns')
     elif isinstance(data_type, MapType):
-        return pa.map_(to_arrow_type(data_type.key_type), to_arrow_type(data_type.value_type))
+        # Pandas conversion applies the session time zone to top level TIMESTAMP_LTZ columns only.
+        # With nested rows allowed, reject zoned timestamps in map keys and values like in array
+        # elements and row fields. Callers that do not allow nested rows keep their map handling.
+        if allow_nested_rows and not allow_nested:
+            for role, child_type in (('key', data_type.key_type), ('value', data_type.value_type)):
+                if type(child_type) == LocalZonedTimestampType:
+                    raise ValueError("%s is not supported to be used as the %s type of MapType." %
+                                     (child_type, role))
+        key_type = to_arrow_type(data_type.key_type, allow_nested=allow_nested,
+                                 allow_nested_rows=allow_nested_rows)
+        value_type = to_arrow_type(data_type.value_type, allow_nested=allow_nested,
+                                   allow_nested_rows=allow_nested_rows)
+        return pa.map_(key_type, value_type)
     elif isinstance(data_type, ArrayType):
-        if type(data_type.element_type) in [LocalZonedTimestampType, RowType]:
+        if (not allow_nested and
+                (type(data_type.element_type) == LocalZonedTimestampType or
+                 type(data_type.element_type) == RowType and not allow_nested_rows)):
             raise ValueError("%s is not supported to be used as the element type of ArrayType." %
                              data_type.element_type)
-        return pa.list_(to_arrow_type(data_type.element_type))
+        return pa.list_(to_arrow_type(data_type.element_type, allow_nested=allow_nested,
+                                      allow_nested_rows=allow_nested_rows))
     elif isinstance(data_type, RowType):
         for field in data_type:
-            if type(field.data_type) in [LocalZonedTimestampType, RowType]:
+            if (not allow_nested and
+                    (type(field.data_type) == LocalZonedTimestampType or
+                     type(field.data_type) == RowType and not allow_nested_rows)):
                 raise TypeError("%s is not supported to be used as the field type of RowType" %
                                 field.data_type)
-        fields = [pa.field(field.name, to_arrow_type(field.data_type), field.data_type._nullable)
+        fields = [pa.field(field.name, to_arrow_type(field.data_type, allow_nested=allow_nested,
+                                                     allow_nested_rows=allow_nested_rows),
+                           field.data_type._nullable)
                   for field in data_type]
         return pa.struct(fields)
     elif isinstance(data_type, NullType):

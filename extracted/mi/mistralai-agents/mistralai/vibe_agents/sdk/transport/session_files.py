@@ -3,25 +3,26 @@
 import asyncio
 import hashlib
 import math
-import shutil
 import tempfile
 from collections.abc import AsyncIterator, Collection, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol
 from uuid import uuid4
 
-import structlog
 from pydantic import TypeAdapter
 
 from mistralai.vibe.harness.app_server.session import SessionTerminatedError
 from mistralai.vibe.harness.app_server.session.local_lifetime import finish_local_cleanup
 from mistralai.vibe.harness.runtime.hosts.local.journal import replace_file_atomically
+from mistralai.vibe.harness.runtime.logging import get_logger
+from mistralai.vibe.harness.runtime.sandbox import remove_tree
 
 _STORE_PREFIX = "vibe-session-files-"
 _WRITE_CHUNK_BYTES = 64 * 1024
 
-logger = structlog.get_logger(__name__)
+logger = get_logger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -213,18 +214,20 @@ class LocalSessionFileStore(SessionFileStore):
         return await asyncio.to_thread(self._path(file_id).read_bytes)
 
     async def delete(self, file_id: str) -> None:
-        await finish_local_cleanup(asyncio.create_task(asyncio.to_thread(self._path(file_id).unlink, missing_ok=True)))
+        await finish_local_cleanup(asyncio.create_task(asyncio.to_thread(_unlink_stored, self._path(file_id))))
 
     async def retain(self, file_ids: Collection[str]) -> None:
         """Delete every stored file not in ``file_ids``, such as an earlier process's staged uploads."""
         for path in await asyncio.to_thread(lambda: list(self._root.iterdir())):
             if path.name not in file_ids:
-                await asyncio.to_thread(path.unlink, missing_ok=True)
+                await asyncio.to_thread(_unlink_stored, path)
 
     async def close(self) -> None:
         self._closed = True
         if not self._persistent:
-            await asyncio.to_thread(shutil.rmtree, self._root, True)
+            # Best effort, as before; remove_tree also deletes the read-only stored files on Windows.
+            with suppress(OSError):
+                await asyncio.to_thread(remove_tree, self._root)
 
     def _path(self, file_id: str) -> Path:
         if not file_id.startswith("sf_") or not file_id[3:].isalnum():
@@ -234,6 +237,13 @@ class LocalSessionFileStore(SessionFileStore):
     def _ensure_open(self) -> None:
         if self._closed:
             raise SessionTerminatedError("The Session file store is closed")
+
+
+def _unlink_stored(path: Path) -> None:
+    """Delete a stored file, which is read-only: Windows refuses to delete it until it is writable."""
+    with suppress(FileNotFoundError):
+        path.chmod(0o600)
+    path.unlink(missing_ok=True)
 
 
 __all__ = [

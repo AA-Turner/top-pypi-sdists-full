@@ -11,6 +11,7 @@ import temporalio.exceptions
 import temporalio.workflow
 import tenacity
 from pydantic import BaseModel
+from temporalio.workflow import ActivityCancellationType
 
 from mistralai.workflows.core._events.event_context import (
     BackgroundEventPublisher,
@@ -69,6 +70,9 @@ def activity(
     heartbeat_timeout: datetime.timedelta | None = None,
     _skip_registering: bool = False,
     _allow_reserved_name: bool = False,
+    # Keyword-only and last, so no existing argument changes position.
+    *,
+    cancellation_type: ActivityCancellationType = ActivityCancellationType.TRY_CANCEL,
 ) -> Callable[[T], T]:
     """
     Decorator for defining activities with configuration options.
@@ -90,6 +94,17 @@ def activity(
                           `heartbeat()` periodically to report
                           progress. This enables fast detection of stuck activities.
                           Note: Not supported for local activities.
+        cancellation_type: What a Workflow that cancels this activity waits for.
+                          `TRY_CANCEL` (default): the Workflow goes on at once.
+                          `WAIT_CANCELLATION_COMPLETED`: the Workflow goes on once the
+                          activity has handled the cancellation, so its cleanup runs
+                          before the Workflow ends. A remote activity learns of the
+                          cancellation on a heartbeat: set `heartbeat_timeout` and call
+                          `activity_heartbeat()`. One that never heartbeats runs on, and
+                          the Workflow waits until it ends, at worst its
+                          `start_to_close_timeout`.
+                          `ABANDON`: the Workflow goes on at once and the activity is
+                          never told.
 
     Internal only args:
         _skip_registering: Whether to skip automatic registration of this activity.
@@ -118,6 +133,7 @@ def activity(
                     sticky_to_worker=sticky_to_worker,
                     rate_limit=rate_limit,
                     heartbeat_timeout=heartbeat_timeout,
+                    cancellation_type=cancellation_type,
                     _skip_registering=_skip_registering,
                     _allow_reserved_name=_allow_reserved_name,
                 ),
@@ -135,6 +151,7 @@ def _decorate_activity(
     sticky_to_worker: bool,
     rate_limit: RateLimit | None,
     heartbeat_timeout: datetime.timedelta | None,
+    cancellation_type: ActivityCancellationType,
     _skip_registering: bool,
     _allow_reserved_name: bool,
 ) -> Callable:
@@ -327,8 +344,20 @@ def _decorate_activity(
                             maximum_attempts=effective_max_attempts,
                             backoff_coefficient=effective_backoff,
                         ),
+                        cancellation_type=cancellation_type,
                     )
                 else:
+                    if (
+                        cancellation_type == ActivityCancellationType.WAIT_CANCELLATION_COMPLETED
+                        and heartbeat_timeout is None
+                    ):
+                        # A remote activity learns of its cancellation only on a heartbeat.
+                        logger.warning(
+                            "Activity waits for its cancellation but has no heartbeat timeout, "
+                            "so a cancelling Workflow waits until the activity ends",
+                            activity_name=func.__name__,
+                            start_to_close_timeout=str(start_to_close_timeout),
+                        )
                     result = await temporalio.workflow.execute_activity(
                         func,
                         args=temporal_args,
@@ -339,6 +368,7 @@ def _decorate_activity(
                             maximum_attempts=effective_max_attempts,
                             backoff_coefficient=effective_backoff,
                         ),
+                        cancellation_type=cancellation_type,
                     )
             else:
                 if rate_limit_config is not None:

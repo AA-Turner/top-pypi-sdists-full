@@ -128,13 +128,13 @@ from text2spoken.core.currencies import has_sign
 from text2spoken.core.dates import is_valid
 from text2spoken.core.language import LanguageSpec, Request, Variety, plural_category, primary_subtag
 from text2spoken.core.recognizers import (SHARED, Cardinal as CoreCardinal, Measure as CoreMeasure, Money as CoreMoney,
-                                         TimeClock, speak_lexicon)
+                                         TimeClock, signed, speak_lexicon)
 from text2spoken.core.spans import Features, Span, SpanContext, clause_window, context_words
 from text2spoken.core.spellers import NumtagSpeller, OvosNumberSpeller, bounded_integer
 from text2spoken.core.times import day_hour, twelve_hour
 from text2spoken.core.tokens import Token, fold_digits, is_bounded, one_digit_set
 from text2spoken.errors import DeclinedReading
-from text2spoken.params import FrozenMap, Form, GrammaticalGender, freeze
+from text2spoken.params import FrozenMap, Form, GrammaticalGender, READING_OPTIONS, freeze
 
 MASCULINE, FEMININE = GrammaticalGender.MASCULINE, GrammaticalGender.FEMININE
 NOMINATIVE, OBLIQUE = "nominative", "oblique"
@@ -598,16 +598,6 @@ def _alone(words: str, digits: str) -> str:
     return words
 
 
-def _signed(words: str, sign: str, request: Request) -> str:
-    """The word of the sign before the number. A sign with no word in `sign_words`, such as `+`, declines the
-    reading, so the span stays as written."""
-    if not sign:
-        return words
-    if sign not in request.data["sign_words"]:
-        raise DeclinedReading(f"no cited word for the sign {sign}")
-    return f"{request.data['sign_words'][sign]} {words}"
-
-
 def noun_before(context: SpanContext, nouns: Sequence[str]) -> tuple[str, str] | None:
     """The noun of `nouns` right before the number, as in الطابق 3, بالمرتبة 1 and للطابق 3, with its proclitic."""
     if not context.before:
@@ -664,7 +654,7 @@ def speak_cardinal(span: Span, context: SpanContext) -> str:
         words = _alone(words, digits)
     elif not (_uncounted(noun, request.data) or _era_mark(context)):
         words = _before_noun(words, features.gender, request.data)
-    words = _signed(words, fields["sign"], request)
+    words = signed(words, fields["sign"], request)
     if fields["lead"]:
         words = f"{request.data['leads'][fields['lead']]} {words}"
     return words
@@ -675,7 +665,7 @@ def _amount(amount: FrozenMap, features: Features, request: Request) -> str:
         words = SPELLER.decimal(amount["integer"], amount["fraction"], features, request)
     else:
         words = SPELLER.cardinal(amount["integer"] or "0", features, request)
-    return _signed(words, amount["sign"], request)
+    return signed(words, amount["sign"], request)
 
 
 def speak_decimal(span: Span, context: SpanContext) -> str:
@@ -691,7 +681,7 @@ def speak_fraction(span: Span, context: SpanContext) -> str:
     words = SPELLER.fraction(fields["numerator"], fields["denominator"], agreement(span, context), context.request)
     if bounded_integer(fields["numerator"]) == 2 and context.after and _is_arabic_word(context.after[0]):
         words = words[:-1]
-    return _signed(words, fields["sign"], context.request)
+    return signed(words, fields["sign"], context.request)
 
 
 def join_range(span: Span, following: Span, range_word: str) -> tuple[Span, Span]:
@@ -837,7 +827,7 @@ class Clock(TimeClock):
             if not (written.endswith(data["short_periods"]) and written[:-1].strip().isdigit()):
                 yield span
                 continue
-            before = clause_window(text, context_words(tokens), span.start, span.end, -1, 2)
+            before = clause_window(text, context_words(tokens, request.memo), span.start, span.end, -1, 2)
             if hour_after(before, written[:-1].strip(), (written[-1],), data):
                 yield span
 
@@ -965,7 +955,6 @@ class DateNamed:
 LANGUAGE = LanguageSpec(
     code="ar",
     serves=SERVES,
-    cldr_aliases=(),
     varieties=VARIETIES + LECT_VARIETIES,
     data=DATA,
     recognizers=(SHARED["lexicon"], EraDate(), DateNamed(), SHARED["date_numeric"], Clock(), Money(),
@@ -980,9 +969,6 @@ LANGUAGE = LanguageSpec(
     spellers={Form.CARDINAL: SPELLER, Form.DECIMAL: SPELLER, Form.FRACTION: SPELLER, Form.ORDINAL: SPELLER},
     genders=frozenset({MASCULINE, FEMININE}),
     default_gender=MASCULINE,
-    animacies=frozenset(),
-    noun_classes=frozenset(),
-    numeral_systems=frozenset(),
     context_words=True,
     attach=attach,
     join_range=join_range,
@@ -993,5 +979,5 @@ LANGUAGE = LanguageSpec(
         "default_gender": frozenset({"masculine", "feminine"}),
         "register": frozenset({"formal", "colloquial"}),
     },
-    not_applicable=frozenset({"minute_style", "scale", "phone_regions"}),
+    not_applicable=frozenset({"minute_style", "scale", "phone_regions"}) | frozenset(READING_OPTIONS),
 )

@@ -1,68 +1,23 @@
 import datetime
+import enum
 import typing
 
 import pyarrow
 
 import dora
 
-@typing.final
-class Enum:
-    """Create a collection of name/value pairs.
+class DoraStatus(enum.Enum):
+    """Dora status to indicate if operator `on_input` loop should be stopped.
 
-    Example enumeration:
+    Args:
+        Enum (u8): Status signaling to dora operator to
+        stop or continue the operator.
 
-    >>> class Color(Enum):
-    ...     RED = 1
-    ...     BLUE = 2
-    ...     GREEN = 3
+    """
 
-    Access them by:
-
-    - attribute access:
-
-    >>> Color.RED
-    <Color.RED: 1>
-
-    - value lookup:
-
-    >>> Color(1)
-    <Color.RED: 1>
-
-    - name lookup:
-
-    >>> Color['RED']
-    <Color.RED: 1>
-
-    Enumerations can be iterated over, and know how many members they have:
-
-    >>> len(Color)
-    3
-
-    >>> list(Color)
-    [<Color.RED: 1>, <Color.BLUE: 2>, <Color.GREEN: 3>]
-
-    Methods can be added to enumerations, and members can have their own
-    attributes -- see the documentation for details."""
-
-    @staticmethod
-    def __contains__(value: typing.Any) -> bool:
-        """Return True if `value` is in `cls`.
-
-        `value` is in `cls` if:
-        1) `value` is a member of `cls`, or
-        2) `value` is the value of one of the `cls`'s members."""
-
-    @staticmethod
-    def __getitem__(name: typing.Any) -> typing.Any:
-        """Return the member matching `name`."""
-
-    @staticmethod
-    def __iter__() -> typing.Any:
-        """Return members in definition order."""
-
-    @staticmethod
-    def __len__() -> int:
-        """Return the number of members (no aliases)"""
+    CONTINUE = 0
+    STOP = 1
+    STOP_ALL = 2
 
 @typing.final
 class Node:
@@ -135,7 +90,11 @@ class Node:
     def dataflow_descriptor(self) -> dict:
         """Returns the full dataflow descriptor that this node is part of.
 
-        This method returns the parsed dataflow YAML file."""
+        This method returns the parsed dataflow YAML file. Its `$VAR`
+        references are already expanded, and an `env` string's `$` is
+        exactly what was in the YAML (or the expanded `$VAR` value) — not
+        the `$$` form dora uses internally when the same descriptor crosses
+        a dora-to-dora wire hop."""
 
     def dataflow_id(self) -> str:
         """Returns the dataflow id."""
@@ -154,9 +113,21 @@ class Node:
         """Returns the current timestamp from the node's Hybrid Logical Clock
         as a UTC datetime object."""
 
-    def merge_external_events(self, subscription: dora.Ros2Subscription) -> None:
+    def merge_external_events(
+        self, subscription: dora.Ros2Subscription, id: typing.Optional[str] = None
+    ) -> None:
         """Merge an external event stream with dora main loop.
-        This currently only work with ROS2."""
+        This currently only work with ROS2.
+
+        Events from the subscription arrive with ``kind`` set to
+        ``"external"`` and ``id`` set to the given ``id``, or to the
+        subscription's ROS2 topic name (e.g. ``"/turtle1/pose"``) when no
+        ``id`` is given. Call this once per subscription to handle several
+        topics in one node, and use ``event["id"]`` to tell them apart.
+
+        :type subscription: dora.Ros2Subscription
+        :type id: str, optional
+        :rtype: None"""
 
     def next(self, timeout: float = None) -> dict:
         """`.next()` gives you the next input that the node has received.
@@ -197,6 +168,37 @@ class Node:
 
         You can also iterate over the event stream with a loop"""
 
+    def drain(self) -> list[dict]:
+        """`.drain()` gives you all available inputs that the node has received.
+        It does not block until the next event becomes available.
+
+        ```python
+        events = node.drain()
+        for event in events:
+            print(event)
+        ```
+
+        While another receive (such as a pending `recv_async`) holds the event
+        stream, this returns an empty list instead of waiting for it."""
+
+    def try_recv(self) -> typing.Optional[dict]:
+        """`.try_recv()` gives you the next input in the queue that the node has received.
+        It does not block until the next event becomes available, and returns
+        `None` when the queue is empty.
+
+        ```python
+        event = node.try_recv()
+        ```
+
+        While another receive (such as a pending `recv_async`) holds the event
+        stream, this returns `None` instead of waiting for it."""
+
+    def is_empty(self) -> bool:
+        """Check if there are any buffered events in the event stream.
+
+        While another receive (such as a pending `recv_async`) holds the event
+        stream, this returns `True` instead of waiting for it."""
+
     def send_output(
         self, output_id: str, data: pyarrow.Array, metadata: dict = None
     ) -> None:
@@ -213,7 +215,47 @@ class Node:
 
         ```python
         node.send_output("string", b"string", {"open_telemetry_context": "7632e76"})
+        ```
+
+        Sending 4 KiB or more of data releases the GIL, so other Python
+        threads keep running while it copies ``data``. Don't change ``data``
+        from another thread until ``send_output`` returns."""
+
+    def send_output_raw(
+        self, output_id: str, data_length: int, metadata: dict = None
+    ) -> "SampleHandler":
+        """`send_output_raw` send data from the node via a writable buffer (zero-copy).
+
+        Returns a :class:`SampleHandler` that pre-allocates `data_length` bytes.
+        Fill the buffer via Python's buffer protocol (`memoryview`,
+        `numpy.frombuffer`, `struct`, ...) and then call ``.send()`` — or use
+        the context-manager form, which sends on ``__exit__``.
+
+        Requires Python >= 3.11.
+
+        ```python
+        with node.send_output_raw("rgb_image", 1920 * 1080 * 3, {"width": 1920}) as buf:
+            numpy.frombuffer(buf, numpy.uint8).reshape(1080, 1920, 3)[:] = frame
         ```"""
+
+    def send_service_request(
+        self,
+        output_id: str,
+        data: typing.Union[pyarrow.Array, bytes],
+        metadata: dict = None,
+    ) -> str:
+        """Send a service request, automatically injecting a ``request_id`` into
+        the metadata. Returns the generated request ID (UUID v7).
+
+        This is a convenience wrapper around :meth:`send_output` for the
+        request/reply pattern."""
+
+    def send_service_response(
+        self, output_id: str, data: typing.Union[pyarrow.Array, bytes], metadata: dict
+    ) -> None:
+        """Send a service response. Convenience wrapper around :meth:`send_output`
+        that passes through the ``request_id`` from the incoming request metadata,
+        which `metadata` must include."""
 
     def register_tensor_pool(
         self, tensor_info: dict, device: str = "cpu"
@@ -285,6 +327,45 @@ class Node:
 
     def __str__(self) -> str:
         """Return str(self)."""
+
+# Not importable from `dora`: only obtained from :meth:`Node.send_output_raw`.
+@typing.final
+@typing.type_check_only
+class SampleHandler:
+    """Returned by :meth:`Node.send_output_raw`.
+
+    Holds a pre-allocated output sample. Write into it through
+    :meth:`as_buffer` or :meth:`as_memoryview`, then call :meth:`send`, or
+    use it as a context manager, which sends on a clean exit."""
+
+    def send(self) -> None:
+        """Manually send the sample (alternative to the context manager).
+
+        Raises if any buffer views are still open — release all `memoryview` /
+        numpy references first."""
+
+    def as_buffer(self) -> "SampleBuffer":
+        """Return a `SampleBuffer` exposing the pre-allocated memory via Python's
+        buffer protocol (writable, zero-copy). The same instance is returned on
+        every call."""
+
+    def as_memoryview(self) -> memoryview:
+        """Return a fresh writable `memoryview` over the pre-allocated memory
+        (zero-copy). Release it before calling :meth:`send`."""
+
+    def __enter__(self) -> "SampleBuffer": ...
+    def __exit__(
+        self, exc_type: typing.Any, exc_value: typing.Any, traceback: typing.Any
+    ) -> bool: ...
+
+# Not importable from `dora`: only obtained from :class:`SampleHandler`.
+@typing.final
+@typing.type_check_only
+class SampleBuffer:
+    """The pre-allocated memory of a :class:`SampleHandler`, exposed via the
+    buffer protocol (`memoryview(buf)`, `numpy.frombuffer(buf)`, ...)."""
+
+    def __buffer__(self, flags: int, /) -> memoryview: ...
 
 @typing.final
 class Ros2Context:
@@ -440,9 +521,7 @@ class Ros2Node:
 
     warnings::
     - Dora ROS2 bridge functionality is considered **unstable**. It may be changed
-    at any point without it being considered a breaking change.
-    - There's a known issue about ROS2 nodes not being discoverable by ROS2
-    See: https://github.com/jhelovuo/ros2-client/issues/4"""
+    at any point without it being considered a breaking change."""
 
     def create_publisher(
         self, topic: dora.Ros2Topic, qos: dora.Ros2QosPolicies = None
@@ -487,6 +566,20 @@ class Ros2Node:
 
     def has_parameter(self, name: str) -> bool:
         """Whether a ROS2 parameter with the given name is declared."""
+
+    def create_parameter_client(
+        self, node: str, timeout_s: float = None
+    ) -> dora.Ros2ParameterClient:
+        """Create a client for the parameters of another ROS2 node, given its
+        fully qualified name (e.g. `/robot/arm`). Waits until the node's
+        parameter services are available, for up to `timeout_s` (default 20s).
+
+        ```python
+        arm = ros2_node.create_parameter_client("/robot/arm")
+        arm.get(["speed"])           # {"speed": 1.5}
+        arm.set({"speed": 2.0})      # [(True, "")]
+        arm.take_event()             # {"new": {}, "changed": {"speed": 2.0}, "deleted": []}
+        ```"""
 
     def create_topic(
         self, name: str, message_type: str, qos: dora.Ros2QosPolicies
@@ -647,6 +740,82 @@ class Ros2ServiceClient:
         """Return str(self)."""
 
 @typing.final
+class Ros2ParameterClient:
+    """A client for another ROS2 node's parameters. Create via
+    `Ros2Node.create_parameter_client`.
+
+    Each call blocks, with the GIL released, until the target answers or
+    `timeout_s` (default 30s) passes. Values are `bool`, `int`, `float`,
+    `str`, `bytes` or homogeneous lists of them, as for `set_parameter`.
+
+    warnings:
+    - Dora ROS2 bridge functionality is considered **unstable**. It may be changed
+    at any point without it being considered a breaking change."""
+
+    @property
+    def target(self) -> str:
+        """The target node's fully qualified name."""
+
+    def get(
+        self, names: typing.List[str], timeout_s: float = None
+    ) -> typing.Dict[str, typing.Optional[typing.Union[bool, int, float, str, bytes, list]]]:
+        """The values of `names`; `None` for a name the target does not have."""
+
+    def get_types(
+        self, names: typing.List[str], timeout_s: float = None
+    ) -> typing.Dict[str, str]:
+        """The type of each of `names` (`"bool"`, `"integer"`, `"double"`,
+        `"string"`, `"byte_array"`, `"bool_array"`, `"integer_array"`,
+        `"double_array"`, `"string_array"`, or `"not_set"` for a name the
+        target does not have)."""
+
+    def set(
+        self, values: dict, timeout_s: float = None
+    ) -> typing.List[typing.Tuple[bool, str]]:
+        """Set each of `values` on its own. Returns one `(successful, reason)`
+        per value, in order."""
+
+    def set_atomically(
+        self, values: dict, timeout_s: float = None
+    ) -> typing.Tuple[bool, str]:
+        """Set all of `values` or none of them. Returns `(successful, reason)`."""
+
+    def list(
+        self,
+        prefixes: typing.List[str] = None,
+        depth: int = 0,
+        timeout_s: float = None,
+    ) -> typing.List[str]:
+        """The target's parameter names under `prefixes` (all if empty), to
+        `depth` levels (0: no limit)."""
+
+    def describe(
+        self, names: typing.List[str], timeout_s: float = None
+    ) -> typing.Dict[str, dict]:
+        """The descriptor of each of `names`: a dict with `type`, `description`,
+        `additional_constraints`, `read_only`, `dynamic_typing`,
+        `integer_range` and `floating_point_range` (lists of
+        `(from, to, step)`), or `None` for a name the target does not have."""
+
+    def take_event(self) -> typing.Optional[dict]:
+        """The next change to the target's parameters, or `None` if none has
+        arrived: a dict with `new` and `changed` (dicts of values) and
+        `deleted` (a list of names). Changes are kept as they arrive, up to
+        1024. A change made right after the client was created can be missed;
+        read current values with `get`."""
+
+    def next_event(self, timeout_s: float = None) -> typing.Optional[dict]:
+        """Wait for the next change to the target's parameters, like
+        `take_event`, for up to `timeout_s` (no limit if `None`). Returns
+        `None` if none came in time. Releases the GIL while it waits."""
+
+    def __repr__(self) -> str:
+        """Return repr(self)."""
+
+    def __str__(self) -> str:
+        """Return str(self)."""
+
+@typing.final
 class Ros2ServiceServer:
     """ROS2 service server. Create via `Ros2Node.create_service_server`.
 
@@ -763,7 +932,8 @@ class Ros2ActionServer:
 
         Returns the list of goal_id strings the client asked to cancel that this
         server still tracks (respond to each with `send_result(status="canceled")`),
-        or `None` on timeout."""
+        or `None` on timeout. On native Zenoh, a goal that an earlier request
+        already moved to canceling is not returned again."""
 
     def __repr__(self) -> str:
         """Return repr(self)."""

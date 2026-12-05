@@ -93,6 +93,8 @@ impl ClusterConfig {
             .with_context(|| format!("failed to read `{}`", path.display()))?;
         let config: Self = serde_yaml::from_str(&raw)
             .with_context(|| format!("failed to parse `{}`", path.display()))?;
+        dora_core::descriptor::reject_duplicate_keys(raw.as_bytes())
+            .with_context(|| format!("failed to parse `{}`", path.display()))?;
         config.validate()?;
         Ok(config)
     }
@@ -271,8 +273,8 @@ impl ClusterConfig {
                         *id,
                         format!(
                             " --zenoh-listen {} --zenoh-connect {}",
-                            SocketAddr::new(*addr, *port),
-                            peers.join(",")
+                            super::quote_endpoint(SocketAddr::new(*addr, *port)),
+                            super::quote_endpoint(peers.join(","))
                         ),
                     )
                 })
@@ -463,6 +465,20 @@ mod tests {
         assert_eq!(
             cfg.machines[0].labels.get("arch").map(|s| s.as_str()),
             Some("arm64")
+        );
+    }
+
+    /// A repeated label key must fail instead of silently keeping only the
+    /// last value.
+    #[test]
+    fn reject_repeated_label_key() {
+        let f = write_yaml(
+            "coordinator:\n  addr: 10.0.0.1\nmachines:\n  - id: a\n    host: 10.0.0.2\n    labels:\n      gpu: \"true\"\n      gpu: \"false\"\n",
+        );
+        let err = ClusterConfig::load(f.path()).unwrap_err();
+        assert!(
+            format!("{err:#}").contains(r#"duplicate entry with key "gpu""#),
+            "unexpected error: {err:#}"
         );
     }
 
@@ -701,11 +717,11 @@ mod tests {
         };
         assert_eq!(
             args.get("a").map(String::as_str),
-            Some(" --zenoh-listen 100.64.0.2:5456 --zenoh-connect tcp/100.64.0.3:5456")
+            Some(" --zenoh-listen '100.64.0.2:5456' --zenoh-connect 'tcp/100.64.0.3:5456'")
         );
         assert_eq!(
             args.get("b").map(String::as_str),
-            Some(" --zenoh-listen 100.64.0.3:5456 --zenoh-connect tcp/100.64.0.2:5456")
+            Some(" --zenoh-listen '100.64.0.3:5456' --zenoh-connect 'tcp/100.64.0.2:5456'")
         );
     }
 
@@ -723,9 +739,9 @@ mod tests {
         let ZenohMesh::Derived(args) = config.zenoh_mesh_args() else {
             panic!("both machines have addresses, so the mesh must derive");
         };
-        assert!(args["a"].contains("--zenoh-listen 100.64.0.2:5456"));
-        assert!(args["a"].contains("--zenoh-connect tcp/100.64.0.2:5457"));
-        assert!(args["b"].contains("--zenoh-listen 100.64.0.2:5457"));
+        assert!(args["a"].contains("--zenoh-listen '100.64.0.2:5456'"));
+        assert!(args["a"].contains("--zenoh-connect 'tcp/100.64.0.2:5457'"));
+        assert!(args["b"].contains("--zenoh-listen '100.64.0.2:5457'"));
     }
 
     // A machine dora cannot address leaves the cluster unmeshed rather than
@@ -794,10 +810,10 @@ mod tests {
         let ZenohMesh::Derived(args) = config.zenoh_mesh_args() else {
             panic!("distinct ports must derive");
         };
-        assert!(args["a"].contains("--zenoh-listen 100.64.0.2:5456"));
-        assert!(args["a"].contains("--zenoh-connect tcp/100.64.0.2:5457"));
-        assert!(args["b"].contains("--zenoh-listen 100.64.0.2:5457"));
-        assert!(args["b"].contains("--zenoh-connect tcp/100.64.0.2:5456"));
+        assert!(args["a"].contains("--zenoh-listen '100.64.0.2:5456'"));
+        assert!(args["a"].contains("--zenoh-connect 'tcp/100.64.0.2:5457'"));
+        assert!(args["b"].contains("--zenoh-listen '100.64.0.2:5457'"));
+        assert!(args["b"].contains("--zenoh-connect 'tcp/100.64.0.2:5456'"));
     }
 
     // The rendezvous and the mesh answer the same question two ways; setting

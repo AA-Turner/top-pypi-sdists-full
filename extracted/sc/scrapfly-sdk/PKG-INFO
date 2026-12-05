@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: scrapfly-sdk
-Version: 2.0.0
+Version: 2.1.0
 Summary: Scrapfly SDK for Scrapfly
 Home-page: https://github.com/scrapfly/python-sdk
 Author: Scrapfly
@@ -74,28 +74,28 @@ Provides-Extra: browser-use
 Requires-Dist: playwright>=1.40.0; extra == "browser-use"
 Requires-Dist: browser-use; extra == "browser-use"
 Provides-Extra: all
-Requires-Dist: extruct; extra == "all"
-Requires-Dist: twine; extra == "all"
-Requires-Dist: pdoc3; extra == "all"
-Requires-Dist: wheel; extra == "all"
-Requires-Dist: lxml; extra == "all"
-Requires-Dist: setuptools; extra == "all"
-Requires-Dist: pip; extra == "all"
-Requires-Dist: flask>=2.3.3; extra == "all"
-Requires-Dist: colorama; extra == "all"
 Requires-Dist: msgpack>=1.0.0; extra == "all"
-Requires-Dist: scrapy>=2.11.1; extra == "all"
-Requires-Dist: brotli>=1.2.0; platform_python_implementation == "CPython" and extra == "all"
-Requires-Dist: soupsieve; extra == "all"
-Requires-Dist: browser-use; extra == "all"
-Requires-Dist: bumpversion; extra == "all"
-Requires-Dist: beautifulsoup4; extra == "all"
-Requires-Dist: playwright>=1.40.0; extra == "all"
 Requires-Dist: isort; extra == "all"
-Requires-Dist: backports.zstd>=1.0.0; python_version < "3.14" and extra == "all"
+Requires-Dist: twine; extra == "all"
+Requires-Dist: wheel; extra == "all"
+Requires-Dist: brotli>=1.2.0; platform_python_implementation == "CPython" and extra == "all"
 Requires-Dist: brotlicffi>=1.2.0.0; platform_python_implementation != "CPython" and extra == "all"
+Requires-Dist: backports.zstd>=1.0.0; python_version < "3.14" and extra == "all"
+Requires-Dist: extruct; extra == "all"
+Requires-Dist: colorama; extra == "all"
 Requires-Dist: readme_renderer; extra == "all"
+Requires-Dist: pdoc3; extra == "all"
+Requires-Dist: playwright>=1.40.0; extra == "all"
+Requires-Dist: lxml; extra == "all"
 Requires-Dist: sentry-sdk>=2.0.0; extra == "all"
+Requires-Dist: flask>=2.3.3; extra == "all"
+Requires-Dist: browser-use; extra == "all"
+Requires-Dist: pip; extra == "all"
+Requires-Dist: scrapy>=2.11.1; extra == "all"
+Requires-Dist: beautifulsoup4; extra == "all"
+Requires-Dist: setuptools; extra == "all"
+Requires-Dist: soupsieve; extra == "all"
+Requires-Dist: bumpversion; extra == "all"
 Dynamic: author
 Dynamic: author-email
 Dynamic: classifier

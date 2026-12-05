@@ -1623,10 +1623,7 @@ ConfigMachineName: TypeAlias = str
 
 
 class Health(TypedDict):
-    """The answer of /healthz and /readyz: the stable id of the gateway, its protocol
-    and the machine name that its operator set. A gateway without a name omits
-    machine_name. The answer also carries process counters that have no contract.
-    """
+    """The gateway ID, protocol and optional machine name."""
 
     status: Literal["ok"]
     id: str
@@ -1697,6 +1694,7 @@ class ProtocolInfo(TypedDict):
 class GatewayStatus(TypedDict):
     """The gateway status map. The engine adds fields."""
 
+    status: NotRequired[Literal["running", "stopped"]]
     id: NotRequired[str | None]
     pid: NotRequired[int | None]
     port: NotRequired[int | None]
@@ -1812,14 +1810,146 @@ class ProtocolCompatibility(TypedDict):
     upgrade: str | None
 
 
+class CapabilitiesFeaturesChat(TypedDict):
+    enabled: bool
+
+
+class AttachmentCapabilities(TypedDict):
+    enabled: bool
+    transport: Literal["inline-base64"]
+    media_types: list[str]
+    video_media_types: NotRequired[list[str]]
+    audio_media_types: NotRequired[list[str]]
+    max_files: int
+    max_file_bytes: int
+    max_video_bytes: int
+    max_audio_bytes: int
+
+
+class CapabilitySpeechModel(TypedDict):
+    status: str
+    progress: NotRequired[float]
+    phase: NotRequired[str]
+    error: NotRequired[str | None]
+
+
+class CapabilityVoiceEngine(TypedDict):
+    id: str
+    label: str | None
+    is_voice_import: NotRequired[bool]
+
+
+class CapabilityVoice(TypedDict):
+    enabled: bool
+    transcription: Literal["gateway-local"]
+    transport: Literal["audio/wav"]
+    is_async: bool
+    progress: Literal["sse"]
+    phases: list[str]
+    model: CapabilitySpeechModel
+    selected: str | None
+    progress_event: Literal["voice.job"]
+    engines: list[CapabilityVoiceEngine]
+
+
+class CapabilitySpeechVoice(TypedDict):
+    id: str
+    label: str
+    language: NotRequired[str]
+    license: NotRequired[str]
+    notice: NotRequired[str]
+    source_url: NotRequired[str]
+    is_opt_in: NotRequired[bool]
+    clip_text: NotRequired[str]
+    is_imported: NotRequired[bool]
+    model: NotRequired[CapabilitySpeechModel]
+    is_sample_ready: NotRequired[bool]
+    is_sample_preparable: NotRequired[bool]
+
+
+class CapabilitySpeechEngine(TypedDict):
+    id: str
+    label: str | None
+    is_voice_import: NotRequired[bool]
+    voices: NotRequired[list[CapabilitySpeechVoice]]
+
+
+class CapabilitySpeech(TypedDict):
+    is_enabled: bool
+    synthesis: Literal["gateway-local"]
+    transport: Literal["audio/wav"]
+    is_async: bool
+    progress: Literal["sse"]
+    phases: list[str]
+    model: CapabilitySpeechModel
+    selected: str | None
+    progress_event: Literal["speech.job"]
+    inline_max_chars: int
+    max_chars: int
+    engines: list[CapabilitySpeechEngine]
+
+
+class CapabilityPushApns(TypedDict):
+    is_available: bool
+    environment: str
+    topic: str | None
+    missing: list[str]
+    key_source: str
+
+
+class CapabilityPushFcm(TypedDict):
+    is_available: bool
+    project_id: str | None
+    source: str | None
+    missing: list[str]
+
+
+class CapabilityPushWebPush(TypedDict):
+    is_available: bool
+    application_server_key: str | None
+    subject: str
+    source: str | None
+    missing: list[str]
+
+
+class CapabilityPushRelay(TypedDict):
+    is_available: bool
+    url: str | None
+    source: str
+    is_insecure: bool
+
+
+class CapabilityPush(TypedDict):
+    is_available: bool
+    provider: str
+    environment: str
+    topic: str | None
+    missing: list[str]
+    apns: CapabilityPushApns
+    fcm: CapabilityPushFcm
+    web_push: CapabilityPushWebPush
+    relay: CapabilityPushRelay
+    devices: int
+
+
+class CapabilitiesFeatures(TypedDict):
+    chat: CapabilitiesFeaturesChat
+    attachments: AttachmentCapabilities
+    voice: CapabilityVoice
+    speech: CapabilitySpeech
+    push: CapabilityPush
+
+
 class Capabilities(TypedDict):
     version: int
     protocol: ProtocolInfo
     addresses: NotRequired[list[str]]
     compatibility: NotRequired[ProtocolCompatibility]
+    owner_turn_wait: NotRequired[bool]
+    session_create_client_extensions: NotRequired[bool]
     session_runtime_selection: NotRequired[bool]
     attachment_update_event: NotRequired[Literal["turn.attachment_updated"]]
-    features: dict[str, JSONValue]
+    features: CapabilitiesFeatures
 
 
 RuntimeRuntimeId: TypeAlias = str
@@ -2260,6 +2390,14 @@ class SessionMatch(TypedDict):
     reply_snippet: NotRequired[str | None]
 
 
+class SessionResume(TypedDict):
+    cursor: int
+    workspace: dict[str, JSONValue] | None
+    queued_turns: list[dict[str, JSONValue]]
+    queue_paused: JSONValue
+    running_client_id: str | None
+
+
 class SessionRecord(TypedDict):
     """The wire soul of one session: its stored record and its live gateway status.
     goal is null until an explicit /goal or SDK request creates it. List rows also
@@ -2308,6 +2446,7 @@ class SessionRecord(TypedDict):
     unread_answers: NotRequired[int]
     is_unread: NotRequired[bool]
     match: NotRequired[SessionMatch]
+    resume: NotRequired[SessionResume]
 
 
 class SessionRead(TypedDict):
@@ -2391,6 +2530,27 @@ class ProviderWindow(TypedDict):
     resets_at_ms: NotRequired[int]
 
 
+class ProviderLimitFooterCell(TypedDict):
+    """A cell for the compact footer. Display cells in rank order."""
+
+    rank: int
+    text: str
+    group_label: NotRequired[str]
+    grouped_text: NotRequired[str]
+
+
+class ProviderLimitPresentation(TypedDict):
+    """Quota display values set by the gateway. Display rows in rank order."""
+
+    rank: int
+    label: str
+    value: str
+    summary_text: str
+    is_exhausted: bool
+    percent_left: NotRequired[int]
+    footer: NotRequired[ProviderLimitFooterCell]
+
+
 class ProviderLimitRow(TypedDict):
     id: CommonNonBlankString
     label: CommonNonBlankString
@@ -2405,6 +2565,7 @@ class ProviderLimitRow(TypedDict):
     is_unlimited: bool
     note: NotRequired[str]
     window: NotRequired[ProviderWindow]
+    presentation: NotRequired[ProviderLimitPresentation]
 
 
 class ProviderResetCredits(TypedDict):
@@ -2420,6 +2581,7 @@ class ProviderResetCredits(TypedDict):
 
 class ProviderReportDynamic(TypedDict):
     limits: list[ProviderLimitRow]
+    quota_mark: NotRequired[str]
     reset_credits: NotRequired[ProviderResetCredits]
     note: NotRequired[str]
 
@@ -2486,14 +2648,34 @@ class RouterSelection(TypedDict):
 RouterPatch: TypeAlias = RouterSelection | RouterFleet
 
 
+class SessionShelfRest(TypedDict):
+    """The sessions of one group that a session list with `shelf_limit` does not send.
+    An archived session counts only in `sessions`.
+    """
+
+    group_id: str
+    sessions: int
+    live: int
+    awaiting: int
+    unread: int
+    stopped: int
+
+
 class SessionList(TypedDict):
     sessions: list[SessionRecord]
     session_groups: NotRequired[list[SessionGroupRecord]]
     session_group_page: NotRequired[SessionGroupPage]
+    grouped: NotRequired[list[SessionRecord] | None]
+    grouped_rest: NotRequired[list[SessionShelfRest]]
     total: NotRequired[int]
     limit: NotRequired[int | None]
     has_more: NotRequired[bool]
     next_cursor: NotRequired[str | None]
+
+
+class SessionCreatedResume(TypedDict):
+    cursor: int
+    workspace: dict[str, JSONValue] | None
 
 
 class SessionCreated(TypedDict):
@@ -2510,6 +2692,7 @@ class SessionCreated(TypedDict):
     workspace_id: str | None
     group_id: str | None
     origin: SessionOrigin
+    resume: NotRequired[SessionCreatedResume]
 
 
 ActivityPage: TypeAlias = dict[str, JSONValue]
@@ -2956,6 +3139,10 @@ class TaskStatus(TypedDict):
     record: NotRequired[AgentsRecord]
 
 
+class TaskLog(TypedDict):
+    lines: list[str] | None
+
+
 class TaskCancel(TypedDict):
     requested: bool
     reason: NotRequired[Literal["already_ended", "already_requested"]]
@@ -3144,6 +3331,7 @@ class AgentsTeamClock(TypedDict):
 class SubscriptionReady(TypedDict):
     type: Literal["subscription.ready"]
     session_id: str
+    audit_after_ms: NotRequired[int]
     cursor: int
     current_turn_id: str | None
     is_live: bool
@@ -3404,6 +3592,7 @@ SessionSuggestions: TypeAlias = list[JSONValue]
 class TranscriptTurnsItem(TypedDict):
     turn_id: str
     iterations: list[dict[str, JSONValue]]
+    trace_revision: NotRequired[str]
     council: NotRequired[TurnCouncil | None]
 
 
@@ -3417,6 +3606,9 @@ class TranscriptRecord(TypedDict):
 class TurnList(TypedDict):
     turns: list[TurnRecord]
     queue_paused: NotRequired[None | QueuePausedMarker]
+
+
+OwnerTurnWaitTimeout: TypeAlias = None
 
 
 class TurnAttachments(TypedDict):
@@ -3434,7 +3626,9 @@ class TurnAttachmentLink(TypedDict):
 
 
 class TurnTrace(TypedDict):
-    iterations: list[dict[str, JSONValue]]
+    iterations: list[dict[str, JSONValue]] | None
+    prefix_revision: NotRequired[str]
+    trace_revision: NotRequired[str]
 
 
 class SessionUsageUsageExtensions(TypedDict):
@@ -3502,7 +3696,19 @@ class SdkInputCreated(TypedDict):
     request_id: str
 
 
-ViewLog: TypeAlias = dict[str, JSONValue]
+ViewLog = TypedDict(
+    "ViewLog",
+    {
+        "node_id": "str",
+        "from": "int",
+        "matched": "int",
+        "total": "int",
+        "lines": "list[str]",
+        "line_numbers": "list[int]",
+        "page_offsets": "NotRequired[list[int | None]]",
+        "line_tones": "NotRequired[list[ViewTone | None]]",
+    },
+)
 
 
 McpAppRpcAnswer: TypeAlias = JSONValue
@@ -4920,6 +5126,7 @@ class SpeechInvalidatedData(TypedDict):
 class SubscriptionReadyData(TypedDict):
     """The `data` of an event of type `subscription.ready`."""
 
+    audit_after_ms: NotRequired[int]
     current_turn_id: str | None
     is_live: bool
     server_time_ms: int
@@ -5163,6 +5370,7 @@ class TurnStartedData(TypedDict):
 class ViewCloseData(TypedDict):
     """The `data` of an event of type `view.close`."""
 
+    record_turn_id: NotRequired[str | None]
     schema: int
     ts: int
 
@@ -5345,6 +5553,7 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/sessions/:sid/suggest": "SessionSuggestions",
     "GET /v1/sessions/:sid/tasks": "TaskList",
     "GET /v1/sessions/:sid/tasks/:task-id": "TaskStatus",
+    "GET /v1/sessions/:sid/tasks/:task-id/log": "TaskLog",
     "GET /v1/sessions/:sid/trajectory.json": "SessionAtif",
     "GET /v1/sessions/:sid/transcript": "TranscriptRecord",
     "GET /v1/sessions/:sid/turns": "TurnList",

@@ -7,7 +7,7 @@ name = "pyedb"
 dynamic = ["version"]
 description = "Higher-Level Pythonic Ansys Electronics Data Base"
 readme = "README.md"
-requires-python = ">=3.10,<4"
+requires-python = ">=3.12,<4"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{name = "ANSYS, Inc.", email = "pyansys.core@ansys.com"}]
@@ -17,11 +17,10 @@ classifiers = [
     "Intended Audience :: Science/Research",
     "Topic :: Scientific/Engineering :: Information Analysis",
     "Operating System :: OS Independent",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
-    "Programming Language :: Python :: 3.14"
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15"
 ]
 
 dependencies = [
@@ -101,7 +100,6 @@ tests = [
     "pytest>=7.4.0,<9.3",
     "pytest-cov>=4.0.0,<7.2",
     "pytest-xdist>=3.5.0,<3.9",
-    "pytest-rerunfailures>=14.0,<17",
 ]
 
 [project.entry-points."pyaedt.cli"]
@@ -292,11 +290,6 @@ markers = [
     "no_licence: mark test that do not need a licence."
 ]
 testpaths = "tests"
-# Automatically retry flaky tests up to 2 times with a 10-second delay between
-# attempts.  This catches transient gRPC/filesystem race conditions without
-# masking real failures (a test must fail 6 times in a row to be reported).
-reruns = 1
-reruns_delay = 10
 #addopts = "-ra --cov=src/pyedb --cov-report html:.cov/html --cov-report xml:.cov/xml --cov-report term -vv"
 
 [tool.numpydoc_validation]

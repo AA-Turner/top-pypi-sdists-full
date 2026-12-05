@@ -10,7 +10,7 @@ use dora_message::{
     node_to_daemon::Timestamped,
 };
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::{
         Arc,
         atomic::{self, AtomicU32, AtomicU64},
@@ -29,6 +29,12 @@ pub(crate) const MIN_METRICS_WINDOW_SECS: f64 = 0.1;
 pub(crate) struct NodeSnapshot {
     node_id: NodeId,
     pid: Option<Arc<AtomicU32>>,
+    /// The node's `RunningNode::spawned_at`: when its current process was
+    /// spawned (millis since epoch), `0` while it is in restart backoff. The
+    /// restart loop leaves `pid` at the exited process's value until a
+    /// successor spawns, so this is what tells a live incarnation from a
+    /// stale PID (dora-rs/dora#4196).
+    spawned_at: Arc<AtomicU64>,
     restart_count: Arc<AtomicU32>,
     restarts_disabled: bool,
     broken_inputs: Vec<String>,
@@ -60,10 +66,8 @@ pub(crate) struct DataflowMetricsSnapshot {
 /// started, which divided by a two-second window is a large one-sample spike.
 ///
 /// Holding all three in one mutex is what keeps that pairing honest: a
-/// collection takes the whole state at once, so a concurrent collection starts
-/// from `Default` — an empty `System` *and* an empty baseline — and reports no
-/// rate, rather than dividing one collection's total-since-start bytes by the
-/// other's plausible-looking window.
+/// collection holds the lock from the moment it takes the state out until it
+/// puts the refreshed one back, so no other collection can run in between.
 #[derive(Default)]
 pub(crate) struct MetricsState {
     /// The sysinfo handle whose per-process counters the deltas come from.
@@ -174,12 +178,38 @@ fn metrics_refresh_kind() -> sysinfo::ProcessRefreshKind {
 }
 
 /// Parent -> children edges for every process in `sys`.
-fn child_process_map(sys: &sysinfo::System) -> HashMap<sysinfo::Pid, Vec<sysinfo::Pid>> {
+pub(crate) fn child_process_map(sys: &sysinfo::System) -> HashMap<sysinfo::Pid, Vec<sysinfo::Pid>> {
+    parent_edges(
+        sys.processes()
+            .iter()
+            .map(|(pid, process)| (*pid, process.parent(), process.start_time())),
+    )
+}
+
+/// Parent -> children edges from `(pid, parent, start_time)` triples.
+///
+/// A recorded parent pid can be stale: Windows does not re-parent an orphan,
+/// so a process whose parent exited still names that pid, and a node spawned
+/// later may reuse it. Such an edge can close a cycle (the daemon, whose
+/// launching `dora up` has exited, becomes a child of its own node), and the
+/// descendant walk then counted the daemon and every sibling under the node.
+/// A real child cannot start before its parent, so an edge to an older
+/// process is dropped. Start times have one-second resolution, so a stale
+/// edge within the same second survives; [`descendants`] still terminates.
+/// A start time of `0` means unknown (sysinfo reports it for a process it
+/// cannot open on Windows), so such a child keeps its edge.
+fn parent_edges(
+    processes: impl IntoIterator<Item = (sysinfo::Pid, Option<sysinfo::Pid>, u64)>,
+) -> HashMap<sysinfo::Pid, Vec<sysinfo::Pid>> {
+    let processes: Vec<_> = processes.into_iter().collect();
+    let start_times: HashMap<_, _> = processes.iter().map(|&(pid, _, t)| (pid, t)).collect();
     let mut children_map: HashMap<sysinfo::Pid, Vec<sysinfo::Pid>> = HashMap::new();
-    for (pid, process) in sys.processes() {
-        if let Some(parent) = process.parent() {
-            children_map.entry(parent).or_default().push(*pid);
+    for (pid, parent, start) in processes {
+        let Some(parent) = parent else { continue };
+        if start != 0 && start_times.get(&parent).is_some_and(|&p| start < p) {
+            continue;
         }
+        children_map.entry(parent).or_default().push(pid);
     }
     children_map
 }
@@ -202,29 +232,98 @@ fn aggregate_process_tree(
     let mut disk = DiskDelta::default();
     disk.add(previous_processes, pid, process);
 
-    // Recursively aggregate all descendants.
-    let mut stack = vec![pid];
-    while let Some(parent) = stack.pop() {
-        if let Some(kids) = children_map.get(&parent) {
-            for &child_pid in kids {
-                if let Some(child) = sys.processes().get(&child_pid) {
-                    cpu_usage += child.cpu_usage();
-                    memory_bytes += child.memory();
-                    disk.add(previous_processes, child_pid, child);
-                }
-                stack.push(child_pid);
-            }
+    for child_pid in descendants(children_map, pid) {
+        if let Some(child) = sys.process(child_pid) {
+            cpu_usage += child.cpu_usage();
+            memory_bytes += child.memory();
+            disk.add(previous_processes, child_pid, child);
         }
     }
 
     Some((cpu_usage, memory_bytes, disk))
 }
 
+/// Every descendant of `root` in `children_map`, each listed once.
+///
+/// The edges can contain a cycle (see [`parent_edges`]), so the walk keeps a
+/// visited set; without it a cycle looped forever while growing the stack.
+pub(crate) fn descendants(
+    children_map: &HashMap<sysinfo::Pid, Vec<sysinfo::Pid>>,
+    root: sysinfo::Pid,
+) -> Vec<sysinfo::Pid> {
+    let mut visited = HashSet::from([root]);
+    let mut found = Vec::new();
+    let mut stack = vec![root];
+    while let Some(parent) = stack.pop() {
+        for &child in children_map.get(&parent).into_iter().flatten() {
+            if visited.insert(child) {
+                found.push(child);
+                stack.push(child);
+            }
+        }
+    }
+    found
+}
+
+/// Every descendant of an exited `root` process, bounded by the leader's recorded start time.
+///
+/// On Windows, child processes retain their parent PID even after the parent exits,
+/// and the OS does not re-parent them. If an unrelated process originally had `root`
+/// as its PID before this node was spawned, that stale child still lists `root` as
+/// its parent.
+///
+/// To filter out stale children, direct children of `root` must have started at or
+/// after `root_start_time` (unless start time is 0/unknown), and must never include
+/// `own_pid`. Descendants below direct children are already protected by [`parent_edges`]
+/// because their parents are still alive in `processes`.
+#[cfg_attr(unix, allow(dead_code))]
+pub(crate) fn bounded_descendants_for_exited_root(
+    processes: impl IntoIterator<Item = (sysinfo::Pid, Option<sysinfo::Pid>, u64)>,
+    root: sysinfo::Pid,
+    root_start_time: u64,
+    own_pid: sysinfo::Pid,
+) -> Vec<sysinfo::Pid> {
+    let processes: Vec<_> = processes.into_iter().collect();
+    let start_times: HashMap<_, _> = processes.iter().map(|&(pid, _, t)| (pid, t)).collect();
+    let children_map = parent_edges(processes);
+
+    let mut visited = HashSet::from([root, own_pid]);
+    let mut found = Vec::new();
+    let mut stack = Vec::new();
+
+    // Direct children of `root` must start at or after `root_start_time` and not be `own_pid`.
+    for &child in children_map.get(&root).into_iter().flatten() {
+        if child == own_pid {
+            continue;
+        }
+        let child_start = start_times.get(&child).copied().unwrap_or(0);
+        if child_start != 0 && root_start_time != 0 && child_start < root_start_time {
+            continue;
+        }
+        if visited.insert(child) {
+            found.push(child);
+            stack.push(child);
+        }
+    }
+
+    // Traverse deeper descendants (their edges were already checked by parent_edges).
+    while let Some(parent) = stack.pop() {
+        for &child in children_map.get(&parent).into_iter().flatten() {
+            if visited.insert(child) {
+                found.push(child);
+                stack.push(child);
+            }
+        }
+    }
+
+    found
+}
+
 /// Collect and send metrics in the background. Errors are returned to the
 /// caller (the spawned task logs them).
 pub(crate) async fn collect_and_send_metrics_bg(
     dataflows: Vec<DataflowMetricsSnapshot>,
-    metrics_state: Arc<std::sync::Mutex<MetricsState>>,
+    metrics_state: Arc<tokio::sync::Mutex<MetricsState>>,
     sender: coordinator::CoordinatorSender,
     daemon_id: DaemonId,
     clock: Arc<uhlc::HLC>,
@@ -236,8 +335,10 @@ pub(crate) async fn collect_and_send_metrics_bg(
         .iter()
         .any(|df| df.nodes.iter().any(|n| n.pid.is_some()));
 
-    // Refresh sysinfo on a blocking thread if any nodes are running. `try_lock`
-    // skips the cycle when a previous collection is still in progress.
+    // Refresh sysinfo on a blocking thread if any nodes are running. The owned
+    // guard is held for the whole collection, so a tick that lands while the
+    // previous one is still running fails `try_lock_owned` and skips its cycle
+    // instead of starting a second full scan from an empty `System`.
     //
     // Taking the whole `MetricsState` (see its docs) keeps each delta together
     // with the window and the observed-process set that make it meaningful.
@@ -248,18 +349,18 @@ pub(crate) async fn collect_and_send_metrics_bg(
     // rather than clearing it: nothing refreshed, so the stored baseline still
     // describes the stored `System`, and the next refresh's delta and window
     // both simply span the longer gap.
+    let mut collection = None;
     let (refreshed_state, refresh_window, previous_processes) = if has_any_running {
+        let Ok(mut guard) = metrics_state.try_lock_owned() else {
+            tracing::debug!("metrics: skipping, previous collection still running");
+            return Ok(());
+        };
         let MetricsState {
             system,
             last_refresh,
             processes: previous_processes,
-        } = match metrics_state.try_lock() {
-            Ok(mut guard) => std::mem::take(&mut *guard),
-            Err(_) => {
-                tracing::debug!("metrics: skipping, previous collection still running");
-                return Ok(());
-            }
-        };
+        } = std::mem::take(&mut *guard);
+        collection = Some(guard);
         let refresh_kind = metrics_refresh_kind();
         match tokio::task::spawn_blocking(move || {
             let mut system = system;
@@ -307,8 +408,29 @@ pub(crate) async fn collect_and_send_metrics_bg(
 
             for node in &df.nodes {
                 if let Some(pid_arc) = node.pid.as_ref() {
+                    // Load `spawned_at` before `pid`: `spawn_inner` publishes
+                    // the PID first, so seeing a non-zero `spawned_at` here
+                    // guarantees the `pid` load below is that incarnation's
+                    // (or a later one's), never its predecessor's
+                    // (dora-rs/dora#4271).
+                    let spawned_at = node.spawned_at.load(atomic::Ordering::Acquire);
                     let pid = pid_arc.load(atomic::Ordering::Acquire);
                     let sys_pid = Pid::from_u32(pid);
+                    // `pid` keeps the exited process's value while the node
+                    // is in restart backoff or after a failed respawn, and
+                    // the OS may have recycled it into an unrelated process.
+                    // `spawned_at` is `0` exactly then (reset in
+                    // `restart_loop`, set only after a successful spawn), so
+                    // leave the node to the second pass (dora-rs/dora#4196).
+                    //
+                    // This deliberately does not compare the process's start
+                    // time against `spawned_at`: sysinfo derives start times
+                    // from a boot time read once per `System`, so after a
+                    // wall-clock step (NTP on a board without an RTC) every
+                    // live node would look recycled.
+                    if pid == 0 || spawned_at == 0 {
+                        continue;
+                    }
                     if let Some((cpu_usage, memory_bytes, disk)) =
                         aggregate_process_tree(sys, &children_map, &previous_processes, sys_pid)
                     {
@@ -349,7 +471,9 @@ pub(crate) async fn collect_and_send_metrics_bg(
                 let restart_count = node.restart_count.load(atomic::Ordering::Acquire);
                 let status = if node.restarts_disabled {
                     dora_message::daemon_to_coordinator::NodeStatus::Failed
-                } else if restart_count > 0 {
+                } else if restart_count > 0
+                    || (node.pid.is_some() && node.spawned_at.load(atomic::Ordering::Acquire) == 0)
+                {
                     dora_message::daemon_to_coordinator::NodeStatus::Restarting
                 } else {
                     continue;
@@ -423,11 +547,9 @@ pub(crate) async fn collect_and_send_metrics_bg(
     }
 
     // Return the refreshed System and its matching baseline to the shared mutex
-    // for the next cycle.
-    if let Some(state) = refreshed_state
-        && let Ok(mut guard) = metrics_state.lock()
-    {
-        *guard = state;
+    // for the next cycle; dropping the guard then lets the next one start.
+    if let (Some(state), Some(guard)) = (refreshed_state, collection.as_mut()) {
+        **guard = state;
     }
 
     Ok(())
@@ -454,6 +576,7 @@ impl Daemon {
                     .map(|(nid, rn)| NodeSnapshot {
                         node_id: nid.clone(),
                         pid: rn.pid.clone(),
+                        spawned_at: rn.spawned_at.clone(),
                         restart_count: rn.restart_count.clone(),
                         restarts_disabled: rn.restarts_disabled(),
                         broken_inputs: df
@@ -498,8 +621,166 @@ impl Daemon {
 }
 
 #[cfg(test)]
+mod descendant_tests {
+    use super::*;
+    use sysinfo::Pid;
+
+    /// Edges from `(pid, parent, start_time)`.
+    fn edges(processes: &[(u32, Option<u32>, u64)]) -> HashMap<Pid, Vec<Pid>> {
+        parent_edges(
+            processes
+                .iter()
+                .map(|&(p, parent, t)| (Pid::from_u32(p), parent.map(Pid::from_u32), t)),
+        )
+    }
+
+    fn sorted(mut pids: Vec<Pid>) -> Vec<u32> {
+        pids.sort();
+        pids.into_iter().map(Pid::as_u32).collect()
+    }
+
+    #[test]
+    fn walks_a_plain_tree() {
+        let children = edges(&[
+            (1, None, 1),
+            (2, Some(1), 2),
+            (3, Some(1), 2),
+            (4, Some(2), 3),
+        ]);
+        assert_eq!(sorted(descendants(&children, Pid::from_u32(1))), [2, 3, 4]);
+    }
+
+    /// Node 10 reused the pid of the daemon's (20) exited parent, so the
+    /// recorded parents read node -> daemon -> node. The daemon started
+    /// first, so it is not the node's child.
+    #[test]
+    fn drops_a_stale_parent_edge_to_an_older_process() {
+        let children = edges(&[
+            (10, Some(20), 200),
+            (20, Some(10), 100),
+            (30, Some(20), 150),
+        ]);
+        assert!(descendants(&children, Pid::from_u32(10)).is_empty());
+        assert_eq!(sorted(descendants(&children, Pid::from_u32(20))), [10, 30]);
+    }
+
+    /// Start times cannot tell same-second processes apart, so the cycle
+    /// stays; the walk still ends and lists each process once, never the
+    /// root itself.
+    #[test]
+    fn a_cycle_ends_and_lists_each_process_once() {
+        let children = edges(&[(1, Some(2), 5), (2, Some(1), 5), (3, Some(2), 5)]);
+        assert_eq!(sorted(descendants(&children, Pid::from_u32(1))), [2, 3]);
+    }
+
+    /// sysinfo reports a start time of `0` for a process it cannot open
+    /// (Windows), which is unknown, not older than its parent: the child and
+    /// its own children stay counted.
+    #[test]
+    fn a_child_with_an_unknown_start_time_keeps_its_edge() {
+        let children = edges(&[(1, None, 5), (2, Some(1), 0), (3, Some(2), 6)]);
+        assert_eq!(sorted(descendants(&children, Pid::from_u32(1))), [2, 3]);
+    }
+}
+
+#[cfg(test)]
 mod disk_rate_tests {
     use super::*;
+
+    /// A collection must hold the metrics state for as long as it runs, so a
+    /// tick that lands meanwhile skips its cycle rather than starting a
+    /// second full scan from an empty `System`.
+    ///
+    /// The running collection is a real one, held up in `send_event` by a
+    /// full coordinator channel; on the old code the state was already free
+    /// again at that point.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_running_collection_holds_the_state_until_it_is_done() {
+        let state = Arc::new(tokio::sync::Mutex::new(MetricsState::default()));
+        let clock = Arc::new(uhlc::HLC::default());
+        let (sender, mut sent) = coordinator::CoordinatorSender::for_test();
+        let this_process = || {
+            vec![DataflowMetricsSnapshot {
+                dataflow_id: DataflowId::new_v4(),
+                nodes: vec![NodeSnapshot {
+                    node_id: NodeId::from("node".to_string()),
+                    pid: Some(Arc::new(AtomicU32::new(std::process::id()))),
+                    // Non-zero: the node has a live incarnation.
+                    spawned_at: Arc::new(AtomicU64::new(1)),
+                    restart_count: Arc::default(),
+                    restarts_disabled: false,
+                    broken_inputs: Vec::new(),
+                    pending_messages: 0,
+                }],
+                net_bytes_sent: Arc::default(),
+                net_bytes_received: Arc::default(),
+                net_messages_sent: Arc::default(),
+                net_messages_received: Arc::default(),
+                net_publish_failures: Arc::default(),
+            }]
+        };
+
+        // Fill the coordinator channel so the next send blocks.
+        let mut queued = 0;
+        while tokio::time::timeout(Duration::from_millis(50), sender.send_event(b"null"))
+            .await
+            .is_ok()
+        {
+            queued += 1;
+        }
+
+        let running = tokio::spawn(collect_and_send_metrics_bg(
+            this_process(),
+            state.clone(),
+            sender.clone(),
+            DaemonId::new(None),
+            clock.clone(),
+        ));
+        // Wait until it has refreshed and is blocked sending its metrics.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while state.try_lock().is_ok() {
+            assert!(
+                Instant::now() < deadline,
+                "the collection never took the metrics state"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(
+            state.try_lock().is_err(),
+            "the metrics state was released while the collection was still sending"
+        );
+
+        // A tick now skips: it finishes at once without queueing anything.
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            collect_and_send_metrics_bg(
+                this_process(),
+                state.clone(),
+                sender.clone(),
+                DaemonId::new(None),
+                clock.clone(),
+            ),
+        )
+        .await
+        .expect("an overlapping tick must skip, not wait")
+        .unwrap();
+
+        // Draining lets the running collection finish and release the state.
+        for _ in 0..queued {
+            sent.recv().await.unwrap();
+        }
+        running.await.unwrap().unwrap();
+        assert!(
+            sent.recv().await.is_some(),
+            "the running collection's metrics"
+        );
+        assert!(
+            sent.try_recv().is_err(),
+            "the overlapping tick must not have sent anything"
+        );
+        assert!(state.try_lock().is_ok());
+    }
 
     #[test]
     fn no_baseline_reports_no_rate() {
@@ -599,6 +880,40 @@ mod disk_rate_tests {
         assert!(!has_disk_baseline(&HashMap::new(), pid, start_time));
         // Having now been recorded, the *next* refresh's delta is a real one.
         assert!(has_disk_baseline(&snapshot, pid, start_time));
+    }
+
+    #[test]
+    fn bounded_descendants_drops_stale_parent_links() {
+        let root = sysinfo::Pid::from_u32(100);
+        let daemon = sysinfo::Pid::from_u32(1);
+        let root_start = 1000;
+
+        let processes = [
+            // Stale orphan that started before root existed (e.g. daemon launched by old dora up)
+            (daemon, Some(root), 500),
+            // Child of the stale orphan
+            (sysinfo::Pid::from_u32(2), Some(daemon), 550),
+            // Real direct child of root
+            (sysinfo::Pid::from_u32(200), Some(root), 1005),
+            // Grandchild through real child
+            (
+                sysinfo::Pid::from_u32(201),
+                Some(sysinfo::Pid::from_u32(200)),
+                1010,
+            ),
+            // Another stale orphan directly naming root
+            (sysinfo::Pid::from_u32(300), Some(root), 800),
+        ];
+
+        let found = bounded_descendants_for_exited_root(processes, root, root_start, daemon);
+        let mut found_pids: Vec<u32> = found.into_iter().map(|p| p.as_u32()).collect();
+        found_pids.sort_unstable();
+
+        assert_eq!(
+            found_pids,
+            vec![200, 201],
+            "must only return descendants that started at or after root and never own_pid"
+        );
     }
 }
 
@@ -768,6 +1083,180 @@ mod process_tree_tests {
         assert_eq!(
             memory_bytes, own_memory,
             "a single-threaded node must be counted exactly once"
+        );
+    }
+}
+
+#[cfg(test)]
+mod stale_pid_tests {
+    use super::*;
+    use dora_message::daemon_to_coordinator::{NodeMetrics, NodeStatus};
+
+    /// Run one metrics collection for a single node whose `pid` is the test
+    /// process itself and return what it reported for that node.
+    async fn sample_own_process(spawned_at: u64, restart_count: u32) -> NodeMetrics {
+        let state = Arc::new(tokio::sync::Mutex::new(MetricsState::default()));
+        let (sender, mut sent) = coordinator::CoordinatorSender::for_test();
+        let node_id = NodeId::from("node".to_string());
+        let snapshot = vec![DataflowMetricsSnapshot {
+            dataflow_id: DataflowId::new_v4(),
+            nodes: vec![NodeSnapshot {
+                node_id: node_id.clone(),
+                pid: Some(Arc::new(AtomicU32::new(std::process::id()))),
+                spawned_at: Arc::new(AtomicU64::new(spawned_at)),
+                restart_count: Arc::new(AtomicU32::new(restart_count)),
+                restarts_disabled: false,
+                broken_inputs: Vec::new(),
+                pending_messages: 0,
+            }],
+            net_bytes_sent: Arc::default(),
+            net_bytes_received: Arc::default(),
+            net_messages_sent: Arc::default(),
+            net_messages_received: Arc::default(),
+            net_publish_failures: Arc::default(),
+        }];
+
+        collect_and_send_metrics_bg(
+            snapshot,
+            state,
+            sender,
+            DaemonId::new(None),
+            Arc::new(uhlc::HLC::default()),
+        )
+        .await
+        .unwrap();
+
+        let msg = sent.recv().await.expect("metrics for the dataflow");
+        let envelope: serde_json::Value = serde_json::from_str(&msg).unwrap();
+        let msg: Timestamped<CoordinatorRequest> =
+            serde_json::from_value(envelope["params"].clone()).unwrap();
+        let CoordinatorRequest::Event {
+            event: DaemonEvent::NodeMetrics { mut metrics, .. },
+            ..
+        } = msg.inner
+        else {
+            panic!("expected a NodeMetrics event");
+        };
+        metrics.remove(&node_id).expect("metrics for the node")
+    }
+
+    /// dora-rs/dora#4196: a node in restart backoff whose stale PID now names
+    /// a live, unrelated process (here: the test process itself) must be
+    /// reported as `Restarting`, not as that process `Running`.
+    ///
+    /// This holds both on the first crash (`restart_count == 0`, during backoff
+    /// prior to attempt 1) and on subsequent restart attempts (`restart_count > 0`).
+    #[tokio::test]
+    async fn a_stale_pid_in_backoff_reports_restarting() {
+        let initial_crash = sample_own_process(0, 0).await;
+        assert_eq!(initial_crash.status, NodeStatus::Restarting);
+        assert_eq!(
+            initial_crash.pid, 0,
+            "the stale PID must not be reported on initial crash"
+        );
+
+        let subsequent_crash = sample_own_process(0, 1).await;
+        assert_eq!(subsequent_crash.status, NodeStatus::Restarting);
+        assert_eq!(
+            subsequent_crash.pid, 0,
+            "the stale PID must not be reported on subsequent crash"
+        );
+    }
+
+    /// A live node must stay `Running` even when its process's start time is
+    /// far older than `spawned_at`, as after a forward wall-clock step on a
+    /// board without an RTC: sysinfo's start times keep the stale boot time.
+    #[tokio::test]
+    async fn a_live_node_after_a_clock_step_reports_running() {
+        let an_hour_ahead = crate::node_communication::current_millis() + 3_600_000;
+        let node = sample_own_process(an_hour_ahead, 1).await;
+        assert_eq!(node.status, NodeStatus::Running);
+        assert_eq!(node.pid, std::process::id());
+    }
+
+    /// Dynamic nodes have no process spawned by the daemon (`pid: None`) and
+    /// must not be falsely reported as `Restarting`.
+    #[tokio::test]
+    async fn a_dynamic_node_without_pid_is_not_reported_as_restarting() {
+        let state = Arc::new(tokio::sync::Mutex::new(MetricsState::default()));
+        let (sender, mut sent) = coordinator::CoordinatorSender::for_test();
+        let node_id = NodeId::from("dynamic_node".to_string());
+        let snapshot = vec![DataflowMetricsSnapshot {
+            dataflow_id: DataflowId::new_v4(),
+            nodes: vec![NodeSnapshot {
+                node_id,
+                pid: None,
+                spawned_at: Arc::new(AtomicU64::new(0)),
+                restart_count: Arc::new(AtomicU32::new(0)),
+                restarts_disabled: false,
+                broken_inputs: Vec::new(),
+                pending_messages: 0,
+            }],
+            net_bytes_sent: Arc::default(),
+            net_bytes_received: Arc::default(),
+            net_messages_sent: Arc::default(),
+            net_messages_received: Arc::default(),
+            net_publish_failures: Arc::default(),
+        }];
+
+        collect_and_send_metrics_bg(
+            snapshot,
+            state,
+            sender,
+            DaemonId::new(None),
+            Arc::new(uhlc::HLC::default()),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            sent.recv().await,
+            None,
+            "dynamic nodes without a PID must not be reported as Restarting"
+        );
+    }
+
+    /// A spawned node not in restart backoff (`spawned_at > 0, restart_count == 0`)
+    /// whose process is missing from the system refresh (e.g. during a refresh failure)
+    /// must not be falsely reported as `Restarting`.
+    #[tokio::test]
+    async fn a_spawned_node_not_in_backoff_is_not_reported_as_restarting_when_process_missing() {
+        let state = Arc::new(tokio::sync::Mutex::new(MetricsState::default()));
+        let (sender, mut sent) = coordinator::CoordinatorSender::for_test();
+        let node_id = NodeId::from("live_node".to_string());
+        let unused_pid = 99_999_999;
+        let snapshot = vec![DataflowMetricsSnapshot {
+            dataflow_id: DataflowId::new_v4(),
+            nodes: vec![NodeSnapshot {
+                node_id,
+                pid: Some(Arc::new(AtomicU32::new(unused_pid))),
+                spawned_at: Arc::new(AtomicU64::new(1)),
+                restart_count: Arc::new(AtomicU32::new(0)),
+                restarts_disabled: false,
+                broken_inputs: Vec::new(),
+                pending_messages: 0,
+            }],
+            net_bytes_sent: Arc::default(),
+            net_bytes_received: Arc::default(),
+            net_messages_sent: Arc::default(),
+            net_messages_received: Arc::default(),
+            net_publish_failures: Arc::default(),
+        }];
+
+        collect_and_send_metrics_bg(
+            snapshot,
+            state,
+            sender,
+            DaemonId::new(None),
+            Arc::new(uhlc::HLC::default()),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            sent.recv().await,
+            None,
+            "a spawned node with spawned_at > 0 must not be reported as Restarting in the second pass"
         );
     }
 }

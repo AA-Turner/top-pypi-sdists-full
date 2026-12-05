@@ -3,8 +3,8 @@ use crate::{common::handle_dataflow_result, session::DataflowSession};
 use dora_core::{
     descriptor::DescriptorExt,
     topics::{
-        DORA_COORDINATOR_PORT_WS_DEFAULT, DORA_DAEMON_LOCAL_LISTEN_PORT_DEFAULT,
-        DORA_DAEMON_LOCAL_LISTEN_PORT_ENV, DORA_ZENOH_CONFIG_OVERLAY_ENV, LOCALHOST, ZenohListen,
+        DORA_COORDINATOR_PORT_WS_DEFAULT, DORA_DAEMON_LOCAL_LISTEN_PORT_DEFAULT, LOCALHOST,
+        ZenohListen,
     },
 };
 
@@ -16,6 +16,7 @@ use std::{
     path::PathBuf,
 };
 use tokio::runtime::Builder;
+#[cfg(feature = "tracing")]
 use tracing::level_filters::LevelFilter;
 
 /// Parse `--worker-threads`, rejecting 0.
@@ -28,6 +29,37 @@ fn parse_worker_threads(s: &str) -> Result<usize, String> {
         Ok(0) => Err("worker threads must be at least 1".to_string()),
         Ok(n) => Ok(n),
         Err(err) => Err(err.to_string()),
+    }
+}
+
+/// Stack size of the thread that drives the daemon on Windows.
+///
+/// The daemon's future is large: in a debug build, polling it needs more than
+/// the 1 MiB stack Windows gives the main thread, and the process dies with
+/// `STATUS_STACK_OVERFLOW` (#4011; #1964 was the same failure in `dora run`).
+/// Linux and macOS give the main thread 8 MiB, where the daemon has always
+/// run, so the Windows thread gets the same. Only address space is reserved
+/// up front; pages are committed as the stack grows.
+#[cfg(windows)]
+const DAEMON_THREAD_STACK_SIZE: usize = 8 * 1024 * 1024;
+
+/// Runs `daemon` to completion: on Windows on a thread with
+/// `DAEMON_THREAD_STACK_SIZE`, elsewhere on the calling (main) thread, where
+/// it has always run and which `--rt`, `chrt -p` and `taskset -p` act on.
+fn drive_daemon(daemon: impl FnOnce() -> eyre::Result<()> + Send + 'static) -> eyre::Result<()> {
+    #[cfg(windows)]
+    {
+        std::thread::Builder::new()
+            .name("dora-daemon".into())
+            .stack_size(DAEMON_THREAD_STACK_SIZE)
+            .spawn(daemon)
+            .context("failed to spawn the daemon thread")?
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    }
+    #[cfg(not(windows))]
+    {
+        daemon()
     }
 }
 
@@ -156,27 +188,17 @@ pub struct Daemon {
 
 impl Executable for Daemon {
     fn execute(self) -> eyre::Result<()> {
-        if self.allow_shell_nodes {
-            // SAFETY: Called before spawning any threads (tokio runtime not yet built),
-            // so there are no concurrent reads of environment variables.
-            unsafe { std::env::set_var("DORA_ALLOW_SHELL_NODES", "true") };
-        }
-        // Export the listen port so dynamic nodes (and spawned child processes)
-        // can discover it via env var.
-        // SAFETY: Called before the tokio runtime is built (no threads yet).
-        unsafe {
-            std::env::set_var(
-                DORA_DAEMON_LOCAL_LISTEN_PORT_ENV,
-                self.local_listen_port.to_string(),
-            );
-        }
-        // Exported rather than passed down: the nodes this daemon spawns
-        // inherit it, so one flag configures the whole process tree the same
-        // way `ZENOH_CONFIG` does.
-        if let Some(overlay) = &self.zenoh_config_overlay {
-            // SAFETY: as above — no threads yet.
-            unsafe { std::env::set_var(DORA_ZENOH_CONFIG_OVERLAY_ENV, overlay) };
-        }
+        // Passed to the daemon rather than exported with `set_var`, which is
+        // unsound here: this is also library code (`lib_main_from_argv`, run
+        // from inside a Python interpreter), so other threads may be reading
+        // the environment. The daemon exports the port and the overlay to
+        // the nodes it spawns under the same variable names, so one flag
+        // still configures the whole process tree the way `ZENOH_CONFIG`
+        // does, and the port lets spawned nodes find the daemon.
+        let env_options = dora_daemon::EnvOptions::default()
+            .allow_shell_nodes(self.allow_shell_nodes)
+            .local_listen_port(self.local_listen_port)
+            .zenoh_config_overlay(self.zenoh_config_overlay.clone());
 
         let mut builder = Builder::new_multi_thread();
         builder.enable_all();
@@ -265,7 +287,10 @@ impl Executable for Daemon {
             )
             .context("failed to initialize tracing")?
         };
-        rt.block_on(async {
+        // `rt` itself stays here, so it is still dropped after `_guard`, whose
+        // drop flushes OTLP telemetry through it.
+        let runtime = rt.handle().clone();
+        drive_daemon(move || runtime.block_on(async move {
                 match self.run_dataflow {
                     Some(dataflow_path) => {
                         tracing::info!("Starting dataflow `{}`", dataflow_path.display());
@@ -323,15 +348,16 @@ impl Executable for Daemon {
                         }
                         drop(resolved_for_fingerprint);
 
-                        let result = dora_daemon::Daemon::run_dataflow(&dataflow_path,
+                        let result = dora_daemon::Daemon::run_dataflow_with(None, &dataflow_path,
                             dataflow_session.build_id, dataflow_session.local_build, dataflow_session.session_id, false,
                             LogDestination::Tracing, None, None, false, None,
                             descriptor_override,
+                            dora_daemon::RunDataflowOptions::default().env(env_options),
                         ).await?;
                         handle_dataflow_result(result, None)
                     }
                     None => {
-                        dora_daemon::Daemon::run_with_zenoh_listen(
+                        dora_daemon::Daemon::run_with_env_options(
                             SocketAddr::new(self.coordinator_addr, self.coordinator_port),
                             self.machine_id,
                             self.labels.unwrap_or_default(),
@@ -342,10 +368,11 @@ impl Executable for Daemon {
                                 connect: self.zenoh_connect,
                                 disable_multicast: self.zenoh_no_multicast,
                             },
+                            env_options,
                         ).await
                     }
                 }
-            })
+            }))
             .context("failed to run dora-daemon")
     }
 }

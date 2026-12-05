@@ -38,17 +38,17 @@ from blockether.vis._backend._streams import (
 from blockether.vis._backend._transport import (
     _LEASE_POLICY,
     _MIN_GATEWAY,
+    _OPERATIONS,
     _PROTOCOL,
-    _ROUTES,
     Response,
-    _decode_route,
     _duration,
     _field,
     _gateway_error,
     _segment,
 )
 from blockether.vis._binding import Binding
-from blockether.vis._wire import _LazyModule, to_wire
+from blockether.vis._contracts import schema
+from blockether.vis._wire import _LazyModule, compact_json_bytes, to_wire
 
 if TYPE_CHECKING:
     import httpx
@@ -57,14 +57,8 @@ if TYPE_CHECKING:
 else:
     httpx = _LazyModule("httpx")
 
-_OPERATIONS = {
-    (method.upper(), entry["path"]): spec
-    for entry in _ROUTES
-    if entry["audience"] == "sdk"
-    for method, spec in entry["operations"].items()
-}
 _LEASE_TIMEOUT = _LEASE_POLICY["keepalive_timeout_ms"] / 1000
-_MAX_FRAME = 1024 * 1024
+_MAX_FRAME = schema("gateway")["x-vis-sse-frame-max-bytes"]
 _GZIP_MIN_BYTES = 1024
 
 
@@ -114,14 +108,13 @@ def resolve(
     return request + ("?" + urlencode(query) if query else ""), operation
 
 
-def _preflight(method: str, route: str, options: Mapping[str, Any]) -> None:
-    resolve(
+def _resolve_options(
+    method: str, route: str, options: Mapping[str, Any]
+) -> tuple[str, Mapping[str, Any]]:
+    return resolve(
         method,
         route,
-        options.get("path"),
-        options.get("query"),
-        options.get("body"),
-        options.get("content"),
+        *(options.get(key) for key in ("path", "query", "body", "content")),
     )
 
 
@@ -153,7 +146,7 @@ async def _aupload_chunks(source: BinaryIO, length: int) -> AsyncIterator[bytes]
         yield chunk
 
 
-def protocol(caps: Any) -> None:
+def protocol(caps: Any) -> frozenset[str]:
     """Check that both peers support one protocol version."""
     peer = caps.get("protocol") if isinstance(caps, dict) else None
     if not isinstance(peer, dict):
@@ -166,6 +159,11 @@ def protocol(caps: Any) -> None:
         or minimum > _PROTOCOL
     ):
         raise errors.ProtocolError("incompatible gateway protocol")
+    return frozenset(
+        name
+        for name in ("session_create_client_extensions", "owner_turn_wait")
+        if caps.get(name) is True
+    )
 
 
 def check_status(status: int, content: bytes, token: str | None = None) -> None:
@@ -229,7 +227,7 @@ class _Frames:
                 self._cr = False
                 start = end + 1
                 continue
-            self._append(chunk[start:end])
+            self._append(chunk[start:end], newline=True)
             line = self._line
             self._line = bytearray()
             self._cr = chunk[end] == 13
@@ -255,8 +253,8 @@ class _Frames:
             self._cr = False
             self._append(chunk[start:])
 
-    def _append(self, part: bytes) -> None:
-        self._size += len(part) + 1
+    def _append(self, part: bytes, *, newline: bool = False) -> None:
+        self._size += len(part) + int(newline)
         if self._size > _MAX_FRAME:
             raise errors.ProtocolError("event frame exceeds 1 MiB")
         self._line.extend(part)
@@ -305,7 +303,13 @@ class GatewayBackend(RouteBackend):
         self._local_service: _LocalService | None = None
 
     def _options(
-        self, body: Any, content: bytes | None, timeout: float | None, stream: bool
+        self,
+        body: Any,
+        content: bytes | None,
+        timeout: float | None,
+        stream: bool,
+        *,
+        compact: bool = False,
     ) -> tuple[str | None, dict[str, Any]]:
         if self._closed:
             raise errors.TransportError("client is closed")
@@ -324,7 +328,10 @@ class GatewayBackend(RouteBackend):
         if body is not None:
             if content is not None:
                 raise ValueError("body and content are mutually exclusive")
-            content = json.dumps(to_wire(body), allow_nan=False).encode()
+            if compact:
+                content = body if isinstance(body, bytes) else compact_json_bytes(body)
+            else:
+                content = json.dumps(to_wire(body), allow_nan=False).encode()
             headers["Content-Type"] = "application/json"
             if self._is_remote and self._inflates and len(content) >= _GZIP_MIN_BYTES:
                 content = gzip.compress(content, 6, mtime=0)
@@ -338,6 +345,7 @@ class GatewayBackend(RouteBackend):
     def _note_lease(self, sent: str | None, response: httpx.Response) -> None:
         if sent and sent == self._lease:
             if response.headers.get(_LEASE_POLICY["unknown_header"]) == sent:
+                self._protocol_features = None
                 self._lease_lost = sent
                 self._wake.set()
             elif response.is_success:
@@ -378,22 +386,27 @@ class GatewayBackend(RouteBackend):
         upload = _aupload_chunks if is_async else _upload_chunks
         return upload(content, length)
 
-    def _exchange(
+    def _prepare_exchange(
         self,
         method: str,
         route: str,
+        resolved: tuple[str, Mapping[str, Any]],
         *,
-        path: Mapping[str, Any] | None = None,
-        query: Mapping[str, Any] | None = None,
         body: Any = None,
         content: bytes | BinaryIO | None = None,
         timeout: float | None = None,
         upload_sha256: str | None = None,
         upload_length: int | None = None,
-    ) -> Response:
-        target, _ = resolve(method, route, path, query, body, content)
+        path: Mapping[str, Any] | None = None,
+        query: Mapping[str, Any] | None = None,
+    ) -> tuple[str, str | None, dict[str, Any]]:
+        target, operation = resolved
         lease, options = self._options(
-            body, content if isinstance(content, bytes) else None, timeout, False
+            body,
+            content if isinstance(content, bytes) else None,
+            timeout,
+            False,
+            compact=operation.get("request_schema") == "client_call_result",
         )
         if content is not None:
             options["content"] = self._upload_options(
@@ -403,111 +416,58 @@ class GatewayBackend(RouteBackend):
                 options["headers"],
                 upload_sha256,
                 upload_length,
-                is_async=False,
+                is_async=self._is_async,
             )
+        return target, lease, options
+
+    def _send(
+        self, method: str, target: str, lease: str | None, options: dict[str, Any]
+    ) -> Response:
         with exchange_errors():
             pool = self._pool
             assert isinstance(pool, httpx.Client)
             response = pool.request(method, self._url + target, **options)
         return self._reply(lease, response)
 
-    async def _aexchange(
-        self,
-        method: str,
-        route: str,
-        *,
-        path: Mapping[str, Any] | None = None,
-        query: Mapping[str, Any] | None = None,
-        body: Any = None,
-        content: bytes | BinaryIO | None = None,
-        timeout: float | None = None,
-        upload_sha256: str | None = None,
-        upload_length: int | None = None,
+    async def _asend(
+        self, method: str, target: str, lease: str | None, options: dict[str, Any]
     ) -> Response:
-        target, _ = resolve(method, route, path, query, body, content)
-        lease, options = self._options(
-            body, content if isinstance(content, bytes) else None, timeout, False
-        )
-        if content is not None:
-            options["content"] = self._upload_options(
-                method,
-                route,
-                content,
-                options["headers"],
-                upload_sha256,
-                upload_length,
-                is_async=True,
-            )
         with exchange_errors():
             pool = self._pool
             assert isinstance(pool, httpx.AsyncClient)
             response = await pool.request(method, self._url + target, **options)
         return self._reply(lease, response)
 
+    def _exchange(self, method: str, route: str, **options: Any) -> Response:
+        resolved = _resolve_options(method, route, options)
+        return self._send(
+            method, *self._prepare_exchange(method, route, resolved, **options)
+        )
+
+    async def _aexchange(self, method: str, route: str, **options: Any) -> Response:
+        resolved = _resolve_options(method, route, options)
+        return await self._asend(
+            method, *self._prepare_exchange(method, route, resolved, **options)
+        )
+
     def request(self, method: str, route: str, **options: Any) -> Response:
         """Send one low-level request from Routes."""
-        _preflight(method, route, options)
+        resolved = _resolve_options(method, route, options)
         self.connect()
-        for sid in self._callback_sessions(route, options.get("path") or {}):
+        for sid in self._callback_sessions(method, route, options):
             self._pump(sid)
-        return self._exchange(method, route, **options)
+        return self._send(
+            method, *self._prepare_exchange(method, route, resolved, **options)
+        )
 
     async def arequest(self, method: str, route: str, **options: Any) -> Response:
         """Send one low-level request from AsyncRoutes."""
-        _preflight(method, route, options)
+        resolved = _resolve_options(method, route, options)
         await self.aconnect()
-        for sid in self._callback_sessions(route, options.get("path") or {}):
+        for sid in self._callback_sessions(method, route, options):
             await self._apump(sid)
-        return await self._aexchange(method, route, **options)
-
-    def _request(
-        self,
-        method: str,
-        path: str,
-        path_params: dict[str, Any],
-        query: dict[str, Any],
-        body: Any,
-        timeout: float | None,
-    ) -> Any:
-        operation = _OPERATIONS[(method, path)]
-        raw = operation["request"] == "binary"
-        return _decode_route(
-            path,
-            self.request(
-                method,
-                path,
-                path=path_params,
-                query=query,
-                body=None if raw else body,
-                content=body if raw else None,
-                timeout=timeout,
-            ),
-            operation,
-        )
-
-    async def _arequest(
-        self,
-        method: str,
-        path: str,
-        path_params: dict[str, Any],
-        query: dict[str, Any],
-        body: Any,
-        timeout: float | None,
-    ) -> Any:
-        operation = _OPERATIONS[(method, path)]
-        raw = operation["request"] == "binary"
-        return _decode_route(
-            path,
-            await self.arequest(
-                method,
-                path,
-                path=path_params,
-                query=query,
-                body=None if raw else body,
-                content=body if raw else None,
-                timeout=timeout,
-            ),
-            operation,
+        return await self._asend(
+            method, *self._prepare_exchange(method, route, resolved, **options)
         )
 
     def _stream(
@@ -668,19 +628,25 @@ class GatewayBackend(RouteBackend):
     def _lease_body(self) -> dict[str, str]:
         return {"kind": "python-sdk", "name": self.name}
 
-    def _set_lease(self, response: Response) -> None:
+    def _set_lease(
+        self, response: Response, features: frozenset[str] | None = None
+    ) -> None:
+        self._protocol_features = features
         self._lease = _field(response.json(), "client_id", str)
         self._lease_seen = time.monotonic()
         self._lease_lost = None
 
     def _connect_origin(self) -> None:
-        protocol(self._exchange("GET", "/v1/capabilities").json())
-        self._set_lease(self._exchange("POST", "/v1/clients", body=self._lease_body()))
+        features = protocol(self._exchange("GET", "/v1/capabilities").json())
+        self._set_lease(
+            self._exchange("POST", "/v1/clients", body=self._lease_body()), features
+        )
 
     async def _aconnect_origin(self) -> None:
-        protocol((await self._aexchange("GET", "/v1/capabilities")).json())
+        features = protocol((await self._aexchange("GET", "/v1/capabilities")).json())
         self._set_lease(
-            await self._aexchange("POST", "/v1/clients", body=self._lease_body())
+            await self._aexchange("POST", "/v1/clients", body=self._lease_body()),
+            features,
         )
 
     def connect(self) -> Self:
@@ -856,7 +822,7 @@ class GatewayBackend(RouteBackend):
             await self.aclose()
 
     def _release(self) -> None:
-        self._lease = self._token = None
+        self._lease = self._token = self._protocol_features = None
         for extensions in self._client_extensions.values():
             extensions.clear()
         self._client_extensions.clear()

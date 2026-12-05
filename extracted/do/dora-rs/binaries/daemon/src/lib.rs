@@ -17,7 +17,7 @@ use dora_core::{
         validate,
     },
     topics::{
-        DORA_DAEMON_LOCAL_LISTEN_PORT_DEFAULT, LOCALHOST, MulticastScouting,
+        DORA_DAEMON_LOCAL_LISTEN_PORT_ENV, LOCALHOST, MulticastScouting,
         open_zenoh_session_with_listen, validate_zenoh_listen, zenoh_bind_address_for,
     },
     uhlc::{self, HLC},
@@ -80,7 +80,7 @@ pub mod bench_support {
         Vec<mpsc::Receiver<Timestamped<NodeEvent>>>,
     ) {
         let descriptor = dora_message::descriptor::Descriptor::new(vec![]);
-        let mut df = RunningDataflow::new(Uuid::nil(), DaemonId::new(None), descriptor);
+        let mut df = RunningDataflow::new(Uuid::nil(), descriptor);
 
         let sender_id: NodeId = "sender".to_string().into();
         let output_id: DataId = "output".to_string().into();
@@ -165,13 +165,18 @@ mod shutdown;
 mod socket_stream_utils;
 mod spawn;
 #[cfg(test)]
+mod test_tracing;
+#[cfg(test)]
 mod tests;
 mod zenoh_bind;
 
-pub(crate) use debug_topic::{DebugSchemaCache, rebuild_debug_topic_stream, retain_debug_schema};
+pub(crate) use dora_core::debug_topic::{
+    DebugSchemaCache, prepare_debug_topic_frame, retain_published_schema,
+};
 pub(crate) use event_types::{
-    CONTROL_EVENT_HEADROOM, DaemonNodeEvent, DoraEvent, Event, InterDaemonEvent,
-    NODE_EVENT_CHANNEL_CAPACITY, OutputId, RunStatus, ZenohOutbound, send_with_timestamp,
+    CONTROL_EVENT_HEADROOM, DaemonNodeEvent, DoraEvent, Event, GAVE_UP_RECOVERY_ROOM,
+    InterDaemonEvent, NODE_EVENT_CHANNEL_CAPACITY, OutputId, RunStatus, ZenohOutbound,
+    send_timestamped, send_with_timestamp,
 };
 pub(crate) use fault_tolerance::{CascadingErrorCauses, FaultToleranceStats};
 pub(crate) use local_delivery::{
@@ -180,8 +185,8 @@ pub(crate) use local_delivery::{
 };
 pub(crate) use metrics::{METRICS_INTERVAL, MetricsState};
 pub(crate) use node_exit::{
-    finish_drain_grace, health_check_should_kill, is_sigkill_like_exit, is_sigterm_like_exit,
-    startup_timeout_should_kill,
+    finish_drain_grace, health_check_should_kill, health_check_silence_since, is_sigkill_like_exit,
+    is_sigterm_like_exit, startup_timeout_should_kill,
 };
 pub(crate) use running_dataflow::{
     FinishDataflowWhen, InputDeadline, ProcessHandle, ProcessOperation, RunningDataflow,
@@ -330,6 +335,53 @@ fn reclaim_extensions_of_exited_node(
     }
 }
 
+/// Settings that otherwise come from environment variables of the daemon's
+/// own process.
+///
+/// The `dora` CLI used to `std::env::set_var` these before starting the
+/// daemon, which is unsound once any other thread may read the environment —
+/// and the CLI is also a library (`dora_cli::lib_main_from_argv`, called from
+/// a running Python interpreter), so "no threads yet" cannot be promised.
+/// Passing them here instead is thread-safe. Each field left unset falls back
+/// to its environment variable, so setting the variable externally keeps
+/// working. Values set here are also handed to spawned nodes exactly as the
+/// inherited variable would have been.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct EnvOptions {
+    /// Allow `path: shell` nodes, as `DORA_ALLOW_SHELL_NODES=true` does.
+    /// `false` defers to the variable.
+    pub allow_shell_nodes: bool,
+    /// The dynamic-node port, as `DORA_DAEMON_LOCAL_LISTEN_PORT` sets it.
+    /// Exported to spawned nodes under that name. A coordinator-connected
+    /// daemon ([`Daemon::run_with_env_options`]) fills this in from the port it
+    /// listens on and rejects a different value.
+    pub local_listen_port: Option<u16>,
+    /// The zenoh config overlay file, as `DORA_ZENOH_CONFIG_OVERLAY` names it.
+    /// Used for the daemon's own session and exported to spawned nodes.
+    pub zenoh_config_overlay: Option<PathBuf>,
+}
+
+impl EnvOptions {
+    /// Sets [`Self::allow_shell_nodes`].
+    pub fn allow_shell_nodes(mut self, allow: bool) -> Self {
+        self.allow_shell_nodes = allow;
+        self
+    }
+
+    /// Sets [`Self::local_listen_port`].
+    pub fn local_listen_port(mut self, port: u16) -> Self {
+        self.local_listen_port = Some(port);
+        self
+    }
+
+    /// Sets [`Self::zenoh_config_overlay`].
+    pub fn zenoh_config_overlay(mut self, path: Option<PathBuf>) -> Self {
+        self.zenoh_config_overlay = path;
+        self
+    }
+}
+
 /// Optional behavior for [`Daemon::run_dataflow_with`].
 ///
 /// A struct rather than more positional parameters so that adding an
@@ -362,9 +414,17 @@ pub struct RunDataflowOptions {
     /// Drops on `drop_oldest` inputs never fail a run: those receivers chose
     /// to lose messages over stalling their producer.
     pub fail_on_lost_backpressure_messages: bool,
+    /// Settings that otherwise come from the process environment.
+    pub env: EnvOptions,
 }
 
 impl RunDataflowOptions {
+    /// Sets [`Self::env`].
+    pub fn env(mut self, env: EnvOptions) -> Self {
+        self.env = env;
+        self
+    }
+
     /// Sets [`Self::fail_on_lost_backpressure_messages`].
     pub fn fail_on_lost_backpressure_messages(mut self, fail: bool) -> Self {
         self.fail_on_lost_backpressure_messages = fail;
@@ -412,6 +472,11 @@ pub struct Daemon {
     pub(crate) machine_id: Option<String>,
     pub(crate) running: HashMap<DataflowId, RunningDataflow>,
     pub(crate) working_dir: HashMap<DataflowId, PathBuf>,
+    /// Nodes whose working directory differs from the dataflow's base
+    /// `working_dir` (a `deploy.working_dir`, or a git/hub clone dir). A
+    /// node's log is written under its own working directory, so `dora logs`
+    /// must look there; nodes absent from this map log under the base one.
+    pub(crate) node_log_dirs: HashMap<DataflowId, BTreeMap<NodeId, PathBuf>>,
     pub(crate) events_tx: mpsc::Sender<Timestamped<Event>>,
     pub(crate) coordinator_sender: Option<coordinator::CoordinatorSender>,
     pub(crate) last_coordinator_heartbeat: Instant,
@@ -453,6 +518,14 @@ pub struct Daemon {
     /// the `dora up` daemon, whose nodes are deliberately decoupled from it
     /// (#2029).
     pub(crate) bind_nodes_to_parent: bool,
+    /// Settings passed in place of environment variables; see [`EnvOptions`].
+    pub(crate) env_options: EnvOptions,
+    /// The dynamic-node port this daemon failed to listen on because another
+    /// process holds it, if so. A dynamic node of ours would connect to that
+    /// process instead (likely another daemon, which may hand it another
+    /// dataflow's config), so dataflows and nodes needing one are refused.
+    /// Always `None` for `dora run`, which fails outright instead (#3814).
+    pub(crate) dynamic_node_port_unavailable: Option<u16>,
     /// A `Destroy` that is holding its reply until this daemon's node
     /// processes are gone (#2980).
     pub(crate) pending_destroy: Option<PendingDestroy>,
@@ -464,7 +537,7 @@ pub struct Daemon {
     pub(crate) builds: BTreeMap<BuildId, BuildInfo>,
     pub(crate) git_manager: GitManager,
     /// Carry-over state for the `dora top` metrics sampler. See [`MetricsState`].
-    pub(crate) metrics_state: Arc<std::sync::Mutex<MetricsState>>,
+    pub(crate) metrics_state: Arc<tokio::sync::Mutex<MetricsState>>,
     /// Opaque, dataflow-scoped store for out-of-tree extensions. See
     /// `extension_table` and `docs/extensions.md`.
     pub(crate) extensions: ExtensionTable,
@@ -571,6 +644,27 @@ impl Daemon {
         local_listen_port: u16,
         zenoh: ZenohOptions,
     ) -> eyre::Result<()> {
+        Self::run_with_env_options(
+            coordinator_ws_addr,
+            machine_id,
+            labels,
+            local_listen_port,
+            zenoh,
+            EnvOptions::default(),
+        )
+        .await
+    }
+
+    /// Like [`Self::run_with_zenoh_listen`], with settings passed in place of
+    /// environment variables; see [`EnvOptions`].
+    pub async fn run_with_env_options(
+        coordinator_ws_addr: SocketAddr,
+        machine_id: Option<String>,
+        labels: BTreeMap<String, String>,
+        local_listen_port: u16,
+        zenoh: ZenohOptions,
+        env: EnvOptions,
+    ) -> eyre::Result<()> {
         Self::run_inner_with_builds(
             coordinator_ws_addr,
             machine_id,
@@ -578,6 +672,7 @@ impl Daemon {
             local_listen_port,
             zenoh,
             Default::default(),
+            env,
         )
         .await
     }
@@ -589,7 +684,19 @@ impl Daemon {
         local_listen_port: u16,
         zenoh: ZenohOptions,
         initial_builds: BTreeMap<BuildId, BuildInfo>,
+        mut env_options: EnvOptions,
     ) -> eyre::Result<()> {
+        // The daemon listens for dynamic nodes on `local_listen_port`, so that
+        // is the port its nodes must be told. A different explicit value would
+        // send them to some other process.
+        match env_options.local_listen_port {
+            None => env_options.local_listen_port = Some(local_listen_port),
+            Some(port) if port == local_listen_port => {}
+            Some(port) => eyre::bail!(
+                "EnvOptions::local_listen_port ({port}) differs from the port the \
+                 daemon listens on ({local_listen_port})"
+            ),
+        }
         let ZenohOptions {
             inter_daemon_peer,
             listen: zenoh_listen,
@@ -692,11 +799,12 @@ impl Daemon {
         // the whole loop so the channel stays open across reconnect gaps; each
         // iteration streams a clone of it.
         let (dynamic_node_events_tx, dynamic_node_events_rx) = flume::bounded(10);
-        let _listen_port = local_listener::spawn_listener_loop(
+        let listen_port = local_listener::spawn_listener_loop(
             (LOCALHOST, local_listen_port).into(),
             dynamic_node_events_tx,
         )
         .await?;
+        let dynamic_node_port_unavailable = listen_port.is_none().then_some(local_listen_port);
 
         loop {
             // Sized for bursts of inter-daemon events
@@ -793,7 +901,7 @@ impl Daemon {
                                     daemon_id.clone(),
                                 ),
                             };
-                            let (built, rx) = Self::build_daemon(
+                            let (mut built, rx) = Self::build_daemon(
                                 machine_id.clone(),
                                 Some(coordinator_sender),
                                 daemon_id,
@@ -822,8 +930,10 @@ impl Daemon {
                                 // nodes depend on: they survive coordinator
                                 // drops and reconnects on purpose (#2029).
                                 false,
+                                env_options.clone(),
                             )
                             .await?;
+                            built.dynamic_node_port_unavailable = dynamic_node_port_unavailable;
                             daemon = Some(built);
                             dora_events_rx = Some(rx);
                         }
@@ -969,6 +1079,7 @@ impl Daemon {
         let RunDataflowOptions {
             exit_when_nodes_finish,
             fail_on_lost_backpressure_messages,
+            env: env_options,
         } = options;
         let working_dir = dora_core::descriptor::canonicalize_working_dir(
             working_dir_override.as_deref(),
@@ -1018,12 +1129,14 @@ impl Daemon {
             .iter()
             .any(|(_n, resolved_nodes)| resolved_nodes.kind.dynamic());
         if has_dynamic_nodes {
-            // Spawn local listener for dynamic nodes
-            let _listen_port = local_listener::spawn_listener_loop(
-                (LOCALHOST, DORA_DAEMON_LOCAL_LISTEN_PORT_DEFAULT).into(),
-                events_tx,
-            )
-            .await?;
+            let port = local_listener::run_listen_port(
+                env_options
+                    .local_listen_port
+                    .map(|port| port.to_string())
+                    .or_else(|| std::env::var(DORA_DAEMON_LOCAL_LISTEN_PORT_ENV).ok())
+                    .as_deref(),
+            )?;
+            local_listener::spawn_run_listener(port, events_tx).await?;
         }
         let dynamic_node_events = events_rx.into_stream().map(|e| Timestamped {
             inner: Event::DynamicNode(e.inner),
@@ -1129,6 +1242,7 @@ impl Daemon {
             // the daemon find each other, so keep it on when the descriptor
             // declares any.
             !has_dynamic_nodes,
+            env_options,
         );
 
         let spawn_result = reply_rx
@@ -1195,6 +1309,7 @@ impl Daemon {
         health_check_interval_duration: Option<Duration>,
         inter_daemon_peer: Option<String>,
         disable_multicast: bool,
+        env_options: EnvOptions,
     ) -> eyre::Result<(DaemonRunResult, Arc<FaultToleranceStats>)> {
         // Single-shot path (`dora run`): build the daemon and run one event
         // loop. The reconnecting daemon binary instead builds the daemon once
@@ -1226,6 +1341,7 @@ impl Daemon {
             ZenohBind::Derived(LOCALHOST),
             disable_multicast,
             bind_nodes_to_parent,
+            env_options,
         )
         .await?;
         let ft_stats = daemon.ft_stats.clone();
@@ -1270,6 +1386,7 @@ impl Daemon {
         zenoh_bind: ZenohBind,
         disable_multicast: bool,
         bind_nodes_to_parent: bool,
+        env_options: EnvOptions,
     ) -> eyre::Result<(Self, mpsc::Receiver<Timestamped<Event>>)> {
         // Fold in `DORA_ZENOH_MULTICAST` so this is the daemon's *effective*
         // decision, not just its flag. The zenoh session honors the variable on
@@ -1320,9 +1437,13 @@ impl Daemon {
                 } else {
                     MulticastScouting::Allowed
                 },
+                config_overlay: env_options.zenoh_config_overlay.as_deref(),
             })
             .await
             .wrap_err("failed to open zenoh session")?;
+        // Lets another daemon's link-probe diagnostics, which list the zids it
+        // is linked to, be matched against this daemon (#3711).
+        tracing::info!("zenoh session open with id {}", zenoh_session.zid());
         // Same-host control notifications (`PeerMessage::Register`/`PeerMessage::Free`) go over
         // zenoh SHM: the payload stays in shared memory and peer daemons
         if requested_listen_endpoint.is_some() && zenoh_listen_endpoint.is_none() {
@@ -1377,6 +1498,7 @@ impl Daemon {
             .for_daemon(daemon_id.clone()),
             running: HashMap::new(),
             working_dir: HashMap::new(),
+            node_log_dirs: HashMap::new(),
             events_tx: dora_events_tx,
             coordinator_sender,
             last_coordinator_heartbeat: Instant::now(),
@@ -1396,6 +1518,8 @@ impl Daemon {
             zenoh_routable_addr: Some(zenoh_bind.addr()).filter(|addr| !addr.is_loopback()),
             disable_multicast,
             bind_nodes_to_parent,
+            env_options,
+            dynamic_node_port_unavailable: None,
             pending_destroy: None,
             zenoh_publish_tx,
             remote_daemon_events_tx,
@@ -1405,7 +1529,7 @@ impl Daemon {
             pool: dora_tensor_pool::daemon::PoolState::new(),
             builds,
             sessions: Default::default(),
-            metrics_state: Arc::new(std::sync::Mutex::new(MetricsState::default())),
+            metrics_state: Arc::new(tokio::sync::Mutex::new(MetricsState::default())),
         };
 
         Ok((daemon, dora_events_rx))
@@ -1459,15 +1583,18 @@ impl Daemon {
         dataflow_id: Uuid,
         result: &DataflowDaemonResult,
     ) -> eyre::Result<()> {
-        let msg = serde_json::to_vec(&Timestamped {
-            inner: CoordinatorRequest::Event {
-                daemon_id: self.daemon_id.clone(),
-                event: DaemonEvent::AllNodesFinished {
-                    dataflow_id,
-                    result: result.clone(),
+        let timestamp = self.clock.new_timestamp();
+        let msg = extract_err_from_stderr::encode_bounded_finish_report(result, |result| {
+            Ok(serde_json::to_vec(&Timestamped {
+                inner: CoordinatorRequest::Event {
+                    daemon_id: self.daemon_id.clone(),
+                    event: DaemonEvent::AllNodesFinished {
+                        dataflow_id,
+                        result: result.clone(),
+                    },
                 },
-            },
-            timestamp: self.clock.new_timestamp(),
+                timestamp,
+            })?)
         })?;
         sender
             .send_event(&msg)
@@ -1513,7 +1640,7 @@ impl Daemon {
         // and let the coordinator's `restore_topic_debug_streams_for_daemon`
         // re-install the still-active subscriptions.
         for dataflow in self.running.values_mut() {
-            dataflow.debug_topic_watchers.clear();
+            dataflow.clear_debug_topic_watchers();
         }
 
         let watchdog_clock = self.clock.clone();

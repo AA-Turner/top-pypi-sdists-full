@@ -4682,7 +4682,7 @@ class SetupPaymentParamsTypedDict(TypedDict):
     remove_lines: NotRequired[List[SetupPaymentRemoveLineTypedDict]]
     r"""Lines to remove from the invoice this request creates. Never changes the subscription or later invoices."""
     add_lines: NotRequired[List[SetupPaymentAddLineTypedDict]]
-    r"""Lines to add to the invoice this request creates. Never changes the subscription or later invoices."""
+    r"""One-off lines added to the invoice this request creates. Only use these for charges that don't match a plan or feature in your catalog."""
     processor_subscription_id: NotRequired[str]
     r"""The processor subscription ID to link. Use this to attach an existing Stripe subscription instead of creating a new one."""
     carry_over_balances: NotRequired[SetupPaymentCarryOverBalancesTypedDict]
@@ -4770,7 +4770,7 @@ class SetupPaymentParams(BaseModel):
     r"""Lines to remove from the invoice this request creates. Never changes the subscription or later invoices."""
 
     add_lines: Optional[List[SetupPaymentAddLine]] = None
-    r"""Lines to add to the invoice this request creates. Never changes the subscription or later invoices."""
+    r"""One-off lines added to the invoice this request creates. Only use these for charges that don't match a plan or feature in your catalog."""
 
     processor_subscription_id: Optional[str] = None
     r"""The processor subscription ID to link. Use this to attach an existing Stripe subscription instead of creating a new one."""

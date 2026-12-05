@@ -43,15 +43,11 @@ class VipergirlsExtractor(Extractor):
     def items(self):
         self.login()
         root = self.posts()
-        try:
-            forum_title = root[1].attrib["title"]
-            thread_title = root[2].attrib["title"]
-        except KeyError:
-            if root[1].tag == "error":
-                raise self.exc.AuthRequired(
-                    ("username & password", "authenticated cookies"),
-                    "thread", root[1].attrib.get("details"))
-            raise
+
+        kw = self.kwdict
+        kw["forum_title"] = root[1].attrib.get("title")
+        kw["thread_title"] = root[2].attrib.get("title")
+        kw["thread_id"] = self.thread_id
 
         if like := self.config("like"):
             user_hash = root[0].get("hash")
@@ -75,9 +71,6 @@ class VipergirlsExtractor(Extractor):
             images = list(post)
 
             data = post.attrib
-            data["forum_title"] = forum_title
-            data["thread_id"] = self.thread_id
-            data["thread_title"] = thread_title
             data["post_id"] = data.pop("id")
             data["post_num"] = data.pop("number")
             data["post_title"] = data.pop("title")
@@ -90,6 +83,24 @@ class VipergirlsExtractor(Extractor):
                     yield Message.Queue, image.attrib["main_url"], data
                 if like:
                     self.like(post, user_hash)
+
+    def request_api(self, params):
+        # https://vipergirls.to/threads/16459526-Viper-Ripper-API
+        root = self.request_xml(self.root + "/vr.php", params=params)
+
+        if root[1].tag == "error":
+            msg = root[1].attrib.get("details")
+            if not msg:
+                pass
+            elif msg.startswith("hread too large", 1):
+                return None
+            elif msg.endswith("Access Denied!"):
+                raise self.exc.AuthRequired(
+                    ("username & password", "authenticated cookies"),
+                    "thread", msg)
+            raise self.exc.AbortExtraction(msg)
+
+        return root
 
     def login(self):
         if self.cookies_check(self.cookies_names):
@@ -144,8 +155,24 @@ class VipergirlsThreadExtractor(VipergirlsExtractor):
 
     def posts(self):
         self.thread_id, self.page = self.groups
-        url = f"{self.root}/vr.php?t={self.thread_id}"
-        return self.request_xml(url)
+
+        params = {"t": self.thread_id}
+        if thread := self.request_api(params):
+            return thread
+
+        self.log.info("Collecting posts of thread %s", self.thread_id)
+        params["limit"] = "1000"
+        thread = root = self.request_api(params)
+
+        while True:
+            pager = root[-2]
+            if pager.tag != "pager" or pager.get("more") != "1":
+                break
+            params["since"] = pager.get("next_after")
+            root = self.request_api(params)
+            thread.extend(root.iter("post"))
+
+        return thread
 
 
 class VipergirlsPostExtractor(VipergirlsExtractor):
@@ -158,5 +185,4 @@ class VipergirlsPostExtractor(VipergirlsExtractor):
     def posts(self):
         self.page = 0
         self.thread_id, post_id = self.groups
-        url = f"{self.root}/vr.php?p={post_id}"
-        return self.request_xml(url)
+        return self.request_api({"p": post_id})

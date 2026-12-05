@@ -27,7 +27,8 @@ license:
 """
 
 import unittest
-from math import pi, sqrt
+import warnings
+from math import cos, pi, sqrt
 from unittest.mock import patch
 
 from build123d import *
@@ -122,6 +123,90 @@ class InsertTests(unittest.TestCase):
         with BuildPart() as test:
             insert(wire.wires()[0])
         self.assertEqual(len(test.pending_edges), 3)
+
+    def test_insert_builder_is_its_placed_output(self):
+        # A builder made in a function is published to nothing and does not
+        # inherit the caller's location context; inserting the builder, its
+        # part, or the equivalent object inside Locations gives one placement
+        def knob(count: int) -> BuildPart:
+            with GridLocations(0, 20, 1, count + 1):
+                with BuildPart() as builder:
+                    Box(100, 10, 5)
+                return builder
+
+        class Knob(BasePartObject):
+            def __init__(self, count: int):
+                super().__init__(knob(count).part)
+
+        for spelling in (
+            lambda c: insert(knob(c)),
+            lambda c: insert(knob(c).part),
+            Knob,
+        ):
+            with self.subTest(spelling=spelling):
+                with BuildPart() as test:
+                    for count in range(3):
+                        with Locations((0, 0, 10 + count * 20)):
+                            spelling(count)
+                self.assertEqual(len(test.part.solids()), 6)
+                self.assertEqual(
+                    sorted({round(s.center().Z) for s in test.part.solids()}),
+                    [10, 30, 50],
+                )
+
+        # Location lists entered in a helper's callee chain are the builder's
+        def gridded() -> BuildPart:
+            with GridLocations(200, 0, 3, 1):
+                return knob(0)
+
+        with BuildPart() as test:
+            with Locations((0, 0, 50)):
+                insert(gridded())
+        self.assertEqual(
+            sorted(round(s.center().X) for s in test.part.solids()), [-200, 0, 200]
+        )
+        self.assertEqual({round(s.center().Z) for s in test.part.solids()}, {50})
+
+        # The builder's workplane is applied once, then the active location
+        with BuildPart(Plane.XZ.offset(10)) as placed:
+            Box(1, 1, 2)
+        with BuildPart() as test:
+            with Locations((5, 0, 0)):
+                insert(placed)
+        self.assertTupleAlmostEquals(test.part.center(), (5, -10, 0), 5)
+
+        # A builder made in no location context is placed by the active one
+        with BuildSketch() as plain:
+            Rectangle(2, 2)
+        with BuildSketch() as test:
+            with Locations((3, 4)):
+                insert(plain)
+        self.assertTupleAlmostEquals(test.sketch.center(), (3, 4, 0), 5)
+
+    def test_insert_sketch_builder_into_sketch_uses_local_coordinates(self):
+        # Both sketches draw in local XY and are placed on exit, so a sketch
+        # builder goes in as drawn, not as placed on its workplane
+        with BuildSketch(Plane.YZ) as source:
+            with Locations((3, 1)):
+                Rectangle(10, 4)
+        with BuildSketch(Plane.YZ) as from_builder:
+            insert(source)
+        with BuildSketch(Plane.YZ) as from_local:
+            insert(source.sketch_local)
+        built, local = (
+            from_builder.sketch_local.bounding_box(),
+            from_local.sketch_local.bounding_box(),
+        )
+        self.assertTupleAlmostEquals(built.min, local.min, 5)
+        self.assertTupleAlmostEquals(built.max, local.max, 5)
+        self.assertTupleAlmostEquals(built.min, (-2, -1, 0), 5)
+        # into a part the sketch arrives placed, as a face on its workplane
+        with BuildPart() as part:
+            insert(source)
+        self.assertEqual(len(part.pending_faces), 1)
+        self.assertTupleAlmostEquals(
+            part.pending_faces[0].center(), source.sketch.center(), 5
+        )
 
     def test_errors(self):
         with self.assertRaises(RuntimeError):
@@ -289,6 +374,16 @@ class ChamferTests(unittest.TestCase):
                 length=1,
             )
         self.assertAlmostEqual(test.sketch.area, 200 - 4 * 0.5, 5)
+
+    def test_sketch_chamfer_with_hole(self):
+        with BuildSketch() as test:
+            Rectangle(20, 20)
+            Rectangle(5, 5, mode=Mode.SUBTRACT)
+            chamfer(test.vertices().group_by(Axis.Y)[-1], length=2)
+        face = test.sketch.face()
+        self.assertTrue(face.is_valid)
+        self.assertEqual(len(face.inner_wires()), 1)
+        self.assertAlmostEqual(face.area, 375 - 2 * 2, 5)
 
     def test_sketch_chamfer_asym_length(self):
         with BuildSketch() as test:
@@ -480,6 +575,18 @@ class LocationsTests(unittest.TestCase):
 
 
 class MirrorTests(unittest.TestCase):
+    def test_mirror_of_one_part_gives_one_level_of_compound(self):
+        """A mirrored Box is a Part holding a solid, not a Part holding the
+        Box's compound, and keeps the Box's attributes"""
+        box = Pos(3, 0, 0) * Box(1, 1, 1)
+        box.label = "box"
+        mirrored = mirror(box, Plane.YZ)
+        self.assertIsInstance(mirrored, Part)
+        self.assertEqual(len(mirrored.compounds()), 1)
+        self.assertEqual(len(mirrored.get_type(Solid)), 1)
+        self.assertEqual(mirrored.label, "box")
+        self.assertAlmostEqual(mirrored.center().X, -3, 5)
+
     def test_mirror_line(self):
         edge = Edge.make_line((1, 0, 0), (2, 0, 0))
         wire = Wire.make_circle(1, Plane((5, 0, 0)))
@@ -565,6 +672,15 @@ class OffsetTests(unittest.TestCase):
             offset(amount=1)
         self.assertAlmostEqual(test.wires()[0].length, 2 + 2 * pi, 5)
 
+    def test_single_line_offset_stays_in_plane(self):
+        # Issue #604
+        around = offset(Plane.XZ * Line((0, 0), (10, 10)), 1)
+        self.assertAlmostEqual(around.bounding_box().size.Y, 0, 5)
+        with BuildLine(Plane.XZ) as test:
+            Line((0, 0), (10, 10))
+            offset(amount=1)
+        self.assertAlmostEqual(test.line.bounding_box().size.Y, 0, 5)
+
     def test_line_offset(self):
         with BuildSketch() as test:
             with BuildLine():
@@ -595,6 +711,52 @@ class OffsetTests(unittest.TestCase):
         self.assertTrue(sk2.face().is_valid)
         self.assertLess(sk2.area, sk.area)
         self.assertEqual(len(sk2), 1)
+
+    def test_curved_face_offset(self):
+        """A face that is not planar is offset within its own surface"""
+        barrel = Cylinder(5, 10).faces().filter_by(GeomType.CYLINDER)[0]
+        label = barrel.wrap(Rectangle(6, 3).face(), barrel.location_at(0.25, 0.5))
+        rounded = offset(label, 0.5)
+        self.assertIsInstance(rounded, Sketch)
+        self.assertEqual(rounded.face().geom_type, GeomType.CYLINDER)
+        self.assertAlmostEqual(rounded.area, 18 + 9 + pi * 0.25, 5)
+        self.assertAlmostEqual(
+            offset(label, 0.5, kind=Kind.INTERSECTION).area, 7 * 4, 5
+        )
+        # the whole side of the cylinder keeps its seam, and only its rims move
+        self.assertAlmostEqual(offset(barrel, -1).area, 10 * pi * 8, 5)
+        # with a planar face in the same call, each on its own surface
+        both = offset([Rectangle(6, 3).face(), label], 0.5)
+        self.assertEqual(
+            sorted(face.geom_type.name for face in both.faces()), ["CYLINDER", "PLANE"]
+        )
+        # a shrink that parts a curved face returns its parts
+        bar = Pos(-3, 0) * Circle(1.5) + Rectangle(6, 0.6) + Pos(3, 0) * Circle(1.5)
+        parted = offset(barrel.wrap(bar.face(), barrel.location_at(0.25, 0.5)), -0.4)
+        self.assertEqual(len(parted.faces()), 2)
+        # a sphere does not unroll: its corners are rounded or it is refused
+        ball = Sphere(5).face()
+        cap = ball.wrap(Circle(2).face(), ball.location_at(0.25, 0.5))
+        grown = offset(cap, 0.5)
+        self.assertEqual(grown.face().geom_type, GeomType.SPHERE)
+        self.assertAlmostEqual(grown.area / (50 * pi * (1 - cos(0.5))), 1, 4)
+        with self.assertRaisesRegex(ValueError, "Kind.ARC"):
+            offset(cap, 0.5, kind=Kind.INTERSECTION)
+
+    def test_curved_face_offset_in_a_part(self):
+        """In BuildPart a curved face is handled as a planar one is: left
+        pending, where it can be thickened"""
+        barrel = Cylinder(5, 10).faces().filter_by(GeomType.CYLINDER)[0]
+        label = barrel.wrap(Rectangle(6, 3).face(), barrel.location_at(0.25, 0.5))
+        with BuildPart() as embossed:
+            Cylinder(5, 10)
+            offset(label, amount=0.5)
+            self.assertEqual(len(embossed.pending_faces), 1)
+            thicken(amount=0.4)
+        self.assertTrue(embossed.part.is_valid)
+        # a layer 0.4 thick on a radius 5 cylinder is wider outside than in
+        raised = (18 + 9 + pi * 0.25) * (5.4**2 - 5**2) / 10
+        self.assertAlmostEqual(embossed.part.volume, pi * 250 + raised, 3)
 
     def test_box_offset(self):
         with BuildPart() as test:
@@ -684,6 +846,13 @@ class OffsetTests(unittest.TestCase):
         self.assertAlmostEqual(b.area, 1**2 + 2 * 0.125 * 2 + pi * 0.125**2, 5)
         self.assertEqual(len(b.face().inner_wires()), 0)
 
+    def test_offset_face_split_by_inner_wire(self):
+        # the grown slot crosses the shrunk outline, leaving two strips
+        sk = Rectangle(20, 20) - Rectangle(16, 1)
+        sk2 = offset(sk, -2, kind=Kind.INTERSECTION)
+        self.assertEqual(len(sk2.faces()), 2)
+        self.assertAlmostEqual(sk2.area, 2 * 16 * 5.5, 5)
+
     def test_offset_face_with_min_length(self):
         c = Circle(0.5)
         c = offset(c, amount=0.125, min_edge_length=0.1)
@@ -709,13 +878,15 @@ class OffsetTests(unittest.TestCase):
 
     def test_offset_bad_type(self):
         with self.assertRaises(TypeError):
-            offset(Vertex(), amount=1)
+            offset(Vertex(0, 0, 0), amount=1)
 
     def test_offset_failure(self):
         with BuildPart() as cup:
             with BuildSketch():
                 Circle(35)
-            extrude(amount=50, taper=-3)
+            with BuildSketch(Plane.XY.offset(50)):
+                Circle(37.62)
+            loft()
             topf = cup.faces().sort_by(Axis.Z)[-1]
             with self.assertRaises(RuntimeError):
                 offset(amount=-2, openings=topf)
@@ -744,6 +915,20 @@ class PolarLocationsTests(unittest.TestCase):
 
 
 class ProjectionTests(unittest.TestCase):
+    """project is deprecated and behaves as it always did until it is removed"""
+
+    def setUp(self):
+        self._quiet = warnings.catch_warnings()
+        self._quiet.__enter__()
+        warnings.simplefilter("ignore", DeprecationWarning)
+
+    def tearDown(self):
+        self._quiet.__exit__(None, None, None)
+
+    def test_project_is_deprecated(self):
+        with self.assertWarnsRegex(DeprecationWarning, "project_to_plane"):
+            project(Face.make_rect(1, 1), Plane.XY)
+
     def test_project_to_sketch1(self):
         with BuildPart() as loaf_s:
             with BuildSketch(Plane.YZ) as profile:
@@ -919,8 +1104,49 @@ class SplitReturnTypeTests(unittest.TestCase):
         self.assertEqual(len(result.faces()), 2)
         self.assertAlmostEqual(result.area, 100, 5)
 
+    def test_returns_a_shell_for_a_shell(self):
+        """A sheet split in algebra mode is still a sheet"""
+        sheet = Box(10, 10, 10).shell()
+        sheet.label = "box"
+        result = split(sheet, Plane.XY.offset(2), keep=Keep.BOTTOM)
+        self.assertIsInstance(result, Shell)
+        self.assertEqual(len(result.faces()), 5)
+        self.assertAlmostEqual(result.bounding_box().max.Z, 2, 5)
+        self.assertEqual(result.label, "box")
+        # the result feeds the next sheet operation
+        self.assertIsInstance(split(result, Plane.XY.offset(-2), keep=Keep.TOP), Shell)
+
+        # both sides, or a side in several pieces, are a compound of shells
+        both = split(sheet, Plane.XY, keep=Keep.BOTH)
+        self.assertIsInstance(both, Compound)
+        self.assertEqual([type(s) for s in both.shells()], [Shell, Shell])
+        box_faces = Box(10, 10, 10).faces()
+        u_sheet = Shell(box_faces.filter_by(Axis.X) + [box_faces.sort_by(Axis.Z)[0]])
+        legs = split(u_sheet, Plane.XY, keep=Keep.TOP)
+        self.assertIsInstance(legs, Compound)
+        self.assertEqual(len(legs.shells()), 2)
+
+        # nothing on a side is the empty shell
+        self.assertTrue(split(sheet, Plane.XY.offset(20), keep=Keep.TOP).is_empty)
+
 
 class TestSweep(unittest.TestCase):
+    def test_return_is_cleaned_inside_a_builder(self):
+        # Issue #451: a path of two collinear lines sweeps seams between the
+        # side faces; clean removes them from the returned shape in both modes
+        path = Wire(
+            [
+                Edge.make_line((0, 0, 0), (0, 0, 1)),
+                Edge.make_line((0, 0, 1), (0, 0, 2)),
+            ]
+        )
+        section = Face.make_rect(2, 1)
+        with BuildPart():
+            inside = sweep(section, path)
+        self.assertEqual(len(inside.faces()), 6)
+        self.assertEqual(len(sweep(section, path).faces()), 6)
+        self.assertEqual(len(sweep(section, path, clean=False).faces()), 10)
+
     def test_fixed_normal(self):
         """normal= holds the section's orientation instead of letting it follow
         the path's own framing, which gives a different solid."""
@@ -1040,11 +1266,284 @@ class TestSweep(unittest.TestCase):
 
         self.assertTrue(p.part.is_valid)
 
+    def test_edge_sweep_keeps_shell(self):
+        # Issue #777: the faces an edge sweeps out stay in their shell
+        swept = sweep(Line((0, 0), (0, 10)), Polyline((0, 0), (10, 0), (10, 0, 10)))
+        self.assertIsInstance(swept, Sketch)
+        self.assertEqual(len(swept.faces()), 2)
+        self.assertAlmostEqual(swept.area, 200, 5)
+        shell = swept.shell()
+        self.assertTrue(shell.is_valid)
+        self.assertEqual(len(shell.faces()), 2)
+
     def test_path_error(self):
         e1 = Edge.make_line((0, 0), (1, 0))
         e2 = Edge.make_line((2, 0), (3, 0))
         with self.assertRaises(ValueError):
             sweep(sections=Edge.make_line((0, 0), (0, 1)), path=ShapeList([e1, e2]))
+
+
+class TestProjectToPlane(unittest.TestCase):
+    """project_to_plane: the plane form of the deprecated project"""
+
+    def setUp(self):
+        # A short tube standing above the XY plane
+        self.knob = Pos(0, 0, 25) * (Cylinder(5, 10) - Cylinder(2, 20))
+        self.housing = Pos(10, 0, 0) * Box(20, 10, 30)
+
+    def test_sketch_from_part_modifies_part(self):
+        # The primary use: bring a part into a sketch, enhance it, cut the part
+        with BuildSketch() as groove:
+            project_to_plane(self.knob, Plane.XY)
+            Rectangle(2, 20, mode=Mode.SUBTRACT)
+        expected = Circle(5) - Circle(2) - Rectangle(2, 20)
+        self.assertAlmostEqual(groove.sketch.area, expected.area, 5)
+        with BuildPart() as grooved:
+            add(self.knob)
+            add(groove.sketch)
+            extrude(amount=50, mode=Mode.INTERSECT)
+        self.assertLess(grooved.part.volume, self.knob.volume)
+
+    def test_no_objects_projects_the_enclosing_part(self):
+        # Nested in a BuildPart, a sketch or line projects the part by default
+        with BuildPart() as grooved:
+            add(self.knob)
+            with BuildSketch() as groove:
+                project_to_plane(workplane=Plane.XY)
+                Rectangle(2, 20, mode=Mode.SUBTRACT)
+            extrude(amount=50, mode=Mode.INTERSECT)
+        expected = Circle(5) - Circle(2) - Rectangle(2, 20)
+        self.assertAlmostEqual(groove.sketch.area, expected.area, 5)
+        self.assertLess(grooved.part.volume, self.knob.volume)
+
+        with BuildPart() as housed:
+            add(self.housing)
+            with BuildLine() as outline:
+                project_to_plane(workplane=Plane.XY)
+        self.assertEqual(len(outline.line.edges()), 4)
+        self.assertAlmostEqual(outline.line.bounding_box().size.X, 20, 5)
+        self.assertAlmostEqual(outline.line.bounding_box().size.Y, 10, 5)
+        del housed
+
+    def test_no_objects_needs_an_enclosing_builder(self):
+        with self.assertRaises(ValueError):
+            with BuildSketch():
+                project_to_plane(workplane=Plane.XY)
+        with self.assertRaises(ValueError):
+            with BuildLine():
+                project_to_plane(workplane=Plane.XY)
+        with self.assertRaises(ValueError):
+            project_to_plane(workplane=Plane.XY)
+
+    def test_builder_projects_onto_the_given_plane(self):
+        # Projected onto the sketch's own plane, the result is placed back
+        # where the object is
+        top = self.housing.faces().sort_by(Axis.X)[-1]
+        with BuildSketch(Plane(top)) as on_face:
+            project_to_plane(top, Plane(top))
+        self.assertAlmostEqual(on_face.sketch.area, top.area, 5)
+        self.assertAlmostEqual((on_face.sketch.center() - top.center()).length, 0, 5)
+        self.assertAlmostEqual(on_face.sketch_local.center().Z, 0, 5)
+
+        # Projected onto another plane, that view is laid on the sketch's plane
+        with BuildSketch(Plane.XZ) as side:
+            project_to_plane(self.knob, Plane.XY)
+        local = side.sketch_local.faces()[0]
+        self.assertAlmostEqual(local.center().Z, 0, 5)
+        self.assertAlmostEqual(local.area, pi * 25 - pi * 4, 5)
+        self.assertEqual(side.sketch.faces()[0].normal_at(), Vector(0, -1, 0))
+
+    def test_the_workplane_is_required(self):
+        with self.assertRaises(ValueError):
+            project_to_plane(self.knob)
+        with BuildSketch():
+            with self.assertRaises(ValueError):
+                project_to_plane(self.knob)
+        with BuildLine():
+            with self.assertRaises(ValueError):
+                project_to_plane(self.housing.edges())
+
+    def test_points_into_build_line(self):
+        with BuildLine() as outline:
+            points = project_to_plane(self.housing.vertices(), Plane.XY)
+            self.assertEqual(len(points), 8)
+            self.assertTrue(all(pnt.Z == 0 for pnt in points))
+            corners = [(0, -5), (20, -5), (20, 5), (0, 5)]
+            self.assertEqual({(pnt.X, pnt.Y) for pnt in points}, set(corners))
+            Polyline(*corners, close=True)
+        self.assertEqual(len(outline.line.edges()), 4)
+
+    def test_face_into_build_line(self):
+        with BuildLine() as outline:
+            project_to_plane(self.housing.faces().sort_by(Axis.Z)[-1], Plane.XY)
+        self.assertEqual(len(outline.line.edges()), 4)
+        self.assertEqual(outline.line.bounding_box().size, Vector(20, 10, 0))
+
+    def test_algebra_local_coordinates(self):
+        sketch = project_to_plane(self.knob, workplane=Plane.XY.offset(30))
+        self.assertIsInstance(sketch, Sketch)
+        self.assertEqual(sketch.faces()[0].center(), Vector(0, 0, 0))
+        curve = project_to_plane(self.housing.edges(), workplane=Plane.XZ)
+        self.assertIsInstance(curve, Curve)
+        points = project_to_plane([Vertex(5, 5, 5), (10, 0, 20)], workplane=Plane.XZ)
+        self.assertEqual(points, [Vector(5, 5, 0), Vector(10, 20, 0)])
+
+    def test_straight_edges_tilted_to_the_plane(self):
+        # A straight edge lies on an endless line; its shadow has to be that
+        # of the edge alone, with its ends under the ends of the edge
+        tilted = Edge.make_line((0, 0, 0), (1, 1, 1))
+        shadow = project_to_plane(tilted, Plane.XY).edge()
+        self.assertEqual(shadow.position_at(0), Vector(0, 0, 0))
+        self.assertEqual(shadow.position_at(1), Vector(1, 1, 0))
+        path = Polyline((0, 0, 0), (1, 0, 1), (1, 1, 2))
+        shadows = project_to_plane(path, Plane.XY).edges()
+        self.assertTrue(all(edge.is_valid for edge in shadows))
+        self.assertAlmostEqual(sum(edge.length for edge in shadows), 2, 5)
+        self.assertEqual(
+            project_to_plane(path, Plane.XY).bounding_box().size, Vector(1, 1, 0)
+        )
+
+    def test_curved_faces_cast_full_shadows(self):
+        # A closed curved face folds back on itself along the direction and a
+        # lone face has no hidden side: every part of it casts a shadow
+        tube = Pos(0, 20, 0) * Cylinder(5, 10)
+        side = tube.faces().filter_by(GeomType.CYLINDER)[0]
+        self.assertAlmostEqual(project_to_plane(side, workplane=Plane.XZ).area, 100, 5)
+        for half in side.split(Plane.YZ):
+            self.assertAlmostEqual(
+                project_to_plane(half, workplane=Plane.XZ).area, 50, 5
+            )
+        ball = (Pos(0, 20, 0) * Sphere(5)).faces()[0]
+        self.assertAlmostEqual(
+            project_to_plane(ball, workplane=Plane.XY.offset(-20)).area, pi * 25, 5
+        )
+        # Edge-on everywhere: no area on the plane
+        self.assertEqual(project_to_plane(side, workplane=Plane.XY).faces(), [])
+        # An open shell has no hidden side either, whichever way it faces
+        end = tube.faces().sort_by(Axis.Z)[-1]
+        for half in side.split(Plane.YZ):
+            shell = Shell([half, end])
+            self.assertAlmostEqual(
+                project_to_plane(shell, workplane=Plane.XZ).area, 50, 5
+            )
+        self.assertAlmostEqual(
+            project_to_plane(tube.shell(), workplane=Plane.XZ).area, 100, 5
+        )
+        with BuildSketch() as lying:
+            project_to_plane(Rot(90, 0, 0) * side, Plane.XY)
+        self.assertAlmostEqual(lying.sketch.area, 100, 5)
+
+    def test_curves_cast_full_shadows(self):
+        # A curve that turns through the projection direction retraces itself
+        # on the plane; an edge-on planar curve casts the segment it spans
+        at = Pos(0, 20, 0)
+        edge_on = [
+            (at * Edge.make_circle(5), 10),
+            (at * Edge.make_ellipse(5, 3), 10),
+            (at * Edge.make_circle(5, start_angle=-60, end_angle=60), 2.5),
+            (at * Edge.make_circle(5, start_angle=0, end_angle=270), 10),
+            (at * Edge.make_spline([(0, 0), (6, 2), (2, 4), (8, 6)]), 8),
+            (at * SlotOverall(12, 4).wires()[0], 12),
+        ]
+        for curve, length in edge_on:
+            shadow = project_to_plane(curve, workplane=Plane.XZ).edges()
+            self.assertEqual(len(shadow), 1)
+            self.assertEqual(shadow[0].geom_type, GeomType.LINE)
+            self.assertAlmostEqual(shadow[0].length, length, 5)
+        # A curve along the direction casts nothing
+        along = at * Edge.make_line((0, 0, 0), (0, 5, 0))
+        self.assertEqual(project_to_plane(along, workplane=Plane.XZ).edges(), [])
+        # Curves that never turn through the direction keep their nature
+        tilted = project_to_plane(
+            at * Rot(30, 0, 0) * Edge.make_circle(5), workplane=Plane.XZ
+        ).edges()
+        self.assertEqual([e.geom_type for e in tilted], [GeomType.ELLIPSE])
+        helix = at * Helix(10, 20, 5)
+        shadow = project_to_plane(helix, workplane=Plane.XZ).edges()
+        self.assertAlmostEqual(shadow[0].length, 46.098, 2)
+        # Coincident shadows become one, across all the edges projected
+        outline = project_to_plane((at * Box(4, 4, 4)).edges(), workplane=Plane.XZ)
+        self.assertEqual(len(outline.edges()), 4)
+        self.assertAlmostEqual(sum(e.length for e in outline.edges()), 16, 5)
+        tube = at * Cylinder(5, 10)
+        with BuildLine() as rim:
+            project_to_plane(tube, Plane.XY)
+        self.assertEqual([e.geom_type for e in rim.line.edges()], [GeomType.CIRCLE])
+
+    def test_box_faces_onto_a_plane(self):
+        """#563: the faces edge-on to the plane gave the whole screen back"""
+        projection = project_to_plane(Box(10, 10, 10).faces(), workplane=Plane.XY)
+        self.assertEqual(len(projection.faces()), 2)
+        self.assertTrue(all(abs(f.area - 100) < 1e-6 for f in projection.faces()))
+
+    def test_objects_on_both_sides_of_the_plane(self):
+        projection = project_to_plane(
+            [
+                Face.make_rect(2, 2, Plane.XY.offset(3)),
+                Face.make_rect(3, 3, Plane.XY.offset(-3)),
+            ],
+            workplane=Plane.XY,
+        )
+        self.assertIsInstance(projection, Sketch)
+        self.assertEqual(sorted(f.area for f in projection.faces()), [4, 9])
+
+    def test_a_silhouette_keeps_its_holes(self):
+        holed = Box(10, 10, 10) - Cylinder(2, 20)
+        projection = project_to_plane(holed, workplane=Plane.XY)
+        self.assertIsInstance(projection, Sketch)
+        self.assertAlmostEqual(projection.area, 100 - pi * 4, 3)
+        self.assertEqual(len(projection.faces()[0].inner_wires()), 1)
+        torus = Torus(10, 3)
+        projection = project_to_plane(torus, workplane=Plane.XY.offset(-20))
+        self.assertAlmostEqual(projection.area, pi * (13**2 - 7**2), 3)
+        # in the workplane's own coordinates, as every projection onto a plane
+        self.assertAlmostEqual(projection.faces()[0].center().Z, 0, 5)
+
+    def test_free_form_walls_along_the_direction_cast_no_shadow(self):
+        # A sweep along a helix makes its upright walls as B-splines, which are
+        # only nearly edge-on to the plane; they must not cast the whole screen
+        profile = make_face(
+            offset(
+                Polyline((-0.5, 0.2), (-0.5, 0), (0.5, 0), (0.5, 0.2)),
+                0.1,
+                side=Side.RIGHT,
+            )
+        )
+        path = Helix(3, 3 * 0.75, 10)
+        ramp = Pos(Z=3) * sweep(path.location_at(0) * profile, path, is_frenet=True)
+        projection = project_to_plane(ramp, workplane=Plane.XY)
+        self.assertIsInstance(projection, Sketch)
+        self.assertEqual(len(projection.faces()), 1)
+        # three quarters of the ring between the ramp's inner and outer radii
+        self.assertAlmostEqual(projection.area, 0.75 * pi * (10.6**2 - 9.4**2), 1)
+
+    def test_objects_far_from_the_plane_origin(self):
+        far = Pos(1000, 1000, 50) * Box(10, 10, 10)
+        projection = project_to_plane(
+            far.faces().sort_by(Axis.Z)[-1], workplane=Plane.XY
+        )
+        self.assertAlmostEqual(projection.area, 100, 5)
+        self.assertAlmostEqual(projection.center(), (1000, 1000, 0), 5)
+        outline = project_to_plane(far.edges(), workplane=Plane.XY)
+        self.assertEqual(len(outline.edges()), 4)  # coincident shadows become one
+
+    def test_edges_into_sketch_private_only(self):
+        with BuildSketch():
+            with self.assertRaises(ValueError):
+                project_to_plane(self.housing.edges(), Plane.XY)
+            curve = project_to_plane(self.housing.edges(), Plane.XY, mode=Mode.PRIVATE)
+        self.assertIsInstance(curve, Curve)
+
+    def test_errors(self):
+        with self.assertRaises(ValueError):
+            project_to_plane(self.knob)
+        with self.assertRaises(ValueError):
+            project_to_plane([self.knob, (1, 2, 3)], workplane=Plane.XY)
+        with self.assertRaises(ValueError):
+            project_to_plane(self.knob.faces().group_by(Axis.Z), workplane=Plane.XY)
+        with BuildPart():
+            with self.assertRaises(RuntimeError):
+                project_to_plane(self.knob, Plane.XY)
 
 
 if __name__ == "__main__":

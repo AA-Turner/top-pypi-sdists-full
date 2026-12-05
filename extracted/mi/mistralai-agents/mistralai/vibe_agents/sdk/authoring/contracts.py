@@ -3,22 +3,23 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import contextvars
 import functools
 import inspect
-import ipaddress
+import logging
 import os
 import posixpath
 import warnings
-from collections.abc import Callable, Mapping, Sequence
+from collections import Counter
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from copy import copy, deepcopy
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, Self, cast
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal, Protocol, Self, cast, get_args
 from uuid import uuid4
 
 from pydantic import (
-    AnyHttpUrl,
     BaseModel,
     ConfigDict,
     Field,
@@ -27,12 +28,21 @@ from pydantic import (
     TypeAdapter,
     ValidationError,
     field_validator,
-    model_validator,
 )
 
-from mistralai.vibe.harness.app_server.session import McpHttpSourceConfiguration, ToolModelAccess
+from mistralai.vibe.harness.app_server.session import (
+    InstructionsContent,
+    InstructionsKey,
+    McpHttpSourceConfiguration,
+    ToolModelAccess,
+)
+from mistralai.vibe.harness.app_server.session.models.content import ContentBlock, TextContentBlock
+from mistralai.vibe.harness.core import protocol as core_protocol
 from mistralai.vibe.harness.runtime.capabilities import (
+    ActionResultReporter,
     PostAgentTurnHookAccept,
+    PostAgentTurnHookReject,
+    PostAgentTurnHookRetry,
     PostLlmCallHookAccept,
     PostLlmCallHookReject,
     PostLlmCallHookRetry,
@@ -42,30 +52,44 @@ from mistralai.vibe.harness.runtime.capabilities import (
     PreLlmCallHookSkip,
     PreToolCallHookContinue,
     PreToolCallHookSkip,
+    ProvidedToolInvocationSucceeded,
 )
-from mistralai.vibe.harness.runtime.hosts.workflows import (
+from mistralai.vibe.harness.runtime.hosts.workflows import WorkflowHookPoint
+from mistralai.vibe.harness.runtime.model import validate_saved_state
+from mistralai.vibe.harness.runtime.sandbox import (
     FileSource,
     ResolvedFile,
     ResolvedFiles,
-    WorkflowSandboxExecuteRequest,
-    WorkflowSandboxExecuteResult,
-    WorkflowSandboxReadFileRequest,
-    WorkflowSandboxReadFileResult,
-    WorkflowSandboxWriteFilesRequest,
-    WorkflowSandboxWriteFilesResult,
-    register_file_resolver,
-)
-from mistralai.vibe.harness.runtime.hosts.workflows.sandbox_files import (
+    SandboxExecuteRequest,
+    SandboxExecuteResult,
+    SandboxReadFileRequest,
+    SandboxReadFileResult,
+    SandboxWriteFilesRequest,
+    SandboxWriteFilesResult,
     inline_file_source,
     normalized_relative_path,
+    register_file_resolver,
 )
-from mistralai.vibe_agents.sdk.app.config import MistralSandboxSettings
+from mistralai.vibe.harness.session_values import EXPERIMENTAL
+from mistralai.vibe_agents.agents_client import api_models
+from mistralai.vibe_agents.sdk.app.config import MistralSandboxDefaults
+from mistralai.vibe_agents.session_workflow import settings_rules
+from mistralai.vibe_agents.session_workflow.agent_settings import (
+    LOCAL_SKILLS_FOLDER,
+    SKILL_DIRECTORY,
+    AgentSettings,
+    EgressPolicy,
+)
+from mistralai.vibe_agents.session_workflow.session_environment import SessionGitProviderIntegration
+from mistralai.vibe_agents.session_workflow.settings_rules import SandboxAccess
 from mistralai.workflows.plugins.mistralai.connectors import decorator as connector_decorator
 
 from . import connector_selection, hooks, session_input, stateful
 from . import tool as tool_authoring
 from . import types as authoring_types
-from .errors import SdkError
+from .channels.session_inbounds import SessionChannels, session_channels
+from .errors import SdkError, public_errors
+from .experimental import warn_experimental
 from .keep_open import KeepCallbackOpen
 from .sandbox_policy import (
     GitHubBinding,
@@ -78,11 +102,16 @@ from .sandbox_policy import (
     WorkspaceHeaderBindings,
     network_blocks,
 )
-from .secrets import MistralSecret, SecretOrigin, validate_secret_name
+from .secrets import MistralSecret, SecretOrigin, validate_secret_name, workspace_secret_name
 from .skills import AllRegistrySkills, RegistrySkill, SandboxWorkspaceSkills
 
 if TYPE_CHECKING:
+    from mistralai.vibe_agents.sdk.assembly.mocked_tools import MockedTool
+    from mistralai.vibe_agents.sdk.sandbox.managed import ManagedSandboxBackend
+
     from .subagent import Subagent
+
+logger = logging.getLogger(__name__)
 
 _JSON_OBJECT = TypeAdapter(dict[str, JsonValue])
 _JSON_VALUE: TypeAdapter[JsonValue] = TypeAdapter(JsonValue)
@@ -101,22 +130,46 @@ type HarnessConnector = connector_decorator.ConnectorSlot | connector_selection.
 def split_connectors(
     connectors: Sequence[HarnessConnector],
     *,
-    owner: str = "Harness",
+    owner: str = "Agent",
 ) -> tuple[tuple[connector_decorator.ConnectorSlot, ...], connector_selection.AllConnectors | None]:
-    """Separate connectors named at build time from the run-time discovered set."""
+    """Separate connectors named at build time from the run-time discovered set, and check they agree."""
 
     slots: list[connector_decorator.ConnectorSlot] = []
     discovery: connector_selection.AllConnectors | None = None
     for entry in connectors:
         if isinstance(entry, connector_selection.AllConnectors):
             if discovery is not None:
-                raise ValueError(f"{owner} connectors accept at most one all_connectors() selection")
+                raise SdkError(
+                    f"{owner} connectors accept at most one all_connectors() selection; "
+                    "merge them into one all_connectors(...)"
+                )
             discovery = entry
             continue
         if not isinstance(entry, connector_decorator.ConnectorSlot):
             raise TypeError(f"{owner} connectors must be agents.connector(...) or agents.all_connectors(...)")
         slots.append(entry)
+    check_connectors(tuple(slots), discovery, owner=owner)
     return tuple(slots), discovery
+
+
+def check_connectors(
+    slots: Sequence[connector_decorator.ConnectorSlot],
+    discovery: connector_selection.AllConnectors | None,
+    *,
+    owner: str = "Agent",
+) -> None:
+    """Refuse connector declarations that one Session cannot hold together, by the rules in ``settings_rules``."""
+
+    # A ConnectorSlot (its run_as is a str enum) and AllConnectors satisfy the rules' field protocols as they are.
+    problem = settings_rules.connector_declaration_error(slots, discovery, owner=owner)
+    if problem is not None:
+        raise SdkError(problem)
+
+
+def connectors_need_programmatic_tool_calling(owner: str, *, subagent: bool = False) -> SdkError:
+    """The error for connectors on an agent or Subagent whose programmatic tool calling is off."""
+
+    return SdkError(api_models.connectors_need_programmatic_tool_calling_error(owner, subagent=subagent))
 
 
 def split_skills(
@@ -154,6 +207,14 @@ class CallbackSession:
     turn_id: str
     """The ID of the turn the callback runs in."""
 
+    @property
+    def channels(self) -> Annotated[SessionChannels, Field(json_schema_extra=EXPERIMENTAL)]:
+        """Experimental. The session's channels: ``ctx.session.channels.inbounds`` adds, lists and removes the
+        session's own inbounds, and ``ctx.session.channels.outbounds`` adds, lists, removes and replaces its
+        outbounds, from a tool or a hook of a root session. Warns ``ExperimentalWarning`` on first use."""
+        warn_experimental("CallbackSession.channels", stacklevel=2)
+        return session_channels(self.id)
+
     def __str__(self) -> str:
         return self.id
 
@@ -182,11 +243,15 @@ class _HookSandboxPort(Protocol):
     @property
     def workspace(self) -> str | None: ...
 
-    async def execute(self, request: WorkflowSandboxExecuteRequest) -> WorkflowSandboxExecuteResult: ...
+    # False for a port whose first use creates the sandbox, and for one that knows it lost it.
+    @property
+    def exists(self) -> bool: ...
 
-    async def read_file(self, request: WorkflowSandboxReadFileRequest) -> WorkflowSandboxReadFileResult: ...
+    async def execute(self, request: SandboxExecuteRequest) -> SandboxExecuteResult: ...
 
-    async def write_files(self, request: WorkflowSandboxWriteFilesRequest) -> WorkflowSandboxWriteFilesResult: ...
+    async def read_file(self, request: SandboxReadFileRequest) -> SandboxReadFileResult: ...
+
+    async def write_files(self, request: SandboxWriteFilesRequest) -> SandboxWriteFilesResult: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -219,6 +284,9 @@ class HookSandbox:
         self._port = port
         self._inline_writes = inline_writes
 
+    def _exists(self) -> bool:
+        return self._port is not None and self._port.exists
+
     @property
     def is_executable(self) -> bool:
         return self._port is not None and self._port.workspace is not None
@@ -238,7 +306,7 @@ class HookSandbox:
         """Run a command in the session's sandbox, at most once, and return its exit code and output."""
 
         result = await self._execute(
-            WorkflowSandboxExecuteRequest(
+            SandboxExecuteRequest(
                 command=command,
                 operation_name="hook.execute",
                 arguments={},
@@ -250,20 +318,29 @@ class HookSandbox:
         )
         return SandboxExecutionResult(result.exit_code, result.stdout, result.stderr)
 
-    async def _execute(self, request: WorkflowSandboxExecuteRequest) -> WorkflowSandboxExecuteResult:
+    async def _execute(self, request: SandboxExecuteRequest) -> SandboxExecuteResult:
         return await self._require_port().execute(request)
 
     async def read_file(self, path: str, *, max_bytes: int = 1024 * 1024) -> bytes:
         """Read a whole file from the session's sandbox.
 
-        A relative ``path`` is resolved against the sandbox workspace. A file larger than
-        ``max_bytes`` is never cut: every sandbox raises an error instead. A missing file raises
-        ``FileNotFoundError``.
+        A relative ``path`` is resolved against the sandbox workspace, ``workspace``. The absolute
+        paths you can read depend on the sandbox:
+
+        - ``MistralSandbox`` reads any path in its container, such as ``/tmp/report.txt``.
+        - ``LocalDockerSandbox`` and ``DangerousLocalSandbox`` read only paths in the workspace or in
+          the folder of ``write_file``'s files. Another path, such as ``/tmp/report.txt`` on
+          ``LocalDockerSandbox``, raises ``ValueError``.
+        - ``BashkitSandbox`` reads only its own filesystem, where your files are in the workspace or in
+          the folder of ``write_file``'s files. Another path raises ``FileNotFoundError``.
+
+        A file larger than ``max_bytes`` is never cut: every sandbox raises an error instead. A missing
+        file raises ``FileNotFoundError``.
         """
 
         port = self._require_port()
         result = await port.read_file(
-            WorkflowSandboxReadFileRequest(
+            SandboxReadFileRequest(
                 path=path if path.startswith("/") else f"{port.workspace}/{path}", max_bytes=max_bytes
             )
         )
@@ -287,7 +364,7 @@ class HookSandbox:
             except UnicodeDecodeError as error:
                 raise ValueError("A served sandbox hook can write only UTF-8 text with write_file") from error
             written = await port.write_files(
-                WorkflowSandboxWriteFilesRequest(root=_HOOK_FILES_ROOT, source=inline_file_source(path, text))
+                SandboxWriteFilesRequest(root=_HOOK_FILES_ROOT, source=inline_file_source(path, text))
             )
             return posixpath.join(written.root, path)
         key = uuid4().hex
@@ -295,7 +372,7 @@ class HookSandbox:
         register_file_resolver(_HOOK_FILES_RESOLVER, _hook_file_resolver)
         try:
             written = await port.write_files(
-                WorkflowSandboxWriteFilesRequest(
+                SandboxWriteFilesRequest(
                     root=_HOOK_FILES_ROOT, source=FileSource(resolver=_HOOK_FILES_RESOLVER, refs=key)
                 )
             )
@@ -307,6 +384,16 @@ class HookSandbox:
         if not self.is_executable or self._port is None:
             raise RuntimeError("The current session has no accessible executable sandbox")
         return self._port
+
+
+def bound_sandbox_port(sandbox: HookSandbox) -> _HookSandboxPort:
+    """The sandbox driver behind ``sandbox``, for SDK-owned tools that write files themselves.
+
+    Not part of the authoring API: an authored Hook or tool uses the ``HookSandbox`` methods.
+    Raises ``RuntimeError`` when the Session sandbox is not bound or cannot execute.
+    """
+
+    return sandbox._require_port()
 
 
 class CallbackContext:
@@ -321,11 +408,15 @@ class CallbackContext:
         sandbox: HookSandbox | None = None,
         *,
         _max_iterations: int | None = None,
+        _agent_settings: Callable[[], AgentSettings] | None = None,
     ) -> None:
         self._session = session
         self._sandbox = sandbox or HookSandbox()
         # The agent's max_iterations, which StructuredOutputHook reads. Private: not part of `ctx`'s API.
         self._max_iterations = _max_iterations
+        # Read when a callback asks, so a payload that does not parse fails that callback only.
+        # Experimental, so `experimental.agent_settings(ctx)` serves them, not a public attribute.
+        self._agent_settings = _agent_settings
 
     @property
     def session(self) -> CallbackSession:
@@ -339,20 +430,236 @@ class CallbackContext:
         ``await ctx.sandbox.execute(command, cwd=None, timeout_seconds=None, env=None)`` runs a command
         once and returns a :class:`SandboxExecutionResult`.
         ``await ctx.sandbox.read_file(path, max_bytes=1048576)`` returns a file's bytes. A relative
-        ``path`` is under the workspace. A file larger than ``max_bytes`` raises an error, and a
-        missing one raises ``FileNotFoundError``.
+        ``path`` is under the workspace. ``MistralSandbox`` reads any absolute path in its container.
+        ``LocalDockerSandbox``, ``DangerousLocalSandbox`` and ``BashkitSandbox`` read only files in the
+        workspace or in the hook files' folder: another path, such as ``/tmp/report.txt``, raises
+        ``ValueError`` (``FileNotFoundError`` on ``BashkitSandbox``). A file larger than ``max_bytes``
+        raises an error, and a missing one raises ``FileNotFoundError``.
         ``await ctx.sandbox.write_file(name, content)`` writes bytes to a file in a folder the
         sandbox keeps for hook files, outside the workspace, and returns its path. An absolute
         ``name``, or one that leaves that folder, raises ``ValueError``. In a sandbox hook of an agent
         that ``agents serve`` or ``agents deploy`` runs, ``content`` must be UTF-8 text and the
         request, path included, must fit in 1 MiB of JSON.
-        Each method raises ``RuntimeError`` when the session has no sandbox that runs commands.
+        Each method raises ``RuntimeError`` when the session has no sandbox that runs commands, and
+        ``ctx.sandbox.is_executable`` says whether it has one. ``experimental.sandbox_exists(ctx)`` says
+        whether that sandbox exists now: while it does not, any use of ``ctx.sandbox`` creates it.
         """
         return self._sandbox
 
 
+class HookSessionSender(Protocol):
+    """Send a hook's Session API calls to its own Session, on the host the hook runs on."""
+
+    async def send_context(
+        self, *, session_id: str, turn_id: str, idempotency_key: str, context: list[ContentBlock]
+    ) -> None:
+        """Send one context-only ``turn/steer`` naming the hook's turn ``turn_id``."""
+        ...
+
+    async def upsert_instructions(self, *, session_id: str, idempotency_key: str, key: str, content: str) -> None:
+        """Send one ``instructions/upsert``."""
+        ...
+
+    async def delete_instructions(self, *, session_id: str, idempotency_key: str, key: str) -> None:
+        """Send one ``instructions/delete``."""
+        ...
+
+
+class _HookSessionScope:
+    """The sender of one Hook call. A task the Hook starts copies the scope, so ending the call empties it."""
+
+    def __init__(self, sender: HookSessionSender) -> None:
+        self.sender: HookSessionSender | None = sender
+
+
+# Set by the host around a Hook call: the Hook sends through the Session API of the host it runs on.
+# This keeps the Hook decoupled from the Session API: a Hook holds no transport, and the API has no Hook-specific call.
+_hook_session_scope: contextvars.ContextVar[_HookSessionScope | None] = contextvars.ContextVar(
+    "_hook_session_scope", default=None
+)
+
+
+@contextlib.contextmanager
+def hook_session_sender(sender: HookSessionSender) -> Iterator[None]:
+    """Let the Hooks called in this block call their Session with ``sender``, until the block ends."""
+
+    scope = _HookSessionScope(sender)
+    token = _hook_session_scope.set(scope)
+    try:
+        yield
+    finally:
+        scope.sender = None
+        _hook_session_scope.reset(token)
+
+
+_INSTRUCTIONS_KEY: TypeAdapter[str] = TypeAdapter(InstructionsKey)
+_INSTRUCTIONS_CONTENT: TypeAdapter[str] = TypeAdapter(InstructionsContent)
+
+
+class HookSessionClient:
+    """What a hook uses to talk to the session it runs in: ``experimental.hook_session_client(ctx)``."""
+
+    def __init__(self, session_id: str, turn_id: str, hook_call_id: str | None) -> None:
+        self._session_id = session_id
+        self._turn_id = turn_id
+        self._hook_call_id = hook_call_id
+        self._sent = 0
+
+    async def send_message(self, *, context: str | Sequence[ContentBlock]) -> None:
+        """Send the model context that no user wrote and no transcript shows.
+
+        The session takes it at once, even when the hook
+        raises afterwards. The model reads it before its next call in the turn: from
+        ``pre_agent_turn``, before the user's message; from any other point, after what the model has
+        read so far. When the turn ends first, the next turn's first model call reads it: it never
+        starts or extends a turn, so a ``post_agent_turn`` hook that sends it starts none. A retried
+        hook call does not send it twice, as long as it sends the same context in the same order.
+        Write it as a full statement of the current state: the model keeps every message until a
+        compaction summarizes them. For text the model must keep following, use ``upsert_instructions``.
+
+        Raises ``RuntimeError`` when the session refuses it, as a subagent's session does, or, on a
+        deployed agent, when the Agents API does not answer in time. It also raises it once the hook
+        call has returned, as in a task the hook started.
+
+        Args:
+            context: The text, or the content blocks, the model reads.
+        """
+
+        send, idempotency_key = self._next_call()
+        blocks: list[ContentBlock] = [TextContentBlock(text=context)] if isinstance(context, str) else list(context)
+        await send.send_context(
+            session_id=self._session_id, turn_id=self._turn_id, idempotency_key=idempotency_key, context=blocks
+        )
+        # Neither the session history nor its events show the context: this line is its only trace.
+        logger.info(
+            "Hook context sent to session %s: %d content blocks, idempotency key %s",
+            self._session_id,
+            len(blocks),
+            idempotency_key,
+        )
+
+    @public_errors
+    async def upsert_instructions(self, key: str, content: str) -> None:
+        """Set the instructions held under ``key`` in the hook's session, as ``Session.upsert_instructions`` does.
+
+        The model reads them at its next call: from ``pre_agent_turn``, before the user's message. When
+        ``key`` held text, the model reads that the earlier text no longer applies, and after a compaction it
+        keeps each key once, with its newest text. A retried hook call does not apply a change twice, as long
+        as it makes the same calls in the same order.
+
+        Raises ``ValueError`` for a key or text the session refuses, before anything is sent, and
+        ``agents.SessionInstructionsRejectedError`` when the instructions do not fit the room the session
+        gives them. Raises ``RuntimeError`` when the session refuses them for another reason, as a subagent's
+        session does, when a deployed agent's Agents API does not answer in time, and once the hook call has
+        returned.
+
+        Args:
+            key: 1 to 128 letters, digits, ``.``, ``_``, ``:`` or ``-``, not starting with ``core.`` or
+                ``core:`` in any letter case. The model sees it.
+            content: The text, which must not be blank.
+        """
+
+        _check_instructions(key=key, content=content)
+        send, idempotency_key = self._next_call()
+        await send.upsert_instructions(
+            session_id=self._session_id, idempotency_key=idempotency_key, key=key, content=content
+        )
+
+    @public_errors
+    async def delete_instructions(self, key: str) -> None:
+        """Delete the instructions held under ``key`` in the hook's session: the model reads that they no longer apply.
+
+        A key that holds no instructions changes nothing. It raises what ``upsert_instructions`` raises.
+
+        Args:
+            key: The key the instructions are held under.
+        """
+
+        _check_instructions(key=key)
+        send, idempotency_key = self._next_call()
+        await send.delete_instructions(session_id=self._session_id, idempotency_key=idempotency_key, key=key)
+
+    def _next_call(self) -> tuple[HookSessionSender, str]:
+        scope = _hook_session_scope.get()
+        if scope is None or self._hook_call_id is None:
+            raise RuntimeError("Only a hook that the session calls can call its session")
+        send = scope.sender
+        if send is None:
+            raise RuntimeError("The hook call has returned: it can no longer call its session")
+        self._sent += 1
+        # Derived from the Hook call, so a retried call sends under the same keys.
+        return send, f"hook:{self._hook_call_id}:{self._sent}"
+
+
+def _check_instructions(*, key: str, content: str | None = None) -> None:
+    try:
+        _INSTRUCTIONS_KEY.validate_python(key)
+        if content is not None:
+            _INSTRUCTIONS_CONTENT.validate_python(content)
+    except ValidationError as error:
+        raise ValueError(f"invalid instructions {key!r}: {error.errors()[0]['msg']}") from None
+
+
+# What a Hook call shows the user, each kind numbered on its own.
+type _HookOutput = Literal["progress", "notice"]
+
+
 class HookCallbackContext(CallbackContext):
     """What a hook method gets as `ctx`: the session it runs in and the session's sandbox."""
+
+    def __init__(
+        self,
+        session: CallbackSession,
+        sandbox: HookSandbox | None = None,
+        *,
+        _max_iterations: int | None = None,
+        _hook_call_id: str | None = None,
+        _agent_settings: Callable[[], AgentSettings] | None = None,
+    ) -> None:
+        super().__init__(session, sandbox, _max_iterations=_max_iterations, _agent_settings=_agent_settings)
+        # Experimental, so `experimental.hook_session_client(ctx)` serves it, not a public attribute.
+        self._session_client = HookSessionClient(session.id, session.turn_id, _hook_call_id)
+        self._hook_call_id = _hook_call_id
+        self._outputs: Counter[_HookOutput] = Counter()
+
+    def _next_key(self, kind: _HookOutput) -> str | None:
+        """The key of the call's next output of ``kind``: derived from the Hook call, so a retried call shows the same
+        outputs."""
+        if self._hook_call_id is None:
+            return None
+        self._outputs[kind] += 1
+        return f"{self._hook_call_id}:{self._outputs[kind]}"
+
+
+def sandbox_exists(ctx: CallbackContext) -> bool:
+    """Return whether the session has a sandbox now, from the ``ctx`` a tool or a hook got.
+
+    A deployed agent's ``MistralSandbox`` is created on its first use. The sandbox does not exist until
+    then, nor once the session knows it freed it while idle or lost it; an idle ``BlokhusSandbox`` is paused
+    instead, and still exists. A sandbox lost since its last use counts as existing until a use fails.
+    While it does not exist, any use of ``ctx.sandbox`` creates it, so a hook that only inspects the sandbox
+    already there, such as one that lists its processes, checks this first. Experimental: when the session
+    counts a sandbox as gone may change.
+
+    Args:
+        ctx: The context the tool or the hook method got.
+    """
+    if not isinstance(ctx, CallbackContext):
+        raise TypeError(f"sandbox_exists() takes a tool's or a hook's ctx, not {type(ctx).__name__}")
+    return ctx.sandbox._exists()
+
+
+def hook_session_client(ctx: HookCallbackContext) -> HookSessionClient:
+    """Return the client a hook uses to send the model context and set instructions, from the ``ctx`` its method got.
+
+    A sandbox lifecycle hook's context has none: it raises ``TypeError``.
+
+    Args:
+        ctx: The context the hook method got.
+    """
+    if not isinstance(ctx, HookCallbackContext):
+        raise TypeError(f"hook_session_client() takes a hook method's ctx, not {type(ctx).__name__}")
+    return ctx._session_client
 
 
 # The ids of the context a direct call of a tool gets when it passes none.
@@ -365,17 +672,81 @@ class ToolCallbackContext(CallbackContext):
     A tool takes it by type, under any name: ``def search(ctx: agents.ToolCallbackContext, /, query: str)``.
     The model never sees it. A direct call can pass ``ToolCallbackContext.local()``, or leave it out to
     get that local context. A client tool's answer gets it too, with no sandbox, so the methods of
-    ``ctx.sandbox`` raise ``RuntimeError``.
+    ``ctx.sandbox`` raise ``RuntimeError``, as ``update_result`` does.
     """
 
-    def __init__(self, session: CallbackSession, sandbox: HookSandbox | None = None, *, tool_call_id: str) -> None:
-        super().__init__(session, sandbox)
+    def __init__(
+        self,
+        session: CallbackSession,
+        sandbox: HookSandbox | None = None,
+        *,
+        tool_call_id: str,
+        _agent_settings: Callable[[], AgentSettings] | None = None,
+    ) -> None:
+        super().__init__(session, sandbox, _agent_settings=_agent_settings)
         self._tool_call_id = tool_call_id
+        # The running call's own reporter: a context built here has none, so its updates do nothing.
+        self._result_reporter: ActionResultReporter | None = None
+        self._client_tool_answer = False
+
+    @classmethod
+    def _for_running_call(
+        cls,
+        session: CallbackSession,
+        sandbox: HookSandbox | None,
+        *,
+        tool_call_id: str,
+        result_reporter: ActionResultReporter | None,
+        agent_settings: Callable[[], AgentSettings] | None = None,
+    ) -> "ToolCallbackContext":
+        """The context of the call the session runs now, with that call's partial result reporter."""
+        context = cls(session, sandbox, tool_call_id=tool_call_id, _agent_settings=agent_settings)
+        context._result_reporter = result_reporter
+        return context
+
+    @classmethod
+    def _for_client_tool_answer(cls, session: CallbackSession, *, tool_call_id: str) -> "ToolCallbackContext":
+        """The context of a client tool's answer, which runs in the application, not in a running call."""
+        context = cls(session, tool_call_id=tool_call_id)
+        context._client_tool_answer = True
+        return context
 
     @property
     def tool_call_id(self) -> str:
         """The ID of the model's call to the tool, as in the session's tool call entry."""
         return self._tool_call_id
+
+    async def update_result(self, result: object) -> None:
+        """Show the session's clients this call's result so far, while the tool runs.
+
+        ``result`` is of the kind the tool returns, such as a status line or the output so far for a
+        tool that returns text. Each update replaces the previous one as the ``result`` of the call's
+        tool result entry; the tool's return then gives the final result. The model reads only the
+        final result, and an update is not checked against the tool's ``output_schema``.
+
+        Only the context the session gave the running call updates its result: with
+        ``ToolCallbackContext.local()``, or in a tool you call directly, it does nothing. Publishing never
+        fails the tool: an update the session cannot publish, or one made after the call ended, is dropped.
+        Each update is sent whole, so keep it small.
+
+        Args:
+            result: The result so far, of a type the tool may return.
+
+        Raises:
+            ValueError: ``result`` is not a value a tool may return, or is an error result.
+            RuntimeError: The context is a client tool answer's, which has no running call to update.
+        """
+        from mistralai.vibe_agents.sdk.assembly import tool_results  # noqa: PLC0415
+
+        if self._client_tool_answer:
+            raise RuntimeError(
+                "A client tool's answer has no running call whose result it could update: return the answer."
+            )
+        partial = tool_results.to_provided_tool_result(result, result_schema=None)
+        if not isinstance(partial, ProvidedToolInvocationSucceeded):
+            raise ValueError("A partial result cannot be an error: raise or return the error when the tool ends.")
+        if self._result_reporter is not None:
+            await self._result_reporter.update(partial)
 
     @classmethod
     def local(cls) -> "ToolCallbackContext":
@@ -423,6 +794,8 @@ class LocalSkillBundle(BaseModel):
 
     files: list[LocalSkillFile] = Field(default_factory=list)
     """The skill's files, its ``SKILL.md`` among them."""
+    # The folder `from_directory` read, so the agent's settings can name the skill instead of carrying its files.
+    _directory: Path | None = PrivateAttr(default=None)
 
     @classmethod
     def from_directory(cls, path: str | Path) -> Self:
@@ -448,10 +821,30 @@ class LocalSkillBundle(BaseModel):
                     executable=_is_executable(entry),
                 )
             )
-        return cls(files=files)
+        bundle = cls(files=files)
+        # Not resolved: a symlinked folder keeps the name that the agent's code gives it.
+        bundle._directory = Path(os.path.abspath(root))
+        return bundle
 
 
 type HarnessSkill = LocalSkillBundle | RegistrySkill
+
+
+def local_skill_reference(bundle: LocalSkillBundle) -> tuple[Path, str] | None:
+    """The ``skills/`` folder that holds the bundle's folder, and the bundle's ``directory`` in the agent's settings.
+
+    ``None`` for a bundle that ``from_directory`` did not read from a folder of a ``skills/`` folder, or from one
+    whose name a ``directory`` cannot hold: the settings cannot name it. Only the parent folder's name is checked, not
+    where that folder is.
+    """
+
+    directory = bundle._directory
+    if directory is None or directory.parent.name != LOCAL_SKILLS_FOLDER:
+        return None
+    reference = f"{LOCAL_SKILLS_FOLDER}/{directory.name}"
+    if SKILL_DIRECTORY.fullmatch(reference) is None:
+        return None
+    return directory.parent, reference
 
 
 class SerializedUnifiedObject(BaseModel):
@@ -517,15 +910,24 @@ def deserialize_unified[T: UnifiedSerializable](
     *,
     expected: type[T],
     default_sandbox_policy: SandboxPolicy | None = None,
+    saved: bool = False,
+    value_type: type[UnifiedSerializable] | None = None,
 ) -> T:
     """Restore one registered Unified Harness authoring object.
 
     ``default_sandbox_policy`` stands in for a sandbox state that carries no policy, such as one an
-    earlier worker serialized before a continue-as-new.
+    earlier worker serialized before a continue-as-new. ``saved`` says an earlier run saved ``state``,
+    maybe an older build (Harness ADR 0050): a field this build no longer has is ignored.
+    ``value_type`` rebuilds with that class rather than the one registered under the state's type
+    name, for a caller that holds the object the state came from: two classes defined by the same
+    function share a name, and the one registered last would win.
     """
 
-    serialized = SerializedUnifiedObject.model_validate(state)
-    value_type = UnifiedSerializable._unified_types.get(serialized.type)
+    serialized = (
+        validate_saved_state(SerializedUnifiedObject, state) if saved else SerializedUnifiedObject.model_validate(state)
+    )
+    if value_type is None:
+        value_type = UnifiedSerializable._unified_types.get(serialized.type)
     if value_type is None:
         raise TypeError(f"Unified Harness authoring type {serialized.type!r} is not registered")
     policy = serialized.sandbox_policy or default_sandbox_policy
@@ -626,20 +1028,42 @@ class Hook(stateful.StatefulModel):
     hook by alias too, set ``validate_by_alias=True`` in ``model_config``. Pydantic's own
     ``model_validate`` reads a hook by field name, so it does not load the saved value of a hook
     with an aliased field.
+
+    Args:
+        tools: The tools that the hook adds to the agent's tools.
+        match_tools: Experimental. The tool IDs whose calls run ``pre_tool_call`` and ``post_tool_call``,
+            such as ``["client.refund"]``, or whole namespaces, such as ``["github.*"]``; ``None``, the
+            default, runs them for every call. Warns ``ExperimentalWarning`` the first time it is given.
     """
 
     _tools: tuple[HarnessTool, ...] = PrivateAttr(default=())
+    _match_tools: tuple[str, ...] | None = PrivateAttr(default=None)
 
-    def __init__(self, *, tools: Sequence[HarnessTool | tool_authoring.ClientTool[..., Any]] = (), **data: Any) -> None:
+    def __init__(
+        self,
+        *,
+        tools: Sequence[HarnessTool | tool_authoring.ClientTool[..., Any]] = (),
+        match_tools: Annotated[Sequence[str] | None, EXPERIMENTAL] = None,
+        **data: Any,
+    ) -> None:
         # An old Hook may set attributes before it calls this; Pydantic would drop them.
         early = {} if hasattr(self, "__pydantic_fields_set__") else dict(self.__dict__)
         super().__init__(**data)
         self.__dict__.update(early)
         self._tools = tuple(tool_authoring.declared_tool(tool) for tool in tools)
+        self._match_tools = checked_match_tools(match_tools, owner=f"Hook {type(self).__qualname__}")
+        if match_tools is not None:
+            warn_experimental("match_tools=", stacklevel=2)
 
     @classmethod
     def __pydantic_init_subclass__(cls, **kwargs: Any) -> None:
         super().__pydantic_init_subclass__(**kwargs)
+        # A field, a ClassVar or a property of that name would all hide Hook.match_tools and skip its checks.
+        if "match_tools" in cls.model_fields or "match_tools" in cls.__dict__:
+            raise SdkError(
+                f"Hook {cls.__qualname__} declares match_tools, which hides Hook.match_tools: "
+                f"pass it when you build the hook instead, {cls.__qualname__}(match_tools=['client.my_tool'])"
+            )
         init = cls.__dict__.get("__init__")
         if init is not None:
             cls.__init__ = _finish_old_init(init)  # type: ignore[method-assign]
@@ -676,12 +1100,33 @@ class Hook(stateful.StatefulModel):
         """The tools that the hook adds to the agent's tools."""
         return tuple(self._tools)
 
+    @property
+    def match_tools(self) -> Annotated[tuple[str, ...] | None, Field(json_schema_extra=EXPERIMENTAL)]:
+        """Experimental. The tool IDs whose calls run ``pre_tool_call`` and ``post_tool_call``; ``None`` for
+        every call. Warns ``ExperimentalWarning`` on first use.
+
+        Set it when you build the hook: ``DryRunRefunds(match_tools=["client.refund"])``. Each entry is
+        a tool ID, as ``PreToolCall.tool_id`` gives it, such as ``"client.refund"`` or
+        ``"file_system.bash"``, or a whole namespace, such as ``"github.*"``. A call to any other tool
+        runs neither point, and on a deployed agent the hook adds no step to the call. The other
+        points run as before. A guardrail runs for every tool call: ``agents.Agent(guardrails=...)``
+        raises ``agents.SdkError`` for a hook that sets it.
+        """
+        warn_experimental("Hook.match_tools", stacklevel=2)
+        return self._match_tools
+
     async def pre_agent_turn(
         self,
         ctx: HookCallbackContext,
         request: hooks.PreAgentTurn,
     ) -> PreAgentTurnHookContinue | PreAgentTurnHookSkip | hooks.HookDecision | None:
-        """Runs before each turn, with its user content in ``request.user_content``.
+        """Runs before each turn, with the user's message in ``request.user_content``.
+
+        The context the turn reads first, such as a child's result, is in
+        ``request.context_messages``, which the hook cannot change. A turn that context starts,
+        such as a subagent's result or context sent alone, also runs this hook: ``request.input_kind`` is
+        then ``"context"`` and ``request.user_content`` is empty. Content the hook returns for it
+        joins the turn as context, after the context it started on.
 
         Return ``hook.PreAgentTurnHookContinue`` to send other content, such as
         ``[*request.user_content, agents.TextContentBlock(text="...")]``, or ``agents.skip`` or
@@ -697,11 +1142,14 @@ class Hook(stateful.StatefulModel):
         self,
         ctx: HookCallbackContext,
         result: hooks.PostAgentTurn,
-    ) -> PostAgentTurnHookAccept | None:
+    ) -> PostAgentTurnHookAccept | PostAgentTurnHookRetry | PostAgentTurnHookReject | hooks.HookDecision | None:
         """Runs after each turn, with the model's final answer in ``result``: ``result.text``, ``result.content``.
 
         Return ``hook.PostAgentTurnHookAccept()`` to keep the answer, or replace its content with
         ``acceptance=hook.ReplaceAssistantContent(content=[agents.TextContentBlock(text="...")])``.
+        Return ``agents.retry`` to discard the answer and call the model again with feedback, or
+        ``agents.reject`` to end the turn. Each retry calls the model again, a step that counts
+        against the agent's ``max_iterations``.
 
         Args:
             ctx: The session the hook runs in and its sandbox.
@@ -746,7 +1194,7 @@ class Hook(stateful.StatefulModel):
         ctx: HookCallbackContext,
         call: hooks.PreToolCall,
     ) -> PreToolCallHookContinue | PreToolCallHookSkip | hooks.HookDecision | None:
-        """Runs before each tool call, with the call in ``call``.
+        """Runs before each tool call, or only the tools ``match_tools`` names, with the call in ``call``.
 
         Return ``hook.PreToolCallHookContinue`` to run the tool with other ``effective_arguments``, or
         ``agents.skip`` or ``hook.PreToolCallHookSkip`` to skip the call: the model sees the reason instead.
@@ -763,7 +1211,8 @@ class Hook(stateful.StatefulModel):
         ctx: HookCallbackContext,
         result: hooks.PostToolCall,
     ) -> hooks.PostToolCallHookContinue | None:
-        """Runs after each tool call, with the call and its result, an ``agents.ToolResult``, in ``result``.
+        """Runs after each tool call, or only the tools ``match_tools`` names, with the call and its result, an
+        ``agents.ToolResult``, in ``result``.
 
         Return ``hook.PostToolCallHookContinue`` with another ``tool_result`` to change what the model gets,
         such as ``agents.ToolResult(content=[agents.TextContentBlock(text="...")])``.
@@ -773,6 +1222,106 @@ class Hook(stateful.StatefulModel):
             result: The tool call that ran, with its result.
         """
         return hooks.PostToolCallHookContinue(tool_result=result.tool_result)
+
+
+#: The points of the agent loop a ``Hook`` subclass overrides: the ones the runtime calls.
+HOOK_POINTS: tuple[WorkflowHookPoint, ...] = get_args(WorkflowHookPoint.__value__)
+
+
+_TOOL_CALL_POINTS = ("pre_tool_call", "post_tool_call")
+
+
+def checked_match_tools(value: Sequence[str] | None, *, owner: str) -> tuple[str, ...] | None:
+    """``value`` as a tuple of tool IDs or ``namespace.*``; raises ``SdkError`` for one no call could match."""
+
+    if value is None:
+        return None
+    label = f"{owner} match_tools"
+    # A lone string is a sequence of its letters: refuse it rather than match one-letter IDs.
+    if isinstance(value, str) or not isinstance(value, Sequence):
+        raise SdkError(f"{label} must be a list of tool IDs, such as ['client.refund']")
+    entries = tuple(value)
+    if not entries:
+        raise SdkError(f"{label} is empty, so the hook would never run at a tool call: pass None for every call")
+    for entry in entries:
+        if not isinstance(entry, str):
+            raise SdkError(f"{label} must hold strings, not {type(entry).__name__}")
+        namespace, dot, name = entry.partition(".")
+        if not dot or not namespace or not name:
+            raise SdkError(
+                f"{label} names {entry!r}, which is not a tool ID: a tool ID is `<namespace>.<name>`, "
+                f"as PreToolCall.tool_id gives it, such as 'client.{entry}' for your own tool"
+            )
+        # Each part as the Runtime's ``normalize_core_tool_identifier`` leaves it: another shape never matches.
+        if not core_protocol.is_programmatic_identifier(namespace):
+            raise SdkError(
+                f"{label} names {entry!r}: a namespace holds letters, digits, _ and $ and starts with no digit, as "
+                f"PreToolCall.tool_id gives it, such as 'my_server.*' for an MCP server named 'my-server' and "
+                f"'_1password.*' for one named '1password'"
+            )
+        # Only the built-in tools have dots in their name, such as ``builtin.auth.request_sign_in``.
+        parts = name.split(".") if namespace == "builtin" else [name]
+        if name != "*" and not all(core_protocol.is_programmatic_identifier(part) for part in parts):
+            if "*" in name:
+                raise SdkError(
+                    f"{label} names {entry!r}: give an exact tool ID or a whole namespace such as 'github.*'"
+                )
+            raise SdkError(
+                f"{label} names {entry!r}: a tool name holds letters, digits, _ and $ and starts with no digit, as "
+                f"PreToolCall.tool_id gives it, such as 'my_server.fetch_data' for an MCP tool named 'fetch.data'"
+            )
+    if len(set(entries)) != len(entries):
+        raise SdkError(f"{label} names a tool twice: {list(entries)!r}")
+    return entries
+
+
+def hook_match_tools(hook: Hook) -> tuple[str, ...] | None:
+    """``hook``'s ``match_tools``, read without the warning the experimental property gives its authors."""
+
+    return hook._match_tools  # noqa: SLF001
+
+
+def tool_matches(match_tools: tuple[str, ...], tool_id: str) -> bool:
+    """Whether a call of ``tool_id`` runs a hook whose ``match_tools`` are ``match_tools``."""
+
+    return any(entry == tool_id or (entry.endswith(".*") and tool_id.startswith(entry[:-1])) for entry in match_tools)
+
+
+def validate_hook_points(hook: Hook, *, owner: str) -> None:
+    """Catch a Hook that would silently never run.
+
+    A method marked ``@typing.override`` that overrides nothing, such as a typo'd hook point,
+    raises ``TypeError``: the runtime would never call it. A Hook that overrides no hook point
+    and adds no tool gets a warning, because it never runs at all.
+    """
+    cls = type(hook)
+    label = f"{owner} {cls.__qualname__}"
+    for klass in cls.__mro__:
+        if klass is Hook:
+            break
+        for name, value in vars(klass).items():
+            # `@classmethod`/`@staticmethod` above `@override` keep the marker on the wrapped function.
+            function = getattr(value, "__func__", value)
+            if not (getattr(value, "__override__", False) or getattr(function, "__override__", False)):
+                continue
+            if not any(hasattr(base, name) for base in klass.__mro__[1:]):
+                raise TypeError(
+                    f"{label}.{name} is marked @override but overrides nothing; "
+                    f"a Hook runs only its hook points: {', '.join(HOOK_POINTS)}"
+                )
+    if hook_match_tools(hook) is not None and all(
+        getattr(cls, point) is getattr(Hook, point) for point in _TOOL_CALL_POINTS
+    ):
+        raise SdkError(
+            f"{label} sets match_tools but overrides neither pre_tool_call nor post_tool_call, "
+            "the only points it narrows"
+        )
+    if not hook.tools and all(getattr(cls, point) is getattr(Hook, point) for point in HOOK_POINTS):
+        logger.warning(
+            "%s overrides no hook point and adds no tool, so it never runs; override one of: %s",
+            label,
+            ", ".join(HOOK_POINTS),
+        )
 
 
 _WARNED_UNDECLARED: set[tuple[type[Hook], str]] = set()
@@ -807,16 +1356,53 @@ def legacy_hook_reason(hook: Hook) -> str | None:
     return f"it sets the undeclared attribute {undeclared[0]!r}" if undeclared else None
 
 
+# Shows a step on the open sandbox progress notice, its content and the code clients may localize, and
+# returns whether one is open.
+type SandboxProgressStep = Callable[[str, str | None], Awaitable[bool]]
+
+
 class SandboxCallbackContext:
     """Context a sandbox hook receives in ``on_create`` and ``on_destroy``."""
 
-    def __init__(self, sandbox: HookSandbox) -> None:
+    def __init__(
+        self,
+        sandbox: HookSandbox,
+        *,
+        _agent_settings: Callable[[], AgentSettings] | None = None,
+        _progress: SandboxProgressStep | None = None,
+    ) -> None:
         self._sandbox = sandbox
+        self._agent_settings = _agent_settings
+        self._progress = _progress
 
     @property
     def sandbox(self) -> HookSandbox:
         """The sandbox, to run commands and read and write files in it."""
         return self._sandbox
+
+
+def agent_settings(ctx: CallbackContext | SandboxCallbackContext) -> AgentSettings:
+    """Return the settings of the agent the Session runs, from the ``ctx`` a tool or a hook got.
+
+    The settings are the agent's after the Session's own changes: a Session that sets
+    ``agent.environment.header_bindings`` replaces the agent's bindings, and one that sets
+    ``agent.model`` or ``agent.reasoning_effort`` replaces the agent's. A subagent gets its root
+    Session's sandbox, and its own model and reasoning effort. Experimental: the settings hold only
+    the model, the reasoning effort, the kind of the sandbox and the bindings of a Mistral sandbox
+    other than an ``agents.HeaderBinding`` for now, and more fields come. A sandbox hook's ``ctx``
+    gets only the sandbox's kind and bindings, without the model or the reasoning effort.
+
+    Raises ``RuntimeError`` for a context that runs outside a Session's tool or hook call, such as a
+    client tool's answer, an approval callback or ``ToolCallbackContext.local()``.
+
+    Args:
+        ctx: The context the tool, the hook method or the sandbox hook got.
+    """
+    if not isinstance(ctx, CallbackContext | SandboxCallbackContext):
+        raise TypeError(f"agent_settings() takes a tool's or a hook's ctx, not {type(ctx).__name__}")
+    if ctx._agent_settings is None:
+        raise RuntimeError("agent_settings() needs the ctx of a tool or a hook that runs in a Session")
+    return ctx._agent_settings()
 
 
 class SandboxHook(UnifiedSerializable):
@@ -922,7 +1508,7 @@ class SandboxHook(UnifiedSerializable):
         return cls(*args, **cast(dict[str, Any], kwargs))
 
     async def on_create(self, ctx: SandboxCallbackContext) -> None:
-        """Runs once when the sandbox is ready, before the agent starts. The default does nothing.
+        """Runs once when the sandbox is ready, before the agent first uses it. The default does nothing.
 
         Args:
             ctx: An ``agents.SandboxCallbackContext`` on the sandbox that was created.
@@ -938,7 +1524,6 @@ class SandboxHook(UnifiedSerializable):
         del ctx
 
 
-type SandboxAccess = Literal["none", "files", "full"]
 SANDBOX_ACCESS_LEVELS: tuple[SandboxAccess, ...] = ("none", "files", "full")
 
 
@@ -980,6 +1565,8 @@ class Sandbox(UnifiedSerializable):
     supports_background_processes: bool = False
     """Whether the model can keep commands running in the background, through the built-in ``process`` tools."""
     _supports_python = True
+    # Whether a root Session checkpoints a sandbox of this type when its host gives no lifecycle.
+    _checkpoints_by_default: ClassVar[bool] = False
     _hooks: Sequence[SandboxHook] = ()
     # The access level reaches the Harness through AgentConfig.sandbox_access, so the unified
     # sandbox state, which only rebuilds the sandbox driver, does not carry it.
@@ -1009,6 +1596,13 @@ class Sandbox(UnifiedSerializable):
         self._hooks = tuple(hooks)
         # The Harness resolves None to the widest level its Host serves, so a narrower sandbox resolves it here.
         self._access = access if access is not None or self.supported_access == "full" else self.supported_access
+
+    @property
+    def _acts_for_session_user(self) -> bool:
+        """Whether the sandbox borrows the session user's identity at create, so the agent must run on behalf of
+        that user (``requires_on_behalf_of``). Off unless a sandbox type declares it, such as a Blokhus sandbox that
+        mounts the user's volumes."""
+        return False
 
     def _check_access(self, access: SandboxAccess | None) -> None:
         name = type(self).__name__
@@ -1142,62 +1736,20 @@ class NoSandbox(Sandbox):
         return False
 
 
-class EgressPolicy(BaseModel):
-    """The IP addresses a `MistralSandbox` can open connections to, on top of its `network`.
+def _image_command(sandbox: str, name: str, value: Sequence[str] | None) -> tuple[str, ...] | None:
+    """`value` as a tuple; a string, which is a sequence of its characters, is refused."""
+    if value is None:
+        return None
+    if isinstance(value, str | bytes) or not all(isinstance(item, str) for item in value):
+        raise ValueError(f"{sandbox}({name}=...) takes a list of strings, such as ['/usr/bin/tini', '--']")
+    return tuple(value)
 
-    Pass `EgressPolicy.custom(allow_cidrs=...)` as `MistralSandbox(egress=...)`, which takes only `custom()`.
-    `block_all()` and `allow_all()` describe `MistralSandbox.egress_policy` for `Network.none()` and
-    `Network.all()`.
-    """
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    mode: Literal["block_all", "allow_all", "custom"] = "block_all"
-    """`"custom"` opens `allow_cidrs`; `"block_all"` and `"allow_all"` stand for `Network.none()` and
-    `Network.all()`."""
-    allow_cidrs: tuple[str, ...] = ()
-    """The IP addresses or CIDR ranges to open, such as `"203.0.113.0/24"`."""
-
-    @classmethod
-    def block_all(cls) -> EgressPolicy:
-        """Block every outbound connection: the `egress_policy` of a `MistralSandbox` with `Network.none()`."""
-        return cls(mode="block_all")
-
-    @classmethod
-    def allow_all(cls) -> EgressPolicy:
-        """Allow every outbound connection: the `egress_policy` of a `MistralSandbox` with `Network.all()`."""
-        return cls(mode="allow_all")
-
-    @classmethod
-    def custom(cls, *, allow_cidrs: Sequence[str]) -> EgressPolicy:
-        """Open the listed addresses on top of `Network.none()`.
-
-        Args:
-            allow_cidrs: The IP addresses or CIDR ranges to open, such as `"203.0.113.0/24"`.
-        """
-        return cls(mode="custom", allow_cidrs=tuple(allow_cidrs))
-
-    @field_validator("allow_cidrs")
-    @classmethod
-    def _validate_allow_cidrs(cls, entries: tuple[str, ...]) -> tuple[str, ...]:
-        stripped = tuple(entry.strip() for entry in entries)
-        for entry in stripped:
-            # ip_network accepts IPv6 zone IDs, which Koyeb cannot route.
-            if "%" in entry:
-                raise ValueError(f"Invalid allow_cidrs entry {entry!r}: zone-ID addresses are not allowed")
-            try:
-                ipaddress.ip_network(entry, strict=False)
-            except ValueError:
-                raise ValueError(f"Invalid allow_cidrs entry {entry!r}: expected an IP address or CIDR") from None
-        return stripped
-
-    @model_validator(mode="after")
-    def _validate_mode(self) -> Self:
-        if self.mode == "custom" and not self.allow_cidrs:
-            raise ValueError("EgressPolicy.custom needs at least one CIDR; use Network.none() instead")
-        if self.mode != "custom" and self.allow_cidrs:
-            raise ValueError(f"allow_cidrs is only valid with mode 'custom', not {self.mode!r}")
-        return self
+# Constructor arguments of MistralSandbox that are not settings of the sandbox itself, or that no Session setting
+# carries: the image's command belongs with the image the code picks.
+_NOT_AUTHORED_SETTINGS = frozenset(
+    {"self", "__class__", "hooks", "network", "egress", "header_bindings", "entrypoint", "cmd", "limit_runtime_memory"}
+)
 
 
 class MistralSandbox(Sandbox):
@@ -1209,8 +1761,9 @@ class MistralSandbox(Sandbox):
     on top of ``Network.none()``. Sandbox Proxy serves ``header_bindings``.
 
     An option you leave out, except ``supports_background_processes``, ``network``, ``egress``,
-    ``header_bindings``, ``hooks`` and ``access``, reads its default from the environment variable
-    ``AGENTS_SDK_KOYEB_SANDBOX_<OPTION>``, such as ``AGENTS_SDK_KOYEB_SANDBOX_INSTANCE_TYPE``.
+    ``header_bindings``, ``entrypoint``, ``cmd``, ``limit_runtime_memory``, ``hooks`` and ``access``, reads its
+    default from the environment variable ``AGENTS_SDK_MISTRAL_SANDBOX_<OPTION>``, such as
+    ``AGENTS_SDK_MISTRAL_SANDBOX_INSTANCE_TYPE``.
 
     Args:
         image: The container image to run. Defaults to Mistral's public sandbox image.
@@ -1218,15 +1771,23 @@ class MistralSandbox(Sandbox):
             Defaults to ``True`` when you leave out ``image`` and to ``False`` when you pass it.
         instance_type: The instance size, such as ``"small"``, ``"medium"``, ``"large"`` or ``"2xlarge"``.
             Defaults to ``"medium"``.
-        region: The region the sandbox runs in. Defaults to ``"nl-north-1"``, the only region that can
-            block traffic.
+        region: The region the sandbox runs in. Defaults to ``"nl-north-1"``, the only Mistral Cloud region
+            that can block traffic. On a self-hosted Cloud Runtime, defaults to ``"default"``, the region it
+            creates. The sandbox API is self-hosted when its host is outside the domains Mistral operates:
+            ``AGENTS_SDK_MISTRAL_SANDBOX_API_HOST`` with a sandbox API token, else
+            ``AGENTS_SDK_MISTRAL_CLOUD_API_URL``.
         name_prefix: The start of the sandbox's name. Defaults to ``"unknown"``.
         ttl_seconds: How long after its creation Mistral Cloud deletes the sandbox, whatever happens.
-            Defaults to 24 hours, the default session lifetime.
+            When neither this option nor its environment variable is set, a durable session's sandbox
+            lives as long as the session can: until the session's lifetime limit, counted from its first
+            run, plus ``AGENTS_SDK_LIMIT_GRACE_SECONDS``. An in-process run's sandbox gets 24 hours.
         idle_timeout_seconds: The seconds idle before the sandbox sleeps. Defaults to ``0``, which
             never sleeps.
         default_exec_timeout_seconds: The time limit of a command that does not set its own.
-            Defaults to ``30``.
+            Defaults to ``30``, while ``LocalDockerSandbox`` and ``DangerousLocalSandbox`` wait ``600``:
+            raise it when a command such as a test run or a ``git clone`` takes longer. A command still
+            running at its limit stops, and ends with exit code 124, the output it printed, and
+            ``MistralSandbox command timed out after Ns`` on stderr.
         privileged: Whether the container runs privileged. Defaults to ``False``.
         docker_daemon_enabled: Whether to start a Docker daemon in the sandbox, which also makes it
             privileged. Defaults to ``False``.
@@ -1234,7 +1795,8 @@ class MistralSandbox(Sandbox):
         enable_light_sleep: Whether the sandbox uses light sleep, which wakes faster than deep sleep.
             Defaults to ``True``.
         setup_script: A shell command run once after the sandbox starts.
-        setup_script_timeout_seconds: The time limit of ``setup_script``. Defaults to ``300``.
+        setup_script_timeout_seconds: The time limit of ``setup_script``, and of the Docker daemon's
+            start. Defaults to ``300``.
         readiness_max_retries: How many times the SDK probes the started sandbox before it gives up.
             Defaults to ``10``.
         readiness_interval_seconds: The seconds between two readiness probes. Defaults to ``2.0``.
@@ -1244,15 +1806,36 @@ class MistralSandbox(Sandbox):
         enable_mesh: Whether the Mistral Cloud service mesh is on for the sandbox. Defaults to ``False``.
         network: ``Network.none()``, the default, or ``Network.all()``.
         egress: ``EgressPolicy.custom(allow_cidrs=...)``, the IP addresses to open on top of ``Network.none()``.
-        header_bindings: ``GitHubBinding``, ``MistralApiBinding`` and ``WorkspaceHeaderBindings``, which
-            Sandbox Proxy serves.
+        header_bindings: ``GitHubBinding``, ``MistralApiBinding``, ``HeaderBinding`` and
+            ``WorkspaceHeaderBindings``, which Sandbox Proxy serves. A ``HeaderBinding`` adds a workspace
+            secret, read as the session's user, on HTTPS requests to its host's default port; it takes the
+            secret's reference in code, ``MistralSecret.workspace(NAME)``, and cannot be combined with
+            ``WorkspaceHeaderBindings``. ``NAME`` is lowercase letters, digits, underscores and hyphens, and
+            does not start with a hyphen.
         pre_provisioned_sandbox_id: The ID of a running Mistral Cloud sandbox to use instead of creating one.
+        entrypoint: Experimental. The image's ``ENTRYPOINT``, a list such as ``["/usr/bin/tini", "--"]``.
+            Without it, Mistral Cloud reads the image's ``ENTRYPOINT`` and ``CMD`` from its registry before it
+            starts the sandbox, which for a private image needs a registry secret that can read it; with it,
+            Mistral Cloud skips that read and runs this command. The image's ``CMD`` then does not run: pass a
+            command in ``cmd``.
+            An agent that sets it needs a build when you deploy it with Studio.
+        cmd: Experimental. The arguments of ``entrypoint``, a list such as ``["sleep", "infinity"]``. It must not
+            exit: the sandbox stops when it does. The image's ``CMD`` fits only if it runs until it is stopped, as
+            a server does; a shell such as ``["bash"]`` exits at once, with no input. Needs ``entrypoint``:
+            ``cmd`` alone raises ``ValueError``.
+        limit_runtime_memory: Experimental. Whether to limit each Node.js process's heap, and each Go process's
+            memory, to three quarters of the instance's memory, set as ``NODE_OPTIONS=--max-old-space-size=<MiB>`` and
+            ``GOMEMLIMIT=<MiB>MiB`` in the sandbox's environment when it is created, in place of the image's own
+            values. Without it, Node.js's heap takes at most half of the instance's memory and no more than about
+            4 GiB, and Go sets no limit. A
+            ``pre_provisioned_sandbox_id`` sandbox, created already, keeps its own environment. Defaults to ``False``.
     """
 
     supported_network: ClassVar[tuple[NetworkMode, ...]] = ("none", "all")
     supported_header_bindings: ClassVar[tuple[type[BaseModel], ...]] = (
         GitHubBinding,
         MistralApiBinding,
+        HeaderBinding,
         WorkspaceHeaderBindings,
     )
 
@@ -1282,55 +1865,42 @@ class MistralSandbox(Sandbox):
         egress: EgressPolicy | None = None,
         header_bindings: Sequence[SandboxHeaderBinding] = (),
         pre_provisioned_sandbox_id: str | None = None,
+        entrypoint: Annotated[Sequence[str] | None, EXPERIMENTAL] = None,
+        cmd: Annotated[Sequence[str] | None, EXPERIMENTAL] = None,
         hooks: Sequence[SandboxHook] = (),
         access: SandboxAccess | None = None,
+        limit_runtime_memory: Annotated[bool, EXPERIMENTAL] = False,
     ) -> None:
+        # What the author passed, before this process's settings fill in the rest. A definition that runs in
+        # another process, such as the shared worker, applies that process's settings. Read from the arguments
+        # themselves, so a new argument cannot be left out.
+        arguments = dict(locals())
         super().__init__(network=network, header_bindings=header_bindings, hooks=hooks, access=access)
-        if egress is not None:
-            if egress.mode != "custom":
-                raise ValueError(
-                    "MistralSandbox(egress=...) takes only EgressPolicy.custom(allow_cidrs=...); "
-                    "pass network=Network.none() or network=Network.all() instead"
-                )
-            if self.network.mode != "none":
-                raise ValueError(
-                    "MistralSandbox(egress=EgressPolicy.custom(...)) opens the listed addresses on top of "
-                    f"Network.none(); it cannot be combined with Network.{self.network.mode}()"
-                )
-            # A default route opens everything while network still reads none().
-            if any(ipaddress.ip_network(cidr, strict=False).prefixlen == 0 for cidr in egress.allow_cidrs):
-                raise ValueError(
-                    "MistralSandbox(egress=EgressPolicy.custom(...)) cannot open every address; "
-                    "pass network=Network.all() instead"
-                )
-        # What the author passed, before this process's settings fill in the rest. A definition
-        # that runs in another process, such as the shared worker, applies that process's settings.
-        authored = {
-            "image": image,
-            "instance_type": instance_type,
-            "region": region,
-            "name_prefix": name_prefix,
-            "ttl_seconds": ttl_seconds,
-            "idle_timeout_seconds": idle_timeout_seconds,
-            "default_exec_timeout_seconds": default_exec_timeout_seconds,
-            "privileged": privileged,
-            "docker_daemon_enabled": docker_daemon_enabled,
-            "docker_daemon_network_mode": docker_daemon_network_mode,
-            "enable_light_sleep": enable_light_sleep,
-            "setup_script": setup_script,
-            "setup_script_timeout_seconds": setup_script_timeout_seconds,
-            "readiness_max_retries": readiness_max_retries,
-            "readiness_interval_seconds": readiness_interval_seconds,
-            "readiness_probe_timeout_seconds": readiness_probe_timeout_seconds,
-            "wait_ready_timeout_seconds": wait_ready_timeout_seconds,
-            "enable_mesh": enable_mesh,
-            "pre_provisioned_sandbox_id": pre_provisioned_sandbox_id,
-        }
+        settings_rules.check_mistral_sandbox_network(
+            self.network.mode, None if egress is None else (egress.mode, egress.allow_cidrs)
+        )
+        if entrypoint is not None:
+            warn_experimental("entrypoint=", stacklevel=2)
+        if cmd is not None:
+            warn_experimental("cmd=", stacklevel=2)
+        if limit_runtime_memory:
+            warn_experimental("limit_runtime_memory=", stacklevel=2)
+        # Private while it is experimental.
+        self._limit_runtime_memory = limit_runtime_memory
+        # The image's ENTRYPOINT and CMD Mistral Cloud runs; None reads them from the image. Private while they
+        # are experimental.
+        self._entrypoint = _image_command(type(self).__name__, "entrypoint", entrypoint)
+        self._cmd = _image_command(type(self).__name__, "cmd", cmd)
+        # A CMD alone would still have Mistral Cloud read the image's entrypoint from the registry.
+        if self._cmd is not None and self._entrypoint is None:
+            raise ValueError(f"{type(self).__name__}(cmd=...) needs entrypoint=...: pass the image's ENTRYPOINT too")
+        if self._entrypoint == ():
+            raise ValueError(f"{type(self).__name__}(entrypoint=[]) names no command; leave entrypoint out instead")
         self.authored_settings: Mapping[str, Any] = {
-            name: value for name, value in authored.items() if value is not None
+            name: value for name, value in arguments.items() if name not in _NOT_AUTHORED_SETTINGS and value is not None
         }
         """The options you passed, before this process's environment fills in the rest."""
-        settings = MistralSandboxSettings()
+        settings = MistralSandboxDefaults()
         self.image = image if image is not None else settings.image
         self.supports_background_processes = (
             image is None if supports_background_processes is None else supports_background_processes
@@ -1339,6 +1909,9 @@ class MistralSandbox(Sandbox):
         self.region = region if region is not None else settings.region
         self.name_prefix = name_prefix if name_prefix is not None else settings.name_prefix
         self.ttl_seconds = ttl_seconds if ttl_seconds is not None else settings.ttl_seconds
+        # An explicit lifetime, from the author or the environment, is honored as is; without one, a
+        # durable session's sandbox lives as long as the session can.
+        self._ttl_is_explicit = ttl_seconds is not None or "ttl_seconds" in settings.model_fields_set
         self.idle_timeout_seconds = (
             idle_timeout_seconds if idle_timeout_seconds is not None else settings.idle_timeout_seconds
         )
@@ -1390,6 +1963,37 @@ class MistralSandbox(Sandbox):
             else settings.pre_provisioned_sandbox_id
         )
 
+    def _check_policy(self, policy: SandboxPolicy) -> None:
+        super()._check_policy(policy)
+        problem = settings_rules.mistral_sandbox_header_bindings_error(
+            type(self).__name__,
+            [binding for binding in policy.header_bindings if isinstance(binding, HeaderBinding)],
+            with_workspace_rules=any(
+                isinstance(binding, WorkspaceHeaderBindings) for binding in policy.header_bindings
+            ),
+        )
+        if problem is not None:
+            raise ValueError(problem)
+
+    def _check_secret_origins(self, origins: Mapping[str, SecretOrigin]) -> None:
+        for name, origin in origins.items():
+            if origin.ref is None:
+                raise ValueError(
+                    f"Secret {name!r} that an agents.HeaderBinding names needs its reference in code: "
+                    "pass agents.MistralSecret.workspace(NAME); --secret-binding cannot set it"
+                )
+            workspace_name = workspace_secret_name(origin)
+            if workspace_name is None:
+                raise ValueError(
+                    f"Secret {name!r} that an agents.HeaderBinding names must be a workspace secret: "
+                    "pass agents.MistralSecret.workspace(NAME)"
+                )
+            if settings_rules.MISTRAL_SANDBOX_SECRET_NAME.fullmatch(workspace_name) is None:
+                raise ValueError(
+                    f"Secret {name!r} that an agents.HeaderBinding names references a workspace secret whose "
+                    "name is not lowercase letters, digits, underscores and hyphens; rename it in the workspace"
+                )
+
     @property
     def egress_policy(self) -> EgressPolicy:
         """The IP-level policy that enforces ``network`` and ``egress`` on Mistral Cloud."""
@@ -1397,6 +2001,28 @@ class MistralSandbox(Sandbox):
         if self.egress is not None:
             return self.egress
         return EgressPolicy.allow_all() if self.network.mode == "all" else EgressPolicy.block_all()
+
+    # The Git bindings one Session's creator set in ``agent.environment``; never authored. Experimental.
+    _session_git_access: tuple[SessionGitProviderIntegration, ...] = ()
+
+    @property
+    def _serves_sandbox_proxy(self) -> bool:
+        return bool(self.header_bindings or self._session_git_access)
+
+    def _for_session(
+        self, header_bindings: Sequence[SandboxHeaderBinding], git_access: Sequence[SessionGitProviderIntegration]
+    ) -> Self:
+        """A copy of this sandbox for one Session, whose bindings replace the authored ones.
+
+        Raises ``ValueError`` when the network blocks one of ``header_bindings``.
+        """
+
+        policy = SandboxPolicy(network=self._policy.network, header_bindings=tuple(header_bindings))
+        self._check_policy(policy)
+        session = copy(self)
+        session._policy = policy
+        session._session_git_access = tuple(git_access)
+        return session
 
     def to_unified_state(self) -> dict[str, JsonValue]:
         return {
@@ -1421,6 +2047,10 @@ class MistralSandbox(Sandbox):
             "enable_mesh": self.enable_mesh,
             "egress": self.egress.model_dump(mode="json") if self.egress is not None else None,
             "pre_provisioned_sandbox_id": self.pre_provisioned_sandbox_id,
+            # Only when set, so the state of a sandbox without them stays readable by a build that lacks them.
+            **({} if self._entrypoint is None else {"entrypoint": list(self._entrypoint)}),
+            **({} if self._cmd is None else {"cmd": list(self._cmd)}),
+            **({"limit_runtime_memory": True} if self._limit_runtime_memory else {}),
             "hooks": [hook.serialize_unified() for hook in self.hooks],
         }
 
@@ -1431,7 +2061,7 @@ class MistralSandbox(Sandbox):
         if not isinstance(raw_hooks, list):
             raise TypeError("MistralSandbox state hooks must be a list")
         parsed = _MistralSandboxState.model_validate(values)
-        restored = cls(
+        restored = cls._restore(
             image=parsed.image,
             supports_background_processes=parsed.supports_background_processes,
             instance_type=parsed.instance_type,
@@ -1453,6 +2083,9 @@ class MistralSandbox(Sandbox):
             enable_mesh=parsed.enable_mesh,
             egress=parsed.egress,
             pre_provisioned_sandbox_id=parsed.pre_provisioned_sandbox_id,
+            entrypoint=parsed.entrypoint,
+            cmd=parsed.cmd,
+            limit_runtime_memory=parsed.limit_runtime_memory,
             hooks=tuple(
                 deserialize_unified(_JSON_OBJECT.validate_python(hook), expected=SandboxHook) for hook in raw_hooks
             ),
@@ -1460,6 +2093,15 @@ class MistralSandbox(Sandbox):
         restored.setup_script = parsed.setup_script
         restored.pre_provisioned_sandbox_id = parsed.pre_provisioned_sandbox_id
         return restored
+
+    @classmethod
+    def _restore(cls, **options: Any) -> Self:
+        return cls(**options)
+
+    def _managed_backend(self) -> "ManagedSandboxBackend":
+        from mistralai.vibe_agents.sdk.sandbox.koyeb import KOYEB_BACKEND  # noqa: PLC0415
+
+        return KOYEB_BACKEND
 
 
 class LocalDockerSandbox(Sandbox):
@@ -1744,8 +2386,8 @@ class CustomSandbox(Sandbox):
 
     async def execute(
         self,
-        request: WorkflowSandboxExecuteRequest,
-    ) -> WorkflowSandboxExecuteResult:
+        request: SandboxExecuteRequest,
+    ) -> SandboxExecuteResult:
         """Run ``request.command`` in ``request.cwd``, with ``request.env`` and within
         ``request.timeout_seconds``, and return its result.
 
@@ -1758,8 +2400,8 @@ class CustomSandbox(Sandbox):
 
     async def read_file(
         self,
-        request: WorkflowSandboxReadFileRequest,
-    ) -> WorkflowSandboxReadFileResult:
+        request: SandboxReadFileRequest,
+    ) -> SandboxReadFileResult:
         """Return the file that ``request`` names. Optional, as ``write_files()`` is.
 
         Args:
@@ -1767,7 +2409,7 @@ class CustomSandbox(Sandbox):
         """
         raise NotImplementedError(f"{type(self).__name__}.read_file() is not implemented")
 
-    async def write_files(self, request: WorkflowSandboxWriteFilesRequest) -> WorkflowSandboxWriteFilesResult:
+    async def write_files(self, request: SandboxWriteFilesRequest) -> SandboxWriteFilesResult:
         """Write the files of ``request.source`` under ``request.root``, and return where they are.
 
         Optional: without it and ``read_file()``, the sandbox cannot hold skill folders. Like
@@ -1789,6 +2431,14 @@ class CustomSandbox(Sandbox):
     async def on_session_end(self) -> None:
         """Called when a session that uses the sandbox ends. The default does nothing."""
         return None
+
+
+def uses_default_rebuilder(value_type: type[UnifiedSerializable]) -> bool:
+    """Whether ``value_type`` keeps the default ``from_unified_state``, which rebuilds a value with no state."""
+
+    return inspect.getattr_static(value_type, "from_unified_state") is inspect.getattr_static(
+        UnifiedSerializable, "from_unified_state"
+    )
 
 
 def _reject_unserialized_extension_state(value: UnifiedSerializable) -> None:
@@ -1823,9 +2473,7 @@ def _reject_unserialized_extension_state(value: UnifiedSerializable) -> None:
         return
     state = {name: field for name, field in vars(value).items() if name not in {"_hooks", "_access", "_policy"}}
     uses_default_serializer = value_type.to_unified_state is UnifiedSerializable.to_unified_state
-    uses_default_deserializer = inspect.getattr_static(value_type, "from_unified_state") is inspect.getattr_static(
-        UnifiedSerializable, "from_unified_state"
-    )
+    uses_default_deserializer = uses_default_rebuilder(value_type)
 
     if state and (uses_default_serializer or uses_default_deserializer):
         raise TypeError(
@@ -1847,10 +2495,15 @@ class Harness:
         skills: Sequence[HarnessSkill | SandboxWorkspaceSkills | AllRegistrySkills] | None = None,
         mcps: dict[str, McpHttpSourceConfiguration] | None = None,
         secrets: Mapping[str, SecretOrigin] | None = None,
+        file_uploads: bool = False,
     ) -> None:
-        self._secrets = _checked_secret_origins(secrets or {})
-        self._sandbox = (sandbox or NoSandbox()).bind_secret_origins(self._secrets)
-        self._tools = tuple(tool_authoring.authored_tool(tool) for tool in tools or ())
+        self._sandbox = sandbox or NoSandbox()
+        self._secrets = _checked_secret_origins(secrets or {}, read_by_sandbox=_secrets_read_by(self._sandbox))
+        self._file_uploads = file_uploads
+        # Set by experimental.with_mocked_tools(): the MCP and connector tools answered by a mock, by tool ID.
+        self._mocked_tools: dict[str, MockedTool] = {}
+        self._sandbox = self._sandbox.bind_secret_origins(self._secrets)
+        self._tools = tool_authoring.authored_tools(() if tools is None else tools)
         self._guardrails = tuple(guardrails or ())
         self._hooks = tuple(hooks or ())
         self._connectors, self._connector_discovery = split_connectors(connectors or ())
@@ -1860,6 +2513,15 @@ class Harness:
             raise TypeError("Harness guardrails must subclass agents.Hook")
         if any(not isinstance(hook, Hook) for hook in self._hooks):
             raise TypeError("Harness hooks must subclass agents.Hook")
+        for guardrail in self._guardrails:
+            validate_hook_points(guardrail, owner="Harness guardrail")
+            if hook_match_tools(guardrail) is not None:
+                raise SdkError(
+                    f"Harness guardrail {type(guardrail).__qualname__} sets match_tools: a guardrail runs for "
+                    "every tool call, so a wrong ID never lets a call past it. Check the tool in pre_tool_call."
+                )
+        for hook in self._hooks:
+            validate_hook_points(hook, owner="Harness hook")
         if any(not isinstance(hook, SandboxHook) for hook in self._sandbox.hooks):
             raise TypeError("Sandbox hooks must subclass agents.SandboxHook")
 
@@ -1915,11 +2577,91 @@ class Harness:
     def mcps(self) -> dict[str, McpHttpSourceConfiguration]:
         return {name: source.model_copy(deep=True) for name, source in self._mcps.items()}
 
+    @property
+    def file_uploads(self) -> bool:
+        """Experimental: whether a deployed agent can copy files uploaded to its Session into its sandbox.
+
+        The worker then gives the agent the ``materialize_resource`` tool. It needs a ``MistralSandbox``:
+        see ``file_uploads_issue``.
+        """
+
+        return self._file_uploads
+
+    def with_file_uploads(self) -> Self:
+        """A copy of this Harness with ``file_uploads`` on, every other capability kept as it is."""
+
+        copied = copy(self)
+        copied._file_uploads = True
+        return copied
+
+    def _with_mocked_tools(self, mocks: Mapping[str, MockedTool]) -> Self:
+        """A copy of this Harness that also answers ``mocks``, every other capability kept as it is."""
+
+        copied = copy(self)
+        copied._mocked_tools = {**self._mocked_tools, **mocks}
+        return copied
+
     def copy_for_isolation(self) -> Self:
         return deepcopy(self)
 
+    def _with_settings(
+        self,
+        *,
+        sandbox: Sandbox,
+        connectors: Sequence[HarnessConnector],
+        mcps: dict[str, McpHttpSourceConfiguration],
+        skills: Sequence[HarnessSkill | SandboxWorkspaceSkills | AllRegistrySkills] | None = None,
+    ) -> Self:
+        """A copy of this Harness with another sandbox, connectors and MCP servers, and other skills unless
+        ``skills`` is ``None``; its code kept as it is."""
 
-def _checked_secret_origins(secrets: Mapping[str, object]) -> dict[str, SecretOrigin]:
+        copied = self.with_sandbox(sandbox)
+        copied._connectors, copied._connector_discovery = split_connectors(connectors)
+        copied._mcps = {name: source.model_copy(deep=True) for name, source in mcps.items()}
+        if skills is not None:
+            copied._skills, copied._workspace_skills, copied._skill_discovery = split_skills(skills)
+        return copied
+
+    def with_sandbox(self, sandbox: Sandbox) -> Self:
+        """A copy of this Harness that runs on ``sandbox``, bound to this Harness's secrets; every other capability
+        kept as it is.
+
+        Raises:
+            ValueError: A ``HeaderBinding`` of ``sandbox`` names a secret that this Harness does not declare as a
+                workspace secret.
+        """
+
+        if any(not isinstance(hook, SandboxHook) for hook in sandbox.hooks):
+            raise TypeError("Sandbox hooks must subclass agents.SandboxHook")
+        copied = copy(self)
+        copied._sandbox = sandbox.bind_secret_origins(self._secrets)
+        return copied
+
+
+def file_uploads_issue(harness: Harness) -> str | None:
+    """Why a deployed worker cannot serve ``harness``'s file uploads; None when it can, or they are off.
+
+    Only a ``MistralSandbox`` reaches tool activities, so only it can receive an uploaded file. Subagents run
+    in their root's sandbox and inherit its tools, so the root's ``harness`` is the only one to check. A local
+    run never gets the tool whatever the sandbox, so ``agents deploy`` and ``agents serve`` check this, not
+    the ``Harness`` constructor.
+    """
+
+    if not harness.file_uploads or isinstance(harness.sandbox, MistralSandbox):
+        return None
+    return (
+        f"Agent(file_uploads=True) needs environment=MistralSandbox(), but the agent's environment is "
+        f"{type(harness.sandbox).__name__}: only a MistralSandbox can receive uploaded files"
+    )
+
+
+def _secrets_read_by(sandbox: Sandbox) -> frozenset[str]:
+    return frozenset(sandbox.secret_names) if isinstance(sandbox, MistralSandbox) else frozenset()
+
+
+def _checked_secret_origins(
+    secrets: Mapping[str, object], *, read_by_sandbox: frozenset[str] = frozenset()
+) -> dict[str, SecretOrigin]:
     # Errors name the secret, never its value: a raw value passed by mistake must not reach logs.
     checked: dict[str, SecretOrigin] = {}
     for name, origin in secrets.items():
@@ -1929,10 +2671,10 @@ def _checked_secret_origins(secrets: Mapping[str, object]) -> dict[str, SecretOr
                 f"Secret {name!r} must be an agents.MistralSecret, "
                 f"not a {type(origin).__name__}; pass where the value comes from, never the value"
             )
-        if isinstance(origin, MistralSecret) and not origin.worker_env:
+        if isinstance(origin, MistralSecret) and not origin.worker_env and name not in read_by_sandbox:
             raise ValueError(
-                f"Secret {name!r} is a MistralSecret without worker_env=True, and no destination can "
-                "read a MistralSecret yet; set worker_env=True to give it to the worker"
+                f"Secret {name!r} is a MistralSecret without worker_env=True that no agents.HeaderBinding of a "
+                "MistralSandbox names; set worker_env=True to give it to the worker, or name it in a HeaderBinding"
             )
         checked[name] = origin
     return checked
@@ -1941,7 +2683,7 @@ def _checked_secret_origins(secrets: Mapping[str, object]) -> dict[str, SecretOr
 def requires_on_behalf_of(harness: Harness, subagents: Sequence[Subagent] | None = None) -> bool:
     """Whether this agent tree acts on behalf of the user who starts a session.
 
-    Three authored capabilities borrow that user's identity at runtime, so the
+    Authored capabilities that borrow that user's identity require the
     workflow must run ``on_behalf_of``:
 
     - connectors left at the default ``run_as="auto"`` resolve their credentials
@@ -1952,34 +2694,72 @@ def requires_on_behalf_of(harness: Harness, subagents: Sequence[Subagent] | None
       uses the session user's identity, including when ``auto_auth=False``.
     - ``all_registry_skills()`` reads the Registry catalog and skill contents with the
       session user's identity.
+    - an agent opted in with ``Agent(file_uploads=True)`` reads uploads with the session user's
+      exchanged credential.
+    - a Mistral-owned tool marked with ``_mark_acts_for_user``, such as ``experimental.pattern.tool.analyze_image``,
+      calls Mistral as the session user.
     - a sandbox with a GitHub or Mistral API binding, or the Sandbox Proxy admin config, gets
       short-lived credentials for the session user; without it the sandbox would run with the
       deployment's identity.
+    - an ``experimental.BlokhusSandbox`` with ``volumes`` mounts the session user's volumes, with
+      credentials issued to that user only.
 
     Every child Session in the tree runs as the user who started its root, so a
-    ``subagents`` entry, or one nested in it, whose own connectors borrow that
+    ``subagents`` entry, or one nested in it, whose own connectors or tools borrow that
     user's identity makes the whole tree need it.
     """
-    if harness.skill_discovery is not None or _connectors_act_for_user(harness.connectors, harness.connector_discovery):
-        return True
+    return bool(user_identity_features(harness, subagents))
+
+
+def user_identity_features(harness: Harness | None, subagents: Sequence[Subagent] | None = None) -> list[str]:
+    """What in this agent tree borrows the session user's identity, named as the author wrote it.
+
+    Empty when nothing does; requires_on_behalf_of is whether it is not empty.
+    """
+    features: list[str] = []
+    if harness is not None:
+        if _connectors_act_for_user(harness.connectors, harness.connector_discovery):
+            features.append("connectors with run_as='auto' or all_connectors()")
+        if harness.skill_discovery is not None:
+            features.append("all_registry_skills()")
+        if harness.file_uploads:
+            features.append("Agent(file_uploads=True)")
+        if _tools_act_for_user(harness.tools):
+            features.append(
+                "a tool that calls Mistral as the session user, such as experimental.pattern.tool.analyze_image"
+            )
+        if any(
+            isinstance(binding, GitHubBinding | MistralApiBinding | WorkspaceHeaderBindings)
+            for binding in harness.sandbox.header_bindings
+        ):
+            features.append("a sandbox GitHub, Mistral API or Sandbox Proxy admin binding")
+        if isinstance(harness.sandbox, MistralSandbox) and any(
+            isinstance(binding, HeaderBinding) for binding in harness.sandbox.header_bindings
+        ):
+            features.append("a HeaderBinding on a MistralSandbox")
+        if harness.sandbox._acts_for_session_user:
+            features.append("an experimental.BlokhusSandbox with volumes")
     pending = list(subagents or ())
     while pending:
         layer = pending.pop()
         if _connectors_act_for_user(layer.connectors or (), layer.connector_discovery):
-            return True
+            features.append("a subagent's connectors with run_as='auto' or all_connectors()")
+            break
+        if _tools_act_for_user(layer.tools or ()):
+            features.append("a subagent's tool that calls Mistral as the session user")
+            break
         pending.extend(layer.subagents or ())
-    return any(
-        isinstance(binding, GitHubBinding | MistralApiBinding | WorkspaceHeaderBindings)
-        for binding in harness.sandbox.header_bindings
-    )
+    return features
 
 
 def subagents_can_share_sandbox(sandbox: Sandbox) -> bool:
     """Whether child Sessions can share this Sandbox with their root.
 
-    Children inherit the root's Sandbox by borrowing it, and only the Mistral (Koyeb) Sandbox can
+    Children inherit the root's Sandbox by borrowing it, and only the Mistral Sandbox can
     be borrowed today. A Sandbox that cannot execute gives children nothing to borrow.
     """
+    # A new shareable Sandbox also needs its files root and workspace in session_binding._skill_files_root and
+    # session_binding._borrowed_workspace.
     return isinstance(sandbox, MistralSandbox) or not sandbox.is_executable
 
 
@@ -1992,7 +2772,24 @@ def _connectors_act_for_user(
     return bool(slots) and all(slot.run_as.value == "auto" for slot in slots)
 
 
-_HTTP_URL = TypeAdapter(AnyHttpUrl)
+# Set on a Mistral-owned tool whose calls act as the session user.
+_ACTS_FOR_USER = "_acts_for_user"
+
+
+def _mark_acts_for_user[T: tool_authoring.PythonTool[..., Any]](tool: T) -> T:
+    """Make an agent tree that has ``tool`` run on behalf of the session user, and return ``tool``.
+
+    Internal, not public API: for Mistral-owned tools that call Mistral as the session user, such as
+    ``experimental.pattern.tool.analyze_image``. See ``requires_on_behalf_of``.
+    """
+
+    # The instance __dict__ directly: a tool refuses every change once it is built.
+    vars(tool)[_ACTS_FOR_USER] = True
+    return tool
+
+
+def _tools_act_for_user(tools: Sequence[HarnessTool]) -> bool:
+    return any(isinstance(tool, tool_authoring.PythonTool) and vars(tool).get(_ACTS_FOR_USER) is True for tool in tools)
 
 
 class RemoteMCP(McpHttpSourceConfiguration):
@@ -2060,14 +2857,7 @@ class RemoteMCP(McpHttpSourceConfiguration):
     @field_validator("url")
     @classmethod
     def _require_http_url(cls, value: str) -> str:
-        # The Host checks the endpoint with the same rule when it connects; failing here instead
-        # is an error at declaration, not a source silently dropped from the model's tools.
-        url = value.strip()
-        try:
-            _HTTP_URL.validate_python(url)
-        except ValidationError:
-            raise ValueError(f"{value!r} is not an http:// or https:// URL with a host") from None
-        return url
+        return settings_rules.http_url(value)
 
 
 # Pydantic would show each field's camelCase wire alias; the keywords ``__init__`` takes are snake_case.
@@ -2115,6 +2905,10 @@ class _MistralSandboxState(BaseModel):
     enable_mesh: bool
     egress: EgressPolicy | None = None
     pre_provisioned_sandbox_id: str | None
+    # Absent from the state of a sandbox that sets neither, or that was serialized before they existed.
+    entrypoint: tuple[str, ...] | None = None
+    cmd: tuple[str, ...] | None = None
+    limit_runtime_memory: bool = False
 
 
 class _LocalDockerSandboxState(BaseModel):
@@ -2166,7 +2960,11 @@ __all__ = [
     "State",
     "ToolCallbackContext",
     "deserialize_unified",
+    "file_uploads_issue",
     "requires_on_behalf_of",
+    "user_identity_features",
+    "check_connectors",
+    "connectors_need_programmatic_tool_calling",
     "split_connectors",
     "split_skills",
     "subagents_can_share_sandbox",

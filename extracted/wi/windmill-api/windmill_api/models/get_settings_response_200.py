@@ -77,6 +77,8 @@ class GetSettingsResponse200:
             workspace. Mutually exclusive with `guest_jwt_public_key`.
         add_admins_and_developers_to_forks (Union[Unset, bool]): Whether every new fork of this workspace starts with
             its admins and developers as members, keeping their role.
+        post_fork_script (Union[Unset, str]): The `script/<path>` or `flow/<path>` every new fork of this workspace runs
+            in itself, as the group `g/post_fork_script`, once its data tables are copied.
     """
 
     workspace_id: Union[Unset, str] = UNSET
@@ -114,6 +116,7 @@ class GetSettingsResponse200:
     guest_jwt_public_key: Union[Unset, str] = UNSET
     guest_jwt_jwks_url: Union[Unset, str] = UNSET
     add_admins_and_developers_to_forks: Union[Unset, bool] = UNSET
+    post_fork_script: Union[Unset, str] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -198,6 +201,7 @@ class GetSettingsResponse200:
         guest_jwt_public_key = self.guest_jwt_public_key
         guest_jwt_jwks_url = self.guest_jwt_jwks_url
         add_admins_and_developers_to_forks = self.add_admins_and_developers_to_forks
+        post_fork_script = self.post_fork_script
 
         field_dict: Dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -272,6 +276,8 @@ class GetSettingsResponse200:
             field_dict["guest_jwt_jwks_url"] = guest_jwt_jwks_url
         if add_admins_and_developers_to_forks is not UNSET:
             field_dict["add_admins_and_developers_to_forks"] = add_admins_and_developers_to_forks
+        if post_fork_script is not UNSET:
+            field_dict["post_fork_script"] = post_fork_script
 
         return field_dict
 
@@ -438,6 +444,8 @@ class GetSettingsResponse200:
 
         add_admins_and_developers_to_forks = d.pop("add_admins_and_developers_to_forks", UNSET)
 
+        post_fork_script = d.pop("post_fork_script", UNSET)
+
         get_settings_response_200 = cls(
             workspace_id=workspace_id,
             slack_name=slack_name,
@@ -474,6 +482,7 @@ class GetSettingsResponse200:
             guest_jwt_public_key=guest_jwt_public_key,
             guest_jwt_jwks_url=guest_jwt_jwks_url,
             add_admins_and_developers_to_forks=add_admins_and_developers_to_forks,
+            post_fork_script=post_fork_script,
         )
 
         get_settings_response_200.additional_properties = d

@@ -285,10 +285,8 @@ def seal_lm_credential(*, endpoint: str, platform_key: str, model: str, api_key:
 def set_default_credential(*, endpoint: str, platform_key: str, name: str) -> None:
     """Make ``name`` the org's default credential, which a call that names none spends.
 
-    A serve that predates defaults has no such route: its mux answers a bare 404 or a 405,
-    and that serve resolves a credential by the model's prefix, so this returns. A serve
-    that has the route answers a 404 as JSON when the org holds no credential under the
-    name, and that raises with serve's reason, as does every other refusal.
+    Serve answers a 404 when the org holds no credential under the name, and that raises
+    with serve's reason, as does every other refusal.
     """
     import httpx
 
@@ -298,8 +296,6 @@ def set_default_credential(*, endpoint: str, platform_key: str, name: str) -> No
         headers={"X-API-Key": platform_key},
         timeout=30.0,
     )
-    if response.status_code == 405 or (response.status_code == 404 and "page not found" in response.text):
-        return
     if not response.is_success:
         raise RuntimeError(
             f"making {name} the default credential at {endpoint} failed with {response.status_code}: {response.text}"

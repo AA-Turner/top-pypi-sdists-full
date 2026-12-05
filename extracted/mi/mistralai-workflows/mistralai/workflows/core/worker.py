@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from http import HTTPStatus
 from types import FrameType
-from typing import TYPE_CHECKING, Any, AsyncIterator, Callable, Iterator, List, Sequence, Type
+from typing import TYPE_CHECKING, Any, AsyncIterator, Callable, Iterator, List, Literal, Sequence, Type, overload
 from uuid import UUID, uuid4
 
 if TYPE_CHECKING:
@@ -173,6 +173,7 @@ async def _register_workflow_specs(
         )
         return translate_model(WorkflowSpecsRegisterResponse, result)
     except Exception as exc:
+        refused_reason: str | None = None
         if isinstance(exc, SDKError) and exc.status_code == HTTPStatus.FORBIDDEN:
             try:
                 body = json.loads(exc.body)
@@ -181,15 +182,20 @@ async def _register_workflow_specs(
                 if body.get("code") == "WF_1104":
                     # Relay the server's reason so later server-side wording changes reach workers
                     # without an SDK upgrade.
+                    refused_reason = body.get("detail") or "this principal is not authorized for this deployment"
                     logger.error(
                         "Workflow registration refused",
-                        reason=body.get("detail") or "this principal is not authorized for this deployment",
+                        reason=refused_reason,
                         **({"remediation_url": remediation_url} if remediation_url else {}),
                     )
             except (json.JSONDecodeError, ValueError, AttributeError, TypeError):
                 pass
         raise WorkflowsException.from_api_client_error(
-            exc, message="Failed to register workflow specs", code=ErrorCode.POST_WORKFLOWS_REGISTER_ERROR
+            exc,
+            message=f"Failed to register workflow specs: {refused_reason}"
+            if refused_reason
+            else "Failed to register workflow specs",
+            code=ErrorCode.POST_WORKFLOWS_REGISTER_ERROR,
         ) from exc
 
 
@@ -1310,6 +1316,42 @@ def _remaining_millis(deadline: float) -> float:
     return max(0.0, (deadline - time.monotonic()) * 1000)
 
 
+@overload
+async def run_worker(
+    workflows: List[ClassType],
+    detach: Literal[True],
+    api_key: str | None = None,
+    namespace: str | None = None,
+    enable_config_discovery: bool | None = None,
+    *,
+    config: AppConfig | None = None,
+) -> asyncio.Task[None]: ...
+
+
+@overload
+async def run_worker(
+    workflows: List[ClassType],
+    detach: Literal[False] = False,
+    api_key: str | None = None,
+    namespace: str | None = None,
+    enable_config_discovery: bool | None = None,
+    *,
+    config: AppConfig | None = None,
+) -> None: ...
+
+
+@overload
+async def run_worker(
+    workflows: List[ClassType],
+    detach: bool = False,
+    api_key: str | None = None,
+    namespace: str | None = None,
+    enable_config_discovery: bool | None = None,
+    *,
+    config: AppConfig | None = None,
+) -> asyncio.Task[None] | None: ...
+
+
 async def run_worker(
     workflows: List[ClassType],
     detach: bool = False,
@@ -1329,7 +1371,9 @@ async def run_worker(
         namespace: Optional namespace to use for the worker
         config: Explicit SDK configuration. When omitted, environment variables are resolved at call time.
 
-    When attached (``detach=False``) and no other ``SIGTERM`` handler is installed, ``SIGTERM`` stops the worker:
+    When detached (``detach=True``), returns the ``asyncio.Task`` running the workers; await it to observe their
+    errors. When attached (``detach=False``) and no other ``SIGTERM`` handler is installed, ``SIGTERM`` stops the
+    worker:
     it stops polling, waits up to ``graceful_shutdown_timeout_seconds`` for running activities, cancels the rest,
     and returns ``None``. A ``SIGTERM`` during startup lets startup finish, then returns ``None`` without polling.
     Several attached ``run_worker`` calls in one process share the handler, and one ``SIGTERM`` stops them all.

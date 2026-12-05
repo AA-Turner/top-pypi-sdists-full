@@ -29,6 +29,11 @@ from cayu.storage._eval_view_summary_schema import (
     EVAL_VIEW_SUMMARIES_REVISION,
     SQLITE_EVAL_VIEW_SUMMARIES_DDL,
 )
+from cayu.storage._event_chain_schema import (
+    EVENT_CHAIN_REVISION,
+    SQLITE_EVENT_CHAIN_ADDED_COLUMNS,
+    SQLITE_EVENT_CHAIN_DDL,
+)
 from cayu.storage._external_wait_schema import SQLITE_EXTERNAL_WAIT_DDL
 from cayu.storage._knowledge_lookup_schema import (
     KNOWLEDGE_LOOKUP_TOTALS_REVISION,
@@ -40,6 +45,7 @@ from cayu.storage._notice_schema import NOTICE_REVISION, SQLITE_NOTICE_DDL
 from cayu.storage._participant_bindings_schema import SQLITE_PARTICIPANT_BINDINGS_DDL
 from cayu.storage._pending_action_counts_sql import SQLITE_PENDING_ACTION_COUNTS_INDEX_DDL
 from cayu.storage._product_operation_schema import SQLITE_PRODUCT_OPERATION_DDL
+from cayu.storage._redundant_index_schema import REDUNDANT_INDEX_REVISION
 from cayu.storage._retention_schema import SQLITE_RETENTION_AUDIT_DDL
 from cayu.storage._session_execution import SQLITE_EXECUTION_DDL
 from cayu.storage._session_list_index_schema import (
@@ -80,8 +86,8 @@ from cayu.storage._usage_projection_schema import (
     USAGE_PROJECTION_REVISION,
 )
 
-# Baseline-revision (ADR 0001 revision 1) DDL. Every table carries the cayu_ prefix
-# (Decision 5) so Cayu state never collides with an app's own tables. The
+# Baseline-revision (revision 1) DDL. Every table carries the cayu_ prefix
+# so Cayu state never collides with an app's own tables. The
 # cayu_schema_migrations bookkeeping table is created separately by the migrator.
 _BASELINE_DDL = """
     CREATE TABLE IF NOT EXISTS cayu_sessions (
@@ -860,6 +866,11 @@ CREATE INDEX IF NOT EXISTS idx_cayu_eval_reports_association
     TOOL_CALL_PREAUTHORIZATION_REVISION: SQLITE_TOOL_CALL_PREAUTHORIZATION_DDL,
     # Notices an application raises and resolves by key.
     NOTICE_REVISION: SQLITE_NOTICE_DDL,
+    # Drops indexes another index on the same table already provides; the drop
+    # checks the table first, so it runs as a migration hook.
+    REDUNDANT_INDEX_REVISION: "",
+    # Each session's event chain: its start and, by trigger, its latest hash.
+    EVENT_CHAIN_REVISION: SQLITE_EVENT_CHAIN_DDL,
     128: """CREATE TABLE IF NOT EXISTS cayu_task_retry_keys (
         retry_key TEXT COLLATE BINARY PRIMARY KEY,
         state_json TEXT NOT NULL
@@ -4545,6 +4556,7 @@ CREATE INDEX IF NOT EXISTS idx_cayu_side_effect_outstanding
 # They run before the revision's _MIGRATION_STEPS DDL so indexes on the new
 # columns are created only after the columns exist.
 _MIGRATION_ADD_COLUMNS: dict[int, tuple[tuple[str, str, str], ...]] = {
+    EVENT_CHAIN_REVISION: SQLITE_EVENT_CHAIN_ADDED_COLUMNS,
     USAGE_PROJECTION_REVISION: SQLITE_USAGE_EVENT_ADDED_COLUMNS,
     142: (
         (

@@ -26,6 +26,7 @@ class Runtimes(APIResource):
     *,
     cursor: str | None | Omit = omit,
     limit: int | Omit = omit,
+    include_build_error: bool | Omit = omit,
     extra_headers: Headers | None = None,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
@@ -35,6 +36,8 @@ class Runtimes(APIResource):
     stored value; listBenchmarkImages refreshes in-flight provider builds.
 
     Args:
+      include_build_error: Look up safe failure summaries for failed Modal builds on this page.
+
       extra_headers: Send extra headers
 
       extra_query: Add additional query parameters to the request
@@ -56,6 +59,7 @@ class Runtimes(APIResource):
           {
             "cursor": omit if cursor is None else cursor,
             "limit": limit,
+            "include_build_error": include_build_error,
           }
         ),
         extra_headers=extra_headers,

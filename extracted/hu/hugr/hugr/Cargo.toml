@@ -1,13 +1,12 @@
 [package]
 name = "hugr"
-version = "0.30.3"
+version = "0.31.1"
 edition = { workspace = true }
 rust-version = { workspace = true }
 
 license = { workspace = true }
 readme = "README.md"
 documentation = "https://docs.rs/hugr/"
-homepage = { workspace = true }
 repository = { workspace = true }
 description = "Quantinuum's Hierarchical Unified Graph Representation"
 keywords = ["Quantum", "Quantinuum"]
@@ -31,10 +30,10 @@ zstd = ["hugr-core/zstd"]
 persistent_unstable = ["hugr-persistent"]
 
 [dependencies]
-hugr-model = { path = "../hugr-model", version = "0.30.3" }
-hugr-core = { path = "../hugr-core", version = "0.30.3" }
-hugr-llvm = { path = "../hugr-llvm", version = "0.30.3", optional = true }
-hugr-persistent = { path = "../hugr-persistent", version = "0.7.12", optional = true }
+hugr-model = { path = "../hugr-model", version = "0.31.1" }
+hugr-core = { path = "../hugr-core", version = "0.31.1" }
+hugr-llvm = { path = "../hugr-llvm", version = "0.31.1", optional = true }
+hugr-persistent = { path = "../hugr-persistent", version = "0.7.14", optional = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }

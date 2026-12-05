@@ -542,6 +542,7 @@ class CmpndGEPACallback:
         """GEPA kept the merged candidate; ``on_candidate_accepted`` follows."""
         try:
             self._observe("on_merge_accepted", event)
+            self._tracker.merges_accepted += 1
         except Exception:
             logger.exception("Error in on_merge_accepted")
 
@@ -550,6 +551,7 @@ class CmpndGEPACallback:
         try:
             self._observe("on_merge_rejected", event)
             self._tracker.candidates_rejected += 1
+            self._tracker.merges_rejected += 1
             self._maybe_emit_progress()
         except Exception:
             logger.exception("Error in on_merge_rejected")
@@ -580,7 +582,9 @@ class CmpndGEPACallback:
         try:
             self._tracker.current_metric_calls = event.get("metric_calls_used", 0)
             remaining = event.get("metric_calls_remaining")
-            if remaining is not None:
+            # GEPA clamps remaining at 0, so once a run spends its budget, used +
+            # remaining reads the calls used. Keep the budget from before then.
+            if remaining is not None and (remaining > 0 or not self._tracker.max_metric_calls):
                 self._tracker.max_metric_calls = self._tracker.current_metric_calls + remaining
             self._observe("on_budget_updated", event)
             # Record every budget tick for the ETA window (unconditional — the

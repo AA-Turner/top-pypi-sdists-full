@@ -280,8 +280,6 @@ class AsosNamespace:
         title, price, brand, colour, description, images, and per-size stock in one
         normalized response.
 
-        Price: $0.0009 per request.
-
         Example:
             res = client.asos.product(url="https://www.asos.com/pullbear/pullbear-casual-trainers-in-white/prd/211299341")
         """
@@ -298,8 +296,6 @@ class AsosNamespace:
         Search ASOS by keyword in any of its 11 country stores with optional sort,
         price-range, and page filters and get title, price, brand, and colour for
         each product in one normalized response.
-
-        Price: $0.00085 per request.
 
         Example:
             res = client.asos.search(country="us", query="white sneakers")
@@ -328,8 +324,6 @@ class AsyncAsosNamespace:
         title, price, brand, colour, description, images, and per-size stock in one
         normalized response.
 
-        Price: $0.0009 per request.
-
         Example:
             res = client.asos.product(url="https://www.asos.com/pullbear/pullbear-casual-trainers-in-white/prd/211299341")
         """
@@ -346,8 +340,6 @@ class AsyncAsosNamespace:
         Search ASOS by keyword in any of its 11 country stores with optional sort,
         price-range, and page filters and get title, price, brand, and colour for
         each product in one normalized response.
-
-        Price: $0.00085 per request.
 
         Example:
             res = client.asos.search(country="us", query="white sneakers")

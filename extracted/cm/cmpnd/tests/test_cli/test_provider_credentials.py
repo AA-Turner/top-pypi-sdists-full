@@ -453,21 +453,6 @@ class TestCreateANamedCredential:
         assert "the key belongs in the key prompt" in out
         assert "moves every deployment and run that recorded the name" in out
 
-    def test_an_older_server_refusing_a_name_names_the_release_that_accepts_it(self, mock_client, monkeypatch):
-        """A server that predates names refuses the unknown field; the CLI says which serve
-        release accepts it, because upgrading is the fix."""
-        monkeypatch.setattr("sys.stdin", io.StringIO("sk-x"))
-        mock_client.post.side_effect = api_client.ApiError(
-            'Request failed (400): the request body names an unknown field "preset" — the fields are kind, '
-            "target, api_base, server, name, placement, query_param_name, oauth_token_url, oauth_client_id, "
-            "oauth_scope and api_key",
-            status_code=400,
-        )
-        with pytest.raises(api_client.CliError) as excinfo:
-            provider_credentials.handle_create(mock_client, _parse("create", "--name", "luna", "--preset", "lunaroute"))
-        message = str(excinfo.value)
-        assert "`preset`" in message and "accepts credential names and protocols" in message and "--target" in message
-
     def test_any_other_refusal_reaches_the_caller_unchanged(self, mock_client, monkeypatch):
         monkeypatch.setattr("sys.stdin", io.StringIO("sk-x"))
         refusal = api_client.ApiError("Request failed (400): The bedrock preset names its AWS region", status_code=400)
@@ -534,12 +519,6 @@ class TestProtocols:
                 mock_client, _parse("protocols", "luna", "--set", "system_one", "--add", "converse")
             )
         mock_client.put.assert_not_called()
-
-    def test_an_older_server_without_the_route_names_the_release(self, mock_client):
-        mock_client.put.side_effect = api_client.ApiError("404 page not found", status_code=404)
-        with pytest.raises(api_client.CliError) as excinfo:
-            provider_credentials.handle_protocols(mock_client, _parse("protocols", "openai", "--add", "system_one"))
-        assert "accepts credential names and protocols" in str(excinfo.value)
 
     def test_a_missing_name_on_a_current_server_keeps_its_own_words(self, mock_client):
         refusal = api_client.ApiError("the organization holds no credential named gone", status_code=404)

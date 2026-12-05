@@ -72,6 +72,32 @@ def test_clear_detaches_all_document_blocks(config, reload):
     assert other.to_dict() == original_values
 
 
+@pytest.mark.parametrize("method", ["del", "pop", "remove_section"])
+def test_removed_section_is_detached(method):
+    config = "[one]\nkey = 1\n[two]\nkey = 2\n"
+    updater = ConfigUpdater().read_string(config)
+    section = updater["one"]
+    reference = ConfigParser()
+    reference.read_string(config)
+    reference.remove_section("one")
+
+    if method == "del":
+        del updater["one"]
+    elif method == "pop":
+        assert updater.pop("one") is section
+    else:
+        assert updater.remove_section("one") is True
+
+    assert not section.has_container()
+    assert updater.sections() == reference.sections() == ["two"]
+    assert str(updater) == "[two]\nkey = 2\n"
+    assert all(option.container is section for option in section.iter_options())
+    other = ConfigUpdater()
+    other.add_section(section)
+    assert section.container is other
+    assert other.to_dict() == {"one": {"key": "1"}}
+
+
 def test_read_file_like(setup_cfg_path):
     updater = ConfigUpdater()
     with open(setup_cfg_path) as fp:
@@ -201,6 +227,67 @@ def test_update_file_after_read_string_keeps_file_and_encoding(tmp_path):
     updater.read_file(StringIO(NON_ASCII_UPDATED))  # no `name`, nothing changes
     updater.update_file()
     assert file.read_text(encoding="utf-16") == NON_ASCII_UPDATED
+
+
+@pytest.mark.parametrize("encoding", ["ascii", "latin-1"])
+@pytest.mark.parametrize("read_method", ["read", "read_file"])
+@pytest.mark.parametrize("validate", [False, True])
+def test_update_file_preserves_original_on_encoding_error(
+    tmp_path, encoding, read_method, validate
+):
+    file = tmp_path / "file.cfg"
+    original = b"# keep this comment\n[section]\nkey = original\n"
+    file.write_bytes(original)
+    updater = ConfigUpdater()
+    if read_method == "read":
+        updater.read(file, encoding=encoding)
+    else:
+        with file.open(encoding=encoding) as stream:
+            updater.read_file(stream)
+    updater["section"]["key"] = "snowman: \u2603"
+
+    with pytest.raises(UnicodeEncodeError, match="can't encode"):
+        updater.update_file(validate=validate)
+
+    assert file.read_bytes() == original
+    updater["section"]["key"] = "recovered"
+    assert updater.update_file(validate=validate) is updater
+    assert file.read_text(encoding=encoding) == original.decode().replace(
+        "key = original", "key = recovered"
+    )
+
+
+def test_update_file_preserves_original_when_custom_write_fails(tmp_path):
+    class FailingWriter(ConfigUpdater):
+        def write(self, fp, validate=True):
+            super().write(fp, validate=validate)
+            raise RuntimeError("serialization interrupted")
+
+    file = tmp_path / "file.cfg"
+    original = b"[section]\nkey = original\n"
+    file.write_bytes(original)
+    updater = FailingWriter().read(file, encoding="utf-8")
+    updater["section"]["key"] = "changed"
+
+    with pytest.raises(RuntimeError, match="serialization interrupted"):
+        updater.update_file()
+
+    assert file.read_bytes() == original
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16", "utf-32"])
+def test_update_file_preserves_encoding_and_bom(tmp_path, encoding):
+    file = tmp_path / "file.cfg"
+    text = "# keep this comment\n[section]\nkey = original\n"
+    file.write_text(text, encoding=encoding)
+    updater = ConfigUpdater().read(file, encoding=encoding)
+    updater["section"]["key"] = "snowman: \u2603"
+    expected = text.replace("key = original", "key = snowman: \u2603")
+
+    assert updater.update_file() is updater
+
+    assert file.read_bytes() == expected.replace("\n", os.linesep).encode(encoding)
+    assert ConfigUpdater().read(file, encoding=encoding).to_dict() == updater.to_dict()
 
 
 def test_encoding_warning_points_to_caller(tmp_path):
@@ -422,6 +509,17 @@ def test_items(setup_cfg_path):
     exp_opt_names = ["no-vcs", "formats"]
     assert list(opt_names) == exp_opt_names
     assert all(isinstance(o, Option) for o in opts)
+
+
+def test_items_of_missing_section():
+    config = "[section]\nkey = value\n"
+    parser = ConfigParser()
+    parser.read_string(config)
+    with pytest.raises(NoSectionError, match="No section: 'missing'"):
+        parser.items("missing")
+    updater = ConfigUpdater().read_string(config)
+    with pytest.raises(NoSectionError, match="No section: 'missing'"):
+        updater.items("missing")
 
 
 def test_get_method(setup_cfg_path):
@@ -878,7 +976,7 @@ def test_set_item_section():
         updater["section"] = "newsection"
     sect_updater.read_string(test6_cfg_in)
     section = sect_updater["section0"]
-    with pytest.raises(ValueError, match="does not equal option key"):
+    with pytest.raises(ValueError, match="does not equal section name"):
         updater["new_section"] = section
     section.name = "new_section"
     updater["new_section"] = section.detach()
@@ -954,6 +1052,34 @@ def test_duplicate_option_error():
         updater.read_string(test10_dup_option)
 
 
+@pytest.mark.parametrize(
+    ("optionxform", "config"),
+    [
+        (str.lower, "[section]\nKey = 1\nkey = 2\n"),
+        (lambda key: key.replace("_", ""), "[section]\nkey = 1\nk_e_y = 2\n"),
+    ],
+    ids=["default", "custom"],
+)
+def test_duplicate_option_error_after_optionxform(optionxform, config):
+    # Like ConfigParser, options are duplicates if their transformed keys are equal
+    match = "option 'key' in section 'section' already exists"
+    parser = ConfigParser()
+    parser.optionxform = optionxform
+    with pytest.raises(DuplicateOptionError, match=match):
+        parser.read_string(config)
+    updater = ConfigUpdater()
+    updater.optionxform = optionxform
+    with pytest.raises(DuplicateOptionError, match=match):
+        updater.read_string(config)
+
+    # Keys that differ after optionxform are distinct options and keep their spelling
+    updater = ConfigUpdater()
+    updater.optionxform = str
+    updater.read_string(config)
+    assert len(updater["section"]) == 2
+    assert str(updater) == config
+
+
 test11_no_values = """
 [section]
 key
@@ -995,6 +1121,44 @@ def test_rename_option_key():
     updater = ConfigUpdater()
     updater.read_string(test12_cfg_in)
     updater["section"]["option"].key = "option"
+
+
+def test_rename_multiline_option_key_issue_195():
+    cfg = dedent(
+        """\
+        [testenv]
+        setenv =
+            TZ = UTC
+            APP_ENV = test
+        deps =
+            pytest
+            coverage
+        """
+    )
+    updater = ConfigUpdater()
+    updater.read_string(cfg)
+    updater["testenv"]["setenv"].key = "set_env"
+    updater["testenv"]["deps"].key = "dependencies"
+    expected = cfg.replace("setenv =", "set_env =").replace("deps =", "dependencies =")
+    assert str(updater) == expected
+    updater.validate_format()
+    parser = ConfigParser()
+    parser.read_string(str(updater))
+    assert parser.options("testenv") == ["set_env", "dependencies"]
+    assert parser["testenv"]["set_env"] == "\nTZ = UTC\nAPP_ENV = test"
+    assert updater["testenv"]["set_env"].value == parser["testenv"]["set_env"]
+
+
+def test_rename_option_key_keeps_delimiter_spacing_issue_195():
+    updater = ConfigUpdater()
+    updater.read_string("[section]\nOption=42\n")
+    option = updater["section"]["option"]
+    option.key = "renamed"
+    assert str(updater) == "[section]\nrenamed=42\n"
+    assert option.key == "renamed"
+    assert option.value == "42"
+    option.value = "43"
+    assert str(updater) == "[section]\nrenamed = 43\n"
 
 
 test13_cfg_in = """
@@ -1607,6 +1771,39 @@ def test_modify_multiline_value():
     assert str(updater) == dedent(expected)
 
 
+def test_new_option_rejects_multi_line_value():
+    original = "[section]\nexisting = 1"
+    updater = ConfigUpdater()
+    updater.read_string(original)
+    section = updater["section"]
+    existing = section["existing"]
+    match = "multi-line value to <Option 'new'>"
+
+    # Like assigning to an existing option, which raises already
+    with pytest.raises(AssignMultilineValueError, match="<Option 'existing'>"):
+        section["existing"] = "one\ntwo"
+    with pytest.raises(AssignMultilineValueError, match=match):
+        section["new"] = "one\ntwo"
+    # Also with indented lines, which happened to give a valid file
+    with pytest.raises(AssignMultilineValueError, match=match):
+        section["new"] = "\n    one\n    two"
+    with pytest.raises(AssignMultilineValueError, match=match):
+        existing.add_after.option("new", "one\ntwo")
+    with pytest.raises(AssignMultilineValueError, match=match):
+        existing.add_before.option("new", "one\ntwo")
+    with pytest.raises(AssignMultilineValueError, match=match):
+        section.insert_at(0).option("new", "one\ntwo")
+    assert str(updater) == original
+
+    section.set("new", ["one", "two"])
+    assert str(updater) == "[section]\nexisting = 1\nnew =\n    one\n    two\n"
+    parser = ConfigParser()
+    parser.read_string(str(updater))
+    reread = ConfigUpdater()
+    reread.read_string(str(updater))
+    assert reread["section"]["new"].value == parser["section"]["new"] == "\none\ntwo"
+
+
 def test_append_to_multi_line_value():
     cfg = """\
     [metadata]
@@ -1942,3 +2139,86 @@ def test_none_value_disallowed_message_without_docstrings():
     code = "configupdater.NoneValueDisallowed.warn('key')"
     message = _message_under_python_OO(NoneValueDisallowed, code)
     assert message == str(record[0].message)
+
+
+def test_replacing_with_attached_section_keeps_existing_section():
+    updater = ConfigUpdater().read_string("[s]\nkey : original\n")
+    source = ConfigUpdater().read_string("[s]\nkey = other\n")
+    section = source["s"]
+    original_section = updater["s"]
+    original = str(updater)
+    original_source = str(source)
+
+    with pytest.raises(AlreadyAttachedError, match="already attached"):
+        updater["s"] = section
+
+    assert str(updater) == original
+    assert str(source) == original_source
+    assert updater["s"] is original_section
+    assert original_section.container is updater
+    assert section.container is source
+
+
+def test_replacing_section_with_itself_keeps_parent():
+    updater = ConfigUpdater().read_string("[s]\nkey : original\n")
+    section = updater["s"]
+    original = str(updater)
+
+    updater["s"] = section
+
+    assert str(updater) == original
+    assert updater["s"] is section
+    assert section.container is updater
+    assert section.container_idx == 0
+
+
+@pytest.mark.parametrize(
+    "make_value",
+    [
+        pytest.param(lambda updater: updater["t"], id="same-document"),
+        pytest.param(lambda updater: copy.deepcopy(updater["t"]), id="deepcopy"),
+        pytest.param(lambda updater: Section("t"), id="detached-existing-name"),
+        pytest.param(lambda updater: Section("x"), id="detached-new-name"),
+    ],
+)
+def test_replacing_section_with_differently_named_section(make_value):
+    # Without a name check, `updater["s"] = updater["t"]` put the same section twice
+    # into the document (`[t]` twice, no `[s]`) and the deepcopy did the same by name
+    cfg = "[s]\nk = 1\n[t]\nk = 2\n"
+    updater = ConfigUpdater().read_string(cfg)
+    blocks = list(updater.iter_blocks())
+    value = make_value(updater)
+    was_attached = any(block is value for block in blocks)
+
+    with pytest.raises(ValueError, match=f"does not equal section name `{value.name}`"):
+        updater["s"] = value
+
+    assert str(updater) == cfg
+    assert updater.sections() == ["s", "t"]
+    assert len(updater.structure) == len(blocks)
+    assert all(a is b for a, b in zip(updater.structure, blocks, strict=True))
+    assert all(block.container is updater for block in blocks)
+    assert value.has_container() is was_attached
+    assert updater.validate_format()
+
+
+def test_replacing_section_with_copy_of_another_section_like_configparser():
+    # ConfigParser copies the options of `t` into `s`. A ConfigUpdater section can
+    # only be in one place, so the equivalent is assigning a renamed deepcopy
+    cfg = "[s]\nk = 1\n[t]\nk = 2\nx = 3\n"
+    parser = ConfigParser()
+    parser.read_string(cfg)
+    parser["s"] = parser["t"]
+
+    updater = ConfigUpdater().read_string(cfg)
+    original_t = updater["t"]
+    copied = copy.deepcopy(original_t)
+    copied.name = "s"
+    updater["s"] = copied
+
+    assert updater.to_dict() == {s: dict(parser[s]) for s in parser.sections()}
+    assert str(updater) == "[s]\nk = 2\nx = 3\n[t]\nk = 2\nx = 3\n"
+    assert updater["s"] is copied
+    assert updater["t"] is original_t
+    assert copied.container is updater
+    assert updater.validate_format()

@@ -53,3 +53,13 @@ target_link_libraries(snl_format_bench PRIVATE
   benchmark::benchmark naja_snl_systemverilog naja_snl_vhdl
   naja_snl_liberty naja_snl_verilog naja_nl_dump naja_nl
 )
+
+add_executable(snl_logic_cone_bench SNLLogicConeBench.cpp)
+target_link_libraries(snl_logic_cone_bench PRIVATE
+  benchmark::benchmark naja_metrics naja_dnl naja_nl
+)
+
+add_executable(tgraph_bench TGraphBench.cpp)
+target_link_libraries(tgraph_bench PRIVATE
+  benchmark::benchmark naja_tgraph naja_dnl naja_nl TBB::tbb
+)

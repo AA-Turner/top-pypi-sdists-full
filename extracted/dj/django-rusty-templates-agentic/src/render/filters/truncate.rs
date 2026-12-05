@@ -5,8 +5,11 @@ use std::borrow::Cow;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 
+use super::html5_entities::HTML5;
 use super::shared::{RAW_TEXT_ELEMENTS, is_python_whitespace};
-use super::{ResolveFilter, Text, integer_argument, string_filter_result, string_filter_text};
+use super::{
+    ResolveFilter, Text, integer_argument, string_filter_result, string_filter_text, stringified,
+};
 use crate::filters::{
     TruncateCharsFilter, TruncateCharsHtmlFilter, TruncateWordsFilter, TruncateWordsHtmlFilter,
 };
@@ -295,7 +298,9 @@ fn strict_start_tag(text: &str) -> Option<(usize, String, bool)> {
                             let length =
                                 bytes[index + 1..].iter().position(|byte| byte == quote)?;
                             let value = &bytes[index + 1..index + 1 + length];
-                            if value.iter().any(|byte| matches!(byte, b'<' | b'>' | b'&')) {
+                            // The parser reports the tag's own text, so
+                            // a reference in the value changes nothing.
+                            if value.iter().any(|byte| matches!(byte, b'<' | b'>')) {
                                 return None;
                             }
                             index += length + 2;
@@ -340,41 +345,57 @@ fn strict_end_tag(text: &str) -> Option<(usize, String)> {
     (bytes.get(index) == Some(&b'>')).then(|| (index + 1, name.to_ascii_lowercase()))
 }
 
-/// Named references `unescape_data` replaces. Python's `html.unescape`
-/// knows over two thousand, and matches some without their `;`.
-const NAMED_REFERENCES: [(&str, char); 24] = [
-    ("amp", '&'),
-    ("lt", '<'),
-    ("gt", '>'),
-    ("quot", '"'),
-    ("apos", '\''),
-    ("nbsp", '\u{a0}'),
-    ("copy", '©'),
-    ("reg", '®'),
-    ("trade", '™'),
-    ("hellip", '…'),
-    ("mdash", '—'),
-    ("ndash", '–'),
-    ("lsquo", '‘'),
-    ("rsquo", '’'),
-    ("ldquo", '“'),
-    ("rdquo", '”'),
-    ("laquo", '«'),
-    ("raquo", '»'),
-    ("bull", '•'),
-    ("middot", '·'),
-    ("euro", '€'),
-    ("pound", '£'),
-    ("deg", '°'),
-    ("times", '×'),
-];
+/// The replacement for a named character reference, `name` being the text
+/// after `&` with its `;` if it has one.
+fn html5_reference(name: &str) -> Option<&'static str> {
+    HTML5
+        .binary_search_by(|(reference, _)| (*reference).cmp(name))
+        .ok()
+        .map(|index| HTML5[index].1)
+}
+
+/// Python's `html.unescape` for the named reference at the start of
+/// `after`, which follows an `&`: the replacement, and how many bytes of
+/// `after` it replaces.
+///
+/// A name is up to 32 characters that can't end one, then an optional `;`.
+/// A known name is replaced. Otherwise the longest known prefix is, which is
+/// how `&ampx;` becomes `&x;`: HTML keeps some names valid without a `;`.
+/// Anything else leaves the `&` as text.
+fn named_reference(after: &str) -> (&'static str, usize) {
+    let mut end = 0;
+    for (index, character) in after.char_indices().take(32) {
+        if matches!(
+            character,
+            '\t' | '\n' | '\x0c' | ' ' | '<' | '&' | '#' | ';'
+        ) {
+            break;
+        }
+        end = index + character.len_utf8();
+    }
+    if after[end..].starts_with(';') {
+        end += 1;
+    }
+    let name = &after[..end];
+    if let Some(replacement) = html5_reference(name) {
+        return (replacement, end);
+    }
+    // `for x in range(len(s) - 1, 1, -1)`: prefixes of two characters or
+    // more, longest first.
+    let boundaries: Vec<usize> = name.char_indices().map(|(index, _)| index).collect();
+    for &prefix in boundaries.iter().skip(2).rev() {
+        if let Some(replacement) = html5_reference(&name[..prefix]) {
+            return (replacement, prefix);
+        }
+    }
+    ("&", 0)
+}
 
 /// `html.unescape(data)` for the text between two tags, as `HTMLParser`
 /// hands it to `handle_data`, or `None` to leave the text to Python.
 ///
-/// Handled: a complete reference to a name in `NAMED_REFERENCES`, a
-/// complete numeric reference to a printable character, and an `&` that
-/// can't start a reference. `last` says `data` ends the input, where the
+/// Handled: named references, a complete numeric reference to a printable
+/// character, and an `&` that can't start a reference. `last` says `data` ends the input, where the
 /// parser holds back a trailing `&` in a way that varies by version.
 fn unescape_data(data: &str, last: bool) -> Option<Cow<'_, str>> {
     let Some(first) = data.find('&') else {
@@ -382,7 +403,9 @@ fn unescape_data(data: &str, last: bool) -> Option<Cow<'_, str>> {
     };
     if last
         && let Some(position) = data.rfind('&')
-        && !data[position..].contains(|c: char| c == ';' || is_python_whitespace(c))
+        // Python looks for exactly these after the last `&`. Without one
+        // it waits for more text, and Django never asks for the rest.
+        && !data[position..].contains(['\t', '\n', '\r', '\x0c', ' ', ';'])
     {
         return None;
     }
@@ -390,9 +413,10 @@ fn unescape_data(data: &str, last: bool) -> Option<Cow<'_, str>> {
     output.push_str(&data[..first]);
     let mut rest = &data[first..];
     while let Some(after) = rest.strip_prefix('&') {
-        let (replacement, length) = match after.bytes().next() {
+        let mut buffer = [0; 4];
+        let (replacement, length): (&str, usize) = match after.bytes().next() {
             // `&` before one of these is no reference.
-            None | Some(b'\t' | b'\n' | b'\x0c' | b' ' | b'<' | b'&' | b';') => ('&', 0),
+            None | Some(b'\t' | b'\n' | b'\x0c' | b' ' | b'<' | b'&' | b';') => ("&", 0),
             Some(b'#') => {
                 let digits = &after[1..];
                 let (radix, digits) = match digits.strip_prefix(['x', 'X']) {
@@ -409,7 +433,7 @@ fn unescape_data(data: &str, last: bool) -> Option<Cow<'_, str>> {
                     if radix == 16 {
                         return None;
                     }
-                    ('&', 0)
+                    ("&", 0)
                 } else {
                     if digits.as_bytes().get(length) != Some(&b';') {
                         return None;
@@ -420,19 +444,13 @@ fn unescape_data(data: &str, last: bool) -> Option<Cow<'_, str>> {
                         return None;
                     }
                     let consumed = after.len() - digits.len() + length + 1;
-                    (char::from_u32(code)?, consumed)
+                    let character: &str = char::from_u32(code)?.encode_utf8(&mut buffer);
+                    (character, consumed)
                 }
             }
-            Some(_) => {
-                let end = after.find(';')?;
-                let name = &after[..end];
-                let (_, character) = NAMED_REFERENCES
-                    .iter()
-                    .find(|(reference, _)| *reference == name)?;
-                (*character, end + 1)
-            }
+            Some(_) => named_reference(after),
         };
-        output.push(replacement);
+        output.push_str(replacement);
         rest = &after[length..];
         let next = rest.find('&').unwrap_or(rest.len());
         output.push_str(&rest[..next]);
@@ -569,7 +587,11 @@ fn truncate_html(text: &str, mut mode: HtmlTruncation<'_>) -> Option<String> {
                         let data_length = data.chars().count();
                         *processed += data_length;
                         if *processed == *length && written + data_length == *total {
-                            output.push_str(data);
+                            // Escaped, as Django does since 5.2.18, 6.0.11
+                            // and 6.1.4. `data` has its character references
+                            // decoded, so `&lt;script&gt;` would otherwise
+                            // become a tag in output that is marked safe.
+                            append_escaped(data, &mut output);
                             true
                         } else if *remaining < data_length {
                             let end = data
@@ -626,6 +648,8 @@ impl ResolveFilter for TruncateWordsHtmlFilter {
         context: &mut Context,
     ) -> ResolveResult<'t, 'py> {
         let argument = self.django.resolve_argument(py, template, context)?;
+        // After the argument: a missing one raises before `str(value)` runs.
+        let variable = stringified(variable, py)?;
         if let Some(length) = argument.value().and_then(integer_argument)
             && let Some(text) = Text::from_variable(variable.as_ref(), py)?
         {
@@ -650,6 +674,8 @@ impl ResolveFilter for TruncateCharsHtmlFilter {
         context: &mut Context,
     ) -> ResolveResult<'t, 'py> {
         let argument = self.django.resolve_argument(py, template, context)?;
+        // After the argument: a missing one raises before `str(value)` runs.
+        let variable = stringified(variable, py)?;
         if let Some(length) = argument.value().and_then(integer_argument)
             && let Some(text) = Text::from_variable(variable.as_ref(), py)?
             && let Some(truncated) = truncate_chars_html(text.as_str(), length, py, context)?
@@ -669,6 +695,8 @@ impl ResolveFilter for TruncateCharsFilter {
         context: &mut Context,
     ) -> ResolveResult<'t, 'py> {
         let argument = self.django.resolve_argument(py, template, context)?;
+        // After the argument: a missing one raises before `str(value)` runs.
+        let variable = stringified(variable, py)?;
         let length = argument.value().and_then(integer_argument);
         if let Some(length) = length
             && let Some(text) = Text::from_variable(variable.as_ref(), py)?

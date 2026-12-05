@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: exomem
-Version: 0.224.0
+Version: 0.227.0
 Summary: Local knowledge substrate for owned markdown/Obsidian vaults, exposed through MCP, REST, and CLI with multimodal OCR/ASR/CLIP search
 Project-URL: Homepage, https://evermatter.ai
 Project-URL: Documentation, https://github.com/substrate-systems/evermatter/blob/main/QUICKSTART.md
@@ -51,13 +51,17 @@ Requires-Dist: sse-starlette<4,>=3.4
 Requires-Dist: tzdata>=2026.2
 Requires-Dist: uvicorn>=0.47
 Requires-Dist: watchdog>=4.0
+Requires-Dist: webvtt-py<0.9,>=0.8
+Provides-Extra: cloud-executor
+Requires-Dist: asyncpg<1,>=0.30; extra == 'cloud-executor'
+Requires-Dist: prometheus-client<1,>=0.26; extra == 'cloud-executor'
 Provides-Extra: diarization
 Requires-Dist: speechbrain>=1.0; extra == 'diarization'
 Provides-Extra: embeddings
 Requires-Dist: onnx>=1.17; extra == 'embeddings'
 Requires-Dist: onnxruntime>=1.20; extra == 'embeddings'
 Requires-Dist: pi-heif==1.4.0; extra == 'embeddings'
-Requires-Dist: pillow>=11.1.0; extra == 'embeddings'
+Requires-Dist: pillow>=11.3.0; extra == 'embeddings'
 Requires-Dist: rawpy<0.29,>=0.28; (sys_platform != 'darwin' or platform_machine != 'x86_64') and extra == 'embeddings'
 Requires-Dist: sentence-transformers>=2.7; extra == 'embeddings'
 Requires-Dist: sqlite-vec>=0.1.6; extra == 'embeddings'
@@ -70,11 +74,11 @@ Requires-Dist: tokenizers>=0.20; extra == 'embeddings-onnx'
 Provides-Extra: frame-codecs
 Requires-Dist: av<19,>=11; extra == 'frame-codecs'
 Requires-Dist: pi-heif==1.4.0; extra == 'frame-codecs'
-Requires-Dist: pillow>=11.1.0; extra == 'frame-codecs'
+Requires-Dist: pillow>=11.3.0; extra == 'frame-codecs'
 Requires-Dist: rawpy<0.29,>=0.28; (sys_platform != 'darwin' or platform_machine != 'x86_64') and extra == 'frame-codecs'
 Provides-Extra: image-codecs
 Requires-Dist: pi-heif==1.4.0; extra == 'image-codecs'
-Requires-Dist: pillow>=11.1.0; extra == 'image-codecs'
+Requires-Dist: pillow>=11.3.0; extra == 'image-codecs'
 Requires-Dist: rawpy<0.29,>=0.28; (sys_platform != 'darwin' or platform_machine != 'x86_64') and extra == 'image-codecs'
 Provides-Extra: link
 Requires-Dist: av<19,>=11; extra == 'link'
@@ -90,7 +94,7 @@ Requires-Dist: nvidia-cudnn-cu12<10,>=9.5.0.50; (sys_platform == 'linux' or sys_
 Requires-Dist: odfdo>=3.26; extra == 'media'
 Requires-Dist: onnx-asr[cpu]==0.12.0; extra == 'media'
 Requires-Dist: pi-heif==1.4.0; extra == 'media'
-Requires-Dist: pillow>=11.1.0; extra == 'media'
+Requires-Dist: pillow>=11.3.0; extra == 'media'
 Requires-Dist: pypdf<8,>=7.1; extra == 'media'
 Requires-Dist: pypdfium2<6,>=5.15; extra == 'media'
 Requires-Dist: rawpy<0.29,>=0.28; (sys_platform != 'darwin' or platform_machine != 'x86_64') and extra == 'media'
@@ -101,7 +105,7 @@ Requires-Dist: markitdown[docx,pptx,xlsx]>=0.1.1; extra == 'media-cpu'
 Requires-Dist: odfdo>=3.26; extra == 'media-cpu'
 Requires-Dist: onnx-asr[cpu]==0.12.0; extra == 'media-cpu'
 Requires-Dist: pi-heif==1.4.0; extra == 'media-cpu'
-Requires-Dist: pillow>=11.1.0; extra == 'media-cpu'
+Requires-Dist: pillow>=11.3.0; extra == 'media-cpu'
 Requires-Dist: pypdf<8,>=7.1; extra == 'media-cpu'
 Requires-Dist: pypdfium2<6,>=5.15; extra == 'media-cpu'
 Requires-Dist: rawpy<0.29,>=0.28; (sys_platform != 'darwin' or platform_machine != 'x86_64') and extra == 'media-cpu'

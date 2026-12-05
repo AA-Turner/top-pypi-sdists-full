@@ -15,7 +15,6 @@ from mistralai.workflows.core.config.config import config
 from mistralai.workflows.core.temporal.context_handler_interceptor import define_context
 from mistralai.workflows.exceptions import WorkflowError
 from mistralai.workflows.models.payload import WorkflowContext
-from mistralai.workflows.worker_client.errors import SDKError
 
 _INTERNAL_URL = "http://abraxas.internal"
 _PUBLIC_URL = "https://api.example.com"
@@ -216,7 +215,10 @@ class TestExecutorCredentialsTransport:
         client = get_mistral_client(
             server_url=_PUBLIC_URL, run_as=RunAs.EXECUTOR, executor_credentials_server_url=_INTERNAL_URL
         )
-        with define_context(_context(str(uuid.uuid4()))), pytest.raises(SDKError):
+        with (
+            define_context(_context(str(uuid.uuid4()))),
+            pytest.raises(WorkflowError, match="check executor_credentials_server_url points at the https endpoint"),
+        ):
             if use_async:
                 await client.models.list_async()
             else:

@@ -25,7 +25,7 @@ on:
       python-version:
         type: string
         # hyperi-ci:pin runtimes.python
-        default: "3.14"
+        default: "3.15"
         description: "Python version to use"
       runner-quality:
         type: string
@@ -59,7 +59,7 @@ on:
       test-github-token:
         type: string
         default: ""
-        description: "'true' to give the Run tests step this run's GitHub token as GH_TOKEN and GITHUB_TOKEN, for tests that call the GitHub API. The token is read-only: this repo's contents, plus what is public. Every test and every test dependency can read it, so on a private repo they can read the code. Empty (default) = no token."
+        description: "'true' to give the Run tests step this run's GitHub token as GH_TOKEN and GITHUB_TOKEN, for tests that call the GitHub API. The token is read-only: this repo's contents, plus what is public. Every test and every test dependency can read it, so on a private repo they can read the code. 'org' instead gives a read-only token for every org repo the CI tools App reaches, so a test can read a private sibling repo. Empty (default) = no token."
       test-timeout-minutes:
         type: number
         default: 360
@@ -144,13 +144,13 @@ concurrency:
 
 env:
   # The HYPERCI_INSTALL_OVERRIDE repo variable replaces the CLI install command: a
-  # rehearsal points it at `uvx --python 3.14 --from git+...@<branch> hyperi-ci`, an incident pins
-  # `uvx --python 3.14 hyperi-ci==X.Y.Z`; drop --python and uv picks the runner's Python, which may only resolve an old release. Unset = latest PyPI.
+  # rehearsal points it at `uvx --python 3.15 --from git+...@<branch> hyperi-ci`, an incident pins
+  # `uvx --python 3.15 hyperi-ci==X.Y.Z`; drop --python and uv picks the runner's Python, which may only resolve an old release. Unset = latest PyPI.
   # `--python` pins the CLI's OWN interpreter. Without it uvx takes the project's
   # interpreter and silently back-solves to an old hyperi-ci (issue #157).
   # Third-party deps resolve 7 days back (the supply-chain cooldown). hyperi-ci
   # and scalo are ours, so they come in at their latest.
-  HYPERCI_INSTALL: ${{ vars.HYPERCI_INSTALL_OVERRIDE || 'uvx --python 3.14 --no-cache --refresh --exclude-newer P7D --exclude-newer-package hyperi-ci=P0D --exclude-newer-package scalo=P0D hyperi-ci' }}
+  HYPERCI_INSTALL: ${{ vars.HYPERCI_INSTALL_OVERRIDE || 'uvx --python 3.15 --no-cache --refresh --exclude-newer P7D --exclude-newer-package hyperi-ci=P0D --exclude-newer-package scalo=P0D hyperi-ci' }}
   # HYPERCI_QUALITY_SKIP (repo/org variable, e.g. "semgrep") force-skips a quality
   # tool whose false positive is halting CI until the real fix lands.
   HYPERCI_QUALITY_SKIP: ${{ vars.HYPERCI_QUALITY_SKIP }}
@@ -249,8 +249,9 @@ jobs:
         run: ${{ env.HYPERCI_INSTALL }} preflight
 
       - name: Mint a token to dispatch the image mirror
-        # actions:write on hyperi-ci alone, to run mirror-images.yml. A fork PR
-        # has no secrets, so it skips this and `mirror ensure` only warns.
+        # actions:write to run hyperi-ci's mirror-images.yml, contents:read so gh
+        # can find a private repo's default branch. A fork PR has no secrets, so
+        # it skips this and `mirror ensure` only warns.
         id: mirror-token
         if: steps.predict.outputs.run-checks == 'true' && github.event.pull_request.head.repo.fork != true && vars.CI_TOOLS_APP_CLIENT_ID != ''
         continue-on-error: true
@@ -261,6 +262,7 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: hyperi-ci
           permission-actions: write
+          permission-contents: read
 
       - name: Serve the Docker Hub pins from the GHCR mirror
         # Copies any pin the mirror lacks before Test pulls it. Warns, never
@@ -342,7 +344,8 @@ jobs:
         # Step-scoped: workflow-wide UV_PYTHON would also capture `uvx hyperi-ci` (docs/languages/python.md).
         env:
           UV_PYTHON: ${{ needs.plan.outputs.python-version }}
-        run: uv sync --frozen --all-extras
+        # A source build that sees GITHUB_ACTIONS can take a CI-only path: google-re2 runs bazel.
+        run: env -u GITHUB_ACTIONS uv sync --frozen --all-extras
 
       - name: Deepen history for secret scan
         # gitleaks scans the branch git log, which a depth-1 checkout cuts to HEAD,
@@ -404,15 +407,28 @@ jobs:
         # Step-scoped: workflow-wide UV_PYTHON would also capture `uvx hyperi-ci` (docs/languages/python.md).
         env:
           UV_PYTHON: ${{ needs.plan.outputs.python-version }}
-        run: uv sync --frozen --all-extras
+        # A source build that sees GITHUB_ACTIONS can take a CI-only path: google-re2 runs bazel.
+        run: env -u GITHUB_ACTIONS uv sync --frozen --all-extras
+
+      - name: Mint a read-only token for the org's repos
+        # The job's own token reads only this repo, so private submodules and
+        # test-github-token: org need the CI tools App's.
+        id: org-read-token
+        if: (inputs.test-github-token == 'org' || inputs.submodules != '') && github.event.pull_request.head.repo.fork != true && vars.CI_TOOLS_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.CI_TOOLS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CI_TOOLS_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          permission-contents: read
 
       - name: Init submodules
-        # The checkout keeps no credential, so the job token reaches this step alone,
+        # The checkout keeps no credential, so the token reaches this step alone,
         # as environment-scoped git config (issue #402).
         if: ${{ inputs.submodules != '' }}
         env:
           SUBMODULES: ${{ inputs.submodules }}
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.org-read-token.outputs.token || github.token }}
           GIT_TERMINAL_PROMPT: "0"
         shell: bash
         run: |
@@ -444,18 +460,19 @@ jobs:
         # --tier full only on a full run: a CLI without the flag fails loudly rather
         # than running core under a full name. A core run passes nothing, so the
         # project's own test.tier applies.
-        if: inputs.test-github-token != 'true'
+        if: inputs.test-github-token != 'true' && inputs.test-github-token != 'org'
         run: ${{ env.HYPERCI_INSTALL }} run test ${{ needs.plan.outputs.test-tier == 'full' && '--tier full' || '' }}
 
       - name: Run tests with a GitHub token
         # The caller's test-github-token opt-in is its own step because an env entry
         # set to '' still defines the variable, and a test checking only that
         # GITHUB_TOKEN is set would send an empty one. gh reads GH_TOKEN, most API
-        # clients GITHUB_TOKEN. Both carry the job's read-only token.
-        if: inputs.test-github-token == 'true'
+        # clients GITHUB_TOKEN.
+        if: inputs.test-github-token == 'true' || inputs.test-github-token == 'org'
         env:
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_TOKEN: ${{ github.token }}
+          # The org token is minted for submodules too, so only `org` hands it to tests.
+          GH_TOKEN: ${{ inputs.test-github-token == 'org' && steps.org-read-token.outputs.token || github.token }}
+          GITHUB_TOKEN: ${{ inputs.test-github-token == 'org' && steps.org-read-token.outputs.token || github.token }}
         run: ${{ env.HYPERCI_INSTALL }} run test ${{ needs.plan.outputs.test-tier == 'full' && '--tier full' || '' }}
 
       - name: Upload test results
@@ -508,7 +525,8 @@ jobs:
         # Step-scoped: workflow-wide UV_PYTHON would also capture `uvx hyperi-ci` (docs/languages/python.md).
         env:
           UV_PYTHON: ${{ needs.plan.outputs.python-version }}
-        run: uv sync --frozen --all-extras
+        # A source build that sees GITHUB_ACTIONS can take a CI-only path: google-re2 runs bazel.
+        run: env -u GITHUB_ACTIONS uv sync --frozen --all-extras
 
       - name: Run build
         run: ${{ env.HYPERCI_INSTALL }} run build

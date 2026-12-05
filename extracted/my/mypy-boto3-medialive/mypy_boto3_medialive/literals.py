@@ -31,7 +31,9 @@ __all__ = (
     "AacSpecType",
     "AacVbrQualityType",
     "AbWatermarkerIdLengthType",
+    "AbWatermarkingFrequencyModeType",
     "AbWatermarkingProfileType",
+    "AbWatermarkingVmaskPresetType",
     "Ac3AttenuationControlType",
     "Ac3BitstreamModeType",
     "Ac3CodingModeType",
@@ -440,7 +442,11 @@ AacRawFormatType = Literal["LATM_LOAS", "NONE"]
 AacSpecType = Literal["MPEG2", "MPEG4"]
 AacVbrQualityType = Literal["HIGH", "LOW", "MEDIUM_HIGH", "MEDIUM_LOW"]
 AbWatermarkerIdLengthType = Literal["ID_2048", "ID_512"]
-AbWatermarkingProfileType = Literal["CAMCORDING", "CUSTOM", "DEFAULT", "HQ", "MEZZANINE", "ROBUST"]
+AbWatermarkingFrequencyModeType = Literal["FRAMES", "MILLISECONDS", "NONE", "PERIODICAL"]
+AbWatermarkingProfileType = Literal[
+    "CAMCORDING", "CUSTOM", "DEFAULT", "HQ", "MEZZANINE", "ROBUST", "VMASK"
+]
+AbWatermarkingVmaskPresetType = Literal["CUSTOM", "LIGHT", "MEDIUM", "STRONG"]
 Ac3AttenuationControlType = Literal["ATTENUATE_3_DB", "NONE"]
 Ac3BitstreamModeType = Literal[
     "COMMENTARY",
@@ -1179,12 +1185,14 @@ ServiceName = Literal[
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
     "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -1194,18 +1202,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -1238,6 +1249,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -1277,10 +1289,13 @@ ServiceName = Literal[
     "connecthealth",
     "connectparticipant",
     "connectscheduling",
+    "context",
     "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -1318,6 +1333,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -1467,6 +1483,7 @@ ServiceName = Literal[
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
     "partnercentral-marketing",

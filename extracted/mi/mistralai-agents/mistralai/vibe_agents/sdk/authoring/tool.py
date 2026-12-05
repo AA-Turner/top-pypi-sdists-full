@@ -13,9 +13,8 @@ model built from the parameters, and its output schema to the return
 annotation's. Per-argument descriptions come from
 ``Annotated[T, Field(description=...)]``.
 
-ClientToolDefinition inherits the retained Vibe SDK wrapper so Nuage adapters
-can consume it during migration. Its public API and Unified-specific access
-policy are owned here by the Agents SDK.
+ClientToolDefinition is the internal declaration of a client tool. Its public API and
+Unified-specific access policy are owned here by the Agents SDK.
 
 A tool that needs its run context takes an ``agents.ToolCallbackContext`` as its first,
 positional-only parameter, found by its type: the worker fills it for each call, with the
@@ -34,7 +33,7 @@ import contextvars
 import functools
 import inspect
 import logging
-import re
+import os
 import warnings
 import weakref
 from collections.abc import Awaitable, Callable
@@ -45,17 +44,15 @@ from typing import TYPE_CHECKING, Any, Concatenate, Protocol, cast, get_args, ge
 from pydantic import BaseModel, JsonValue, TypeAdapter, create_model
 
 from mistralai.vibe.harness.app_server.session import ToolModelAccess
-from mistralai.vibe.sdk.agent.tasks.core import Card, TaskCallback
-from mistralai.vibe.sdk.capabilities import authoring as legacy_authoring
-from mistralai.vibe.sdk.capabilities.types import ToolHandler
-from mistralai.vibe.sdk.capabilities.types import ToolResult as AnnotatedToolResult
+from mistralai.vibe.harness.core import protocol as core_protocol
+from mistralai.vibe.harness.runtime.capabilities.tool_input_schemas import narrow_input_schema_to_object
 
 # `contracts` imports this module first, so its names are read when a tool is built, not at import.
 from . import contracts, session_input
 from .errors import SdkError
 from .keep_open import KeepCallbackOpen
 from .tool_definition import ToolAnnotations, ToolDefinition
-from .tool_errors import ToolCodeError, ToolFunctionError, call_is_cancelling
+from .tool_errors import ToolCodeError, ToolFunctionError, ends_more_than_the_call
 from .tool_result import ToolResult, is_rich_tool_result, is_rich_tool_result_type
 
 logger = logging.getLogger(__name__)
@@ -73,8 +70,6 @@ _session_inputs_context: contextvars.ContextVar[dict[str, Any]] = contextvars.Co
 )
 
 _TOOL_MODEL_ACCESS_ADAPTER = TypeAdapter(ToolModelAccess)
-
-logger = logging.getLogger(__name__)
 
 # The tool each plain function listed in `tools=` became. A tool built twice from one function would
 # have two generated input models, which a tree cannot share one binding between.
@@ -113,12 +108,9 @@ def _validate_model_access(model_access: object) -> ToolModelAccess:
 DEFAULT_TOOL_NAMESPACE = "client"
 """The namespace of a tool that names none: its ID is ``client.<name>``."""
 
-# A namespace is a property name in `run_typescript` (`tools.<namespace>.<name>(...)`), so the
-# Harness core takes only TypeScript identifiers.
-_NAMESPACE_PATTERN = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
 # The groups of the Harness's built-in tools (core RESERVED_TOOL_NAMESPACES, plus the deprecated
 # subagent group). The core refuses them too, but only once a Session starts.
-_CORE_NAMESPACES = frozenset({"self", "file_system", "skill", "process", "agents", "subagent"})
+_CORE_NAMESPACES = frozenset({"self", "builtin", "file_system", "skill", "process", "agents", "subagent"})
 # The groups the SDK fills itself: connector tools and guardrail hooks.
 _SDK_NAMESPACES = frozenset({"connectors", "guardrail"})
 _SDK_NAMESPACE_PREFIX = "connector_"
@@ -130,10 +122,21 @@ def is_reserved_namespace(namespace: str) -> bool:
     return namespace in _CORE_NAMESPACES or namespace in _SDK_NAMESPACES or namespace.startswith(_SDK_NAMESPACE_PREFIX)
 
 
+def _checked_name(name: object) -> str:
+    """``name`` if a tool can take it, else an ``SdkError`` that says why."""
+
+    if not isinstance(name, str) or not core_protocol.is_programmatic_identifier(name):
+        raise SdkError(
+            f"Tool name {name!r} must be an identifier: letters, digits, _ and $, "
+            "not starting with a digit, as in name='get_weather'"
+        )
+    return name
+
+
 def _checked_namespace(namespace: object, tool: str) -> str:
     """``namespace`` if a tool can take it, else an ``SdkError`` that says why."""
 
-    if not isinstance(namespace, str) or not _NAMESPACE_PATTERN.fullmatch(namespace):
+    if not isinstance(namespace, str) or not core_protocol.is_programmatic_identifier(namespace):
         raise SdkError(
             f"Tool {tool!r}: namespace {namespace!r} must be an identifier: letters, digits, _ and $, "
             "not starting with a digit, as in namespace='billing'"
@@ -365,7 +368,7 @@ def _output_type(annotation: Any) -> Any:
     if isinstance(origin, type) and issubclass(origin, collections.abc.Awaitable) and get_args(annotation):
         # A function may return an awaitable, such as a Future: the tool awaits it.
         annotation = get_args(annotation)[-1]
-    if isinstance(annotation, type) and issubclass(annotation, ToolResult | AnnotatedToolResult):
+    if isinstance(annotation, type) and issubclass(annotation, ToolResult):
         # `ToolResult[T]` says its structured content is a T; a bare ToolResult says nothing.
         value_types = annotation.__pydantic_generic_metadata__["args"]
         return value_types[0] if value_types else Any
@@ -411,6 +414,22 @@ def _return_output_type(handler: Callable[..., Any], *, or_output_schema: bool) 
         )
         return _NO_OUTPUT_TYPE
     return _output_type(resolved)
+
+
+def _object_input_schema(tool_id: str, input_model: type[BaseModel]) -> dict[str, JsonValue]:
+    """The JSON Schema of ``input_model``, narrowed to its object part, with a deprecation warning when it
+    allows more.
+
+    A tool call's arguments are always an object, and Core refuses a tool whose schema allows other
+    types: a ``RootModel`` of ``Model | None`` keeps ``Model``, so the tool runs and loses only the
+    ``null`` the model could never send. A schema with no object part is kept, and Core refuses it.
+    """
+
+    schema, warning = narrow_input_schema_to_object(tool_id, input_model.model_json_schema())
+    if warning is not None:
+        # Points at the line declaring the tool, not at the SDK.
+        warnings.warn(warning, DeprecationWarning, stacklevel=2, skip_file_prefixes=(os.path.dirname(__file__),))
+    return cast(dict[str, JsonValue], schema)
 
 
 def _output_schema(handler: Callable[..., Any], output_schema: type[BaseModel] | None) -> dict[str, JsonValue] | None:
@@ -491,9 +510,7 @@ class PythonTool[**P, R]:
         function = handler
         model_access_is_default = model_access is None
         model_access = _validate_model_access("programmatic" if model_access is None else model_access)
-        name = function.__name__ if name is None else name
-        if not name.strip():
-            raise ValueError("Tool name cannot be empty")
+        name = _checked_name(function.__name__ if name is None else name)
         namespace = _checked_namespace(namespace, name)
         description = _tool_description(function, description)
         context_parameter = _context_parameter(function)
@@ -511,7 +528,7 @@ class PythonTool[**P, R]:
             name=name,
             title=title,
             description=description,
-            input_schema=input_schema.model_json_schema(),
+            input_schema=_object_input_schema(f"{namespace}.{name}", input_schema),
             output_schema=_output_schema(function, output_schema),
             annotations=ToolAnnotations() if annotations is None else annotations,
         )
@@ -624,9 +641,7 @@ class PythonTool[**P, R]:
             # A direct call raises what the function raised; only an agent's call reads tool_errors.
             # Raised outside the except block, so its __cause__ and __context__ stay the function's.
             raise error
-        if isinstance(result, BaseModel) and not (
-            isinstance(result, AnnotatedToolResult) or is_rich_tool_result(result)
-        ):
+        if isinstance(result, BaseModel) and not is_rich_tool_result(result):
             # By alias, as the output schema names the fields, and as the input schema does.
             return result.model_dump(mode="json", by_alias=True)
         return result
@@ -658,11 +673,9 @@ class PythonTool[**P, R]:
             if self._handler_is_async:
                 return await cast(Awaitable[Any], self.handler(*handler_args, **handler_kwargs))
             return await call_handler(self.handler, *handler_args, **handler_kwargs)
-        except asyncio.CancelledError as error:
-            if call_is_cancelling():
+        except BaseException as error:
+            if ends_more_than_the_call(error):
                 raise
-            raise ToolFunctionError(error) from error
-        except Exception as error:
             raise ToolFunctionError(error) from error
 
 
@@ -703,12 +716,53 @@ def authored_tool(
 
     if isinstance(tool, ClientTool):
         return tool._declaration
+    if isinstance(tool, PythonTool | ClientToolDefinition):
+        return tool
     if not inspect.isfunction(tool):
-        return cast("PythonTool[..., Any] | ClientToolDefinition[Any]", tool)
+        raise TypeError(_NOT_A_TOOL.format(entry=_describe_entry(tool)))
     built = _PLAIN_FUNCTION_TOOLS.get(tool)
     if built is None:
         built = _PLAIN_FUNCTION_TOOLS[tool] = _python_tool(tool)
     return built
+
+
+_NOT_A_TOOL = (
+    "tools= takes @agents.tool functions, plain functions or @agents.client_tool stubs, not {entry}. "
+    "Built-in tools are not listed in tools=: the file tools and bash come from the environment's access level, "
+    "as in environment=agents.MistralSandbox(access='full'), and the other built-ins are switched with "
+    "builtins=agents.Builtins(...)."
+)
+
+
+_BUILTIN_TOOL_NAMES = frozenset(
+    {
+        *core_protocol.RUNTIME_BUILTIN_TOOL_NAMES,
+        *(name.rpartition(".")[2] for name in core_protocol.RUNTIME_BUILTIN_TOOL_NAMES),
+        "run_typescript",
+        "search_tool_functions",
+        "skill",
+    }
+)
+
+
+def _describe_entry(entry: object) -> str:
+    if isinstance(entry, type):
+        return f"the class {entry.__name__}"
+    if isinstance(entry, str):
+        # Quote only a built-in tool name: any other string may be a secret passed by mistake.
+        return f"the string {entry!r}" if entry in _BUILTIN_TOOL_NAMES else f"a string of {len(entry)} characters"
+    name = type(entry).__name__
+    return f"{'an' if name[0].lower() in 'aeiou' else 'a'} {name}"
+
+
+def authored_tools(
+    tools: "contracts.HarnessTools",
+) -> "tuple[PythonTool[..., Any] | ClientToolDefinition[Any], ...]":
+    """The tools of a ``tools=`` argument, each through ``authored_tool``. A bare string is refused whole."""
+
+    if isinstance(tools, str) or not isinstance(tools, collections.abc.Iterable):
+        raise TypeError(_NOT_A_TOOL.format(entry=f"{_describe_entry(tools)} (tools= takes a list)"))
+    return tuple(authored_tool(tool) for tool in tools)
 
 
 def tool_name(tool: "PythonTool[..., Any] | ClientToolDefinition[Any]") -> str:
@@ -723,10 +777,10 @@ def tool_id(tool: "PythonTool[..., Any] | ClientToolDefinition[Any]") -> str:
     return f"{tool.namespace}.{tool_name(tool)}"
 
 
-class ClientToolDefinition[ToolInput: BaseModel](legacy_authoring.ClientToolDefinition[ToolInput]):
+class ClientToolDefinition[ToolInput: BaseModel]:
     """The declaration of a client tool, as the agent compiles it. Internal: authors use ``agents.client_tool``.
 
-    Without a handler it compiles to a ``client_tool`` callback, which the application answers.
+    Without a handler it compiles to a ``client_tool`` callback, answered outside the session.
     With one, the worker runs the handler like any other tool.
 
     Session inputs declared with ``Depends()`` on the handler, whether passed to
@@ -742,11 +796,16 @@ class ClientToolDefinition[ToolInput: BaseModel](legacy_authoring.ClientToolDefi
     hints, which every approval of a call to the tool carries in ``request.tool.annotations``.
     """
 
-    # The Vibe SDK class keeps the model as `input_schema`; this class keeps its JSON Schema there.
-    input_schema: dict[str, JsonValue]  # type: ignore[assignment]
+    name: str
+    description: str
+    input_schema: dict[str, JsonValue]
     """The JSON Schema of the tool's arguments."""
     input_model: type[ToolInput]
     """The Pydantic model the arguments are validated with."""
+    output_schema: type[BaseModel] | None
+    """The model of the result, when ``output_schema`` is one: the result is validated with it."""
+    handler: Callable[..., Any] | None
+    """The function the worker runs for a call, or None when the call is answered outside the session."""
     namespace: str
     """The tool's group: its ID is ``<namespace>.<name>``."""
     model_access: ToolModelAccess
@@ -766,25 +825,24 @@ class ClientToolDefinition[ToolInput: BaseModel](legacy_authoring.ClientToolDefi
         input_schema: type[ToolInput],
         model_access: ToolModelAccess | None = None,
         output_schema: type[BaseModel] | dict[str, JsonValue] | None = None,
-        handler: ToolHandler[ToolInput, Any] | None = None,
+        handler: Callable[..., Any] | None = None,
         namespace: str = DEFAULT_TOOL_NAMESPACE,
         annotations: ToolAnnotations | None = None,
         title: str | None = None,
     ) -> None:
-        self.namespace = _checked_namespace(namespace, name)
+        self.namespace = _checked_namespace(namespace, _checked_name(name))
         model_access_is_default = model_access is None
         model_access = _validate_model_access("programmatic" if model_access is None else model_access)
         self.session_inputs: dict[str, type[session_input.SessionInput]] = {}
-        super().__init__(
-            name=name,
-            description=description,
-            input_schema=input_schema,
-            # A JSON Schema from a return annotation has no model to keep.
-            output_schema=None if isinstance(output_schema, dict) else output_schema,
-            handler=handler,
-        )
+        self.name = name
+        self.description = description
+        # A JSON Schema from a return annotation has no model to keep.
+        self.output_schema = None if isinstance(output_schema, dict) else output_schema
+        self.handler = None
+        if handler is not None:
+            self._bind_handler(handler)
         self.input_model = input_schema
-        self.input_schema = input_schema.model_json_schema()
+        self.input_schema = _object_input_schema(f"{self.namespace}.{name}", input_schema)
         self.model_access = model_access
         self.model_access_is_default = model_access_is_default
         if isinstance(output_schema, dict):
@@ -798,25 +856,25 @@ class ClientToolDefinition[ToolInput: BaseModel](legacy_authoring.ClientToolDefi
         # The `ClientTool` built on this declaration, which an approval gives as the tool object.
         self._client_tool: ClientTool[..., Any] | None = None
 
-    def to_callback(self) -> TaskCallback:
-        """Build the protocol callback declaration backing this client-handled tool."""
+    def with_handler(self, handler: Callable[..., Any]) -> Callable[..., Any]:
+        """Bind a handler that the worker runs for each call, and return it unchanged."""
 
-        return TaskCallback(
-            card=Card(
-                name=self.name,
-                description=self.description,
-                input_schema=self.input_schema,
-                output_schema=self.output_json_schema,
-            )
-        )
+        self._bind_handler(handler)
+        return handler
 
-    def _bind_handler(self, handler: ToolHandler[ToolInput, Any]) -> None:
+    def _bind_handler(self, handler: Callable[..., Any]) -> None:
         """Bind a handler from the constructor or ``with_handler``, recording its Session inputs."""
 
         client_session_inputs = session_input.session_input_parameters_of(handler)
         if client_session_inputs:
             handler = _wrap_session_input_handler(handler, client_session_inputs)
-        super()._bind_handler(handler)
+        self.handler = handler
+        metadata_source = getattr(handler, "func", handler)
+        self.__doc__ = getattr(metadata_source, "__doc__", None)
+        self.__module__ = getattr(metadata_source, "__module__", type(handler).__module__)
+        self.__name__ = getattr(metadata_source, "__name__", type(handler).__name__)
+        self.__qualname__ = getattr(metadata_source, "__qualname__", self.__name__)
+        self.__wrapped__ = handler
         self.session_inputs = client_session_inputs
 
     @property
@@ -916,8 +974,8 @@ def tool(
     starting with a digit. ``self``, ``file_system``, ``skill``, ``process``, ``agents``,
     ``subagent``, ``connectors``, ``guardrail`` and any name starting with ``connector_`` raise
     ``SdkError``: the agent's built-in tools and the SDK's connector and guardrail tools use them.
-    ``client`` is the default namespace of every tool your code declares, whether the agent runs it
-    or your application answers it.
+    ``client`` is the default namespace of every tool your code declares, whether it runs within the
+    session or is answered through a callback.
 
     The function may take an ``agents.ToolCallbackContext`` as its first, positional-only parameter:
     ``def search(ctx: agents.ToolCallbackContext, /, query: str)``. The SDK fills it for each call.
@@ -929,17 +987,24 @@ def tool(
 
     Args:
         handler: The function the tool runs. Without it, ``tool(...)`` returns a decorator.
-        name: The name the model calls the tool by. Defaults to the function's name.
+        name: The name the model calls the tool by. Defaults to the function's name. It is ASCII letters,
+            digits, ``_`` or ``$``, not starting with a digit; another name raises ``SdkError``.
         namespace: The tool's group: its ID is ``<namespace>.<name>``.
         description: What the model reads about the tool. Defaults to the function's docstring.
         input_schema: A Pydantic model for the arguments, which the function then receives as ``args``.
-            Defaults to a schema built from the function's parameters.
+            Defaults to a schema built from the function's parameters. Its JSON Schema's top-level type must be
+            ``"object"``: a model that also allows other types, such as a ``RootModel`` of ``Model | None``,
+            keeps its object part with a warning, and a session refuses to start with one that
+            allows no object, such as ``RootModel[str]``.
         output_schema: A Pydantic model the result must match. Defaults to a schema built from the
             return annotation.
         model_access: How the model calls the tool, an ``agents.ToolModelAccess``: ``"programmatic"`` from
             ``run_typescript``, ``"direct"`` from its tool list, or ``"both"``. Defaults to ``"programmatic"``, or
             ``"direct"`` when the agent turns programmatic tool calling off with :class:`Builtins`
-            and ``programmatic_tool_calling=False``. Such an agent rejects an explicit ``"programmatic"``.
+            and ``programmatic_tool_calling=False``. Such an agent rejects an explicit ``"programmatic"``. A call
+            from ``run_typescript`` runs within the program's time budget, 60 seconds by default, and fails with
+            ``tool_timeout`` once it has run for the whole budget (a synchronous tool keeps running): give a slow
+            tool ``"direct"``, or raise the agent's ``program_timeout_seconds``.
         annotations: Hints about what the tool does, such as ``read_only_hint``, which every approval
             of a call to the tool carries.
         title: A name for people, such as ``"Send email"``; the model does not see it.
@@ -992,10 +1057,10 @@ def _output_adapter(
 
 
 class ClientTool[**P, R]:
-    """A tool the model can call and the application running the agent answers.
+    """A tool the model can call, answered through a callback, not within the session.
 
     The agent holds only its declaration: no code runs for it where the agent runs. When the model
-    calls it, the turn waits until the application sends the result. Bind the function that answers
+    calls it, the turn waits for the callback's answer. Bind the function that answers
     it with ``@<tool>.answer``, and pass that function to ``Agent.run`` in
     ``on_client_tool=agents.ClientToolAnswers(...)``.
 
@@ -1155,11 +1220,9 @@ async def call_client_tool_answer(
         handler = functools.partial(handler, contracts.ToolCallbackContext.local() if context is None else context)
     try:
         return await call_with_arguments(tool, handler, parsed)
-    except asyncio.CancelledError as error:
-        if call_is_cancelling():
+    except BaseException as error:
+        if ends_more_than_the_call(error):
             raise
-        raise ToolFunctionError(error) from error
-    except Exception as error:
         raise ToolFunctionError(error) from error
 
 
@@ -1215,7 +1278,7 @@ def _client_tool_from_function(
     if session_inputs:
         raise SdkError(
             f"Client tool {qualname!s} declares Session inputs ({', '.join(session_inputs)}): "
-            "the application answers it, so read them there"
+            "it is answered through a callback, not within the session, so read them in the answer"
         )
     if (context := _context_parameter(function)) is not None:
         raise SdkError(
@@ -1326,7 +1389,7 @@ def client_tool(
     annotations: ToolAnnotations | None = None,
     title: str | None = None,
 ) -> Any:
-    """Declare a tool the model can call and the application running the agent answers.
+    """Declare a tool the model can call, answered through a callback, not within the session.
 
     Put ``@agents.client_tool`` on a stub whose body is ``raise NotImplementedError``: the name
     comes from the function, the description from its docstring, the input schema from its
@@ -1346,13 +1409,13 @@ def client_tool(
     ``$``, not starting with a digit. ``self``, ``file_system``, ``skill``, ``process``, ``agents``,
     ``subagent``, ``connectors``, ``guardrail`` and any name starting with ``connector_`` raise
     ``SdkError``: the agent's built-in tools and the SDK's connector and guardrail tools use them.
-    ``client`` is the default namespace of every tool your code declares, whether the agent runs it
-    or your application answers it.
+    ``client`` is the default namespace of every tool your code declares, whether it runs within the
+    session or is answered through a callback.
 
     ``annotations`` are the tool's hints, which every approval of a call to the tool carries in
     ``request.tool.annotations``. ``title`` is a name for people, for example in an approval prompt.
 
-    The agent never runs a client tool: the turn waits until the application sends the result.
+    A client tool is answered through a callback, not within the session: the turn waits for the answer.
     Answer it with a function bound by ``@<tool>.answer``, or by hand with
     ``turn.answer(callback.id, result)`` when a run returns ``Blocked``.
 
@@ -1360,10 +1423,14 @@ def client_tool(
         function: The stub that describes the tool; it never runs. Without it, pass ``name=``,
             ``description=``, ``input_schema=`` and ``output_schema=``, or use ``client_tool(...)`` as a
             decorator.
-        name: The name the model calls the tool by. Defaults to the function's name.
+        name: The name the model calls the tool by. Defaults to the function's name. It is ASCII letters,
+            digits, ``_`` or ``$``, not starting with a digit; another name raises ``SdkError``.
         namespace: The tool's group: its ID is ``<namespace>.<name>``.
         description: What the model reads about the tool. Defaults to the function's docstring.
-        input_schema: A Pydantic model for the arguments, for a tool declared without a function.
+        input_schema: A Pydantic model for the arguments, for a tool declared without a function. Its JSON
+            Schema's top-level type must be ``"object"``: a model that also allows other types, such as a
+            ``RootModel`` of ``Model | None``, keeps its object part with a warning, and a session
+            refuses to start with one that allows no object, such as ``RootModel[str]``.
         output_schema: A Pydantic model the result must match, for a tool declared without a function.
         model_access: How the model calls the tool, an ``agents.ToolModelAccess``: ``"programmatic"`` from
             ``run_typescript``, ``"direct"`` from its tool list, or ``"both"``. Defaults to ``"programmatic"``, or

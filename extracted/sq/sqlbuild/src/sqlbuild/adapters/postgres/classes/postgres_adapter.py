@@ -128,6 +128,8 @@ from sqlbuild.runtime.execution_limits.main.execution_deadlines_suspended import
 )
 from sqlbuild.spec.contracts.constants import DEFAULT_SEED_CSV_SETTINGS
 
+_LOGGER: logging.Logger = logging.getLogger("sqlbuild.adapter.postgres")
+
 
 class PostgresAdapter(
     MicrobatchMixin,
@@ -2189,6 +2191,11 @@ class PostgresAdapter(
 
         return False
 
+    def render_seed_column_type(self, column_type: str) -> str:
+        """Seed columns load as their declared type."""
+
+        return column_type
+
     def connect(self, config: dict[str, Any]) -> _PostgresConnection:
         try:
             import psycopg
@@ -2207,7 +2214,7 @@ class PostgresAdapter(
         return _PostgresConnection(raw_connection)
 
     def _execute(self, *, connection: _PostgresConnection, sql: str) -> Any:
-        log_sql(logger=logging.getLogger("sqlbuild.adapter.postgres"), sql=sql)
+        log_sql(logger=_LOGGER, sql=sql)
         return connection.execute(sql)
 
     def close(self, connection: _PostgresConnection) -> None:

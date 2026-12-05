@@ -17,7 +17,9 @@ class RenameDnsRecord:
 
     Attributes:
         type_ (RenameDnsRecordType):
-        name (str): A fully-qualified DNS hostname, lowercase, no trailing dot. Example: acme.example.com.
+        name (str): A fully-qualified DNS hostname, lowercase, no trailing dot. Its ending must be a real top-level
+            domain (a public suffix such as com or co.uk; the reserved example, test and invalid are also accepted).
+            Example: acme.example.com.
         value (str): The site's origin address.
     """
 

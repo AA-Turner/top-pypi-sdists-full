@@ -258,7 +258,7 @@ def _compatibility_imports() -> dict[str, list[str]]:
 
 
 def capture() -> dict[str, Any]:
-    from composio_client._resource import (  # type: ignore[import-not-found] # noqa: PLC0415
+    from composio_client._resource import (  # ty: ignore[import-not-found] # noqa: PLC0415
         AsyncAPIResource,
         SyncAPIResource,
     )

@@ -4,12 +4,13 @@ import sys
 if sys.version_info[:2] < (3, 6):
     raise RuntimeError("Python version >= 3.6 required.")
 
-version = '0.2.0'
+version = '0.3.0'
 
 
 import os.path
 
 from setuptools import setup, find_packages, Command
+from setuptools.command.build_py import build_py
 
 with open("README.rst") as f:
     try:
@@ -26,6 +27,22 @@ except ImportError:
         import sphinx
     except ImportError:
         _HAVE_SPHINX = False
+
+
+class build_py_without_tests(build_py):
+    """Leave test modules out of built distributions (the wheel).
+
+    The tests need fixtures (benchmarks/, scripts/, doc/examples) that are
+    shipped in the source distribution only. ``sdist`` is not affected: it
+    collects sources through ``get_source_files``, not ``build_module``.
+    """
+
+    def build_module(self, module, module_file, package):
+        name = os.path.basename(str(module_file))
+        if name == "tests.py" or (name.startswith("test_")
+                                  and name.endswith(".py")):
+            return None
+        return build_py.build_module(self, module, module_file, package)
 
 
 class doc(Command):
@@ -123,7 +140,7 @@ setup(name="pdfreader",
           "text extraction", "pdf forms", "pdf images", "fonts", "cmap",
           "unicode", "glyphs",
       ],
-      license="MIT Licence",
+      license="MIT",
       python_requires=">=3.6",
       classifiers=[
         "Development Status :: 5 - Production/Stable",
@@ -131,6 +148,7 @@ setup(name="pdfreader",
         "License :: OSI Approved :: MIT License",
         "Operating System :: MacOS :: MacOS X",
         "Operating System :: POSIX",
+        "Programming Language :: Python :: 3",
         "Programming Language :: Python :: 3.6",
         "Programming Language :: Python :: 3.7",
         "Programming Language :: Python :: 3.8",
@@ -146,7 +164,10 @@ setup(name="pdfreader",
 
       packages=find_packages(exclude=["doc"]),
       package_data={'doc': ['doc/*'],
-                    'pdfreader.codecs': ['cmaps/*']},
+                    'pdfreader': ['*.pyi', 'py.typed'],
+                    'pdfreader.codecs': ['cmaps/*', '*.pyi'],
+                    'pdfreader.types': ['*.pyi'],
+                    'pdfreader.viewer': ['*.pyi']},
       zip_safe=False,
       install_requires=['bitarray>=2.9.2,<3; python_version < "3.7"',
                         'bitarray>=2.9.2; python_version >= "3.7"',
@@ -162,6 +183,10 @@ setup(name="pdfreader",
               'flake8>=7.0; python_version >= "3.8"',
               'importlib-metadata<5; python_version < "3.8"',
           ],
+          'typing': [
+              'mypy==0.971; python_version < "3.8"',
+              'mypy>=1.13,<3; python_version >= "3.8"',
+          ],
           'docs': [
               'sphinx>=4.5,<5; python_version < "3.8"',
               'sphinx>=7.0; python_version >= "3.8"',
@@ -170,8 +195,9 @@ setup(name="pdfreader",
       },
       entry_points={
         'console_scripts':
-                [],
+                ['pdfreader=pdfreader.cli:main'],
       },
-      cmdclass={"doc": doc,
+      cmdclass={"build_py": build_py_without_tests,
+                "doc": doc,
                 "test": test}
   )

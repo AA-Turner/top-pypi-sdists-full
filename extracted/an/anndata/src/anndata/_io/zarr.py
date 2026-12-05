@@ -15,22 +15,29 @@ from scipy import sparse
 from zarr.errors import GroupNotFoundError
 
 from .._core.anndata import AnnData
-from .._settings import settings
 from .._warnings import OldFormatWarning
+from .._write_compat import WriteCompat, WriteFeatures
 from ..compat import _clean_uns, _from_fixed_length_strings
 from ..experimental import read_dispatched, write_dispatched
 from ..utils import warn
 from .specs import read_elem
-from .utils import _read_legacy_raw, no_write_dataset_2d, report_read_key_on_error
+from .utils import (
+    _read_legacy_raw,
+    no_write_dataset_2d,
+    report_read_key_on_error,
+    write_use,
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, MutableMapping
-    from os import PathLike
+    from collections.abc import Mapping, Sequence
+    from typing import Any
 
-    from zarr.core.common import AccessModeLiteral
     from zarr.storage import StoreLike
 
     from .._types import _GroupStorageType
+    from ..acc import AdAcc, AdRef, MapAcc, RefAcc
+    from ..types import WriteCompatStr
+    from ..typing import RWAble
 
 from importlib.metadata import version
 
@@ -90,9 +97,16 @@ def write_zarr(
     store: StoreLike,
     adata: AnnData,
     *,
-    chunks: tuple[int, ...] | None = None,
+    chunks: tuple[int | None, ...] | None = None,
     convert_strings_to_categoricals: bool = True,
     consolidate_metadata: bool = True,
+    use: AdRef
+    | RefAcc
+    | MapAcc
+    | AdAcc
+    | Sequence[AdRef | RefAcc | MapAcc | AdAcc]
+    | None = None,
+    compat: WriteCompat | WriteCompatStr | WriteFeatures = WriteCompat.DEFAULT,
     **ds_kwargs,
 ) -> None:
     """See :meth:`~anndata.AnnData.write_zarr`."""
@@ -106,7 +120,7 @@ def write_zarr(
     ) -> None:
         if (
             chunks is not None
-            and not isinstance(elem, sparse.spmatrix)
+            and not isinstance(elem, sparse.sparray | sparse.spmatrix)
             and elem_name.lstrip("/") == "X"
         ):
             dataset_kwargs = dict(dataset_kwargs, chunks=chunks)
@@ -114,11 +128,29 @@ def write_zarr(
 
     with fast_zarr_context():
         # TODO: Use spec writing system for this
-        f = open_write_group(store)
-        f.attrs.setdefault("encoding-type", "anndata")
-        f.attrs.setdefault("encoding-version", "0.1.0")
-
-        write_dispatched(f, "/", adata, callback=callback, dataset_kwargs=ds_kwargs)
+        if use is not None:
+            # stale consolidated metadata would hide the newly written element
+            consolidate_metadata |= is_group_consolidated(zarr.open_group(store))
+            f = zarr.open_group(store, mode="r+", use_consolidated=False)
+            write_use(
+                f,
+                adata,
+                use,
+                dataset_kwargs=ds_kwargs,
+                compat=WriteFeatures(compat),
+            )
+        else:
+            f = zarr.open_group(store, mode="w")
+            f.attrs.setdefault("encoding-type", "anndata")
+            f.attrs.setdefault("encoding-version", "0.1.0")
+            write_dispatched(
+                f,
+                "/",
+                adata,
+                callback=callback,
+                dataset_kwargs=ds_kwargs,
+                compat=compat,
+            )
         if consolidate_metadata:
             with warnings.catch_warnings():
                 # Consolidated metadata will soon be a zarr convention/spec and should be safe to write.
@@ -149,7 +181,7 @@ def _add_packed_store_note(e: BaseException, store: StoreLike) -> None:
         e.add_note(f"Did you mean `read_zarr({cls_name}({path!r}))`?")
 
 
-def read_zarr(store: PathLike[str] | str | MutableMapping | zarr.Group) -> AnnData:
+def read_zarr(store: StoreLike | zarr.Group) -> AnnData:
     """\
     Read from a hierarchical Zarr array store.
 
@@ -162,11 +194,12 @@ def read_zarr(store: PathLike[str] | str | MutableMapping | zarr.Group) -> AnnDa
     def callback(func, elem_name: str, elem, iospec):
         """Read with handling for backwards compat"""
         if iospec.encoding_type == "anndata" or elem_name.endswith("/"):
-            return AnnData(**{
+            attrs: dict[str, Any] = {
                 k: read_dispatched(v, callback)
                 for k, v in dict(elem).items()
                 if not k.startswith("raw.")
-            })
+            }
+            return AnnData(**attrs)
         elif elem_name.startswith("/raw."):
             return None
         elif elem_name in {"/obs", "/var"}:
@@ -181,15 +214,21 @@ def read_zarr(store: PathLike[str] | str | MutableMapping | zarr.Group) -> AnnDa
             f = store
         else:
             try:
-                f = zarr.open(store, mode="r")
+                f = zarr.open_group(store, mode="r")
             except GroupNotFoundError as e:
                 _add_packed_store_note(e, store)
                 raise
         adata = read_dispatched(f, callback=callback)
+        if not isinstance(adata, AnnData):
+            msg = f"Expected an AnnData at the store root, got {type(adata).__name__}"
+            raise ValueError(msg)
 
         # Backwards compat (should figure out which version)
         if "raw.X" in f:
-            raw = AnnData(**_read_legacy_raw(f, adata.raw, read_dataframe, read_elem))
+            legacy_raw = _read_legacy_raw(f, adata.raw, read_dataframe, read_elem)
+            # a modern `adata.raw` would have raised
+            assert isinstance(legacy_raw, dict)
+            raw = AnnData(**legacy_raw)
             raw.obs_names = adata.obs_names
             adata.raw = raw
 
@@ -204,7 +243,7 @@ def read_zarr(store: PathLike[str] | str | MutableMapping | zarr.Group) -> AnnDa
 def read_dataset(dataset: zarr.Array):
     """Legacy method for reading datasets without encoding_type."""
     value = dataset[...]
-    if not hasattr(value, "dtype"):
+    if not isinstance(value, np.ndarray):  # scalars have no dtype to inspect
         return value
     elif isinstance(value.dtype, str):
         pass
@@ -227,33 +266,20 @@ def read_dataframe_legacy(dataset: zarr.Array) -> pd.DataFrame:
         "Consider rewriting it."
     )
     warn(msg, OldFormatWarning)
-    df = pd.DataFrame(_from_fixed_length_strings(dataset[()]))
-    df.set_index(df.columns[0], inplace=True)
-    return df
+    value = dataset[()]
+    assert isinstance(value, np.ndarray), "legacy dataframes are structured arrays"
+    df = pd.DataFrame(_from_fixed_length_strings(value))
+    return df.set_index(df.columns[0])
 
 
 @report_read_key_on_error
-def read_dataframe(group: zarr.Group | zarr.Array) -> pd.DataFrame:
+def read_dataframe(group: zarr.Group | zarr.Array) -> RWAble:
+    """Read `obs`/`var`, which is a `DataFrame` unless it was written as a plain mapping."""
     # Fast paths
     if isinstance(group, zarr.Array):
         return read_dataframe_legacy(group)
     else:
         return read_elem(group)
-
-
-def open_write_group(
-    store: StoreLike, *, mode: AccessModeLiteral = "w", **kwargs
-) -> zarr.Group:
-    if "zarr_format" not in kwargs:
-        # bypass the descriptor, as our own read shouldn’t emit its deprecation warning
-        if (zarr_format := settings.__dict__["zarr_write_format"]) == 2:
-            warn(
-                "zarr v3 will become the only option in 0.14 anndata for `{read,write}_zarr`. "
-                "This setting (`anndata.settings.zarr_write_format`) will be removed in 0.14.",
-                DeprecationWarning,
-            )
-        kwargs["zarr_format"] = zarr_format
-    return zarr.open_group(store, mode=mode, **kwargs)
 
 
 def is_group_consolidated(group: _GroupStorageType, *, strict: bool = True) -> bool:

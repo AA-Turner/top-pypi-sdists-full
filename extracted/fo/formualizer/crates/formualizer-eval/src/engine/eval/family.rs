@@ -431,7 +431,9 @@ where
                         .as_ref()
                         .map(|c| c.scope(crate::operation_diagnostics::Mode::Suppressed));
                     let walked = interpreter
-                        .evaluate_arena_ast_with_offset(template, row_delta, col_delta, ds, reg)
+                        .evaluate_arena_ast_root_with_offset(
+                            template, row_delta, col_delta, ds, reg,
+                        )
                         .map(|cv| {
                             let format = cv.format_id();
                             (
@@ -466,17 +468,24 @@ where
                 .as_ref()
                 .map(|c| c.scope(crate::operation_diagnostics::Mode::Speculative));
             let key = match &memo_plan {
-                Some(plan) if memo.active() => plan
-                    .key_args
-                    .iter()
-                    .map(|&arg| {
-                        let cv = interpreter
-                            .evaluate_arena_ast_with_offset(arg, row_delta, col_delta, ds, reg)
-                            .ok()?;
-                        let format = cv.format_id();
-                        Some((super::memo::KeyValue::of(cv.into_literal())?, format))
-                    })
-                    .collect::<Option<super::memo::MemoKey>>(),
+                Some(plan) if memo.active() => {
+                    plan.key_args
+                        .iter()
+                        .map(|&arg| {
+                            let cv = interpreter
+                                .evaluate_arena_ast_with_offset(arg, row_delta, col_delta, ds, reg)
+                                .ok()?;
+                            let format = cv.format_id();
+                            Some((super::memo::KeyValue::of(cv.into_literal())?, format))
+                        })
+                        // A member with its own literals computes a different
+                        // formula: they are part of its key (#716). A member
+                        // with the template's has none, and a shorter key.
+                        .chain(bound.iter().filter(|_| bindings).map(|literal| {
+                            Some((super::memo::KeyValue::of(literal.clone())?, None))
+                        }))
+                        .collect::<Option<super::memo::MemoKey>>()
+                }
                 _ => None,
             };
             let key = if key_probe.as_ref().is_some_and(|p| p.encountered()) {
@@ -499,7 +508,9 @@ where
                             .as_ref()
                             .map(|c| c.scope(crate::operation_diagnostics::Mode::Suppressed));
                         let walked = interpreter
-                            .evaluate_arena_ast_with_offset(template, row_delta, col_delta, ds, reg)
+                            .evaluate_arena_ast_root_with_offset(
+                                template, row_delta, col_delta, ds, reg,
+                            )
                             .map(|cv| {
                                 let format = cv.format_id();
                                 (
@@ -528,7 +539,7 @@ where
                     Ok(hit)
                 }
                 None => interpreter
-                    .evaluate_arena_ast_with_offset(template, row_delta, col_delta, ds, reg)
+                    .evaluate_arena_ast_root_with_offset(template, row_delta, col_delta, ds, reg)
                     .map(|cv| {
                         let format = cv.format_id();
                         let value = materialize_published_calc_result(
@@ -626,7 +637,9 @@ where
                     let row_delta = i64::from(run.row0 + i as u32) - i64::from(anchor.0);
                     Interpreter::new_with_cell(self, sheet_name, cell)
                         .with_resolved_functions(&self.resolved_functions)
-                        .evaluate_arena_ast_with_offset(template, row_delta, col_delta, ds, reg)
+                        .evaluate_arena_ast_root_with_offset(
+                            template, row_delta, col_delta, ds, reg,
+                        )
                         .map(|cv| {
                             let format = cv.format_id();
                             (

@@ -1,13 +1,15 @@
 //! Worker reports and automatic-retry reads through the public run lifecycle.
 
+use std::collections::BTreeMap;
+
 use uuid::Uuid;
 
 use crate::credentials::models::{AuditContext, DefaultRole};
-use crate::runs::_helpers::lifecycle::reads::list_runs_in;
+use crate::runs::_helpers::lifecycle::reads::{list_runs_in, node_changes_in};
 use crate::runs::main::execution::change_run::change_run;
 use crate::runs::models::{
     CancelMemberRequest, NodeOutcome, RunAuthority, RunChange, RunChangeRequest, RunClaim,
-    RunRecord,
+    RunNodeChanges, RunNodeRecord, RunRecord,
 };
 use crate::runs::tests::helpers::{json_column, rows};
 use crate::runs::tests::test_types::MemberRetryGroup;
@@ -16,9 +18,9 @@ use crate::store::main::{begin::begin, commit::commit};
 use crate::store::models::{ControlStore, Parameter, TransactionMode};
 use crate::warehouse_history::main::runs::read_person_run_events::read_person_run_events;
 
-/// The worker of `claim` reports `change`.
+/// The worker of `claim` reports `change`, boxed so a test awaiting many reports keeps a small debug stack frame.
 pub(crate) async fn report(store: &ControlStore, claim: &RunClaim, change: RunChange) {
-    change_run(
+    Box::pin(change_run(
         store,
         RunAuthority::Worker {
             run_id: claim.request.run_id,
@@ -30,7 +32,7 @@ pub(crate) async fn report(store: &ControlStore, claim: &RunClaim, change: RunCh
             claim_id: Some(claim.claim_id),
             change,
         },
-    )
+    ))
     .await
     .expect("worker fact");
 }
@@ -395,4 +397,35 @@ pub(crate) async fn run_record(
     runs.into_iter()
         .find(|record| record.run_id == run_id)
         .expect("run listed")
+}
+
+/// A run page's nodes: each run's, by node key.
+pub(crate) type HeldNodes = BTreeMap<Uuid, BTreeMap<String, RunNodeRecord>>;
+
+/// The nodes of `run_id` and its member runs changed since `since`, as a run page reads them.
+pub(crate) async fn node_changes(
+    store: &ControlStore,
+    run_id: Uuid,
+    since: Option<i64>,
+) -> RunNodeChanges {
+    let transaction = begin(store, TransactionMode::Read).await.expect("begin");
+    let (transaction, changes) = node_changes_in(transaction, (run_id, since))
+        .await
+        .expect("node changes");
+    commit(transaction).await.expect("commit");
+    changes
+}
+
+/// `held` with `answer` applied as a run page applies it: a full answer replaces everything, a whole run its nodes.
+pub(crate) fn apply_node_changes(held: &mut HeldNodes, answer: &RunNodeChanges) {
+    held.retain(|_, _| !answer.full);
+    for run in &answer.runs {
+        let nodes = held.entry(run.run_id).or_default();
+        nodes.retain(|_, _| !run.whole);
+        nodes.extend(
+            run.nodes
+                .iter()
+                .map(|node| (node.node_key.clone(), node.clone())),
+        );
+    }
 }

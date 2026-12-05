@@ -95,10 +95,10 @@ pub struct IsNumberFn;
 /// Variadic: false
 /// Signature: ISNUMBER(arg1: any@scalar)
 /// Arg schema: arg1{kinds=any,required=true,shape=scalar,by_ref=false,coercion=None,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for IsNumberFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn family_kernel(&self) -> Option<crate::function::FamilyKernel> {
         Some(crate::function::FamilyKernel::IsNumber)
     }
@@ -178,10 +178,10 @@ pub struct IsTextFn;
 /// Variadic: false
 /// Signature: ISTEXT(arg1: any@scalar)
 /// Arg schema: arg1{kinds=any,required=true,shape=scalar,by_ref=false,coercion=None,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for IsTextFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn family_kernel(&self) -> Option<crate::function::FamilyKernel> {
         Some(crate::function::FamilyKernel::IsText)
     }
@@ -251,10 +251,10 @@ pub struct IsLogicalFn;
 /// Variadic: false
 /// Signature: ISLOGICAL(arg1: any@scalar)
 /// Arg schema: arg1{kinds=any,required=true,shape=scalar,by_ref=false,coercion=None,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for IsLogicalFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn family_kernel(&self) -> Option<crate::function::FamilyKernel> {
         Some(crate::function::FamilyKernel::IsLogical)
     }
@@ -324,10 +324,10 @@ pub struct IsBlankFn;
 /// Variadic: false
 /// Signature: ISBLANK(arg1: any@scalar)
 /// Arg schema: arg1{kinds=any,required=true,shape=scalar,by_ref=false,coercion=None,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for IsBlankFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn family_kernel(&self) -> Option<crate::function::FamilyKernel> {
         Some(crate::function::FamilyKernel::IsBlank)
     }
@@ -397,10 +397,10 @@ pub struct IsErrorFn; // TRUE for any error (#N/A included)
 /// Variadic: false
 /// Signature: ISERROR(arg1: any@scalar)
 /// Arg schema: arg1{kinds=any,required=true,shape=scalar,by_ref=false,coercion=None,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for IsErrorFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn family_kernel(&self) -> Option<crate::function::FamilyKernel> {
         Some(crate::function::FamilyKernel::IsError)
     }
@@ -470,10 +470,10 @@ pub struct IsErrFn; // TRUE for any error except #N/A
 /// Variadic: false
 /// Signature: ISERR(arg1: any@scalar)
 /// Arg schema: arg1{kinds=any,required=true,shape=scalar,by_ref=false,coercion=None,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for IsErrFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn family_kernel(&self) -> Option<crate::function::FamilyKernel> {
         Some(crate::function::FamilyKernel::IsErr)
     }
@@ -546,10 +546,10 @@ pub struct IsNaFn; // TRUE only for #N/A
 /// Variadic: false
 /// Signature: ISNA(arg1: any@scalar)
 /// Arg schema: arg1{kinds=any,required=true,shape=scalar,by_ref=false,coercion=None,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for IsNaFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn family_kernel(&self) -> Option<crate::function::FamilyKernel> {
         Some(crate::function::FamilyKernel::IsNa)
     }
@@ -763,14 +763,14 @@ impl Function for IsRefFn {
 ///
 /// # Remarks
 /// - Returns `#N/A` if the reference does not point at a formula cell.
-/// - Staged formula text is preferred when present; otherwise canonical formula text is returned.
+/// - Staged formula text is preferred when present; otherwise normalized formula text is returned.
 ///
 /// ```yaml,sandbox
 /// title: "Formula text"
 /// grid:
 ///   A1: "=1+2"
 /// formula: "=FORMULATEXT(A1)"
-/// expected: "=1 + 2"
+/// expected: "=1+2"
 /// ```
 ///
 /// ```yaml,docs
@@ -1379,7 +1379,7 @@ pub struct IsEvenFn;
 ///
 /// # Remarks
 /// - Numeric input is truncated toward zero before parity is checked.
-/// - Booleans are coerced (`TRUE` -> 1, `FALSE` -> 0).
+/// - Boolean inputs return `#VALUE!`.
 /// - Non-numeric text returns `#VALUE!`.
 /// - Errors propagate unchanged.
 ///
@@ -1444,13 +1444,6 @@ impl Function for IsEvenFn {
             }
             LiteralValue::Int(i) => i as f64,
             LiteralValue::Number(n) => n,
-            LiteralValue::Boolean(b) => {
-                if b {
-                    1.0
-                } else {
-                    0.0
-                }
-            }
             _ => {
                 return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(
                     ExcelError::new_value(),
@@ -1472,7 +1465,7 @@ pub struct IsOddFn;
 ///
 /// # Remarks
 /// - Numeric input is truncated toward zero before parity is checked.
-/// - Booleans are coerced (`TRUE` -> 1, `FALSE` -> 0).
+/// - Boolean inputs return `#VALUE!`.
 /// - Non-numeric text returns `#VALUE!`.
 /// - Errors propagate unchanged.
 ///
@@ -1485,9 +1478,9 @@ pub struct IsOddFn;
 /// ```
 ///
 /// ```yaml,sandbox
-/// title: "Boolean coercion"
+/// title: "Boolean input"
 /// formula: '=ISODD(TRUE)'
-/// expected: true
+/// expected: "#VALUE!"
 /// ```
 ///
 /// ```yaml,docs
@@ -1497,7 +1490,7 @@ pub struct IsOddFn;
 ///   - N
 /// faq:
 ///   - q: "Are booleans valid inputs for ISODD?"
-///     a: "Yes. TRUE is treated as 1 and FALSE as 0 before the odd check."
+///     a: "No. Boolean inputs return #VALUE!."
 /// ```
 /// [formualizer-docgen:schema:start]
 /// Name: ISODD
@@ -1537,13 +1530,6 @@ impl Function for IsOddFn {
             }
             LiteralValue::Int(i) => i as f64,
             LiteralValue::Number(n) => n,
-            LiteralValue::Boolean(b) => {
-                if b {
-                    1.0
-                } else {
-                    0.0
-                }
-            }
             _ => {
                 return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(
                     ExcelError::new_value(),
@@ -1616,10 +1602,10 @@ fn error_type_code(kind: ExcelErrorKind) -> i64 {
 /// Variadic: false
 /// Signature: ERROR.TYPE(arg1: any@scalar)
 /// Arg schema: arg1{kinds=any,required=true,shape=scalar,by_ref=false,coercion=None,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for ErrorTypeFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "ERROR.TYPE"
     }
@@ -1705,10 +1691,10 @@ pub struct IsNonTextFn;
 /// Variadic: false
 /// Signature: ISNONTEXT(arg1: any@scalar)
 /// Arg schema: arg1{kinds=any,required=true,shape=scalar,by_ref=false,coercion=None,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for IsNonTextFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "ISNONTEXT"
     }

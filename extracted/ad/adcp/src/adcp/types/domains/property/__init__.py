@@ -16,7 +16,7 @@ schema module's ``from ...<domain> import <sibling>`` from re-entering a
 half-initialized module through this package (#1784).
 
 Auto-generated from the generated domain tree. DO NOT EDIT MANUALLY.
-Generation date: 2026-11-01 23:49:37 UTC
+Generation date: 2026-11-01 23:44:03 UTC
 """
 
 # ruff: noqa: E501, I001

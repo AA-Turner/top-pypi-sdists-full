@@ -8,6 +8,7 @@ import os
 import shutil
 import signal
 import stat
+import tempfile
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import ClassVar
@@ -80,7 +81,9 @@ class SubprocessProcess(RuntimeProcess):
 
 # Shared across the worker's per-rollout runtimes, which use one host script cache.
 _UV_INTERPRETERS: dict[str, str] = {}
-_UV_LOCKS: dict[str, asyncio.Lock] = {}
+_UV_LOCKS: dict[asyncio.AbstractEventLoop, dict[str, asyncio.Lock]] = {}
+_UV_READY: set[str] = set()
+_UV_BOOTSTRAP_LOCKS: dict[asyncio.AbstractEventLoop, asyncio.Lock] = {}
 
 
 class SubprocessBackend(RuntimeBackend):
@@ -93,14 +96,18 @@ class SubprocessBackend(RuntimeBackend):
         super().__init__(name)
         self.cache.uv_interpreters = _UV_INTERPRETERS
         self.cache.uv_locks = _UV_LOCKS
+        self.cache.uv_ready = _UV_READY
+        self.cache.uv_bootstrap_locks = _UV_BOOTSTRAP_LOCKS
         self.config = config
         self.info = SubprocessRuntimeInfo(**config.model_dump())
         self.workdir: Path | None = None
         self._children: list[asyncio.subprocess.Process] = []
 
     async def start(self) -> None:
-        self.workdir = CACHE_DIR / "runtimes" / "subprocess" / self.name
-        self.workdir.mkdir(parents=True)
+        root = CACHE_DIR / "runtimes" / "subprocess"
+        root.mkdir(parents=True, exist_ok=True)
+        # Names repeat across retries, and a failed teardown can leave a workdir behind.
+        self.workdir = Path(tempfile.mkdtemp(prefix=f"{self.name}-", dir=root))
         self.info.id = str(self.workdir)
 
     async def run(
@@ -121,7 +128,7 @@ class SubprocessBackend(RuntimeBackend):
             stdout, stderr = await proc.communicate()
         finally:
             # If the await didn't finish, the caller cancelled it (e.g. the rollout's
-            # scoring_timeout / agent_timeout fired): communicate() leaves the process
+            # `timeout.scoring` / `timeout.agent` fired): communicate() leaves the process
             # running, so SIGKILL its whole group (start_new_session => pgid == pid) — otherwise
             # a hung child (a wedged uv/sympy verify) outlives the rollout and leaks CPU. A
             # no-op once it has exited on its own.

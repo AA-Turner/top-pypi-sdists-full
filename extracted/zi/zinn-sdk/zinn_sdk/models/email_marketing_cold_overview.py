@@ -21,6 +21,7 @@ class EmailMarketingColdOverview:
         open_ (bool): Whether Cold Outreach may be used by the organisation.
         cap_ceiling (int): The highest daily cap a mailbox may be set to.
         mailboxes (int): How many mailboxes the organisation has connected.
+        leads (int): How many leads the organisation holds (the KPI header and set-up checklist, P5-023).
         oauth_modes (list[EmailMarketingColdOverviewOauthModesItem] | Unset): The sign-in modes offered now ("Sign in
             with Google / Microsoft"): switched on and with the provider's app in place. Empty means connect with an app
             password only.
@@ -31,6 +32,7 @@ class EmailMarketingColdOverview:
     open_: bool
     cap_ceiling: int
     mailboxes: int
+    leads: int
     oauth_modes: list[EmailMarketingColdOverviewOauthModesItem] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -44,6 +46,8 @@ class EmailMarketingColdOverview:
         cap_ceiling = self.cap_ceiling
 
         mailboxes = self.mailboxes
+
+        leads = self.leads
 
         oauth_modes: list[str] | Unset = UNSET
         if not isinstance(self.oauth_modes, Unset):
@@ -61,6 +65,7 @@ class EmailMarketingColdOverview:
                 "open": open_,
                 "cap_ceiling": cap_ceiling,
                 "mailboxes": mailboxes,
+                "leads": leads,
             }
         )
         if oauth_modes is not UNSET:
@@ -81,6 +86,8 @@ class EmailMarketingColdOverview:
 
         mailboxes = d.pop("mailboxes")
 
+        leads = d.pop("leads")
+
         _oauth_modes = d.pop("oauth_modes", UNSET)
         oauth_modes: list[EmailMarketingColdOverviewOauthModesItem] | Unset = UNSET
         if _oauth_modes is not UNSET:
@@ -96,6 +103,7 @@ class EmailMarketingColdOverview:
             open_=open_,
             cap_ceiling=cap_ceiling,
             mailboxes=mailboxes,
+            leads=leads,
             oauth_modes=oauth_modes,
         )
 

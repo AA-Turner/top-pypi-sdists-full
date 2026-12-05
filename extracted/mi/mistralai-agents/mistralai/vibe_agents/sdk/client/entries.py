@@ -120,7 +120,13 @@ class ToolCallEntry:
     start. ``tool_call_id`` names the call: the tool's result carries the same ID.
     ``name`` is the tool's full ID, such as ``client.get_weather``, as in :class:`ToolCall`.
     ``arguments`` is the call's arguments: the model's, or the ones a ``pre_tool_call`` hook set (a
-    skipped call keeps the model's). Do not change it, copy it first.
+    skipped call keeps the model's). Do not change it, copy it first. A call can be added as soon as
+    the model starts it, with ``arguments`` ``None``; its :class:`EntryCompleted` has the arguments.
+    Its ``name`` is already the tool's full ID when it is added. If it never runs, as when the model
+    call fails or the turn ends first, it completes with ``arguments`` ``None`` and its
+    :class:`ToolResultEntry` has ``is_error`` ``True``. One left open by a model
+    call that was stopped, or by a session that ended mid-turn, completes with ``arguments`` ``None``
+    and no result.
 
     This is a history entry. :class:`ToolCall` stays the item of ``Completed.tool_calls``.
     """
@@ -199,7 +205,8 @@ def tool_result_entry(entry: ToolResultHistoryEntry) -> ToolResultEntry:
     The host's ``result`` holds the tool's content blocks, its text, or its structured output. A
     non-empty list whose every item is a content block is read as content blocks, a string as one text block;
     any other value is structured output. A host that also sends ``content`` (the blocks ``result``
-    does not hold) and ``meta`` has them read from there.
+    does not hold) and ``meta`` has them read from there. For a failed call, ``result`` is the
+    structured value the tool gave with its error.
     """
     host_content: list[ContentBlock] | None = entry.content
     host_meta: dict[str, JsonValue] | None = entry.meta

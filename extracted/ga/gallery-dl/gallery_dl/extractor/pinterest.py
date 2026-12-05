@@ -546,8 +546,13 @@ class PinterestAPI():
         if response.status_code == 404:
             resource = self.extractor.subcategory.rpartition("-")[2]
             raise self.extractor.exc.NotFoundError(resource)
+
+        try:
+            msg = f'"{data["resource_response"]["error"]["message"]}"'
+        except Exception:
+            msg = "API request failed"
         self.extractor.log.debug("Server response: %s", response.text)
-        raise self.extractor.exc.AbortExtraction("API request failed")
+        raise self.extractor.exc.AbortExtraction(msg)
 
     def _pagination(self, resource, options):
         while True:

@@ -111,6 +111,11 @@ pub struct TrajMeta {
     #[serde(default)]
     /// Fingerprint method recorded by the last topology annotation.
     pub topo_method: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Caller-defined JSON object describing the whole trajectory (for
+    /// example the summary of the run that produced it). Absent until
+    /// [`ConCorpus::set_trajectory_metadata`] writes it; appends keep it.
+    pub metadata: Option<serde_json::Value>,
 }
 
 impl TrajMeta {
@@ -943,14 +948,26 @@ impl ConCorpus {
     ) -> Result<Vec<PreparedIndexPuts>> {
         let mut out = Vec::new();
         for (frame_idx, item) in (start_idx..).zip(Self::raw_frame_spans(file_contents)) {
-            let (frame, blob) = item?;
-            let fk = FrameKey { traj_id, frame_idx };
-            out.push(Self::build_index_puts(
-                fk,
+            let (mut frame, blob) = item?;
+            let decision = crate::units_canon::decide_ingested_frame_clock(
                 &frame,
-                blob.to_owned(),
-                compress,
-            )?);
+                None,
+                crate::units_canon::FrameIngestOrigin::RawText,
+            )?;
+            let blob = if crate::units_canon::apply_ingested_clock_decision(&mut frame, &decision) {
+                let mut buf = Cursor::new(Vec::new());
+                {
+                    let mut w = ConFrameWriter::with_float_format(&mut buf, FloatFormat::RoundTrip);
+                    w.write_frame(&frame)
+                        .map_err(|e| Error::Parse(format!("serialize: {e}")))?;
+                }
+                String::from_utf8(buf.into_inner())
+                    .map_err(|e| Error::Message(format!("utf8: {e}")))?
+            } else {
+                blob.to_owned()
+            };
+            let fk = FrameKey { traj_id, frame_idx };
+            out.push(Self::build_index_puts(fk, &frame, blob, compress)?);
         }
         Ok(out)
     }
@@ -1636,6 +1653,54 @@ impl ConCorpus {
         })
     }
 
+    /// Replace the caller-defined metadata object of `traj_id`.
+    ///
+    /// `metadata` must be a JSON object. It describes the trajectory as a
+    /// whole and is kept beside the frame count and source label, so frames
+    /// appended later keep it. A missing trajectory is
+    /// [`Error::MissingFrame`] for `(traj_id, 0)`.
+    pub fn set_trajectory_metadata(
+        &self,
+        traj_id: TrajId,
+        metadata: serde_json::Value,
+    ) -> Result<()> {
+        if !metadata.is_object() {
+            return Err(Error::Message(
+                "trajectory metadata must be a JSON object".into(),
+            ));
+        }
+        let tid_key = traj_id.to_be_bytes();
+        let size = metadata.to_string().len();
+        self.with_write(size, |wtxn| {
+            let mut meta: TrajMeta = match self.traj_meta.get(wtxn, &tid_key[..])? {
+                Some(s) => serde_json::from_str(s)?,
+                None => {
+                    return Err(Error::MissingFrame(FrameKey {
+                        traj_id,
+                        frame_idx: 0,
+                    }))
+                }
+            };
+            meta.metadata = Some(metadata.clone());
+            self.traj_meta
+                .put(wtxn, &tid_key[..], &serde_json::to_string(&meta)?)?;
+            Ok(())
+        })
+    }
+
+    /// The caller-defined metadata object of `traj_id`: `None` when none was
+    /// set, [`Error::MissingFrame`] for `(traj_id, 0)` when the trajectory
+    /// does not exist.
+    pub fn trajectory_metadata(&self, traj_id: TrajId) -> Result<Option<serde_json::Value>> {
+        match self.traj_meta(traj_id)? {
+            Some(meta) => Ok(meta.metadata),
+            None => Err(Error::MissingFrame(FrameKey {
+                traj_id,
+                frame_idx: 0,
+            })),
+        }
+    }
+
     /// Metadata for `traj_id`, or `None` when that trajectory has not been created.
     pub fn traj_meta(&self, traj_id: TrajId) -> Result<Option<TrajMeta>> {
         let rtxn = self.read_txn()?;
@@ -2003,7 +2068,7 @@ impl ConCorpus {
         }
         // Fallback: authoritative CON text → parse (never invent from indexes alone).
         let fr = self.get_frame(key)?;
-        Ok(fr.atom_data.iter().map(|a| [a.x(), a.y(), a.z()]).collect())
+        Ok((0..fr.atom_data.len()).map(|i| fr.xyz_at(i)).collect())
     }
 
     /// Prefer cooked forces when the RCSO flag block is present (**no CON parse** on hit);
@@ -4090,20 +4155,17 @@ mod tests {
         assert!(db.get_cooked_soa_bytes(key).unwrap().is_none());
         let pos_via_parse = db.get_positions(key).unwrap();
         let fr = db.get_frame(key).unwrap();
-        assert_eq!(pos_via_parse.len(), fr.atom_data.len());
-        for (i, a) in fr.atom_data.iter().enumerate() {
-            assert_eq!(pos_via_parse[i], [a.x(), a.y(), a.z()]);
-        }
+        let coords: Vec<_> = (0..fr.atom_data.len()).map(|i| fr.xyz_at(i)).collect();
+        assert_eq!(pos_via_parse, coords);
 
         let text_before = db.get_frame_text(key).unwrap();
         let h_before = db.frame_hash(key).unwrap();
         let nbytes = db.cook_frame(key).unwrap();
         assert!(nbytes > 0);
         let cooked = db.get_cooked_soa(key).unwrap().expect("cooked present");
-        assert_eq!(cooked.natoms as usize, fr.atom_data.len());
-        for (i, a) in fr.atom_data.iter().enumerate() {
-            assert_eq!(cooked.positions[i], [a.x(), a.y(), a.z()]);
-        }
+        let coords: Vec<_> = (0..fr.atom_data.len()).map(|i| fr.xyz_at(i)).collect();
+        assert_eq!(cooked.natoms as usize, coords.len());
+        assert_eq!(cooked.positions, coords);
         // CON authority unchanged
         assert_eq!(db.get_frame_text(key).unwrap(), text_before);
         assert_eq!(db.frame_hash(key).unwrap().to_bytes(), h_before.to_bytes());
@@ -4162,14 +4224,7 @@ mod tests {
         assert!(db.get_cooked_soa(key).unwrap().is_none());
         let pos = db.get_positions(key).unwrap();
         assert_eq!(pos.len(), fr.atom_data.len());
-        assert_eq!(
-            pos[0],
-            [
-                fr.atom_data[0].x(),
-                fr.atom_data[0].y(),
-                fr.atom_data[0].z()
-            ]
-        );
+        assert_eq!(pos[0], fr.xyz_at(0));
     }
 
     #[test]
@@ -4243,7 +4298,7 @@ mod tests {
         db.append_trajectory_path(1, fixture("tiny_cuh2_forces.con"))
             .unwrap();
         let fr = db.get_frame(key).unwrap();
-        let expect_pos: Vec<_> = fr.atom_data.iter().map(|a| [a.x(), a.y(), a.z()]).collect();
+        let expect_pos: Vec<_> = (0..fr.atom_data.len()).map(|i| fr.xyz_at(i)).collect();
         let expect_f: Vec<_> = fr
             .atom_data
             .iter()
@@ -4278,7 +4333,7 @@ mod tests {
             .unwrap();
         assert!(!db.has_valid_cooked_soa(key).unwrap());
         let fr = db.get_frame(key).unwrap();
-        let expect_pos: Vec<_> = fr.atom_data.iter().map(|a| [a.x(), a.y(), a.z()]).collect();
+        let expect_pos: Vec<_> = (0..fr.atom_data.len()).map(|i| fr.xyz_at(i)).collect();
         let expect_f: Vec<_> = fr
             .atom_data
             .iter()
@@ -4325,8 +4380,8 @@ mod tests {
         let text = db.get_frame_text(key).unwrap();
         let h = db.frame_hash(key).unwrap();
         let mut fr = db.get_frame(key).unwrap();
-        let con_x = fr.atom_data[0].x();
-        fr.atom_data[0].set_x(99.0);
+        let con_x = fr.x_at(0);
+        fr.set_x_at(0, 99.0);
         let poison = crate::cooked_soa::CookedSoa::encode_frame(&fr).unwrap();
         {
             let _gate = db.write_guard();
@@ -4350,6 +4405,54 @@ mod tests {
     }
 
     #[test]
+    fn trajectory_metadata_round_trips_and_survives_appends() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("c");
+        let text = std::fs::read_to_string(fixture("tiny_cuh2.con")).unwrap();
+        {
+            let db = ConCorpus::open(&path).unwrap();
+            db.append_trajectory_str(4, &text, "band").unwrap();
+            assert_eq!(db.trajectory_metadata(4).unwrap(), None);
+            let summary = serde_json::json!({"barrier_eV": 1.078, "oracle_calls": 85});
+            db.set_trajectory_metadata(4, summary.clone()).unwrap();
+            assert_eq!(db.trajectory_metadata(4).unwrap(), Some(summary.clone()));
+            db.extend_trajectory_str(4, &text, "band").unwrap();
+            let meta = db.traj_meta(4).unwrap().unwrap();
+            assert_eq!(meta.metadata, Some(summary));
+            assert_eq!(meta.source, "band");
+            let replaced = serde_json::json!({"converged": true});
+            db.set_trajectory_metadata(4, replaced).unwrap();
+        }
+        let db = ConCorpus::open_readonly(&path).unwrap();
+        assert_eq!(
+            db.trajectory_metadata(4).unwrap(),
+            Some(serde_json::json!({"converged": true}))
+        );
+        assert!(matches!(
+            db.trajectory_metadata(5),
+            Err(Error::MissingFrame(_))
+        ));
+    }
+
+    #[test]
+    fn trajectory_metadata_rejects_non_objects_and_missing_trajectories() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = ConCorpus::open(dir.path().join("c")).unwrap();
+        let text = std::fs::read_to_string(fixture("tiny_cuh2.con")).unwrap();
+        db.append_trajectory_str(0, &text, "band").unwrap();
+        assert!(db
+            .set_trajectory_metadata(0, serde_json::json!([1, 2]))
+            .is_err());
+        assert!(matches!(
+            db.set_trajectory_metadata(9, serde_json::json!({})),
+            Err(Error::MissingFrame(_))
+        ));
+        // A stored record without the field serializes as before.
+        let meta = db.traj_meta(0).unwrap().unwrap();
+        assert!(!serde_json::to_string(&meta).unwrap().contains("metadata"));
+    }
+
+    #[test]
     fn traj_meta_old_json_loads_without_topo_fields() {
         let m: TrajMeta = serde_json::from_str(r#"{"n_frames":3,"source":"a.con"}"#).unwrap();
         assert_eq!(m.n_frames, 3);
@@ -4358,6 +4461,7 @@ mod tests {
         assert!(m.topo_graph.is_none());
         assert!(m.topo_hops.is_none());
         assert!(m.topo_method.is_none());
+        assert!(m.metadata.is_none());
     }
 
     fn seed_topo(db: &ConCorpus, fk: FrameKey, hex: &str) {
@@ -4575,10 +4679,10 @@ mod tests {
         // inside 3 A but is not in that cutoff graph; displace a Cu.
         let cu = fr
             .atom_data
-            .iter_mut()
-            .find(|a| a.symbol.as_ref() == "Cu")
+            .iter()
+            .position(|a| a.symbol.as_ref() == "Cu")
             .expect("Cu");
-        cu.set_z(cu.z() + 10.0);
+        fr.set_z_at(cu, fr.z_at(cu) + 10.0);
         let mut buf = Cursor::new(Vec::new());
         {
             let mut w = ConFrameWriter::new(&mut buf);
@@ -4884,8 +4988,8 @@ mod tests {
         assert_eq!(stored.header.angles, source.header.angles);
         assert_eq!(stored.header.masses_per_type, source.header.masses_per_type);
         assert_eq!(stored.atom_data.len(), source.atom_data.len());
-        for (got, exp) in stored.atom_data.iter().zip(source.atom_data.iter()) {
-            assert_eq!((got.x(), got.y(), got.z()), (exp.x(), exp.y(), exp.z()));
+        for i in 0..stored.atom_data.len() {
+            assert_eq!(stored.xyz_at(i), source.xyz_at(i));
         }
     }
 
@@ -5138,10 +5242,7 @@ mod tests {
         let reread = db.get_frame(key);
         match reread {
             Ok(frame) => {
-                assert_ne!(
-                    frame.atom_data[0].x(),
-                    parsed_one(&original).atom_data[0].x()
-                );
+                assert_ne!(frame.x_at(0), parsed_one(&original).x_at(0));
                 assert_ne!(
                     frame.header.masses_per_type,
                     parsed_one(&original).header.masses_per_type

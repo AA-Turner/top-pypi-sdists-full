@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: atlan-application-sdk-api
-Version: 3.62.0
+Version: 3.63.0
 Summary: Experimental: the handler surface of the Atlan Application SDK, for the consolidated API host
 Project-URL: Homepage, https://github.com/atlanhq/application-sdk
 Project-URL: Source, https://github.com/atlanhq/application-sdk/tree/main/packages/api
@@ -20,24 +20,24 @@ Classifier: Programming Language :: Python :: 3.14
 Requires-Python: <3.15,>=3.11
 Requires-Dist: certifi>=2026.10.19
 Requires-Dist: fastapi<0.166.0,>=0.165.0
-Requires-Dist: httpx<0.29.0,>=0.27.0
+Requires-Dist: httpx<1,>=0.29.0
 Requires-Dist: orjson<4.0.0,>=3.11.6
 Requires-Dist: pydantic<3.0.0,>=2.10.6
 Requires-Dist: python-multipart>=0.0.26
 Requires-Dist: typing-extensions<5,>=4.12.2
 Provides-Extra: aws
 Requires-Dist: boto3<2.0.0,>=1.38.6; extra == 'aws'
-Requires-Dist: httpx<0.29.0,>=0.27.0; extra == 'aws'
+Requires-Dist: httpx<1,>=0.29.0; extra == 'aws'
 Requires-Dist: python-dotenv<2.0.0,>=1.2.2; extra == 'aws'
 Provides-Extra: obstore
 Requires-Dist: obstore<0.13.0,>=0.12.0; extra == 'obstore'
 Provides-Extra: pandas
 Requires-Dist: pandas<4.0.0,>=2.2.3; extra == 'pandas'
 Provides-Extra: pyatlan
-Requires-Dist: authlib<2,>=1.9.9; extra == 'pyatlan'
-Requires-Dist: pyatlan<12,>=11.9.0; extra == 'pyatlan'
+Requires-Dist: authlib<2,>=1.9.11; extra == 'pyatlan'
+Requires-Dist: pyatlan<12,>=11.10.0; extra == 'pyatlan'
 Provides-Extra: sql
-Requires-Dist: httpx<0.29.0,>=0.27.0; extra == 'sql'
+Requires-Dist: httpx<1,>=0.29.0; extra == 'sql'
 Requires-Dist: python-dotenv<2.0.0,>=1.2.2; extra == 'sql'
 Requires-Dist: sqlalchemy[asyncio]<3.0.0,>=2.0.42; extra == 'sql'
 Description-Content-Type: text/markdown

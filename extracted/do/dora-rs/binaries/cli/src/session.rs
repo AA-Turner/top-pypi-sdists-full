@@ -340,18 +340,18 @@ fn node_source(kind: &CoreNodeKind) -> Option<&NodeSource> {
     }
 }
 
-/// FNV-1a 64-bit, lowercase hex (16 chars). Matches the digest shape used
-/// by `BuildLockfile::fingerprint_descriptor_git_sources` so the two
-/// fingerprints are visually distinguishable as the same family.
-fn fnv1a_64_hex(bytes: &[u8]) -> String {
-    const FNV_OFFSET_BASIS: u64 = 0xcbf29ce484222325;
-    const FNV_PRIME: u64 = 0x100000001b3;
-    let mut hash = FNV_OFFSET_BASIS;
-    for byte in bytes {
-        hash ^= *byte as u64;
-        hash = hash.wrapping_mul(FNV_PRIME);
-    }
-    format!("{hash:016x}")
+/// FNV-1a 64-bit, lowercase hex (16 chars). Every digest made with it is
+/// persisted, so the output must never change:
+/// - the session's `source_fingerprint` (`DataflowSession::fingerprint_source`),
+/// - the session's `build_fingerprint` (`fingerprint_build_inputs`) — a
+///   changed digest here silently discards `build_id` and forces a rebuild of
+///   every dataflow,
+/// - the lockfile's `descriptor_fingerprint`
+///   (`BuildLockfile::fingerprint_descriptor_git_sources`).
+///
+/// Pinned by `fingerprint_digest_is_stable` in the lockfile tests.
+pub(crate) fn fnv1a_64_hex(bytes: &[u8]) -> String {
+    format!("{:016x}", dora_message::metadata::fnv1a(bytes))
 }
 
 fn deserialize(session_file: &Path) -> eyre::Result<DataflowSession> {
@@ -924,35 +924,40 @@ nodes:
     fn fingerprint_unchanged_when_only_operator_yaml_order_changes() {
         // Operators within a node are stored in a Vec (not a BTreeMap), so
         // the fingerprint code sorts them by `id` before canonicalizing.
-        // Verify reordering in YAML doesn't churn the fingerprint.
-        let ab = resolved(
+        // Verify reordering in YAML doesn't churn the fingerprint. Resolution
+        // rejects a runtime node with several operators, so the nodes are
+        // built directly; the sort still guards the fingerprint itself.
+        let runtime_node = |yaml: &str| {
+            let node: ResolvedNode =
+                serde_yaml::from_str(yaml).expect("yaml parses as ResolvedNode");
+            BTreeMap::from([(node.id.clone(), node)])
+        };
+        let ab = runtime_node(
             "\
-nodes:
-  - id: foo
-    operators:
-      - id: a
-        python: ./a.py
-        inputs: {}
-        outputs: []
-      - id: b
-        python: ./b.py
-        inputs: {}
-        outputs: []
+id: foo
+operators:
+  - id: a
+    python: ./a.py
+    inputs: {}
+    outputs: []
+  - id: b
+    python: ./b.py
+    inputs: {}
+    outputs: []
 ",
         );
-        let ba = resolved(
+        let ba = runtime_node(
             "\
-nodes:
-  - id: foo
-    operators:
-      - id: b
-        python: ./b.py
-        inputs: {}
-        outputs: []
-      - id: a
-        python: ./a.py
-        inputs: {}
-        outputs: []
+id: foo
+operators:
+  - id: b
+    python: ./b.py
+    inputs: {}
+    outputs: []
+  - id: a
+    python: ./a.py
+    inputs: {}
+    outputs: []
 ",
         );
         assert_eq!(

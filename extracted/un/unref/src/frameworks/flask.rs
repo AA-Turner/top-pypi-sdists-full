@@ -1,14 +1,10 @@
-//! Flask calls the functions that the decorators of an application or a blueprint register, such as
-//! `app.route` or `bp.errorhandler`: of a variable that is set to `Flask()` or `Blueprint()`, or to
-//! an instance of a subclass of them, at the top level of a module, or in the function that the
-//! decorated function is defined in, of a parameter of that function that is annotated as one, or
-//! that pytest passes a fixture to that returns or yields one, of a variable at the top level that
-//! is set to what a factory makes, and of `current_app`. It calls the methods of a `MethodView`
-//! named after HTTP methods, and the `dispatch_request` method of a `View`, and reads the class
-//! attributes of a `View` that configure it, such as `decorators`. Its CLI runs the
-//! commands that `cli.command` and `cli.group` of an application or a blueprint add, and those that
-//! `command` and `group` of a group add, a group being an instance of `AppGroup` or a function that
-//! such a decorator makes one. It calls a factory, a function at the top level named `create_app`
+//! Flask calls the functions that the decorators of an application or a blueprint, a `Flask`, a
+//! `Blueprint` or `current_app`, register, such as `app.route` or `bp.errorhandler`. It calls the
+//! methods of a `MethodView` named after HTTP methods, and the `dispatch_request` method of a
+//! `View`, and reads the class attributes of a `View` that configure it, such as `decorators`. Its
+//! CLI runs the commands that `cli.command` and `cli.group` of an application or a blueprint add,
+//! and those that `command` and `group` of a group add, a group being an instance of `AppGroup` or a
+//! function that such a decorator makes one. It calls a factory, a function at the top level named `create_app`
 //! or `make_app` that sets a local variable to an application or returns one, and loads a variable
 //! at the top level named `app` or `application` that is set to an application or to what a factory
 //! makes. The config of an application reads the uppercase attributes of what its `from_object` is
@@ -23,12 +19,12 @@
 use rustc_hash::FxHashSet;
 
 use crate::definitions::{Definition, Kind};
-use crate::references::{ConfigObject, Owner};
+use crate::references::ConfigObject;
 
-use super::pytest::fixture_parameters;
-use super::{
-    Call, Context, HTTP_METHODS, Instances, Rules, Settings, has_any, is_top_level, is_uppercase,
-};
+use super::decorators::Decorators;
+use super::members::{Dotted, Members, Names};
+use super::registries::{Instances, Registry};
+use super::{Call, Context, HTTP_METHODS, Rules, Settings, is_top_level, is_uppercase};
 
 /// The classes of Flask's applications and blueprints, as `flask` gives them out, and where they are
 /// defined.
@@ -131,13 +127,32 @@ pub(super) const FLASK_VIEW_ATTRIBUTES: [&str; 4] = [
     "decorators",
     "init_every_request",
 ];
+/// The members of the views that Flask calls and reads.
+const FLASK_MEMBERS: &[Members] = &[
+    Members::methods(
+        Names::Are(&HTTP_METHODS),
+        &[Dotted::Is(&[FLASK_METHOD_VIEW])],
+    ),
+    Members::methods(
+        Names::Are(&["dispatch_request"]),
+        &[Dotted::Is(&FLASK_VIEWS)],
+    ),
+    Members::attributes(
+        Names::Are(&FLASK_VIEW_ATTRIBUTES),
+        &[Dotted::Is(&FLASK_VIEWS)],
+    ),
+];
+
+/// `after_this_request`, which registers a function to run after the current request.
+const FLASK_FUNCTION_DECORATORS: &[Decorators] =
+    &[Decorators::functions(Dotted::Is(&FLASK_AFTER_THIS_REQUEST))];
 
 /// The rules of Flask.
 pub(super) struct Flask {
     /// The applications and blueprints.
-    apps: Instances,
+    apps: Registry,
     /// The groups of commands of the CLI, as made with `AppGroup` or with a decorator.
-    groups: Instances,
+    groups: Registry,
     /// The factories of applications that the CLI finds, by their dotted names.
     factories: FxHashSet<String>,
     /// The signals.
@@ -150,33 +165,14 @@ pub(super) struct Flask {
 
 impl Rules for Flask {
     fn new(context: &Context, _settings: &Settings) -> Self {
-        let mut flask = Self {
-            apps: Instances::default(),
-            groups: Instances::default(),
+        Self {
+            apps: Registry::new(&FLASK_APPS, &FLASK_CURRENT_APP),
+            groups: Registry::new(&FLASK_GROUPS, &[]),
             factories: context.factories(&FLASK_APPLICATIONS, Some(&FLASK_FACTORIES)),
-            signals: Instances {
-                variables: FLASK_SIGNALS.map(String::from).into_iter().collect(),
-                ..Instances::default()
-            },
+            signals: Instances::named(&FLASK_SIGNALS),
             config_classes: FxHashSet::default(),
             config_modules: FxHashSet::default(),
-        };
-        flask.apps.locals = context.local_instances(&FLASK_APPS);
-        flask
-            .apps
-            .locals
-            .extend(context.annotated_parameters(&FLASK_APPS));
-        flask
-            .apps
-            .variables
-            .extend(FLASK_CURRENT_APP.map(String::from));
-        let parameters = fixture_parameters(context, |module, call| {
-            context.resolves_to(module, call, &FLASK_APPS)
-                || flask.is_factory(context, module, call)
-        });
-        flask.apps.locals.extend(parameters);
-        flask.groups.locals = context.local_instances(&FLASK_GROUPS);
-        flask
+        }
     }
 
     fn variable_call(
@@ -186,40 +182,34 @@ impl Rules for Flask {
         variable: &Definition,
         call: &Call,
     ) {
-        let called = call.resolved(context, module);
-        let dotted = context.dotted_name(module, &variable.qualified_name);
-        if has_any(called, &FLASK_APPS) || self.is_factory(context, module, call.written) {
-            self.apps.variables.insert(dotted);
-        } else if has_any(called, &FLASK_GROUPS) {
-            self.groups.variables.insert(dotted);
+        if self.apps.variable_call(context, module, variable, call) {
+            return;
+        }
+        // A factory that the CLI finds by its name makes an application, even when it does not return
+        // one.
+        if self.is_factory(context, module, call.written) {
+            let dotted = context.dotted_name(module, &variable.qualified_name);
+            self.apps.instances.variables.insert(dotted);
+        } else {
+            self.groups.variable_call(context, module, variable, call);
         }
     }
 
     fn finish(&mut self, context: &Context) {
-        self.groups = self.command_groups(context);
+        self.groups.instances = self.command_groups(context);
         self.config_objects(context);
+    }
+
+    fn members(&self) -> &'static [Members] {
+        FLASK_MEMBERS
+    }
+
+    fn decorators(&self) -> &'static [Decorators] {
+        FLASK_FUNCTION_DECORATORS
     }
 
     /// Check whether Flask calls a definition by itself.
     fn uses(&self, context: &Context, definition: &Definition, module: usize) -> bool {
-        if definition.kind == Kind::Method
-            && let Some(class) = context.class_name(definition, module)
-        {
-            let name = definition.name.as_str();
-            if (HTTP_METHODS.contains(&name)
-                && context.inherits(module, class, &[FLASK_METHOD_VIEW]))
-                || (name == "dispatch_request" && context.inherits(module, class, &FLASK_VIEWS))
-            {
-                return true;
-            }
-        }
-        if definition.kind == Kind::Attribute
-            && FLASK_VIEW_ATTRIBUTES.contains(&definition.name.as_str())
-            && let Some(class) = context.class_name(definition, module)
-            && context.inherits(module, class, &FLASK_VIEWS)
-        {
-            return true;
-        }
         if definition.kind == Kind::Class
             && self
                 .config_classes
@@ -251,14 +241,14 @@ impl Rules for Flask {
                 });
             }
         }
-        context.registers(
+        self.apps.registers(
+            context,
             definition,
             module,
-            &self.apps,
             &[&FLASK_DECORATORS, &FLASK_CLI_DECORATORS],
-        ) || context.registers(definition, module, &self.groups, &[&FLASK_GROUP_DECORATORS])
-            || (definition.kind.is_function()
-                && context.is_decorated(definition, module, &FLASK_AFTER_THIS_REQUEST))
+        ) || self
+            .groups
+            .registers(context, definition, module, &[&FLASK_GROUP_DECORATORS])
             || context.registers(
                 definition,
                 module,
@@ -282,7 +272,7 @@ impl Flask {
             for (owner, called, object) in &file.hints.config_objects {
                 if !called
                     .strip_suffix(FLASK_FROM_OBJECT)
-                    .is_some_and(|app| self.is_app(context, module, *owner, app))
+                    .is_some_and(|app| self.apps.holds(context, module, *owner, app))
                 {
                     continue;
                 }
@@ -305,34 +295,17 @@ impl Flask {
         }
     }
 
-    /// Check whether a name, as it is written in a function of a module or at its top level, is an
-    /// application or a blueprint.
-    fn is_app(&self, context: &Context, module: usize, owner: Owner, name: &str) -> bool {
-        owner.is_some_and(|function| {
-            self.apps
-                .locals
-                .contains(&(module, function, name.to_string()))
-        }) || context
-            .hierarchy
-            .resolve(module, name)
-            .iter()
-            .any(|resolved| {
-                self.apps.variables.contains(resolved)
-                    || (resolved == name
-                        && self
-                            .apps
-                            .variables
-                            .contains(&context.dotted_name(module, name)))
-            })
-    }
-
     /// Get the groups of commands of Flask's CLI: the instances of `AppGroup`, and the functions that
     /// the `cli.group` decorator of an application or a blueprint, or the `group` decorator of a group,
     /// makes into a group.
     fn command_groups(&self, context: &Context) -> Instances {
-        context.groups(self.groups.clone(), |definition, module, groups| {
-            context.registers(definition, module, &self.apps, &[&["cli.group"]])
-                || context.registers(definition, module, groups, &[&["group"]])
-        })
+        context.groups(
+            self.groups.instances.clone(),
+            |definition, module, groups| {
+                self.apps
+                    .registers(context, definition, module, &[&["cli.group"]])
+                    || context.registers(definition, module, groups, &[&["group"]])
+            },
+        )
     }
 }

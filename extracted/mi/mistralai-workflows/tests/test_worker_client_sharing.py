@@ -1,6 +1,7 @@
 import asyncio
 import gc
 import threading
+import warnings
 
 import httpx
 
@@ -79,10 +80,59 @@ class TestGetWorkerClient:
 
         del client
         gc.collect()
-        # The finalizer schedules aclose() on the loop; give it a few iterations to run.
-        for _ in range(10):
-            if http_client.is_closed:
-                break
-            await asyncio.sleep(0)
+        await _wait_closed(http_client)
 
         assert http_client.is_closed
+
+    async def test_a_client_dropped_on_another_thread_is_closed_on_its_own_loop(self) -> None:
+        # The garbage collector can run the finalizer on any thread, such as a workflow thread:
+        # that thread must not run the close itself.
+        client = _new_client()
+        http_client = _http_client(client)
+        original_aclose = http_client.aclose
+        closing_threads: list[int] = []
+
+        async def recording_aclose() -> None:
+            closing_threads.append(threading.get_ident())
+            await original_aclose()
+
+        http_client.aclose = recording_aclose  # type: ignore[method-assign]
+        holder = [client]
+        del client
+
+        def drop_and_collect() -> None:
+            holder.clear()
+            gc.collect()
+
+        collector = threading.Thread(target=drop_and_collect)
+        collector.start()
+        collector.join()
+        await _wait_closed(http_client)
+
+        assert http_client.is_closed
+        assert closing_threads == [threading.get_ident()]
+
+    def test_a_client_whose_loop_is_closed_is_dropped_without_closing(self) -> None:
+        clients: list[PrivateWorkerClient] = []
+
+        async def create() -> None:
+            clients.append(_new_client())
+
+        asyncio.run(create())
+        http_client = _http_client(clients[0])
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            clients.clear()
+            gc.collect()
+
+        assert not http_client.is_closed
+        assert not [w for w in caught if "was never awaited" in str(w.message)]
+
+
+async def _wait_closed(http_client: httpx.AsyncClient) -> None:
+    # The finalizer hands aclose() to the owning loop; give it a few iterations to run.
+    for _ in range(20):
+        if http_client.is_closed:
+            return
+        await asyncio.sleep(0)

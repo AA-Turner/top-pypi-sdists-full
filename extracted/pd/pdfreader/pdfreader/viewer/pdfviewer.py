@@ -1,17 +1,37 @@
 import logging
+import warnings
 log = logging.getLogger(__name__)
 
 from ..cache import create_cache, mapping_cache_statistics, normalize_cache_limits
 from ..document import PDFDocument
+from ..exceptions import NavigationException
 from ..types.content import Operator, InlineImage
 from ..types.objects import StreamBasedObject, clear_resolved_object_caches
 from .graphicsstate import GraphicsStateStack, GraphicsState
+from ..intent import DEFAULT_EXTRACTION_INTENT
 from .resources import Resources
 
 
-class PageDoesNotExist(ValueError):
-    """ Exception. Supposed to be raised by PDF viewers on navigation to non-existing pages.  """
-    pass
+class PageDoesNotExist(NavigationException, ValueError):
+    """Raised by viewers when navigation targets a non-existing page.
+
+    ``ValueError`` remains a base class for compatibility with existing
+    callers.
+    """
+
+    def __init__(self, page=None):
+        message = None if page is None else "Page {} does not exist.".format(page)
+        super(PageDoesNotExist, self).__init__(
+            message,
+            page=page,
+            recovery_action="choose a page number within the document",
+        )
+        self.args = () if page is None else (page,)
+
+    def __str__(self):
+        if self.page is None:
+            return ""
+        return "Page {} does not exist.".format(self.page)
 
 
 class CanvasIterator(object):
@@ -20,6 +40,9 @@ class CanvasIterator(object):
     def __init__(self, viewer):
         self.viewer = viewer
         self.last_page_reached = False
+
+    def __iter__(self):
+        return self
 
     def __next__(self):
         if self.last_page_reached:
@@ -39,6 +62,9 @@ class PagesIterator(object):
     def __init__(self, viewer):
         self.viewer = viewer
         self.last_page_reached = False
+
+    def __iter__(self):
+        return self
 
     def __next__(self):
         if self.last_page_reached:
@@ -68,12 +94,17 @@ class ContextualViewer(object):
 
     operators_aliases = {}
 
-    def __init__(self, stream, resources, gss):
+    def __init__(self, stream, resources, gss, extraction_intent=None):
         self.canvas = self.canvas_class()
         self.gss = gss
         self.resources = resources
         self.stream = stream
+        self._extraction_intent = extraction_intent
         self.on_document_load()
+
+    @property
+    def extraction_intent(self):
+        return self._extraction_intent or DEFAULT_EXTRACTION_INTENT
 
     def get_handler_name(self, obj, stage):
         name = stage
@@ -114,6 +145,11 @@ class ContextualViewer(object):
         """ Renders current page onto current canvas by interpreting content stream(s) commands.
             Charnges: graphical state, canvas.
         """
+        if self.stream is None:
+            raise NavigationException(
+                "Page content is unavailable after an interrupted state "
+                "restore. Call navigate() to reload the page."
+            )
         parser = self.parser_class(self.stream)
         for obj in parser.objects():
             self.notify(obj)
@@ -212,15 +248,42 @@ class PDFViewer(ContextualViewer):
 
     operators_aliases = {}
 
-    def __init__(self, fobj, password='', cache_limits=None):
+    def __init__(
+        self, fobj, password='', cache_limits=None, index=None, use_mmap=False
+    ):
         """ Constructor method """
         self.cache_limits = normalize_cache_limits(cache_limits)
         self._pages = create_cache(self.cache_limits.pages)
         self.current_page_number = None
-        self.doc = PDFDocument(
-            fobj, password=password, cache_limits=self.cache_limits
-        )
-        super(PDFViewer, self).__init__(None, Resources(), self.graphics_state_stack_class())
+        try:
+            self.doc = PDFDocument(
+                fobj,
+                password=password,
+                cache_limits=self.cache_limits,
+                index=index,
+                use_mmap=use_mmap,
+            )
+            super(PDFViewer, self).__init__(
+                None, Resources(), self.graphics_state_stack_class()
+            )
+        except BaseException:
+            if hasattr(self, "doc"):
+                self.doc.close()
+            raise
+
+    def close(self):
+        """Release resources owned by the underlying document."""
+        self.doc.close()
+
+    @property
+    def closed(self):
+        return self.doc.closed
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, type, value, traceback):
+        self.close()
 
     @property
     def metadata(self):
@@ -252,7 +315,14 @@ class PDFViewer(ContextualViewer):
         return result
 
     def clear_caches(self):
-        """Clear caches without invalidating the current viewer page."""
+        """Release cached pages, objects, decoders, and canvases.
+
+        The current page wrapper stays usable, but the viewer re-navigates to
+        it: the rendered canvas is reset (empty until :meth:`render` is called
+        again), and the content stream and resources are rebuilt from the
+        current extraction mode. Lookup indexes are kept. Like the rest of the
+        viewer, this method is not thread-safe.
+        """
         current_page = None
         if self.current_page_number in self._pages:
             current_page = self._pages[self.current_page_number]
@@ -330,7 +400,13 @@ class PDFViewer(ContextualViewer):
         return name
 
     def get_resources(self):
-        return Resources.from_page(self.current_page)
+        if self._extraction_intent is None or self._extraction_intent.full:
+            return Resources.from_page(self.current_page)
+        return Resources.from_page(
+            self.current_page,
+            intent=self._extraction_intent,
+            lazy=True,
+        )
 
     # Events
 
@@ -344,16 +420,47 @@ class PDFViewer(ContextualViewer):
 
     def after_navigate(self, n):
         self.canvas.reset()
-        self.canvas.annotations = self.current_page.Annots
+        if self.extraction_intent.needs_annotations:
+            self.canvas.annotations = self.current_page.Annots
         self.gss = GraphicsStateStack()
         self.resources = self.get_resources()
 
         # get content stream
-        if isinstance(self.current_page.Contents, StreamBasedObject):
-            self.stream = self.current_page.Contents.filtered
-        else:
-            # Join array of streams
-            self.stream = b''.join([ct.filtered for ct in self.current_page.Contents])
+        if not self.extraction_intent.needs_content:
+            self.stream = b""
+            return
+        self.stream = self._page_content_stream(self.current_page.Contents)
+
+    @staticmethod
+    def _page_content_stream(contents):
+        """Return the decoded page content bytes for a page ``/Contents`` value.
+
+        ``/Contents`` is optional and a page without it is blank (ISO 32000-1, 7.7.3.3), so
+        an absent, null or dangling value gives empty content. Entries of a ``/Contents``
+        array that are null, dangling or not streams are skipped.
+        """
+        if contents is None:
+            return b""
+        if isinstance(contents, StreamBasedObject):
+            return contents.filtered
+        if not isinstance(contents, list):
+            log.warning("Page /Contents is neither a stream nor an array: ignored")
+            return b""
+        parts = []
+        skipped = 0
+        for item in contents:
+            if isinstance(item, StreamBasedObject):
+                parts.append(item.filtered)
+            else:
+                skipped += 1
+        if skipped:
+            # One summary line, not one per entry: an array of a million bad
+            # entries must not flood the log.
+            log.warning(
+                "Page /Contents array: skipped %d entr%s that %s null, dangling or not a stream",
+                skipped, "y" if skipped == 1 else "ies", "is" if skipped == 1 else "are",
+            )
+        return b''.join(parts)
 
     @property
     def annotations(self):
@@ -361,9 +468,22 @@ class PDFViewer(ContextualViewer):
         Compatibility alias for :attr:`canvas.annotations`.
 
         This property is deprecated in favor of ``viewer.canvas.annotations``.
-        It remains available throughout the 0.2.x release series and will not
-        be removed before 0.3.0.
+        It remains available throughout the 0.3.x release series and will not
+        be removed before 0.4.0. Reading it emits a :class:`DeprecationWarning`
+        (reported once per call site by the standard warnings filters).
 
         :getter: Returns the current page annotations, or ``None`` when absent.
+                 When the viewer's extraction intent excludes annotations the
+                 canvas is not populated, and the value is read lazily from
+                 the current page, as in earlier releases.
         """
-        return self.canvas.annotations
+        warnings.warn(
+            "PDFViewer.annotations is deprecated; use "
+            "viewer.canvas.annotations instead",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        value = self.canvas.annotations
+        if value is None and not self.extraction_intent.needs_annotations:
+            return self.current_page.Annots
+        return value

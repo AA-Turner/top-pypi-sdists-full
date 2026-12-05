@@ -75,9 +75,17 @@ class Underscore:
         definition_location = None
         if not _DISABLE_UNDERSCORE_ORIGIN_TRACKING.get():
             current_frame = inspect.currentframe()
-            while current_frame is not None and current_frame.f_code.co_filename.endswith(
-                "/chalk/features/underscore.py"
-            ):
+            # SDK function wrappers construct expressions on the caller's behalf. Skip only the
+            # expression implementation frames, retaining user helpers as the source of their calls.
+            while current_frame is not None:
+                module_name = current_frame.f_globals.get("__name__", "")
+                if module_name not in (
+                    __name__,
+                    "chalk.functions",
+                    "chalk.prompts",
+                    "chalk.features._embedding.embedding",
+                ) and not module_name.startswith("chalk.functions."):
+                    break
                 current_frame = current_frame.f_back
             if current_frame is not None:
                 definition_location = UnderscoreDefinitionLocation(

@@ -709,3 +709,1256 @@ fn a_deadline_composed_onto_an_unbudgeted_request_still_stops_a_function() {
     engine.evaluate_all().unwrap();
     assert!(engine.request_limits.is_none());
 }
+
+// ---- #676, #677, #680, #681, #682, #683, #684 ----
+
+fn scratch_cells(cells: u64) -> EvaluationBudgets {
+    EvaluationBudgets {
+        scratch: crate::engine::ScratchResourceBudget {
+            materialized_array_cells: Some(cells),
+            ..Default::default()
+        },
+        ..EvaluationBudgets::default()
+    }
+}
+
+fn eval_a1_with(budgets: EvaluationBudgets, formula: &str) -> LiteralValue {
+    let mut engine = engine_with(budgets, formula);
+    engine.evaluate_all().unwrap();
+    engine
+        .get_cell_value("Sheet1", 1, 1)
+        .unwrap_or(LiteralValue::Empty)
+}
+
+/// The formula is in `Sheet1!A1` with `value` in `Sheet1!Z9`, so the sheet is
+/// in use and an open range over an unused column has no rows.
+fn eval_a1_on_used_sheet(formula: &str) -> LiteralValue {
+    let mut engine = engine_with(EvaluationBudgets::default(), formula);
+    engine
+        .set_cell_value("Sheet1", 9, 26, LiteralValue::Number(1.0))
+        .unwrap();
+    engine.evaluate_all().unwrap();
+    engine
+        .get_cell_value("Sheet1", 1, 1)
+        .unwrap_or(LiteralValue::Empty)
+}
+
+#[test]
+fn an_operand_with_no_cells_next_to_a_tailed_range_pads_to_na() {
+    // #676: an operand with no rows or columns (an open range whose used
+    // extent ends before it starts) met a range with a uniform tail and the
+    // tail accessors reached `unreachable!`. A panic here fails the test.
+    for formula in [
+        "=SUM(-B3:B-B2:D2)",
+        "=SUM(-C2:2-B1:B3)",
+        "=SUM(-B:2-B1:D1)",
+        "=SUM(IF(TRUE,-B:2)+B5:B9)",
+        "=SUM(H3:H-H2:J2)",
+        "=SUM(H2:J2-H3:H)",
+        "=SUM(-B3:B*B2:D2)",
+        "=SUM((-B3:B=B2:D2)*1)",
+        "=SUM(POWER(-B3:B,B2:D2))",
+        "=-B3:B-B2:D2",
+        "=-B:2-2:4",
+    ] {
+        // Evaluating is the assertion; the values depend on the sheet.
+        let _ = (eval_a1(formula), eval_a1_on_used_sheet(formula));
+    }
+    // With H2:J2 holding values, H3:H has no rows on either side of the
+    // operator, and the result is `#N/A` at every position: what two arrays
+    // of those shapes give when neither has a tail.
+    for formula in [
+        "=SUM(-H3:H-H2:J2)",
+        "=SUM(H2:J2- -H3:H)",
+        "=SUM(H3:H-H2:J2)",
+    ] {
+        let mut engine = engine_with(EvaluationBudgets::default(), formula);
+        for (col, value) in [(8, 1.0), (9, 2.0), (10, 3.0)] {
+            engine
+                .set_cell_value("Sheet1", 2, col, LiteralValue::Number(value))
+                .unwrap();
+        }
+        engine.evaluate_all().unwrap();
+        let value = engine.get_cell_value("Sheet1", 1, 1);
+        assert!(
+            matches!(&value, Some(LiteralValue::Error(e)) if e.kind == ExcelErrorKind::Na),
+            "{formula}: {value:?}"
+        );
+    }
+    // Rows below the header are unaffected.
+    let mut engine = engine_with(EvaluationBudgets::default(), "=SUM(-H3:H-H2:J2)");
+    for (row, col, value) in [
+        (2, 8, 1.0),
+        (2, 9, 2.0),
+        (2, 10, 3.0),
+        (3, 8, 10.0),
+        (4, 8, 20.0),
+    ] {
+        engine
+            .set_cell_value("Sheet1", row, col, LiteralValue::Number(value))
+            .unwrap();
+    }
+    engine.evaluate_all().unwrap();
+    assert_eq!(
+        engine.get_cell_value("Sheet1", 1, 1),
+        Some(LiteralValue::Number(-102.0))
+    );
+}
+
+/// The formula in `Sheet1!A1` with 1..5 in `Sheet1!B1:B5`, so `B6:B` and
+/// `B8:B` have no rows.
+fn eval_a1_over_b1_b5(formula: &str) -> LiteralValue {
+    let mut engine = engine_with(EvaluationBudgets::default(), formula);
+    for row in 1..=5 {
+        engine
+            .set_cell_value("Sheet1", row, 2, LiteralValue::Number(f64::from(row)))
+            .unwrap();
+    }
+    engine.evaluate_all().unwrap();
+    engine
+        .get_cell_value("Sheet1", 1, 1)
+        .unwrap_or(LiteralValue::Empty)
+}
+
+#[test]
+fn a_one_cell_range_broadcasts_over_an_operand_with_no_cells() {
+    // Follow-up to #676: a one-cell range is a single value, so next to an
+    // open range with no rows it gives what the same cell written as `D1`
+    // gives, not the `#N/A` padding of two arrays.
+    for (one_cell, cell) in [("D1:D1", "D1"), ("B7:B7", "B7"), ("A9:A9", "A9")] {
+        for op in ["*", "+", "-", "/", "^", "&", "=", "<"] {
+            for open in ["B6:B", "B8:B"] {
+                let range = format!("={open}{op}{one_cell}");
+                let scalar = format!("={open}{op}{cell}");
+                let got = eval_a1_over_b1_b5(&range);
+                assert!(
+                    !matches!(&got, LiteralValue::Error(e) if e.kind == ExcelErrorKind::Na),
+                    "{range}: {got:?}"
+                );
+                assert_eq!(got, eval_a1_over_b1_b5(&scalar), "{range} vs {scalar}");
+            }
+        }
+    }
+    for formula in [
+        "=SUM(B6:B*D1:D1)",
+        "=SUM(B6:B+D1:D1)",
+        "=SUM(B8:B*B7:B7)",
+        "=SUM(D1:D1*B6:B)",
+    ] {
+        assert_eq!(
+            eval_a1_over_b1_b5(formula),
+            LiteralValue::Number(0.0),
+            "{formula}"
+        );
+    }
+    assert_eq!(eval_a1("=C1:C1+C2:C"), LiteralValue::Number(0.0));
+    // An operand with no cells next to more than one cell still pads to #N/A.
+    assert!(matches!(
+        eval_a1_over_b1_b5("=SUM(B8:B*B6:B7)"),
+        LiteralValue::Error(e) if e.kind == ExcelErrorKind::Na
+    ));
+}
+
+#[test]
+fn criteria_aggregates_with_an_unpaired_range_are_value_errors_not_panics() {
+    // #683: the pair loop indexed a criterion that was not there.
+    for formula in [
+        "=COUNTIFS(B1:D3,1,1)",
+        "=COUNTIFS(B1:D3,1,B1:D3)",
+        "=SUMIFS(B1:B3,C1:C3)",
+        "=SUMIFS(B1:B3,C1:C3,1,D1:D3)",
+        "=AVERAGEIFS(B1:B3,C1:C3,1,D1:D3)",
+    ] {
+        let value = eval_a1(formula);
+        let LiteralValue::Error(error) = &value else {
+            panic!("{formula}: {value:?}");
+        };
+        assert_eq!(error.kind, ExcelErrorKind::Value, "{formula}");
+        assert!(
+            !matches!(error.extra(), ExcelErrorExtra::FunctionPanicked { .. }),
+            "{formula} panicked: {error:?}"
+        );
+    }
+    assert_eq!(eval_a1("=COUNTIFS(B1:D3,1)"), LiteralValue::Number(0.0));
+}
+
+#[test]
+fn deadline_stops_loops_that_walk_a_range_cell_by_cell() {
+    // #677: each walks billions of cells of an empty sheet unbudgeted.
+    for formula in [
+        "=NPV(1,A1:XFD1048576)",
+        "=MAXIFS(A1:XFD100000,A1:XFD100000,1)",
+        "=MINIFS(A1:XFD100000,A1:XFD100000,1)",
+        "=DSUM(A1:XFD1048576,1,A1:XFD1048576)",
+        "=DCOUNT(A1:XFD100000,1,A1:XFD100000)",
+        "=DGET(A1:XFD1048576,1,A1:XFD1048576)",
+        "=DSTDEV(A1:XFD1048576,1,A1:XFD1048576)",
+        "=DCOUNTA(A1:XFD1048576,1,A1:XFD1048576)",
+    ] {
+        let mut engine = engine_with(deadline(Duration::from_millis(150)), formula);
+        let started = Instant::now();
+        let error = engine
+            .evaluate_all()
+            .expect_err("a request past its deadline fails");
+        let elapsed = started.elapsed();
+        assert_eq!(
+            resource_reason(&error),
+            Some(ResourceExhaustionReason::Deadline),
+            "{formula}: {error:?}"
+        );
+        assert!(
+            elapsed < PROMPT,
+            "{formula} ran {elapsed:?} past a 150 ms deadline"
+        );
+    }
+}
+
+#[test]
+fn workday_is_num_outside_the_date_range_without_stepping_to_it() {
+    // #677: `WORKDAY(1,1E9)` stepped a day at a time to the end of the
+    // calendar. `i64::MIN` days overflowed `abs`.
+    for formula in [
+        "=WORKDAY(1,1E9)",
+        "=WORKDAY(1,-1E9)",
+        "=WORKDAY(1,1E300)",
+        "=WORKDAY(1,-1E300)",
+        "=WORKDAY.INTL(1,1E9)",
+        "=WORKDAY.INTL(1,-1E300,11)",
+        // The last valid date is a Friday; the next workday is past it.
+        "=WORKDAY(DATE(9999,12,31),1)",
+        "=WORKDAY(10,-20)",
+    ] {
+        let started = Instant::now();
+        let value = eval_a1(formula);
+        assert!(
+            is_error(&value, ExcelErrorKind::Num),
+            "{formula}: {value:?}"
+        );
+        assert!(started.elapsed() < PROMPT, "{formula}");
+    }
+    for (formula, expected) in [
+        ("=WORKDAY(45292,5)", 45299.0),
+        ("=WORKDAY(45292,-5)", 45285.0),
+        ("=WORKDAY(45292,0)", 45292.0),
+        ("=WORKDAY.INTL(45292,5,11)", 45297.0),
+        ("=WORKDAY(DATE(9999,12,24),5)", 2_958_465.0),
+        ("=WORKDAY(8,-5)", 1.0),
+    ] {
+        assert_eq!(number(eval_a1(formula)), expected, "{formula}");
+    }
+}
+
+#[test]
+fn grouping_and_splitting_hold_their_inputs_and_results_to_the_array_budget() {
+    // #680: none of these checked `materialized_array_cells`.
+    let budget = || scratch_cells(1 << 20);
+    for formula in [
+        // 30,000 x 16,383 values read into the groups.
+        "=GROUPBY(SEQUENCE(30000),B1:XFD30000,1)",
+        // 1,500 distinct keys on each axis: a 1,500 x 1,500 grid.
+        "=PIVOTBY(SEQUENCE(1500),SEQUENCE(1500),SEQUENCE(1500),1)",
+        // 1,100 pieces in the first row, 1,100 rows: 1,101 x 1,101 padded.
+        "=TEXTSPLIT(REPT(\",\",1100)&REPT(\";a\",1100),\",\",\";\")",
+    ] {
+        let value = eval_a1_with(budget(), &format!("=ROWS({})", &formula[1..]));
+        // ROWS of an error is the error.
+        let value = match value {
+            LiteralValue::Number(_) => eval_a1_with(
+                budget(),
+                &format!("=IFERROR(INDEX({},1,1),\"refused\")", &formula[1..]),
+            ),
+            other => other,
+        };
+        assert!(
+            is_error(&value, ExcelErrorKind::Num) || value == LiteralValue::Text("refused".into()),
+            "{formula}: {value:?}"
+        );
+    }
+    // Within the budget the results are unchanged.
+    assert_eq!(
+        eval_a1_with(
+            budget(),
+            "=ROWS(TEXTSPLIT(REPT(\",\",100)&REPT(\";a\",100),\",\",\";\"))"
+        ),
+        LiteralValue::Number(101.0)
+    );
+    assert_eq!(
+        eval_a1_with(
+            budget(),
+            "=SUM(PIVOTBY(SEQUENCE(40),SEQUENCE(40),SEQUENCE(40),1,0))"
+        ),
+        LiteralValue::Number(820.0)
+    );
+    assert_eq!(
+        eval_a1_with(
+            budget(),
+            "=ROWS(GROUPBY(MOD(SEQUENCE(40),4),SEQUENCE(40),1,0))"
+        ),
+        LiteralValue::Number(4.0)
+    );
+}
+
+/// `Sheet1!B1:B{records+1}` = "Amt", 1, 2, ...; `D1` = "Calc" (not a database
+/// label) and `D2` = `criterion`, a computed criterion relative to `B2`.
+fn database_with_formula_criterion(
+    budgets: EvaluationBudgets,
+    records: u32,
+    criterion: &str,
+    formula: &str,
+) -> Engine<TestWorkbook> {
+    let mut engine = engine_with(budgets, formula);
+    engine
+        .set_cell_value("Sheet1", 1, 2, LiteralValue::Text("Amt".into()))
+        .unwrap();
+    for row in 2..=records + 1 {
+        engine
+            .set_cell_value("Sheet1", row, 2, LiteralValue::Number(f64::from(row - 1)))
+            .unwrap();
+    }
+    engine
+        .set_cell_value("Sheet1", 1, 4, LiteralValue::Text("Calc".into()))
+        .unwrap();
+    engine
+        .set_cell_formula("Sheet1", 2, 4, parse(criterion).unwrap())
+        .unwrap();
+    engine
+}
+
+#[test]
+fn every_formula_criterion_evaluation_is_a_stop_check() {
+    // Draft 35: a D-function evaluates a computed criterion once per record
+    // but polled once per 4,096 records. One work unit is charged per
+    // evaluation: 100 records cannot finish on a budget of 10.
+    let formula = "=DCOUNT(B1:B101,\"Amt\",D1:D2)";
+    let mut engine = database_with_formula_criterion(work(10), 100, "=B2>0", formula);
+    let error = engine
+        .evaluate_all()
+        .expect_err("a request over its work budget fails");
+    assert_eq!(
+        resource_reason(&error),
+        Some(ResourceExhaustionReason::WorkUnits),
+        "{error:?}"
+    );
+    // Unbudgeted, the same formula counts every record.
+    let mut engine =
+        database_with_formula_criterion(EvaluationBudgets::default(), 100, "=B2>0", formula);
+    engine.evaluate_all().unwrap();
+    assert_eq!(
+        engine.get_cell_value("Sheet1", 1, 1),
+        Some(LiteralValue::Number(100.0))
+    );
+}
+
+#[test]
+fn a_deadline_stops_between_expensive_formula_criteria() {
+    // Draft 35: each CRITBINOM call takes a noticeable fraction of a second,
+    // and 200 records were not interrupted because 200 is fewer than 4,096.
+    // The criterion is cheap for the first record, so evaluating its own
+    // cell does not reach the deadline.
+    for function in ["DCOUNT", "DSUM", "DGET", "DSTDEV", "DCOUNTA"] {
+        let formula = format!("={function}(B1:B201,\"Amt\",D1:D2)");
+        let mut engine = database_with_formula_criterion(
+            deadline(Duration::from_millis(150)),
+            200,
+            "=IF(B2>1,CRITBINOM(1E9,0.5,0.5)>B2,FALSE)",
+            &formula,
+        );
+        let started = Instant::now();
+        let error = engine
+            .evaluate_all()
+            .expect_err("a request past its deadline fails");
+        let elapsed = started.elapsed();
+        assert_eq!(
+            resource_reason(&error),
+            Some(ResourceExhaustionReason::Deadline),
+            "{formula}: {error:?}"
+        );
+        assert!(
+            elapsed < PROMPT,
+            "{formula} ran {elapsed:?} past a 150 ms deadline"
+        );
+    }
+}
+
+#[test]
+fn criteria_labels_map_to_database_columns_in_linear_work() {
+    // Draft 37: each of 4,096 criteria labels was compared with every one of
+    // 4,096 database headers, one work unit per comparison (16.8M units).
+    let mut engine = engine_with(work(1_000_000), "=DSUM(B1:FAO2,1,B1:FAO2)");
+    for col in 2..=4097 {
+        engine
+            .set_cell_value("Sheet1", 1, col, LiteralValue::Text(format!("Label{col}")))
+            .unwrap();
+    }
+    engine
+        .set_cell_value("Sheet1", 2, 2, LiteralValue::Number(5.0))
+        .unwrap();
+    engine.evaluate_all().unwrap();
+    assert_eq!(
+        engine.get_cell_value("Sheet1", 1, 1),
+        Some(LiteralValue::Number(5.0))
+    );
+}
+
+#[test]
+fn pivotby_holds_each_input_to_the_cell_budget_on_its_own() {
+    // Draft 41: the column fields and the values were held to the budget as
+    // one `rows x 2` array, so a PIVOTBY of more than half the budget in rows
+    // was #NUM! although each input and the result are within it.
+    let formula =
+        "=SUM(PIVOTBY(MOD(SEQUENCE(600),10),MOD(SEQUENCE(600),7),SEQUENCE(600),\"SUM\",0))";
+    assert_eq!(
+        eval_a1_with(scratch_cells(1000), formula),
+        LiteralValue::Number(180_300.0)
+    );
+    // An input over the budget is still refused.
+    assert!(is_error(
+        &eval_a1_with(
+            scratch_cells(1000),
+            "=SUM(PIVOTBY(SEQUENCE(1001),SEQUENCE(1001),SEQUENCE(1001),\"SUM\",0))"
+        ),
+        ExcelErrorKind::Num
+    ));
+}
+
+#[test]
+fn pivotby_charges_the_text_of_each_distinct_pair_of_keys_once() {
+    // Draft 41: the key text was charged for every row, not for each pair of
+    // keys the function holds: 3,000 rows of 70 pairs of short keys were more
+    // than 2,000 bytes.
+    let text_budget = || EvaluationBudgets {
+        scratch: crate::engine::ScratchResourceBudget {
+            materialized_array_text_bytes: Some(2_000),
+            ..Default::default()
+        },
+        ..EvaluationBudgets::default()
+    };
+    let formula =
+        "=SUM(PIVOTBY(MOD(SEQUENCE(3000),10),MOD(SEQUENCE(3000),7),SEQUENCE(3000),\"SUM\",0))";
+    assert_eq!(
+        eval_a1_with(text_budget(), formula),
+        LiteralValue::Number(4_501_500.0)
+    );
+    // 1,000 distinct pairs are still more than 2,000 bytes of keys.
+    let formula =
+        "=SUM(PIVOTBY(MOD(SEQUENCE(3000),1000),MOD(SEQUENCE(3000),1),SEQUENCE(3000),\"SUM\",0))";
+    assert!(is_error(
+        &eval_a1_with(text_budget(), formula),
+        ExcelErrorKind::Num
+    ));
+}
+
+#[test]
+fn textsplit_matches_case_insensitively_where_lowercasing_changes_length() {
+    // Found with #680: offsets in the lowercased text were used to slice the
+    // original, which panicked (or split in the wrong place) when a character
+    // and its lowercase form differ in length.
+    for (formula, expected) in [
+        (
+            "=TEXTJOIN(\"|\",FALSE,TEXTSPLIT(\"İİİ,a\",\",\",,,1))",
+            "İİİ|a",
+        ),
+        (
+            "=TEXTJOIN(\"|\",FALSE,TEXTSPLIT(\"İa,b,c,d\",\",\",,,1))",
+            "İa|b|c|d",
+        ),
+        (
+            "=TEXTJOIN(\"|\",FALSE,TEXTSPLIT(\"ẞẞẞẞ,b,c\",\",\",,,1))",
+            "ẞẞẞẞ|b|c",
+        ),
+        (
+            "=TEXTJOIN(\"|\",FALSE,TEXTSPLIT(\"aXbxc\",\"x\",,,1))",
+            "a|b|c",
+        ),
+        (
+            "=TEXTJOIN(\"|\",FALSE,TEXTSPLIT(\"aẞbßc\",\"ß\",,,1))",
+            "a|b|c",
+        ),
+        ("=TEXTJOIN(\"|\",FALSE,TEXTSPLIT(\"aXbxc\",\"x\"))", "aXb|c"),
+        (
+            "=TEXTJOIN(\"|\",FALSE,TEXTSPLIT(\"a--b-c\",{\"-\",\"--\"}))",
+            "a||b|c",
+        ),
+        (
+            "=TEXTJOIN(\"|\",FALSE,TEXTSPLIT(\"a--b-c\",{\"--\",\"-\"}))",
+            "a|b|c",
+        ),
+        ("=TEXTJOIN(\"|\",FALSE,TEXTSPLIT(\"a,b,\",\",\"))", "a|b|"),
+    ] {
+        assert_eq!(
+            eval_a1(formula),
+            LiteralValue::Text(expected.into()),
+            "{formula}"
+        );
+    }
+}
+
+#[test]
+fn textsplit_searches_each_delimiter_about_once_whatever_their_order() {
+    // Draft 40: a delimiter that is not in the text was searched for to the
+    // end of the text again for every part when it came before the one that
+    // matches: 4,000 parts x 200 delimiters x the text. Searched once each,
+    // the split is about 4,000 x 200 steps of choosing between them.
+    for formula in [
+        "=ROWS(TEXTSPLIT(REPT(\"a;\",4000),\",\",VSTACK(\";\",SEQUENCE(200)&\"z\")))",
+        "=ROWS(TEXTSPLIT(REPT(\"a;\",4000),\",\",VSTACK(SEQUENCE(200)&\"z\",\";\")))",
+        "=ROWS(TEXTSPLIT(REPT(\"a;\",4000),\",\",VSTACK(SEQUENCE(200)&\"Z\",\";\"),,1))",
+        "=COLUMNS(TEXTSPLIT(REPT(\";a\",4000),HSTACK(SEQUENCE(1,200)&\"z\",\";\")))",
+    ] {
+        let mut engine = engine_with(work(2_000_000), formula);
+        engine
+            .evaluate_all()
+            .unwrap_or_else(|error| panic!("{formula}: {error:?}"));
+        let expected = if formula.starts_with("=COLUMNS") {
+            4001.0
+        } else {
+            4000.0
+        };
+        assert_eq!(
+            engine.get_cell_value("Sheet1", 1, 1),
+            Some(LiteralValue::Number(expected)),
+            "{formula}"
+        );
+    }
+}
+
+#[test]
+fn textsplit_finds_a_long_delimiter_in_time_linear_in_the_text() {
+    // Draft 40 (and draft 51): the byte search compared up to the whole
+    // delimiter at every position, text x delimiter length per delimiter:
+    // about 2,000 x 32,767 x 16,000 byte comparisons here.
+    let formula =
+        "=LEN(CONCAT(TEXTSPLIT(REPT(\"a\",32767),REPT(\"a\",16000)&\"b\"&SEQUENCE(2000))))";
+    let mut engine = engine_with(deadline(Duration::from_secs(3)), formula);
+    engine
+        .evaluate_all()
+        .unwrap_or_else(|error| panic!("{formula}: {error:?}"));
+    assert_eq!(
+        engine.get_cell_value("Sheet1", 1, 1),
+        Some(LiteralValue::Number(32767.0))
+    );
+}
+
+#[test]
+fn every_lambda_call_is_a_stop_check() {
+    // #681: the helpers polled every 4,096 cells, so a small array of
+    // expensive calls was never polled. One work unit is charged per call:
+    // a 100-call MAP cannot finish on a budget of 10.
+    for formula in [
+        "=SUM(MAP(SEQUENCE(100),LAMBDA(x,x+1)))",
+        "=SUM(BYROW(SEQUENCE(100),LAMBDA(r,SUM(r))))",
+        "=SUM(BYCOL(SEQUENCE(1,100),LAMBDA(c,SUM(c))))",
+        "=REDUCE(0,SEQUENCE(100),LAMBDA(a,x,a+x))",
+        "=SUM(SCAN(0,SEQUENCE(100),LAMBDA(a,x,a+x)))",
+        "=SUM(MAKEARRAY(10,10,LAMBDA(r,c,r*c)))",
+        "=LET(f,LAMBDA(x,x+1),f(f(f(f(f(f(f(f(f(f(f(f(1)))))))))))))",
+    ] {
+        let mut engine = engine_with(work(10), formula);
+        let error = engine
+            .evaluate_all()
+            .expect_err("a request over its work budget fails");
+        assert_eq!(
+            resource_reason(&error),
+            Some(ResourceExhaustionReason::WorkUnits),
+            "{formula}: {error:?}"
+        );
+        // Unbudgeted, the same formula evaluates.
+        assert!(
+            matches!(eval_a1(formula), LiteralValue::Number(_)),
+            "{formula}"
+        );
+    }
+}
+
+#[test]
+fn per_call_work_is_counted_the_same_with_or_without_a_work_budget() {
+    // Without a work budget the per-call charges are batched; what is left
+    // of a batch is charged when the interpreter or the lift is done, so the
+    // request's work count matches the per-call count.
+    for (formula, calls) in [
+        ("=SUM(MAP(SEQUENCE(100),LAMBDA(x,x+1)))", 100),
+        ("=SUM(SCAN(0,SEQUENCE(100),LAMBDA(a,x,a+x)))", 100),
+        (
+            "=SUM(MAP(SEQUENCE(10),LAMBDA(x,SUM(MAP(SEQUENCE(10),LAMBDA(y,x*y))))))",
+            110,
+        ),
+        (
+            "=LET(f,LAMBDA(x,x+1),f(f(f(f(f(f(f(f(f(f(f(f(1)))))))))))))",
+            12,
+        ),
+        ("=SUM(LEN(SEQUENCE(100)))", 100),
+    ] {
+        let work_charged = |budgets: EvaluationBudgets| {
+            let mut engine = engine_with(budgets, formula);
+            engine.evaluate_all().unwrap();
+            engine
+                .last_evaluation_resource_request_stats()
+                .unwrap()
+                .ledger
+                .work_charged
+        };
+        let batched = work_charged(deadline(Duration::from_secs(600)));
+        let per_call = work_charged(EvaluationBudgets {
+            deadline: DeadlineResourceBudget {
+                max_elapsed: Some(Duration::from_secs(600)),
+            },
+            ..work(u64::MAX / 2)
+        });
+        assert_eq!(batched, per_call, "{formula}");
+        assert!(batched >= calls, "{formula}: {batched}");
+    }
+}
+
+#[test]
+fn cancellation_stops_between_calls_while_a_deadline_is_armed() {
+    // With a deadline set, the per-call work charge is batched but the
+    // caller's cancel flag is still read before every call.
+    for formula in [
+        "=SUM(MAP(SEQUENCE(400),LAMBDA(x,CRITBINOM(1E9,0.5,0.5))))",
+        "=SUM(CRITBINOM(1E9,0.5,SEQUENCE(400)/1000))",
+    ] {
+        let mut engine = engine_with(deadline(Duration::from_secs(600)), formula);
+        let token = CancelToken::new();
+        let remote = token.clone();
+        let canceller = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            remote.cancel();
+        });
+        let started = Instant::now();
+        let error = engine
+            .evaluate_all_cancellable(token)
+            .expect_err("a cancelled request fails");
+        let elapsed = started.elapsed();
+        canceller.join().unwrap();
+        assert_eq!(
+            error.kind,
+            ExcelErrorKind::Cancelled,
+            "{formula}: {error:?}"
+        );
+        assert!(
+            elapsed < PROMPT,
+            "{formula} ran {elapsed:?} after cancellation"
+        );
+    }
+}
+
+#[test]
+fn the_data_table_function_is_a_name_error_until_a_loader_enables_it() {
+    // #684: the name was matched in the interpreter for any formula.
+    for formula in [
+        "=_FZ_XLSX_DATA_TABLE(B1,C1,D1)",
+        "=_FZ_XLSX_DATA_TABLE(B1,C1,D1)+_FZ_XLSX_DATA_TABLE(B1,C1,D1)",
+        "=SUM(_FZ_XLSX_DATA_TABLE(B1,C1,D1,C2,D2))",
+    ] {
+        let value = eval_a1(formula);
+        assert!(
+            is_error(&value, ExcelErrorKind::Name),
+            "{formula}: {value:?}"
+        );
+    }
+
+    // Enabled, a table whose header is its own cell is circular at once: two
+    // calls used to start 2^32 trials before the depth limit ended them.
+    let mut engine = engine_with(deadline(Duration::from_secs(60)), "=B1+1");
+    engine.enable_what_if_tables();
+    engine
+        .set_cell_formula(
+            "Sheet1",
+            1,
+            2,
+            parse("=_FZ_XLSX_DATA_TABLE(A1,C1,D1)+_FZ_XLSX_DATA_TABLE(A1,C1,D1)").unwrap(),
+        )
+        .unwrap();
+    let started = Instant::now();
+    engine.evaluate_all().unwrap();
+    assert!(started.elapsed() < PROMPT, "ran {:?}", started.elapsed());
+    for (row, col) in [(1, 1), (1, 2)] {
+        let value = engine.get_cell_value("Sheet1", row, col);
+        assert!(
+            matches!(&value, Some(LiteralValue::Error(e)) if e.kind == ExcelErrorKind::Circ),
+            "{value:?}"
+        );
+    }
+
+    // A table that reads another cell still evaluates: B1 is `2*D1` with D1
+    // taking C1's value.
+    let mut engine = engine_with(
+        EvaluationBudgets::default(),
+        "=_FZ_XLSX_DATA_TABLE(B1,C1,D1)",
+    );
+    engine.enable_what_if_tables();
+    engine
+        .set_cell_formula("Sheet1", 1, 2, parse("=2*D1").unwrap())
+        .unwrap();
+    engine
+        .set_cell_value("Sheet1", 1, 3, LiteralValue::Number(21.0))
+        .unwrap();
+    engine
+        .set_cell_value("Sheet1", 1, 4, LiteralValue::Number(1.0))
+        .unwrap();
+    engine.evaluate_all().unwrap();
+    assert_eq!(
+        engine.get_cell_value("Sheet1", 1, 1),
+        Some(LiteralValue::Number(42.0))
+    );
+    assert_eq!(
+        engine.get_cell_value("Sheet1", 1, 2),
+        Some(LiteralValue::Number(2.0))
+    );
+}
+
+/// 60,000 distinct formulas with their graph built: planning the first
+/// evaluation takes seconds in a debug build.
+const PLANNED_ROWS: u32 = 60_000;
+
+fn planned_operands(row: u32) -> (u32, u32, u32) {
+    (
+        (row * 7) % PLANNED_ROWS + 1,
+        (row * 13) % PLANNED_ROWS + 1,
+        row % 23 + 1,
+    )
+}
+
+fn planned_engine() -> Engine<TestWorkbook> {
+    let config = EvalConfig {
+        defer_graph_building: true,
+        ..EvalConfig::default()
+    };
+    let mut engine = Engine::new(TestWorkbook::default(), config);
+    for row in 1..=PLANNED_ROWS {
+        engine
+            .set_cell_value("Sheet1", row, 2, LiteralValue::Number(row as f64))
+            .unwrap();
+        let (b, c, k) = planned_operands(row);
+        engine.stage_formula_text("Sheet1", row, 1, format!("=B{b}+B{c}*{k}"));
+    }
+    engine.build_graph_all().unwrap();
+    engine
+}
+
+fn assert_planned_values(engine: &Engine<TestWorkbook>) {
+    for row in (1..=PLANNED_ROWS).step_by(997).chain([PLANNED_ROWS]) {
+        let (b, c, k) = planned_operands(row);
+        assert_eq!(
+            engine.get_cell_value("Sheet1", row, 1),
+            Some(LiteralValue::Number((b + c * k) as f64)),
+            "A{row}"
+        );
+    }
+}
+
+/// Far below the unchecked planning time of [`planned_engine`] (about 5 s
+/// in a debug build), far above a 300 ms stop plus its unwinding.
+const PLANNING_STOP: Duration = Duration::from_millis(2500);
+
+#[test]
+fn a_deadline_stops_authority_planning_part_way() {
+    // The planner refined every owner and built the whole topology before
+    // anything checked the deadline again.
+    let mut engine = planned_engine();
+    engine.set_evaluation_budgets_for_test(deadline(Duration::from_millis(300)));
+    let started = Instant::now();
+    let error = engine.evaluate_all().expect_err("deadline");
+    let elapsed = started.elapsed();
+    assert_eq!(
+        resource_reason(&error),
+        Some(ResourceExhaustionReason::Deadline),
+        "{error:?}"
+    );
+    assert!(
+        elapsed < PLANNING_STOP,
+        "ran {elapsed:?} past a 300 ms deadline"
+    );
+    engine.set_evaluation_budgets_for_test(EvaluationBudgets::default());
+    engine.evaluate_all().unwrap();
+    assert_planned_values(&engine);
+}
+
+#[test]
+fn a_cancel_token_stops_authority_planning_part_way() {
+    let mut engine = planned_engine();
+    let token = CancelToken::new();
+    let remote = token.clone();
+    let canceller = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        remote.cancel();
+    });
+    let started = Instant::now();
+    let error = engine
+        .evaluate_all_cancellable(token)
+        .expect_err("cancelled");
+    let elapsed = started.elapsed();
+    canceller.join().unwrap();
+    assert_eq!(error.kind, ExcelErrorKind::Cancelled, "{error:?}");
+    assert!(
+        elapsed < PLANNING_STOP,
+        "ran {elapsed:?} after cancellation"
+    );
+    engine.evaluate_all().unwrap();
+    assert_planned_values(&engine);
+}
+
+#[test]
+fn a_deadline_stops_a_graph_build_while_it_parses_and_restores_the_staged_formulas() {
+    // #682: parsing 100,000 staged formulas takes far longer than 20 ms, and
+    // nothing checked the deadline until the whole graph was built.
+    const FORMULAS: u32 = 100_000;
+    let mut config =
+        EvalConfig::default().with_evaluation_budgets(deadline(Duration::from_millis(20)));
+    config.defer_graph_building = true;
+    let mut engine = Engine::new(TestWorkbook::default(), config);
+    let _ = engine.add_sheet("Sheet1");
+    for row in 0..FORMULAS {
+        // Distinct texts: none is answered from the parse cache.
+        engine.stage_formula_text(
+            "Sheet1",
+            row + 1,
+            1,
+            format!(
+                "=B{}+C{}*{}+D{}",
+                row + 1,
+                row % 977 + 1,
+                row + 2,
+                row % 13 + 1
+            ),
+        );
+    }
+    let before = engine.baseline_stats();
+    let error = engine.evaluate_all().expect_err("deadline");
+    assert_eq!(
+        resource_reason(&error),
+        Some(ResourceExhaustionReason::Deadline),
+        "{error:?}"
+    );
+    // The build stopped: every formula is still staged and nothing was added.
+    assert_eq!(engine.staged_formula_count(), FORMULAS as usize);
+    let after = engine.baseline_stats();
+    assert_eq!(after.graph_vertex_count, before.graph_vertex_count);
+    assert_eq!(after.graph_edge_count, before.graph_edge_count);
+}
+
+#[test]
+fn a_cancel_token_stops_a_graph_build_while_it_parses_and_restores_the_staged_formulas() {
+    // Parsing checked the deadline but not the request's cancel token: a
+    // cancelled request parsed and built the whole graph before it stopped.
+    const FORMULAS: u32 = 100_000;
+    let config = EvalConfig {
+        defer_graph_building: true,
+        ..EvalConfig::default()
+    };
+    let mut engine = Engine::new(TestWorkbook::default(), config);
+    let _ = engine.add_sheet("Sheet1");
+    for row in 0..FORMULAS {
+        engine.stage_formula_text(
+            "Sheet1",
+            row + 1,
+            1,
+            format!(
+                "=B{}+C{}*{}+D{}",
+                row + 1,
+                row % 977 + 1,
+                row + 2,
+                row % 13 + 1
+            ),
+        );
+    }
+    let before = engine.baseline_stats();
+    let token = CancelToken::new();
+    let remote = token.clone();
+    let canceller = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(20));
+        remote.cancel();
+    });
+    let error = engine
+        .evaluate_all_cancellable(token)
+        .expect_err("cancelled");
+    canceller.join().unwrap();
+    assert_eq!(error.kind, ExcelErrorKind::Cancelled, "{error:?}");
+    // The build stopped: every formula is still staged and nothing was added.
+    assert_eq!(engine.staged_formula_count(), FORMULAS as usize);
+    let after = engine.baseline_stats();
+    assert_eq!(after.graph_vertex_count, before.graph_vertex_count);
+    assert_eq!(after.graph_edge_count, before.graph_edge_count);
+    engine.evaluate_all().unwrap();
+    assert_eq!(engine.staged_formula_count(), 0);
+}
+
+#[test]
+fn a_deadline_stops_between_expensive_calls_whatever_the_array_size() {
+    // #681, and the same for a scalar function lifted over an array: each
+    // CRITBINOM call here takes a noticeable fraction of a second, and 400
+    // of them were not interrupted because 400 is fewer than 4,096.
+    for formula in [
+        "=SUM(MAP(SEQUENCE(400),LAMBDA(x,CRITBINOM(1E9,0.5,0.5))))",
+        "=SUM(BYROW(SEQUENCE(400),LAMBDA(r,CRITBINOM(1E9,0.5,0.5))))",
+        "=REDUCE(0,SEQUENCE(400),LAMBDA(a,x,a+CRITBINOM(1E9,0.5,0.5)))",
+        "=SUM(CRITBINOM(1E9,0.5,SEQUENCE(400)/1000))",
+        "=IFERROR(SUM(CRITBINOM(1E9,0.5,SEQUENCE(400)/1000)),0)",
+    ] {
+        let mut engine = engine_with(deadline(Duration::from_millis(150)), formula);
+        let started = Instant::now();
+        let error = engine
+            .evaluate_all()
+            .expect_err("a request past its deadline fails");
+        let elapsed = started.elapsed();
+        assert_eq!(
+            resource_reason(&error),
+            Some(ResourceExhaustionReason::Deadline),
+            "{formula}: {error:?}"
+        );
+        assert!(
+            elapsed < PROMPT,
+            "{formula} ran {elapsed:?} past a 150 ms deadline"
+        );
+    }
+    // Lifting is unchanged when nothing stops it.
+    assert_eq!(
+        eval_a1("=SUM(ABS(SEQUENCE(100)-50))"),
+        LiteralValue::Number(2500.0)
+    );
+    assert_eq!(
+        eval_a1("=SUM(LEN(REPT(\"a\",SEQUENCE(10))))"),
+        LiteralValue::Number(55.0)
+    );
+}
+
+// A graph build stopped at its deadline keeps its progress (follow-up to
+// #682). The stop restores every staged formula and leaves the graph
+// untouched, but keeps what it parsed; the next request of the same staged
+// formulas resumes there, so a caller that retries with the same deadline
+// finishes the build instead of repeating its first part.
+
+/// Staged formulas that take seconds to parse in a debug build and
+/// milliseconds to plan and evaluate: each carries an untaken `IF` branch
+/// of 40 terms.
+const SLOW_ROWS: u32 = 10_000;
+
+fn slow_staged_engine(budgets: EvaluationBudgets) -> Engine<TestWorkbook> {
+    let config = EvalConfig {
+        defer_graph_building: true,
+        ..EvalConfig::default()
+    }
+    .with_evaluation_budgets(budgets);
+    let mut engine = Engine::new(TestWorkbook::default(), config);
+    let untaken = vec!["1"; 40].join("+");
+    for row in 1..=SLOW_ROWS {
+        engine
+            .set_cell_value("Sheet1", row, 2, LiteralValue::Number(row as f64))
+            .unwrap();
+        let (b, k) = slow_operands(row);
+        engine.stage_formula_text("Sheet1", row, 1, format!("=IF(TRUE,B{b}*{k},{untaken})"));
+    }
+    engine
+}
+
+fn slow_operands(row: u32) -> (u32, u32) {
+    ((row * 7) % SLOW_ROWS + 1, row % 23 + 1)
+}
+
+fn assert_slow_values(engine: &Engine<TestWorkbook>) {
+    for row in 1..=SLOW_ROWS {
+        let (b, k) = slow_operands(row);
+        assert_eq!(
+            engine.get_cell_value("Sheet1", row, 1),
+            Some(LiteralValue::Number((b * k) as f64)),
+            "A{row}"
+        );
+    }
+}
+
+/// Requests that stop while preparing, at most: each one parses at least
+/// one check interval (1,024 formulas) past its first check.
+const MAX_PREPARING_STOPS: usize = (SLOW_ROWS as usize).div_ceil(1024);
+
+/// Drives `request` until it succeeds. Every failure must be a deadline
+/// stop that returned promptly, and at most [`MAX_PREPARING_STOPS`] of them
+/// may leave formulas staged.
+fn retry_until_built(
+    engine: &mut Engine<TestWorkbook>,
+    mut request: impl FnMut(&mut Engine<TestWorkbook>) -> Result<bool, ExcelError>,
+) -> usize {
+    let mut preparing_stops = 0;
+    for _ in 0..MAX_PREPARING_STOPS + 20 {
+        let started = Instant::now();
+        let result = request(engine);
+        let elapsed = started.elapsed();
+        match result {
+            Ok(true) => return preparing_stops,
+            Ok(false) => {}
+            Err(error) => {
+                assert_eq!(
+                    resource_reason(&error),
+                    Some(ResourceExhaustionReason::Deadline),
+                    "{error:?}"
+                );
+                assert!(elapsed < PROMPT, "ran {elapsed:?}");
+            }
+        }
+        if engine.staged_formula_count() > 0 {
+            assert_eq!(engine.graph.formula_vertex_count(), 0);
+            preparing_stops += 1;
+            assert!(
+                preparing_stops <= MAX_PREPARING_STOPS,
+                "{preparing_stops} requests stopped while preparing, \
+                 {} formulas still staged",
+                engine.staged_formula_count()
+            );
+        }
+    }
+    panic!("not complete after {} requests", MAX_PREPARING_STOPS + 20);
+}
+
+#[test]
+fn repeated_requests_with_a_deadline_shorter_than_the_build_complete_it() {
+    let mut engine = slow_staged_engine(deadline(Duration::from_secs(1)));
+    let preparing_stops =
+        retry_until_built(&mut engine, |engine| engine.evaluate_all().map(|_| true));
+    // The deadline is shorter than the build: several requests stopped
+    // while preparing, and the requests that followed continued from them.
+    assert!(preparing_stops >= 2, "{preparing_stops}");
+    assert_eq!(engine.staged_formula_count(), 0);
+    assert_eq!(engine.kept_staged_preparation(), None);
+    assert_slow_values(&engine);
+}
+
+#[test]
+fn resumable_steps_with_a_deadline_shorter_than_the_build_complete_it() {
+    use crate::engine::{EvaluationProgress, EvaluationStop};
+    let mut engine = slow_staged_engine(deadline(Duration::from_secs(1)));
+    let preparing_stops = retry_until_built(&mut engine, |engine| {
+        engine
+            .evaluate_all_until(EvaluationStop::after(Duration::from_millis(30)))
+            .map(|progress| matches!(progress, EvaluationProgress::Complete(_)))
+    });
+    assert!(preparing_stops >= 2, "{preparing_stops}");
+    assert_slow_values(&engine);
+}
+
+#[test]
+fn explicit_recalc_jobs_with_a_deadline_shorter_than_the_build_complete_it() {
+    use crate::engine::{EvaluationStop, RecalcJobOptions, StepPhase};
+    let mut engine = slow_staged_engine(deadline(Duration::from_secs(1)));
+    let preparing_stops = retry_until_built(&mut engine, |engine| {
+        // A hard stop ends the job; the caller starts the next one.
+        if !engine.has_active_recalc_job() {
+            engine.begin_recalc(RecalcJobOptions::default()).unwrap();
+        }
+        match engine.step_recalc(EvaluationStop::after(Duration::from_millis(30))) {
+            Ok(report) => Ok(report.phase == StepPhase::Finished),
+            Err(crate::engine::RecalcJobError::Evaluation(error)) => Err(error),
+            Err(other) => panic!("{other:?}"),
+        }
+    });
+    assert!(preparing_stops >= 2, "{preparing_stops}");
+    assert_slow_values(&engine);
+}
+
+/// Distinct formulas (no two are relative copies, so none share a family):
+/// each reads one cell of column B and one of column C.
+const STAGED_ROWS: u32 = 20_000;
+
+fn staged_operands(row: u32) -> (u32, u32, u32) {
+    (
+        (row * 7) % STAGED_ROWS + 1,
+        (row * 13) % STAGED_ROWS + 1,
+        row % 23 + 1,
+    )
+}
+
+fn staged_engine(budgets: EvaluationBudgets) -> Engine<TestWorkbook> {
+    let config = EvalConfig {
+        defer_graph_building: true,
+        ..EvalConfig::default()
+    }
+    .with_evaluation_budgets(budgets);
+    let mut engine = Engine::new(TestWorkbook::default(), config);
+    for row in 1..=STAGED_ROWS {
+        engine
+            .set_cell_value("Sheet1", row, 2, LiteralValue::Number(row as f64))
+            .unwrap();
+        engine
+            .set_cell_value("Sheet1", row, 3, LiteralValue::Number(2.0 * row as f64))
+            .unwrap();
+        let (b, c, k) = staged_operands(row);
+        engine.stage_formula_text("Sheet1", row, 1, format!("=B{b}+C{c}*{k}"));
+    }
+    engine
+}
+
+/// Two engines over [`staged_engine`] with `setup` applied, each with 45
+/// malformed formulas: the first after a 50 ms request that stopped while
+/// preparing and kept what it prepared, the second never stopped.
+fn stopped_and_unstopped(
+    setup: impl Fn(&mut Engine<TestWorkbook>),
+) -> (Engine<TestWorkbook>, Engine<TestWorkbook>) {
+    let engines = [
+        deadline(Duration::from_millis(50)),
+        EvaluationBudgets::default(),
+    ]
+    .map(|budgets| {
+        let mut engine = staged_engine(budgets);
+        engine.config.formula_parse_policy = crate::engine::FormulaParsePolicy::CoerceToError;
+        for row in (1..=STAGED_ROWS).step_by(450) {
+            engine.stage_formula_text("Sheet1", row, 1, format!("=SUM(B{row}"));
+        }
+        setup(&mut engine);
+        engine
+    });
+    let [mut stopped, unstopped] = engines;
+    stopped
+        .evaluate_all()
+        .expect_err("a request past its deadline fails");
+    assert_eq!(stopped.staged_formula_count(), STAGED_ROWS as usize);
+    assert_eq!(stopped.graph.formula_vertex_count(), 0);
+    let kept = stopped.kept_staged_preparation().expect("kept");
+    assert!(kept < STAGED_ROWS as usize, "{kept}");
+    stopped.set_evaluation_budgets_for_test(EvaluationBudgets::default());
+    (stopped, unstopped)
+}
+
+fn assert_same_column_a(left: &Engine<TestWorkbook>, right: &Engine<TestWorkbook>) {
+    for row in 1..=STAGED_ROWS {
+        assert_eq!(
+            left.get_cell_value("Sheet1", row, 1),
+            right.get_cell_value("Sheet1", row, 1),
+            "A{row}"
+        );
+    }
+}
+
+#[test]
+fn a_resumed_graph_build_matches_one_that_never_stopped() {
+    let (mut resumed, mut built) = stopped_and_unstopped(|_| {});
+    resumed.evaluate_all().unwrap();
+    built.evaluate_all().unwrap();
+    assert_eq!(resumed.kept_staged_preparation(), None);
+    // Each parse diagnostic once, in order, including those of the formulas
+    // the stopped request prepared.
+    assert_eq!(built.formula_parse_diagnostics().len(), 45);
+    assert_eq!(
+        resumed.formula_parse_diagnostics(),
+        built.formula_parse_diagnostics()
+    );
+    assert_same_column_a(&resumed, &built);
+    for engine in [&mut resumed, &mut built] {
+        engine
+            .set_cell_value("Sheet1", 7, 2, LiteralValue::Number(-3.0))
+            .unwrap();
+        engine.evaluate_all().unwrap();
+    }
+    assert_same_column_a(&resumed, &built);
+}
+
+#[test]
+fn a_kept_graph_build_preparation_is_dropped_when_a_staged_formula_changes() {
+    let (mut resumed, mut built) = stopped_and_unstopped(|_| {});
+    // Row 5 was prepared by the stopped request.
+    for engine in [&mut resumed, &mut built] {
+        engine.stage_formula_text("Sheet1", 5, 1, "=B1*1000".to_string());
+    }
+    assert_eq!(resumed.kept_staged_preparation(), None);
+    resumed.evaluate_all().unwrap();
+    built.evaluate_all().unwrap();
+    assert_eq!(
+        resumed.get_cell_value("Sheet1", 5, 1),
+        Some(LiteralValue::Number(1000.0))
+    );
+    assert_same_column_a(&resumed, &built);
+}
+
+#[test]
+fn a_graph_build_resumed_after_sheets_change_matches_one_that_never_stopped() {
+    // Row 3, prepared by the stopped request, reads a sheet that is renamed
+    // after the stop, and row 4 one that is added after it.
+    let (mut resumed, mut built) = stopped_and_unstopped(|engine| {
+        engine.add_sheet("Old").unwrap();
+        engine
+            .set_cell_value("Old", 1, 1, LiteralValue::Number(7.0))
+            .unwrap();
+        engine.stage_formula_text("Sheet1", 3, 1, "=Old!A1".to_string());
+        engine.stage_formula_text("Sheet1", 4, 1, "=Late!A1".to_string());
+    });
+    assert!(resumed.kept_staged_preparation().is_some());
+    for engine in [&mut resumed, &mut built] {
+        let old = engine.graph.sheet_id("Old").unwrap();
+        engine.rename_sheet(old, "Renamed").unwrap();
+        engine.add_sheet("Late").unwrap();
+        engine
+            .set_cell_value("Late", 1, 1, LiteralValue::Number(9.0))
+            .unwrap();
+    }
+    resumed.evaluate_all().unwrap();
+    built.evaluate_all().unwrap();
+    assert_same_column_a(&resumed, &built);
+}
+
+#[test]
+fn evaluate_cell_after_a_stopped_graph_build_then_evaluate_all_are_correct() {
+    let (mut resumed, mut built) = stopped_and_unstopped(|_| {});
+    let (b, c, k) = staged_operands(5);
+    assert_eq!(
+        resumed.evaluate_cell("Sheet1", 5, 1).unwrap(),
+        Some(LiteralValue::Number(b as f64 + 2.0 * c as f64 * k as f64))
+    );
+    resumed.evaluate_all().unwrap();
+    built.evaluate_all().unwrap();
+    assert_same_column_a(&resumed, &built);
+}
+
+#[test]
+fn a_kept_graph_build_preparation_is_not_used_after_its_parse_policy_changes() {
+    use crate::engine::FormulaParsePolicy;
+    // Row 2, prepared by the stopped request as an error value, is a parse
+    // error once the policy is strict, as in a build that never stopped.
+    let mut engine = staged_engine(deadline(Duration::from_millis(50)));
+    engine.config.formula_parse_policy = FormulaParsePolicy::CoerceToError;
+    engine.stage_formula_text("Sheet1", 2, 1, "=SUM(B2".to_string());
+    engine
+        .evaluate_all()
+        .expect_err("a request past its deadline fails");
+    assert!(engine.kept_staged_preparation().is_some());
+    engine.set_evaluation_budgets_for_test(EvaluationBudgets::default());
+    engine.config.formula_parse_policy = FormulaParsePolicy::Strict;
+    let error = engine.evaluate_all().expect_err("strict parsing");
+    assert!(error.to_string().contains("Sheet1!A2"), "{error:?}");
+    assert_eq!(engine.staged_formula_count(), STAGED_ROWS as usize);
+    assert_eq!(engine.graph.formula_vertex_count(), 0);
+}
+
+#[test]
+fn cancelled_requests_keep_their_graph_build_progress() {
+    // A request cancelled while it parses keeps what it parsed, as a
+    // deadline stop does: retries cancelled at the same point complete.
+    let mut engine = slow_staged_engine(EvaluationBudgets::default());
+    let mut preparing_stops = 0;
+    for _ in 0..MAX_PREPARING_STOPS + 20 {
+        let token = CancelToken::new();
+        let remote = token.clone();
+        let canceller = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(1));
+            remote.cancel();
+        });
+        let started = Instant::now();
+        let result = engine.evaluate_all_cancellable(token);
+        let elapsed = started.elapsed();
+        canceller.join().unwrap();
+        match result {
+            Ok(_) => break,
+            Err(error) => {
+                assert_eq!(error.kind, ExcelErrorKind::Cancelled, "{error:?}");
+                assert!(elapsed < PROMPT, "ran {elapsed:?}");
+            }
+        }
+        if engine.staged_formula_count() > 0 {
+            assert_eq!(engine.graph.formula_vertex_count(), 0);
+            preparing_stops += 1;
+            assert!(
+                preparing_stops <= MAX_PREPARING_STOPS,
+                "{preparing_stops} requests stopped while preparing"
+            );
+        }
+    }
+    assert!(preparing_stops >= 2, "{preparing_stops}");
+    assert_eq!(engine.staged_formula_count(), 0);
+    assert_slow_values(&engine);
+}

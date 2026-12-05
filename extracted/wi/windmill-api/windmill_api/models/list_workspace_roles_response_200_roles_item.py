@@ -1,14 +1,16 @@
-from typing import TYPE_CHECKING, Any, Dict, List, Type, TypeVar
+from typing import TYPE_CHECKING, Any, Dict, List, Type, TypeVar, Union
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.list_workspace_roles_response_200_roles_item_source import ListWorkspaceRolesResponse200RolesItemSource
+from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.list_workspace_roles_response_200_roles_item_capabilities import (
         ListWorkspaceRolesResponse200RolesItemCapabilities,
     )
+    from ..models.list_workspace_roles_response_200_roles_item_mcp import ListWorkspaceRolesResponse200RolesItemMcp
 
 
 T = TypeVar("T", bound="ListWorkspaceRolesResponse200RolesItem")
@@ -23,6 +25,8 @@ class ListWorkspaceRolesResponse200RolesItem:
         capabilities (ListWorkspaceRolesResponse200RolesItemCapabilities):
         source (ListWorkspaceRolesResponse200RolesItemSource):
         overridden (bool):
+        mcp (Union[Unset, ListWorkspaceRolesResponse200RolesItemMcp]): The most a role's members may do through MCP,
+            whatever their token grants. Unset falls through to the layer below.
     """
 
     name: str
@@ -30,6 +34,7 @@ class ListWorkspaceRolesResponse200RolesItem:
     capabilities: "ListWorkspaceRolesResponse200RolesItemCapabilities"
     source: ListWorkspaceRolesResponse200RolesItemSource
     overridden: bool
+    mcp: Union[Unset, "ListWorkspaceRolesResponse200RolesItemMcp"] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -40,6 +45,9 @@ class ListWorkspaceRolesResponse200RolesItem:
         source = self.source.value
 
         overridden = self.overridden
+        mcp: Union[Unset, Dict[str, Any]] = UNSET
+        if not isinstance(self.mcp, Unset):
+            mcp = self.mcp.to_dict()
 
         field_dict: Dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -52,6 +60,8 @@ class ListWorkspaceRolesResponse200RolesItem:
                 "overridden": overridden,
             }
         )
+        if mcp is not UNSET:
+            field_dict["mcp"] = mcp
 
         return field_dict
 
@@ -60,6 +70,7 @@ class ListWorkspaceRolesResponse200RolesItem:
         from ..models.list_workspace_roles_response_200_roles_item_capabilities import (
             ListWorkspaceRolesResponse200RolesItemCapabilities,
         )
+        from ..models.list_workspace_roles_response_200_roles_item_mcp import ListWorkspaceRolesResponse200RolesItemMcp
 
         d = src_dict.copy()
         name = d.pop("name")
@@ -72,12 +83,20 @@ class ListWorkspaceRolesResponse200RolesItem:
 
         overridden = d.pop("overridden")
 
+        _mcp = d.pop("mcp", UNSET)
+        mcp: Union[Unset, ListWorkspaceRolesResponse200RolesItemMcp]
+        if isinstance(_mcp, Unset):
+            mcp = UNSET
+        else:
+            mcp = ListWorkspaceRolesResponse200RolesItemMcp.from_dict(_mcp)
+
         list_workspace_roles_response_200_roles_item = cls(
             name=name,
             label=label,
             capabilities=capabilities,
             source=source,
             overridden=overridden,
+            mcp=mcp,
         )
 
         list_workspace_roles_response_200_roles_item.additional_properties = d

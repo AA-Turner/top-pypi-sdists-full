@@ -1,6 +1,7 @@
 //! Event types and channel helpers for the daemon event loop.
 
 use std::{
+    collections::VecDeque,
     sync::{Arc, atomic::AtomicU64},
     time::Duration,
 };
@@ -120,6 +121,10 @@ impl Event {
     }
 }
 
+/// Point-in-time values for one subscription. Share the immutable payloads
+/// until the listener builds the corresponding wire events.
+pub(crate) type ParamReplay = VecDeque<Timestamped<(String, Arc<[u8]>)>>;
+
 #[derive(Debug)]
 #[allow(clippy::large_enum_variant)]
 pub enum DaemonNodeEvent {
@@ -129,6 +134,7 @@ pub enum DaemonNodeEvent {
     Subscribe {
         event_sender: mpsc::Sender<Timestamped<NodeEvent>>,
         pending_counter: Arc<AtomicU64>,
+        param_replay: oneshot::Sender<ParamReplay>,
         /// Notified whenever the subscribing listener takes an event out of
         /// `event_sender`'s channel (`RunningDataflow::drain_signals`).
         drained: Arc<crate::local_delivery::DrainSignal>,
@@ -236,6 +242,13 @@ pub(crate) const NODE_EVENT_CHANNEL_CAPACITY: usize = 1000;
 /// Headroom reserved for control events (Stop, InputClosed, etc.).
 pub(crate) const CONTROL_EVENT_HEADROOM: usize = 50;
 
+/// Free slots a receiver must have again before the daemon holds its
+/// backpressure producers for it after giving up on it (dora-rs/dora#3630).
+/// Well above [`CONTROL_EVENT_HEADROOM`]: data never takes that headroom, so a
+/// receiver marked `gave_up` has it free already and one take would clear the
+/// mark and re-arm the hold that just ran into the stall limit.
+pub(crate) const GAVE_UP_RECOVERY_ROOM: usize = NODE_EVENT_CHANNEL_CAPACITY / 2;
+
 /// Send a node event with timestamp. Returns Ok(true) if delivered,
 /// Ok(false) if dropped (channel full/headroom), Err if channel closed.
 #[allow(clippy::result_large_err)]
@@ -244,12 +257,22 @@ pub(crate) fn send_with_timestamp(
     event: NodeEvent,
     clock: &HLC,
 ) -> Result<bool, mpsc::error::SendError<Timestamped<NodeEvent>>> {
-    let is_control = !matches!(event, NodeEvent::Input { .. });
-    let msg = Timestamped {
-        inner: event,
-        timestamp: clock.new_timestamp(),
-    };
+    send_timestamped(
+        sender,
+        Timestamped {
+            inner: event,
+            timestamp: clock.new_timestamp(),
+        },
+    )
+}
 
+/// [`send_with_timestamp`] for an event that already has its timestamp.
+#[allow(clippy::result_large_err)]
+pub(crate) fn send_timestamped(
+    sender: &mpsc::Sender<Timestamped<NodeEvent>>,
+    msg: Timestamped<NodeEvent>,
+) -> Result<bool, mpsc::error::SendError<Timestamped<NodeEvent>>> {
+    let is_control = !matches!(msg.inner, NodeEvent::Input { .. });
     if !is_control && sender.capacity() < CONTROL_EVENT_HEADROOM {
         tracing::warn!(
             "event channel low on capacity, dropping data event to preserve control headroom"

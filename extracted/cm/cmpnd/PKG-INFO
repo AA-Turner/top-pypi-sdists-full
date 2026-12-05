@@ -1,7 +1,8 @@
 Metadata-Version: 2.5
 Name: cmpnd
-Version: 0.134.0
+Version: 0.137.0
 Summary: DSPy observability and deployment SDK for cmpnd
+Project-URL: Source Commit, https://github.com/cmpnd-ai/cmpnd-platform/commit/148fd5ed2c61e8cbdccdf2ba08c27397979e877e
 Project-URL: Homepage, https://cmpnd.ai
 Author-email: cmpnd <hello@cmpnd.ai>
 License: MIT
@@ -63,6 +64,9 @@ deployments and optimization runs under that name.
 ```bash
 uv add cmpnd      # or: pip install cmpnd
 ```
+
+[`docs/upgrading.md`](docs/upgrading.md) covers upgrading: the oldest release
+the server supports, and the call that replaces each removed one.
 
 The interactive `cmpnd` shell uses IPython when you install the `shell` extra:
 `uv add 'cmpnd[shell]'` or `pip install 'cmpnd[shell]'`. The plain install

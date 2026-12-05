@@ -6,29 +6,35 @@ dependencies. A new project has none yet, so `init` can write them all.
 
 from __future__ import annotations
 
+import json
+import posixpath
 import re
+import shutil
+import tomllib
+from fnmatch import fnmatchcase
 from importlib import resources
 from importlib.metadata import version
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from string import Template
 
 from packaging.version import InvalidVersion, Version
 
+from mistralai.agents._cli_commands.init.model import DEFAULT_MODEL
 from mistralai.vibe_agents.sdk.app import dockerfile
 
 DISTRIBUTION = "mistralai-agents"
-# Every extra, so each quickstart step works on the project. `cli` is left out: it only keeps an old
-# spelling resolving, and adds nothing the package does not already install.
-EXTRAS = ("bashkit", "sessions-client", "koyeb")
+# Every extra, so each quickstart step works on the project. `cli`, `sessions-client` and `koyeb` are left out: they
+# only keep old pins resolving, and add nothing the other extras and the package do not already install.
+EXTRAS = ("bashkit", "cloud")
 REQUIRES_PYTHON = ">=3.12,<3.15"
 # The packages a user's uv `exclude-newer` cutoff can hide on the day of a release: the SDK, and the
 # harness it pins exactly. Keep this in step with the `mistralai-vibe-harness==` pin in pyproject.toml.
 EXCLUDE_NEWER_EXEMPT = (DISTRIBUTION, "mistralai-vibe-harness")
 
-DOCS_URL = "https://docs-internal-frameworks.mistral.ai/agents-sdk"
+DOCS_URL = "https://docs.mistral.ai/studio/agents/overview"
 
-# The control plane's agent name rule (AGENT_NAME_PATTERN in agents_controller), which a folder and a
-# Python project name also accept: lowercase letters, digits and hyphens, a letter or digit at both ends.
+# The control plane's agent name rule, which a folder and a Python project name also accept: lowercase
+# letters, digits and hyphens, a letter or digit at both ends.
 _NAME = re.compile(r"^[a-z0-9](?:[-a-z0-9]*[a-z0-9])?$")
 _NAME_MAX_LENGTH = 63
 # Windows reserves these names for devices, in any case, so it cannot create a folder with one.
@@ -58,6 +64,61 @@ def check_folder(folder: Path) -> None:
         raise ProjectError(f"{folder} exists and is not a folder. Choose another name.")
     if folder.is_dir() and any(folder.iterdir()):
         raise ProjectError(f"{folder} is not empty. `agents init` only creates a new project; choose another name.")
+
+
+def check_workspace(folder: Path) -> None:
+    """Refuse a folder that an enclosing uv workspace, such as a monorepo checkout, takes in as a member.
+
+    uv locks a workspace's members in one uv.lock at its root, but `agents deploy` builds from the
+    project's own. A workspace root takes in every folder its `[tool.uv.workspace]` members cover and its
+    excludes do not, whatever pyproject.toml lies in between, so every enclosing workspace counts.
+    """
+    target = folder.resolve()
+    for root in target.parents:
+        workspace = _workspace(root / "pyproject.toml")
+        if workspace is None:
+            continue
+        relative = target.relative_to(root)
+        if _matches_any(relative.parts, workspace.get("members")) and not _matches_any(
+            relative.parts, workspace.get("exclude")
+        ):
+            raise ProjectError(
+                f"{folder} would be a member of the uv workspace of {root / 'pyproject.toml'}, which locks its "
+                f"members at its root, but `agents deploy` builds from the project's own uv.lock. Add \""
+                f'{relative.as_posix()}" to `exclude` under [tool.uv.workspace] there, then run `agents init` again.'
+            )
+
+
+def _workspace(pyproject: Path) -> dict[str, object] | None:
+    """The `[tool.uv.workspace]` table of a pyproject.toml, or None. `uv lock` reports a file it cannot read."""
+    try:
+        table: object = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # ValueError covers TOMLDecodeError and UnicodeDecodeError
+        return None
+    for key in ("tool", "uv", "workspace"):
+        if not isinstance(table, dict):
+            return None
+        table = table.get(key)
+    return table if isinstance(table, dict) else None
+
+
+def _matches_any(parts: tuple[str, ...], patterns: object) -> bool:
+    if not isinstance(patterns, list):
+        return False
+    return any(
+        _matches(parts, PurePosixPath(posixpath.normpath(pattern)).parts)
+        for pattern in patterns
+        if isinstance(pattern, str)
+    )
+
+
+def _matches(parts: tuple[str, ...], pattern: tuple[str, ...]) -> bool:
+    """Whether a path relative to a workspace root matches a members glob, one path component at a time."""
+    if not pattern:
+        return not parts
+    if pattern[0] == "**":
+        return any(_matches(parts[start:], pattern[1:]) for start in range(len(parts) + 1))
+    return bool(parts) and fnmatchcase(parts[0], pattern[0]) and _matches(parts[1:], pattern[1:])
 
 
 def sdk_version() -> str:
@@ -102,12 +163,6 @@ def pyproject_toml(name: str, sdk: str, *, exempt_from_exclude_newer: bool) -> s
         ]
     if uv:
         lines += ["", "[tool.uv]", *uv]
-    lines += [
-        "",
-        "# The project is a workspace of its own, so `uv lock` writes its uv.lock here even inside another",
-        "# uv workspace, such as a monorepo checkout.",
-        "[tool.uv.workspace]",
-    ]
     return "\n".join(lines) + "\n"
 
 
@@ -115,17 +170,41 @@ def _template(template: str, **values: str) -> str:
     return Template(_TEMPLATES.joinpath(template).read_text(encoding="utf-8")).substitute(values)
 
 
-def write(folder: Path, name: str, sdk: str, *, exempt_from_exclude_newer: bool) -> list[str]:
+def _key_source(install_host: str | None) -> str:
+    if install_host is None:
+        return "a key from Studio's [API keys](https://console.mistral.ai/api-keys)\npage"
+    return f"an API key of `{install_host}`"
+
+
+def main_py(name: str, model: str) -> str:
+    return _template("main.py.tmpl", name=name, model=json.dumps(model))
+
+
+def write(
+    folder: Path, name: str, sdk: str, *, exempt_from_exclude_newer: bool, install_host: str | None = None
+) -> list[str]:
     """Write the project's files in `folder`, which `check_folder` accepted, and return their names."""
     files = {
         "pyproject.toml": pyproject_toml(name, sdk, exempt_from_exclude_newer=exempt_from_exclude_newer),
         dockerfile.PYTHON_VERSION_FILE: f"{dockerfile.DEFAULT_PYTHON_VERSION}\n",
-        "main.py": _template("main.py.tmpl", name=name),
+        "main.py": main_py(name, DEFAULT_MODEL),
         ".gitignore": _template("gitignore.tmpl"),
-        "README.md": _template("README.md.tmpl", name=name, docs_url=DOCS_URL),
+        "README.md": _template("README.md.tmpl", name=name, docs_url=DOCS_URL, key_source=_key_source(install_host)),
     }
     folder.mkdir(parents=True, exist_ok=True)
     for file_name, content in files.items():
         (folder / file_name).write_text(content, encoding="utf-8")
     dockerfile.write(folder / "Dockerfile")
     return [*files, "Dockerfile"]
+
+
+def discard(folder: Path, *, created: bool) -> None:
+    """Remove what `init` wrote in `folder`, which `check_folder` found empty, and the folder if `init` created it."""
+    if created:
+        shutil.rmtree(folder)
+        return
+    for child in folder.iterdir():
+        if child.is_dir() and not child.is_symlink():
+            shutil.rmtree(child)
+        else:
+            child.unlink()

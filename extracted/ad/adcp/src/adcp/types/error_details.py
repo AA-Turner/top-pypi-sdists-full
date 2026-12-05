@@ -17,17 +17,19 @@ A nested name that two error-details schemas both define carries the
 defining file in its name (``ScopeFromRateLimited``) instead of a bare one.
 
 Auto-generated from the generated domain tree. DO NOT EDIT MANUALLY.
-Generation date: 2026-10-04 18:45:15 UTC
+Generation date: 2026-11-13 21:42:25 UTC
 """
 
 # ruff: noqa: E501, I001
 from __future__ import annotations
 
+from adcp.types.domains.core.account_candidate import AccountCandidate
 from adcp.types.domains.core.brand_key import BrandKey
 from adcp.types.domains.core.canonical_account_ref import (
     CanonicalAccountReference1,
     CanonicalAccountReference2,
 )
+from adcp.types.domains.core.creative_review_sla import Clock, CreativeReviewSla
 from adcp.types.domains.core.downstream_connection_requirement import (
     ConnectionType,
     DownstreamConnectionRequirement,
@@ -56,6 +58,8 @@ from adcp.types.domains.core.sla_window import SlaWindow
 from adcp.types.domains.enums.action_not_allowed_reason import ActionNotAllowedReason
 from adcp.types.domains.enums.billing_party import BillingParty
 from adcp.types.domains.enums.catalog_type import CatalogType
+from adcp.types.domains.enums.creative_change_kind import CreativeChangeKind
+from adcp.types.domains.enums.creative_merge_rejection_reason import CreativeMergeRejectionReason
 from adcp.types.domains.enums.event_type import EventType
 from adcp.types.domains.enums.macro_dialect import MacroDialectFamily
 from adcp.types.domains.enums.macro_mapping_status import MacroMappingStatus
@@ -65,7 +69,7 @@ from adcp.types.domains.enums.macro_resolver import MacroProcessingActor
 from adcp.types.domains.enums.media_buy_action_mode import MediaBuyActionMode
 from adcp.types.domains.enums.media_buy_valid_action import MediaBuyValidAction
 from adcp.types.domains.enums.seller_policy_decline_reason import SellerPolicyDeclineReason
-from adcp.types.domains.enums.universal_macro import UniversalMacro
+from adcp.types.domains.enums.universal_macro import UniversalMacro, UniversalMacro3
 from adcp.types.domains.enums.vast_version import VastVersion
 from adcp.types.domains.error_details.accessibility_violation import (
     AccessibilityViolationDetails,
@@ -73,10 +77,14 @@ from adcp.types.domains.error_details.accessibility_violation import (
     FailureKind1,
     Violation,
 )
+from adcp.types.domains.error_details.account_ambiguous import AccountAmbiguousDetails
 from adcp.types.domains.error_details.account_moved import AccountMovedDetails
 from adcp.types.domains.error_details.account_setup_required import AccountSetupRequiredDetails
 from adcp.types.domains.error_details.action_not_allowed import ActionNotAllowedDetails
-from adcp.types.domains.error_details.agent_permission_denied import AgentPermissionDeniedDetails
+from adcp.types.domains.error_details.agent_permission_denied import (
+    AgentPermissionDeniedDetails,
+    Reason as ReasonFromAgentPermissionDenied,
+)
 from adcp.types.domains.error_details.audience_too_small import AudienceTooSmallDetails
 from adcp.types.domains.error_details.authorization_required import AuthorizationRequiredDetails
 from adcp.types.domains.error_details.billing_not_permitted_for_agent import (
@@ -86,8 +94,16 @@ from adcp.types.domains.error_details.billing_not_supported import (
     BillingNotSupportedDetails,
     Scope as ScopeFromBillingNotSupported,
 )
-from adcp.types.domains.error_details.budget_too_low import BudgetTooLowDetails
+from adcp.types.domains.error_details.budget_too_low import Basis, BudgetTooLowDetails
 from adcp.types.domains.error_details.conflict import ConflictDetails
+from adcp.types.domains.error_details.creative_live_update_unsupported import (
+    CreativeLiveUpdateUnsupportedDetails,
+    LivePackageId,
+)
+from adcp.types.domains.error_details.creative_merge_rejected import (
+    CreativeMergeRejectedDetails,
+    Rejection,
+)
 from adcp.types.domains.error_details.creative_rejected import CreativeRejectedDetails
 from adcp.types.domains.error_details.creative_representation_unresolved import (
     CreativeRepresentationUnresolvedDetails,
@@ -97,7 +113,7 @@ from adcp.types.domains.error_details.creative_revision_content_mismatch import 
 )
 from adcp.types.domains.error_details.execution_requirement_unmet import (
     ExecutionRequirementUnmetDetails,
-    Reason,
+    Reason as ReasonFromExecutionRequirementUnmet,
     UnmetRequirement,
 )
 from adcp.types.domains.error_details.governance_agent_not_accepted import (
@@ -123,8 +139,12 @@ from adcp.types.domains.error_details.stale_response import (
     Upstream,
 )
 from adcp.types.domains.error_details.unsupported_refinement_dimension import (
-    SupportedDimension,
+    SupportedDimension as SupportedDimensionFromUnsupportedRefinementDimension,
     UnsupportedRefinementDimensionDetails,
+)
+from adcp.types.domains.error_details.unsupported_targeting_dimension import (
+    SupportedDimension as SupportedDimensionFromUnsupportedTargetingDimension,
+    UnsupportedTargetingDimensionDetails,
 )
 from adcp.types.domains.error_details.vast_version_mismatch import (
     DocumentRole,
@@ -157,6 +177,8 @@ from adcp.types.domains.governance.accepted_governance_agents import (
 __all__ = [
     "AcceptedGovernanceAgents",
     "AccessibilityViolationDetails",
+    "AccountAmbiguousDetails",
+    "AccountCandidate",
     "AccountMovedDetails",
     "AccountSetupRequiredDetails",
     "ActionNotAllowedDetails",
@@ -167,6 +189,7 @@ __all__ = [
     "AnyOf2",
     "AudienceTooSmallDetails",
     "AuthorizationRequiredDetails",
+    "Basis",
     "BillingNotPermittedForAgentDetails",
     "BillingNotSupportedDetails",
     "BillingParty",
@@ -175,13 +198,19 @@ __all__ = [
     "CanonicalAccountReference1",
     "CanonicalAccountReference2",
     "CatalogType",
+    "Clock",
     "Code",
     "Codes",
     "ConflictDetails",
     "Connection",
     "ConnectionType",
+    "CreativeChangeKind",
+    "CreativeLiveUpdateUnsupportedDetails",
+    "CreativeMergeRejectedDetails",
+    "CreativeMergeRejectionReason",
     "CreativeRejectedDetails",
     "CreativeRepresentationUnresolvedDetails",
+    "CreativeReviewSla",
     "CreativeRevisionContentMismatchDetails",
     "DocumentRole",
     "DownstreamConnectionRequirement",
@@ -199,6 +228,7 @@ __all__ = [
     "GovernanceAgentNotAcceptedDetails1",
     "GovernanceAgentNotAcceptedDetails2",
     "Kind",
+    "LivePackageId",
     "MacroDialectFamily",
     "MacroEncoding",
     "MacroMappingStatus",
@@ -219,8 +249,10 @@ __all__ = [
     "ProductExecutionRequirement2",
     "ProductExecutionRequirement3",
     "RateLimitedDetails",
-    "Reason",
+    "ReasonFromAgentPermissionDenied",
+    "ReasonFromExecutionRequirementUnmet",
     "Recovery",
+    "Rejection",
     "RepresentationRejection",
     "RequoteRequiredDetails",
     "ResourceRef",
@@ -232,14 +264,17 @@ __all__ = [
     "StaleResponseDetails",
     "StatusFromDownstreamConnectionRequirement",
     "StatusFromMacroResolutionResult",
-    "SupportedDimension",
+    "SupportedDimensionFromUnsupportedRefinementDimension",
+    "SupportedDimensionFromUnsupportedTargetingDimension",
     "SupportedMajor",
     "SupportedVersion",
     "Task",
     "UnavailableBehavior",
     "UniversalMacro",
+    "UniversalMacro3",
     "UnmetRequirement",
     "UnsupportedRefinementDimensionDetails",
+    "UnsupportedTargetingDimensionDetails",
     "Upstream",
     "VastVersion",
     "VastVersionMismatchDetails",

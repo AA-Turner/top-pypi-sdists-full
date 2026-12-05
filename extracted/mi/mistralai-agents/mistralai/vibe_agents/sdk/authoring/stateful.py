@@ -128,6 +128,25 @@ def is_sequence(value: object) -> TypeGuard[Sequence[object]]:
     return isinstance(value, Sequence) and not isinstance(value, str | bytes | bytearray)
 
 
+def same_value(authored: object, rebuilt: object) -> bool:
+    """Compare two values by type and content: a model by its fields, never its private attributes, and a container
+    item by item."""
+
+    if type(authored) is int and type(rebuilt) is float:
+        # A float field set to an int without validation, such as ``self.timeout = 30``, is rebuilt
+        # as the same number.
+        return authored == rebuilt
+    if type(authored) is not type(rebuilt):
+        return False
+    if isinstance(authored, BaseModel):
+        return all(same_value(getattr(authored, name), getattr(rebuilt, name)) for name in type(authored).model_fields)
+    if isinstance(authored, Mapping) and isinstance(rebuilt, Mapping):
+        return authored.keys() == rebuilt.keys() and all(same_value(authored[key], rebuilt[key]) for key in authored)
+    if is_sequence(authored) and is_sequence(rebuilt):
+        return len(authored) == len(rebuilt) and all(map(same_value, authored, rebuilt))
+    return bool(authored == rebuilt)
+
+
 def walk(value: object, path: str) -> Iterator[tuple[str, object]]:
     """Yield ``value`` and every value its fields and containers hold, at any depth, with its path.
 
@@ -257,6 +276,7 @@ __all__ = [
     "check_importable",
     "is_sequence",
     "resolve",
+    "same_value",
     "type_ref",
     "walk",
     "warn_deprecated",

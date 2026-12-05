@@ -9,9 +9,10 @@ import logging
 import os
 import uuid
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from probe.analytics import core as core
+from probe.analytics import envelope
 from probe.foundation.tls.tls import ssl_context
 from probe.analytics.generated import ProductSurface
 from probe.analytics.outcomes import IdentityMode, InvokedBy, Via
@@ -59,6 +60,9 @@ class TelemetryContext:
     #: The program this context's events came through (a `ProductSurface` value): written on
     #: every event last, so a payload `surface` never replaces it. None only on a null context.
     surface: str | None = None
+    #: What this context's events carry under the payload and the process stamp: a detached import job's
+    #: install attempt, replayed off its record (`job_context`, install-audit C2/O11).
+    origin_props: dict = field(default_factory=dict)
 
     @classmethod
     def start(
@@ -122,6 +126,8 @@ class TelemetryContext:
             properties.update({k: v for k, v in props.items() if v is not None and k != "surface"})
             for key, value in tuple(_stamp.items()):  # a snapshot: `hold_stamp` may end on another thread
                 properties.setdefault(key, value)  # the payload's own value wins
+            for key, value in (*self.origin_props.items(), *envelope.get_install_props().items()):
+                properties.setdefault(key, value)  # a job's own attempt over this process's (O11)
             # Same contract as core.build_batch: detected or absent, never a
             # placeholder that reads as Claude Code for a Codex or pi user.
             detected = core.detect_agent_label()
@@ -196,6 +202,11 @@ def hold_stamp(**props) -> Iterator[None]:
     finally:
         _stamp.clear()
         _stamp.update(previous)
+
+
+def get_stamp() -> dict[str, object]:
+    """A copy of what `hold_stamp`/`add_stamp` hold now."""
+    return dict(_stamp)
 
 
 def add_stamp(**props) -> None:

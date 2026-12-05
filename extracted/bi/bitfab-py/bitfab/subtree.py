@@ -331,6 +331,7 @@ class _Open:
     started_monotonic: float = field(default_factory=time.monotonic)
     usage_recorded_beneath: bool = False
     counts_payload_bytes: bool = False
+    nearest_captured_ancestor_span_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -606,6 +607,27 @@ def _innermost_parent(stack: tuple[_Open, ...]) -> _Open | None:
     )
 
 
+def _sent_on_completion(session: Session, entry: _Open) -> bool:
+    return (
+        entry.framework_span
+        or entry.declared
+        or not session.hidden_by_sim_plan(entry.name)
+    )
+
+
+def _nearest_captured_ancestor(session: Session, stack: tuple[_Open, ...]) -> str:
+    return next(
+        (
+            entry.span_id
+            for entry in reversed(stack)
+            if entry.span_id is not None
+            and not (entry.framework_span and entry.closed)
+            and _sent_on_completion(session, entry)
+        ),
+        session.root_span_id,
+    )
+
+
 def _innermost_frame(stack: tuple[_Open, ...]) -> int | None:
     return next(
         (
@@ -695,6 +717,7 @@ def _emit_entry(
         experiment_id=experiment_id,
         span_id=entry.span_id,
         parent_span_id=entry.parent_span_id,
+        nearest_captured_ancestor_span_id=entry.nearest_captured_ancestor_span_id,
         span_name=entry.name,
         inputs=entry.inputs,
         result=result,
@@ -783,6 +806,11 @@ def _on_start(code: Any, instruction_offset: int) -> Any:
                 nested_trace=nested if session is not innermost else None,
                 declared=declared,
                 counts_payload_bytes=counts_payload_bytes,
+                nearest_captured_ancestor_span_id=_nearest_captured_ancestor(
+                    session, stack
+                )
+                if span_id
+                else None,
                 details=nested.root_span_context
                 if nested is not None and session is not innermost
                 else None,
@@ -1202,6 +1230,9 @@ class BorrowedSpan:
             variant=self._variant,
             declared=True,
             details=self._details,
+            nearest_captured_ancestor_span_id=_nearest_captured_ancestor(session, stack)
+            if span_id
+            else None,
         )
 
     def __enter__(self) -> BorrowedSpan:

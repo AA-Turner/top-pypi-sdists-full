@@ -8,9 +8,13 @@ if TYPE_CHECKING:
     from mistralai.vibe_agents.sdk.agents import (
         Agent,
         AgentsError,
+        AgentSettings,
+        AgentSettingsPatch,
         AllConnectors,
+        AllConnectorsSettings,
         AllowApproval,
         AllRegistrySkills,
+        AllRegistrySkillsSettings,
         AlreadySettled,
         Answered,
         APIConnectionError,
@@ -23,8 +27,11 @@ if TYPE_CHECKING:
         AudioContentBlock,
         AuthenticationError,
         BashkitSandbox,
+        BashkitSandboxSettings,
+        BashTimeout,
         Blocked,
         Builtins,
+        BuiltinsSettingsPatch,
         Busy,
         CallbackContext,
         CallbackOpened,
@@ -40,6 +47,7 @@ if TYPE_CHECKING:
         Completed,
         CompletedTermination,
         Connector,
+        ConnectorSettings,
         ContentAnnotations,
         ContextMessage,
         DangerousLocalSandbox,
@@ -55,6 +63,7 @@ if TYPE_CHECKING:
         FailedTermination,
         GitHubBinding,
         HeaderBinding,
+        HeaderBindingSettings,
         HistoryImportEntry,
         HistoryImportMessage,
         HistoryImportReasoning,
@@ -74,14 +83,17 @@ if TYPE_CHECKING:
         LocalDockerSandbox,
         LocalRuntime,
         LocalSkillBundle,
+        LocalSkillBundleSettings,
         LocalSkillFile,
         MessageEntry,
         MistralApiBinding,
         MistralConnectorNotFoundError,
         MistralSandbox,
+        MistralSandboxSettings,
         MistralSecret,
         Network,
         NoSandbox,
+        NoSandboxSettings,
         NotFound,
         Notice,
         ObservationLost,
@@ -99,28 +111,42 @@ if TYPE_CHECKING:
         PythonTool,
         RateLimitError,
         RegistrySkill,
+        RegistrySkillSettings,
         RemoteAgentDeploymentNotFoundError,
         RemoteMCP,
+        RemoteMCPSettings,
         ResourceLinkContentBlock,
         Running,
         Sandbox,
         SandboxCallbackContext,
         SandboxExecutionResult,
+        SandboxHeaderBindingSettings,
         SandboxHook,
+        SandboxSettings,
+        SandboxSettingsPatch,
         SandboxWorkspaceSkills,
         SdkError,
         Session,
         SessionAgentCustomization,
+        SessionAgentSettingsPatch,
         SessionBusyError,
         SessionConfigMismatchError,
+        SessionGitProviderIntegration,
+        SessionGitResource,
+        SessionHeaderBindingSettings,
         SessionIdempotencyConflictError,
         SessionInfo,
         SessionInput,
+        SessionInstructionsRejectedError,
         SessionInUseError,
+        SessionMessageRejectedError,
+        SessionMistralApiBinding,
         SessionNotFoundError,
+        SessionSandboxSettingsPatch,
         SessionStartupTimeoutError,
         SessionTerminatedError,
         SessionUpdated,
+        SessionWorkspaceHeaderBindings,
         SignInAnswer,
         SignInRequest,
         State,
@@ -132,6 +158,7 @@ if TYPE_CHECKING:
         TokenUsage,
         ToolAnnotations,
         ToolCall,
+        ToolCallArgumentsDelta,
         ToolCallbackContext,
         ToolCallEntry,
         ToolDefinition,
@@ -146,11 +173,15 @@ if TYPE_CHECKING:
         TurnStarted,
         TurnState,
         TurnUpdated,
+        UnknownConnectorSettings,
         UnknownContentBlock,
         UnknownEntry,
         UnknownEvent,
+        UnknownHeaderBindingSettings,
         UnknownOpenCallback,
         UnknownOutcome,
+        UnknownSandboxSettings,
+        UnknownSkillSettings,
         UnknownTermination,
         UnknownValue,
         UnsupportedAgentFeatureError,
@@ -215,6 +246,7 @@ __all__ = [
     "ApprovalHandler",
     "ApprovalRequest",
     "ApprovalTool",
+    "BashTimeout",
     "BashkitSandbox",
     "Blocked",
     "Builtins",
@@ -301,12 +333,37 @@ __all__ = [
     "SdkError",
     "Session",
     "SessionAgentCustomization",
+    "SessionAgentSettingsPatch",
+    "SessionSandboxSettingsPatch",
+    "AgentSettings",
+    "AgentSettingsPatch",
+    "AllConnectorsSettings",
+    "AllRegistrySkillsSettings",
+    "BashkitSandboxSettings",
+    "BuiltinsSettingsPatch",
+    "ConnectorSettings",
+    "LocalSkillBundleSettings",
+    "MistralSandboxSettings",
+    "NoSandboxSettings",
+    "RegistrySkillSettings",
+    "RemoteMCPSettings",
+    "SandboxHeaderBindingSettings",
+    "HeaderBindingSettings",
+    "SessionHeaderBindingSettings",
+    "SandboxSettings",
+    "SandboxSettingsPatch",
+    "SessionGitProviderIntegration",
+    "SessionGitResource",
+    "SessionMistralApiBinding",
+    "SessionWorkspaceHeaderBindings",
     "SessionBusyError",
     "SessionConfigMismatchError",
     "SessionIdempotencyConflictError",
     "SessionInUseError",
     "SessionInfo",
     "SessionInput",
+    "SessionInstructionsRejectedError",
+    "SessionMessageRejectedError",
     "SessionNotFoundError",
     "SessionStartupTimeoutError",
     "SessionTerminatedError",
@@ -321,6 +378,10 @@ __all__ = [
     "CancelledTermination",
     "FailedTermination",
     "UnknownOutcome",
+    "UnknownConnectorSettings",
+    "UnknownHeaderBindingSettings",
+    "UnknownSandboxSettings",
+    "UnknownSkillSettings",
     "UnknownTermination",
     "UnknownValue",
     "TextContentBlock",
@@ -328,6 +389,7 @@ __all__ = [
     "TokenUsage",
     "ToolAnnotations",
     "ToolCall",
+    "ToolCallArgumentsDelta",
     "ToolCallEntry",
     "ToolCallbackContext",
     "ToolDefinition",
@@ -444,26 +506,14 @@ if not TYPE_CHECKING:
         return globals().get("agents") or __getattr__("agents")
 
     def _import(name: str) -> object:
-        import temporalio.workflow  # noqa: PLC0415
-
         from mistralai.agents import _silence  # noqa: PLC0415
 
-        # SDK consumers import this package from workflow modules. Keep the full import closure passed
-        # through Temporal's sandbox, but defer it until a public SDK name is actually requested, so the
-        # `agents` CLI, which lives in this package, starts without loading the SDK.
-        with temporalio.workflow.unsafe.imports_passed_through():
-            _silence.presilence()
-            try:
-                from mistralai.vibe_agents.sdk.quiet import quiet_local_sdk_logs  # noqa: PLC0415
-
-                quiet_local_sdk_logs()
-                if name in ("pattern", "redaction"):
-                    module = importlib.import_module(f"mistralai.agents.{name}")
-                else:
-                    module = importlib.import_module("mistralai.vibe_agents.sdk.agents")
-            finally:
-                _silence.restore_runtime_warning_levels()
-        return module
+        # Deferred until a public SDK name is actually requested, so the `agents` CLI, which lives in this
+        # package, starts without loading the SDK.
+        with _silence.sdk_imports():
+            if name in ("pattern", "redaction"):
+                return importlib.import_module(f"mistralai.agents.{name}")
+            return importlib.import_module("mistralai.vibe_agents.sdk.agents")
 
     # Lists the public names before `__getattr__` resolves them, for REPL completion and `help()`.
     def __dir__() -> list[str]:

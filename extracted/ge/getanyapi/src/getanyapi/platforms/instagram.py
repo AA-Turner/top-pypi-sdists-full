@@ -495,7 +495,7 @@ class InstagramReelsSearchInput(TypedDict, total=False):
     allowFallbacks: NotRequired[bool]
     """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
     cursor: NotRequired[str]
-    """Pagination cursor from a previous response's nextCursor."""
+    """Pagination cursor from a previous response's nextCursor. Results are relevance-ranked, not chronological. Overlap with recent pages is removed, but older reels may reappear during a long search. nextCursor is null when a page contains only reels seen in recent pages."""
     ignoreSources: NotRequired[list[str]]
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
@@ -525,8 +525,8 @@ class InstagramSearchInput(TypedDict, total=False):
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `postsCount`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a profile that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
-    type: NotRequired[Literal["user", "hashtag", "place"]]
-    """What to search for: user profiles, hashtags, or places (e.g. hashtag). Default: user."""
+    type: NotRequired[Literal["user"]]
+    """What to search for. Only user (profiles) is served: search hashtags with instagram.find_hashtags and places with instagram.search_locations. Default: user."""
 
 
 class InstagramSearchAudioInput(TypedDict, total=False):
@@ -905,7 +905,7 @@ class InstagramWebReelsSearchInput(TypedDict, total=False):
     ignoreSources: NotRequired[list[str]]
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     page: NotRequired[int]
-    """1-based results page. Minimum: 1. Default: 1."""
+    """1-based results page of about 10 reels. Results are what a web search index has crawled, not Instagram's live ranking, and paging tops out around 110 reels per query (11 pages of 10). Minimum: 1. Default: 1."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     query: Required[str]
@@ -4690,8 +4690,6 @@ class InstagramNamespace:
         account joined, the country it is based in, how many times it changed its
         username, and whether it is verified.
 
-        Price: $0.0022 per request.
-
         Example:
             res = client.instagram.account_about(handle="meta")
         """
@@ -4709,8 +4707,6 @@ class InstagramNamespace:
         """Instagram Reels by Audio
 
         List Instagram reels that use a given audio track by audio id.
-
-        Price: $0.0011 per request.
 
         Example:
             res = client.instagram.audio_reels(audioId="1392969992841787")
@@ -4754,8 +4750,6 @@ class InstagramNamespace:
         Fetch an Instagram account's core public profile fields (followers, posts,
         bio, verification) by user id.
 
-        Price: $0.00074 per request.
-
         Example:
             res = client.instagram.basic_profile(userId="314216")
         """
@@ -4775,8 +4769,6 @@ class InstagramNamespace:
         List the accounts that liked an Instagram comment, one page of up to 50
         likers per call with cursor pagination, with each liker's handle, display
         name, verified and private flags and avatar.
-
-        Price: $0.0011 per request.
 
         Example:
             res = client.instagram.comment_likers(commentId="18094024946698045")
@@ -4820,8 +4812,6 @@ class InstagramNamespace:
         List the replies to an Instagram comment with cursor pagination (text,
         author, likes).
 
-        Price: $0.0011 per request.
-
         Example:
             res = client.instagram.comment_replies(commentId="18126632131325044", url="https://www.instagram.com/p/C8rKmYvsrck/")
         """
@@ -4863,8 +4853,6 @@ class InstagramNamespace:
 
         Fetch the public embed HTML for an Instagram profile by handle.
 
-        Price: $0.0012 per request.
-
         Example:
             res = client.instagram.embed(handle="nasa")
         """
@@ -4884,8 +4872,6 @@ class InstagramNamespace:
         Find Instagram hashtags by keyword: get the matching tags, usually around 55
         per search, each with its name, link, post count, and tag id. To list the
         posts under a hashtag you already know, use instagram.search_hashtag.
-
-        Price: $0.0011 per request.
 
         Example:
             res = client.instagram.find_hashtags(query="coffee")
@@ -4907,8 +4893,6 @@ class InstagramNamespace:
         username: follower usernames, names, and profile details. Set fullCoverage
         for more per page (about 80 to 100 in tests), billed per page at a higher
         price. Instagram caps follower lists, so this never returns the whole list.
-
-        Price: $0.00173 per request.
 
         Example:
             res = client.instagram.followers(username="nasa")
@@ -4953,8 +4937,6 @@ class InstagramNamespace:
         names, and profile details. Instagram caps these lists, so this returns one
         page, not the whole list.
 
-        Price: $0.00173 per request.
-
         Example:
             res = client.instagram.following(username="nasa")
         """
@@ -4996,8 +4978,6 @@ class InstagramNamespace:
 
         Get the total post count for any Instagram hashtag.
 
-        Price: $0.0011 per request.
-
         Example:
             res = client.instagram.hashtag_analytics(hashtag="travel", limit=5)
         """
@@ -5021,8 +5001,6 @@ class InstagramNamespace:
         separate tab). For engagement-ranked results use
         instagram.hashtag_top_posts; for older relevance-ranked results use
         instagram.search_hashtag.
-
-        Price: $0.00188 per request.
 
         Example:
             res = client.instagram.hashtag_recent_posts(hashtag="skincare")
@@ -5070,8 +5048,6 @@ class InstagramNamespace:
         filters use instagram.search_hashtag; for the chronological feed use
         instagram.hashtag_recent_posts.
 
-        Price: $0.00188 per request.
-
         Example:
             res = client.instagram.hashtag_top_posts(hashtag="skincare")
         """
@@ -5114,8 +5090,6 @@ class InstagramNamespace:
         Fetch the details and media items of a single Instagram story highlight by
         id or highlight URL.
 
-        Price: $0.0011 per request.
-
         Example:
             res = client.instagram.highlight_detail(id="18201653992314974")
         """
@@ -5136,8 +5110,6 @@ class InstagramNamespace:
         number of tagged posts and page slug, plus the street address, postal code,
         phone and linked business account when Instagram lists them.
 
-        Price: $0.0011 per request.
-
         Example:
             res = client.instagram.location_details(locationId="407473226252797")
         """
@@ -5156,8 +5128,6 @@ class InstagramNamespace:
 
         List public Instagram posts tagged at a location, ranked or most recent,
         with cursor pagination.
-
-        Price: $0.0011 per request.
 
         Example:
             res = client.instagram.location_posts(locationId="103912118089363", sort="recent")
@@ -5200,8 +5170,6 @@ class InstagramNamespace:
 
         Get the spoken-audio transcript text for an Instagram post or reel by URL.
 
-        Price: $0.0012 per request.
-
         Example:
             res = client.instagram.media_transcript(url="https://www.instagram.com/reel/DHsD6HGqJhp/")
         """
@@ -5224,8 +5192,6 @@ class InstagramNamespace:
         extra on top of the price. If you want the spoken words as well,
         instagram.reel_transcript transcribes the same reel.
 
-        Price: $0.00043 per request.
-
         Example:
             res = client.instagram.post(url="https://www.instagram.com/reel/DWzrfE2kaY8/")
         """
@@ -5242,10 +5208,8 @@ class InstagramNamespace:
     ) -> RunResult[InstagramPostCommentsData]:
         """Instagram Post Comments
 
-        List the comments on an Instagram post or reel by URL with cursor pagination
-        (text, author, likes).
-
-        Price: $0.00064 per request.
+        Get Instagram comments: list the comments on an Instagram post or reel by
+        URL, with text, author, and likes.
 
         Example:
             res = client.instagram.post_comments(url="https://www.instagram.com/reel/DWzrfE2kaY8/")
@@ -5289,8 +5253,6 @@ class InstagramNamespace:
         List the accounts that liked a public Instagram post, one page of likers per
         call, with each liker's handle, display name, verified flag and avatar.
 
-        Price: $0.0011 per request.
-
         Example:
             res = client.instagram.post_likers(url="https://www.instagram.com/reel/DWzrfE2kaY8/")
         """
@@ -5307,10 +5269,8 @@ class InstagramNamespace:
     ) -> RunResult[InstagramProfileData]:
         """Instagram Profile
 
-        Fetch an Instagram account's public profile (followers, posts, bio,
-        verification) by handle.
-
-        Price: $0.00044 per request.
+        Get an Instagram profile and user info by username: followers, following,
+        post count, bio, links, and verified status for any public account.
 
         Example:
             res = client.instagram.profile(handle="nasa")
@@ -5331,8 +5291,6 @@ class InstagramNamespace:
         Look up the contact email and phone number an Instagram creator or business
         publishes on its profile, including the address behind the profile's Email
         button that public profile lookups do not return.
-
-        Price: $0.0015 per request.
 
         Example:
             res = client.instagram.profile_contact(handle="eminenceorganics")
@@ -5361,8 +5319,6 @@ class InstagramNamespace:
         instagram.media_transcript is the cheaper transcript-only option; if you
         only want the file, instagram.post is where you go.
 
-        Price: $0.0015 per request plus $0.006 per audio minute (maximum $0.095).
-
         Example:
             res = client.instagram.reel_transcript(hostVideo=True, url="https://www.instagram.com/reel/CfY6jCIgH-P/", wordTimestamps=False)
         """
@@ -5379,15 +5335,9 @@ class InstagramNamespace:
     ) -> RunResult[InstagramReelsSearchData]:
         """Instagram Reels Search
 
-        Search Instagram Reels by keyword against Instagram's own reels search and
-        get matching reels with view, like and comment counts, caption, creator and
-        duration. Results are relevance-ranked, not chronological. We remove overlap
-        with recent pages, but older reels may reappear during a long search.
-        nextCursor is null when a page contains only reels seen in recent pages. For
-        a web-search-index view of the same keyword, with a recency filter and
-        numbered pages, use instagram.web_reels_search.
-
-        Price: $0.00188 per request.
+        Search Instagram Reels by keyword: matching reels with view, like, and
+        comment counts, caption, creator, and duration, ranked by relevance. To
+        narrow by recency, use instagram.web_reels_search.
 
         Example:
             res = client.instagram.reels_search(query="travel")
@@ -5428,10 +5378,8 @@ class InstagramNamespace:
     ) -> RunResult[InstagramSearchData]:
         """Instagram Search
 
-        Search Instagram for users, hashtags, or places by keyword and get matching
-        results with names, counts, and links.
-
-        Price: $0.00126 per request.
+        Search Instagram for user profiles by keyword and get matching accounts with
+        handles, names, and links.
 
         Example:
             res = client.instagram.search(query="nasa")
@@ -5452,8 +5400,6 @@ class InstagramNamespace:
         Search Instagram's audio library by keyword and get licensed tracks and
         creators' original sounds, each with an audio id you can pass to
         instagram.audio_reels, its title, artist, and length.
-
-        Price: $0.0011 per request.
 
         Example:
             res = client.instagram.search_audio(query="despacito")
@@ -5478,8 +5424,6 @@ class InstagramNamespace:
         the account's most recent followers instead, whatever the query. Returns
         usernames, names, and profile details.
 
-        Price: $0.0022 per request.
-
         Example:
             res = client.instagram.search_followers(query="john", username="milada2788")
         """
@@ -5500,8 +5444,6 @@ class InstagramNamespace:
         Matching is Instagram's own loose search, so results are close matches
         ranked by Instagram and some may not contain your exact word. Returns
         usernames, names, and profile details.
-
-        Price: $0.0022 per request.
 
         Example:
             res = client.instagram.search_following(query="skin", username="moogooskincare")
@@ -5526,8 +5468,6 @@ class InstagramNamespace:
         per hashtag. For Instagram's own live ranking of a tag use
         instagram.hashtag_top_posts, and for the chronological feed use
         instagram.hashtag_recent_posts.
-
-        Price: $0.0012 per request.
 
         Example:
             res = client.instagram.search_hashtag(datePosted="last-month", hashtag="skincare", mediaType="reel")
@@ -5571,8 +5511,6 @@ class InstagramNamespace:
         Search Instagram locations by keyword and return each place's id, name,
         address and coordinates.
 
-        Price: $0.0011 per request.
-
         Example:
             res = client.instagram.search_locations(query="Eiffel Tower")
         """
@@ -5590,8 +5528,6 @@ class InstagramNamespace:
         """Instagram Profile Search
 
         Search public Instagram profiles by a bio or caption keyword.
-
-        Price: $0.0012 per request.
 
         Example:
             res = client.instagram.search_profiles(query="coffee roaster")
@@ -5635,8 +5571,6 @@ class InstagramNamespace:
         Search public Instagram profiles by a bio or caption keyword and get each
         account's country, the month it joined, and the public email and phone
         number it lists. Charged per profile that comes back with those details.
-
-        Price: $0.0032 per request plus $0.0064 per profile (maximum $0.08).
 
         Example:
             res = client.instagram.search_profiles_contact(query="skincare")
@@ -5687,8 +5621,6 @@ class InstagramNamespace:
         instead. For the full list of accounts Instagram suggests as similar, use
         instagram.suggested_profiles.
 
-        Price: $0.00174 per request.
-
         Example:
             res = client.instagram.similar_profiles(handle="nasa")
         """
@@ -5707,8 +5639,6 @@ class InstagramNamespace:
 
         Fetch a public Instagram account's currently live stories with media, type,
         dimensions, posting time, and 24-hour expiry by username.
-
-        Price: $0.0022 per request.
 
         Example:
             res = client.instagram.stories_full(username="nba")
@@ -5730,8 +5660,6 @@ class InstagramNamespace:
         owner, and posting time - by username. Lightweight projection; for media
         type, dimensions, and the 24h expiry time use instagram.stories_full.
 
-        Price: $0.00188 per request.
-
         Example:
             res = client.instagram.stories_thin(username="nba")
         """
@@ -5750,8 +5678,6 @@ class InstagramNamespace:
 
         Fetch one live Instagram story by its link or id, with its image or video,
         posting time, author, and the accounts, links and stickers placed on it.
-
-        Price: $0.0022 per request.
 
         Example:
             res = client.instagram.story(url="https://www.instagram.com/stories/nasa/4029751009399397766/")
@@ -5775,8 +5701,6 @@ class InstagramNamespace:
         list Instagram's website shows, at a lower price, use
         instagram.similar_profiles.
 
-        Price: $0.0022 per request.
-
         Example:
             res = client.instagram.suggested_profiles(handle="nasa")
         """
@@ -5795,8 +5719,6 @@ class InstagramNamespace:
 
         List the posts an Instagram user is tagged in, with cursor pagination
         (author, caption, likes, comments).
-
-        Price: $0.00135 per request.
 
         Example:
             res = client.instagram.tagged_posts(handle="nasa")
@@ -5840,8 +5762,6 @@ class InstagramNamespace:
         List currently trending Instagram reels. Instagram does not return play
         counts on this feed.
 
-        Price: $0.0012 per request.
-
         Example:
             res = client.instagram.trending_reels()
         """
@@ -5860,8 +5780,6 @@ class InstagramNamespace:
 
         List an Instagram account's story highlight reels by handle.
 
-        Price: $0.001 per request.
-
         Example:
             res = client.instagram.user_highlights(handle="nasa")
         """
@@ -5878,10 +5796,8 @@ class InstagramNamespace:
     ) -> RunResult[InstagramUserPostsData]:
         """Instagram User Posts
 
-        List an Instagram account's recent posts (likes, comments, captions) by
-        handle with cursor pagination.
-
-        Price: $0.00058 per request.
+        Get an Instagram user's posts by username: recent posts and reels with
+        captions, like counts, and comment counts.
 
         Example:
             res = client.instagram.user_posts(handle="nasa")
@@ -5924,8 +5840,6 @@ class InstagramNamespace:
 
         List an Instagram account's reels by handle with cursor pagination (caption,
         plays, likes, comments).
-
-        Price: $0.00059 per request.
 
         Example:
             res = client.instagram.user_reels(handle="nasa")
@@ -5972,8 +5886,6 @@ class InstagramNamespace:
         Facebook, the Facebook views, likes and comments. Views, likes and comments
         are Instagram-only; the Facebook figures are reported separately.
 
-        Price: $0.00173 per request.
-
         Example:
             res = client.instagram.user_reels_logged_in(handle="nasa")
         """
@@ -6016,8 +5928,6 @@ class InstagramNamespace:
         List the posts a public Instagram account has reposted to its feed, with
         cursor pagination.
 
-        Price: $0.0011 per request.
-
         Example:
             res = client.instagram.user_reposts(userId="787132")
         """
@@ -6057,16 +5967,9 @@ class InstagramNamespace:
     ) -> RunResult[InstagramWebReelsSearchData]:
         """Instagram Reels Web Search
 
-        Search Instagram Reels through a web search index rather than Instagram's
-        own search, and get matching reels (caption, likes, comments, creator, and
-        duration). That is what lets it filter by a recency window and page by
-        number, and it is also why the results are whatever the index has crawled
-        rather than what Instagram ranks right now, and why paging tops out around
-        110 reels per query (11 pages of 10). Instagram does not return view or play
-        counts here. For Instagram's own live reels search, with view counts, use
-        instagram.reels_search.
-
-        Price: $0.0012 per request.
+        Search Instagram Reels by keyword, optionally narrowed by recency: matching
+        reels with like and comment counts, caption, creator, and duration. No view
+        counts; for those, use instagram.reels_search.
 
         Example:
             res = client.instagram.web_reels_search(query="travel")
@@ -6095,8 +5998,6 @@ class AsyncInstagramNamespace:
         account joined, the country it is based in, how many times it changed its
         username, and whether it is verified.
 
-        Price: $0.0022 per request.
-
         Example:
             res = client.instagram.account_about(handle="meta")
         """
@@ -6114,8 +6015,6 @@ class AsyncInstagramNamespace:
         """Instagram Reels by Audio
 
         List Instagram reels that use a given audio track by audio id.
-
-        Price: $0.0011 per request.
 
         Example:
             res = client.instagram.audio_reels(audioId="1392969992841787")
@@ -6159,8 +6058,6 @@ class AsyncInstagramNamespace:
         Fetch an Instagram account's core public profile fields (followers, posts,
         bio, verification) by user id.
 
-        Price: $0.00074 per request.
-
         Example:
             res = client.instagram.basic_profile(userId="314216")
         """
@@ -6180,8 +6077,6 @@ class AsyncInstagramNamespace:
         List the accounts that liked an Instagram comment, one page of up to 50
         likers per call with cursor pagination, with each liker's handle, display
         name, verified and private flags and avatar.
-
-        Price: $0.0011 per request.
 
         Example:
             res = client.instagram.comment_likers(commentId="18094024946698045")
@@ -6225,8 +6120,6 @@ class AsyncInstagramNamespace:
         List the replies to an Instagram comment with cursor pagination (text,
         author, likes).
 
-        Price: $0.0011 per request.
-
         Example:
             res = client.instagram.comment_replies(commentId="18126632131325044", url="https://www.instagram.com/p/C8rKmYvsrck/")
         """
@@ -6268,8 +6161,6 @@ class AsyncInstagramNamespace:
 
         Fetch the public embed HTML for an Instagram profile by handle.
 
-        Price: $0.0012 per request.
-
         Example:
             res = client.instagram.embed(handle="nasa")
         """
@@ -6289,8 +6180,6 @@ class AsyncInstagramNamespace:
         Find Instagram hashtags by keyword: get the matching tags, usually around 55
         per search, each with its name, link, post count, and tag id. To list the
         posts under a hashtag you already know, use instagram.search_hashtag.
-
-        Price: $0.0011 per request.
 
         Example:
             res = client.instagram.find_hashtags(query="coffee")
@@ -6312,8 +6201,6 @@ class AsyncInstagramNamespace:
         username: follower usernames, names, and profile details. Set fullCoverage
         for more per page (about 80 to 100 in tests), billed per page at a higher
         price. Instagram caps follower lists, so this never returns the whole list.
-
-        Price: $0.00173 per request.
 
         Example:
             res = client.instagram.followers(username="nasa")
@@ -6358,8 +6245,6 @@ class AsyncInstagramNamespace:
         names, and profile details. Instagram caps these lists, so this returns one
         page, not the whole list.
 
-        Price: $0.00173 per request.
-
         Example:
             res = client.instagram.following(username="nasa")
         """
@@ -6401,8 +6286,6 @@ class AsyncInstagramNamespace:
 
         Get the total post count for any Instagram hashtag.
 
-        Price: $0.0011 per request.
-
         Example:
             res = client.instagram.hashtag_analytics(hashtag="travel", limit=5)
         """
@@ -6426,8 +6309,6 @@ class AsyncInstagramNamespace:
         separate tab). For engagement-ranked results use
         instagram.hashtag_top_posts; for older relevance-ranked results use
         instagram.search_hashtag.
-
-        Price: $0.00188 per request.
 
         Example:
             res = client.instagram.hashtag_recent_posts(hashtag="skincare")
@@ -6477,8 +6358,6 @@ class AsyncInstagramNamespace:
         filters use instagram.search_hashtag; for the chronological feed use
         instagram.hashtag_recent_posts.
 
-        Price: $0.00188 per request.
-
         Example:
             res = client.instagram.hashtag_top_posts(hashtag="skincare")
         """
@@ -6521,8 +6400,6 @@ class AsyncInstagramNamespace:
         Fetch the details and media items of a single Instagram story highlight by
         id or highlight URL.
 
-        Price: $0.0011 per request.
-
         Example:
             res = client.instagram.highlight_detail(id="18201653992314974")
         """
@@ -6543,8 +6420,6 @@ class AsyncInstagramNamespace:
         number of tagged posts and page slug, plus the street address, postal code,
         phone and linked business account when Instagram lists them.
 
-        Price: $0.0011 per request.
-
         Example:
             res = client.instagram.location_details(locationId="407473226252797")
         """
@@ -6563,8 +6438,6 @@ class AsyncInstagramNamespace:
 
         List public Instagram posts tagged at a location, ranked or most recent,
         with cursor pagination.
-
-        Price: $0.0011 per request.
 
         Example:
             res = client.instagram.location_posts(locationId="103912118089363", sort="recent")
@@ -6607,8 +6480,6 @@ class AsyncInstagramNamespace:
 
         Get the spoken-audio transcript text for an Instagram post or reel by URL.
 
-        Price: $0.0012 per request.
-
         Example:
             res = client.instagram.media_transcript(url="https://www.instagram.com/reel/DHsD6HGqJhp/")
         """
@@ -6631,8 +6502,6 @@ class AsyncInstagramNamespace:
         extra on top of the price. If you want the spoken words as well,
         instagram.reel_transcript transcribes the same reel.
 
-        Price: $0.00043 per request.
-
         Example:
             res = client.instagram.post(url="https://www.instagram.com/reel/DWzrfE2kaY8/")
         """
@@ -6649,10 +6518,8 @@ class AsyncInstagramNamespace:
     ) -> RunResult[InstagramPostCommentsData]:
         """Instagram Post Comments
 
-        List the comments on an Instagram post or reel by URL with cursor pagination
-        (text, author, likes).
-
-        Price: $0.00064 per request.
+        Get Instagram comments: list the comments on an Instagram post or reel by
+        URL, with text, author, and likes.
 
         Example:
             res = client.instagram.post_comments(url="https://www.instagram.com/reel/DWzrfE2kaY8/")
@@ -6696,8 +6563,6 @@ class AsyncInstagramNamespace:
         List the accounts that liked a public Instagram post, one page of likers per
         call, with each liker's handle, display name, verified flag and avatar.
 
-        Price: $0.0011 per request.
-
         Example:
             res = client.instagram.post_likers(url="https://www.instagram.com/reel/DWzrfE2kaY8/")
         """
@@ -6714,10 +6579,8 @@ class AsyncInstagramNamespace:
     ) -> RunResult[InstagramProfileData]:
         """Instagram Profile
 
-        Fetch an Instagram account's public profile (followers, posts, bio,
-        verification) by handle.
-
-        Price: $0.00044 per request.
+        Get an Instagram profile and user info by username: followers, following,
+        post count, bio, links, and verified status for any public account.
 
         Example:
             res = client.instagram.profile(handle="nasa")
@@ -6738,8 +6601,6 @@ class AsyncInstagramNamespace:
         Look up the contact email and phone number an Instagram creator or business
         publishes on its profile, including the address behind the profile's Email
         button that public profile lookups do not return.
-
-        Price: $0.0015 per request.
 
         Example:
             res = client.instagram.profile_contact(handle="eminenceorganics")
@@ -6768,8 +6629,6 @@ class AsyncInstagramNamespace:
         instagram.media_transcript is the cheaper transcript-only option; if you
         only want the file, instagram.post is where you go.
 
-        Price: $0.0015 per request plus $0.006 per audio minute (maximum $0.095).
-
         Example:
             res = client.instagram.reel_transcript(hostVideo=True, url="https://www.instagram.com/reel/CfY6jCIgH-P/", wordTimestamps=False)
         """
@@ -6786,15 +6645,9 @@ class AsyncInstagramNamespace:
     ) -> RunResult[InstagramReelsSearchData]:
         """Instagram Reels Search
 
-        Search Instagram Reels by keyword against Instagram's own reels search and
-        get matching reels with view, like and comment counts, caption, creator and
-        duration. Results are relevance-ranked, not chronological. We remove overlap
-        with recent pages, but older reels may reappear during a long search.
-        nextCursor is null when a page contains only reels seen in recent pages. For
-        a web-search-index view of the same keyword, with a recency filter and
-        numbered pages, use instagram.web_reels_search.
-
-        Price: $0.00188 per request.
+        Search Instagram Reels by keyword: matching reels with view, like, and
+        comment counts, caption, creator, and duration, ranked by relevance. To
+        narrow by recency, use instagram.web_reels_search.
 
         Example:
             res = client.instagram.reels_search(query="travel")
@@ -6835,10 +6688,8 @@ class AsyncInstagramNamespace:
     ) -> RunResult[InstagramSearchData]:
         """Instagram Search
 
-        Search Instagram for users, hashtags, or places by keyword and get matching
-        results with names, counts, and links.
-
-        Price: $0.00126 per request.
+        Search Instagram for user profiles by keyword and get matching accounts with
+        handles, names, and links.
 
         Example:
             res = client.instagram.search(query="nasa")
@@ -6859,8 +6710,6 @@ class AsyncInstagramNamespace:
         Search Instagram's audio library by keyword and get licensed tracks and
         creators' original sounds, each with an audio id you can pass to
         instagram.audio_reels, its title, artist, and length.
-
-        Price: $0.0011 per request.
 
         Example:
             res = client.instagram.search_audio(query="despacito")
@@ -6885,8 +6734,6 @@ class AsyncInstagramNamespace:
         the account's most recent followers instead, whatever the query. Returns
         usernames, names, and profile details.
 
-        Price: $0.0022 per request.
-
         Example:
             res = client.instagram.search_followers(query="john", username="milada2788")
         """
@@ -6907,8 +6754,6 @@ class AsyncInstagramNamespace:
         Matching is Instagram's own loose search, so results are close matches
         ranked by Instagram and some may not contain your exact word. Returns
         usernames, names, and profile details.
-
-        Price: $0.0022 per request.
 
         Example:
             res = client.instagram.search_following(query="skin", username="moogooskincare")
@@ -6933,8 +6778,6 @@ class AsyncInstagramNamespace:
         per hashtag. For Instagram's own live ranking of a tag use
         instagram.hashtag_top_posts, and for the chronological feed use
         instagram.hashtag_recent_posts.
-
-        Price: $0.0012 per request.
 
         Example:
             res = client.instagram.search_hashtag(datePosted="last-month", hashtag="skincare", mediaType="reel")
@@ -6978,8 +6821,6 @@ class AsyncInstagramNamespace:
         Search Instagram locations by keyword and return each place's id, name,
         address and coordinates.
 
-        Price: $0.0011 per request.
-
         Example:
             res = client.instagram.search_locations(query="Eiffel Tower")
         """
@@ -6997,8 +6838,6 @@ class AsyncInstagramNamespace:
         """Instagram Profile Search
 
         Search public Instagram profiles by a bio or caption keyword.
-
-        Price: $0.0012 per request.
 
         Example:
             res = client.instagram.search_profiles(query="coffee roaster")
@@ -7042,8 +6881,6 @@ class AsyncInstagramNamespace:
         Search public Instagram profiles by a bio or caption keyword and get each
         account's country, the month it joined, and the public email and phone
         number it lists. Charged per profile that comes back with those details.
-
-        Price: $0.0032 per request plus $0.0064 per profile (maximum $0.08).
 
         Example:
             res = client.instagram.search_profiles_contact(query="skincare")
@@ -7094,8 +6931,6 @@ class AsyncInstagramNamespace:
         instead. For the full list of accounts Instagram suggests as similar, use
         instagram.suggested_profiles.
 
-        Price: $0.00174 per request.
-
         Example:
             res = client.instagram.similar_profiles(handle="nasa")
         """
@@ -7114,8 +6949,6 @@ class AsyncInstagramNamespace:
 
         Fetch a public Instagram account's currently live stories with media, type,
         dimensions, posting time, and 24-hour expiry by username.
-
-        Price: $0.0022 per request.
 
         Example:
             res = client.instagram.stories_full(username="nba")
@@ -7137,8 +6970,6 @@ class AsyncInstagramNamespace:
         owner, and posting time - by username. Lightweight projection; for media
         type, dimensions, and the 24h expiry time use instagram.stories_full.
 
-        Price: $0.00188 per request.
-
         Example:
             res = client.instagram.stories_thin(username="nba")
         """
@@ -7157,8 +6988,6 @@ class AsyncInstagramNamespace:
 
         Fetch one live Instagram story by its link or id, with its image or video,
         posting time, author, and the accounts, links and stickers placed on it.
-
-        Price: $0.0022 per request.
 
         Example:
             res = client.instagram.story(url="https://www.instagram.com/stories/nasa/4029751009399397766/")
@@ -7182,8 +7011,6 @@ class AsyncInstagramNamespace:
         list Instagram's website shows, at a lower price, use
         instagram.similar_profiles.
 
-        Price: $0.0022 per request.
-
         Example:
             res = client.instagram.suggested_profiles(handle="nasa")
         """
@@ -7202,8 +7029,6 @@ class AsyncInstagramNamespace:
 
         List the posts an Instagram user is tagged in, with cursor pagination
         (author, caption, likes, comments).
-
-        Price: $0.00135 per request.
 
         Example:
             res = client.instagram.tagged_posts(handle="nasa")
@@ -7247,8 +7072,6 @@ class AsyncInstagramNamespace:
         List currently trending Instagram reels. Instagram does not return play
         counts on this feed.
 
-        Price: $0.0012 per request.
-
         Example:
             res = client.instagram.trending_reels()
         """
@@ -7267,8 +7090,6 @@ class AsyncInstagramNamespace:
 
         List an Instagram account's story highlight reels by handle.
 
-        Price: $0.001 per request.
-
         Example:
             res = client.instagram.user_highlights(handle="nasa")
         """
@@ -7285,10 +7106,8 @@ class AsyncInstagramNamespace:
     ) -> RunResult[InstagramUserPostsData]:
         """Instagram User Posts
 
-        List an Instagram account's recent posts (likes, comments, captions) by
-        handle with cursor pagination.
-
-        Price: $0.00058 per request.
+        Get an Instagram user's posts by username: recent posts and reels with
+        captions, like counts, and comment counts.
 
         Example:
             res = client.instagram.user_posts(handle="nasa")
@@ -7331,8 +7150,6 @@ class AsyncInstagramNamespace:
 
         List an Instagram account's reels by handle with cursor pagination (caption,
         plays, likes, comments).
-
-        Price: $0.00059 per request.
 
         Example:
             res = client.instagram.user_reels(handle="nasa")
@@ -7379,8 +7196,6 @@ class AsyncInstagramNamespace:
         Facebook, the Facebook views, likes and comments. Views, likes and comments
         are Instagram-only; the Facebook figures are reported separately.
 
-        Price: $0.00173 per request.
-
         Example:
             res = client.instagram.user_reels_logged_in(handle="nasa")
         """
@@ -7423,8 +7238,6 @@ class AsyncInstagramNamespace:
         List the posts a public Instagram account has reposted to its feed, with
         cursor pagination.
 
-        Price: $0.0011 per request.
-
         Example:
             res = client.instagram.user_reposts(userId="787132")
         """
@@ -7464,16 +7277,9 @@ class AsyncInstagramNamespace:
     ) -> RunResult[InstagramWebReelsSearchData]:
         """Instagram Reels Web Search
 
-        Search Instagram Reels through a web search index rather than Instagram's
-        own search, and get matching reels (caption, likes, comments, creator, and
-        duration). That is what lets it filter by a recency window and page by
-        number, and it is also why the results are whatever the index has crawled
-        rather than what Instagram ranks right now, and why paging tops out around
-        110 reels per query (11 pages of 10). Instagram does not return view or play
-        counts here. For Instagram's own live reels search, with view counts, use
-        instagram.reels_search.
-
-        Price: $0.0012 per request.
+        Search Instagram Reels by keyword, optionally narrowed by recency: matching
+        reels with like and comment counts, caption, creator, and duration. No view
+        counts; for those, use instagram.reels_search.
 
         Example:
             res = client.instagram.web_reels_search(query="travel")

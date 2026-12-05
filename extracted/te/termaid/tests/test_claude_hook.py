@@ -146,6 +146,7 @@ SPLIT_MESSAGES = [
     "```mermaid\ngraph LR\n  A --> B\n```\n```mermaid\ngraph LR\n  C --> D\n```\nok\n",
     "```python\n```mermaid\n```\n~~~mermaid\ngraph LR\n  E --> F\n~~~\n",
     "Open\n```mermaid\ngraph LR\n  A --> B\n",
+    "> q\n> ```mermaid\n> graph LR\n>   A --> B\n> ```\n> ```text\n> ```mermaid\n> ```\nok\n",
 ]
 
 
@@ -446,6 +447,41 @@ def test_a_failed_save_mid_message_shows_the_reply_as_written(tmp_path, monkeypa
     batches = ["```mermaid\n", "graph LR\n", "  A --> B\n", "```\nok\n"]
     shown = [_run(delta, message_id="m", index=i, final=i == 3) for i, delta in enumerate(batches)]
     assert "".join(shown) == "".join(batches)
+    # What is left says the message was given up, for a batch that runs late.
+    (left,) = tmp_path.glob("termaid-claude-hook*/*")
+    assert json.loads(left.read_text())["given_up"] is True
+
+
+LATE = ["Intro\n```mermaid\n", "graph LR\n", "  A --> B\n```\n", "After\n```mermaid\ngraph LR\n", "  C --> D\n```\nend\n"]
+
+
+@pytest.mark.parametrize("late", range(len(LATE)))
+def test_a_batch_that_starts_after_the_wait_leaves_the_fences_balanced(tmp_path, monkeypatch, late):
+    """Issue #69: the batch after a late one went on without its state, lost
+    the opening of a held block, and the rest of the reply showed with code
+    and prose swapped. Now the reply shows as written from that batch on."""
+    monkeypatch.setattr("tempfile.gettempdir", lambda: str(tmp_path))
+    monkeypatch.setattr("termaid.claude_hook._WAIT_SECONDS", 0.05)
+    shown = {}
+    for i in [i for i in range(len(LATE)) if i != late] + [late]:
+        shown[i] = _run(LATE[i], message_id="late", index=i, final=i == len(LATE) - 1)
+    text = "".join(shown[i] for i in range(len(LATE)))
+    fences = [line for line in text.splitlines() if line.startswith("```")]
+    assert len(fences) % 2 == 0, text
+    # Every line of the reply is there, drawn or as written, in its order.
+    for word in ("Intro", "After", "end"):
+        assert word in text
+    assert text.index("Intro") < text.index("After") < text.index("end")
+    for a, b in (("A", "B"), ("C", "D")):
+        drawn = f"│  {a}  ├" in text
+        written = f"```mermaid\ngraph LR\n  {a} --> {b}\n```" in text
+        assert drawn or written, text
+
+
+def test_batches_in_order_still_draw_after_the_longer_wait(tmp_path, monkeypatch):
+    monkeypatch.setattr("tempfile.gettempdir", lambda: str(tmp_path))
+    text = "".join(_run(delta, message_id="ok", index=i, final=i == len(LATE) - 1) for i, delta in enumerate(LATE))
+    assert "```mermaid" not in text and text.count("```") == 4
     assert list(tmp_path.glob("termaid-claude-hook*/*")) == []
 
 
@@ -578,3 +614,23 @@ def test_the_render_limit_covers_every_diagram_in_a_batch(tmp_path, monkeypatch)
     assert time.monotonic() - start < 0.45
     assert "A0" in out and "graph LR" not in out.split("A0")[0]
     assert out.endswith(blocks[1] + blocks[2])
+
+
+def test_a_diagram_after_a_block_too_long_to_hold_is_still_drawn():
+    big = "```mermaid\ngraph LR\n" + "".join(f"  Node_number_{i} --> Node_number_{i + 1}\n" for i in range(300)) + "```\n"
+    r = StreamRenderer(width=60)
+    shown = r.feed(big + "Next one:\n```mermaid\ngraph LR; A --> B\n```\nend\n", final=True)
+    assert shown.startswith(big + "Next one:\n")
+    assert "A --> B" not in shown and "─►" in shown
+    assert shown.endswith("```\nend\n")
+
+
+def test_a_diagram_in_a_blockquote_is_drawn_inside_the_quote():
+    out = StreamRenderer(width=60).feed("> Quote:\n> ```mermaid\n> graph LR\n>   Q --> R\n> ```\nend\n", final=True)
+    assert "Q --> R" not in out
+    assert all(line.startswith("> ") for line in out.splitlines()[:-1])
+
+
+def test_another_fence_in_a_blockquote_closes():
+    out = StreamRenderer(width=60).feed("> ```text\n> x\n> ```\n```mermaid\ngraph LR\n  A --> B\n```\n", final=True)
+    assert "A --> B" not in out

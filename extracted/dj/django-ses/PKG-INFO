@@ -1,12 +1,12 @@
 Metadata-Version: 2.4
 Name: django-ses
-Version: 4.9.1
+Version: 4.10.0
 Summary: A Django email backend for Amazon's Simple Email Service (SES)
 License: MIT
 License-File: LICENSE
 Author: Harry Marr
 Author-email: harry@hmarr.com
-Requires-Python: >=3.8
+Requires-Python: >=3.10
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Framework :: Django
 Classifier: Framework :: Django :: 3.2
@@ -19,8 +19,6 @@ Classifier: License :: OSI Approved :: MIT License
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.8
-Classifier: Programming Language :: Python :: 3.9
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
@@ -30,10 +28,8 @@ Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Provides-Extra: bounce
 Provides-Extra: events
-Requires-Dist: backports-zoneinfo (>=0.2.1) ; python_version < "3.9"
 Requires-Dist: boto3 (>=1.0.0)
 Requires-Dist: cryptography (>=36.0.2) ; extra == "bounce" or extra == "events"
-Requires-Dist: django (>=3.2,<5) ; python_version >= "3.8" and python_version < "3.10"
 Requires-Dist: django (>=3.2,<6) ; python_version >= "3.10" and python_version < "3.12"
 Requires-Dist: django (>=3.2,<7) ; python_version == "3.12"
 Requires-Dist: django (>=4,<7) ; python_version >= "3.13"
@@ -394,8 +390,7 @@ set ``AWS_SES_TENANT`` to the tenant name::
 The verified identity and Configuration Set used for the message must be
 associated with the tenant in Amazon SES.
 
-Tenant sending requires boto3 and botocore 1.40.0 or newer, which in turn
-require Python 3.9 or newer; it is not available on Python 3.8. When
+Tenant sending requires boto3 and botocore 1.40.0 or newer. When
 ``AWS_SES_TENANT`` is set, ``SESBackend`` raises ``ValueError`` on creation if
 botocore is older than 1.40.0. Installs that do not set ``AWS_SES_TENANT`` are
 unaffected.
@@ -715,6 +710,16 @@ To manage the blacklist (add, remote, list), run:
 
     python manage.py blacklist
 
+Each blacklisted email has a ``reason`` field that says why it was added. For a
+bounce or a complaint, it holds the details SES sent. When adding an email by
+hand, pass the reason with ``--reason``:
+
+    python manage.py blacklist --add foo@example.com --reason "Asked to stop receiving emails"
+
+An email that is already blacklisted keeps its reason. If its reason is blank
+(such as an email blacklisted before the ``reason`` field existed), the next
+bounce, complaint or ``--add --reason`` stores one.
+
 Django Built-in Error Emails
 ==============================
 
@@ -852,7 +857,7 @@ Full List of Settings
   to a string to use one tenant for all messages, or a callable to select a
   tenant per message (return ``None`` to skip the tenant). A message's
   ``X-SES-TENANT`` header overrides it. Requires ``USE_SES_V2 = True`` and
-  boto3/botocore 1.40.0 or newer (Python 3.9+). Default is ``None``.
+  boto3/botocore 1.40.0 or newer. Default is ``None``.
 
 ``TIME_ZONE``
   Default Django setting, optionally set this. Details:
@@ -900,11 +905,16 @@ Full List of Settings
   is ``Permanent``, for each recipient whose status is in the ``5xx`` range or
   missing. A ``Transient`` or ``Undetermined`` bounce, such as a full mailbox,
   adds no address, even with a ``5xx`` status. Note that emails will be stored
-  in lowercase.
+  in lowercase. The bounce details SES sent (bounce type and sub-type, status,
+  action, diagnostic code, reporting MTA, timestamp and feedback ID) are stored
+  in the ``reason`` field of ``BlacklistedEmail``.
 
 ``AWS_SES_ADD_COMPLAINT_TO_BLACKLIST``
   If set to ``True`` (default ``False``) email addresses that triggered a complaint
   will be added to the blacklist. Note that emails will be stored in lowercase.
+  The complaint details SES sent (feedback type, sub-type, user agent,
+  timestamp and feedback ID) are stored in the ``reason`` field of
+  ``BlacklistedEmail``.
 
 ``AWS_SES_USE_BLACKLIST``
   If set to ``True`` (default ``False``), calls to the ``send_mail()`` method will
@@ -1019,7 +1029,7 @@ To create a release:
     :target: https://pypi.org/project/django-ses/
 .. |build| image:: https://github.com/django-ses/django-ses/actions/workflows/ci.yml/badge.svg
     :target: https://github.com/django-ses/django-ses/actions/workflows/ci.yml
-.. |python| image:: https://img.shields.io/badge/python-3.8|3.9|3.10|3.11|3.12|3.13|3.14-blue.svg
+.. |python| image:: https://img.shields.io/badge/python-3.10|3.11|3.12|3.13|3.14-blue.svg
     :target: https://pypi.org/project/django-ses/
 .. |django| image:: https://img.shields.io/badge/django-3.2%20%7C%204.2%20%7C%205.2%20%7C%206.0%20%7C%206.1-blue.svg
     :target: https://www.djangoproject.com/

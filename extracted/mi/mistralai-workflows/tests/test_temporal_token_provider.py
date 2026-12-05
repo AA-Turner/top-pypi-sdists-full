@@ -120,6 +120,38 @@ class TestTemporalTokenResolution:
         assert captured[0].api_key is None
 
 
+class TestTemporalConnectionTarget:
+    @pytest.mark.asyncio
+    async def test_defaults_to_configured_frontend(self, monkeypatch):
+        cfg = AppConfig()
+        monkeypatch.setattr(cfg.temporal, "server_url", "configured:7233")
+        monkeypatch.setattr(cfg.temporal, "tls", True)
+        _disable_otel(monkeypatch, cfg)
+        captured = _capture_connect_config(monkeypatch)
+
+        await temporal_client.create_temporal_service_client()
+
+        assert captured[0].target_host == "configured:7233"
+        assert captured[0].tls is True
+        assert captured[0].lazy is False
+
+    @pytest.mark.asyncio
+    async def test_overrides_frontend_and_keeps_credentials(self, monkeypatch):
+        cfg = AppConfig()
+        monkeypatch.setattr(cfg.temporal, "server_url", "configured:7233")
+        monkeypatch.setattr(cfg.temporal, "tls", True)
+        monkeypatch.setattr(cfg.temporal, "api_key", SecretStr("temporal-key"))
+        _disable_otel(monkeypatch, cfg)
+        captured = _capture_connect_config(monkeypatch)
+
+        await temporal_client.create_temporal_service_client(target_host="other:7233", tls=False, lazy=True)
+
+        assert captured[0].target_host == "other:7233"
+        assert captured[0].tls is False
+        assert captured[0].lazy is True
+        assert captured[0].api_key == "temporal-key"
+
+
 class TestTemporalConnectionErrors:
     @pytest.mark.asyncio
     async def test_real_bridge_unauthorized_status_is_preserved_without_raw_error_context(

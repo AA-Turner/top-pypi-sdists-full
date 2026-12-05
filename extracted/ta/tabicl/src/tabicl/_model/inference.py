@@ -8,6 +8,7 @@ import psutil
 import warnings
 import weakref
 import itertools
+from contextlib import contextmanager
 from enum import Enum, auto
 from dataclasses import dataclass
 from collections import OrderedDict
@@ -22,7 +23,11 @@ from torch import Tensor
 from .kv_cache import KVCache
 from .attention import flash_attn3_toggle
 from ._cgroup_memory import _cgroup_memory_headroom
-from .._torch_devices import resolve_torch_device
+from .._torch_devices import device_uses_unified_host_memory, resolve_torch_device
+
+
+# torch.OutOfMemoryError only exists from torch 2.4; earlier versions name it torch.cuda.OutOfMemoryError.
+_OutOfMemoryError = getattr(torch, "OutOfMemoryError", torch.cuda.OutOfMemoryError)
 
 
 def devices_match(a: torch.device, b: torch.device) -> bool:
@@ -657,6 +662,7 @@ class InferenceManager:
         self,
         min_batch_size: int = 1,
         safety_factor: float = 0.8,
+        unified_memory_safety_factor: float = 0.5,
         offload: Union[bool, Literal["auto", "gpu", "cpu", "disk"], OffloadMode] = "auto",
         auto_offload_threshold: float = 0.5,
         device: Optional[Union[str, torch.device]] = None,
@@ -689,6 +695,10 @@ class InferenceManager:
         safety_factor : float, default=0.8
             Factor (0-1) to multiply estimated batch size by for conservative memory
             usage. Lower values are safer but may result in more batches.
+
+        unified_memory_safety_factor : float, default=0.5
+            Fraction (0-1) of the available host RAM that device allocations may
+            use on devices that share memory with the host (integrated GPUs, MPS).
 
         offload : Union[bool, str, OffloadMode], default="auto"
             Where to store output tensors during inference:
@@ -772,6 +782,7 @@ class InferenceManager:
         """
         self.min_batch_size = int(min_batch_size)
         self.safety_factor = float(safety_factor)
+        self.unified_memory_safety_factor = float(unified_memory_safety_factor)
         self.auto_offload_threshold = float(auto_offload_threshold)
         self.use_amp = bool(use_amp)
         self.use_fa3 = bool(use_fa3)
@@ -800,10 +811,51 @@ class InferenceManager:
         # Setup device
         self.exe_device = resolve_torch_device(device)
 
+        # Whether the device allocates from host RAM (conservatively set to True if unknown).
+        self._unified_host = device_uses_unified_host_memory(self.exe_device)
+
         # Initialize buffer pool
         self._buffer_pool = PinnedBufferPool()
 
         self._is_configured = True
+
+    @contextmanager
+    def _cap_allocator_to_host_memory(self):
+        """Limit the device allocator to the usable host RAM.
+
+        On integrated CUDA/XPU GPUs, device memory is host RAM, of which inference may
+        use the ``unified_memory_safety_factor`` share. Capping the allocator
+        makes an oversized allocation raise ``torch.OutOfMemoryError``, which the
+        batching loop recovers from, instead of exhausting system memory. The previous
+        limit is restored on exit. Devices that cannot be classified are capped too. MPS
+        is not, because its limit cannot be read back.
+        """
+        if self.exe_device.type == "mps" or not self._unified_host:
+            yield
+            return
+
+        backend_api = self._get_device_backend_api()
+        get_fraction = getattr(backend_api, "get_per_process_memory_fraction", None)
+        set_fraction = getattr(backend_api, "set_per_process_memory_fraction", None)
+        if not (callable(get_fraction) and callable(set_fraction)):
+            warnings.warn(
+                f"torch {torch.__version__} cannot limit {self.exe_device.type} allocations, so "
+                "inference on an integrated GPU can exhaust host memory.",
+                RuntimeWarning,
+                stacklevel=3,
+            )
+            yield
+            return
+
+        total = backend_api.get_device_properties(self.exe_device).total_memory
+        host_free = self.get_available_cpu_memory() * self.unified_memory_safety_factor * 1024 * 1024
+        allowed = backend_api.memory_reserved(self.exe_device) + host_free
+        previous = get_fraction(self.exe_device)
+        set_fraction(min(previous, allowed / total), self.exe_device)
+        try:
+            yield
+        finally:
+            set_fraction(previous, self.exe_device)
 
     def _normalize_offload(self, offload: Any) -> OffloadMode:
         """Normalize various offload specifications to OffloadMode."""
@@ -894,6 +946,17 @@ class InferenceManager:
 
     def get_available_gpu_memory(self) -> float:
         """Get available GPU memory in MB.
+
+        When the device may share host RAM, this is also capped by the usable host RAM
+        (see ``unified_memory_safety_factor``).
+        """
+        free_mb = self._device_free_mb()
+        if self._unified_host:
+            free_mb = min(free_mb, self.get_available_cpu_memory() * self.unified_memory_safety_factor)
+        return max(0.0, free_mb)
+
+    def _device_free_mb(self) -> float:
+        """Get the device's own free memory in MB.
 
         Synchronizes device operations and clears cache before checking to get
         an accurate reading of available memory.
@@ -1037,11 +1100,11 @@ class InferenceManager:
     ) -> Tuple[OffloadMode, OffloadReason]:
         """Resolve actual offload mode, returns (mode, reason).
 
-        For user-requested modes, the requested mode is used if it fits.
-        Otherwise, modes fall back: GPU -> CPU -> DISK -> CPU(swap as last resort).
-
-        For AUTO mode, the priority is:
-            GPU (if within threshold) -> CPU -> DISK -> CPU(swap as last resort).
+        A requested mode is used if it fits; AUTO starts with GPU (if within threshold).
+        Otherwise, modes fall back:
+        - on discrete GPUs: GPU -> CPU -> DISK -> CPU (swap as last resort).
+        - on other devices, where CPU memory may be the same RAM: GPU -> DISK -> GPU
+          (as last resort). CPU is only used when requested.
 
         Note: CPU mode can use either pinned or non-pinned memory.
         - Pinned memory: faster for async GPU-CPU transfers, but locks physical memory
@@ -1059,8 +1122,7 @@ class InferenceManager:
         cpu_fits = output_mb <= safe_cpu_mb
         disk_fits = has_disk and output_mb <= safe_disk_mb
 
-        # User-requested mode with cascading fallback
-        # If the requested mode fails, downgrade one tier at a time: GPU -> CPU -> DISK -> CPU (swap as last resort)
+        # User-requested mode: if it does not fit, downgrade one tier at a time (see docstring).
         if self.offload_mode != OffloadMode.AUTO:
             requested = self.offload_mode
 
@@ -1069,13 +1131,18 @@ class InferenceManager:
                     return OffloadMode.GPU, OffloadReason(
                         "user_gpu_fits", f"{output_mb:.0f}MB <= {gpu_free_mb:.0f}MB gpu free"
                     )
-                elif cpu_fits:
+                elif cpu_fits and not self._unified_host:
                     return OffloadMode.CPU, OffloadReason("user_gpu_fails", "gpu (requested) tight -> cpu")
                 elif disk_fits:
-                    return OffloadMode.DISK, OffloadReason("user_gpu_fails", "gpu (requested) tight, cpu tight -> disk")
-                else:
+                    skipped = "" if self._unified_host else ", cpu tight"
+                    return OffloadMode.DISK, OffloadReason("user_gpu_fails", f"gpu (requested) tight{skipped} -> disk")
+                elif not self._unified_host:
                     return OffloadMode.CPU, OffloadReason(
                         "user_gpu_fails", "gpu (requested) tight, cpu tight, disk tight -> cpu (swap)"
+                    )
+                else:
+                    return OffloadMode.GPU, OffloadReason(
+                        "user_gpu_fails", "gpu (requested) tight, but no other offload option available"
                     )
 
             if requested == OffloadMode.CPU:
@@ -1101,8 +1168,12 @@ class InferenceManager:
                     return OffloadMode.DISK, OffloadReason(
                         "user_disk_fits", f"{output_mb:.0f}MB <= {safe_disk_mb:.0f}MB safe disk free"
                     )
-                else:
+                elif not self._unified_host:
                     return OffloadMode.CPU, OffloadReason("user_disk_fails", "disk (requested) tight -> cpu (swap)")
+                else:
+                    return OffloadMode.GPU, OffloadReason(
+                        "user_disk_fails", "disk (requested) tight -> falling back to gpu"
+                    )
 
         # AUTO mode
         output_pct = output_mb / max(gpu_free_mb, 1e-6) if has_gpu else 1.0
@@ -1113,17 +1184,20 @@ class InferenceManager:
                 "auto_gpu_fits",
                 f"{output_mb:.0f}MB <= {self.auto_offload_threshold * gpu_free_mb:.0f}MB safe gpu free",
             )
-        elif cpu_fits:
+        elif cpu_fits and not self._unified_host:
             return OffloadMode.CPU, OffloadReason(
                 "auto_cpu_fits", f"gpu tight -> cpu ({output_mb:.0f}MB <= {safe_cpu_mb:.0f}MB safe cpu free)"
             )
         elif disk_fits:
+            skipped = "" if self._unified_host else ", cpu tight"
             return OffloadMode.DISK, OffloadReason(
                 "auto_disk_fits",
-                f"gpu tight, cpu tight -> disk ({output_mb:.0f}MB <= {safe_disk_mb:.0f}MB safe disk free)",
+                f"gpu tight{skipped} -> disk ({output_mb:.0f}MB <= {safe_disk_mb:.0f}MB safe disk free)",
             )
-        else:
+        elif not self._unified_host:
             return OffloadMode.CPU, OffloadReason("auto_cpu_swap", "gpu tight, cpu tight, disk tight -> cpu (swap)")
+
+        return OffloadMode.GPU, OffloadReason("auto_gpu_fallback", "gpu tight, but no other offload option available")
 
     def _allocate_output_buffer(
         self,
@@ -1141,13 +1215,20 @@ class InferenceManager:
                 return out, info
             except RuntimeError as e:
                 info["alloc_error"] = str(e)
-                # Fallback to CPU
-                mode = OffloadMode.CPU
+                if not self._unified_host:
+                    mode = OffloadMode.CPU
+                elif self.disk_offload_dir is not None:
+                    mode = OffloadMode.DISK
+                else:
+                    raise RuntimeError(
+                        f"Not enough memory for the {output_mb:.0f} MB {self.enc_name} output. "
+                        "Set `disk_offload_dir` to store outputs on disk."
+                    ) from e
 
         if mode == OffloadMode.CPU:
             try:
-                # Only use pinned memory for smaller allocations
-                use_pinned = output_mb <= self.max_pinned_memory_mb
+                # Only use pinned memory for smaller allocations and only on discrete GPUs.
+                use_pinned = output_mb <= self.max_pinned_memory_mb and not self._unified_host
                 if self.verbose and not use_pinned:
                     print(
                         f"  Using regular (non-pinned) CPU memory for {output_mb:.0f}MB output (max_pinned={self.max_pinned_memory_mb:.0f}MB)"
@@ -1284,10 +1365,19 @@ class InferenceManager:
         - When OOM occurs, batch size is halved and inference is retried.
         - Async copy is used when ``use_async=True`` and offloading to CPU/disk.
         """
-
         if not self._is_configured:
             raise RuntimeError("InferenceManager must be configured before running inference. Call configure() first.")
 
+        with self._cap_allocator_to_host_memory():
+            return self._call(forward_fn, inputs, auto_batch, output_repeat)
+
+    def _call(
+        self,
+        forward_fn: Callable[..., Tensor],
+        inputs: OrderedDict[str, Any],
+        auto_batch: bool,
+        output_repeat: int,
+    ) -> Tensor:
         # Non-batched execution
         if not auto_batch:
             return self._run_forward(forward_fn, self._prepare_inputs(inputs))
@@ -1342,22 +1432,36 @@ class InferenceManager:
                 f"Disk free (effective): {eff_disk / 1024:.2f}GB @ {self.disk_offload_dir}"
             )
 
+        # Identify store-mode caches that need to be accumulated back into the original inputs
+        store_cache_keys = {name for name, v in inputs.items() if isinstance(v, KVCache) and not v.is_populated()}
+
         # Single batch case
         if batch_size >= total_bs:
-            out = self._run_forward(forward_fn, self._prepare_inputs(inputs))
-
-            if mode == OffloadMode.GPU:
-                return out
-            if mode == OffloadMode.CPU:
-                return out.cpu()
-            # DISK
-            outputs, _ = self._allocate_output_buffer(mode, tuple(out.shape), input_dtype)
-            if isinstance(outputs, DiskTensor):
-                outputs[...] = out.cpu()
-                outputs.flush()
-                return outputs.tensor
-            outputs.copy_(out.cpu())
-            return outputs
+            try:
+                out = self._run_forward(forward_fn, self._prepare_inputs(inputs))
+            except _OutOfMemoryError as e:
+                if total_bs <= self.min_batch_size:
+                    raise RuntimeError(
+                        f"Failed to execute even with minimum batch size {self.min_batch_size}. Error: {e}"
+                    )
+                # Retry in the batched loop below with half the batch size.
+                for cache_key in store_cache_keys:
+                    inputs[cache_key].kv.clear()
+                self._empty_backend_cache()
+                batch_size = max(self.min_batch_size, total_bs // 2)
+            else:
+                if mode == OffloadMode.GPU:
+                    return out
+                if mode == OffloadMode.CPU:
+                    return out.cpu()
+                # DISK
+                outputs, _ = self._allocate_output_buffer(mode, tuple(out.shape), input_dtype)
+                if isinstance(outputs, DiskTensor):
+                    outputs[...] = out.cpu()
+                    outputs.flush()
+                    return outputs.tensor
+                outputs.copy_(out.cpu())
+                return outputs
 
         # Multi-batch execution
         outputs, _ = self._allocate_output_buffer(mode, tuple(output_shape), input_dtype)
@@ -1373,9 +1477,6 @@ class InferenceManager:
 
         # Track in MB for consistency with disk_flush_mb
         bytes_since_flush_mb = 0.0
-
-        # Identify store-mode caches that need to be accumulated back into the original inputs
-        store_cache_keys = {name for name, v in inputs.items() if isinstance(v, KVCache) and not v.is_populated()}
 
         # Main inference loop with OOM recovery
         while True:
@@ -1442,7 +1543,7 @@ class InferenceManager:
 
                 return outputs
 
-            except torch.OutOfMemoryError as e:
+            except _OutOfMemoryError as e:
                 if async_copy is not None:
                     async_copy.clear()
 

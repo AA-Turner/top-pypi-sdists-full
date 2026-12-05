@@ -14,6 +14,7 @@ import torch
 from tkv.kernels.page_metadata import (  # noqa: F401  (re-export)
     compute_page_metadata_cuda,
     compute_page_metadata_triton,
+    prepare_mla_decode_pages,
 )
 from tkv.runtime.host_mirror import host_ints
 from tkv.runtime.pool_layout import (

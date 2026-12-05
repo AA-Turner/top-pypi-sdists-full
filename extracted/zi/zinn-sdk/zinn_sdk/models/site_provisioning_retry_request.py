@@ -19,16 +19,24 @@ class SiteProvisioningRetryRequest:
         Attributes:
             cdn_vendor (str | Unset):  Example: bunnycdn.
             dns_vendor (str | Unset):  Example: bunny_dns.
+            application (str | Unset): PROVFIX r2. The application to build a `failed` PHP application site with, when it
+                was created with none (`Site.install.application.required`). One of `Site.install.application.choices`;
+                validated by the same checks `createSite` runs. The PHP version stays the site's own when the application
+                supports it, otherwise it becomes the newest the application supports. A `422` on a site that already has an
+                application, or is not `failed`. Example: phpbb.
     """
 
     cdn_vendor: str | Unset = UNSET
     dns_vendor: str | Unset = UNSET
+    application: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         cdn_vendor = self.cdn_vendor
 
         dns_vendor = self.dns_vendor
+
+        application = self.application
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -37,6 +45,8 @@ class SiteProvisioningRetryRequest:
             field_dict["cdn_vendor"] = cdn_vendor
         if dns_vendor is not UNSET:
             field_dict["dns_vendor"] = dns_vendor
+        if application is not UNSET:
+            field_dict["application"] = application
 
         return field_dict
 
@@ -47,9 +57,12 @@ class SiteProvisioningRetryRequest:
 
         dns_vendor = d.pop("dns_vendor", UNSET)
 
+        application = d.pop("application", UNSET)
+
         site_provisioning_retry_request = cls(
             cdn_vendor=cdn_vendor,
             dns_vendor=dns_vendor,
+            application=application,
         )
 
         site_provisioning_retry_request.additional_properties = d

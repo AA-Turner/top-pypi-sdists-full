@@ -42,7 +42,10 @@ class LogsResource(SyncAPIResource):
         *,
         limit: float | Omit = omit,
         cursor: str | None | Omit = omit,
-        filters: Iterable[log_create_tool_execution_params.Filter] | Omit = omit,
+        filters: Iterable[
+            log_create_tool_execution_params.FilterVariant0 | log_create_tool_execution_params.FilterVariant1
+        ]
+        | Omit = omit,
         time_range: log_create_tool_execution_params.TimeRange | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
@@ -120,7 +123,10 @@ class AsyncLogsResource(AsyncAPIResource):
         *,
         limit: float | Omit = omit,
         cursor: str | None | Omit = omit,
-        filters: Iterable[log_create_tool_execution_params.Filter] | Omit = omit,
+        filters: Iterable[
+            log_create_tool_execution_params.FilterVariant0 | log_create_tool_execution_params.FilterVariant1
+        ]
+        | Omit = omit,
         time_range: log_create_tool_execution_params.TimeRange | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
@@ -194,7 +200,10 @@ class LogsResourceWithRawResponse:
         *,
         limit: float | Omit = omit,
         cursor: str | None | Omit = omit,
-        filters: Iterable[log_create_tool_execution_params.Filter] | Omit = omit,
+        filters: Iterable[
+            log_create_tool_execution_params.FilterVariant0 | log_create_tool_execution_params.FilterVariant1
+        ]
+        | Omit = omit,
         time_range: log_create_tool_execution_params.TimeRange | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
@@ -268,7 +277,10 @@ class AsyncLogsResourceWithRawResponse:
         *,
         limit: float | Omit = omit,
         cursor: str | None | Omit = omit,
-        filters: Iterable[log_create_tool_execution_params.Filter] | Omit = omit,
+        filters: Iterable[
+            log_create_tool_execution_params.FilterVariant0 | log_create_tool_execution_params.FilterVariant1
+        ]
+        | Omit = omit,
         time_range: log_create_tool_execution_params.TimeRange | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
@@ -342,7 +354,10 @@ class LogsResourceWithStreamingResponse:
         *,
         limit: float | Omit = omit,
         cursor: str | None | Omit = omit,
-        filters: Iterable[log_create_tool_execution_params.Filter] | Omit = omit,
+        filters: Iterable[
+            log_create_tool_execution_params.FilterVariant0 | log_create_tool_execution_params.FilterVariant1
+        ]
+        | Omit = omit,
         time_range: log_create_tool_execution_params.TimeRange | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,
@@ -422,7 +437,10 @@ class AsyncLogsResourceWithStreamingResponse:
         *,
         limit: float | Omit = omit,
         cursor: str | None | Omit = omit,
-        filters: Iterable[log_create_tool_execution_params.Filter] | Omit = omit,
+        filters: Iterable[
+            log_create_tool_execution_params.FilterVariant0 | log_create_tool_execution_params.FilterVariant1
+        ]
+        | Omit = omit,
         time_range: log_create_tool_execution_params.TimeRange | Omit = omit,
         extra_headers: Headers | None = None,
         extra_query: Query | None = None,

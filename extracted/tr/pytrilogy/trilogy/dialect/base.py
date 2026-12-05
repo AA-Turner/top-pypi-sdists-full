@@ -94,6 +94,7 @@ from trilogy.core.models.core import (
     TraitDataType,
     TupleWrapper,
     ValidatedType,
+    base_type,
 )
 from trilogy.core.models.datasource import Address, Datasource, RawColumnExpr
 from trilogy.core.models.environment import Environment
@@ -243,6 +244,13 @@ def _aggregates_a_constant(function: Any) -> bool:
     )
 
 
+def _content(c: BuildConcept) -> BuildConcept:
+    """A rowset handle's body column (`s.o0` computed here is a `count`)."""
+    while isinstance(c.lineage, BuildRowsetItem):
+        c = c.lineage.content
+    return c
+
+
 def _aggregates_rows(cte: Any) -> bool:
     """A CTE computing an aggregate over the rows it reads, including a
     summary column it re-sums to a coarser grain."""
@@ -251,7 +259,7 @@ def _aggregates_rows(cte: Any) -> bool:
     rolled = {c.address for c in cte.rollup_concepts}
     return any(
         (
-            c.derivation == Derivation.AGGREGATE
+            _content(c).derivation == Derivation.AGGREGATE
             and (c.address in rolled or not cte.source_map.get(c.address))
         )
         # a value over a partial this CTE re-sums (`count(id) - max(h)`)
@@ -444,6 +452,16 @@ def _cte_datasource(cte: CTE) -> BuildDatasource | None:
 def _is_build_row_tuple(x: Any) -> bool:
     """True for a ROW_TUPLE operand of composite (row-wise) membership."""
     return isinstance(x, BuildFunction) and x.operator == FunctionType.ROW_TUPLE
+
+
+def _constant_column(c: BuildConcept) -> bool:
+    """A constant, a rowset's column of one, or a scalar over constants."""
+    while isinstance(c.lineage, BuildRowsetItem):
+        c = c.lineage.content
+    if c.derivation == Derivation.BASIC and isinstance(c.lineage, BuildFunction):
+        args = c.lineage.rendered_concept_arguments
+        return bool(args) and all(_constant_column(a) for a in args)
+    return c.derivation == Derivation.CONSTANT
 
 
 # Datatypes whose CONSTANT values can be inlined into SQL without
@@ -844,7 +862,7 @@ def offset_keeps_date(args: list[str], types: list) -> bool:
     """A whole-day offset of a DATE is a DATE (`date_add`'s declared type)."""
     return (
         bool(types)
-        and getattr(types[0], "data_type", None) == DataType.DATE
+        and base_type(types[0]) == DataType.DATE
         and args[1].lower() in CALENDAR_PARTS
     )
 
@@ -1564,6 +1582,16 @@ class BaseDialect:
     def render_null_flag(self, rendered: str) -> str:
         return f"CASE WHEN {rendered} IS NULL THEN 1 ELSE 0 END"
 
+    def render_order_by(self, cte: CTE | UnionCTE) -> list[str] | None:
+        """The ORDER BY items, less any constant: it orders nothing, and a
+        bare integer renders as a column position."""
+        items = [
+            i
+            for i in (cte.order_by.items if cte.order_by else [])
+            if not (isinstance(i.expr, BuildConcept) and _constant_column(i.expr))
+        ]
+        return [self.render_order_item(i, cte) for i in items] or None
+
     def render_order_item(
         self,
         order_item: BuildOrderItem,
@@ -1652,6 +1680,26 @@ class BaseDialect:
         if len(renders) == 1:
             return renders.pop()
         return self.FUNCTION_MAP[FunctionType.COALESCE](sorted(renders), [])
+
+    def _ungrouped_rollup_read(
+        self, c: BuildConcept, cte: CTE | UnionCTE, raise_invalid: bool
+    ) -> str | None:
+        """A rollup whose group was skipped (its parent already sits at the
+        target grain, one partial per group) is its partial's value; a parent
+        holding the rollup itself is read as usual."""
+        if not isinstance(cte, CTE) or cte.group_to_grain:
+            return None
+        partial = cte.partial_sources.get(c.address)
+        if partial is None:
+            return None
+        parents = {p.name: p for p in cte.parent_ctes}
+        sources = cte.source_map.get(c.address, [])
+        if not sources or any(
+            (p := parents.get(s)) is None or p.get_concept(c.address) is not None
+            for s in sources
+        ):
+            return None
+        return self.safe_get_cte_value(cte, partial, raise_invalid)
 
     def _format_cte_column(
         self, cte: CTE | UnionCTE, source: str, rendered: Any, raise_invalid: bool
@@ -1776,6 +1824,9 @@ class BaseDialect:
             if isinstance(cte, CTE) and cte.zero_fills_count(c):
                 return self.FUNCTION_MAP[FunctionType.COALESCE]([summed, "0"], [])
             return summed
+        unrolled = self._ungrouped_rollup_read(c, cte, raise_invalid)
+        if unrolled is not None:
+            return unrolled
 
         # not sourced directly -> render from lineage. A pseudonym twin that IS
         # sourced is not consulted here: render_concept_sql probes it as a
@@ -2988,7 +3039,7 @@ class BaseDialect:
             return []
         if not cte.output_columns:
             return []
-        if all(c.derivation == Derivation.CONSTANT for c in cte.output_columns):
+        if all(_constant_column(c) for c in cte.output_columns):
             return ["1"]
         return []
 
@@ -3076,9 +3127,7 @@ class BaseDialect:
                     for child in cte.internal_ctes
                 ]
             )
-            if cte.order_by:
-
-                ordering = [self.render_order_item(i, cte) for i in cte.order_by.items]
+            if ordering := self.render_order_by(cte):
                 base_statement += "\nORDER BY " + ",".join(ordering)
             return CompiledCTE(name=cte.name, statement=base_statement)
         elif isinstance(cte, RecursiveCTE):
@@ -3243,11 +3292,7 @@ class BaseDialect:
                 where=rendered_where,
                 having=rendered_having,
                 qualify=rendered_qualify,
-                order_by=(
-                    [self.render_order_item(i, cte) for i in cte.order_by.items]
-                    if cte.order_by
-                    else None
-                ),
+                order_by=self.render_order_by(cte),
                 group_by=group_by,
             ),
         )

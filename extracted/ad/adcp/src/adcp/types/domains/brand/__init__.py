@@ -16,7 +16,7 @@ schema module's ``from ...<domain> import <sibling>`` from re-entering a
 half-initialized module through this package (#1784).
 
 Auto-generated from the generated domain tree. DO NOT EDIT MANUALLY.
-Generation date: 2026-11-01 23:49:37 UTC
+Generation date: 2026-11-01 23:44:03 UTC
 """
 
 # ruff: noqa: E501, I001
@@ -45,6 +45,7 @@ if TYPE_CHECKING:
     from adcp.types.domains.brand.get_brand_identity_request import Field1, GetBrandIdentityRequest
     from adcp.types.domains.brand.get_brand_identity_response import (
         Asset,
+        Collection,
         Colors,
         File,
         FontRole2,
@@ -142,6 +143,7 @@ __all__ = [
     "ClaimEntry2",
     "ClaimEntry3",
     "ClaimEntry4",
+    "Collection",
     "Colors",
     "CreativeApprovalRequest",
     "CreativeApprovalResponse",
@@ -228,6 +230,7 @@ _DECLARED_IN = {
     "ClaimEntry2": "adcp.types.domains.brand.verify_brand_claims_request",
     "ClaimEntry3": "adcp.types.domains.brand.verify_brand_claims_request",
     "ClaimEntry4": "adcp.types.domains.brand.verify_brand_claims_request",
+    "Collection": "adcp.types.domains.brand.get_brand_identity_response",
     "Colors": "adcp.types.domains.brand.get_brand_identity_response",
     "CreativeApprovalRequest": "adcp.types.domains.brand.creative_approval_request",
     "CreativeApprovalResponse": "adcp.types.domains.brand.creative_approval_response",

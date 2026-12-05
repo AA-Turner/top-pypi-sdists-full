@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "seeq"
-version = "66.244.1.20261203"
+version = "66.247.0.20261204"
 description = "The Seeq SDK for Python"
 readme = "README.md"
 requires-python = ">=2.7"

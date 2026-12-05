@@ -6,9 +6,9 @@ Usage: watch_state.py <owner/repo> [--repo-dir PATH] [--releases N] [--grace MIN
                       [--tool SPEC] [--incident-label LABEL] [--json]
                       [--bot-login LOGIN] [--trusted-only]
                       [--role NAME=FILLER[,FILLER...] ...] [--no-host] [--no-trends]
-                      [--item N | --open-items | --snapshot FILE]
+                      [--item N | --open-items | --snapshot FILE] [--now TIME]
        watch_state.py <owner/repo> --host {sessions,shipmill} [--host-wide] [--repo-dir PATH] [--json]
-       watch_state.py <owner/repo> (--tier N [--known FILE] | --sweep) [--repo-dir PATH] [--json] ...
+       watch_state.py <owner/repo> (--tier N [--known FILE] [--patch FILE] | --sweep) [--repo-dir PATH] [--json] ...
 
 Release bot (a repo with .github/shipmill.toml). "The default branch" in this help is the branch
 releases land on: the config's top-level branch, else GitHub's default branch (#694); it is the
@@ -717,6 +717,12 @@ Anything else reads the state as without --snapshot, after one stderr line `snap
 <why>`. It goes with the full report alone, never --tier, --sweep, --host, --item, or
 --open-items, and no other state script takes it: a read before a write stays fresh.
 
+--patch FILE (spec 103, with --tier 6 alone) passes FILE, the gate's snapshot.json, to
+triage_state.py --patch, which reads again only the open issues that changed since the tier 6
+readings FILE keeps (triage_state.py's help says which), keeps the rest, writes them back, and
+reads every open issue when it can't patch; each of its `tier 6 patch drift: ...` lines goes
+on to stderr. The tier's rows are those a read without it prints.
+
 Every shipmill command runs as `uvx shipmill==<version>`, the version in the plugin's own
 .claude-plugin/plugin.json three folders above scripts/ (spec 031), or as `uvx --from <tool>
 shipmill` with --tool.
@@ -892,6 +898,7 @@ TRIAGE_ACTION = {
     "AGENT_DRAFT",  # D-67 (#914): this script's AGENT_DRAFT row hands the draft itself, so it is in ISSUES_OPEN
     "DECLINE_RECHECK",  # spec 111: a closed Won't fix whose non-goal is gone, an issue triage owes (tier 6)
     "PARKED_DUE",  # spec 092: TRIAGED with nothing new for [agents] parked_days, back to triage (tier 6)
+    "OPPORTUNITY_CLOSED",  # #2054: a request grouped into an opportunity that closed, triage closes it (tier 6)
 }
 VETOED = "VETOED"  # triage_state.py's state and this script's row for an unanswered veto (spec 030)
 BASE_RED = "BASE_RED"  # spec 079: the default branch read anything but GREEN by base_red.py
@@ -4077,12 +4084,13 @@ def triage_command(
     roles: Sequence[str] = (),
     labels: Sequence[str] = (),
     parked: int = 0,
+    patch: Path | None = None,
 ) -> list[str]:
     """triage_state.py's command line: with the config's [product] home as --home (spec 038),
     each of roles, a --role flag's NAME=FILLER[,FILLER...] value, as its own --role (spec
     036), each of labels as a --label, which reads only the open issues carrying one
-    (spec 046), and parked, the config's [agents] parked_days, as --parked-days when not 0
-    (spec 092)"""
+    (spec 046), parked, the config's [agents] parked_days, as --parked-days when not 0
+    (spec 092), and patch, the gate's snapshot.json, as --patch (spec 103)"""
     cmd = [sys.executable, str(TRIAGE_STATE), repo, "--json"]
     cmd += ["--bot-login", bot_login] if bot_login is not None else []
     cmd += ["--trusted-only"] if trusted_only else []
@@ -4090,7 +4098,11 @@ def triage_command(
     cmd += [item for value in roles for item in ("--role", value)]
     cmd += [item for label in labels for item in ("--label", label)]
     cmd += ["--parked-days", str(parked)] if parked else []
+    cmd += ["--patch", str(patch)] if patch is not None else []
     return cmd
+
+
+PATCH_DRIFT = "tier 6 patch drift: "  # triage_state.py's stderr line for a patched reading a full read differs from
 
 
 def triage_run(
@@ -4101,14 +4113,23 @@ def triage_run(
     roles: Sequence[str] = (),
     labels: Sequence[str] = (),
     parked: int = 0,
+    patch: Path | None = None,
 ) -> tuple[int, str]:
-    """triage_state.py's exit code (0 or 1) and its --json lines"""
-    cmd = triage_command(repo, bot_login, trusted_only, home, roles, labels, parked)
+    """triage_state.py's exit code (0 or 1) and its --json lines; with patch, each of its
+    patch drift lines goes on to stderr (spec 103, S-103-21)"""
+    cmd = triage_command(repo, bot_login, trusted_only, home, roles, labels, parked, patch)
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if proc.returncode not in (0, 1):
         sys.stderr.write(f"error: triage_state.py: {proc.stderr.strip()}\n")
         raise SystemExit(2)
+    if patch is not None:
+        sys.stderr.writelines(drift_lines(proc.stderr))
     return proc.returncode, proc.stdout
+
+
+def drift_lines(stderr: str) -> list[str]:
+    """triage_state.py --patch's `tier 6 patch drift: ...` lines, of its stderr's (S-103-21)"""
+    return [f"{line}\n" for line in stderr.splitlines() if line.startswith(PATCH_DRIFT)]
 
 
 def intake_rows(
@@ -7470,7 +7491,9 @@ def issue_rows(args: argparse.Namespace, repo_dir: Path, text: str | None, known
     home = None if text is None else triage_home(text, POLICY, args.repo)
     # spec 092: a TRIAGED issue with nothing new for [agents] parked_days reads PARKED_DUE
     parked = parked_days(table)
-    code, triage = triage_run(args.repo, args.bot_login, args.trusted_only, home, args.role, parked=parked)
+    code, triage = triage_run(
+        args.repo, args.bot_login, args.trusted_only, home, args.role, parked=parked, patch=args.patch
+    )
     owned = Upgrades([], [], frozenset(i.number for i in upgrade_issues(args.repo, text)))
     directions = triage_directions(triage) if table is not None else frozenset()
 
@@ -7773,6 +7796,9 @@ def tier_rows(tier: int, args: argparse.Namespace, repo_dir: Path, known: Known 
 PRECHECK_SCRIPT = Path(__file__).resolve().parent / "precheck.py"
 SNAPSHOT_FRESH = dt.timedelta(minutes=15)  # a snapshot this old or older is read again
 SNAPSHOT_KEYS = frozenset({"at", "flags", "precheck", "tiers", "rows"})
+# Part 3: tier 6's readings triage_state.py --patch keeps beside them, with the same flags
+PATCH_KEYS = frozenset(TRIAGE.PATCH_KEYS)
+PATCHED_TIER = 6  # the tier whose read --patch makes
 SNAPSHOT_ROW = frozenset({"state", "subject", "detail", "agent", "fix"})
 SNAPSHOT_ROW_EXTRA = frozenset({"heads", "expedite", "impact"})  # as Row.json prints them, when it does
 
@@ -7840,9 +7866,10 @@ def snapshot_row(data: object) -> dict[str, Any]:
 
 
 def snapshot_of(data: object) -> tuple[str, dt.datetime, list[str], list[Any], tuple[int, ...], list[Any]]:
-    """The snapshot the gate writes: at, flags, precheck, tiers, and rows; ValueError otherwise"""
-    if not isinstance(data, dict) or set(data) != SNAPSHOT_KEYS:
-        raise ValueError(f"expected exactly {', '.join(sorted(SNAPSHOT_KEYS))}")
+    """The snapshot the gate writes: at, flags, precheck, tiers, and rows, and tier 6's readings
+    beside them or not (Part 3); ValueError otherwise"""
+    if not isinstance(data, dict) or not SNAPSHOT_KEYS <= set(data) <= SNAPSHOT_KEYS | PATCH_KEYS:
+        raise ValueError(f"expected exactly {', '.join(sorted(SNAPSHOT_KEYS))}, and tier 6's readings or not")
     at = data["at"]
     if not isinstance(at, str):
         raise ValueError("at must be a time")
@@ -7985,6 +8012,21 @@ def arguments() -> argparse.ArgumentParser:
         type=Path,
         metavar="FILE",
         help="the gate's snapshot.json: print its rows when it is fresh, else read the state as without it (spec 103)",
+    )
+    parser.add_argument(
+        "--patch",
+        type=Path,
+        metavar="FILE",
+        help="with --tier 6: the gate's snapshot.json, whose tier 6 readings triage_state.py --patch reads"
+        " again only for the issues that changed, and keeps (spec 103)",
+    )
+    parser.add_argument(
+        "--now",
+        type=now_arg,
+        metavar="TIME",
+        help="the time every row's age and every check reads, an ISO-8601 time in UTC such as"
+        " 2026-12-02T08:59:59Z, in place of the clock (default: now); this script's only, not the"
+        " scripts it runs (#2023)",
     )
     return parser
 
@@ -8188,6 +8230,18 @@ def item_arg(text: str) -> int | str:
     raise argparse.ArgumentTypeError(
         f"{text!r} is neither an issue or pull request number, 1 or more, nor a goal id, G-3"
     )
+
+
+def now_arg(text: str) -> dt.datetime:
+    """--now's value: an ISO-8601 time in UTC, 2026-12-02T08:59:59Z or +00:00 (#2023); Python
+    3.10's fromisoformat reads no trailing Z, so it is read as +00:00"""
+    try:
+        moment = dt.datetime.fromisoformat(text[:-1] + "+00:00" if text.endswith("Z") else text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not an ISO-8601 time, 2026-12-02T08:59:59Z") from None
+    if moment.utcoffset() != dt.timedelta(0):  # None for a naive time
+        raise argparse.ArgumentTypeError(f"{text!r} is not in UTC: end it with Z or +00:00")
+    return moment.astimezone(dt.timezone.utc)  # noqa: UP017 (dt.UTC needs 3.11)
 
 
 def item_row(row: Row, number: int | str, grouped: frozenset[int] = frozenset()) -> bool:
@@ -8452,6 +8506,8 @@ def main() -> int:
         parser.error("--tier and --sweep print no host row: they go without --host and --no-host")
     if args.known is not None and args.tier is None:
         parser.error("--known goes with --tier")
+    if args.patch is not None and args.tier != PATCHED_TIER:
+        parser.error(f"--patch goes with --tier {PATCHED_TIER}")
     if args.no_trends and (args.tier is not None or args.sweep or args.host is not None):
         parser.error("--no-trends goes with the full report: --tier, --sweep, and --host make no trends read")
     if args.item is not None and (args.tier is not None or args.sweep or args.host is not None):
@@ -8469,15 +8525,15 @@ def main() -> int:
     if not 1 <= args.releases <= 20:
         parser.error("--releases must be 1..20")
     repo_dir = Path(args.repo_dir).resolve()
+    # #2023: the one time every mode reads, --now's when given
+    now = dt.datetime.now(dt.timezone.utc) if args.now is None else args.now  # noqa: UP017 (dt.UTC needs 3.11)
     if args.host is not None:
-        now = dt.datetime.now(dt.timezone.utc)  # noqa: UP017
         found = host_rows(args.host, args.repo, repo_dir, now, host_wide=args.host_wide)
         for row in found:
             print(json.dumps(row.json(), sort_keys=True) if args.json else row.text())
         return 1 if any(r.action for r in found) else 0
     if policy_file(repo_dir) is not None:  # first, as shipmill checks it before the config's other keys
         check_requires((repo_dir / POLICY).read_text(encoding="utf-8"), POLICY)
-    now = dt.datetime.now(dt.timezone.utc)  # noqa: UP017 (dt.UTC needs 3.11)
     if args.snapshot is not None:  # spec 103: the gate's rows when nothing moved since it read them
         transport = precheck_module().gh_transport(str(repo_dir))
         found = fresh_snapshot(args.snapshot.absolute(), args.repo, state_flags(args), now, transport)

@@ -201,7 +201,7 @@ class EbayAcceptedOffersData(BaseModel):
         description="True when another results page exists. A page can be short or empty while this is still true, because sales without a title or image and sales outside minPrice or maxPrice are left out; request page + 1 with the same inputs to continue. Paging needs a limit of at least 10, so with a smaller limit treat hasMore as a hint to search again with a larger limit.",
     )
     items: list[EbayAcceptedOffersItem] = Field(
-        description="Completed eBay sales, newest first: title, the price the buyer actually paid, sale date, units sold, shipping, format, and item URL. Populated whenever the provider has data for the entity."
+        description="Completed eBay sales, newest first: title, the price the buyer actually paid, sale date, units sold where reported, shipping, format, and item URL. Populated whenever the provider has data for the entity."
     )
 
 
@@ -247,7 +247,7 @@ class EbayAcceptedOffersItem(BaseModel):
     sold_price: float | None = Field(
         default=None,
         alias="soldPrice",
-        description="Price the buyer actually paid, in USD. On a Best Offer sale this is the accepted offer where available; when a listing sold more than one unit it is the average per unit (see unitsSold and totalSales).",
+        description="Price the buyer actually paid, in USD. On a Best Offer sale this is the accepted offer where available; when a listing sold more than one unit it is the average per unit (see unitsSold and totalSales, where reported).",
     )
     sold_utc: float | None = Field(
         default=None,
@@ -257,13 +257,15 @@ class EbayAcceptedOffersItem(BaseModel):
     title: str = Field(
         description="Listing title as it appeared on eBay. Populated whenever the provider has data for the entity."
     )
-    total_sales: float = Field(
+    total_sales: float | None = Field(
+        default=None,
         alias="totalSales",
-        description="Total paid across all units sold, in USD, as the listing reported it. soldPrice is this total divided by unitsSold, rounded, so their product can differ slightly.",
+        description="Total paid across all units sold, in USD, as the listing reported it. soldPrice is this total divided by unitsSold, rounded, so their product can differ slightly. Absent when eBay did not report it for this sale.",
     )
-    units_sold: int = Field(
+    units_sold: int | None = Field(
+        default=None,
         alias="unitsSold",
-        description="Units sold in this sale; above 1 for a multi-unit listing.",
+        description="Units sold in this sale; above 1 for a multi-unit listing. Absent when eBay did not report it for this sale.",
     )
     url: str = Field(
         description="Canonical listing URL. Populated whenever the provider has data for the entity."
@@ -792,8 +794,6 @@ class EbayNamespace:
         hasMore is true, keeping query, dates, filters and limit the same; paging
         needs a limit of at least 10.
 
-        Price: $0.003 per request.
-
         Example:
             res = client.ebay.accepted_offers(condition="used", limit=10, query="Gibson Les Paul Standard 60s")
         """
@@ -813,8 +813,6 @@ class EbayNamespace:
         Fetch one eBay listing by URL and get the full offer record: price,
         condition, shipping, item location, seller feedback, quantity, watchers, and
         live auction state (bid count and end time).
-
-        Price: $0.0012 per request.
 
         Example:
             res = client.ebay.product(url="https://www.ebay.com/itm/133576802017")
@@ -837,8 +835,6 @@ class EbayNamespace:
         per-category attribute), the seller's full description, every listing image,
         and the seller's feedback record.
 
-        Price: $0.0012 per request.
-
         Example:
             res = client.ebay.product_full(url="https://www.ebay.com/itm/133576802017")
         """
@@ -855,8 +851,6 @@ class EbayNamespace:
         Search eBay active listings by keyword with optional price-range,
         item-condition, listing-type, and sort filters and get title, price,
         condition, shipping, and seller in one normalized response.
-
-        Price: $0.0012 per request.
 
         Example:
             res = client.ebay.search(limit=3, query="nintendo switch", sort="price_low")
@@ -879,8 +873,6 @@ class EbayNamespace:
         (sold price, sale date, condition, seller, item details); ideal for pricing
         research.
 
-        Price: $0.003 per request.
-
         Example:
             res = client.ebay.sold_listings(query="iphone 13 pro", sort="ended_recently")
         """
@@ -901,8 +893,6 @@ class EbayNamespace:
         sale date, condition, format, bids, and whether a Best Offer was accepted,
         without seller details; the lighter sibling of eBay Sold Listings for price
         comps.
-
-        Price: $0.003 per request.
 
         Example:
             res = client.ebay.sold_listings_thin(limit=10, query="iphone 13 pro", sort="ended_recently")
@@ -937,8 +927,6 @@ class AsyncEbayNamespace:
         hasMore is true, keeping query, dates, filters and limit the same; paging
         needs a limit of at least 10.
 
-        Price: $0.003 per request.
-
         Example:
             res = client.ebay.accepted_offers(condition="used", limit=10, query="Gibson Les Paul Standard 60s")
         """
@@ -958,8 +946,6 @@ class AsyncEbayNamespace:
         Fetch one eBay listing by URL and get the full offer record: price,
         condition, shipping, item location, seller feedback, quantity, watchers, and
         live auction state (bid count and end time).
-
-        Price: $0.0012 per request.
 
         Example:
             res = client.ebay.product(url="https://www.ebay.com/itm/133576802017")
@@ -982,8 +968,6 @@ class AsyncEbayNamespace:
         per-category attribute), the seller's full description, every listing image,
         and the seller's feedback record.
 
-        Price: $0.0012 per request.
-
         Example:
             res = client.ebay.product_full(url="https://www.ebay.com/itm/133576802017")
         """
@@ -1000,8 +984,6 @@ class AsyncEbayNamespace:
         Search eBay active listings by keyword with optional price-range,
         item-condition, listing-type, and sort filters and get title, price,
         condition, shipping, and seller in one normalized response.
-
-        Price: $0.0012 per request.
 
         Example:
             res = client.ebay.search(limit=3, query="nintendo switch", sort="price_low")
@@ -1024,8 +1006,6 @@ class AsyncEbayNamespace:
         (sold price, sale date, condition, seller, item details); ideal for pricing
         research.
 
-        Price: $0.003 per request.
-
         Example:
             res = client.ebay.sold_listings(query="iphone 13 pro", sort="ended_recently")
         """
@@ -1046,8 +1026,6 @@ class AsyncEbayNamespace:
         sale date, condition, format, bids, and whether a Best Offer was accepted,
         without seller details; the lighter sibling of eBay Sold Listings for price
         comps.
-
-        Price: $0.003 per request.
 
         Example:
             res = client.ebay.sold_listings_thin(limit=10, query="iphone 13 pro", sort="ended_recently")

@@ -113,6 +113,22 @@ impl ChecklistPolicy {
     }
 }
 
+/// Which findings and checklist questions of a workflow may stop a recorded run or
+/// `xpd audit --strict-clean`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BlockingPolicy {
+    /// Every finding counts because the workflow's deterministic rules are verified at zero
+    /// corpus errors (`charts`, `tables`, `views` via `check_present_accuracy.py`).
+    CorpusVerified,
+    /// Only the kinds of `blocking_kinds.txt` count. Every other finding is advice, and module
+    /// checklists hold no question unless the run asks for every module.
+    ProvenKinds,
+}
+
+/// The kinds that block in a [`BlockingPolicy::ProvenKinds`] workflow, one `<workflow> <kind>`
+/// on each line.
+const PROVEN_KINDS: &str = include_str!("blocking_kinds.txt");
+
 /// How a workflow resolves the commit or tree measured during scans and recorded stages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HeadMeasurementPolicy {
@@ -154,13 +170,26 @@ pub(crate) enum ChartEvidencePolicy {
     ChartFacts,
 }
 
-/// How strictly a gate rejects benchmark slowdowns on `--bench`.
+/// How strictly a gate judges benchmark timings on `--bench`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BenchmarkPolicy {
     /// Rejects only when slowdown exceeds threshold, gap > 5 ms, and intervals do not overlap.
     NonOverlappingSlowdown,
-    /// Rejects any median slowdown exceeding the threshold.
-    StrictSlowdown,
+    /// Requires `--bench` or `--adapter` on `start`, rejects slowdowns, and requires every
+    /// `--bench` gate to prove a non-overlapping median speedup.
+    RequireSpeedup,
+}
+
+impl BenchmarkPolicy {
+    /// Whether `start` requires `--bench` or `--adapter`.
+    pub(crate) const fn requires_workload(self) -> bool {
+        matches!(self, Self::RequireSpeedup)
+    }
+
+    /// Whether every `--bench` gate must prove a non-overlapping speedup.
+    pub(crate) const fn requires_speedup(self) -> bool {
+        matches!(self, Self::RequireSpeedup)
+    }
 }
 
 /// Whether the first check command is repeated to verify deterministic stdout and exit status.
@@ -177,6 +206,7 @@ pub(crate) struct WorkflowSpec {
     pub(crate) cli_name: &'static str,
     pub(crate) adapter: WorkflowAdapterPolicy,
     pub(crate) checklist: ChecklistPolicy,
+    pub(crate) blocking: BlockingPolicy,
     pub(crate) head: HeadMeasurementPolicy,
     pub(crate) feature_evidence: FeatureEvidencePolicy,
     pub(crate) model_evidence: ModelEvidencePolicy,
@@ -193,6 +223,7 @@ impl WorkflowSpec {
             cli_name: id.as_str(),
             adapter: WorkflowAdapterPolicy::Unrestricted,
             checklist: ChecklistPolicy::ModuleQuestions,
+            blocking: BlockingPolicy::ProvenKinds,
             head: HeadMeasurementPolicy::WorkingTree,
             feature_evidence: FeatureEvidencePolicy::None,
             model_evidence: ModelEvidencePolicy::None,
@@ -209,6 +240,11 @@ impl WorkflowSpec {
 
     const fn with_checklist(mut self, checklist: ChecklistPolicy) -> Self {
         self.checklist = checklist;
+        self
+    }
+
+    const fn with_blocking(mut self, blocking: BlockingPolicy) -> Self {
+        self.blocking = blocking;
         self
     }
 
@@ -290,23 +326,37 @@ impl WorkflowId {
         }
     }
 
+    /// Whether a finding of `kind` may stop a recorded run or `xpd audit --strict-clean`.
+    pub(crate) fn blocks(self, kind: &str) -> bool {
+        match self.spec().blocking {
+            BlockingPolicy::CorpusVerified => true,
+            BlockingPolicy::ProvenKinds => PROVEN_KINDS
+                .lines()
+                .filter_map(|line| line.split_once(' '))
+                .any(|(workflow, proven)| workflow == self.as_str() && proven == kind),
+        }
+    }
+
     /// Returns the compile-time policy specification for this workflow.
     pub(crate) const fn spec(self) -> WorkflowSpec {
         let base = WorkflowSpec::standard(self);
         match self {
             Self::Charts => base
+                .with_blocking(BlockingPolicy::CorpusVerified)
                 .with_adapter(WorkflowAdapterPolicy::CommittedPython)
                 .with_checklist(ChecklistPolicy::RequiredFigureInventory {
                     empty_error: "no charts found in the selected files",
                 })
                 .with_chart_evidence(ChartEvidencePolicy::ChartFacts),
             Self::Tables => base
+                .with_blocking(BlockingPolicy::CorpusVerified)
                 .with_adapter(WorkflowAdapterPolicy::CommittedPython)
                 .with_checklist(ChecklistPolicy::RequiredFigureInventory {
                     empty_error: "no presentation tables found in the selected files",
                 })
                 .with_chart_evidence(ChartEvidencePolicy::ChartFacts),
             Self::Views => base
+                .with_blocking(BlockingPolicy::CorpusVerified)
                 .with_adapter(WorkflowAdapterPolicy::CommittedPython)
                 .with_checklist(ChecklistPolicy::RequiredFigureInventory {
                     empty_error: "no views, maps, multi-panel figures, or visual displays found in the selected files",
@@ -315,15 +365,14 @@ impl WorkflowId {
             Self::DataPrep => base
                 .with_adapter(WorkflowAdapterPolicy::DataPrepTarget)
                 .with_checklist(ChecklistPolicy::PipelineQuestions),
-            Self::Discover | Self::Dspy | Self::Untangle => base,
+            Self::Dspy | Self::Discover | Self::Untangle => base,
             Self::FeatureEngineering => base
                 .with_adapter(WorkflowAdapterPolicy::CommittedPython)
                 .with_checklist(ChecklistPolicy::FeatureQuestions)
                 .with_head(HeadMeasurementPolicy::LockedKeptCommit)
                 .with_feature_evidence(FeatureEvidencePolicy::FoldAblation),
-            Self::Harden => {
-                base.with_check_determinism(CheckDeterminismPolicy::RepeatFirstStdoutHash)
-            }
+            Self::Harden => base
+                .with_check_determinism(CheckDeterminismPolicy::RepeatFirstStdoutHash),
             Self::Modeling => base
                 .with_adapter(WorkflowAdapterPolicy::CommittedModelFacts)
                 .with_checklist(ChecklistPolicy::RequiredInventory {
@@ -337,7 +386,7 @@ impl WorkflowId {
                     empty_error: "no optimization problems found in the selected Python files",
                 })
                 .with_head(HeadMeasurementPolicy::CommittedHead),
-            Self::Optimize => base.with_benchmark(BenchmarkPolicy::StrictSlowdown),
+            Self::Optimize => base.with_benchmark(BenchmarkPolicy::RequireSpeedup),
             Self::TimeSeries => base
                 .with_adapter(WorkflowAdapterPolicy::FactsRequiredOnWorker)
                 .with_checklist(ChecklistPolicy::PipelineQuestions)

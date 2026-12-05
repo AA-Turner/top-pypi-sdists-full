@@ -524,8 +524,6 @@ class ShopifyNamespace:
         price, stock, images, options and every variant's SKU, price and stock in
         one normalized response.
 
-        Price: $0.00085 per request.
-
         Example:
             res = client.shopify.product(product="anytime-ankle-sock-natural-grey-heather", store="allbirds.com")
         """
@@ -548,8 +546,6 @@ class ShopifyNamespace:
         type, tag, title, SKU, price, sale, stock or recent arrivals. A domain that
         is not a public Shopify store comes back not found.
 
-        Price: $0.00085 per request.
-
         Example:
             res = client.shopify.products(store="allbirds.com")
         """
@@ -570,8 +566,6 @@ class ShopifyNamespace:
         search and get its top matches with title, vendor, type, tags, price range,
         sale price, stock and images. A domain that is not a public Shopify store
         comes back not found.
-
-        Price: $0.00085 per request.
 
         Example:
             res = client.shopify.search(query="wool", store="allbirds.com")
@@ -594,8 +588,6 @@ class ShopifyNamespace:
         published product and collection counts and its social links in one
         normalized response. A domain that is not a public Shopify store comes back
         not found.
-
-        Price: $0.00085 per request.
 
         Example:
             res = client.shopify.store(store="allbirds.com")
@@ -625,8 +617,6 @@ class AsyncShopifyNamespace:
         price, stock, images, options and every variant's SKU, price and stock in
         one normalized response.
 
-        Price: $0.00085 per request.
-
         Example:
             res = client.shopify.product(product="anytime-ankle-sock-natural-grey-heather", store="allbirds.com")
         """
@@ -649,8 +639,6 @@ class AsyncShopifyNamespace:
         type, tag, title, SKU, price, sale, stock or recent arrivals. A domain that
         is not a public Shopify store comes back not found.
 
-        Price: $0.00085 per request.
-
         Example:
             res = client.shopify.products(store="allbirds.com")
         """
@@ -671,8 +659,6 @@ class AsyncShopifyNamespace:
         search and get its top matches with title, vendor, type, tags, price range,
         sale price, stock and images. A domain that is not a public Shopify store
         comes back not found.
-
-        Price: $0.00085 per request.
 
         Example:
             res = client.shopify.search(query="wool", store="allbirds.com")
@@ -695,8 +681,6 @@ class AsyncShopifyNamespace:
         published product and collection counts and its social links in one
         normalized response. A domain that is not a public Shopify store comes back
         not found.
-
-        Price: $0.00085 per request.
 
         Example:
             res = client.shopify.store(store="allbirds.com")

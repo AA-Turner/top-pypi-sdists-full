@@ -3,6 +3,9 @@ from __future__ import annotations
 import typing as t
 from dataclasses import dataclass
 
+from dbt.artifacts.resources.v1.config import TestConfig
+from dbt.artifacts.resources.v1.model import ModelConfig
+from dbt.artifacts.resources.v1.snapshot import SnapshotConfig
 from dbt.clients.jinja import get_rendered
 from dbt.context.providers import generate_runtime_model_context
 from dbt.contracts.graph.nodes import GenericTestNode, ModelNode, SingularTestNode, SnapshotNode
@@ -20,19 +23,6 @@ from dbt_state.config import RunCacheConfig
 from dbt_state.freshness import Freshness
 from dbt_state.grpc.client import QueryCacheGrpcClient
 from dbt_state.node_resolution import NodeResolution
-
-try:
-    from dbt.artifacts.resources.v1.config import TestConfig
-    from dbt.artifacts.resources.v1.model import ModelConfig
-    from dbt.artifacts.resources.v1.snapshot import SnapshotConfig
-except ImportError:
-    from dbt.contracts.graph.model_config import (  # type: ignore[no-redef]
-        NodeConfig as ModelConfig,
-    )
-    from dbt.contracts.graph.model_config import (
-        SnapshotConfig,
-        TestConfig,
-    )
 
 if t.TYPE_CHECKING:
     from dbt_state._typing import ModelOrSnapshotOrTestNode, ModelOrSnapshotOrTestOrSeedNode

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: vsql-python
-Version: 1.3.4
+Version: 1.3.5
 Summary: A DB-API 2.0 (PEP 249) driver for vsql, a single file or in-memory SQL database.
 Author-email: Elliot Chance <elliotchance@gmail.com>
 License-Expression: MIT

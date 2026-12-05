@@ -8,12 +8,16 @@ from mistralai.observability.otel.hooks import (
 from mistralai.observability.otel.models import (
     ChatCompletionAdapter,
     ChatCompletionDetails,
+    ChatCompletionMetadata,
+    ChatCompletionRequest,
     EvaluationResult,
     Features,
     InferenceDetails,
     ObservabilityConfig,
     Operation,
     OperationDuration,
+    OperationFields,
+    SpanReference,
     StreamingChunk,
     TokenUsage,
 )
@@ -33,6 +37,7 @@ from mistralai.observability.otel.redaction import (
     RegexRedactionPolicy,
 )
 from mistralai.observability.otel.sdk import (
+    Observability,
     observability,
 )
 
@@ -43,6 +48,8 @@ __all__ = [
     "CallbackRedactionPolicy",
     "ChatCompletionAdapter",
     "ChatCompletionDetails",
+    "ChatCompletionMetadata",
+    "ChatCompletionRequest",
     "DEFAULT_PII_SECRET_PATTERNS",
     "DEFAULT_REDACTED_VALUE",
     "DEFAULT_SAFE_ATTRIBUTE_KEYS",
@@ -55,12 +62,15 @@ __all__ = [
     "IPV4_PATTERN",
     "InferenceDetails",
     "ObservabilityConfig",
+    "Observability",
     "Operation",
+    "OperationFields",
     "OperationDataContext",
     "OperationDataTransformer",
     "OperationDataValue",
     "OperationDuration",
     "RegexRedactionPolicy",
+    "SpanReference",
     "StreamingChunk",
     "TokenUsage",
     "observability",

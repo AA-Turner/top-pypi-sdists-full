@@ -1,10 +1,15 @@
 import ssl
+import types
+from unittest import mock
 
+import certifi
 import httpx
 import pytest
 from pydantic import SecretStr
 
+from mistralai.workflows._mistral_http import MISTRAL_HTTP
 from mistralai.workflows.client import _get_async_client, _get_sync_client, get_mistral_client
+from mistralai.workflows.core import _http_transport as http_transport
 from mistralai.workflows.core.auth import RunAs, StaticTokenProvider
 from mistralai.workflows.core.config.config import AppConfig, HttpConfig, _loggable_config, config
 from mistralai.workflows.core.worker_client import get_worker_client
@@ -25,6 +30,13 @@ def reset_http_config():
     config.http = HttpConfig()
     yield config.http
     config.http = original
+
+
+@pytest.fixture(autouse=True)
+def fresh_ssl_context_cache():
+    http_transport._default_ssl_context.cache_clear()
+    yield
+    http_transport._default_ssl_context.cache_clear()
 
 
 def _client(get_client) -> httpx.Client | httpx.AsyncClient:
@@ -393,6 +405,163 @@ class TestVerify:
         assert not _verifies(_client(get_client)._transport)
 
 
+def _fake_http_library() -> types.ModuleType:
+    fake_http = types.ModuleType("fake_http")
+    fake_http.__dict__.update(vars(httpx))
+    fake_http.create_ssl_context = mock.Mock(side_effect=lambda: ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT))
+    return fake_http
+
+
+def _verify_off(monkeypatch, tmp_path):
+    config.http.verify = False
+
+
+def _ca_bundle(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        "ssl.SSLContext.load_verify_locations", lambda self, cafile=None, capath=None, cadata=None: None
+    )
+    monkeypatch.setattr(config.common, "ca_bundle", str(tmp_path / "ca.pem"))
+
+
+def _client_cert(monkeypatch, tmp_path):
+    monkeypatch.setattr("ssl.SSLContext.load_cert_chain", lambda self, certfile, keyfile=None, password=None: None)
+    monkeypatch.setattr(config.common, "mtls_client_cert_path", str(tmp_path / "client.crt"))
+    monkeypatch.setattr(config.common, "mtls_client_key_path", str(tmp_path / "client.key"))
+
+
+class TestSharedSslContext:
+    @pytest.fixture(autouse=True)
+    def standard_ssl_context(self, monkeypatch):
+        # Without it, httpx2 returns a truststore context, which is not shared.
+        monkeypatch.setenv("SSL_CERT_FILE", certifi.where())
+
+    def test_it_is_built_once_by_the_clients_http_library(self):
+        sentinel = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        fake_http = types.ModuleType("fake_http")
+        fake_http.create_ssl_context = mock.Mock(return_value=sentinel)
+
+        assert http_transport.verify(http=fake_http) is sentinel
+        assert http_transport.verify(http=fake_http) is sentinel
+        assert fake_http.create_ssl_context.call_count == 1
+        assert http_transport.verify(http=httpx) is not sentinel
+
+    @pytest.mark.parametrize("library", ["httpx", "httpx2"])
+    def test_it_offers_http11_and_ignores_later_alpn_changes(self, library):
+        http = pytest.importorskip(library)
+        context = http_transport.verify(http=http)
+        set_on_build = mock.Mock()
+
+        with mock.patch.object(ssl.SSLContext, "set_alpn_protocols", set_on_build):
+            # What httpcore does at every connection, here as an http2=True client would.
+            context.set_alpn_protocols(["http/1.1", "h2"])
+            http_transport._default_ssl_context.cache_clear()
+            http_transport.verify(http=http)
+
+        set_on_build.assert_called_once_with(["http/1.1"])
+
+    def test_a_truststore_context_is_not_shared(self):
+        class TruststoreLike(ssl.SSLContext):
+            pass
+
+        fake_http = types.ModuleType("fake_http")
+        fake_http.create_ssl_context = mock.Mock(side_effect=lambda: TruststoreLike(ssl.PROTOCOL_TLS_CLIENT))
+
+        assert http_transport.verify(http=fake_http) is True
+        assert http_transport.verify(http=fake_http) is True
+
+    @pytest.fixture
+    def truststore_injected_into_ssl(self):
+        truststore = pytest.importorskip("truststore")
+        truststore.inject_into_ssl()
+        yield
+        truststore.extract_from_ssl()
+
+    @pytest.mark.parametrize("get_client", _CLIENT_FACTORIES)
+    def test_a_truststore_context_injected_into_ssl_is_not_shared(self, get_client, truststore_injected_into_ssl):
+        first = _client(get_client)._transport._pool._ssl_context
+        second = _client(get_client)._transport._pool._ssl_context
+
+        assert type(first).__module__.endswith("truststore._api")
+        assert first is not second
+
+    def test_httpx2_gets_its_own(self):
+        httpx2 = pytest.importorskip("httpx2")
+
+        context = http_transport.verify(http=httpx2)
+
+        assert type(context) is ssl.SSLContext
+        assert context is not http_transport.verify(http=httpx)
+
+    def test_the_sync_and_async_clients_share_it(self):
+        sync_client = _client(_get_sync_client)
+        async_client = _client(_get_async_client)
+
+        assert sync_client._transport._pool._ssl_context is async_client._transport._pool._ssl_context
+
+    @pytest.mark.parametrize("get_client", _CLIENT_FACTORIES)
+    @pytest.mark.parametrize("retries", [0, 2], ids=["httpx-mounts", "sdk-mounts"])
+    def test_the_environment_proxy_mount_shares_it(self, get_client, retries, monkeypatch):
+        monkeypatch.setenv("HTTPS_PROXY", "http://env-proxy:1111")
+        config.http.retries = retries
+
+        client = _client(get_client)
+
+        proxied = client._transport_for_url(httpx.URL("https://api.mistral.ai/v1"))
+        assert _proxy_origin(proxied) == _ENV_PROXY
+        assert proxied._pool._ssl_context is _client(get_client)._transport._pool._ssl_context
+
+    @pytest.mark.parametrize("get_client", _CLIENT_FACTORIES)
+    def test_the_configured_proxy_and_routes_share_it(self, get_client):
+        config.http.proxy = "http://corp-proxy:3128"
+        config.http.routes = {"all://internal.corp": None, "all://*.eu.corp": {"proxy": "http://eu-proxy:3128"}}
+
+        client = _client(get_client)
+
+        shared = client._transport._pool._ssl_context
+        assert client._transport_for_url(httpx.URL("https://internal.corp"))._pool._ssl_context is shared
+        assert client._transport_for_url(httpx.URL("https://api.eu.corp"))._pool._ssl_context is shared
+
+    @pytest.mark.parametrize("get_client", _CLIENT_FACTORIES)
+    @pytest.mark.parametrize("retries", [0, 2])
+    @pytest.mark.parametrize(
+        "routes", [None, {"all://*.eu.corp": {"proxy": "http://eu-proxy:3128"}}], ids=["no-route", "a-route"]
+    )
+    def test_each_client_gets_its_own_librarys_context(self, get_client, retries, routes, monkeypatch):
+        monkeypatch.setenv("HTTPS_PROXY", "http://env-proxy:1111")
+        config.http.retries = retries
+        config.http.routes = routes
+        fake_http = _fake_http_library()
+
+        client = get_client(server_url="http://localhost", run_as=RunAs.DEPLOYMENT, _http=fake_http)
+
+        shared = http_transport.verify(http=fake_http)
+        mounts = [transport for transport in client._mounts.values() if transport is not None]
+        assert mounts
+        assert client._transport._pool._ssl_context is shared
+        assert all(transport._pool._ssl_context is shared for transport in mounts)
+        assert fake_http.create_ssl_context.call_count == 1
+
+    def test_a_client_cert_is_loaded_into_a_fresh_context_of_the_clients_library(self, monkeypatch, tmp_path):
+        _client_cert(monkeypatch, tmp_path)
+        fake_http = _fake_http_library()
+
+        first = http_transport.verify(http=fake_http)
+        second = http_transport.verify(http=fake_http)
+
+        assert fake_http.create_ssl_context.call_count == 2
+        assert first is not second
+
+    @pytest.mark.parametrize("get_client", _CLIENT_FACTORIES)
+    @pytest.mark.parametrize("setting", [_verify_off, _ca_bundle, _client_cert])
+    def test_other_settings_get_a_fresh_context_per_client(self, get_client, setting, monkeypatch, tmp_path):
+        setting(monkeypatch, tmp_path)
+
+        first = _client(get_client)._transport._pool._ssl_context
+        second = _client(get_client)._transport._pool._ssl_context
+
+        assert first is not second
+
+
 class TestTransportFactory:
     @pytest.mark.parametrize("get_client", _CLIENT_FACTORIES)
     def test_the_factory_supplies_the_transport(self, get_client):
@@ -497,3 +666,104 @@ class TestHeaderConfigRedaction:
         data = _loggable_config(cfg)
         assert data["worker"]["mistral_api_headers"] == {"x-private-access": "***", "X-Custom": "***"}
         assert cfg.worker.mistral_api_headers["x-private-access"] == "fake-private-value"
+
+
+_CHAT_COMPLETION = {
+    "id": "c",
+    "object": "chat.completion",
+    "model": "m",
+    "created": 0,
+    "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+    "choices": [],
+}
+
+
+def _recording_transport(seen: list[dict], client_cls: type, body: dict | None = None) -> httpx.MockTransport:
+    # The client's own library: httpx2 under mistralai 3, httpx for the worker client.
+    http = MISTRAL_HTTP if issubclass(client_cls, (MISTRAL_HTTP.Client, MISTRAL_HTTP.AsyncClient)) else httpx
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.extensions["timeout"])
+        return http.Response(200, json=body if body is not None else {"object": "list", "data": []})
+
+    return http.MockTransport(handler)
+
+
+async def _get(client: httpx.Client | httpx.AsyncClient, **kwargs) -> None:
+    if isinstance(client, (httpx.AsyncClient, MISTRAL_HTTP.AsyncClient)):
+        await client.get("http://localhost/x", **kwargs)
+    else:
+        client.get("http://localhost/x", **kwargs)
+
+
+class TestPoolTimeout:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("get_client", _CLIENT_FACTORIES)
+    @pytest.mark.parametrize(
+        ("request_timeout", "pool"),
+        [(None, 2.0), (600.0, 2.0), (1.0, 1.0)],
+        ids=["client-timeout", "longer-request-timeout", "shorter-request-timeout"],
+    )
+    async def test_it_caps_only_the_pool_wait(self, get_client, request_timeout, pool):
+        seen: list[dict] = []
+        config.http.timeout = 7.0
+        config.http.pool_timeout = 2.0
+        config.http.transport_factory = lambda client_cls: _recording_transport(seen, client_cls)
+        kwargs = {} if request_timeout is None else {"timeout": request_timeout}
+
+        await _get(_client(get_client), **kwargs)
+
+        expected_rest = 7.0 if request_timeout is None else request_timeout
+        assert seen == [{"connect": expected_rest, "read": expected_rest, "write": expected_rest, "pool": pool}]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("get_client", _CLIENT_FACTORIES)
+    async def test_unset_it_leaves_the_request_timeout_alone(self, get_client):
+        seen: list[dict] = []
+        config.http.timeout = 7.0
+        config.http.transport_factory = lambda client_cls: _recording_transport(seen, client_cls)
+
+        await _get(_client(get_client))
+
+        assert seen == [{"connect": 7.0, "read": 7.0, "write": 7.0, "pool": 7.0}]
+
+    @pytest.mark.asyncio
+    async def test_it_survives_the_mistral_clients_per_request_timeout(self):
+        seen: list[dict] = []
+        config.http.pool_timeout = 2.0
+        config.http.transport_factory = lambda client_cls: _recording_transport(seen, client_cls)
+
+        client = get_mistral_client(
+            api_key="k", server_url="http://localhost", timeout_ms=600_000, run_as=RunAs.DEPLOYMENT
+        )
+        await client.models.list_async()
+
+        assert seen[-1]["read"] == 600.0
+        assert seen[-1]["pool"] == 2.0
+
+    @pytest.mark.asyncio
+    async def test_it_survives_the_chat_default_per_request_timeout(self):
+        seen: list[dict] = []
+        config.http.pool_timeout = 2.0
+        config.http.transport_factory = lambda client_cls: _recording_transport(seen, client_cls, _CHAT_COMPLETION)
+
+        client = get_mistral_client(api_key="k", server_url="http://localhost", run_as=RunAs.DEPLOYMENT)
+        await client.chat.complete_async(model="m", messages=[{"role": "user", "content": "hi"}])
+
+        assert seen[-1]["read"] == 300.0
+        assert seen[-1]["pool"] == 2.0
+
+    @pytest.mark.asyncio
+    async def test_it_survives_the_worker_clients_per_request_timeout(self):
+        seen: list[dict] = []
+        config.http.timeout = 7.0
+        config.http.pool_timeout = 2.0
+        config.http.transport_factory = lambda client_cls: _recording_transport(seen, client_cls)
+
+        client = get_worker_client(base_url="http://localhost", api_key="k")
+        await client.sdk_configuration.async_client.get(
+            "http://localhost/x", timeout=client.sdk_configuration.timeout_ms / 1000
+        )
+
+        assert client.sdk_configuration.timeout_ms == 7000
+        assert seen == [{"connect": 7.0, "read": 7.0, "write": 7.0, "pool": 2.0}]

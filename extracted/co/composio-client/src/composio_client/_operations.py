@@ -184,6 +184,12 @@ OPERATIONS: tuple[Operation, ...] = (
     ),
     Operation(
         "get",
+        "/api/v3.1/toolkits/{toolkit_slug}/scopes",
+        ("toolkits", "list_scopes"),
+        schemes=("ApiKeyAuth", "UserApiKeyAuth"),
+    ),
+    Operation(
+        "get",
         "/api/v3.1/toolkits/{toolkit_slug}/scopes/grant_context",
         ("toolkits", "retrieve_scopes_grant_context"),
     ),

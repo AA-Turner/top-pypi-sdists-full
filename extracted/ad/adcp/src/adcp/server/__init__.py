@@ -52,6 +52,7 @@ What the framework does automatically:
 
 from __future__ import annotations
 
+from adcp._principal_ref import PrincipalRef
 from adcp.capabilities import validate_capabilities
 from adcp.server._hooks import (
     PreValidationHook,
@@ -133,6 +134,7 @@ from adcp.server.helpers import (  # noqa: F401
     valid_actions_for_status,
 )
 from adcp.server.idempotency import IdempotencyStore, MemoryBackend
+from adcp.server.implementation import ImplementationReport, adcp_sdk_entry
 from adcp.server.mcp_sessions import MCPSessionStats, get_mcp_session_stats
 from adcp.server.mcp_tools import (
     DISCOVERY_METHODS,
@@ -154,8 +156,12 @@ from adcp.server.principal import (
     PrincipalRecord,
     PrincipalRecordStore,
     PrincipalService,
+    ReportingSubscriptionOptions,
+    principal_record_from_document,
+    principal_record_to_document,
 )
 from adcp.server.proposal import ProposalBuilder, ProposalNotSupported
+from adcp.server.reporting_grants import REPORTING_WIND_DOWN_TASKS, wind_down_grant
 from adcp.server.responses import (
     activate_signal_response,
     build_creative_response,
@@ -171,6 +177,7 @@ from adcp.server.responses import (
     preview_creative_response,
     products_response,
     signals_response,
+    submitted_response,
     sync_accounts_response,
     sync_catalogs_response,
     sync_creatives_response,
@@ -249,9 +256,15 @@ __all__ = [
     "PrincipalChange",
     "PrincipalChangeEmitter",
     "PrincipalIdentity",
+    "PrincipalRef",
+    "REPORTING_WIND_DOWN_TASKS",
+    "wind_down_grant",
     "PrincipalRecord",
     "PrincipalRecordStore",
     "PrincipalService",
+    "principal_record_from_document",
+    "principal_record_to_document",
+    "ReportingSubscriptionOptions",
     # Proposal helpers
     "ProposalBuilder",
     "ProposalNotSupported",
@@ -267,6 +280,8 @@ __all__ = [
     "ResponseEnhancer",
     "SchemaMode",
     "ServeConfig",
+    "ImplementationReport",
+    "adcp_sdk_entry",
     "create_mcp_tools",
     "create_mcp_server",
     "get_tools_for_handler",
@@ -367,6 +382,7 @@ __all__ = [
     "preview_creative_response",
     "products_response",
     "signals_response",
+    "submitted_response",
     "sync_accounts_response",
     "sync_catalogs_response",
     "sync_creatives_response",

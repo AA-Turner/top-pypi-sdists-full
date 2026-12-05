@@ -8,6 +8,7 @@ use hugr_core::{
     Hugr, HugrView, Node,
     hugr::patch::{Patch, simple_replace},
 };
+use indexmap::IndexMap;
 use itertools::Itertools;
 use relrc::HistoryGraph;
 
@@ -187,13 +188,10 @@ impl PersistentHugr {
     ) -> Result<CommitId, InvalidCommit> {
         // Check that `replacement` does not conflict with siblings at any of its
         // parents
-        let new_invalid_nodes = replacement
-            .subgraph()
-            .nodes()
-            .iter()
-            .map(|&PatchNode(id, node)| (id, node))
-            .into_grouping_map()
-            .collect::<BTreeSet<_>>();
+        let mut new_invalid_nodes = IndexMap::<_, BTreeSet<_>>::new();
+        for &PatchNode(id, node) in replacement.subgraph().nodes() {
+            new_invalid_nodes.entry(id).or_default().insert(node);
+        }
         for (parent, new_invalid_nodes) in new_invalid_nodes {
             let invalidation_set = self.deleted_nodes(parent).collect();
             if let Some(&node) = new_invalid_nodes.intersection(&invalidation_set).next() {
@@ -369,7 +367,8 @@ impl PersistentHugr {
 
     /// Apply all commits in `self` to the base HUGR.
     ///
-    /// Also returns a map from the nodes of the base HUGR to the nodes of the
+    /// Also returns a map from surviving nodes of the base HUGR and inserted
+    /// replacement nodes, identified by [`PatchNode`], to nodes of the
     /// materialized HUGR.
     pub fn apply_all(&self) -> (Hugr, HashMap<PatchNode, Node>) {
         let mut hugr = self.base_hugr().clone();
@@ -394,6 +393,10 @@ impl PersistentHugr {
                 hugr.mermaid_string()
             );
 
+            #[expect(
+                clippy::iter_over_hash_type,
+                reason = "inserting independent node mappings is order-independent"
+            )]
             for (old_node, new_node) in new_node_map {
                 let old_patch_node = PatchNode(commit_id, old_node);
                 node_map.insert(old_patch_node, new_node);
@@ -411,13 +414,8 @@ impl PersistentHugr {
         (hugr, node_map)
     }
 
-    /// Get the set of nodes of `commit_id` that are invalidated by the patches
+    /// Get the nodes of `commit_id` that are deleted by the patches
     /// in the children commits of `commit_id`.
-    ///
-    /// The invalidation set must include all nodes that are deleted by the
-    /// children commits (as returned by [`Self::deleted_nodes`]), but may
-    /// also include further nodes to enforce stricter exclusivity constraints
-    /// between patches.
     pub fn deleted_nodes<'a>(&'a self, commit_id: CommitId) -> impl Iterator<Item = Node> + 'a {
         self.children_commits(commit_id).flat_map(move |child_id| {
             let all_invalidated = self.get_commit(child_id).deleted_parent_nodes();

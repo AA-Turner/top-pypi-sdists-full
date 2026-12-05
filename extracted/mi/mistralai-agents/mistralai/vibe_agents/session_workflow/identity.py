@@ -5,7 +5,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-# The completion gateway's billing bands, in the order it prioritizes them. Mirrors Albe's
+# The completion gateway's rate-limit and priority bands, lowest first, in the order it prioritizes them: the worker
+# sends the higher of two bands by this order. Mirrors Albe's
 # APIKeyTier, which is where the value is resolved from; restated because this wire package
 # imports nothing outside pydantic.
 OrgTier = Literal["pending", "free", "t1", "t2", "t3", "t4", "t5", "t6", "t7", "godmode"]

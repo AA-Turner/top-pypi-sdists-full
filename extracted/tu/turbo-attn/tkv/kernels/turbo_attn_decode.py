@@ -771,12 +771,90 @@ def verify_mma_head_groups(gqa_ratio: int) -> int:
     return (int(gqa_ratio) + 7) // 8
 
 
+#: How a narrow tensor-core verify block lays its rows out, per (query heads per KV head, head_dim)
+#: and row band (2-3, 4-5, 6 and up): "unpacked" (a unit of warps per row), "packed" (the rows fill
+#: the mma's head columns, the units stage alone) or "staged" (packed, with as many staging warps as
+#: the rows would be units unpacked). Each entry is the layout whose worse cell against "unpacked"
+#: was the better one in benchmarks/bench_verify_routes.py (K4V4 vq2, 48 layers each on its own
+#: cache, graph replay, best over splits x tile, contexts 640 and 4096) on an RTX 4000 Ada (sm_89);
+#: an entry is never slower than "unpacked" in a measured cell. A layout or head_dim not listed keeps
+#: "unpacked" until it is timed (``TKV_VERIFY_ROW_PACK=on`` packs it for that timing).
+_VERIFY_BLOCK_LAYOUT: dict[tuple[int, int], dict[int, str]] = {
+    (1, 128): {2: "staged", 4: "staged", 6: "packed"},
+    (2, 256): {2: "staged", 4: "staged", 6: "staged"},
+    (3, 128): {2: "staged", 4: "staged", 6: "packed"},
+    (4, 128): {2: "staged", 4: "staged", 6: "packed"},
+    (6, 256): {2: "unpacked", 4: "staged", 6: "staged"},
+}
+
+
+def verify_mma_block_layout(rows: int, gqa_ratio: int, vec_size: int) -> str:
+    """ "unpacked", "packed" or "staged" for a narrow verify CTA of ``rows`` rows.
+
+    ``TKV_VERIFY_ROW_PACK``: ``off`` is always "unpacked"; ``on`` packs wherever packing holds the
+    rows in fewer units than a unit per row, staged as ``TKV_VERIFY_STAGE_WARPS`` says; ``auto`` (the
+    default) reads :data:`_VERIFY_BLOCK_LAYOUT`. Packing that saves no unit (two rows of a six-head
+    group are two units either way) only splits a row's heads across two warps, so it is never taken.
+    """
+    mode = str(tkv_flags().verify_row_pack)
+    rows, gqa = int(rows), int(gqa_ratio)
+    if mode == "off" or gqa >= 8 or (rows * gqa + 7) // 8 >= rows * verify_mma_head_groups(gqa):
+        return "unpacked"
+    stage = int(tkv_flags().verify_stage_warps)
+    if mode == "on":
+        return "staged" if stage else "packed"
+    plan = _VERIFY_BLOCK_LAYOUT.get((gqa, 32 * int(vec_size)), {})
+    layout = plan.get(max((b for b in plan if b <= rows), default=0), "unpacked")
+    return "packed" if layout == "staged" and not stage else layout
+
+
+def verify_mma_row_pack(rows: int, gqa_ratio: int, vec_size: int) -> bool:
+    """Whether a narrow verify CTA of ``rows`` rows packs them into its head columns (the kernel's
+    ``TQ_VERIFY_PACK``)."""
+    return verify_mma_block_layout(rows, gqa_ratio, vec_size) != "unpacked"
+
+
+def verify_mma_units(rows: int, gqa_ratio: int, vec_size: int) -> int:
+    """Warps per token group that hold state in a narrow verify CTA of ``rows`` rows
+    (``tq_verify_mma_groups``)."""
+    if verify_mma_row_pack(rows, gqa_ratio, vec_size):
+        return (int(rows) * int(gqa_ratio) + 7) // 8
+    return int(rows) * verify_mma_head_groups(gqa_ratio)
+
+
+def verify_mma_group_warps(rows: int, gqa_ratio: int, vec_size: int) -> int:
+    """Warps per token group a narrow verify CTA of ``rows`` rows asks for before the 1024-thread cap:
+    its units, or the staging warps a "staged" block keeps beside them. The tile width is picked on
+    this count, so a staged block keeps the width its rows had unpacked."""
+    units = verify_mma_units(rows, gqa_ratio, vec_size)
+    if verify_mma_block_layout(rows, gqa_ratio, vec_size) != "staged":
+        return units
+    want = int(tkv_flags().verify_stage_warps)
+    if want < 0:
+        want = int(rows) * verify_mma_head_groups(gqa_ratio)
+    return max(units, want)
+
+
+def verify_mma_stage_warps(rows: int, gqa_ratio: int, vec_size: int, tile_tokens: int) -> int:
+    """Staging warps per token group of a narrow verify CTA (``TQ_VERIFY_STAGE_WARPS``): 0 when the
+    units stage alone. A "staged" block keeps as many as its rows would be units unpacked, or
+    ``TKV_VERIFY_STAGE_WARPS`` when that names a count; either is held to the 1024-thread CTA."""
+    if verify_mma_block_layout(rows, gqa_ratio, vec_size) != "staged":
+        return 0
+    want = int(tkv_flags().verify_stage_warps)
+    if want < 0:
+        want = int(rows) * verify_mma_head_groups(gqa_ratio)
+    groups = min(8, max(1, int(tile_tokens) // 4))
+    want = min(want, 32 // groups)
+    return want if want > verify_mma_units(rows, gqa_ratio, vec_size) else 0
+
+
 def verify_mma_smem_bytes(
     rows: int, gqa_ratio: int, vec_size: int, tile_tokens: int, k_bit_width: int, v_bit_width: int
 ) -> int:
     "Return shared-memory usage for a narrow verify CTA."
     d = 32 * int(vec_size)
-    units = int(rows) * verify_mma_head_groups(gqa_ratio)
+    units = verify_mma_units(rows, gqa_ratio, vec_size)
     groups = min(8, max(1, int(tile_tokens) // 4))
     row_bytes = (4 * int(vec_size) * (int(k_bit_width) + int(v_bit_width)) + 8 + 15) // 16 * 16
     group = 2 * 16 * (d + 8) * 2 + 2 * 16 * row_bytes
@@ -797,13 +875,12 @@ def verify_mma_row_tile(
     v_bit_width: int = 4,
 ) -> int:
     "Return the narrow tensor-core verify rows per CTA."
-    hg = verify_mma_head_groups(gqa_ratio)
     groups = min(8, max(1, int(tile_tokens) // 4))
     budget = verify_mma_smem_budget()
     for r in range(int(block_m), 0, -1):
         if int(block_m) % r:
             continue
-        if groups * r * hg <= 32 and (
+        if groups * verify_mma_units(r, gqa_ratio, vec_size) <= 32 and (
             verify_mma_smem_bytes(r, gqa_ratio, vec_size, tile_tokens, k_bit_width, v_bit_width)
             <= budget
         ):
@@ -1602,8 +1679,8 @@ def _verify_mma_shape(gqa_ratio: int, vec_size: int) -> bool:
 def _mtp_preferred_tile_tokens(block_m: int, gqa_ratio: int, vec_size: int) -> int:
     "Return the preferred tile width for an MTP verify shape."
     if _verify_mma_shape(gqa_ratio, vec_size):
-        # Warps per token group: the block's (row, head group) units.
-        units = int(block_m) * verify_mma_head_groups(gqa_ratio)
+        # Warps per token group: the block's units, or its staging warps where it keeps more.
+        units = verify_mma_group_warps(block_m, gqa_ratio, vec_size)
         if int(vec_size) >= 8:
             return 8 if units <= 8 else 4
         if units <= 4:
@@ -1891,7 +1968,6 @@ def unified_splitk_cache_name(
     *,
     range_policy: int = _RANGE_FULL,
     emit_aging_scores: bool = False,
-    emit_lse: bool = False,
     fuse_q_rot: bool = False,
     fuse_oscar_q: bool = False,
     fuse_oscar_out: bool = False,
@@ -1945,7 +2021,6 @@ def unified_splitk_cache_name(
         else ""
     )
     ag_tag = "_ag1" if emit_aging_scores else ""
-    lse_tag = "_lse1" if emit_lse else ""
     fq_suffix = "_fq1" if fuse_q_rot else ""
     oscar_suffix = ("_oq1" if fuse_oscar_q else "") + ("_oo1" if fuse_oscar_out else "")
     lb_suffix = f"_lbmb{decode_min_blocks_per_sm}" if decode_min_blocks_per_sm > 0 else ""
@@ -1987,7 +2062,7 @@ def unified_splitk_cache_name(
     return (
         f"tkv_unified_splitk_g{gqa_ratio}_v{vec_size}"
         f"_k{k_bit_width}_v{v_bit_width}_m1"
-        f"_v1{nm_tag}_rng{rng_tag}{ag_tag}{lse_tag}{fq_suffix}{oscar_suffix}{lb_suffix}"
+        f"_v1{nm_tag}_rng{rng_tag}{ag_tag}{fq_suffix}{oscar_suffix}{lb_suffix}"
         f"_gms1_mw8{tt_tag}{sh_tag}{rc_tag}{pf_tag}{vq_tag}{logical_tag}{loader_tag}{io_tag}"
         f"{f'_rg{int(ring)}' if ring else ''}{hp_tag}{score_mod_tag(softcap, alibi, relbias)}"
     )
@@ -2135,6 +2210,10 @@ def _compile_unified_splitk(
     relbias: int = 0,
 ):
     "Compile or retrieve a unified split-K decode kernel variant."
+    # Not a build axis: from meta ABI 5 every build carries each split-K reduce both with and
+    # without the LSE write, and the launch takes the form the caller's lse_out asks for
+    # (tq_host::reduce_role). One module serves both, so one name and one key.
+    emit_lse = False
     # Same per-side vq2 width guard the compress-store side applies, raised
     # from the shared helper so both entry points reject the identical set.
     check_vq2_bit_width(vq_mode_k, k_bit_width, "k")
@@ -2348,7 +2427,6 @@ def _compile_unified_splitk(
         v_bit_width,
         range_policy=range_policy,
         emit_aging_scores=emit_aging_scores,
-        emit_lse=emit_lse,
         fuse_q_rot=fuse_q_rot,
         fuse_oscar_q=fuse_oscar_q,
         fuse_oscar_out=fuse_oscar_out,
@@ -2588,6 +2666,10 @@ def _compile_unified_splitk_mtp(
     in_process: bool = False,
 ):
     "Compile or retrieve a unified MTP split-K kernel variant."
+    # Not a build axis: from meta ABI 5 every build carries each split-K reduce both with and
+    # without the LSE write, and the launch takes the form the caller's lse_out asks for
+    # (tq_host::reduce_role). One module serves both, so one name and one key.
+    emit_lse = False
     softcap = validate_softcap(softcap, "_compile_unified_splitk_mtp")
     alibi = bool(alibi)
     relbias = int(relbias)
@@ -2695,6 +2777,8 @@ def _compile_unified_splitk_mtp(
         bool(io_fp16),
         int(ring),
         bool(mma),
+        bool(mma) and verify_mma_row_pack(mtp_row_tile, gqa_ratio, vec_size),
+        verify_mma_stage_warps(mtp_row_tile, gqa_ratio, vec_size, mtp_tile_tokens) if mma else 0,
         bool(wide_mma),
         mma_fast(wide=bool(wide_mma)),
         *((("softcap", softcap),) if softcap else ()),
@@ -2704,7 +2788,6 @@ def _compile_unified_splitk_mtp(
 
     nm_tag = "_smem"  # MTP is always SMEM
     ag_tag = "_ag1" if emit_aging_scores else ""
-    lse_tag = "_lse1" if emit_lse else ""
     fq_suffix = "_fq1" if fuse_q_rot else ""
     oscar_suffix = ("_oq1" if fuse_oscar_q else "") + ("_oo1" if fuse_oscar_out else "")
     rng_suffix = f"_rng{rng_tag}"
@@ -2733,13 +2816,16 @@ def _compile_unified_splitk_mtp(
     io_tag = "_fp16" if io_fp16 else ""
     # The tensor-core verify body (and its rows per warp / ring depth) is an
     # opt-in build; default builds keep the name they had.
+    pack = bool(mma) and verify_mma_row_pack(mtp_row_tile, gqa_ratio, vec_size)
+    stage = verify_mma_stage_warps(mtp_row_tile, gqa_ratio, vec_size, mtp_tile_tokens) if mma else 0
     if mma:
-        io_tag += "_mma2" + mma_precision_tag()
+        io_tag += "_mma2" + mma_precision_tag() + ("_pk1" if pack else "")
+        io_tag += f"_sw{stage}" if stage else ""
     io_tag += "_mma1" + mma_precision_tag(wide=True) if wide_mma else ""
     cache_name = (
         f"tkv_unified_splitk_mtp_g{gqa_ratio}_v{vec_size}"
         f"_k{k_bit_width}_v{v_bit_width}_m{block_m}"
-        f"_v1{nm_tag}{rng_suffix}{ag_tag}{lse_tag}{fq_suffix}{oscar_suffix}_gms1"
+        f"_v1{nm_tag}{rng_suffix}{ag_tag}{fq_suffix}{oscar_suffix}_gms1"
         f"_tt{mtp_tile_tokens}{rw_tag}{rt_tag}{occ_tag}{vq_tag}"
         f"{logical_tag}{loader_tag}{io_tag}{f'_rg{int(ring)}' if ring else ''}"
         f"{score_mod_tag(softcap, alibi, relbias)}"
@@ -2784,6 +2870,8 @@ def _compile_unified_splitk_mtp(
             "TQ_IO_FP16": int(bool(io_fp16)),
             "TQ_RING": int(ring),
             **({"TQ_DECODE_MMA": 1, **mma_precision_defines()} if mma else {}),
+            **({"TQ_VERIFY_PACK": 1} if pack else {}),
+            **({"TQ_VERIFY_STAGE_WARPS": stage} if stage else {}),
             **({"TQ_DECODE_MMA": 1, **mma_precision_defines(wide=True)} if wide_mma else {}),
             **score_mod_defines(softcap, alibi, relbias),
         },

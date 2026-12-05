@@ -1429,6 +1429,17 @@ class DatasetRevisionImpl(DatasetRevision):
             environment=self.environment,
         )
 
+    def get_iceberg_metadata_location(self) -> DatasetIcebergConversionResponse:
+        """Look up this revision's Iceberg table and its ``metadata_location``.
+
+        This read-only lookup can recover the table after a promotion request times out.
+        Raises if the revision has not been promoted (HTTP 404).
+        """
+        return self._client.get_revision_iceberg_table(
+            revision_id=str(self.revision_id),
+            environment=self.environment,
+        )
+
     def create_torch_map_dataset(
         self,
         columns: Mapping[str, str] | Collection[str] | None = None,
@@ -2009,6 +2020,15 @@ class DatasetImpl(Dataset):
         in place, no data rewrite). The table is not registered in any Iceberg catalog — you own
         registering ``metadata_location`` in your catalog. See :meth:`DatasetRevision.promote_to_iceberg`."""
         return self.revisions[-1].promote_to_iceberg()
+
+    def get_iceberg_metadata_location(self) -> DatasetIcebergConversionResponse:
+        """Look up the most recent revision's Iceberg table and its ``metadata_location``.
+
+        This read-only lookup can recover the table after a promotion request times out.
+        Raises if the most recent revision has not been promoted (HTTP 404).
+        See :meth:`DatasetRevision.get_iceberg_metadata_location`.
+        """
+        return self.revisions[-1].get_iceberg_metadata_location()
 
     def ingest(
         self,

@@ -21,3 +21,12 @@ class DatasetMember(BaseModel):
 
   reward: float
   """The attempt's reward when it was added."""
+
+  task_id: str | None = None
+  """The spec task the trajectory attempted, when it has one."""
+
+  status: str | None = None
+  """The trajectory's recorded status."""
+
+  termination_reason: str | None = None
+  """Why the trajectory ended, as its run recorded it."""

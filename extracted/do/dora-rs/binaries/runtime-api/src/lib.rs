@@ -16,12 +16,11 @@ use dora_core::{
 };
 use dora_message::daemon_to_node::{NodeConfig, RuntimeConfig};
 use dora_node_api::{DoraNode, Event, StopCause};
-use dora_tracing::TracingBuilder;
 use eyre::{Context, Result, bail};
 use futures::{Stream, StreamExt};
 use futures_concurrency::stream::Merge;
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
+    collections::{BTreeMap, HashMap, VecDeque},
     mem,
     sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
@@ -58,7 +57,7 @@ pub fn main(runner: impl OperatorRunner) -> eyre::Result<()> {
     let node_id = config.node_id.clone();
     #[cfg(feature = "tracing")]
     {
-        TracingBuilder::new(node_id.as_ref())
+        dora_tracing::TracingBuilder::new(node_id.as_ref())
             .with_stdout("warn", false)
             .build()
             .wrap_err("failed to set up tracing subscriber")?;
@@ -132,7 +131,7 @@ pub fn main(runner: impl OperatorRunner) -> eyre::Result<()> {
             &node_id,
             operator_definition,
             incoming_events,
-            RuntimeHandle::new(operator_events_tx, allocator),
+            RuntimeHandle::new(operator_id.clone(), operator_events_tx, allocator),
             init_done_tx,
             &dataflow_descriptor,
         )
@@ -186,7 +185,7 @@ async fn run(
 
         let meter_id = config.node_id.to_string();
         tokio::spawn(async move {
-            if let Err(e) = run_metrics_monitor(meter_id, &endpoint)
+            if let Err(e) = run_metrics_monitor(&meter_id, meter_id.clone(), &endpoint)
                 .await
                 .wrap_err("metrics monitor exited unexpectedly")
             {
@@ -200,23 +199,19 @@ async fn run(
         .wrap_err("failed to init an operator")?;
     tracing::info!("All operators are ready, starting runtime");
 
-    let (mut node, mut daemon_events) = DoraNode::init(config)?;
+    let (mut node, daemon_events) = DoraNode::init(config)?;
     // Publish the allocator before any input can reach an operator, so an
     // operator's first `send_output` already has somewhere to encode into.
     let _ = allocator.set(node.sample_allocator());
-    let (daemon_events_tx, daemon_event_stream) = flume::bounded(1);
-    tokio::task::spawn_blocking(move || {
-        while let Some(event) = daemon_events.recv() {
-            if daemon_events_tx.send(RuntimeEvent::Event(event)).is_err() {
-                break;
-            }
-        }
-    });
+    let daemon_event_stream = spawn_daemon_event_forwarder(daemon_events);
     let mut events = (operator_events, daemon_event_stream.into_stream()).merge();
 
-    let mut open_operator_inputs: HashMap<_, BTreeSet<_>> = operators
+    let mut operator_inputs: HashMap<OperatorId, OperatorInputs> = operators
         .iter()
-        .map(|(id, config)| (id, config.inputs.keys().collect()))
+        .map(|(id, config)| {
+            let inputs = config.inputs.keys().map(|id| (id.clone(), true)).collect();
+            (id.clone(), inputs)
+        })
         .collect();
 
     // Diagnostic watchdog (dora-rs/dora#2742): warn when the main loop stops
@@ -315,6 +310,7 @@ async fn run(
                     result.wrap_err("failed to close outputs of finished operator")?;
 
                     operator_channels.remove(&operator_id);
+                    operator_inputs.remove(&operator_id);
 
                     if operator_channels.is_empty() {
                         break;
@@ -325,7 +321,8 @@ async fn run(
                     parameters,
                     encoded,
                 } => {
-                    let output_id = operator_output_id(&operator_id, &output_id);
+                    // already `{operator}/{output}`: `RuntimeHandle::send_output`
+                    // qualified it to pick the sample's delivery path
                     let mut send = tokio::task::spawn_blocking(move || {
                         let result = node.send_output_encoded(output_id, parameters, encoded);
                         (node, result)
@@ -362,12 +359,10 @@ async fn run(
                 tracing::warn!("Reloading runtime nodes is not supported");
             }
             RuntimeEvent::Event(Event::Input { id, metadata, data }) => {
-                let Some((operator_id, input_id)) = id.as_str().split_once('/') else {
+                let Some((operator_id, input_id)) = split_operator_input(&id) else {
                     tracing::warn!("received non-operator input {id}");
                     continue;
                 };
-                let operator_id = OperatorId::from(operator_id.to_owned());
-                let input_id = DataId::from(input_id.to_owned());
                 let Some(operator_channel) = operator_channels.get(&operator_id) else {
                     tracing::warn!("received input {id} for unknown operator");
                     continue;
@@ -391,43 +386,12 @@ async fn run(
                 }
             }
             RuntimeEvent::Event(Event::InputClosed { id }) => {
-                let Some((operator_id, input_id)) = id.as_str().split_once('/') else {
-                    tracing::warn!("received InputClosed event for non-operator input {id}");
-                    continue;
-                };
-                let operator_id = OperatorId::from(operator_id.to_owned());
-                let input_id = DataId::from(input_id.to_owned());
-
-                let Some(operator_channel) = operator_channels.get(&operator_id) else {
-                    tracing::warn!("received input {id} for unknown operator");
-                    continue;
-                };
-                if let Err(err) = operator_channel
-                    .send_async(Event::InputClosed {
-                        id: input_id.clone(),
-                    })
-                    .await
-                    .wrap_err_with(|| {
-                        format!(
-                            "failed to send InputClosed({input_id}) to operator `{operator_id}`"
-                        )
-                    })
-                {
-                    tracing::warn!("{err}");
-                }
-
-                if let Some(open_inputs) = open_operator_inputs.get_mut(&operator_id) {
-                    open_inputs.remove(&input_id);
-                    if open_inputs.is_empty() {
-                        // all inputs of the node were closed -> close its event channel
-                        tracing::trace!(
-                            "all inputs of operator {}/{operator_id} were closed -> closing event channel",
-                            node.id()
-                        );
-                        open_operator_inputs.remove(&operator_id);
-                        operator_channels.remove(&operator_id);
-                    }
-                }
+                forward_input_state_change(id, false, &mut operator_inputs, &mut operator_channels)
+                    .await;
+            }
+            RuntimeEvent::Event(Event::InputRecovered { id }) => {
+                forward_input_state_change(id, true, &mut operator_inputs, &mut operator_channels)
+                    .await;
             }
             RuntimeEvent::Event(Event::Error(err)) => eyre::bail!("received error event: {err}"),
             RuntimeEvent::Event(other) => {
@@ -439,6 +403,68 @@ async fn run(
     mem::drop(events);
 
     Ok(())
+}
+
+/// An operator's declared inputs, each mapped to whether it is open.
+type OperatorInputs = BTreeMap<DataId, bool>;
+
+/// Forward an `InputClosed` (`recovered == false`) or `InputRecovered` event
+/// for the `operator/input` id `id` to its operator, tracking which of the
+/// operator's inputs are open.
+///
+/// When the last open input of an operator closes, its event channel is
+/// dropped, which makes the operator finish. An `InputClosed` can also come
+/// from the daemon's `input_timeout` circuit breaker, which reopens the input
+/// with `InputRecovered` once data flows again; the recovered input therefore
+/// counts as open again, so a later close of the operator's *other* inputs does
+/// not finish an operator that still receives data on it.
+///
+/// Limitation: `InputClosed` does not say whether the close is a recoverable
+/// `input_timeout` break or final, so a timed-out input counts as closed until
+/// it recovers. If every other input closes while it is still broken (or it is
+/// the operator's only input), the operator finishes and a later recovery is
+/// dropped. Telling the two apart needs the daemon to mark recoverable closes.
+async fn forward_input_state_change(
+    id: DataId,
+    recovered: bool,
+    operator_inputs: &mut HashMap<OperatorId, OperatorInputs>,
+    operator_channels: &mut HashMap<OperatorId, flume::Sender<Event>>,
+) {
+    let Some((operator_id, input_id)) = split_operator_input(&id) else {
+        tracing::warn!("received input state event for non-operator input {id}");
+        return;
+    };
+
+    let (Some(operator_channel), Some(inputs)) = (
+        operator_channels.get(&operator_id),
+        operator_inputs.get_mut(&operator_id),
+    ) else {
+        tracing::warn!("received input state event for {id} of unknown or finished operator");
+        return;
+    };
+    let Some(open) = inputs.get_mut(&input_id) else {
+        tracing::warn!("received input state event for undeclared input {id}");
+        return;
+    };
+    *open = recovered;
+
+    let event = if recovered {
+        Event::InputRecovered { id: input_id }
+    } else {
+        Event::InputClosed { id: input_id }
+    };
+    if let Err(err) = operator_channel.send_async(event).await {
+        tracing::warn!("failed to forward input state event for {id} to its operator: {err}");
+    }
+
+    if !inputs.values().any(|open| *open) {
+        // all inputs of the operator were closed -> close its event channel
+        tracing::trace!(
+            "all inputs of operator {operator_id} were closed -> closing event channel"
+        );
+        operator_inputs.remove(&operator_id);
+        operator_channels.remove(&operator_id);
+    }
 }
 
 /// Forward `Stop` to every operator and close their event channels.
@@ -476,8 +502,9 @@ async fn forward_stop(
 /// This does **not** rescue a send that never returns: the node still owes the
 /// daemon an exit and will be force-killed at the grace period. Bailing out of a
 /// wedged send is not possible from here — the `DoraNode` lives inside the
-/// blocking task, and `Runtime::drop` waits forever for `spawn_blocking` work,
-/// so a real escape needs `shutdown_background()` at the `main()` layer.
+/// blocking task, and `Runtime::drop` waits forever for `spawn_blocking` work
+/// (the reason [`spawn_daemon_event_forwarder`] is async), so a real escape
+/// needs `shutdown_background()` at the `main()` layer.
 async fn await_send_watching_for_stop<S, T>(
     send: &mut tokio::task::JoinHandle<T>,
     events: &mut S,
@@ -517,8 +544,54 @@ where
     }
 }
 
+/// Spawn the task that feeds the daemon's events into the main loop, and
+/// return the channel it feeds.
+///
+/// This must be an async task, not `spawn_blocking` around the blocking
+/// `recv`: when `run` returns early (an operator error, panic or
+/// `Event::Error`, or every operator finishing) while the node's inputs are
+/// quiet, the forwarder is parked waiting for the next event. Dropping the
+/// tokio runtime cancels an async task, but waits forever for a blocking one,
+/// so the process neither exited nor reported the error until the daemon
+/// happened to send another event.
+fn spawn_daemon_event_forwarder(
+    mut daemon_events: impl DaemonEvents,
+) -> flume::Receiver<RuntimeEvent> {
+    let (tx, rx) = flume::bounded(1);
+    tokio::spawn(async move {
+        while let Some(event) = daemon_events.next_event().await {
+            if tx.send_async(RuntimeEvent::Event(event)).await.is_err() {
+                break;
+            }
+        }
+    });
+    rx
+}
+
+/// The node's event stream, as [`spawn_daemon_event_forwarder`] reads it; a
+/// trait so the forwarder can be tested without a daemon.
+trait DaemonEvents: Send + 'static {
+    fn next_event(&mut self) -> impl Future<Output = Option<Event>> + Send;
+}
+
+impl DaemonEvents for dora_node_api::EventStream {
+    fn next_event(&mut self) -> impl Future<Output = Option<Event>> + Send {
+        self.recv_async()
+    }
+}
+
 fn operator_output_id(operator_id: &OperatorId, output_id: &DataId) -> DataId {
     DataId::from(format!("{operator_id}/{output_id}"))
+}
+
+/// Split a runtime node's `operator/input` id into its operator and input ids
+/// (the inverse of how the daemon names operator inputs).
+fn split_operator_input(id: &DataId) -> Option<(OperatorId, DataId)> {
+    let (operator_id, input_id) = id.as_str().split_once('/')?;
+    Some((
+        OperatorId::from(operator_id.to_owned()),
+        DataId::from(input_id.to_owned()),
+    ))
 }
 
 #[derive(Debug)]
@@ -570,6 +643,35 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod daemon_event_forwarder_tests {
+    use super::*;
+
+    /// Dropping the runtime must not wait for a daemon event that never
+    /// comes; otherwise an operator error leaves the process hanging.
+    #[test]
+    fn a_quiet_event_stream_does_not_block_runtime_shutdown() {
+        struct Quiet;
+        impl DaemonEvents for Quiet {
+            fn next_event(&mut self) -> impl Future<Output = Option<Event>> + Send {
+                std::future::pending()
+            }
+        }
+
+        let runtime = Builder::new_multi_thread().enable_all().build().unwrap();
+        let _events = runtime.block_on(async { spawn_daemon_event_forwarder(Quiet) });
+
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            drop(runtime);
+            let _ = done_tx.send(());
+        });
+        done_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("dropping the runtime hung on the event forwarder");
+    }
 }
 
 #[cfg(test)]
@@ -682,5 +784,89 @@ mod stop_responsiveness_tests {
             "buffered {} events, expected the cap to hold",
             pending.len()
         );
+    }
+}
+
+#[cfg(test)]
+mod input_state_tests {
+    use super::*;
+
+    fn data_id(id: &str) -> DataId {
+        DataId::from(id.to_owned())
+    }
+
+    type Inputs = HashMap<OperatorId, OperatorInputs>;
+    type Channels = HashMap<OperatorId, flume::Sender<Event>>;
+
+    /// One operator `op` with inputs `a` and `b`, both open.
+    fn setup() -> (Inputs, Channels, flume::Receiver<Event>) {
+        let op = OperatorId::from("op".to_owned());
+        let (tx, rx) = flume::unbounded();
+        let inputs = BTreeMap::from([(data_id("a"), true), (data_id("b"), true)]);
+        (
+            HashMap::from([(op.clone(), inputs)]),
+            HashMap::from([(op, tx)]),
+            rx,
+        )
+    }
+
+    async fn closed(id: &str, inputs: &mut Inputs, channels: &mut Channels) {
+        forward_input_state_change(data_id(id), false, inputs, channels).await;
+    }
+
+    async fn recovered(id: &str, inputs: &mut Inputs, channels: &mut Channels) {
+        forward_input_state_change(data_id(id), true, inputs, channels).await;
+    }
+
+    fn received(rx: &flume::Receiver<Event>) -> Vec<String> {
+        rx.drain()
+            .map(|event| match event {
+                Event::InputClosed { id } => format!("closed {id}"),
+                Event::InputRecovered { id } => format!("recovered {id}"),
+                other => format!("{other:?}"),
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn closing_every_input_finishes_the_operator() {
+        let (mut open, mut channels, rx) = setup();
+        closed("op/a", &mut open, &mut channels).await;
+        assert!(!channels.is_empty(), "`b` is still open");
+        closed("op/b", &mut open, &mut channels).await;
+        assert!(channels.is_empty(), "all inputs closed -> channel dropped");
+        assert_eq!(received(&rx), ["closed a", "closed b"]);
+    }
+
+    /// An `input_timeout` break of `a` followed by its recovery must leave `a`
+    /// open: closing `b` afterwards must not finish an operator that still
+    /// receives data on `a`.
+    #[tokio::test]
+    async fn a_recovered_input_counts_as_open_again() {
+        let (mut open, mut channels, rx) = setup();
+        closed("op/a", &mut open, &mut channels).await;
+        recovered("op/a", &mut open, &mut channels).await;
+        closed("op/b", &mut open, &mut channels).await;
+        assert!(
+            !channels.is_empty(),
+            "`a` recovered, so the operator must keep running"
+        );
+        assert_eq!(received(&rx), ["closed a", "recovered a", "closed b"]);
+
+        closed("op/a", &mut open, &mut channels).await;
+        assert!(channels.is_empty());
+    }
+
+    #[tokio::test]
+    async fn events_for_unknown_operators_or_inputs_are_ignored() {
+        let (mut open, mut channels, rx) = setup();
+        recovered("other/a", &mut open, &mut channels).await;
+        closed("no-operator-prefix", &mut open, &mut channels).await;
+        recovered("op/undeclared", &mut open, &mut channels).await;
+        closed("op/undeclared", &mut open, &mut channels).await;
+        assert!(rx.is_empty());
+        let op = &open[&OperatorId::from("op".to_owned())];
+        assert_eq!(op.len(), 2, "an undeclared input must not be added");
+        assert!(op.values().all(|open| *open));
     }
 }

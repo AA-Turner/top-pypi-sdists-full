@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import asyncio
+import functools
 import logging
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, NamedTuple, cast
 from urllib.parse import urlparse
@@ -18,10 +18,14 @@ from mistralai.vibe.harness.app_server.session import (
     ConnectorAllSelection,
     ConnectorSelection,
     HookDefinition,
+    KeyedInstructions,
     McpHttpSourceConfiguration,
     MistralConnectorConfiguration,
     SubagentConfig,
     ToolDefinition,
+)
+from mistralai.vibe.harness.app_server.session import (
+    BashTimeout as SessionBashTimeout,
 )
 from mistralai.vibe.harness.app_server.session import (
     PermissionPolicy as SessionPermissionPolicy,
@@ -39,11 +43,14 @@ from mistralai.vibe.harness.runtime.capabilities import (
     CallbackRegistration,
     CapabilityBindingReference,
     CapabilityInvocationFailed,
+    CapabilityInvocationResult,
     CapabilityRegistration,
     CapabilityRegistrationRegistry,
     HookInvocationBase,
     PostAgentTurnHookAccept,
     PostAgentTurnHookInvocation,
+    PostAgentTurnHookReject,
+    PostAgentTurnHookRetry,
     PostLlmCallHookAccept,
     PostLlmCallHookInvocation,
     PostLlmCallHookReject,
@@ -60,7 +67,9 @@ from mistralai.vibe.harness.runtime.capabilities import (
     PreToolCallHookInvocation,
     PreToolCallHookSkip,
     current_provided_tool_invocation,
+    current_provided_tool_result_reporter,
 )
+from mistralai.vibe.harness.runtime.capabilities.identifiers import normalize_core_tool_identifier
 from mistralai.vibe.harness.runtime.completion import (
     CompletionConfig,
     CompletionConfigBase,
@@ -70,6 +79,8 @@ from mistralai.vibe.harness.runtime.completion import (
     serialize_completion_config,
     structured_output,
 )
+from mistralai.vibe.harness.runtime.completion.config import completion_response_format, response_format_provider
+from mistralai.vibe.harness.runtime.completion.extensions import declares_response_format_field
 from mistralai.vibe.harness.runtime.completion.profile import WireFormat, parse_reasoning
 from mistralai.vibe.harness.runtime.completion.providers.anthropic import AnthropicCompletionConfig
 from mistralai.vibe.harness.runtime.completion.providers.mistral import MistralCompletionConfig
@@ -82,14 +93,22 @@ from mistralai.vibe.harness.runtime.hosts.workflows.harness_definition import (
     WorkflowHarnessDefinition,
     WorkflowHookPoint,
 )
+from mistralai.vibe.harness.runtime.sandbox_loss import is_sandbox_lost_error
 from mistralai.vibe.harness.runtime.session.definition import SessionSubagentConnectors
 from mistralai.vibe_agents import session_workflow as wire
 from mistralai.vibe_agents.sdk.app import config as app_config
-from mistralai.vibe_agents.sdk.authoring import connector_selection, contracts, mcp_sources, session_input
+from mistralai.vibe_agents.sdk.authoring import (
+    builtin_declarations,
+    connector_selection,
+    contracts,
+    mcp_sources,
+    session_input,
+)
 from mistralai.vibe_agents.sdk.authoring import hooks as hook_authoring
 from mistralai.vibe_agents.sdk.authoring import subagent as subagent_authoring
 from mistralai.vibe_agents.sdk.authoring import tool as tool_authoring
 from mistralai.vibe_agents.sdk.authoring import types as authoring_types
+from mistralai.vibe_agents.sdk.authoring.channels.errors import ChannelError
 from mistralai.vibe_agents.sdk.authoring.errors import SdkError, UnsupportedAgentFeatureError
 from mistralai.vibe_agents.sdk.authoring.skills import AllRegistrySkills, RegistrySkill, SandboxWorkspaceSkills
 from mistralai.vibe_agents.sdk.authoring.tool_definition import ToolAnnotations
@@ -99,27 +118,22 @@ from mistralai.vibe_agents.sdk.authoring.tool_errors import (
     ToolError,
     ToolErrors,
     ToolFunctionError,
-    call_is_cancelling,
+    ends_more_than_the_call,
     failed_tool_result,
 )
+from mistralai.vibe_agents.sdk.resources import tools as resource_tool_assembly
+from mistralai.vibe_agents.session_workflow.agent_settings import AgentSettings
 from mistralai.workflows.plugins.mistralai.connectors import decorator as connector_decorator
 
-from . import capabilities, sandbox_skills, stateful_hooks, tool_results
+from . import capabilities, effective_settings, sandbox_skills, stateful_hooks, tool_results
 from . import sandbox as sandbox_assembly
 from . import session_inputs as session_input_assembly
 from . import subagents as subagent_assembly
+from .activity_inputs import HookActivityInput, ToolActivityInput
 from .stateful import StatefulRow, StateMap, snapshot
 
 logger = logging.getLogger(__name__)
 
-_HOOK_POINTS: tuple[WorkflowHookPoint, ...] = (
-    "pre_agent_turn",
-    "pre_llm_call",
-    "post_llm_call",
-    "post_agent_turn",
-    "pre_tool_call",
-    "post_tool_call",
-)
 type _AuthoredTool = tool_authoring.PythonTool[..., Any] | tool_authoring.ClientToolDefinition[BaseModel]
 type AuthoredSubagent = subagent_authoring.Subagent
 
@@ -177,6 +191,67 @@ def with_session_agent_customization(config: AgentConfig, customization: wire.Se
     )
 
 
+# The Session-user connector whose credential an authored ``GitHubBinding`` uses.
+_GITHUB_CREDENTIAL_CONNECTOR = "github_app"
+
+
+def _authored_credential_connector_names(sandbox: contracts.Sandbox) -> tuple[str, ...]:
+    """The connectors whose credentials the authored Sandbox's Git bindings use, without their MCP tools."""
+
+    return tuple(
+        _GITHUB_CREDENTIAL_CONNECTOR
+        for binding in sandbox.header_bindings
+        if isinstance(binding, contracts.GitHubBinding)
+    )
+
+
+def session_credential_connector_ids(
+    customization: wire.SessionAgentCustomization | None, authored: Sequence[str]
+) -> tuple[str, ...]:
+    """The connectors that give credentials to the Session's effective root Git bindings.
+
+    The Session's ``agent.environment`` replaces the authored Git bindings when it sets any. The
+    SDK connector host lists these credentials for sign-in; no definition or AgentConfig carries them.
+    """
+
+    environment = None if customization is None else customization.environment
+    # A sandbox of a newer kind binds nothing this release reads: the worker refuses it before the Session runs.
+    if not isinstance(environment, wire.SessionSandboxSettingsPatch) or environment.header_bindings is None:
+        return tuple(dict.fromkeys(authored))
+    return tuple(
+        dict.fromkeys(
+            binding.connector_name
+            for binding in environment.header_bindings
+            if isinstance(binding, wire.SessionGitProviderIntegration) and binding.connector_name is not None
+        )
+    )
+
+
+def root_credential_connector_names(
+    sandbox: contracts.Sandbox, customization: wire.SessionAgentCustomization | None
+) -> tuple[str, ...]:
+    """The credential connectors of a root Session: its authored Sandbox, then its ``agent.environment``."""
+
+    return session_credential_connector_ids(customization, _authored_credential_connector_names(sandbox))
+
+
+def child_credential_connector_names(
+    parent_policy: MistralConnectorConfiguration | None, names: Sequence[str], *, cleared: bool
+) -> tuple[str, ...]:
+    """The credential connectors a child may sign in to, from its parent's.
+
+    A child shares its root's Git bindings. One that clears its connectors keeps no connector policy
+    of its own, so it keeps its parent's restrictions instead of falling back to interactive sign-in
+    with the Session user's credential.
+    """
+
+    if not cleared or parent_policy is None:
+        return tuple(names)
+    if parent_policy.authentication == "existing_only" or parent_policy.execution_identity == "deployment":
+        return ()
+    return tuple(name for name in names if name not in parent_policy.credential_names)
+
+
 def with_completion_affinity(config: AgentConfig, affinity_id: str) -> AgentConfig:
     completion = config.completion
     if completion.get("affinity_id") is not None or completion.get("prompt_cache_key") is not None:
@@ -226,6 +301,20 @@ class AgentAssembly:
     # The one Session input class each declared input ID resolves to.
     session_input_classes: Mapping[str, type[session_input.SessionInput]]
     skills: SandboxFileSkills | None = None
+    # Whether the agent got the materialize_resource variant that copies linked skills.
+    loads_linked_skills: bool = False
+    # The connectors whose credentials the root Session's effective Git bindings use.
+    credential_connector_names: tuple[str, ...] = ()
+    # The authored Agent's description, which a local root Turn's agent span records.
+    agent_description: str | None = None
+    # The instructions a local root Session starts with, from the authored Agent.
+    start_instructions: tuple[KeyedInstructions, ...] = ()
+    # The ids of the inbounds the authored Agent declares: a local root Session may not add one of its own.
+    declared_inbound_ids: frozenset[str] = frozenset()
+    # The authored Agent's name: a local root Session's own inbounds are built as that agent's.
+    agent_name: str = ""
+    # Why a local root Session may not change its own inbounds, such as an Agent that acts as its user.
+    session_inbounds_refused: ChannelError | None = None
 
 
 CallbackContext = contracts.CallbackContext
@@ -247,6 +336,9 @@ def _serialize_completion(completion: CompletionConfig) -> dict[str, JsonValue]:
     return serialize_completion_config(completion)
 
 
+ORG_TIER_HEADER = "x-internal-org-tier"
+
+
 def build_completion_http_headers(principal: wire.Principal, *, correlation_id: str | None = None) -> dict[str, str]:
     """Map a caller Principal to the completion gateway's identity headers.
 
@@ -256,7 +348,7 @@ def build_completion_http_headers(principal: wire.Principal, *, correlation_id: 
 
     headers = {
         "x-internal-key-scope": "vibe",
-        "x-internal-org-tier": wire.DEFAULT_ORG_TIER,
+        ORG_TIER_HEADER: wire.DEFAULT_ORG_TIER,
         "x-consumer-custom-id": str(principal.customer_id),
         "x-organization-id": str(principal.organization_id),
         "x-workspace-id": str(principal.workspace_id),
@@ -269,23 +361,40 @@ def build_completion_http_headers(principal: wire.Principal, *, correlation_id: 
 
 
 def _completion_response_format(completion: CompletionConfig, response_format: type[BaseModel]) -> JsonValue:
-    # A built-in config carries response_format like the config the SDK builds without completion=,
+    # A completion config carries response_format like the config the SDK builds without completion=,
     # so an Agent can use structured output and still set a field the Agent has no option for
-    # (base_url, api_timeout). A custom provider has no such field to honour. Among the built-in
-    # configs, the structured-output builder decides which providers have a verified mapping.
-    if isinstance(completion, CompletionConfigBase):
+    # (base_url, api_timeout, a custom provider's own fields).
+    provider = response_format_provider(completion)
+    if provider is None:
         raise UnsupportedAgentFeatureError(
             "structured_output",
-            "structured_output is not supported together with a custom completion provider",
+            f"the custom completion config {type(completion).__name__} does not set "
+            "adapter_capabilities.structured_output=True, so its provider gets no response_format; "
+            "set it once the provider sends request.response_format to its model",
+        )
+    # The Agent's format travels under the payload's `response_format` key, which a custom config's
+    # own field of that name would take instead.
+    if isinstance(completion, CompletionConfigBase) and declares_response_format_field(type(completion)):
+        raise UnsupportedAgentFeatureError(
+            "structured_output",
+            f"the custom completion config {type(completion).__name__} declares its own response_format "
+            "field (by name or alias), which the Agent's output type would overwrite; rename the field",
         )
     # Two formats would leave the Agent parsing one answer while the model is held to the other.
-    if completion.response_format is not None:
+    if isinstance(completion, CompletionConfigBase) and completion_response_format(completion) is not None:
         raise UnsupportedAgentFeatureError(
             "structured_output",
-            "the completion config already sets response_format; pass output_type= on the Agent (or to run()) "
-            "or on the completion config, not both",
+            f"the custom completion config {type(completion).__name__} already carries an output type, "
+            "read from a serialized Agent config; pass a new config and give the format only as "
+            "Agent(output_type=), which a custom config takes with adapter_capabilities.structured_output=True",
         )
-    return _structured_output_payload(response_format, provider=completion.type)
+    if completion_response_format(completion) is not None:
+        raise UnsupportedAgentFeatureError(
+            "structured_output",
+            "the completion config already sets response_format; pass output_type= on the Agent "
+            "or response_format on the completion config, not both",
+        )
+    return _structured_output_payload(response_format, provider=provider)
 
 
 def _with_temperature(completion: CompletionConfig, temperature: float | None) -> CompletionConfig:
@@ -299,10 +408,7 @@ def _with_temperature(completion: CompletionConfig, temperature: float | None) -
 
 
 def _structured_output_payload(response_format: type[BaseModel], *, provider: str) -> JsonValue:
-    try:
-        payload = structured_output.build_structured_output_response_format(response_format, provider=provider)
-    except structured_output.UnsupportedStructuredOutputProviderError as error:
-        raise UnsupportedAgentFeatureError("structured_output", f"{error} on this backend") from error
+    payload = structured_output.build_structured_output_response_format(response_format, provider=provider)
     return cast(JsonValue, payload)
 
 
@@ -320,7 +426,12 @@ def build_agent_config(
     reasoning_effort: authoring_types.ReasoningEffort | None = None,
     temperature: float | None = None,
     first_output_timeout_seconds: float | None = None,
+    bash_timeout: wire.BashTimeout | None = None,
     permission_policy: SessionPermissionPolicy | None = None,
+    max_identical_tool_failures: int | None = None,
+    compaction_completion: CompletionConfig | None = None,
+    stream_idle_timeout_seconds: float | None = None,
+    program_timeout_seconds: float | None = None,
 ) -> AgentConfig:
     """Compile the portable part of Agents SDK authoring into Harness data.
 
@@ -329,19 +440,23 @@ def build_agent_config(
     gateway when they name no `base_url`. Any other caller-supplied `completion` (a built-in provider's
     config, or a custom provider's `mistralai.vibe.harness.runtime.completion.CompletionConfigBase` subclass)
     is serialized verbatim: it owns its own transport and credentials end to end.
-    ``response_format`` is set on a built-in provider's config as it is on the default one; a custom provider
-    refuses it. ``temperature`` and ``reasoning_effort`` replace the config's own value, and fail on a config
-    that has no field for them.
+    ``response_format`` goes under the payload's ``response_format`` key, as on the default config; a custom
+    provider's config takes it only with ``adapter_capabilities.structured_output=True``, mapped to its
+    ``adapter_capabilities.wire``.
+    ``temperature`` and ``reasoning_effort`` replace the config's own value, and fail on a config that has no
+    field for them.
+    ``compaction_completion`` is serialized like ``completion``, without ``temperature``, ``reasoning_effort``
+    or ``response_format``.
     """
 
     completion_payload: dict[str, JsonValue]
     if completion is not None:
-        completion_response_format = (
+        agent_response_format = (
             None if response_format is None else _completion_response_format(completion, response_format)
         )
         completion_payload = _serialize_completion(_with_temperature(completion, temperature))
-        if completion_response_format is not None:
-            completion_payload["response_format"] = completion_response_format
+        if agent_response_format is not None:
+            completion_payload["response_format"] = agent_response_format
     else:
         if provider not in {member.value for member in authoring_types.LLMProvider}:
             raise UnsupportedAgentFeatureError(
@@ -353,8 +468,7 @@ def build_agent_config(
         if temperature is not None and provider == authoring_types.LLMProvider.ANTHROPIC:
             raise UnsupportedAgentFeatureError(
                 "temperature",
-                "temperature is not supported by the anthropic provider; "
-                "pass completion= with your own provider config to control anthropic sampling",
+                "temperature is not supported by the anthropic provider: leave it unset for an Anthropic model",
             )
         response_format_payload = (
             None if response_format is None else _structured_output_payload(response_format, provider=provider)
@@ -382,7 +496,14 @@ def build_agent_config(
         name=name,
         instructions=instructions or "",
         max_iterations=max_iterations,
+        max_identical_tool_failures=max_identical_tool_failures,
+        compaction_completion=None if compaction_completion is None else _serialize_completion(compaction_completion),
         first_output_timeout_seconds=first_output_timeout_seconds,
+        stream_idle_timeout_seconds=stream_idle_timeout_seconds,
+        program_timeout_seconds=program_timeout_seconds,
+        bash_timeout=None
+        if bash_timeout is None
+        else SessionBashTimeout(default_seconds=bash_timeout.default_seconds, max_seconds=bash_timeout.max_seconds),
         builtins=BuiltinsConfig() if builtins is None else builtins,
         auto_compact_threshold=auto_compact_threshold,
         permission_policy=permission_policy,
@@ -448,6 +569,8 @@ def assemble_agent(
     capability_resolver: capabilities.WorkflowCapabilityResolver = (capabilities.workflow_capability_resolver),
     customization: wire.SessionAgentCustomization | None = None,
     tool_errors: ToolErrors = DEFAULT_TOOL_ERRORS,
+    with_resource_tools: bool = False,
+    register_capabilities: bool = True,
 ) -> AgentAssembly:
     """Compile Unified Harness SDK capabilities into Harness definitions.
 
@@ -458,6 +581,9 @@ def assemble_agent(
     ``agents.Subagent``'s, gets one capability row in the root definition and one registration
     under ``capability_provider_id``; every subagent definition inherits that table unchanged.
     ``tool_errors`` is the root's ``Agent(tool_errors=...)``, for every Python tool of the tree.
+    ``with_resource_tools`` adds the resource tools that serve the Harness, such as file uploads it opted
+    in to and the Registry skills its messages link; only a deployed worker sets it, as only its Sessions
+    have the upload API and the session user's identity those tools read with.
     """
 
     if config.permission_policy is not None:
@@ -468,11 +594,15 @@ def assemble_agent(
     connector_slots = tuple(authored_harness.connectors)
     connector_discovery = authored_harness.connector_discovery
     connector_config = _build_connector_configuration(connector_slots, connector_discovery)
+    builtin_declarations.refuse_connectors_without_programmatic_tool_calling(
+        config.builtins, has_connectors=connector_config is not None, subagents=subagents
+    )
     definitions: list[ToolDefinition] = []
     compiled_tools: list[tuple[_AuthoredTool, ToolDefinition]] = []
     table = _CapabilityTable(tool_errors=tool_errors)
     tools = [
         *authored_harness.tools,
+        *(resource_tool_assembly.resource_tools(authored_harness, subagents) if with_resource_tools else ()),
         *(tool for guardrail in authored_harness.guardrails for tool in guardrail.tools),
         *(tool for hook in authored_harness.hooks for tool in hook.tools),
     ]
@@ -537,8 +667,9 @@ def assemble_agent(
     subagent_catalog = {
         **config.subagents,
         **subagent_assembly.compile_subagent_catalog(
-            # The parent ``_to_agent_config`` compiled the catalog against.
-            config.model_copy(update={"subagents": {}, "subagent_policy": None}),
+            # The parent ``_to_agent_config`` compiled the catalog against, with the connectors a
+            # child inherits.
+            config.model_copy(update={"subagents": {}, "subagent_policy": None, "connectors": connector_config}),
             subagents,
             harness=subagent_assembly.SubagentHarness(
                 tools=tools, mcps=authored_harness.mcps, sandbox=authored_harness.sandbox
@@ -571,12 +702,21 @@ def assemble_agent(
         },
     ).model_copy(deep=True)
     _validate_permission_policy_tools(compiled_config)
+    _warn_unmatched_match_tools(config.name, authored_harness, subagents, names)
     _require_subagent_capabilities_in_tree(
         compiled_config.subagents, {capability.binding_id for capability in capability_definitions}
     )
-    # Register only once the whole tree has compiled, so a rejected tree leaves no stale entry.
-    if capability_provider_id is not None:
+    # Register only once the whole tree has compiled, so a rejected tree leaves no stale entry. A Session that
+    # builds its agent again binds the same code, which the worker registered when it started.
+    if capability_provider_id is not None and register_capabilities:
         table.register(capability_resolver, capability_provider_id)
+        # Keyed by the tree's provider, so the mocks reach every subagent's MCP and connector calls too.
+        if authored_harness._mocked_tools and capability_resolver is capabilities.workflow_capability_resolver:
+            # Only a local runtime's Sessions read mocks: a worker would register them and call the real tools.
+            raise SdkError("experimental.with_mocked_tools(): a mocked copy runs only in a local runtime")
+        capability_resolver.register_mocked_tools(
+            capability_provider_id, authored_harness._mocked_tools, tool_errors=tool_errors
+        )
     sandbox_config = sandbox.config
     harness_definition = WorkflowHarnessDefinition(
         capability_provider_id=capability_provider_id,
@@ -596,7 +736,12 @@ def assemble_agent(
     registrations: list[CapabilityRegistration] = [
         *(
             _build_tool_registration(
-                tool, definition, session_id=session_id, sandbox=hook_sandbox, tool_errors=tool_errors
+                tool,
+                definition,
+                session_id=session_id,
+                sandbox=hook_sandbox,
+                tool_errors=tool_errors,
+                agent_settings=functools.partial(effective_settings.of_definition, harness_definition),
             )
             for tool, definition in compiled_tools
         ),
@@ -605,7 +750,8 @@ def assemble_agent(
                 StatefulRow(compiled.state_key, hook),
                 compiled.point,
                 compiled.definition,
-                harness=harness_definition,
+                max_iterations=harness_definition.agent_config.max_iterations,
+                agent_settings=functools.partial(effective_settings.of_definition, harness_definition),
                 session_id=session_id,
                 sandbox=hook_sandbox,
                 values=values,
@@ -623,6 +769,8 @@ def assemble_agent(
         hook_sandbox=hook_sandbox,
         session_input_classes=session_input_classes,
         skills=skills,
+        loads_linked_skills=any(resource_tool_assembly.copies_skills(tool) for tool in tools),
+        credential_connector_names=root_credential_connector_names(authored_harness.sandbox, customization),
     )
 
 
@@ -774,7 +922,7 @@ def _check_skill_sandbox(
         raise UnsupportedAgentFeatureError(
             "skills",
             f"{prefix}skills are served as sandbox files and {type(sandbox).__name__}() cannot hold files; use a "
-            "sandbox that holds files, such as environment=BashkitSandbox()",
+            "sandbox that holds files, such as environment=MistralSandbox()",
         )
     unpinned = [str(skill.id) for skill in skills if isinstance(skill, RegistrySkill) and skill.version is None]
     if unpinned:
@@ -788,27 +936,20 @@ def _check_skill_sandbox(
 def _build_connector_configuration(
     slots: tuple[connector_decorator.ConnectorSlot, ...],
     discovery: connector_selection.AllConnectors | None = None,
+    *,
+    owner: str = "Agent",
 ) -> MistralConnectorConfiguration | None:
     if not slots and discovery is None:
         return None
-    connector_decorator.raise_if_duplicate_connector_names(slots)
-
-    authentication_modes = {slot.auto_auth for slot in slots}
-    execution_identities = {slot.run_as.value for slot in slots}
+    # Agent() and Subagent() refuse these already; assembly checks again rather than trust the caller.
+    contracts.check_connectors(slots, discovery, owner=owner)
+    named = [slot for slot in slots if getattr(slot, "gateway", False) is not True]
+    authentication_modes = {slot.auto_auth for slot in named}
+    # A discovered set is resolved against the Session user, so it runs as "auto".
+    execution_identities = {slot.run_as.value for slot in named} or {"auto"}
     if discovery is not None:
         authentication_modes.add(discovery.auto_auth)
-        # A discovered set is resolved against the Session user, so it fixes the
-        # identity for the whole Session rather than agreeing with an authored one.
-        execution_identities.add("auto")
-    if len(authentication_modes) != 1:
-        raise ValueError("All connectors on one Harness Session must use the same auto_auth value")
-    if len(execution_identities) != 1:
-        if discovery is not None:
-            raise ValueError(
-                "all_connectors() resolves the connector set on behalf of the Session user, so it "
-                "cannot be combined with run_as='deployment' connectors"
-            )
-        raise ValueError("All connectors on one Harness Session must use the same run_as identity")
+    authentication_modes = authentication_modes or {True}
 
     selection: ConnectorSelection
     if discovery is not None:
@@ -820,7 +961,7 @@ def _build_connector_configuration(
         credential_names={
             slot.connector_name: slot.credentials_name for slot in slots if slot.credentials_name is not None
         },
-        authentication=("interactive" if next(iter(authentication_modes)) else "existing_only"),
+        authentication=("interactive" if next(iter(authentication_modes), True) else "existing_only"),
         execution_identity=cast(
             Literal["auto", "deployment"],
             next(iter(execution_identities)),
@@ -838,6 +979,7 @@ def _connector_definitions(
             auto_auth=slot.auto_auth,
             credentials_name=slot.credentials_name,
             allow_mcp_ui=slot.allow_mcp_ui,
+            gateway=getattr(slot, "gateway", False) is True,
         )
         for slot in slots
     )
@@ -848,12 +990,7 @@ def _connector_discovery_definition(
 ) -> WorkflowConnectorDiscovery | None:
     if discovery is None:
         return None
-    return WorkflowConnectorDiscovery(
-        exclude=discovery.exclude,
-        max_connectors=discovery.max_connectors,
-        auto_auth=discovery.auto_auth,
-        allow_mcp_ui=discovery.allow_mcp_ui,
-    )
+    return WorkflowConnectorDiscovery.model_validate(discovery, from_attributes=True)
 
 
 def _subagent_connector_records(
@@ -880,6 +1017,15 @@ def _build_tool_definition(tool: _AuthoredTool, *, programmatic: bool = True) ->
         name, description, input_schema = described.name, described.description, described.input_schema
         output_schema = described.output_schema or {}
     else:
+        if not isinstance(tool, tool_authoring.ClientToolDefinition):
+            # Defense in depth: authored_tool refuses a non-tool when it is listed, so a tool here
+            # reached this path without passing through authored_tool. Name the entry rather than
+            # crash on a missing attribute. The message presumes nothing about the entry: only the
+            # author knows what it was meant to be, and authored_tool's message says where built-ins go.
+            raise SdkError(
+                f"tools= received a {type(tool).__name__}, which is not a tool: tools= takes "
+                "@agents.tool functions, plain functions or @agents.client_tool stubs."
+            )
         name, description, input_schema = tool.name, tool.description, tool.input_schema
         output_schema = tool.output_json_schema or {}
     return ToolDefinition(
@@ -926,19 +1072,29 @@ def _resolve_mcp_model_access(
 
 
 def _tool_context(
-    definition: ToolDefinition, *, session_id: str | None, sandbox: contracts.HookSandbox | None
+    definition: ToolDefinition,
+    *,
+    session_id: str | None,
+    sandbox: contracts.HookSandbox | None,
+    agent_settings: Callable[[], AgentSettings] | None,
 ) -> contracts.ToolCallbackContext:
-    """The context of the tool call running now: the Session, its sandbox and the call's ID."""
+    """The context of the tool call running now: the Session, its sandbox, the call's ID and its reporter.
+
+    The call's partial result reporter is read here, once: the context keeps it, so only this context
+    updates the call's result, not one a tool it calls directly gets.
+    """
 
     invocation = current_provided_tool_invocation()
     if invocation is None:
         raise RuntimeError(f"Tool {definition.name!r} takes a ToolCallbackContext but runs outside a tool call")
     if session_id is None:
         raise RuntimeError(f"Tool {definition.name!r} takes a ToolCallbackContext but has no Session id")
-    return contracts.ToolCallbackContext(
+    return contracts.ToolCallbackContext._for_running_call(
         contracts.CallbackSession(id=session_id, turn_id=invocation.turn_id),
         sandbox,
         tool_call_id=invocation.call_id,
+        result_reporter=current_provided_tool_result_reporter(),
+        agent_settings=agent_settings,
     )
 
 
@@ -949,10 +1105,12 @@ def _build_tool_registration(
     session_id: str | None = None,
     sandbox: contracts.HookSandbox | None = None,
     tool_errors: ToolErrors = DEFAULT_TOOL_ERRORS,
+    agent_settings: Callable[[], AgentSettings] | None = None,
 ) -> CapabilityRegistration:
     handler = getattr(tool, "handler", None)
     if handler is None:
         return CallbackRegistration(reference=CapabilityBindingReference(id=definition.binding_reference.id))
+    reaches_sandbox = resource_tool_assembly.reaches_sandbox(tool)
 
     async def invoke(**arguments: JsonValue) -> tool_results.ProvidedToolResult | CapabilityInvocationFailed:
         # The Harness passes injected_session_inputs only to tools that declare
@@ -967,7 +1125,7 @@ def _build_tool_registration(
                 if injected_session_inputs is not None:
                     arguments["injected_session_inputs"] = injected_session_inputs
                 context = (
-                    _tool_context(definition, session_id=session_id, sandbox=sandbox)
+                    _tool_context(definition, session_id=session_id, sandbox=sandbox, agent_settings=agent_settings)
                     if tool_authoring.takes_context(tool)
                     else None
                 )
@@ -982,13 +1140,16 @@ def _build_tool_registration(
                 )
                 try:
                     result = await tool_authoring.call_handler(handler, **handler_kwargs)
-                except asyncio.CancelledError as error:
-                    if call_is_cancelling():
+                except BaseException as error:
+                    if ends_more_than_the_call(error):
                         raise
                     raise ToolFunctionError(error) from error
-                except Exception as error:
-                    raise ToolFunctionError(error) from error
         except ToolFunctionError as raised:
+            # A sandbox tool's loss leaves as raised, as a Hook's does: the capability adapter fails the
+            # activity of a Session that replaces its sandbox, so it marks the sandbox lost, and reports a
+            # failed call to a Session that borrows it.
+            if reaches_sandbox and is_sandbox_lost_error(raised.error):
+                raise raised.error
             return _tool_raised(raised.error, tool_name=definition.name, tool_errors=tool_errors)
         # The `output_schema=` model the result must match; a return annotation alone is not checked.
         result_schema = tool._output_model if isinstance(tool, tool_authoring.PythonTool) else tool.output_schema
@@ -1072,7 +1233,7 @@ def _compile_hook(
         prefix = f"{prefix}:subagent:{'/'.join(scope)}"
     state_key = f"{prefix}:{index}:{type(hook).__name__}"
     compiled: list[_CompiledHook] = []
-    for point in _HOOK_POINTS:
+    for point in contracts.HOOK_POINTS:
         if getattr(type(hook), point) is getattr(contracts.Hook, point):
             continue
         name = f"{state_key}:{point}"
@@ -1099,23 +1260,104 @@ def _compile_hook(
     return compiled
 
 
+# Each hook and ID is warned about once per process, not at every Session start. Keyed by the hook itself,
+# which compares by identity, so each agent of a worker that sets the same ID on its own hook is warned.
+_WARNED_MATCH_TOOLS: set[tuple[str, contracts.Hook, str]] = set()
+
+
+def _warn_unmatched_match_tools(
+    agent_name: str,
+    authored_harness: contracts.Harness,
+    subagents: Sequence[AuthoredSubagent],
+    root_tool_ids: set[str],
+) -> None:
+    """Log a hook ``match_tools`` ID that names a namespace of the tree's own tools but none of them.
+
+    A warning, not an error: a tool turned off by configuration leaves its hook idle rather than
+    refusing the agent. Other namespaces, an MCP server's or a connector's, are listed only once a
+    Session starts, so a namespace an MCP source of the tree claims is not checked, as permission
+    rules are not (``validate_permission_policy_tools``).
+    """
+
+    hooks = [*authored_harness.hooks]
+    tool_ids = {*root_tool_ids, *core_protocol.RUNTIME_BUILTIN_TOOL_NAMES}
+    mcps = [*authored_harness.mcps.items()]
+    for path, layer in subagent_assembly.authored_subagent_layers(subagents):
+        hooks.extend(layer.hooks or ())
+        mcps.extend((layer.mcps or {}).items())
+        tool_ids.update(tool_authoring.tool_id(tool) for tool in subagent_assembly.subagent_tools(layer, path) or ())
+    open_namespaces = {normalize_core_tool_identifier(source.namespace or key) for key, source in mcps}
+    namespaces = {tool_id.partition(".")[0] for tool_id in tool_ids} - open_namespaces
+    for hook in hooks:
+        for entry in contracts.hook_match_tools(hook) or ():
+            namespace = entry.partition(".")[0]
+            if (
+                namespace in namespaces
+                and not entry.endswith(".*")
+                and not any(contracts.tool_matches((entry,), tool_id) for tool_id in tool_ids)
+            ):
+                key = (agent_name, hook, entry)
+                if key in _WARNED_MATCH_TOOLS:
+                    continue
+                _WARNED_MATCH_TOOLS.add(key)
+                known = sorted(tool_id for tool_id in tool_ids if tool_id.startswith(f"{namespace}."))
+                logger.warning(
+                    "Agent %r, hook %s: match_tools names %r, which no tool of this agent has, so it never runs "
+                    "for it. The tools in %r are: %s",
+                    agent_name,
+                    type(hook).__qualname__,
+                    entry,
+                    namespace,
+                    ", ".join(known),
+                )
+
+
+def skipped_tool_call_hook(
+    invocation: object, match_tools: tuple[str, ...] | None
+) -> CapabilityInvocationResult | None:
+    """The unchanged result of a tool call Hook ``invocation`` whose tool ``match_tools`` leaves out; None runs it.
+
+    Decided from the invocation alone, in the Workflow, so a call the Hook does not watch schedules nothing.
+    """
+
+    if match_tools is None:
+        return None
+    if isinstance(invocation, PreToolCallHookInvocation):
+        if contracts.tool_matches(match_tools, hook_authoring.hook_tool_id(invocation.tool_call)):
+            return None
+        return PreToolCallHookContinue(effective_arguments=invocation.tool_call.call.arguments)
+    if isinstance(invocation, PostToolCallHookInvocation):
+        if contracts.tool_matches(match_tools, hook_authoring.hook_tool_id(invocation.tool_call)):
+            return None
+        return PostToolCallHookContinue(tool_result=invocation.tool_result)
+    return None
+
+
 def _build_hook_registration(
     row: StatefulRow[contracts.Hook],
     point: WorkflowHookPoint,
     definition: HookDefinition,
     *,
-    harness: WorkflowHarnessDefinition,
+    max_iterations: int | None,
+    agent_settings: Callable[[], AgentSettings],
     session_id: str | None,
     sandbox: contracts.HookSandbox | None = None,
     values: StateMap,
 ) -> CallableRegistration:
+    match_tools = contracts.hook_match_tools(row.authored)
+
     async def invoke(invocation: object) -> object:
+        # The local host calls here directly; a served worker skips before it schedules the activity.
+        if (skipped := skipped_tool_call_hook(invocation, match_tools)) is not None:
+            return skipped
+
         async def run(hook: contracts.Hook) -> object:
             return await _invoke_hook(
                 hook,
                 point,
                 invocation,
-                harness=harness,
+                max_iterations=max_iterations,
+                agent_settings=agent_settings,
                 session_id=session_id,
                 sandbox=sandbox,
             )
@@ -1133,7 +1375,8 @@ async def _invoke_hook(
     point: WorkflowHookPoint,
     invocation: object,
     *,
-    harness: WorkflowHarnessDefinition | None = None,
+    max_iterations: int | None = None,
+    agent_settings: Callable[[], AgentSettings] | None = None,
     session_id: str | None,
     sandbox: contracts.HookSandbox | None = None,
 ) -> _HookResult | CapabilityInvocationFailed:
@@ -1144,14 +1387,17 @@ async def _invoke_hook(
     context = HookCallbackContext(
         session=CallbackSession(id=session_id, turn_id=getattr(invocation, "turn_id", "")),
         sandbox=sandbox,
-        _max_iterations=harness.agent_config.max_iterations if harness is not None else None,
+        _max_iterations=max_iterations,
+        _agent_settings=agent_settings,
+        # One Core Action calls every Hook bound at its point, so the binding tells their sends apart.
+        _hook_call_id=f"{invocation.action_id}:{invocation.binding_id}",
     )
     session_inputs = session_input_assembly.rebuild_hook_session_inputs(hook, point, invocation)
     # ``None`` continues unchanged, as the base class does, and a decision becomes the point's result
     # of that kind. Each point names its result apart, so each keeps its own type.
     if point == "pre_agent_turn" and isinstance(invocation, PreAgentTurnHookInvocation):
         request = hook_authoring.pre_agent_turn_view(invocation)
-        match turn_start := await hook.pre_agent_turn(context, request, **session_inputs):
+        match turn_start := await tool_authoring.call_handler(hook.pre_agent_turn, context, request, **session_inputs):
             case None:
                 # From the view, not the invocation: a Hook may have edited it in place. Blocks it
                 # did not change come back as the originals.
@@ -1163,7 +1409,7 @@ async def _invoke_hook(
         raise _unexpected_result(hook, point, turn_start, accepted=("skip",))
     if point == "pre_llm_call" and isinstance(invocation, PreLlmCallHookInvocation):
         llm_call = hook_authoring.pre_llm_call_view(invocation)
-        match llm_start := await hook.pre_llm_call(context, llm_call, **session_inputs):
+        match llm_start := await tool_authoring.call_handler(hook.pre_llm_call, context, llm_call, **session_inputs):
             case None:
                 return PreLlmCallHookContinue()
             case hook_authoring.HookDecision(kind="skip", message=message):
@@ -1173,7 +1419,7 @@ async def _invoke_hook(
         raise _unexpected_result(hook, point, llm_start, accepted=("skip",))
     if point == "post_llm_call" and isinstance(invocation, PostLlmCallHookInvocation):
         reply = hook_authoring.model_reply_view(hook_authoring.PostLlmCall, invocation)
-        match llm_end := await hook.post_llm_call(context, reply, **session_inputs):
+        match llm_end := await tool_authoring.call_handler(hook.post_llm_call, context, reply, **session_inputs):
             case None:
                 return PostLlmCallHookAccept()
             case hook_authoring.HookDecision(kind="retry", message=message):
@@ -1185,15 +1431,19 @@ async def _invoke_hook(
         raise _unexpected_result(hook, point, llm_end, accepted=("retry", "reject"))
     if point == "post_agent_turn" and isinstance(invocation, PostAgentTurnHookInvocation):
         answer = hook_authoring.model_reply_view(hook_authoring.PostAgentTurn, invocation)
-        match turn_end := await hook.post_agent_turn(context, answer, **session_inputs):
+        match turn_end := await tool_authoring.call_handler(hook.post_agent_turn, context, answer, **session_inputs):
             case None:
                 return PostAgentTurnHookAccept()
-            case PostAgentTurnHookAccept():
+            case hook_authoring.HookDecision(kind="retry", message=message):
+                return PostAgentTurnHookRetry(feedback=_text(message))
+            case hook_authoring.HookDecision(kind="reject", message=message):
+                return PostAgentTurnHookReject(reason=_text(message))
+            case PostAgentTurnHookAccept() | PostAgentTurnHookRetry() | PostAgentTurnHookReject():
                 return turn_end
-        raise _unexpected_result(hook, point, turn_end, accepted=())
+        raise _unexpected_result(hook, point, turn_end, accepted=("retry", "reject"))
     if point == "pre_tool_call" and isinstance(invocation, PreToolCallHookInvocation):
         pre_call = hook_authoring.pre_tool_call_view(invocation)
-        match tool_start := await hook.pre_tool_call(context, pre_call, **session_inputs):
+        match tool_start := await tool_authoring.call_handler(hook.pre_tool_call, context, pre_call, **session_inputs):
             case None:
                 return PreToolCallHookContinue(effective_arguments=invocation.tool_call.call.arguments)
             case hook_authoring.HookDecision(kind="skip", message=message):
@@ -1203,7 +1453,7 @@ async def _invoke_hook(
         raise _unexpected_result(hook, point, tool_start, accepted=("skip",))
     if point == "post_tool_call" and isinstance(invocation, PostToolCallHookInvocation):
         post_call = hook_authoring.post_tool_call_view(invocation)
-        match tool_end := await hook.post_tool_call(context, post_call, **session_inputs):
+        match tool_end := await tool_authoring.call_handler(hook.post_tool_call, context, post_call, **session_inputs):
             case None:
                 # From the view, as for ``pre_agent_turn``; an unchanged result is the original.
                 return PostToolCallHookContinue(
@@ -1233,6 +1483,8 @@ type _HookResult = (
     | PreToolCallHookSkip
     | PostToolCallHookContinue
     | PostAgentTurnHookAccept
+    | PostAgentTurnHookRetry
+    | PostAgentTurnHookReject
 )
 
 
@@ -1277,13 +1529,14 @@ def _authored_tool_builder(
     if capability.tool_name is None:
         raise ValueError(f"Tool capability {capability.binding_id!r} has no tool name")
 
-    def build(definition: WorkflowHarnessDefinition, sandbox: contracts.HookSandbox) -> CallableRegistration:
+    def build(row: ToolActivityInput, sandbox: contracts.HookSandbox) -> CallableRegistration:
         registration = _build_tool_registration(
             tool,
-            _find_tool_definition(definition, capability.binding_id),
-            session_id=definition.session_id,
+            row.tool,
+            session_id=row.session_id,
             sandbox=sandbox,
             tool_errors=tool_errors,
+            agent_settings=functools.partial(_settings_copy, row.settings),
         )
         if not isinstance(registration, CallableRegistration):
             raise ValueError(f"Tool {tool_authoring.tool_name(tool)!r} no longer has its registered worker callable")
@@ -1307,16 +1560,17 @@ def _authored_hook_builder(
     point = capability.hook_point
 
     def build(
-        definition: WorkflowHarnessDefinition,
+        hook_input: HookActivityInput,
         sandbox: contracts.HookSandbox,
         values: StateMap,
     ) -> CallableRegistration:
         return _build_hook_registration(
             row,
             point,
-            _find_hook_definition(definition, capability.binding_id),
-            harness=definition,
-            session_id=definition.session_id,
+            hook_input.hook,
+            max_iterations=hook_input.max_iterations,
+            agent_settings=functools.partial(_settings_copy, hook_input.settings),
+            session_id=hook_input.session_id,
             sandbox=sandbox,
             values=values,
         )
@@ -1411,11 +1665,14 @@ class _CapabilityTable:
                     _authored_hook_builder(entry.capability, row),
                     (entry.capability.hook_point, _hook_fingerprint(entry.function)),
                     state_key=row.key if row.has_state else None,
+                    match_tools=contracts.hook_match_tools(entry.function),
                 )
             elif entry.capability.kind == "tool":
                 callables[binding_id] = capabilities.RegisteredBuilder(
                     _authored_tool_builder(entry.capability, entry.function, tool_errors=self._tool_errors),
                     _tool_fingerprint(entry.function),
+                    reaches_sandbox=resource_tool_assembly.reaches_sandbox(entry.function),
+                    materializes_resources=resource_tool_assembly.materializes_resources(entry.function),
                 )
         capability_resolver.register_provider(
             capability_provider_id, callables=callables, hook_callables=hook_callables
@@ -1438,6 +1695,8 @@ _TOOL_BEHAVIOUR_ATTRIBUTES = (
     "output_json_schema",
     "_context_parameter",
     "session_inputs",
+    # Set by resources.tools._mark_reaches_sandbox: the tool's activity gets the Session sandbox.
+    resource_tool_assembly._REACHES_SANDBOX,
 )
 _PER_AGENT_TOOL_FIELDS = {"description", "model_access"}
 
@@ -1455,10 +1714,10 @@ def _tool_fingerprint(tool: _AuthoredTool) -> object:
 
 
 def _hook_fingerprint(hook: contracts.Hook) -> object:
-    if not type(hook).model_fields:
-        # A Hook's settings are its fields, so a Hook without fields is told apart by its class only.
-        return _authored_hook_key(hook)
-    return snapshot(hook)
+    # A Hook's settings are its fields and the tools it matches, so a Hook without fields is told apart by
+    # its class and those tools only.
+    settings = _authored_hook_key(hook) if not type(hook).model_fields else snapshot(hook)
+    return (settings, contracts.hook_match_tools(hook))
 
 
 def _same_tool(known: _AuthoredTool | contracts.Hook, tool: _AuthoredTool) -> bool:
@@ -1537,27 +1796,9 @@ def _unbound_subagent_capabilities_message(path: tuple[str, ...], tools: list[st
     )
 
 
-def _find_tool_definition(
-    harness_definition: WorkflowHarnessDefinition,
-    binding_id: str,
-) -> ToolDefinition:
-    for definition in harness_definition.agent_config.tools:
-        if definition.binding_reference.id == binding_id:
-            return definition
-    raise ValueError(f"Harness definition has no tool definition for {binding_id!r}")
-
-
-def _find_hook_definition(
-    harness_definition: WorkflowHarnessDefinition,
-    binding_id: str,
-) -> HookDefinition:
-    for definition in (
-        *harness_definition.agent_config.guardrails,
-        *harness_definition.agent_config.hooks,
-    ):
-        if definition.binding_reference.id == binding_id:
-            return definition
-    raise ValueError(f"Harness definition has no Hook definition for {binding_id!r}")
+def _settings_copy(settings: AgentSettings) -> AgentSettings:
+    # Each read gets its own copy: a tool or Hook that changes the one it read changes no later read.
+    return settings.model_copy(deep=True)
 
 
 def to_json_value(value: object) -> JsonValue:
@@ -1571,6 +1812,7 @@ __all__ = [
     "CallbackSession",
     "Hook",
     "HookCallbackContext",
+    "ORG_TIER_HEADER",
     "SandboxFileSkills",
     "ToolCallbackContext",
     "UnsupportedAgentFeatureError",

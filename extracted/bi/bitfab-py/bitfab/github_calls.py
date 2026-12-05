@@ -271,7 +271,7 @@ def _recording_client_present() -> bool:
 
 
 def _should_capture(repo: str | None) -> bool:
-    if repo is None or service_calls.replaying():
+    if repo is None or service_calls.holds_back(INTEGRATION):
         return False
     client = sys.modules.get("bitfab.client")
     if (
@@ -389,9 +389,10 @@ def save_whole_reads(params: dict[str, Any], request: Any) -> None:
     with contextlib.suppress(Exception):
         client = sys.modules.get("bitfab.client")
         root = client._trace_root_span_context() if client is not None else None
-        if (
-            root is None
-            or service_calls.recording_mode(INTEGRATION) != READ_WHOLE_OBJECT
+        if root is None or not service_calls.records_part(
+            INTEGRATION,
+            service_calls.WHOLE_OBJECTS,
+            service_calls.recording_mode(INTEGRATION) == READ_WHOLE_OBJECT,
         ):
             return
         read = _read_whole_pull_for(params, request)

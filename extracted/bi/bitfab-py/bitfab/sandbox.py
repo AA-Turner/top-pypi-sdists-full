@@ -10,7 +10,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from bitfab.constants import _replay_context
+from bitfab.constants import _replay_context, _seed_context
 from bitfab.mock_override import MockOverrideCtx, SpanNodeMeta
 
 SANDBOX_SESSION_KEY = "sandbox_session"
@@ -194,8 +194,10 @@ class SandboxSession:
     make_start_ctx: Callable[[Sandbox], SandboxStartCtx]
     trace_started_at: str | None = None
     store: SandboxStoreBinding | None = None
+    keep_start_states: bool = False
     started: float = field(default_factory=time.monotonic)
     _states: dict[str, Any] = field(default_factory=dict)
+    _start_states: dict[str, Any] = field(default_factory=dict)
     _stored_entries: dict[str, dict[str, Any] | None] = field(default_factory=dict)
     _reports: dict[str, dict[str, Any]] = field(default_factory=dict)
     _failures: list[BaseException] = field(default_factory=list)
@@ -392,6 +394,8 @@ class SandboxSession:
             )
         _ensure_json(sandbox.name, state)
         self._states[sandbox.name] = state
+        if self.keep_start_states:
+            self._start_states[sandbox.name] = copy.deepcopy(state)
         report: dict[str, Any] = {
             "name": sandbox.name,
             "traceStartedAt": start_ctx.trace_started_at,
@@ -417,6 +421,13 @@ class SandboxSession:
             self._stored_entries[name] = self.store.read(name)
         return self._stored_entries[name]
 
+    def start_states(self) -> dict[str, Any]:
+        with self._lock:
+            for sandbox in self.sandboxes:
+                if not is_sandbox_off(sandbox):
+                    self._state_for(sandbox, _ignore_report)
+            return copy.deepcopy(self._start_states)
+
     def save_to_store(self) -> None:
         if self.store is None:
             return
@@ -429,6 +440,10 @@ class SandboxSession:
     def _stored_states(self) -> dict[str, Any]:
         live = {sandbox.name for sandbox in self.sandboxes if is_live_sandbox(sandbox)}
         return {name: state for name, state in self._states.items() if name not in live}
+
+
+def _ignore_report(_report: dict[str, Any]) -> None:
+    return None
 
 
 def _never(_node: SpanNodeMeta) -> bool:
@@ -473,9 +488,25 @@ def combine_sandboxes(
     ]
 
 
-def current_session() -> SandboxSession | None:
-    session = (_replay_context.get() or {}).get(SANDBOX_SESSION_KEY)
+def _session_in(ctx: dict[str, Any] | None) -> SandboxSession | None:
+    session = (ctx or {}).get(SANDBOX_SESSION_KEY)
     return session if isinstance(session, SandboxSession) else None
+
+
+def seeding_session() -> SandboxSession | None:
+    return _session_in(_seed_context.get())
+
+
+def current_session() -> SandboxSession | None:
+    return _session_in(_replay_context.get()) or seeding_session()
+
+
+def seeding_with(integration: str) -> bool:
+    session = seeding_session()
+    return session is not None and any(
+        sandbox.integration == integration and not is_sandbox_off(sandbox)
+        for sandbox in session.sandboxes
+    )
 
 
 def _attach_to_replay_root(context: dict[str, Any]) -> None:
@@ -487,10 +518,10 @@ def _attach_to_replay_root(context: dict[str, Any]) -> None:
 def sandbox_active(name: str) -> bool:
     """Whether the sandbox named ``name`` answers this service's calls right now.
 
-    True only inside a replay item whose replay has that sandbox on, so code
-    that refuses to reach a service during its own simulations can let the
-    call through to the sandbox instead. False in production and outside a
-    replay. ``"postgres"`` is true when the item has its own copy of your
+    True only inside a replay item whose replay has that sandbox on, or
+    inside a ``seed_trace`` call given that sandbox, so code that refuses to
+    reach a service during its own simulations can let the call through to
+    the sandbox instead. False in production and outside a replay. ``"postgres"`` is true when the item has its own copy of your
     database to run against.
     """
     session = current_session()
@@ -503,7 +534,7 @@ def sandbox_active(name: str) -> bool:
 
 
 def sandbox_state(name: str) -> Any:
-    """The live state of the sandbox named ``name`` in the current replay item.
+    """The live state of the sandbox named ``name`` in the current replay item or ``seed_trace`` call.
 
     Starts the sandbox if no call has reached it yet. Read it to learn what
     the sandbox holds, such as which accounts a Gmail sandbox has mailboxes

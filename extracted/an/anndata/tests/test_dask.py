@@ -4,12 +4,17 @@ For tests using dask
 
 from __future__ import annotations
 
+import re
+import warnings
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
+import h5py
 import numpy as np
 import pandas as pd
 import pytest
+import zarr
+from zarr.storage import MemoryStore
 
 import anndata as ad
 from anndata._core.anndata import AnnData
@@ -25,7 +30,6 @@ from anndata.tests.helpers import (
     as_sparse_dask_array,
     as_sparse_dask_matrix,
     assert_equal,
-    check_all_sharded,
     gen_adata,
 )
 
@@ -35,7 +39,6 @@ if TYPE_CHECKING:
     from typing import Literal
 
     from numpy.typing import NDArray
-    from zarr.storage import MemoryStore
 
 
 pytest.importorskip("dask.array")
@@ -70,7 +73,7 @@ def adata(sizes):
     return AnnData(X, obs=obs, var=var)
 
 
-def test_dask_X_view():
+def test_dask_X_view() -> None:
     import dask.array as da
 
     M, N = 50, 30
@@ -115,22 +118,17 @@ def test_dask_write(adata, diskfmt_store, diskfmt):
 
 @pytest.mark.xdist_group("dask")
 @pytest.mark.dask_distributed
-@pytest.mark.parametrize(
-    "auto_shard_zarr_v3",
-    [pytest.param(True, id="shard"), pytest.param(False, id="no-shard")],
-)
 def test_dask_distributed_write(
     adata: AnnData,
     tmp_path: Path,
     diskfmt: Literal["h5ad", "zarr"],
     local_cluster_addr: str,
-    *,
-    auto_shard_zarr_v3: bool,
 ) -> None:
     import dask.array as da
     import dask.distributed as dd
     import numpy as np
 
+    assert isinstance(adata.X, DaskArray)
     # A real path, not an in-memory store: the dask workers are separate
     # processes and have to see the same store as this one.
     pth = tmp_path / f"test_write.{diskfmt}"
@@ -140,14 +138,12 @@ def test_dask_distributed_write(
         adata.obsm["b"] = da.random.random((M, 10))
         adata.varm["a"] = da.random.random((N, 10))
         orig = adata
-        with ad.settings.override(auto_shard_zarr_v3=auto_shard_zarr_v3):
-            ad.io.write_elem(g, "/", orig)
+        ad.io.write_elem(g, "/", orig)
         # TODO: See https://github.com/zarr-developers/zarr-python/issues/2716
         with as_group(pth, mode="r") as g:
-            if auto_shard_zarr_v3:
-                check_all_sharded(g)
             curr = ad.io.read_elem(g)
 
+    assert isinstance(curr, AnnData)
     with pytest.raises(AssertionError):
         assert_equal(curr.obsm["a"], curr.obsm["b"])
 
@@ -330,7 +326,7 @@ def test_dask_to_memory_unbacked(array_func, mem_type):
 
 @pytest.mark.parametrize("to_dask", [*BASE_MATRIX_PARAMS, *DASK_MATRIX_PARAMS])
 def test_dask_to_disk_view(
-    to_dask: Callable[[NDArray], DaskArray],
+    to_dask: Callable[[NDArray[np.generic]], DaskArray],
     diskfmt: Literal["h5ad", "zarr"],
     diskfmt_store: Path | MemoryStore,
 ) -> None:
@@ -346,7 +342,7 @@ def test_dask_to_disk_view(
 
 
 # Test if dask arrays turn into numpy arrays after to_memory is called
-def test_dask_to_memory_copy_unbacked():
+def test_dask_to_memory_copy_unbacked() -> None:
     import numpy as np
 
     orig = gen_adata((15, 10), X_type=as_dense_dask_array, **GEN_ADATA_DASK_ARGS)
@@ -407,3 +403,108 @@ def test_to_memory_copy_raw():
     assert isinstance(with_raw.raw.varm["da"], DaskArray)
     assert isinstance(curr.raw.X, np.ndarray)
     assert isinstance(curr.raw.varm["da"], np.ndarray)
+
+
+SMALL_SHARD_WARNING = r"dask chunk size is less than 100MB"
+NO_SUBCHUNK_WARNING = r"Could not find inner chunks"
+
+
+@pytest.mark.parametrize(
+    (
+        "shape",
+        "dask_chunks",
+        "diskfmt",
+        "expected_chunks",
+        "expected_shards",
+        "expected_warnings",
+        "auto_shard",
+    ),
+    [
+        pytest.param(
+            # two >100MB shards, the last one partial
+            (12000, 3000),
+            (9000, 3000),
+            "zarr",
+            (500, 500),
+            (9000, 3000),
+            [],
+            True,
+            id="zarr-subchunked",
+        ),
+        pytest.param(
+            (100, 100),
+            (50, 100),
+            "zarr",
+            (50, 100),
+            (50, 100),
+            [SMALL_SHARD_WARNING],
+            True,
+            id="zarr-shard-under-1mb",
+        ),
+        pytest.param(
+            # both axes prime, so the only divisors are 1 and the axis itself
+            (1994, 1009),
+            (997, 1009),
+            "zarr",
+            (997, 1009),
+            None,
+            [NO_SUBCHUNK_WARNING],
+            True,
+            id="zarr-no-good-divisor",
+        ),
+        pytest.param(
+            (2000, 2000),
+            (1000, 2000),
+            "zarr",
+            (1000, 2000),
+            None,
+            [],
+            False,
+            id="zarr-auto-shard-disabled",
+        ),
+        pytest.param(
+            (2000, 2000), (1000, 2000), "h5ad", (1000, 2000), None, [], True, id="h5ad"
+        ),
+    ],
+)
+def test_dask_chunks_and_shards_roundtrip(
+    tmp_path: Path,
+    shape: tuple[int, int],
+    dask_chunks: tuple[int, int],
+    diskfmt: Literal["h5ad", "zarr"],
+    expected_chunks: tuple[int, int],
+    expected_shards: tuple[int, int] | None,
+    expected_warnings: list[str],
+    auto_shard: bool,  # noqa: FBT001
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import dask.array as da
+
+    from anndata._io.specs import methods
+
+    if SMALL_SHARD_WARNING in expected_warnings:
+        # writing a real >10GB array in tests is too slow
+        monkeypatch.setattr(methods, "SMALL_SHARD_WARNING_MIN_ARRAY_MB", 0)
+    X = da.zeros(shape, chunks=dask_chunks, dtype=np.float32)
+    store = tmp_path / "test.h5ad" if diskfmt == "h5ad" else MemoryStore()
+    with as_group(store, mode="w") as g:
+        with warnings.catch_warnings(record=True) as record:
+            warnings.simplefilter("always")
+            with ad.settings.override(auto_shard_zarr_v3=auto_shard):
+                ad.io.write_elem(g, "X", X)
+        messages = [str(w.message) for w in record]
+        assert len(messages) == len(expected_warnings), messages
+        for pattern, message in zip(expected_warnings, messages, strict=True):
+            assert re.search(pattern, message), message
+        arr = g["X"]
+        assert isinstance(arr, zarr.Array | h5py.Dataset)
+        assert arr.chunks == expected_chunks
+        assert getattr(arr, "shards", None) == expected_shards
+    with as_group(store, mode="r") as g:
+        dask_array = cast("da.Array", ad.experimental.read_elem_lazy(g["X"]))
+        expected_dask_chunks = (
+            expected_chunks if expected_shards is None else expected_shards
+        )
+        assert dask_array.chunksize == expected_dask_chunks, (
+            f"{dask_array.chunksize} != {expected_dask_chunks} for {type(arr)}"
+        )

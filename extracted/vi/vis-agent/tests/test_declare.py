@@ -186,7 +186,6 @@ def test_setting_uses_the_same_contract_and_reads_from_the_bound_backend():
             "default": True,
             "type": "boolean",
             "scopes": ["global"],
-            "is_persist": True,
         }
     ]
     with pytest.raises(errors.NotBound):
@@ -212,6 +211,18 @@ def test_entry_point_selects_an_extension_in_its_module(monkeypatch):
     assert load_entry_point("greet") is module.ext
     with pytest.raises(errors.ExtensionNotFound, match="missing"):
         load_entry_point("missing")
+
+
+def test_env_names_must_match_the_extension_contract():
+    from blockether.vis import _contracts
+
+    ext = Extension("greeter", description="Greet a person.", env=["ÇA"])
+    assert any(
+        "env.0" in item
+        for item in _contracts.problems("extension", None, {"env": ["ÇA"]})
+    )
+    with pytest.raises(ValueError, match="environment variable names"):
+        ext.to_declaration()
 
 
 def test_failed_validation_does_not_load_or_resolve_environment():

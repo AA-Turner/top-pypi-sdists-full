@@ -156,15 +156,16 @@ class XRefStreamPredictorTest(unittest.TestCase):
             / 'doc'
             / 'examples'
             / 'pdfs'
-            / 'tutorial-example.pdf'
+            / 'library-annual-report.pdf'
         )
 
+        self.assertIn(b'/Predictor 12', fixture.read_bytes())
         with fixture.open('rb') as source:
             xref = PDFParser(source).pdf_trailer().xrefs[0]
 
-        self.assertIn(24, xref.free)
-        self.assertIn(26, xref.compressed)
-        self.assertIn(27, xref.in_use)
+        self.assertIn(54, xref.free)
+        self.assertIn(5, xref.compressed)
+        self.assertIn(4, xref.in_use)
         self.assertFalse(xref.unknown)
 
 
@@ -206,6 +207,42 @@ class XRefObjectLookupTest(unittest.TestCase):
                 parser.reset = lambda offset: self.fail(
                     'unexpected xref lookup'
                 )
+                parser.next_brute_force_object = lambda: self.fail(
+                    'unexpected brute-force lookup'
+                )
+                parser.brute_force_lookup_stack = []
+
+                self.assertIs(parser.locate_object(8, 0), value)
+
+    @staticmethod
+    def registering(parser, value):
+        def lookup(num, gen):
+            parser.registry.register(IndirectObject(num, gen, value))
+            return value
+        return lookup
+
+    def test_falsey_value_registered_by_xref_lookup_skips_later_lookups(self):
+        for value in (null, False, 0, String(), Array(), Dictionary()):
+            with self.subTest(value=value):
+                parser = self.parser_for(None)
+                parser.locate_object_by_xref = self.registering(parser, value)
+                parser.locate_object_by_registry_offset = (
+                    lambda num, gen: self.fail('unexpected offset lookup')
+                )
+                parser.next_brute_force_object = lambda: self.fail(
+                    'unexpected brute-force lookup'
+                )
+                parser.brute_force_lookup_stack = []
+
+                self.assertIs(parser.locate_object(8, 0), value)
+
+    def test_falsey_value_registered_by_offset_lookup_skips_brute_force(self):
+        for value in (null, False, 0, String(), Array(), Dictionary()):
+            with self.subTest(value=value):
+                parser = self.parser_for(None)
+                parser.locate_object_by_xref = lambda num, gen: None
+                parser.locate_object_by_registry_offset = self.registering(
+                    parser, value)
                 parser.next_brute_force_object = lambda: self.fail(
                     'unexpected brute-force lookup'
                 )

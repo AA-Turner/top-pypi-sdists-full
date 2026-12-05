@@ -60,6 +60,11 @@ class ServerFeaturesMixin:
         except Exception:  # noqa: BLE001 -- unknown is not enabled, and not remembered
             return False
 
+    def has_team_feature(self, name: str) -> bool:
+        """:meth:`supports_team_feature`, for a caller that must tell "not on" from "could not ask": a failure to
+        ask raises what the read raised."""
+        return name in self._fetch_team_features()
+
     def _fetch_team_features(self) -> frozenset[str]:
         """``GET /v1/teams/features``'s listing, cached as :meth:`supports_team_feature` says.
         Raises what the read raised on any other failure, remembering nothing: for a caller

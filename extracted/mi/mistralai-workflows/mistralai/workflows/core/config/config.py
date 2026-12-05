@@ -1,6 +1,9 @@
+import asyncio
+import contextlib
 import logging
 import os
 import socket
+import warnings
 from collections.abc import Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -27,6 +30,7 @@ from mistralai.extra.workflows.encoding.config import (
 )
 from mistralai.extra.workflows.encoding.config import (
     PayloadEncryptionMode,
+    StorageProvider,
 )
 from mistralai.extra.workflows.encoding.config import (
     PayloadOffloadingConfig as PayloadOffloadingConfigBase,
@@ -37,11 +41,13 @@ from pydantic import (
     BeforeValidator,
     Field,
     SecretStr,
+    ValidationError,
     ValidatorFunctionWrapHandler,
     field_validator,
     model_validator,
 )
 from pydantic.fields import FieldInfo
+from pydantic_core import PydanticCustomError
 from pydantic_settings import BaseSettings, EnvSettingsSource, InitSettingsSource, NoDecode, SettingsConfigDict
 from pydantic_settings.main import PydanticBaseSettingsSource
 
@@ -62,6 +68,15 @@ from mistralai.workflows.protocol.v1.workflow import DeploymentName, LocationTyp
 logger = get_logger(__name__)
 
 env_file = ".env" if os.environ.get("PYTEST_VERSION") is None else ".env.test"
+
+# Attribute UserWarnings raised while resolving configuration to the caller's code, not SDK frames.
+# This module lives at mistralai/workflows/core/config/config.py, so its fourth parent directory
+# is the package root mistralai/workflows/.
+_WARNING_SKIP_PREFIXES = (
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(__file__)))),
+    os.path.dirname(asyncio.__file__),
+    contextlib.__file__,
+)
 
 
 def _split_comma_separated(value: object) -> object:
@@ -142,7 +157,9 @@ def _ignore_foreign_bare_model_values(source: PydanticBaseSettingsSource) -> Pyd
         if key not in _ignored_foreign_env_vars:
             _ignored_foreign_env_vars.add(key)
             logger.warning(
-                "Ignoring an environment variable that is not a JSON object, set nested fields as <VARIABLE>__<FIELD>",
+                "Ignoring an environment variable that is not a JSON object, pass settings as JSON, "
+                'such as %s=\'{"deployment_name": "my-worker"}\'',
+                key.upper(),
                 env_variable=key.upper(),
             )
     source.env_vars = env_vars
@@ -154,6 +171,9 @@ class _SdkSettings(BaseSettings):
 
     Override ``_wrap_init_source`` or ``_extra_sources`` rather than ``settings_customise_sources``.
     """
+
+    # Validation errors would otherwise quote the raw input, keys and connection strings included.
+    model_config = SettingsConfigDict(hide_input_in_errors=True)
 
     @classmethod
     def _wrap_init_source(cls, source: PydanticBaseSettingsSource) -> PydanticBaseSettingsSource:
@@ -440,8 +460,26 @@ class TemporalConfig(_ConflictDetectionMixin, BaseSettings):
     )
 
 
+_STORAGE_LOCATION_MISSING = "storage_location_missing"
+
+
 class BlobStorageConfig(BlobStorageConfigBase, _NestedSettings):
     model_config = SettingsConfigDict(extra="ignore")
+
+    @model_validator(mode="after")
+    def _require_location(self) -> Self:
+        required = {
+            StorageProvider.S3: "bucket_name",
+            StorageProvider.GCS: "bucket_id",
+            StorageProvider.AZURE: "container_name",
+        }[self.storage_provider]
+        if not getattr(self, required):
+            raise PydanticCustomError(
+                _STORAGE_LOCATION_MISSING,
+                "{field} is required for {provider} storage",
+                {"field": required, "provider": self.storage_provider.value},
+            )
+        return self
 
 
 class PayloadOffloadingConfig(PayloadOffloadingConfigBase, _NestedSettings):
@@ -449,6 +487,7 @@ class PayloadOffloadingConfig(PayloadOffloadingConfigBase, _NestedSettings):
 
 
 class PayloadEncryptionConfig(PayloadEncryptionConfigBase, _NestedSettings):
+    main_key: SecretStr
     # Event payloads use `mode` by default. `custom_event_mode` overrides it for custom task events only,
     # e.g. `partial` on top of `mode=full` so readers without the key can still read their unmarked fields.
     custom_event_mode: PayloadEncryptionMode | None = None
@@ -978,6 +1017,14 @@ class HttpConfig(_SdkSettings):
         default=20,
         description="Cap on idle keep-alive connections per client; None is unlimited",
     )
+    pool_timeout: float | None = Field(
+        default=None,
+        gt=0,
+        description=(
+            "Seconds a request waits for a free pooled connection before failing with PoolTimeout, even when "
+            "it has its own timeout; None waits as long as the request's timeout"
+        ),
+    )
     transport_factory: Callable[[type], Any] | None = Field(
         default=None,
         exclude=True,
@@ -1107,9 +1154,51 @@ def _loggable_config(config: AppConfig) -> dict[str, Any]:
     return data
 
 
+_SETTINGS_BY_TITLE: dict[str, type[BaseSettings]] = {
+    settings.__name__: settings
+    for settings in (
+        AppConfig,
+        CommonConfig,
+        WorkerConfig,
+        TemporalConfig,
+        HttpConfig,
+        AgentConfig,
+        WorkerVersioningConfig,
+        DeploymentLocationConfig,
+        GraphConfig,
+    )
+}
+
+
+def _env_var_errors(error: ValidationError) -> str:
+    settings = _SETTINGS_BY_TITLE.get(error.title)
+    model_config = settings.model_config if settings is not None else {}
+    prefix = model_config.get("env_prefix") or ""
+    delimiter = model_config.get("env_nested_delimiter") or "__"
+    lines = []
+    for detail in error.errors():
+        loc = detail["loc"]
+        if detail["type"] == _STORAGE_LOCATION_MISSING:
+            loc = (*loc, detail["ctx"]["field"])
+        if not loc:
+            # A validator on the whole settings class: no single variable to name.
+            lines.append(detail["msg"])
+            continue
+        name = (prefix + delimiter.join(str(part) for part in loc)).upper()
+        line = f"{name}: {detail['msg']}"
+        bare = str(loc[-1]).upper()
+        if len(loc) > 1 and bare in os.environ:
+            line += f" ({bare} is set, but the SDK reads only {name})"
+        lines.append(line)
+    return "\n".join(lines)
+
+
 def get_config_from_env() -> AppConfig:
     """Resolve a fresh workflow configuration from environment variables and dotenv."""
-    return AppConfig()
+    try:
+        return AppConfig()
+    except ValidationError as error:
+        raise ValueError(f"Invalid workflow configuration:\n{_env_var_errors(error)}") from error
 
 
 _active_config: ContextVar[AppConfig | None] = ContextVar("mistral_workflows_config", default=None)
@@ -1496,10 +1585,14 @@ def resolve_worker_config(explicit_config: AppConfig | None) -> AppConfig:
         environment_deployment_name = _DeploymentNameEnvironment().deployment_name
         explicit_deployment_name = explicit_config.worker.deployment_name
         if environment_deployment_name is not None and explicit_deployment_name != environment_deployment_name:
-            logger.warning(
-                "Explicit worker deployment name overrides DEPLOYMENT_NAME from the environment",
-                explicit_deployment_name=explicit_deployment_name,
-                environment_deployment_name=environment_deployment_name,
+            warnings.warn(
+                f"Explicit worker deployment name {explicit_deployment_name!r} overrides DEPLOYMENT_NAME "
+                f"{environment_deployment_name!r} from the environment or .env file. "
+                f"The worker will register under {explicit_deployment_name!r}. "
+                "Remove DEPLOYMENT_NAME from the environment or .env file, or make it match "
+                "config.worker.deployment_name.",
+                UserWarning,
+                skip_file_prefixes=_WARNING_SKIP_PREFIXES,
             )
         resolved = explicit_config.model_copy(deep=True)
     else:

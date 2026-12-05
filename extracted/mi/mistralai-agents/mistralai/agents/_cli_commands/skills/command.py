@@ -26,8 +26,6 @@ def add_command(
 
     Run it at the root of your project.
 
-    `migrate-1.1` migrates a project from Agents SDK 1.0 or a 1.1 release candidate to 1.1.
-
     A second run replaces the installed files with the ones of the installed SDK.
     """
     if name not in install.SKILLS:

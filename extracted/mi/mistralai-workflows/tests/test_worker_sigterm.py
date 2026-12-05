@@ -3,7 +3,9 @@ import multiprocessing
 import multiprocessing.synchronize
 import os
 import signal
+import socket
 import sys
+import threading
 import time
 import uuid
 from contextlib import ExitStack, asynccontextmanager
@@ -104,6 +106,29 @@ class TestStopOnSigterm:
             await asyncio.wait_for(received.get(), timeout=5)
         finally:
             loop.remove_signal_handler(signal.SIGTERM)
+
+
+class TestHealthServerShutdown:
+    async def test_shutdown_before_serve_forever_returns(self) -> None:
+        # A stop in the startup window calls shutdown() before run() ever started serve_forever(). worker.py
+        # runs it in a non-daemon executor thread, and BaseServer.shutdown() waits there forever.
+        health_server = HealthServer("127.0.0.1", 0)
+        port = health_server.server_address[1]
+        done = threading.Event()
+
+        def shutdown() -> None:
+            health_server.shutdown()
+            done.set()
+
+        # Daemon thread: a regression fails the assert below instead of hanging the pytest process at exit.
+        threading.Thread(target=shutdown, daemon=True).start()
+
+        assert await asyncio.to_thread(done.wait, 5)
+        # The listening socket is closed even though serve_forever() never ran.
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", port))
+        # run() after shutdown() returns at once instead of serving on the closed socket.
+        await asyncio.wait_for(health_server.run(), timeout=5)
 
 
 def _signal_ready_then_sleep(ready: multiprocessing.synchronize.Event) -> None:

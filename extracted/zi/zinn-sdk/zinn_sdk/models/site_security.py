@@ -31,6 +31,9 @@ class SiteSecurity:
                 to say the same thing. Adding a member here is a breaking change for both consoles, which enumerate it.
             last_scan_at (datetime.datetime | None): When a scan last **completed**. `null` = never scanned. A scan that
                 failed does not stamp this, so a stale success can never be mistaken for a fresh one.
+            last_scan_files_checked (int | None): How many files the scan behind `last_scan_at` read, shown beside the scan
+                time so a customer can tell a scan really ran. `null` = the scanner did not report a count (or the site was
+                never scanned); never 0.
             detections (list[MalwareDetection]):
             recent_resolutions (list[ResolvedMalwareDetection]): Findings that were present and are not any more, most
                 recently cleared first — the record of the protection having worked, which an all-clear alone cannot show.
@@ -104,6 +107,7 @@ class SiteSecurity:
 
     status: MalwareStatus
     last_scan_at: datetime.datetime | None
+    last_scan_files_checked: int | None
     detections: list[MalwareDetection]
     recent_resolutions: list[ResolvedMalwareDetection]
     can_rescan: bool
@@ -122,6 +126,9 @@ class SiteSecurity:
             last_scan_at = self.last_scan_at.isoformat()
         else:
             last_scan_at = self.last_scan_at
+
+        last_scan_files_checked: int | None
+        last_scan_files_checked = self.last_scan_files_checked
 
         detections = []
         for detections_item_data in self.detections:
@@ -163,6 +170,7 @@ class SiteSecurity:
             {
                 "status": status,
                 "last_scan_at": last_scan_at,
+                "last_scan_files_checked": last_scan_files_checked,
                 "detections": detections,
                 "recent_resolutions": recent_resolutions,
                 "can_rescan": can_rescan,
@@ -201,6 +209,13 @@ class SiteSecurity:
             return cast(datetime.datetime | None, data)
 
         last_scan_at = _parse_last_scan_at(d.pop("last_scan_at"))
+
+        def _parse_last_scan_files_checked(data: object) -> int | None:
+            if data is None:
+                return data
+            return cast(int | None, data)
+
+        last_scan_files_checked = _parse_last_scan_files_checked(d.pop("last_scan_files_checked"))
 
         detections = []
         _detections = d.pop("detections")
@@ -261,6 +276,7 @@ class SiteSecurity:
         site_security = cls(
             status=status,
             last_scan_at=last_scan_at,
+            last_scan_files_checked=last_scan_files_checked,
             detections=detections,
             recent_resolutions=recent_resolutions,
             can_rescan=can_rescan,

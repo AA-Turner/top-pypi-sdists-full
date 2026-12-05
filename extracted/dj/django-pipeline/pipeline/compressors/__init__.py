@@ -14,7 +14,7 @@ from django.utils.encoding import force_str, smart_bytes
 
 from pipeline.conf import settings
 from pipeline.exceptions import CompressorError
-from pipeline.utils import relpath, set_std_streams_blocking, to_class
+from pipeline.utils import set_std_streams_blocking, to_class
 
 # Regex matching url(...), url('...'), and url("...") patterns.
 #
@@ -61,16 +61,17 @@ _SOURCEMAP_REWRITE_PATH_RE_STR = r"""
 
 # Implementation of the above regexes, for CSS and JavaScript.
 CSS_REWRITE_PATH_RE = re.compile(
-    f"{_CSS_URL_REWRITE_PATH_RE_STR}|{_SOURCEMAP_REWRITE_PATH_RE_STR}", re.X | re.M
+    f"{_CSS_URL_REWRITE_PATH_RE_STR}|{_SOURCEMAP_REWRITE_PATH_RE_STR}",
+    re.VERBOSE | re.MULTILINE,
 )
-JS_REWRITE_PATH_RE = re.compile(_SOURCEMAP_REWRITE_PATH_RE_STR, re.X | re.M)
+JS_REWRITE_PATH_RE = re.compile(_SOURCEMAP_REWRITE_PATH_RE_STR, re.VERBOSE | re.MULTILINE)
 
 
 URL_REPLACER = re.compile(r"""url\(__EMBED__(.+?)(\?\d+)?\)""")
 NON_REWRITABLE_URL = re.compile(r"^(#|http:|https:|data:|//)")
 
 DEFAULT_TEMPLATE_FUNC = "template"
-TEMPLATE_FUNC = r"""var template = function(str){var fn = new Function('obj', 'var __p=[],print=function(){__p.push.apply(__p,arguments);};with(obj||{}){__p.push(\''+str.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/<%=([\s\S]+?)%>/g,function(match,code){return "',"+code.replace(/\\'/g, "'")+",'";}).replace(/<%([\s\S]+?)%>/g,function(match,code){return "');"+code.replace(/\\'/g, "'").replace(/[\r\n\t]/g,' ')+"__p.push('";}).replace(/\r/g,'\\r').replace(/\n/g,'\\n').replace(/\t/g,'\\t')+"');}return __p.join('');");return fn;};"""  # noqa
+TEMPLATE_FUNC = r"""var template = function(str){var fn = new Function('obj', 'var __p=[],print=function(){__p.push.apply(__p,arguments);};with(obj||{}){__p.push(\''+str.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/<%=([\s\S]+?)%>/g,function(match,code){return "',"+code.replace(/\\'/g, "'")+",'";}).replace(/<%([\s\S]+?)%>/g,function(match,code){return "');"+code.replace(/\\'/g, "'").replace(/[\r\n\t]/g,' ')+"__p.push('";}).replace(/\r/g,'\\r').replace(/\n/g,'\\n').replace(/\t/g,'\\t')+"');}return __p.join('');");return fn;};"""
 
 MIME_TYPES = {
     ".png": "image/png",
@@ -133,7 +134,7 @@ class Compressor:
 
         compressor = self.js_compressor
         if compressor:
-            js = getattr(compressor(verbose=self.verbose), "compress_js")(js)
+            js = compressor(verbose=self.verbose).compress_js(js)
 
         return js
 
@@ -148,7 +149,7 @@ class Compressor:
         )
         compressor = self.css_compressor
         if compressor:
-            css = getattr(compressor(verbose=self.verbose), "compress_css")(css)
+            css = compressor(verbose=self.verbose).compress_css(css)
         if not variant:
             return css
         elif variant == "datauri":
@@ -168,9 +169,7 @@ class Compressor:
             contents = re.sub("'", "\\'", contents)
             name = self.template_name(path, base_path)
             compiled.append(
-                "{}['{}'] = {}('{}');\n".format(
-                    namespace, name, settings.TEMPLATE_FUNC, contents
-                )
+                f"{namespace}['{name}'] = {settings.TEMPLATE_FUNC}('{contents}');\n"
             )
         if settings.TEMPLATE_FUNC == DEFAULT_TEMPLATE_FUNC:
             compiler = TEMPLATE_FUNC
@@ -178,7 +177,7 @@ class Compressor:
             compiler = ""
         return "\n".join(
             [
-                "{namespace} = {namespace} || {{}};".format(namespace=namespace),
+                f"{namespace} = {namespace} || {{}};",
                 compiler,
                 "".join(compiled),
             ]
@@ -197,10 +196,12 @@ class Compressor:
             path = os.path.basename(path)
         if path == base:
             base = os.path.dirname(path)
+
+        base = re.escape(base)
+        ext = re.escape(settings.TEMPLATE_EXT)
+
         name = re.sub(
-            r"^{}[\/\\]?(.*){}$".format(
-                re.escape(base), re.escape(settings.TEMPLATE_EXT)
-            ),
+            rf"^{base}[\/\\]?(.*){ext}$",
             r"\1",
             path,
         )
@@ -292,7 +293,7 @@ class Compressor:
             # files, handling rewriting of relative assets in the process.
             return (
                 rewrite_path_re.sub(
-                    lambda m: _reconstruct(m, path), self.read_text(path)
+                    lambda m, path=path: _reconstruct(m, path), self.read_text(path)
                 )
                 for path in paths
             )
@@ -327,7 +328,7 @@ class Compressor:
 
     def embeddable(self, path, variant):
         """Is the asset embeddable ?"""
-        name, ext = os.path.splitext(path)
+        _name, ext = os.path.splitext(path)
         font = ext in FONT_EXTS
         if not variant:
             return False
@@ -338,9 +339,7 @@ class Compressor:
             return False
         if ext not in EMBED_EXTS:
             return False
-        if not (
-            font or len(self.encoded_content(path)) < settings.EMBED_MAX_IMAGE_SIZE
-        ):
+        if not (font or len(self.encoded_content(path)) < settings.EMBED_MAX_IMAGE_SIZE):
             return False
         return True
 
@@ -363,7 +362,7 @@ class Compressor:
 
     def mime_type(self, path):
         """Get mime-type from filename"""
-        name, ext = os.path.splitext(path)
+        _name, ext = os.path.splitext(path)
         return MIME_TYPES[ext]
 
     def absolute_path(self, path, start):
@@ -383,7 +382,7 @@ class Compressor:
         output_path = posixpath.join(
             settings.PIPELINE_ROOT, posixpath.dirname(output_filename)
         )
-        return relpath(absolute_path, output_path)
+        return posixpath.relpath(absolute_path, output_path)
 
     def read_bytes(self, path):
         """Read file content in binary mode"""

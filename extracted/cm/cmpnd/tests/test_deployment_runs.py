@@ -110,6 +110,25 @@ def test_submit_sends_selectors_beside_inputs_and_refuses_serve_owned_keys(monke
     assert len(seen) == 1
 
 
+def test_submit_sends_inputs_named_lm_and_program_name_as_inputs(monkeypatch: pytest.MonkeyPatch):
+    """A program may name an input lm or program_name. submit_deployment_run's dict holds
+    only inputs, and the model and module have their own arguments."""
+    seen: list[httpx.Request] = []
+
+    def answer(req: httpx.Request) -> httpx.Response:
+        seen.append(req)
+        return httpx.Response(202, json=_run("queued"), request=req)
+
+    _transport(monkeypatch, answer)
+    _client().submit_deployment_run(
+        DEPLOYMENT_ID, {"lm": "which model?", "program_name": "triage"}, lm={"model": "openai/gpt-4o-mini"}
+    )
+    assert json.loads(seen[0].content) == {
+        "inputs": {"lm": "which model?", "program_name": "triage"},
+        "lm": {"model": "openai/gpt-4o-mini"},
+    }
+
+
 def test_the_cli_body_moves_a_flat_selector_beside_the_inputs_once():
     body = deployment_runs.run_request_body({"question": "hi", "program_name": "answer"})
     assert body == {"inputs": {"question": "hi"}, "program_name": "answer"}

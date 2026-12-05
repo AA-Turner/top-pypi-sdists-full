@@ -24,6 +24,7 @@ import binascii
 import hashlib
 import json
 import time
+import weakref
 from dataclasses import dataclass, fields
 from typing import TYPE_CHECKING, Any
 
@@ -33,7 +34,6 @@ from pydantic import (
     ConfigDict,
     Field,
     FieldSerializationInfo,
-    ValidationInfo,
     field_serializer,
     field_validator,
 )
@@ -49,11 +49,10 @@ from verifiers.v1.types import (
     IntStream,
     Message,
     Response,
-    SamplingMask,
+    SamplerSupport,
     TextContentPart,
     Tool,
     ToolMessage,
-    TopLogprobs,
     WeightVersionSpan,
     as_list,
     decode_ndarray,
@@ -199,24 +198,21 @@ class MessageNode(BaseModel):
     loss_weights: dict[str, FloatStream] | None = None
     """Named loss-weight streams aligned to `token_ids`, consumer-stamped."""
     routed_experts: SkipJsonSchema[np.ndarray | None] = None
-    """This node's slice of the MoE expert-routing array — uint8 `[len(token_ids), layers,
-    top_k]`, the expert ids inference selected for exactly this node's tokens. Attributed from
+    """This node's slice of the MoE expert-routing array (`[len(token_ids), layers,
+    top_k]`), the expert ids inference selected for exactly this node's tokens. Attributed from
     the turn's `generate` payload by `_attribute_routed_experts`; `Branch.routed_experts`
     concatenates these along the path into the trainer's router-replay input. Rides the wire as
-    a raw-bytes `__nd__` dict; kept off disk by the dump-site `exclude` in prime-rl."""
-    sampling_mask: SkipJsonSchema[SamplingMask | None] = None
-    """Sampling masks for this node's sampled tokens.
-
-    `ids` stores the flat token ids and `counts` stores each token's row size. Assistant
+    a raw-bytes `__nd__` dict; kept off disk (`trace_store.RECORD_EXCLUDE`, and prime-rl's own
+    dump-site `exclude`)."""
+    sampler_support: SkipJsonSchema[SamplerSupport | None] = None
+    """The sampler's support for this node's sampled tokens, one row each: the replayed
+    sampling mask of truncated sampling or a head of the sampler's distribution. Assistant
     nodes only. The arrays serialize as raw-byte `__nd__` dictionaries.
     """
     weight_versions: list[WeightVersionSpan] | None = None
     """Engine weight-version spans over this node's sampled tokens (indexes into the
     completion, as vLLM returns them). Assistant nodes only; None when the engine labels
     none."""
-
-    top_logprobs: SkipJsonSchema[TopLogprobs | None] = None
-    """Sampler top-k probabilities for sampled tokens; unnormalized over the head."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
@@ -281,28 +277,26 @@ class MessageNode(BaseModel):
             return decode_ndarray(value)
         raise TypeError(f"cannot build ndarray field from {type(value).__name__}")
 
-    @field_serializer("sampling_mask", "top_logprobs")
-    def serialize_sampling_arrays(
-        self, payload: SamplingMask | TopLogprobs | None
-    ) -> dict | None:
-        if payload is None:
+    @field_serializer("sampler_support")
+    def serialize_sampler_support(self, support: SamplerSupport | None) -> dict | None:
+        if support is None:
             return None
         return {
-            field.name: encode_ndarray(getattr(payload, field.name))
-            for field in fields(payload)
+            field.name: encode_ndarray(array)
+            for field in fields(support)
+            if (array := getattr(support, field.name)) is not None
         }
 
-    @field_validator("sampling_mask", "top_logprobs", mode="before")
+    @field_validator("sampler_support", mode="before")
     @classmethod
-    def deserialize_sampling_arrays(
-        cls, value: Any, info: ValidationInfo
-    ) -> SamplingMask | TopLogprobs | None:
-        kind = SamplingMask if info.field_name == "sampling_mask" else TopLogprobs
-        if value is None or isinstance(value, kind):
+    def deserialize_sampler_support(cls, value: Any) -> SamplerSupport | None:
+        if value is None or isinstance(value, SamplerSupport):
             return value
         if isinstance(value, dict):
-            return kind(**{key: decode_ndarray(array) for key, array in value.items()})
-        raise TypeError(f"cannot build {kind.__name__} from {type(value).__name__}")
+            return SamplerSupport(
+                **{key: decode_ndarray(array) for key, array in value.items()}
+            )
+        raise TypeError(f"cannot build SamplerSupport from {type(value).__name__}")
 
 
 def _canonical_tool_arguments(arguments: str) -> str:
@@ -317,7 +311,28 @@ def _canonical_tool_arguments(arguments: str) -> str:
 _PROVIDER_STATE_FIELDS = frozenset({"encrypted_content", "signature", "data", "phase"})
 
 
+_HASHES: dict[int, tuple[weakref.ref, str]] = {}
+"""`message_hash` per live message, by id: a message is never changed in place (a change is a
+copy), and a harness re-sends its whole conversation every turn, which is hashed three times."""
+
+
 def message_hash(message: Message) -> str:
+    """`_message_hash`, kept with the message while it lives."""
+    kept = _HASHES.get(id(message))
+    if kept is not None and kept[0]() is message:
+        return kept[1]
+    digest = _message_hash(message)
+    key = id(message)
+
+    def forget(ref: weakref.ref) -> None:
+        if (entry := _HASHES.get(key)) is not None and entry[0] is ref:
+            del _HASHES[key]
+
+    _HASHES[key] = weakref.ref(message, forget), digest
+    return digest
+
+
+def _message_hash(message: Message) -> str:
     """Stable content hash on the fields that round-trip through a prompt — role, content
     (None and "" equal), assistant reasoning content when present, assistant tool calls,
     opaque continuation state, tool call id. Two messages hash equal iff they're the same
@@ -400,7 +415,9 @@ def _tools_hash(tools: list[Tool] | None) -> str:
     return hashlib.blake2b(data, digest_size=16).hexdigest()
 
 
-def _message_key(trace: Trace, message: Message, dialect: DialectName | None) -> str:
+def replay_message_hash(
+    trace: Trace, message: Message, dialect: DialectName | None
+) -> str:
     """`message_hash` of the message as the trace's harness replays it over `dialect`,
     so a turn the harness re-sends with cosmetic rewrites still matches the node it
     came from."""
@@ -419,7 +436,7 @@ def _node_key(
     return (
         parent,
         _tools_hash(tools) if parent is None else None,
-        _message_key(trace, message, dialect),
+        replay_message_hash(trace, message, dialect),
     )
 
 
@@ -458,12 +475,12 @@ def message_prefix_len(
     parents: list[int | None] = [None]
     matched = 0
     for message in prompt:
-        key = _message_key(trace, message, dialect)
+        key = replay_message_hash(trace, message, dialect)
         parents = [
             node_id
             for parent in parents
             for node_id in children.get(parent, [])
-            if _message_key(trace, trace.nodes[node_id].message, dialect) == key
+            if replay_message_hash(trace, trace.nodes[node_id].message, dialect) == key
         ]
         if not parents:
             break
@@ -667,8 +684,9 @@ class PendingTurn:
         """The request failed or was cancelled before a commit: its preview goes."""
         self.trace.clear_preview(self)
 
-    def commit_prompt(self) -> None:
-        """Record an input that terminated before model inference."""
+    def commit_prompt(self) -> int | None:
+        """Record an input that terminated before model inference; returns the last
+        prompt node's id, or None when the prompt was empty."""
         parent = self.prefix_node_ids[-1] if self.prefix_node_ids else None
         _head_index(self.trace, self.dialect)
         for message in self.tail:
@@ -695,6 +713,7 @@ class PendingTurn:
                 }.values()
             )
         self.trace.clear_preview(self)
+        return parent
 
 
 def prepare_turn(
@@ -729,7 +748,7 @@ def prepare_turn(
             if len(children) == 1 and trace.nodes[children[0]].message == msg:
                 existing = children[0]
         if existing is None:
-            message_key = _message_key(trace, msg, dialect)
+            message_key = replay_message_hash(trace, msg, dialect)
             existing = idx.get(
                 (parent, tools_hash if parent is None else None, message_key)
             )
@@ -819,18 +838,16 @@ def _attribute_routed_experts(
         off = end
 
 
-def _attribute_sampling_mask(
-    trace: Trace, assistant_id: int, payload: SamplingMask | None
-) -> None:
-    """Attach a completion-aligned sampling mask to the assistant node."""
-    if payload is None:
-        return
-    node = trace.nodes[assistant_id]
-    if len(payload.counts) != np.count_nonzero(node.mask) or int(
-        payload.counts.sum()
-    ) != len(payload.ids):
-        return
-    node.sampling_mask = payload
+def _check_sampler_support(support: SamplerSupport, num_sampled: int) -> None:
+    """A sampler support must hold one row per sampled token."""
+    if (
+        len(support.counts) != num_sampled
+        or len(support.replayed) != num_sampled
+        or (support.counts < 0).any()
+        or int(support.counts.sum()) != len(support.ids)
+        or (support.logprobs is not None and len(support.logprobs) != len(support.ids))
+    ):
+        raise ValueError("Sampler support must align with every sampled token")
 
 
 def _project_prompt_attribution(
@@ -896,27 +913,25 @@ def _project_prompt_attribution(
     return projected_spans, projected_is_content
 
 
-def _attribute_top_logprobs(
-    trace: Trace, assistant_id: int, payload: TopLogprobs | None
-) -> None:
-    """Attach a completion-aligned top-k sampling head to the assistant node."""
-    if payload is None:
-        return
-    node = trace.nodes[assistant_id]
-    if (
-        len(payload.counts) != np.count_nonzero(node.mask)
-        or (payload.counts < 0).any()
-        or int(payload.counts.sum()) != len(payload.ids)
-        or len(payload.ids) != len(payload.logprobs)
-    ):
-        raise ValueError("Top logprobs must align with every sampled node token")
-    node.top_logprobs = payload
+def _check_span_order(spans: list[tuple[int, int] | None] | None) -> None:
+    """Nodes chain each message's tokens after the previous message's. A template that
+    renders messages out of order needs the request in its order (`Client.order_request`)."""
+    end = 0
+    for span in spans or ():
+        if span is None:
+            continue
+        if span[0] < end:
+            raise ValueError("renderer message spans are not in prompt order")
+        end = span[1]
 
 
 def _commit_turn(turn: PendingTurn, response: Response) -> int:
     trace = turn.trace
     prompt = turn.prompt
     tokens = response.tokens
+    # Checked before the turn writes any node, so a rejected response leaves the graph as it was.
+    if tokens is not None and tokens.sampler_support is not None:
+        _check_sampler_support(tokens.sampler_support, len(tokens.completion_ids))
     # Constant per renderer, so re-stamping every turn is idempotent.
     if tokens is not None and tokens.mm_token_type_id_map:
         trace.mm_token_type_id_map = tokens.mm_token_type_id_map
@@ -974,6 +989,8 @@ def _commit_turn(turn: PendingTurn, response: Response) -> int:
         renderer_spans,
         renderer_is_content,
     )
+    _check_span_order(renderer_spans)
+    _check_span_order(spans)
     has_is_content = is_content is not None and len(is_content) == len(prompt_ids)
 
     # A parallel request may have committed more of this prompt after `prepare_turn` resolved
@@ -1125,13 +1142,9 @@ def _commit_turn(turn: PendingTurn, response: Response) -> int:
         trace, prefix, new_node_ids, path_len, tokens.routed_experts if tokens else None
     )
 
-    # Sampling masks are completion-aligned, so only the sampled node carries them.
-    _attribute_sampling_mask(
-        trace, assistant_id, tokens.sampling_mask if tokens else None
-    )
-    _attribute_top_logprobs(
-        trace, assistant_id, tokens.top_logprobs if tokens else None
-    )
+    # The sampler support is completion-aligned, so only the sampled node carries it.
+    if tokens is not None:
+        trace.nodes[assistant_id].sampler_support = tokens.sampler_support
 
     return assistant_id
 
@@ -1146,12 +1159,17 @@ def leaves(trace: Trace) -> list[int]:
     return [i for i in range(len(trace.nodes)) if i not in has_child]
 
 
-def path(trace: Trace, node: int) -> list[Message]:
-    """The conversation ending at `node`: its root-to-node messages."""
-    messages: list[Message] = []
+def path_node_ids(trace: Trace, node: int) -> list[int]:
+    """The physical ancestry from the root through the given node."""
+    nodes: list[int] = []
     current: int | None = node
     while current is not None:
-        messages.append(trace.nodes[current].message)
+        nodes.append(current)
         current = trace.nodes[current].parent
-    messages.reverse()
-    return messages
+    nodes.reverse()
+    return nodes
+
+
+def path(trace: Trace, node: int) -> list[Message]:
+    """The conversation ending at `node`: its root-to-node messages."""
+    return [trace.nodes[i].message for i in path_node_ids(trace, node)]

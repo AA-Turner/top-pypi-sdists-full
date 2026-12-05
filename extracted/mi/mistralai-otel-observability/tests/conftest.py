@@ -11,11 +11,12 @@ from opentelemetry.util.types import AttributeValue
 
 from mistralai.observability.otel import (
     ChatCompletionAdapter,
+    ChatCompletionMetadata,
     ObservabilityConfig,
     OperationDataTransformer,
     observability,
 )
-from mistralai.observability.otel.models import GenAiMessage
+from mistralai.observability.otel.models import EventAttributeValue, GenAiMessage
 from mistralai.observability.otel.sdk import require_configured
 
 
@@ -82,6 +83,21 @@ class FakeChatCompletionAdapter(ChatCompletionAdapter):
     def output_tokens(self) -> int | None:
         """Return fake output token usage."""
         return 3
+
+    @property
+    def metadata(self) -> ChatCompletionMetadata:
+        """Return empty extra metadata."""
+        return ChatCompletionMetadata()
+
+    @property
+    def system_instructions(self) -> EventAttributeValue | None:
+        """Return no separate instructions."""
+        return None
+
+    @property
+    def tool_definitions(self) -> EventAttributeValue | None:
+        """Return no tool definitions."""
+        return None
 
 
 @pytest.fixture

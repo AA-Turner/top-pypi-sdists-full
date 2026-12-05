@@ -4,7 +4,7 @@ from uuid import UUID
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
-from mistralai.vibe.harness.runtime.hosts.workflows.sandbox_files import (
+from mistralai.vibe.harness.runtime.sandbox import (
     normalized_relative_path,
     normalized_sandbox_root,
 )

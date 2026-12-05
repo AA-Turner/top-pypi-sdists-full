@@ -20,10 +20,10 @@ from typing import TYPE_CHECKING, Any, Self, TypeVar, cast, overload
 if TYPE_CHECKING:
     from .document import Document
 
-from .block import Block, Comment, Space
+from .block import AssignMultilineValueError, Block, Comment, Space
 from .builder import BlockBuilder
 from .container import Container
-from .option import Option
+from .option import Option, is_multi_line
 
 T = TypeVar("T")
 
@@ -161,6 +161,14 @@ class Section(Block, Container[Content], MutableMapping[str, Option]):
         :meth:`~configupdater.document.Document.optionxform` to verify if the given
         option already exists inside the section object. A new option keeps the
         given ``key`` as :attr:`~configupdater.Option.raw_key`.
+
+        Unlike :class:`~configparser.ConfigParser`, a string ``value`` must be a
+        single line, for a new option as for an existing one. Pass a list of lines to
+        :meth:`set` or use :meth:`Option.set_values() <configupdater.Option.set_values>`
+        for a multi-line value.
+
+        Raises:
+            AssignMultilineValueError: if ``value`` is a string with several lines
         """
         # First we check for inconsistencies
         given_key = self.document.optionxform(key)
@@ -179,10 +187,11 @@ class Section(Block, Container[Content], MutableMapping[str, Option]):
         curr_option = self._find_option(given_key)
         if curr_option is not None:  # Replace an existing option
             if isinstance(value, Option):
-                idx = curr_option.container_idx
-                curr_option.detach()
-                value.attach(self)
-                self._structure.insert(idx, value)
+                if value is not curr_option:
+                    idx = curr_option.container_idx
+                    value.attach(self)
+                    curr_option.detach()
+                    self._structure.insert(idx, value)
             else:
                 curr_option.value = value
         else:  # Append a new option
@@ -192,7 +201,7 @@ class Section(Block, Container[Content], MutableMapping[str, Option]):
         key = self.document.optionxform(key)
         try:
             idx = self._get_option_idx(key=key)
-            del self._structure[idx]
+            self._structure[idx].detach()
         except StopIteration as ex:
             raise KeyError(f"No option `{key}` found", {"key": key}) from ex
 
@@ -288,13 +297,15 @@ class Section(Block, Container[Content], MutableMapping[str, Option]):
             value: value, default None
         """
         opt = self._find_option(self.document.optionxform(option))
+        is_new = opt is None
         if opt is None:
             opt = self.create_option(option)
-            self.add_option(opt)
         if not isinstance(value, Iterable) or isinstance(value, str):
             opt.value = value
         else:
             opt.set_values(value)
+        if is_new:
+            self.add_option(opt)
         return self
 
     def create_option(
@@ -315,7 +326,14 @@ class Section(Block, Container[Content], MutableMapping[str, Option]):
         Warning:
             This is a low level API, not intended for public use.
             Prefer :meth:`set` or :meth:`__setitem__`.
+
+        Raises:
+            AssignMultilineValueError: if ``value`` is a string with several lines,
+                as when it is assigned to :attr:`Option.value
+                <configupdater.Option.value>`
         """
+        if is_multi_line(value):
+            raise AssignMultilineValueError(Option(key))
         syntax_opts = getattr(self._container, "syntax_options", {})
         if delimiter is None:
             delimiter = next(iter(syntax_opts.get("delimiters", [])), None)

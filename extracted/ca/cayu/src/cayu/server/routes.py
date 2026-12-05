@@ -235,6 +235,7 @@ from cayu.server._session_call_routes import (
     register_session_forks_route,
     register_session_rollup_route,
 )
+from cayu.server._session_chain import register_session_chain
 from cayu.server._session_events import (
     REPLAY_ACTIVE_SESSION_STATUSES as _REPLAY_ACTIVE_SESSION_STATUSES,
 )
@@ -369,6 +370,7 @@ from cayu.server.evals_registry import (
 )
 from cayu.server.evals_worker import EvalRunCoordinator
 from cayu.server.inbox import InboxAccess, InboxItemKind
+from cayu.server.project_routes import register_project_routes
 from cayu.server.proxy_identity import ControlPlaneRoles
 from cayu.server.sse import (
     SSE_ERROR_TEXT_MAX_BYTES,
@@ -469,6 +471,7 @@ from cayu.sessions.requests import (
     run_request_with_runtime_generated_authority,
     run_request_with_runtime_invocation,
 )
+from cayu.sessions.rollover import SessionRollover
 from cayu.sessions.store import SessionStore
 from cayu.sessions.summaries import SessionOutcome
 from cayu.sessions.supervision_events import (
@@ -2260,6 +2263,18 @@ class CloseSessionBody(BaseModel):
     )
 
 
+class RollOverSessionBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    successor_session_id: NonBlankString | None = Field(
+        default=None,
+        description=(
+            "The successor's session id. Without it one is derived from the source's "
+            "position, so a retry from the same position returns the same successor."
+        ),
+    )
+
+
 class DeleteSessionsBody(BaseModel):
     """Which sessions to delete (as `GET /sessions` filters them), and how."""
 
@@ -2715,6 +2730,12 @@ def _serialize_pending_action(
         untrusted_container_fields={"arguments"},
     )
     payload["id"] = f"{public_event_id(action.event.sequence)}:{action.kind.value}"
+    if action.approval_context is not None:
+        # The effect and policy kind are closed vocabularies the model validated, not text
+        # that can hold a secret; a secret that happens to equal one must not turn them
+        # into a value their schema refuses. Labels and tool names stay redacted.
+        payload["approval_context"]["tool_effect"] = action.approval_context.tool_effect
+        payload["approval_context"]["policy"] = action.approval_context.policy
     if action.delegated_action is not None:
         # This is navigation to the child-owned action, not a copied resolution
         # authority. Use the same session alias as the child inspection routes;
@@ -4822,6 +4843,7 @@ def create_router(
 
     optional_auth_context = Depends(_optional_auth_context)
 
+    register_project_routes(router, optional_auth_context=optional_auth_context)
     role_policy = getattr(auth, "control_plane_roles", None)
     register_app_info_routes(
         router,
@@ -8906,6 +8928,13 @@ def create_router(
         ),
     )
 
+    register_session_chain(
+        router,
+        protected=protected,
+        store=session_store,
+        resolve_session=_resolve_public_session_id,
+        project_session=cayu_app.project_session_id_for_exposure,
+    )
     register_transcript_message(
         router,
         protected=protected,
@@ -9219,6 +9248,37 @@ def create_router(
             "actions": [action.value for action in result.actions],
             "message": result.message,
         }
+
+    @router.post(
+        "/sessions/{session_id}/rollover",
+        response_model=SessionRollover,
+        dependencies=protected,
+        summary="Continue a completed long-lived session in a fresh successor",
+    )
+    async def roll_over_session(session_id: NonBlankString, body: RollOverSessionBody):
+        """Start a successor of a completed session from its context summary, as
+        ``CayuApp.roll_over_session`` does: a fork that starts from the session's
+        compaction summary and the messages after it, linked to the source. Sending
+        it again from the same source position returns the same successor. A session
+        that isn't completed, waits on anything, holds no summary, or whose successor
+        can't fit its first request is refused with 409.
+        """
+
+        try:
+            private_session_id = await cayu_app._resolve_public_session_id(session_id)
+        except PublicSessionAliasNotFound:
+            raise HTTPException(status_code=404, detail="Session not found") from None
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if await session_store.load(private_session_id) is None:
+            raise HTTPException(status_code=404, detail="Session not found")
+        try:
+            return await cayu_app.roll_over_session(
+                session_id, successor_session_id=body.successor_session_id
+            )
+        except (KeyError, RuntimeError, ValueError) as exc:
+            detail = exc.args[0] if isinstance(exc, KeyError) and exc.args else str(exc)
+            raise HTTPException(status_code=409, detail=cayu_app.redact_json(str(detail))) from exc
 
     @router.post(
         "/sessions/deletions",

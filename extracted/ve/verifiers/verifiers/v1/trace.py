@@ -27,22 +27,23 @@ if TYPE_CHECKING:
 
 from verifiers.v1 import graph
 from verifiers.v1.configs.agent import AgentConfig, WireAgentConfig
-from verifiers.v1.configs.sampling import Sampling
+from verifiers.v1.configs.sampling import SamplingConfig
 from verifiers.v1.errors import ProviderError, stop_condition
 from verifiers.v1.graph import RECORD_FLOAT_DECIMALS, MessageNode
-from verifiers.v1.runtimes import RuntimeInfo
+from verifiers.v1.runtimes import RuntimeInfo, Snapshot
 from verifiers.v1.semantic import ACPInfo, ParentLink, SemanticEdgeSet
 from verifiers.v1.state import State, StateT
-from verifiers.v1.task import DataT, WireTaskData
+from verifiers.v1.task import DataT, Task, WireTaskData
 from verifiers.v1.types import (
     AssistantMessage,
     FinishReason,
     Message,
     Messages,
-    SamplingMask,
+    Response,
+    SamplerSupport,
     Tool,
+    ToolCall,
     ToolMessage,
-    TopLogprobs,
     Usage,
     content_text,
 )
@@ -55,8 +56,7 @@ EXCLUDE_FIELDS: dict = {
     "nodes": {
         "__all__": {
             "routed_experts",
-            "sampling_mask",
-            "top_logprobs",
+            "sampler_support",
         }
     }
 }
@@ -186,6 +186,7 @@ class PolicySpan(BaseModel):
             raise ValueError("policy span end must be at least its start")
         return self
 
+    @computed_field
     @property
     def drift(self) -> int:
         return self.end - self.start
@@ -231,11 +232,12 @@ RunInfo = Annotated[TrainRunInfo | EvalRunInfo, Field(discriminator="type")]
 
 
 class TimeSpan(BaseModel):
-    """Wall-clock timestamps with a derived, non-serialized duration in seconds."""
+    """Wall-clock timestamps, with their duration in seconds."""
 
     start: float = 0.0
     end: float = 0.0
 
+    @computed_field
     @property
     def duration(self) -> float:
         return max(0.0, self.end - self.start) if self.end else 0.0
@@ -250,6 +252,8 @@ class TimeSplit(BaseModel):
 class AgentSpan(TimeSpan):
     model: TimeSplit = Field(default_factory=TimeSplit)
     harness: TimeSplit = Field(default_factory=TimeSplit)
+    checkpoint: TimeSplit = Field(default_factory=TimeSplit)
+    """Time the sandbox spent taking checkpoint captures (`Checkpoint.held`)."""
 
 
 class Timing(BaseModel):
@@ -266,6 +270,27 @@ class Error(BaseModel):
     message: str
     status_code: int | None = None
     traceback: str | None = None
+    attempt: int = 0
+    stage: str | None = None
+    """The rollout stage that failed (`setup`, `agent`, `finalize`, `scoring`), when known."""
+
+    @classmethod
+    def from_exception(
+        cls, error: BaseException, *, attempt: int = 0, stage: str | None = None
+    ) -> Self:
+        """Record `error`. The traceback is formatted from the exception object, so
+        this also works after its handler has exited (e.g. in a `finally`)."""
+        return cls(
+            type=type(error).__name__,
+            message=str(error),
+            status_code=getattr(error, "status_code", None),
+            attempt=attempt,
+            stage=stage,
+            # Provider errors already carry the actionable upstream diagnostic.
+            traceback=None
+            if isinstance(error, ProviderError)
+            else "".join(traceback.format_exception(error)),
+        )
 
 
 class VersionInfo(BaseModel):
@@ -303,13 +328,26 @@ class TraceTask(BaseModel, Generic[DataT]):
     data: DataT
     """The (immutable) row being solved."""
     key: str | None = None
-    """Stable task identity (``Task.key``); defaults to the content hash unless overridden."""
+    """Stable task identity (``Task.key``); defaults to a hash of data excluding ``idx``."""
     hash: str | None = None
     """Content hash of ``data`` (``Task.hash``)."""
+
+    @classmethod
+    def from_task(cls, task: Task) -> Self:
+        return cls(
+            type=type(task).__name__, data=task.data, key=task.key, hash=task.hash
+        )
 
 
 class InterceptRecord(BaseModel):
     handler: str
+    node: int | None = None
+    """Index into `Trace.nodes` of the intercepted message node, or the issuing
+    assistant node when a tool call was gated before execution."""
+    tool_call: ToolCall | None = None
+    """The tool call whose execution or output was intercepted, when applicable."""
+    info: dict[str, Any] = Field(default_factory=dict)
+    """Hook-supplied metadata (for example matched rule or reason)."""
 
 
 class Reward(BaseModel):
@@ -337,7 +375,7 @@ class ModelCall(BaseModel):
     """Index into `Trace.nodes` of the assistant node this call committed."""
     model: str | None = None
     """The model requested from the provider."""
-    sampling: Sampling | None = None
+    sampling: SamplingConfig | None = None
     """The call's effective sampling settings (may differ from trace-level sampling)."""
     endpoint: str | None = None
     """The provider endpoint path the request went to (e.g. `/chat/completions`)."""
@@ -367,6 +405,84 @@ def min_new_input_tokens(calls: Iterable[ModelCall]) -> Iterator[tuple[ModelCall
             continue
         yield call, max(0, call.usage.input_tokens - prev_total)
         prev_total = call.usage.total_tokens
+
+
+WORKSPACE = "workspace"
+"""The key of the box's own snapshot in `Checkpoint.snapshots`."""
+
+
+def tool_snapshot_key(server: str) -> str:
+    """The key of a tool server VM's snapshot in `Checkpoint.snapshots`."""
+    return f"tool:{server}"
+
+
+class Checkpoint(BaseModel):
+    """Snapshots of the rollout's running VMs, memory included, taken in one stop: the
+    box holds the effects of `node`'s conversation and still runs the harness program.
+    A retry restores it (`Trace.rewind`) into new VMs that continue every process."""
+
+    id: str
+    """The id of the box's snapshot, which names the checkpoint."""
+    snapshots: dict[str, Snapshot]
+    """Each VM's snapshot (`RuntimeBackend.snapshot`), by the VM's role: the box's under
+    `WORKSPACE`, each tool server VM's under `tool_snapshot_key`. A restore needs all
+    of them, and whoever deletes the checkpoint deletes each."""
+    node: int | None = None
+    """The last committed node when the snapshot was taken; None before the first
+    turn. The restored box asks again for whatever was open after it."""
+    session: dict[str, Any] | None = Field(None, exclude=True)
+    """What the host held beside the trace when the snapshot was taken, as plain data
+    (`RolloutSession.checkpoint`): the trace's state, `info` and rewrite counts, the
+    pinned tool results, tool verdicts, prepared user messages, the replies not yet in
+    the box, and under `live` what continues the restored box (its program, relay and
+    the harness's secret). A trace saved for another process carries it on the
+    checkpoint it continues from (`verifiers.v1.restore.restorable`)."""
+    agent_time: float = 0.0
+    """Seconds of the agent's time budget the rollout had spent when the snapshot was
+    taken; a restore gets the rest."""
+    time: TimeSpan = Field(default_factory=TimeSpan)
+    """From the snapshot request until it was durable (restorable); `end` stays 0 while
+    it is not."""
+    captured: float = 0.0
+    """When the provider named the snapshot. The box had seen its last reply before
+    then, so the snapshot holds what the trace holds at this point."""
+    held: float = 0.0
+    """Wall time from the snapshot request until the box ran again, excluding the
+    background upload."""
+    bytes: int | None = None
+    """The snapshot's stored size, which the provider bills, once it is durable."""
+    restored: bool = False
+    """Whether a retry restored the run from this snapshot."""
+    pinned: bool = False
+    """Whether the rollout's owner holds the snapshot (`save_all`): no rollout deletes
+    it, the owner does."""
+    deleted: bool = False
+    """Whether a snapshot of the checkpoint was deleted (by
+    `RolloutCheckpointConfig.keep`, or once the run is final): it can no longer be
+    restored."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _legacy_snapshot(cls, data: Any) -> Any:
+        # TODO: remove once restore files from before `snapshots` (2026-12) are gone.
+        if isinstance(data, dict) and "snapshot" in data and "snapshots" not in data:
+            data = {**data, "snapshots": {WORKSPACE: data["snapshot"]}}
+            del data["snapshot"]
+        return data
+
+    @property
+    def workspace(self) -> Snapshot:
+        """The box's snapshot."""
+        return self.snapshots[WORKSPACE]
+
+    def tool_snapshots(self) -> dict[str, Snapshot]:
+        """The tool server VMs' snapshots, by server name."""
+        prefix = tool_snapshot_key("")
+        return {
+            key.removeprefix(prefix): snapshot
+            for key, snapshot in self.snapshots.items()
+            if key.startswith(prefix)
+        }
 
 
 def _concat(parts: list[list | np.ndarray], dtype: type[np.generic]) -> np.ndarray:
@@ -495,7 +611,6 @@ class Branch(BaseModel):
 
     @property
     def routed_experts(self) -> np.ndarray | None:
-        """uint8 `[tokens, layers, top_k]` routing; partial data returns None."""
         nodes = [n for n in self.nodes if len(n.token_ids)]
         if not nodes or any(n.routed_experts is None for n in nodes):
             return None
@@ -504,42 +619,33 @@ class Branch(BaseModel):
         return merged if merged.shape[0] == total else None
 
     @property
-    def sampling_mask(self) -> SamplingMask | None:
-        """Sampling masks aligned to this branch's token ids."""
-        if all(n.sampling_mask is None for n in self.nodes):
+    def sampler_support(self) -> SamplerSupport | None:
+        """The sampler support aligned to this branch's token ids: one row per token, empty
+        for tokens without one. `logprobs` is None unless every node's support carries them."""
+        supports = [
+            n.sampler_support for n in self.nodes if n.sampler_support is not None
+        ]
+        if not supports:
             return None
-        # Attribution validates each mask against the node's sampled positions.
-        ids_parts: list[np.ndarray] = []
         counts_parts: list[np.ndarray] = []
+        replayed_parts: list[np.ndarray] = []
         for node in self.nodes:
             counts = np.zeros(len(node.mask), dtype=np.int32)
-            if node.sampling_mask is not None and len(node.sampling_mask.counts):
-                counts[np.nonzero(node.mask)[0]] = node.sampling_mask.counts
-                ids_parts.append(node.sampling_mask.ids)
+            replayed = np.zeros(len(node.mask), dtype=np.bool_)
+            if node.sampler_support is not None:
+                sampled = np.nonzero(node.mask)[0]
+                counts[sampled] = node.sampler_support.counts
+                replayed[sampled] = node.sampler_support.replayed
             counts_parts.append(counts)
-        ids = (
-            np.concatenate(ids_parts).astype(np.int32, copy=False)
-            if ids_parts
-            else np.zeros(0, dtype=np.int32)
-        )
-        return SamplingMask(ids=ids, counts=np.concatenate(counts_parts))
-
-    @property
-    def top_logprobs(self) -> TopLogprobs | None:
-        """Top-k sampling heads aligned to this branch's token ids."""
-        heads = [n.top_logprobs for n in self.nodes if n.top_logprobs is not None]
-        if not heads:
-            return None
-        counts = []
-        for node in self.nodes:
-            rows = np.zeros(len(node.mask), dtype=np.int32)
-            if node.top_logprobs is not None:
-                rows[np.nonzero(node.mask)[0]] = node.top_logprobs.counts
-            counts.append(rows)
-        return TopLogprobs(
-            ids=np.concatenate([head.ids for head in heads]),
-            logprobs=np.concatenate([head.logprobs for head in heads]),
-            counts=np.concatenate(counts),
+            replayed_parts.append(replayed)
+        logprobs = None
+        if all(support.logprobs is not None for support in supports):
+            logprobs = np.concatenate([support.logprobs for support in supports])
+        return SamplerSupport(
+            ids=np.concatenate([support.ids for support in supports]),
+            counts=np.concatenate(counts_parts),
+            replayed=np.concatenate(replayed_parts),
+            logprobs=logprobs,
         )
 
     @property
@@ -576,7 +682,9 @@ class Trace(BaseModel, Generic[DataT, StateT, AgentConfigT]):
     version: int = TRACE_VERSION
     """The trace schema this trace serializes as."""
     id: str = Field(default_factory=lambda: uuid.uuid4().hex)
-    """Unique ID for this trace, auto-generated."""
+    """Unique ID for this agent run, auto-generated. Stable across retries."""
+    attempt: int = 1
+    """Which attempt of the agent run this trace records, from 1."""
     verifiers: VersionInfo = Field(default_factory=_current_build)
     """The verifiers version that produced this trace."""
     task: TraceTask[DataT]
@@ -601,6 +709,8 @@ class Trace(BaseModel, Generic[DataT, StateT, AgentConfigT]):
     """Request changes made by `@intercept`, in execution order."""
     response_rewrites: list[InterceptRecord] = Field(default_factory=list)
     """Response changes made by `@intercept`, in execution order."""
+    checkpoints: list[Checkpoint] = Field(default_factory=list)
+    """Snapshots of the run's box, oldest first; a retry restores the newest."""
 
     rewards: dict[str, Reward | None] = Field(default_factory=dict)
     """Named, weighted rewards; `None` means scoring didn't run (e.g. because of a
@@ -623,6 +733,8 @@ class Trace(BaseModel, Generic[DataT, StateT, AgentConfigT]):
     """Whether the trace completed successfully."""
     stop_condition: str | None = None
     """What stopped the trace."""
+    stop_info: dict[str, Any] = Field(default_factory=dict)
+    """Metadata attached when stopping (for example matched rule or reason)."""
     is_timeout: bool = False
     """Whether a stage deadline (setup, agent, finalize, or scoring) expired."""
     errors: list[Error] = Field(default_factory=list)
@@ -641,6 +753,14 @@ class Trace(BaseModel, Generic[DataT, StateT, AgentConfigT]):
     _pending: dict[int, list[Message]] = PrivateAttr(default_factory=dict)
     """The messages of the request in flight that no node holds yet (the harness's tool
     results and user turns): a preview for live watchers until the turn commits."""
+    _generation: int = PrivateAttr(default=0)
+    """Bumped by `rewind`: the graph is no longer an extension of what it was, so a
+    consumer streaming it incrementally starts over."""
+
+    @property
+    def generation(self) -> int:
+        """How many times the trace was rewound (`rewind`)."""
+        return self._generation
 
     def watch(self, on_change: Callable[[Trace], None]) -> None:
         """Have `on_change` called at each of this trace's phase changes and turns."""
@@ -673,10 +793,12 @@ class Trace(BaseModel, Generic[DataT, StateT, AgentConfigT]):
         dump str keys; validation coerces them back to int."""
         return {str(k): v for k, v in mapping.items()}
 
+    @computed_field
     @property
     def reward(self) -> float:
         return sum(r.value for r in self.rewards.values() if r is not None)
 
+    @computed_field
     @property
     def is_format_violation(self) -> bool:
         """The harness rejected a terminal model response as invalid training output."""
@@ -686,6 +808,7 @@ class Trace(BaseModel, Generic[DataT, StateT, AgentConfigT]):
             for link in node.semantic_parents
         )
 
+    @computed_field
     @property
     def has_error(self) -> bool:
         return not self.ok
@@ -724,6 +847,7 @@ class Trace(BaseModel, Generic[DataT, StateT, AgentConfigT]):
         usage = self.usage
         return self.num_input_tokens + (usage.completion_tokens if usage else 0)
 
+    @computed_field
     @property
     def usage(self) -> Usage | None:
         """Provider-reported usage summed once per actual model call in this rollout."""
@@ -745,12 +869,7 @@ class Trace(BaseModel, Generic[DataT, StateT, AgentConfigT]):
         }
         branches: list[Branch] = []
         for i, leaf in enumerate(graph.leaves(self)):
-            path: list[int] = []
-            nid: int | None = leaf
-            while nid is not None:
-                path.append(nid)
-                nid = self.nodes[nid].parent
-            path.reverse()
+            path = graph.path_node_ids(self, leaf)
             is_compaction_attempt = any(
                 link.type == "compaction_attempt"
                 for link in self.nodes[leaf].semantic_parents
@@ -830,14 +949,17 @@ class Trace(BaseModel, Generic[DataT, StateT, AgentConfigT]):
             raise ValueError("trace has no messages")
         return self.nodes[-1].message
 
+    @computed_field
     @property
     def num_branches(self) -> int:
         return len(graph.leaves(self))
 
+    @computed_field
     @property
     def num_turns(self) -> int:
         return sum(1 for n in self.nodes if n.sampled)
 
+    @computed_field
     @property
     def is_truncated(self) -> bool:
         """True for framework limits, failed compaction, or a length-finished response."""
@@ -868,6 +990,7 @@ class Trace(BaseModel, Generic[DataT, StateT, AgentConfigT]):
         """Every tool result, in order — branch-independent."""
         return [n.message for n in self.nodes if isinstance(n.message, ToolMessage)]
 
+    @computed_field
     @property
     def last_reply(self) -> str:
         """The root agent's response, falling back to the last assistant message."""
@@ -882,8 +1005,13 @@ class Trace(BaseModel, Generic[DataT, StateT, AgentConfigT]):
         return self.errors[-1] if self.errors else None
 
     @property
+    def has_restored(self) -> bool:
+        """Whether a retry restored this run from a checkpoint rather than starting over."""
+        return any(checkpoint.restored for checkpoint in self.checkpoints)
+
+    @property
     def transcript(self) -> str:
-        """Text transcript of the last branch's messages; tool outputs are omitted."""
+        """Text transcript of the last branch's messages."""
         branches = self.branches
         blocks: list[str] = []
         for message in branches[-1].messages if branches else []:
@@ -923,30 +1051,37 @@ class Trace(BaseModel, Generic[DataT, StateT, AgentConfigT]):
         *,
         name: str,
         request: Mapping[str, Any],
-        response: JudgeResponse,
+        response: JudgeResponse | Response,
     ) -> None:
         """Record one complete judge request/response exchange."""
-        response_record = response.model_dump()
-        message = AssistantMessage(content=response_record.pop("text"))
+        response_record = response.model_dump(
+            exclude={"tokens"} if isinstance(response, Response) else None
+        )
+        if not isinstance(response, Response):
+            message = AssistantMessage(content=response_record.pop("text"))
+            response_record = {"message": message.model_dump(), **response_record}
         self.info.setdefault("judge_calls", []).append(
             {
                 "name": name,
                 "request": copy.deepcopy(dict(request)),
-                "response": {
-                    "message": message.model_dump(),
-                    **response_record,
-                },
+                "response": response_record,
             }
         )
         if response.usage is not None:
             self.extra_usage.append(response.usage)
 
-    def stop(self, condition: str, override: bool = False) -> None:
+    def stop(
+        self,
+        condition: str,
+        override: bool = False,
+        info: Mapping[str, Any] | None = None,
+    ) -> None:
         """Stop the trace with a stop condition. The first condition wins unless
         `override` replaces it."""
         self.is_completed = True
         if override or self.stop_condition is None:
             self.stop_condition = condition
+            self.stop_info = copy.deepcopy(dict(info)) if info else {}
 
     def drop(self, reason: str) -> None:
         """Leave the trace out of reward means and training batches. The first reason
@@ -955,13 +1090,34 @@ class Trace(BaseModel, Generic[DataT, StateT, AgentConfigT]):
             self.dropped = reason
 
     def split_agent_time(self) -> None:
-        """Split the agent span into model and harness time."""
+        """Split the agent span into model, checkpoint and harness time."""
         span = self.timing.agent
         if not span.end:
             return
-        model = sum(call.time.duration for call in self.calls)
-        span.model.duration = min(model, span.duration)
-        span.harness.duration = span.duration - span.model.duration
+        # A restored trace keeps the calls and checkpoints of the attempts before
+        # this span.
+        calls = sum(
+            call.time.duration for call in self.calls if call.time.start >= span.start
+        )
+        held = sum(c.held for c in self.checkpoints if c.captured >= span.start)
+        overlap = sum(
+            max(
+                0.0,
+                min(call.time.end, c.time.start + c.held)
+                - max(call.time.start, c.time.start),
+            )
+            for c in self.checkpoints
+            if c.captured >= span.start and c.held
+            for call in self.calls
+            if call.time.start >= span.start
+        )
+        span.checkpoint.duration = min(held, span.duration)
+        span.model.duration = min(
+            max(0.0, calls - overlap), span.duration - span.checkpoint.duration
+        )
+        span.harness.duration = (
+            span.duration - span.model.duration - span.checkpoint.duration
+        )
 
     def record_timeout(self, stage: str) -> None:
         """Record a stage deadline's expiry, and stop the trace as `<stage>_timeout`.
@@ -970,21 +1126,61 @@ class Trace(BaseModel, Generic[DataT, StateT, AgentConfigT]):
         self.is_timeout = True
         self.stop(f"{stage}_timeout", override=True)
 
-    def record_error(self, error: Exception) -> None:
+    def rewind(self, checkpoint: Checkpoint) -> list[Snapshot]:
+        """Roll the graph back to `checkpoint` — the nodes committed after it go, its own
+        conversation stays sampled — and reopen the trace for another attempt: the outcome
+        stamps reset, while `errors` and every call stay as the attempts' history (the
+        calls of the dropped nodes unlinked, so usage still counts them). Returns the
+        later box snapshots this drops."""
+        keep = 0 if checkpoint.node is None else checkpoint.node + 1
+        if keep > len(self.nodes):
+            raise ValueError(f"checkpoint {checkpoint.id!r} is past this trace's graph")
+        ids = [c.id for c in self.checkpoints]
+        if checkpoint.id not in ids:
+            raise ValueError(f"checkpoint {checkpoint.id!r} is not on this trace")
+        del self.nodes[keep:]
+        for node in self.nodes:
+            node.semantic_parents = [
+                link for link in node.semantic_parents if link.node < keep
+            ]
+        self._head_index = {}
+        self._pending = {}
+        self._generation += 1
+        for call in self.calls:
+            if call.node is not None and call.node >= keep:
+                call.node = None
+        session = checkpoint.session
+        if session is not None:
+            self.state = TypeAdapter(type(self.state)).validate_python(session["state"])
+            self.info = copy.deepcopy(session["info"])
+            requests, responses = session["rewrites"]
+            del self.request_rewrites[requests:]
+            del self.response_rewrites[responses:]
+        # The restored rollout re-stamps every stage span; the run's start stays.
+        self.timing = Timing(start=self.timing.start)
+        # Checkpoints are in the order they were taken: the ones after `checkpoint` hold
+        # the future it rewinds past, including those at its own node.
+        position = ids.index(checkpoint.id) + 1
+        rewound = self.checkpoints[position:]
+        del self.checkpoints[position:]
+        dropped = [s for c in rewound if not c.pinned for s in c.snapshots.values()]
+        self.rewards = {}
+        self.metrics = {}
+        self.dropped = None
+        self.root_reply = None
+        self.is_completed = False
+        self.ok = False
+        self.stop_condition = None
+        self.stop_info = {}
+        self.is_timeout = False
+        return dropped
+
+    def record_error(
+        self, error: Exception, *, attempt: int = 0, stage: str | None = None
+    ) -> None:
         """Record an error, and stop the trace as failed: `<boundary>_error` for a
         typed rollout error (`errors.stop_condition`), `error` for any other."""
-        self.errors.append(
-            Error(
-                type=type(error).__name__,
-                message=str(error),
-                status_code=getattr(error, "status_code", None),
-                # Provider errors already carry the actionable upstream diagnostic.
-                # Keep full tracebacks for every other failure.
-                traceback=None
-                if isinstance(error, ProviderError)
-                else "".join(traceback.format_exception(error)),
-            )
-        )
+        self.errors.append(Error.from_exception(error, attempt=attempt, stage=stage))
         self.ok = False
         self.stop(stop_condition(error))
 
@@ -1024,6 +1220,6 @@ class Trace(BaseModel, Generic[DataT, StateT, AgentConfigT]):
 
 WireTrace = Trace[WireTaskData, State, WireAgentConfig]
 """Record loader for consumers without the run's packages (e.g. a trainer):
-task fields survive in `task.model_extra`, and the agent config parses loose
+task fields survive in `task.data.model_extra`, and the agent config parses loose
 (`WireAgentConfig` — no harness plugin resolution). A bare `Trace` is the
 strict read: the harness narrows by id, so its package must be importable."""

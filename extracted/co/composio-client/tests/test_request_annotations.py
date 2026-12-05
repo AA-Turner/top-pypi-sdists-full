@@ -8,7 +8,7 @@ Three checks, each making one the others cannot:
 * The Stainless-shaped signature requires exactly the fields the runtime
   refuses a call without, for every operation. An annotation must not call a
   field optional that ``require_fields`` rejects, nor required when it is not.
-* mypy, run over ``typecheck/resource_calls.py``, accepts the calls it should
+* ty, run over ``typecheck/resource_calls.py``, accepts the calls it should
   and rejects the ones it should, with the error code it should.
 
 The frozen Stainless comparison of the 64 released methods lives in
@@ -21,6 +21,8 @@ import asyncio
 import functools
 import inspect
 import re
+import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, get_type_hints
@@ -28,7 +30,6 @@ from typing import Any, get_type_hints
 import httpx
 import pytest
 import respx
-from mypy import api as mypy_api
 from typing_extensions import get_overloads
 
 from composio_client import AsyncComposio, Composio, ProjectAuth
@@ -152,15 +153,17 @@ def test_every_field_the_stainless_signature_requires_is_required_at_runtime(
     assert _MISSING.search(_call(client, chain, supplied))
 
 
-def test_mypy_accepts_and_rejects_the_calls_it_should() -> None:
-    """Each ``# type: ignore[code]`` in the file is an expected error, held by ``--warn-unused-ignores``."""
-    stdout, stderr, status = mypy_api.run(
+def test_ty_accepts_and_rejects_the_calls_it_should() -> None:
+    subprocess.run(
         [
-            str(Path(__file__).parent / "typecheck" / "resource_calls.py"),
-            "--config-file",
-            str(_PYTHON_ROOT / "pyproject.toml"),
-            "--warn-unused-ignores",
-        ]
+            "ty",
+            "check",
+            "--python",
+            sys.executable,
+            "--error",
+            "unused-ignore-comment",
+            "tests/typecheck/resource_calls.py",
+        ],
+        cwd=_PYTHON_ROOT,
+        check=True,
     )
-
-    assert (status, stdout.strip()) == (0, "Success: no issues found in 1 source file"), stdout + stderr

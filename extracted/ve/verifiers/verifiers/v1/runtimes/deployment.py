@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from collections.abc import AsyncIterator, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
@@ -21,8 +20,9 @@ from verifiers.v1.runtimes.base import (
 )
 from verifiers.v1.runtimes.compose import ComposeSpec
 from verifiers.v1.utils.aio import run_shielded
+from verifiers.v1.utils.logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -103,14 +103,17 @@ class Deployment:
         self._owned: set[int] = set()
         self._close_task: asyncio.Task[None] | None = None
 
-    async def own(self, backend: RuntimeBackend) -> RuntimeBackend:
+    async def own(
+        self, backend: RuntimeBackend, *, start: bool = True
+    ) -> RuntimeBackend:
         """Acquire a target; register cleanup before startup can partially fail."""
         if id(backend) in self._owned:
             raise ValueError("runtime already owned by this deployment")
         self._owned.add(id(backend))
         register(backend)
         self._stack.push_async_callback(backend.stop)
-        await backend.start()
+        if start:
+            await backend.start()
         return backend
 
     async def enter(self, resource):
@@ -129,7 +132,8 @@ class Deployment:
                 await self.close()
             except Exception:
                 logger.warning(
-                    "deployment teardown failed after startup error", exc_info=True
+                    "Failed to tear down the deployment after a startup error",
+                    exc_info=True,
                 )
             raise
 

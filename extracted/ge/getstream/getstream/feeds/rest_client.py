@@ -38,6 +38,7 @@ class FeedsRestClient(BaseClient):
         feeds: List[str],
         copy_custom_to_notification: Optional[bool] = None,
         create_notification_activity: Optional[bool] = None,
+        create_system_feeds: Optional[bool] = None,
         create_users: Optional[bool] = None,
         enrich_own_fields: Optional[bool] = None,
         expires_at: Optional[str] = None,
@@ -68,6 +69,7 @@ class FeedsRestClient(BaseClient):
             feeds=feeds,
             copy_custom_to_notification=copy_custom_to_notification,
             create_notification_activity=create_notification_activity,
+            create_system_feeds=create_system_feeds,
             create_users=create_users,
             enrich_own_fields=enrich_own_fields,
             expires_at=expires_at,
@@ -99,6 +101,7 @@ class FeedsRestClient(BaseClient):
     def upsert_activities(
         self,
         activities: List[ActivityRequest],
+        create_system_feeds: Optional[bool] = None,
         create_users: Optional[bool] = None,
         enrich_own_fields: Optional[bool] = None,
         force_moderation: Optional[bool] = None,
@@ -106,6 +109,7 @@ class FeedsRestClient(BaseClient):
     ) -> StreamResponse[UpsertActivitiesResponse]:
         json = UpsertActivitiesRequest(
             activities=activities,
+            create_system_feeds=create_system_feeds,
             create_users=create_users,
             enrich_own_fields=enrich_own_fields,
             force_moderation=force_moderation,
@@ -315,6 +319,7 @@ class FeedsRestClient(BaseClient):
         self,
         activity_id: str,
         hide: Optional[bool] = None,
+        request_id: Optional[str] = None,
         show_less: Optional[bool] = None,
         show_more: Optional[bool] = None,
         user_id: Optional[str] = None,
@@ -325,6 +330,7 @@ class FeedsRestClient(BaseClient):
         }
         json = ActivityFeedbackRequest(
             hide=hide,
+            request_id=request_id,
             show_less=show_less,
             show_more=show_more,
             user_id=user_id,
@@ -1686,6 +1692,35 @@ class FeedsRestClient(BaseClient):
             json=json,
         )
 
+    @telemetry.operation_name("getstream.api.feeds.query_feed_bans")
+    def query_feed_bans(
+        self,
+        feed_group_id: str,
+        feed_id: str,
+        include_expired: Optional[bool] = None,
+        limit: Optional[int] = None,
+        next: Optional[str] = None,
+        prev: Optional[str] = None,
+        target_user_id: Optional[str] = None,
+    ) -> StreamResponse[QueryFeedBansResponse]:
+        path_params = {
+            "feed_group_id": feed_group_id,
+            "feed_id": feed_id,
+        }
+        json = QueryFeedBansRequest(
+            include_expired=include_expired,
+            limit=limit,
+            next=next,
+            prev=prev,
+            target_user_id=target_user_id,
+        ).to_dict()
+        return self.post(
+            "/api/v2/feeds/feed_groups/{feed_group_id}/feeds/{feed_id}/bans/query",
+            QueryFeedBansResponse,
+            path_params=path_params,
+            json=json,
+        )
+
     @telemetry.operation_name("getstream.api.feeds.change_feed_visibility")
     def change_feed_visibility(
         self,
@@ -2578,12 +2613,14 @@ class FeedsRestClient(BaseClient):
         policy: str,
         enabled: Optional[bool] = None,
         feed_groups: Optional[List[str]] = None,
+        filter_conditions: Optional[Dict[str, object]] = None,
     ) -> StreamResponse[SetFeedsRetentionPolicyResponse]:
         json = SetFeedsRetentionPolicyRequest(
             max_age_hours=max_age_hours,
             policy=policy,
             enabled=enabled,
             feed_groups=feed_groups,
+            filter_conditions=filter_conditions,
         ).to_dict()
         return self.post(
             "/api/v2/feeds/retention_policy", SetFeedsRetentionPolicyResponse, json=json
@@ -2775,6 +2812,30 @@ class FeedsRestClient(BaseClient):
             "/api/v2/feeds/scheduled_activities/{id}/publish_now",
             PublishScheduledActivityNowResponse,
             path_params=path_params,
+        )
+
+    @telemetry.operation_name("getstream.api.feeds.query_feeds_engagement_stats")
+    def query_feeds_engagement_stats(
+        self,
+        group_id: str,
+        _from: Optional[str] = None,
+        experiment_id: Optional[str] = None,
+        limit: Optional[int] = None,
+        to: Optional[str] = None,
+        view_id: Optional[str] = None,
+    ) -> StreamResponse[QueryFeedsEngagementStatsResponse]:
+        json = QueryFeedsEngagementStatsRequest(
+            group_id=group_id,
+            _from=_from,
+            experiment_id=experiment_id,
+            limit=limit,
+            to=to,
+            view_id=view_id,
+        ).to_dict()
+        return self.post(
+            "/api/v2/feeds/stats/engagement",
+            QueryFeedsEngagementStatsResponse,
+            json=json,
         )
 
     @telemetry.operation_name("getstream.api.feeds.query_feeds_usage_stats")

@@ -16,7 +16,7 @@ schema module's ``from ...<domain> import <sibling>`` from re-entering a
 half-initialized module through this package (#1784).
 
 Auto-generated from the generated domain tree. DO NOT EDIT MANUALLY.
-Generation date: 2026-11-01 23:49:37 UTC
+Generation date: 2026-11-01 23:44:03 UTC
 """
 
 # ruff: noqa: E501, I001
@@ -56,6 +56,7 @@ if TYPE_CHECKING:
         Components7,
         Components8,
         Components9,
+        Container1,
         ImageFormat1,
         Params,
         Params10,
@@ -137,6 +138,7 @@ __all__ = [
     "Components8",
     "Components9",
     "CompositionModel",
+    "Container1",
     "ImageFormat1",
     "Params",
     "Params10",
@@ -206,6 +208,7 @@ _DECLARED_IN = {
     "Components8": "adcp.types.domains.formats.canonical.coordinated_placements",
     "Components9": "adcp.types.domains.formats.canonical.coordinated_placements",
     "CompositionModel": "adcp.types.domains.formats.canonical._base",
+    "Container1": "adcp.types.domains.formats.canonical.coordinated_placements",
     "ImageFormat1": "adcp.types.domains.formats.canonical.coordinated_placements",
     "Params": "adcp.types.domains.formats.canonical.coordinated_placements",
     "Params10": "adcp.types.domains.formats.canonical.coordinated_placements",

@@ -305,6 +305,46 @@ def warm_mtp_autotune(
     return swept
 
 
+def _needed_cells(kv_cache, seq_len_buckets) -> tuple[set[tuple[int, int]], int]:
+    "The (batch, bucket) cells a sweep would time for this cache, and the sweep's scratch batch."
+    cap = int(tkv_flags().autotune_max_batch or 0)
+    batch_grid = _batch_grid(cap if cap > 0 else None)
+    scratch_batch = max(batch_grid)
+    needed = _sweep_cells(
+        int(kv_cache.shape[1]),
+        _scratch_n_pages(
+            int(kv_cache.shape[1]),
+            int(kv_cache.shape[2]),
+            scratch_batch,
+            kv_cache.element_size(),
+        ),
+        tuple(seq_len_buckets),
+        batch_grid,
+    )
+    return needed, scratch_batch
+
+
+def table_without_sweep(wrapper, kv_cache, seq_len_buckets) -> dict | None:
+    """The table :func:`warm_autotune` serves for this pair without timing a kernel, or ``None``
+    when it will sweep: a disk table that holds every needed cell, or a trusted same-surface prior.
+    The same decision warm_autotune makes, read before anything is compiled."""
+    try:
+        fp = _autotune_fingerprint(wrapper, kv_cache)
+    except Exception:  # pragma: no cover - defensive, as warm_autotune
+        return None
+    if not _fp_identified(fp):
+        return None
+    needed, _ = _needed_cells(kv_cache, seq_len_buckets)
+    table = _AUTOTUNE_TABLES.get(fp) or _load_cached_table(fp)
+    if table and not needed - set(table):
+        return table
+    if tkv_flags().autotune_force_resweep:
+        return None
+    inherited, meta, prior_gen = warm_start_incumbents(fp, _legal_cfgs(wrapper, seq_len_buckets))
+    trusted = _trusted_prior(needed, inherited, meta, prior_gen) if inherited else None
+    return trusted[0] if trusted is not None else None
+
+
 def warm_autotune(
     pairs,
     *,
@@ -371,19 +411,7 @@ def warm_autotune(
         # atop a table tuned under --max-batch=32 only times the new
         # high-batch rows). Empty/missing table → full sweep.
         cap = int(tkv_flags().autotune_max_batch or 0)
-        batch_grid = _batch_grid(cap if cap > 0 else None)
-        scratch_batch = max(batch_grid)
-        needed = _sweep_cells(
-            int(kv_cache.shape[1]),
-            _scratch_n_pages(
-                int(kv_cache.shape[1]),
-                int(kv_cache.shape[2]),
-                scratch_batch,
-                kv_cache.element_size(),
-            ),
-            tuple(seq_len_buckets),
-            batch_grid,
-        )
+        needed, scratch_batch = _needed_cells(kv_cache, seq_len_buckets)
         missing = needed - set(table.keys() if table else ())
         resolution: dict = {}
         generation = 0
@@ -555,6 +583,81 @@ def _warm_key(spec) -> tuple:
     )
 
 
+def table_decode_cells(table: dict, *, tile_path: bool | None = None) -> dict[str, set]:
+    """The decode cells ``(tile_tokens, min_blocks, hpw)`` a dispatch reading ``table`` can launch, by
+    range (``"full"``, ``"swa"``): the rows' own cells, and the width the tile-width path serves a
+    row at (``_select_picks``) when that path is on (``tile_path``; default: this process's)."""
+    from tkv.runtime.autotune import (
+        _VARIANT_SWA_SPLITK,
+        resolve_tile_tokens,
+        serve_tile_width_path,
+    )
+
+    out: dict[str, set] = {"full": set(), "swa": set()}
+    if tile_path is None:
+        tile_path = serve_tile_width_path()
+    for (_batch, bucket), (kind, _splits, tt, mb, hpw) in table.items():
+        rng = "swa" if kind == _VARIANT_SWA_SPLITK else "full"
+        out[rng].add((int(tt), mb, hpw))
+        if tile_path:
+            width = int(resolve_tile_tokens(table, bucket))
+            if width != int(tt):
+                out[rng].add((width, mb, 1))
+    return out
+
+
+def served_decode_cells(table: dict, spec, bits: tuple[int, int]) -> dict[str, set]:
+    """:func:`table_decode_cells` plus the no-table default (``_static_splits_heuristic``), which a
+    dispatch falls back to; ``None`` matches any value of that axis."""
+    from tkv.runtime.autotune import _static_splits_heuristic
+
+    out = table_decode_cells(table)
+    for mma in (True, False):
+        _kind, _splits, tt, mb, hpw = _static_splits_heuristic(
+            1, 1, 2048, k_bw=bits[0], v_bw=bits[1], h_kv=int(spec.num_kv_heads), mma=mma
+        )
+        for rng in out:
+            out[rng].add((int(tt), mb, hpw))
+    return out
+
+
+def bake_decode_cells(documents: list[dict]) -> dict[str, dict[str, list[list[int]]]]:
+    """``TKV_BAKE_DECODE_CELLS`` for published split tables (their JSON documents): each table's
+    cells (:func:`table_decode_cells`, the tile-width path's widths included, as a boot may serve
+    either way), keyed by the codec vector width of the head the table was tuned at (its
+    fingerprint's head size), as ``decode_pick_axes`` asks. A document this tkv cannot read names
+    nothing."""
+    from tkv.kernels.turbo_attn_decode import codec_decode_shape
+    from tkv.runtime._autotune_cache import _parse_table_document
+
+    out: dict[str, dict[str, set]] = {}
+    for doc in documents:
+        table = _parse_table_document(doc)
+        if not table:
+            continue
+        width = str(codec_decode_shape(int(doc["fingerprint"][2]))[0])
+        mine = out.setdefault(width, {"full": set(), "swa": set()})
+        for rng, cells in table_decode_cells(table, tile_path=True).items():
+            mine[rng] |= cells
+    return {
+        w: {rng: sorted([list(c) for c in cells]) for rng, cells in by.items()}
+        for w, by in sorted(out.items())
+    }
+
+
+def _table_cells(wrapper, spec, bits, seq_len_buckets, max_context_len) -> dict | None:
+    "The decode cells of the table this combo serves without a sweep, or ``None`` to build them all."
+    if getattr(spec, "kv_cache", None) is None:
+        return None
+    try:
+        buckets = seq_len_buckets or _resolve_warm_seq_len_buckets(max_context_len)
+        table = table_without_sweep(wrapper, spec.kv_cache, buckets)
+        return served_decode_cells(table, spec, bits) if table else None
+    except Exception as e:  # noqa: BLE001 -- an unreadable table builds the whole ladder, as before
+        logger.debug("warm_autotune_layers: served-table cells unavailable (%s); building all", e)
+        return None
+
+
 def warm_autotune_layers(
     specs,
     *,
@@ -589,7 +692,17 @@ def warm_autotune_layers(
         _warm_rotation_state(core, bits, device)
         pairs.append((wrapper, spec.kv_cache))
         keep.append(core)
-        n_variants = _compile_combo_or_raise(core, spec, bits, mtp_block_ms=mtp_block_ms)
+        # A table this boot serves without sweeping names every cell decode will launch: only
+        # those cells, and the no-table default, are built. The other race arms are built only
+        # when the sweep that times them runs, and then all at once, before capture.
+        cells = _table_cells(wrapper, spec, bits, seq_len_buckets, max_context_len)
+        n_variants = _compile_combo_or_raise(
+            core,
+            spec,
+            bits,
+            mtp_block_ms=mtp_block_ms,
+            **({"decode_cells": cells} if cells else {}),
+        )
         combos.append(
             WarmComboResult(
                 k_bw=bits[0],

@@ -3283,8 +3283,6 @@ class PersonEnrichmentNamespace:
         profile from a LinkedIn profile URL or an Aviato person id. Emails are not
         included; get them with Contact Enrichment - Aviato.
 
-        Price: $0.06 per request.
-
         Example:
             res = client.person_enrichment.aviato(linkedinUrl="https://www.linkedin.com/in/satyanadella")
         """
@@ -3306,8 +3304,6 @@ class PersonEnrichmentNamespace:
         deliverability verdict, the provider that found it, and the employer record.
         Only a matched contact is billable.
 
-        Price: $0.0828 per request.
-
         Example:
             res = client.person_enrichment.bettercontact(companyDomain="stripe.com", firstName="Patrick", lastName="Collison", linkedinUrl="https://www.linkedin.com/in/patrickcollison")
         """
@@ -3328,8 +3324,6 @@ class PersonEnrichmentNamespace:
         headline, location, skills, current and past roles with the employer's
         domain, education, social handles, and GitHub profiles. Contact details are
         sold separately by Contact Enrichment - Crustdata v3.
-
-        Price: $0.096 per request.
 
         Example:
             res = client.person_enrichment.crustdata_v3(linkedinUrl="https://www.linkedin.com/in/satyanadella")
@@ -3353,8 +3347,6 @@ class PersonEnrichmentNamespace:
         function, decision-maker flag, years of experience, work history, education,
         certifications, skills and social profiles.
 
-        Price: $0.00006 per request plus $0.096 per result (maximum $0.09606).
-
         Example:
             res = client.person_enrichment.datalegion(socialUrl="https://www.linkedin.com/in/dharmesh")
         """
@@ -3377,8 +3369,6 @@ class PersonEnrichmentNamespace:
         everyone matched. Only the contacts it matches are returned, and only those
         are billed.
 
-        Price: $0 per request plus $0.1008 per result (maximum $9.9792).
-
         Example:
             res = client.person_enrichment.fullenrich_bulk(contacts=[{"custom": {"row": "1"}, "domain": "stripe.com", "enrich_fields": ["contact.emails", "contact.personal_emails"], "first_name": "Patrick", "last_name": "Collison"}, {"company_name": "Figma", "custom": {"row": "2"}, "enrich_fields": ["contact.emails"], "first_name": "Dylan", "last_name": "Field", "linkedin_url": "https://www.linkedin.com/in/dylanfield"}])
         """
@@ -3400,8 +3390,6 @@ class PersonEnrichmentNamespace:
         history, education, languages and skills, plus the employer record. Only the
         addresses it resolves are returned, and only those are billed.
 
-        Price: $0 per request plus $0.1008 per result (maximum $9.9792).
-
         Example:
             res = client.person_enrichment.fullenrich_reverse_email(contacts=[{"custom": {"row": "1"}, "email": "dfield@figma.com"}, {"custom": {"row": "2"}, "email": "patrick@stripe.com"}])
         """
@@ -3420,8 +3408,6 @@ class PersonEnrichmentNamespace:
 
         Enrich one person into work email, direct dial, job title and employer
         firmographics from a LinkedIn URL, an email, or a name plus company.
-
-        Price: $0.084 per request.
 
         Example:
             res = client.person_enrichment.lusha(linkedinUrl="https://www.linkedin.com/in/tim-zheng")
@@ -3442,8 +3428,6 @@ class PersonEnrichmentNamespace:
         Enrich one person into work email, personal emails, mobile phone, full work
         history, education and employer firmographics from any identifier People
         Data Labs can match on.
-
-        Price: $0.24 per request.
 
         Example:
             res = client.person_enrichment.peopledatalabs(profile="https://www.linkedin.com/in/dharmesh")
@@ -3468,8 +3452,6 @@ class PersonEnrichmentNamespace:
         with x402 pays the quoted price, mobile charge included, whether or not a
         number is found.
 
-        Price: $0.066 per request.
-
         Example:
             res = client.person_enrichment.prospeo(linkedinUrl="https://www.linkedin.com/in/dharmesh")
         """
@@ -3489,8 +3471,6 @@ class PersonEnrichmentNamespace:
         Turn a work email into the person behind it: name, title, LinkedIn, and
         their employer's firmographics. Coverage is strongest for small and local
         businesses.
-
-        Price: $0.0072 per request.
 
         Example:
             res = client.person_enrichment.quickenrich(email="wprice@southmemphisfence.com")
@@ -3520,8 +3500,6 @@ class AsyncPersonEnrichmentNamespace:
         profile from a LinkedIn profile URL or an Aviato person id. Emails are not
         included; get them with Contact Enrichment - Aviato.
 
-        Price: $0.06 per request.
-
         Example:
             res = client.person_enrichment.aviato(linkedinUrl="https://www.linkedin.com/in/satyanadella")
         """
@@ -3543,8 +3521,6 @@ class AsyncPersonEnrichmentNamespace:
         deliverability verdict, the provider that found it, and the employer record.
         Only a matched contact is billable.
 
-        Price: $0.0828 per request.
-
         Example:
             res = client.person_enrichment.bettercontact(companyDomain="stripe.com", firstName="Patrick", lastName="Collison", linkedinUrl="https://www.linkedin.com/in/patrickcollison")
         """
@@ -3565,8 +3541,6 @@ class AsyncPersonEnrichmentNamespace:
         headline, location, skills, current and past roles with the employer's
         domain, education, social handles, and GitHub profiles. Contact details are
         sold separately by Contact Enrichment - Crustdata v3.
-
-        Price: $0.096 per request.
 
         Example:
             res = client.person_enrichment.crustdata_v3(linkedinUrl="https://www.linkedin.com/in/satyanadella")
@@ -3590,8 +3564,6 @@ class AsyncPersonEnrichmentNamespace:
         function, decision-maker flag, years of experience, work history, education,
         certifications, skills and social profiles.
 
-        Price: $0.00006 per request plus $0.096 per result (maximum $0.09606).
-
         Example:
             res = client.person_enrichment.datalegion(socialUrl="https://www.linkedin.com/in/dharmesh")
         """
@@ -3614,8 +3586,6 @@ class AsyncPersonEnrichmentNamespace:
         everyone matched. Only the contacts it matches are returned, and only those
         are billed.
 
-        Price: $0 per request plus $0.1008 per result (maximum $9.9792).
-
         Example:
             res = client.person_enrichment.fullenrich_bulk(contacts=[{"custom": {"row": "1"}, "domain": "stripe.com", "enrich_fields": ["contact.emails", "contact.personal_emails"], "first_name": "Patrick", "last_name": "Collison"}, {"company_name": "Figma", "custom": {"row": "2"}, "enrich_fields": ["contact.emails"], "first_name": "Dylan", "last_name": "Field", "linkedin_url": "https://www.linkedin.com/in/dylanfield"}])
         """
@@ -3637,8 +3607,6 @@ class AsyncPersonEnrichmentNamespace:
         history, education, languages and skills, plus the employer record. Only the
         addresses it resolves are returned, and only those are billed.
 
-        Price: $0 per request plus $0.1008 per result (maximum $9.9792).
-
         Example:
             res = client.person_enrichment.fullenrich_reverse_email(contacts=[{"custom": {"row": "1"}, "email": "dfield@figma.com"}, {"custom": {"row": "2"}, "email": "patrick@stripe.com"}])
         """
@@ -3657,8 +3625,6 @@ class AsyncPersonEnrichmentNamespace:
 
         Enrich one person into work email, direct dial, job title and employer
         firmographics from a LinkedIn URL, an email, or a name plus company.
-
-        Price: $0.084 per request.
 
         Example:
             res = client.person_enrichment.lusha(linkedinUrl="https://www.linkedin.com/in/tim-zheng")
@@ -3679,8 +3645,6 @@ class AsyncPersonEnrichmentNamespace:
         Enrich one person into work email, personal emails, mobile phone, full work
         history, education and employer firmographics from any identifier People
         Data Labs can match on.
-
-        Price: $0.24 per request.
 
         Example:
             res = client.person_enrichment.peopledatalabs(profile="https://www.linkedin.com/in/dharmesh")
@@ -3705,8 +3669,6 @@ class AsyncPersonEnrichmentNamespace:
         with x402 pays the quoted price, mobile charge included, whether or not a
         number is found.
 
-        Price: $0.066 per request.
-
         Example:
             res = client.person_enrichment.prospeo(linkedinUrl="https://www.linkedin.com/in/dharmesh")
         """
@@ -3726,8 +3688,6 @@ class AsyncPersonEnrichmentNamespace:
         Turn a work email into the person behind it: name, title, LinkedIn, and
         their employer's firmographics. Coverage is strongest for small and local
         businesses.
-
-        Price: $0.0072 per request.
 
         Example:
             res = client.person_enrichment.quickenrich(email="wprice@southmemphisfence.com")

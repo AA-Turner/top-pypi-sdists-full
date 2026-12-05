@@ -17,7 +17,7 @@ import yaml
 
 AGENTS_DIR = Path(__file__).resolve().parent.parent / "agentspecs" / "agents"
 
-#: The agents the pickers offer: the seed agents (clouder in place of steward-aws),
+#: The agents the pickers offer: the seed agents,
 #: and blank, a model and nothing else, to start from.
 LISTED = {
     "accountant",
@@ -40,7 +40,7 @@ def _agents():
 
 def test_listed_is_a_boolean_said_only_to_keep_an_enabled_agent_out():
     """`listed` is said as false to keep an enabled agent out; as true only by an agent
-    that extends an unlisted one, to be offered all the same (clouder over steward-aws)."""
+    that extends an unlisted one, to be offered all the same."""
     agents = dict(_agents())
     for name, agent in agents.items():
         if "listed" not in agent:
@@ -63,14 +63,14 @@ def test_the_pickers_offer_the_seed_agents():
 
 def test_the_neutral_default_runs_and_is_not_offered():
     agents = dict(_agents())
-    for name in ("chat-agent",):
+    for name in ("assistant",):
         assert agents[name]["enabled"] is True, name
         assert agents[name]["listed"] is False, name
 
 
 def test_the_examples_are_the_former_applications():
-    """`example: true`, said only as true, marks the agents that were applications:
-    the Studio lists them to start from."""
+    """`example: true`, said only as true, marks the agents that were applications,
+    the demos and Clouder: the Studio lists them to start from."""
     import json
 
     former = json.loads((AGENTS_DIR / "renamed_from_apps.json").read_text())["apps"]
@@ -79,16 +79,24 @@ def test_the_examples_are_the_former_applications():
         if "example" in agent:
             assert agent["example"] is True, name
             examples.add(name)
-    assert examples == {entry["id"] for entry in former.values()}
-    assert len(examples) == 48
+    demos = {"accountant-demo", "clouder-demo", "data-analyst-demo", "functional-analyst-demo",
+             "marketer-demo", "online-shop-demo", "shopper-demo", "terra-demo", "traveller-demo", "web-research-demo"}
+    assert examples == {entry["id"] for entry in former.values()} | demos | {"clouder"}
+    assert len(examples) == 49
 
 
 def test_blank_and_clouder_are_offered_and_what_they_extend_or_are_extended_by_says_its_own():
-    """blank and clouder are offered; online-shop (over blank) and steward-aws (under
-    clouder) keep themselves out with `listed: false`."""
+    """blank and clouder are offered; online-shop-demo (over blank) keeps itself out with
+    `listed: false`. Clouder is its own agent (0.0.2), and no former id names it."""
+    import json
+
     from agentspecs.agents import AGENT_CATALOGUE, resolve_agent
 
     assert resolve_agent(AGENT_CATALOGUE["blank"]).offered
     assert resolve_agent(AGENT_CATALOGUE["clouder"]).offered
-    assert not resolve_agent(AGENT_CATALOGUE["online-shop"]).offered
-    assert not resolve_agent(AGENT_CATALOGUE["steward-aws"]).offered
+    assert not resolve_agent(AGENT_CATALOGUE["online-shop-demo"]).offered
+    clouder = AGENT_CATALOGUE["clouder"]
+    assert clouder.version == "0.0.2" and not clouder.extends
+    former = json.loads((AGENTS_DIR / "renamed_from_apps.json").read_text())["apps"]
+    assert not [old for old, now in former.items() if now["id"] in ("clouder", "clouder-demo") and old not in ("clouder", "clouder-demo")]
+    assert AGENT_CATALOGUE["clouder-demo"].extends == "clouder:0.0.2"

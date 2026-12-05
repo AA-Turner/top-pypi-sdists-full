@@ -23,7 +23,6 @@ import System.Text.RegularExpressions
 import System.Threading
 
 Expression = typing.Any
-QuantConnect_Util_MarketHoursDatabaseJsonConverter_MarketHoursDatabaseJson = typing.Any
 
 QuantConnect_Util_FixedSizeQueue_T = typing.TypeVar("QuantConnect_Util_FixedSizeQueue_T")
 QuantConnect_Util_ReferenceWrapper_T = typing.TypeVar("QuantConnect_Util_ReferenceWrapper_T")
@@ -3720,210 +3719,24 @@ class StreamReaderExtensions(System.Object):
         ...
 
 
-class MarketHoursDatabaseJsonConverter(QuantConnect.Util.TypeChangeJsonConverter[QuantConnect.Securities.MarketHoursDatabase, QuantConnect_Util_MarketHoursDatabaseJsonConverter_MarketHoursDatabaseJson]):
+class MarketHoursDatabaseJsonConverter:
     """Provides json conversion for the MarketHoursDatabase class"""
 
-    class MarketHoursDatabaseJson(System.Object):
-        """Defines the json structure of the market-hours-database.json file"""
-
-        @property
-        def entries(self) -> System.Collections.Generic.Dictionary[str, QuantConnect.Util.MarketHoursDatabaseJsonConverter.MarketHoursDatabaseEntryJson]:
-            """The entries in the market hours database, keyed by SecurityDatabaseKey"""
-            ...
-
-        @entries.setter
-        def entries(self, value: System.Collections.Generic.Dictionary[str, QuantConnect.Util.MarketHoursDatabaseJsonConverter.MarketHoursDatabaseEntryJson]) -> None:
-            ...
-
-        def __init__(self, database: QuantConnect.Securities.MarketHoursDatabase) -> None:
-            """
-            Initializes a new instance of the MarketHoursDatabaseJson class
-            
-            :param database: The database instance to copy
-            """
-            ...
-
-        def convert(self) -> QuantConnect.Securities.MarketHoursDatabase:
-            """
-            Converts this json representation to the MarketHoursDatabase type
-            
-            :returns: A new instance of the MarketHoursDatabase class.
-            """
-            ...
-
-    class MarketHoursDatabaseEntryJson(System.Object):
-        """Defines the json structure of a single entry in the market-hours-database.json file"""
-
-        @property
-        def data_time_zone(self) -> str:
-            """The data's raw time zone"""
-            ...
-
-        @data_time_zone.setter
-        def data_time_zone(self, value: str) -> None:
-            ...
-
-        @property
-        def exchange_time_zone(self) -> str:
-            """The exchange's time zone id from the tzdb"""
-            ...
-
-        @exchange_time_zone.setter
-        def exchange_time_zone(self, value: str) -> None:
-            ...
-
-        @property
-        def sunday(self) -> typing.List[QuantConnect.Securities.MarketHoursSegment]:
-            """Sunday market hours segments"""
-            ...
-
-        @sunday.setter
-        def sunday(self, value: typing.List[QuantConnect.Securities.MarketHoursSegment]) -> None:
-            ...
-
-        @property
-        def monday(self) -> typing.List[QuantConnect.Securities.MarketHoursSegment]:
-            """Monday market hours segments"""
-            ...
-
-        @monday.setter
-        def monday(self, value: typing.List[QuantConnect.Securities.MarketHoursSegment]) -> None:
-            ...
-
-        @property
-        def tuesday(self) -> typing.List[QuantConnect.Securities.MarketHoursSegment]:
-            """Tuesday market hours segments"""
-            ...
-
-        @tuesday.setter
-        def tuesday(self, value: typing.List[QuantConnect.Securities.MarketHoursSegment]) -> None:
-            ...
-
-        @property
-        def wednesday(self) -> typing.List[QuantConnect.Securities.MarketHoursSegment]:
-            """Wednesday market hours segments"""
-            ...
-
-        @wednesday.setter
-        def wednesday(self, value: typing.List[QuantConnect.Securities.MarketHoursSegment]) -> None:
-            ...
-
-        @property
-        def thursday(self) -> typing.List[QuantConnect.Securities.MarketHoursSegment]:
-            """Thursday market hours segments"""
-            ...
-
-        @thursday.setter
-        def thursday(self, value: typing.List[QuantConnect.Securities.MarketHoursSegment]) -> None:
-            ...
-
-        @property
-        def friday(self) -> typing.List[QuantConnect.Securities.MarketHoursSegment]:
-            """Friday market hours segments"""
-            ...
-
-        @friday.setter
-        def friday(self, value: typing.List[QuantConnect.Securities.MarketHoursSegment]) -> None:
-            ...
-
-        @property
-        def saturday(self) -> typing.List[QuantConnect.Securities.MarketHoursSegment]:
-            """Saturday market hours segments"""
-            ...
-
-        @saturday.setter
-        def saturday(self, value: typing.List[QuantConnect.Securities.MarketHoursSegment]) -> None:
-            ...
-
-        @property
-        def holidays(self) -> typing.List[str]:
-            """Holiday date strings"""
-            ...
-
-        @holidays.setter
-        def holidays(self, value: typing.List[str]) -> None:
-            ...
-
-        @property
-        def early_closes(self) -> System.Collections.Generic.Dictionary[str, datetime.timedelta]:
-            """Early closes by date"""
-            ...
-
-        @early_closes.setter
-        def early_closes(self, value: System.Collections.Generic.Dictionary[str, datetime.timedelta]) -> None:
-            ...
-
-        @property
-        def late_opens(self) -> System.Collections.Generic.Dictionary[str, datetime.timedelta]:
-            """Late opens by date"""
-            ...
-
-        @late_opens.setter
-        def late_opens(self, value: System.Collections.Generic.Dictionary[str, datetime.timedelta]) -> None:
-            ...
-
-        @property
-        def bank_holidays(self) -> typing.List[str]:
-            """Bank holidays date strings"""
-            ...
-
-        @bank_holidays.setter
-        def bank_holidays(self, value: typing.List[str]) -> None:
-            ...
-
-        def __init__(self, entry: QuantConnect.Securities.MarketHoursDatabase.Entry) -> None:
-            """
-            Initializes a new instance of the MarketHoursDatabaseEntryJson class
-            
-            :param entry: The entry instance to copy
-            """
-            ...
-
-        def convert(self, underlying_entry: QuantConnect.Securities.MarketHoursDatabase.Entry, market_entry: QuantConnect.Securities.MarketHoursDatabase.Entry) -> QuantConnect.Securities.MarketHoursDatabase.Entry:
-            """
-            Converts this json representation to the MarketHoursDatabase.Entry type
-            
-            :returns: A new instance of the MarketHoursDatabase.Entry class.
-            """
-            ...
-
-    @overload
-    def convert(self, value: QuantConnect.Securities.MarketHoursDatabase) -> QuantConnect.Util.MarketHoursDatabaseJsonConverter.MarketHoursDatabaseJson:
+    def can_convert(self, object_type: typing.Type) -> bool:
         """
-        Convert the input value to a value to be serialized
+        Determines whether this instance can convert the specified object type
         
-        
-        This Class is protected.
-        
-        :param value: The input value to be converted before serialization
-        :returns: A new instance of TResult that is to be serialized.
+        :param object_type: Type of the object
+        :returns: True if this instance can convert the specified object type.
         """
         ...
 
-    @overload
-    def convert(self, value: QuantConnect.Util.MarketHoursDatabaseJsonConverter.MarketHoursDatabaseJson) -> QuantConnect.Securities.MarketHoursDatabase:
-        """
-        Converts the input value to be deserialized
-        
-        
-        This Class is protected.
-        
-        :param value: The deserialized value that needs to be converted to T
-        :returns: The converted value.
-        """
+    def read_json(self, reader: typing.Any, object_type: typing.Type, existing_value: typing.Any, serializer: typing.Any) -> System.Object:
+        """Reads the database from the latest version of the format the json holds that this version of Lean supports"""
         ...
 
-    def create(self, type: typing.Type, token: typing.Any) -> QuantConnect.Securities.MarketHoursDatabase:
-        """
-        Creates an instance of the un-projected type to be deserialized
-        
-        
-        This Class is protected.
-        
-        :param type: The input object type, this is the data held in the token
-        :param token: The input data to be converted into a T
-        :returns: A new instance of T that is to be serialized using default rules.
-        """
+    def write_json(self, writer: typing.Any, value: typing.Any, serializer: typing.Any) -> None:
+        """Writes the database in the current version of the format"""
         ...
 
 

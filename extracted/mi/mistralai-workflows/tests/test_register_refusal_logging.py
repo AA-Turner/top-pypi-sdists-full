@@ -16,11 +16,12 @@ def _forbidden(body: dict) -> SDKError:
     return SDKError("Forbidden", httpx.Response(HTTPStatus.FORBIDDEN), json.dumps(body))
 
 
-async def _refuse(body: dict, caplog: pytest.LogCaptureFixture) -> None:
+async def _refuse(body: dict, caplog: pytest.LogCaptureFixture) -> WorkflowsException:
     client = AsyncMock()
     client.register_workflow_definitions_async.side_effect = _forbidden(body)
-    with caplog.at_level(logging.ERROR), pytest.raises(WorkflowsException):
+    with caplog.at_level(logging.ERROR), pytest.raises(WorkflowsException) as exc_info:
         await _register_workflow_specs(client, [], "dep", "worker", None)
+    return exc_info.value
 
 
 _DEPLOYMENT_URL = (
@@ -48,6 +49,50 @@ async def test_refusal_relays_the_server_reason(caplog: pytest.LogCaptureFixture
     )
 
     assert "is hardened" in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("body", "expected_in_message"),
+    [
+        pytest.param(
+            {
+                "detail": "Deployment 'dep' is hardened and this principal is not authorized to register on it.",
+                "code": "WF_1104",
+            },
+            "is hardened and this principal is not authorized",
+            id="relays_the_server_detail",
+        ),
+        pytest.param(
+            {"code": "WF_1104"},
+            "this principal is not authorized for this deployment",
+            id="falls_back_to_the_default_reason",
+        ),
+    ],
+)
+async def test_refusal_exception_carries_the_server_reason(
+    body: dict, expected_in_message: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    exc = await _refuse(body, caplog)
+
+    assert exc.message == f"Failed to register workflow specs: {body.get('detail') or expected_in_message}"
+    assert expected_in_message in exc.message
+
+
+@pytest.mark.asyncio
+async def test_refusal_without_the_wf_1104_code_keeps_the_generic_message(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    exc = await _refuse({"detail": "Some other forbidden thing", "message": "not allowed"}, caplog)
+
+    assert exc.message == "not allowed"
+
+
+@pytest.mark.asyncio
+async def test_unrelated_error_keeps_the_generic_message(caplog: pytest.LogCaptureFixture) -> None:
+    exc = await _refuse({"detail": "Some other forbidden thing"}, caplog)
+
+    assert exc.message == "Failed to register workflow specs"
 
 
 @pytest.mark.asyncio

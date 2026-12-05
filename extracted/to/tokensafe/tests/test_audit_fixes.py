@@ -485,7 +485,9 @@ class TestMcpFirewallWiring(unittest.TestCase):
 
             r2 = mcp_server.handle_tool_call("smart_read_file", {"path": target})
             text2 = r2["content"][0]["text"]
-            self.assertIn("Subagent Firewall", text2)  # dedup header => cache wired
+            from tokensafe.agent_firewall import AgentFirewall
+            self.assertTrue(AgentFirewall.is_cache_hit_header(text2), text2[:80])  # dedup header => cache wired
+            self.assertNotIn("Subagent Firewall", text2)
         finally:
             for key, val in (("TOKENSAFE_DATA_DIR", old_data), ("TOKENSAFE_DB_PATH", old_db)):
                 if val is None:
@@ -518,9 +520,10 @@ class TestMacOsUpdaterDialog(unittest.TestCase):
         # login-shell wrapper resolves nvm/homebrew PATH profiles…
         self.assertIn("-lc", script)
         self.assertIn("${SHELL:-/bin/zsh}", script)
-        # …the update command and its log are preserved
+        # …the update command and its private user log path are preserved
         self.assertIn("tokensafe update", script)
-        self.assertIn("/tmp/tokensafe-update.log", script)
+        self.assertIn(".tokensafe/logs/update.log", script)
+        self.assertNotIn("/tmp/tokensafe-update.log", script)
         # …and the command is safely single-quoted for the login shell
         self.assertIn("'nohup tokensafe update", script)
 

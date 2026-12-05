@@ -78,9 +78,14 @@ def mla_geometry_from_model(model_path: str, *, tensor_parallel_size: int) -> Ml
 
 
 def mla_bake_entries(
-    geom: MlaGeometry, *, k_bits: Iterable[int], block_ms: Iterable[int] = ()
+    geom: MlaGeometry,
+    *,
+    k_bits: Iterable[int],
+    block_ms: Iterable[int] = (),
+    target_archs: Iterable[str] = (),
 ) -> list[MlaBakeEntry]:
     "Return kernel variants a deployment can request for this geometry."
+    from tkv.config import tkv_flags
     from tkv.kernels.cuda_mla_dequant_gather import (
         _get_module as _gather_module,
     )
@@ -89,14 +94,17 @@ def mla_bake_entries(
         gather_defines,
     )
     from tkv.kernels.turbo_attn_decode_mla import (
+        _DECODE_MMA,
         _RANGE_FULL,
         _get_mla_module,
         _mla_defines,
+        _single_stage_geometry,
         default_mla_gqa_ratio,
         default_mla_mtp_gqa_ratio,
         mla_cache_name,
     )
 
+    bake_single_stage = "89" in target_archs and _DECODE_MMA and not tkv_flags().latent_mma_dev
     vec_size = geom.kv_lora_rank // _LATENT_LANES
     rows = sorted({1, *(int(m) for m in block_ms if int(m) > 1)})
     entries: list[MlaBakeEntry] = []
@@ -118,14 +126,28 @@ def mla_bake_entries(
                 "range_policy": _RANGE_FULL,
                 "emit_lse": False,
             }
-            entries.append(
-                MlaBakeEntry(
-                    label=f"  MLA decode g{g} v{vec_size} r{geom.qk_rope_head_dim} k{k} m{block_m}",
-                    cache_name=mla_cache_name(**kw),
-                    defines=_mla_defines(**kw),
-                    build=partial(_get_mla_module, **kw),
+            stages = [False]
+            if (
+                bake_single_stage
+                and block_m == 1
+                and _single_stage_geometry(
+                    geom.num_heads, geom.kv_lora_rank, geom.qk_rope_head_dim, k
                 )
-            )
+            ):
+                stages.append(True)
+            for single_stage in stages:
+                kw["single_stage"] = single_stage
+                entries.append(
+                    MlaBakeEntry(
+                        label=(
+                            f"  MLA decode g{g} v{vec_size} r{geom.qk_rope_head_dim} k{k} m{block_m}"
+                            + (" single-stage" if single_stage else "")
+                        ),
+                        cache_name=mla_cache_name(**kw),
+                        defines=_mla_defines(**kw),
+                        build=partial(_get_mla_module, **kw),
+                    )
+                )
         gkw = {
             "nope_head_dim": geom.kv_lora_rank,
             "rope_head_dim": geom.qk_rope_head_dim,

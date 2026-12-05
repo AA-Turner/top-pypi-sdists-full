@@ -1,6 +1,6 @@
 """Read an Agent's tasks and sessions the same way, from its local store or from Cayu Cloud.
 
-A project's own commands (``python -m herald last``) read the Agent's durable state. Run
+A project's own commands (``python -m courier last``) read the Agent's durable state. Run
 locally, that state is in the project's store; for a deployed Agent it is on Cayu Cloud.
 `open_store_agent_readers` and `open_cloud_agent_readers` return the same `AgentReaders`
 for either, so one command serves both without routes or a client of its own:
@@ -9,7 +9,7 @@ for either, so one command serves both without routes or a client of its own:
 from cayu.storage import TaskListRequest, open_cloud_agent_readers
 from cayu.tasks.records import TaskStatus
 
-async with open_cloud_agent_readers("acme-herald") as agent:
+async with open_cloud_agent_readers("acme-courier") as agent:
     rows = await agent.tasks.list_tasks(
         TaskListRequest(type="digest", status=TaskStatus.COMPLETED, limit=1)
     )
@@ -69,7 +69,15 @@ _T = TypeVar("_T")
 # Inbox items one page of Cloud's inbox listing reads; a larger inbox has no cheap oldest.
 _OLDEST_PAGE = 50
 # The service record fields `service()` keeps; the rest (addresses, issues) stay in Cloud.
-_SERVICE_FIELDS = ("status", "deployment_id", "cayu_version", "paused", "last_request_at")
+_SERVICE_FIELDS = (
+    "status",
+    "deployment_id",
+    "cayu_version",
+    "paused",
+    "paused_by",
+    "pause_reason",
+    "last_request_at",
+)
 
 
 class AgentStatusReader(Protocol):
@@ -116,8 +124,8 @@ class AgentReaders:
 
     async def service(self) -> dict[str, Any] | None:
         """Cayu Cloud's record of the Agent's service: ``status``, ``deployment_id``,
-        ``paused``, ``last_request_at`` and ``cayu_version`` when Cloud reports it. ``None``
-        for a local store."""
+        ``paused``, who paused it and why (``paused_by``, ``pause_reason``), ``last_request_at``
+        and ``cayu_version`` when Cloud reports it. ``None`` for a local store."""
 
         return None if self.status is None else await self.status.service()
 

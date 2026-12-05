@@ -1,12 +1,14 @@
-from typing import TYPE_CHECKING, Any, Dict, List, Type, TypeVar
+from typing import TYPE_CHECKING, Any, Dict, List, Type, TypeVar, Union
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.effective_role_source import EffectiveRoleSource
+from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.effective_role_capabilities import EffectiveRoleCapabilities
+    from ..models.effective_role_mcp import EffectiveRoleMcp
 
 
 T = TypeVar("T", bound="EffectiveRole")
@@ -21,6 +23,8 @@ class EffectiveRole:
         capabilities (EffectiveRoleCapabilities):
         source (EffectiveRoleSource):
         overridden (bool):
+        mcp (Union[Unset, EffectiveRoleMcp]): The most a role's members may do through MCP, whatever their token grants.
+            Unset falls through to the layer below.
     """
 
     name: str
@@ -28,6 +32,7 @@ class EffectiveRole:
     capabilities: "EffectiveRoleCapabilities"
     source: EffectiveRoleSource
     overridden: bool
+    mcp: Union[Unset, "EffectiveRoleMcp"] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -38,6 +43,9 @@ class EffectiveRole:
         source = self.source.value
 
         overridden = self.overridden
+        mcp: Union[Unset, Dict[str, Any]] = UNSET
+        if not isinstance(self.mcp, Unset):
+            mcp = self.mcp.to_dict()
 
         field_dict: Dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -50,12 +58,15 @@ class EffectiveRole:
                 "overridden": overridden,
             }
         )
+        if mcp is not UNSET:
+            field_dict["mcp"] = mcp
 
         return field_dict
 
     @classmethod
     def from_dict(cls: Type[T], src_dict: Dict[str, Any]) -> T:
         from ..models.effective_role_capabilities import EffectiveRoleCapabilities
+        from ..models.effective_role_mcp import EffectiveRoleMcp
 
         d = src_dict.copy()
         name = d.pop("name")
@@ -68,12 +79,20 @@ class EffectiveRole:
 
         overridden = d.pop("overridden")
 
+        _mcp = d.pop("mcp", UNSET)
+        mcp: Union[Unset, EffectiveRoleMcp]
+        if isinstance(_mcp, Unset):
+            mcp = UNSET
+        else:
+            mcp = EffectiveRoleMcp.from_dict(_mcp)
+
         effective_role = cls(
             name=name,
             label=label,
             capabilities=capabilities,
             source=source,
             overridden=overridden,
+            mcp=mcp,
         )
 
         effective_role.additional_properties = d

@@ -16,6 +16,8 @@ struct Publication {
     summary: RecalculateSummary,
     changed: usize,
     invalidated: usize,
+    /// Source formula cells the overlay replaced with literals.
+    overwritten: usize,
     /// Worksheet replacements, plus metadata, relationship
     /// and content-type edits.
     edits: package::Edits,
@@ -60,26 +62,52 @@ fn replace_sheet(
     publication.worksheets += 1;
     Ok(())
 }
-/// Validate every evaluated result, build the worksheet edits and write the
-/// package. Nothing is published before every check passed.
+/// [`publish_source`] of a source and the engine it was ingested into, with
+/// no cell edits.
+#[cfg(test)]
 pub(super) fn publish_caches(
-    bytes: &[u8],
-    ingested: Ingested<'_>,
+    ingested: &Ingested<'_>,
     formula_count: usize,
     options: &XlsxRecalculateOptions,
     coverage: &availability::Coverage,
     clock: &mut PhaseClock,
 ) -> Result<XlsxRecalculateResult, IoError> {
-    let Ingested {
-        mut archive,
+    publish_source(
+        &ingested.source,
+        &ingested.engine,
+        None,
+        formula_count,
+        options,
+        coverage,
+        clock,
+    )
+}
+/// Validate every evaluated result, build the worksheet edits and write the
+/// package. Nothing is published before every check passed. The ingested
+/// source is only read: its bytes, plans and spans are the same afterwards,
+/// so the same source can be published again. `overlay` holds the cell edits
+/// of a source-preserving workbook, written with the caches in one plan.
+pub(super) fn publish_source(
+    ingested: &IngestedSource<'_>,
+    engine: &Engine<WBResolver>,
+    overlay: Option<&edits::Overlay>,
+    formula_count: usize,
+    options: &XlsxRecalculateOptions,
+    coverage: &availability::Coverage,
+    clock: &mut PhaseClock,
+) -> Result<XlsxRecalculateResult, IoError> {
+    let IngestedSource {
+        archive,
         sheets,
         plans,
-        engine,
         metadata,
         refuse_parse_failures: _,
         external_links_used,
         external_first_read: _,
     } = ingested;
+    let overlay = overlay.filter(|overlay| !overlay.is_empty());
+    let external_links_used = *external_links_used;
+    let bytes: &[u8] = archive.source();
     let coerced: HashSet<_> = engine
         .formula_parse_diagnostics()
         .iter()
@@ -88,28 +116,63 @@ pub(super) fn publish_caches(
         .collect();
     // Declared central-directory sizes: the zip crate's decompressed_size() is None
     // for members with data descriptors, which admission accepts.
-    let mut expanded = package::expanded_size(&mut archive)?;
+    let mut expanded = package::expanded_size(archive)?;
     let Publication {
         mut summary,
         changed,
         invalidated,
+        overwritten,
         mut edits,
         worksheets,
     } = publish_spill_caches(
-        &engine,
-        &mut archive,
-        &sheets,
-        &plans,
+        engine,
+        archive,
+        sheets,
+        plans,
+        overlay,
         metadata.as_ref(),
         &coerced,
         &mut expanded,
         options,
         coverage,
     )?;
+    // A source formula that is now a literal leaves the calculation chain;
+    // a chain left empty, or one that cannot be patched with confidence,
+    // goes with its relationships and content type.
+    if let Some(overlay) = overlay {
+        match overlay.chain_plan(options.limits.max_worksheet_bytes)? {
+            edits::ChainPlan::Unchanged => {}
+            edits::ChainPlan::Replace(part, data) => {
+                let old = package::declared_size(archive, &part)?;
+                expand(&mut expanded, old, data.len(), options)?;
+                edits.replace.insert(part, data);
+            }
+            edits::ChainPlan::Remove(parts) => {
+                for part in &parts {
+                    let old = package::declared_size(archive, part)?;
+                    expand(&mut expanded, old, 0, options)?;
+                    edits.remove.insert(part.clone());
+                }
+                let relationships =
+                    package::remove_relationships(archive, "xl/workbook.xml", &parts, options)?;
+                let types = package::remove_overrides(archive, &parts, options)?;
+                for (name, data) in [
+                    (package::WORKBOOK_RELS, relationships),
+                    ("[Content_Types].xml", types),
+                ] {
+                    let Some(data) = data else { continue };
+                    let old = package::declared_size(archive, name)?;
+                    expand(&mut expanded, old, data.len(), options)?;
+                    edits.replace.insert(name.to_owned(), data);
+                }
+            }
+        }
+    }
+    let formula_count = formula_count - overwritten;
     let mut calculation_flags_changed = false;
     if coverage.has_gaps && options.profile == crate::XlsxRecalculateProfile::Workbook {
-        let workbook = package::read_part(
-            &mut archive,
+        let workbook = package::read_part_shared(
+            archive,
             "xl/workbook.xml",
             options.limits.max_worksheet_bytes,
         )?;
@@ -135,11 +198,15 @@ pub(super) fn publish_caches(
         result.caches_invalidated = invalidated;
         return Ok(result);
     }
-    let output = package::rewrite(bytes, &mut archive, &edits, options)?;
+    let output = package::rewrite(archive, &edits, options)?;
     clock.lap("package rewrite");
     if !edits.add.is_empty() {
         // An added part must agree with its relationship and content type.
         package::check_output(&output, options)?;
+    }
+    if !edits.remove.is_empty() {
+        // So must what is left once a part is gone.
+        package::check_package(&output, options)?;
     }
     checkpoint(&options.cancel)?;
     Ok(XlsxRecalculateResult {
@@ -165,9 +232,10 @@ pub(super) fn publish_caches(
 #[allow(clippy::too_many_arguments)]
 fn publish_spill_caches(
     engine: &Engine<WBResolver>,
-    archive: &mut package::Archive<'_>,
+    archive: &package::Archive<'_>,
     sheets: &[package::Sheet],
     plans: &[SheetPlan],
+    overlay: Option<&edits::Overlay>,
     metadata: Option<&dynamic_metadata::DynamicMetadata>,
     coerced: &HashSet<(String, u32, u32)>,
     expanded: &mut usize,
@@ -179,6 +247,7 @@ fn publish_spill_caches(
         engine,
         sheets,
         plans,
+        overlay,
         coerced,
         options,
         coverage,
@@ -196,6 +265,7 @@ fn publish_spill_caches(
         summary: planned.summary,
         changed: planned.changed,
         invalidated: planned.invalidated,
+        overwritten: planned.overwritten,
         edits: package::Edits::default(),
         worksheets: 0,
     };
@@ -236,11 +306,8 @@ fn publish_spill_caches(
                     )?,
                 ),
             ] {
-                let old = archive
-                    .by_name(name)
-                    .map_err(|e| IoError::from_backend("zip", e))?
-                    .size();
-                expand(expanded, old as usize, data.len(), options)?;
+                let old = package::declared_size(archive, name)?;
+                expand(expanded, old, data.len(), options)?;
                 edits.replace.insert(name.to_owned(), data);
             }
             edits.add.insert(part.part, part.bytes);
@@ -260,6 +327,9 @@ pub(super) struct SpillPlan {
     pub(super) summary: RecalculateSummary,
     pub(super) changed: usize,
     pub(super) invalidated: usize,
+    /// Source formula cells the overlay replaced with literals: they are
+    /// neither projected nor counted.
+    pub(super) overwritten: usize,
     /// Ordered patches per worksheet, parallel to the sheet plans.
     pub(super) patches: Vec<Vec<Patch>>,
 }
@@ -280,6 +350,7 @@ pub(super) fn plan_spill_publication(
         engine,
         sheets,
         plans,
+        None,
         coerced,
         options,
         &availability::Coverage::default(),
@@ -287,10 +358,12 @@ pub(super) fn plan_spill_publication(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn plan_spill_publication_covered(
     engine: &Engine<WBResolver>,
     sheets: &[package::Sheet],
     plans: &[SheetPlan],
+    overlay: Option<&edits::Overlay>,
     coerced: &HashSet<(String, u32, u32)>,
     options: &XlsxRecalculateOptions,
     coverage: &availability::Coverage,
@@ -301,6 +374,7 @@ fn plan_spill_publication_covered(
         summary: RecalculateSummary::default(),
         changed: 0,
         invalidated: 0,
+        overwritten: 0,
         patches: Vec::with_capacity(plans.len()),
     };
     // Borrow sheet names and copy coordinates once, instead of cloning a
@@ -314,7 +388,10 @@ fn plan_spill_publication_covered(
     }
     // 1. Project every source formula; nothing is materialized yet.
     let mut projected = Vec::with_capacity(plans.len());
-    for (sheet, plan) in sheets.iter().zip(plans) {
+    for (at, (sheet, plan)) in sheets.iter().zip(plans).enumerate() {
+        let edited = overlay
+            .map(|overlay| &overlay.sheets[at].cells)
+            .filter(|cells| !cells.is_empty());
         // Scalar caches are encoded into patches right away, as on the
         // pre-spill writer; only anchors are retained for the bounds pass.
         let mut scalar_patches = Vec::new();
@@ -330,12 +407,23 @@ fn plan_spill_publication_covered(
             .ok_or_else(|| unsupported("missing admitted engine sheet", &sheet.name))?;
         for (i, cell) in plan.cells.iter().enumerate() {
             checkpoint(&options.cancel)?;
-            if cell.data_table_ref().is_some() {
-                let (changed, invalidated) =
-                    patches::invalidate_formula_cache(cell, &mut scalar_patches);
-                publication.changed += usize::from(changed);
-                publication.invalidated += usize::from(invalidated);
+            if edited.is_some_and(|cells| cells.contains_key(&(cell.row, cell.col))) {
+                // The cell is a literal now: the edit writes it.
+                publication.overwritten += 1;
                 continue;
+            }
+            if let Some(rect) = cell
+                .data_table_ref()
+                .filter(|rect| rect.cell_count() != Some(1))
+            {
+                anchors.push(geometry::AnchorEdit {
+                    row: cell.row,
+                    col: cell.col,
+                    formula: i,
+                    spill: Some(rect),
+                    cache: Cache::Empty,
+                    binding: geometry::Binding::Keep,
+                });
             }
             let prior = plan
                 .ownership
@@ -416,38 +504,6 @@ fn plan_spill_publication_covered(
                 }
             }
         }
-        if let Some(index) = &plan.index {
-            for &child_index in &plan.ownership.unavailable_children {
-                checkpoint(&options.cancel)?;
-                let child = &index.cells[child_index];
-                {
-                    let before = scalar_patches.len();
-                    mask_child(child, &mut scalar_patches);
-                    publication.changed += usize::from(scalar_patches.len() > before);
-                    publication.invalidated +=
-                        usize::from(child.value.is_some() || child.inline.is_some());
-                }
-            }
-        }
-        let mut unavailable: Vec<_> = coverage
-            .regions
-            .iter()
-            .filter(|(name, _)| name == &sheet.name)
-            .map(|(_, rect)| *rect)
-            .collect();
-        if !unavailable.is_empty() {
-            unavailable.extend(
-                anchors
-                    .iter()
-                    .filter_map(|a: &geometry::AnchorEdit| a.spill),
-            );
-            if !ownership::disjoint_rects(unavailable, options)? {
-                return Err(IoError::CalculationDeferred {
-                    reason: crate::CalculationDeferredReason::AffectedArrayCoverageUnverified,
-                    context: "computed spill intersects unavailable source ownership".into(),
-                });
-            }
-        }
         projected.push((scalar_patches, anchors));
     }
     // 2. Bounds before any member value is read: width, merges, generated
@@ -481,7 +537,12 @@ fn plan_spill_publication_covered(
         .zip(&built)
         .map(|(plan, built)| plan.index.as_ref().or(built.as_ref()))
         .collect();
-    for ((plan, (_, anchors)), index) in plans.iter().zip(&projected).zip(&indexes) {
+    if let Some(overlay) = overlay {
+        inserted = inserted.saturating_add(overlay.inserted());
+    }
+    for (at, ((plan, (_, anchors)), index)) in
+        plans.iter().zip(&projected).zip(&indexes).enumerate()
+    {
         serialized = serialized.saturating_add(plan.serialized as u64);
         let preflight = match index {
             Some(index) => geometry::preflight(index, anchors, options)?,
@@ -494,8 +555,9 @@ fn plan_spill_publication_covered(
             }
         };
         inserted = inserted.saturating_add(preflight.inserted);
-        let rows = plan.bounds.0.max(preflight.bounds.0);
-        let cols = plan.bounds.1.max(preflight.bounds.1);
+        let edited = overlay.map_or((0, 0), |overlay| overlay.extent(at));
+        let rows = plan.bounds.0.max(preflight.bounds.0).max(edited.0);
+        let cols = plan.bounds.1.max(preflight.bounds.1).max(edited.1);
         logical = logical.saturating_add(u64::from(rows) * u64::from(cols));
     }
     if serialized.saturating_add(inserted) > options.limits.max_cells as u64 {
@@ -507,20 +569,60 @@ fn plan_spill_publication_covered(
         return Err(unsupported("workbook logical cell limit", "workbook"));
     }
     // 3. One ordered geometry plan per worksheet.
-    for (((sheet, plan), (mut patches, anchors)), index) in
-        sheets.iter().zip(plans).zip(projected).zip(indexes)
+    for (at, (((sheet, plan), (mut patches, anchors)), index)) in sheets
+        .iter()
+        .zip(plans)
+        .zip(projected)
+        .zip(indexes)
+        .enumerate()
     {
-        let Some(index) = index.filter(|_| !anchors.is_empty()) else {
-            // No dynamic array on this sheet: scalar caches only.
+        let sheet_edits = overlay.map(|overlay| &overlay.sheets[at]);
+        let cells: Vec<geometry::EditCell<'_>> = sheet_edits
+            .into_iter()
+            .flat_map(|edits| &edits.cells)
+            .map(|(&(row, col), entry)| geometry::EditCell {
+                row,
+                col,
+                value: &entry.value,
+                existing: entry.existing.as_ref(),
+            })
+            .collect();
+        if anchors.is_empty() && cells.is_empty() {
+            // No dynamic array or edit on this sheet: scalar caches only.
             ingest_view::coalesce(&mut patches)?;
             publication.patches.push(patches);
             continue;
-        };
+        }
+        // A sheet with a dynamic array has its whole index; one with edits
+        // only has the rows they are on.
+        let index = index
+            .or_else(|| Some(&sheet_edits?.index.as_ref()?.index))
+            .ok_or_else(|| unsupported("worksheet geometry without a source index", &sheet.name))?;
         let edits = geometry::plan(
             plan,
             index,
             &anchors,
+            &cells,
             &mut |anchor, row, col| {
+                if plan.cells[anchor.formula].data_table().is_some() {
+                    let sid = engine.sheet_id(&sheet.name).expect("admitted sheet");
+                    if coverage.affects(sid, row, col) {
+                        return Ok(Cache::Empty);
+                    }
+                    let address = CellAddress::new(&sheet.name, row, col)
+                        .map_err(|e| IoError::from_backend("xlsx-coordinate", e))?;
+                    let result = engine
+                        .inspect_cell_result(&address)
+                        .map_err(|e| IoError::from_backend("xlsx-inspect", e))?;
+                    let value = validated_result(
+                        result.value,
+                        result.has_formula,
+                        result.staleness,
+                        false,
+                        || address.to_string(),
+                    )?;
+                    return Cache::from_value(value, date_system);
+                }
                 projection::member(
                     engine,
                     &sheet.name,

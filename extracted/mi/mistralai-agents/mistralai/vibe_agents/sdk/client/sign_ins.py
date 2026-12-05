@@ -13,28 +13,17 @@ from pydantic import JsonValue
 
 from mistralai.vibe.harness.app_server import session as harness_session
 from mistralai.vibe_agents.sdk.authoring.errors import SdkError
+from mistralai.vibe_agents.sdk.authoring.keep_open import KeepCallbackOpen
 from mistralai.vibe_agents.sdk.client.records import OpenSignIn, SignInRequest
 from mistralai.vibe_agents.sdk.client.unknown_values import read_value
 
 __all__ = [
     "SignInAnswer",
-    "SignInHandler",
     "check_sign_in_answer",
-    "is_sign_in_tool",
     "open_sign_in",
     "sign_in_output",
     "sign_in_requests",
 ]
-
-
-# The client tool names a connector sign-in had before its own kind, ``auth``. A call of one, with no
-# connector or from an older host, is neither a sign-in nor the caller's own client tool call.
-_SIGN_IN_TOOLS = frozenset({"connectors.ask_enable_connector", "ask_enable_connector"})
-
-
-def is_sign_in_tool(name: str) -> bool:
-    """Whether ``name`` is the client tool name of a connector sign-in, under either host's name."""
-    return name in _SIGN_IN_TOOLS
 
 
 @dataclass(frozen=True, slots=True, init=False)
@@ -61,10 +50,11 @@ class SignInAnswer:
         object.__setattr__(self, "denied", denied_ids)
 
 
-# TODO(sign-in-callback): accept ``agents.KeepCallbackOpen()``, the "keep it open" answer that
-# approval and client tool handlers share, once #71815 is on main.
-type SignInHandler = Callable[[OpenSignIn], SignInAnswer | Awaitable[SignInAnswer]]
-"""A plain or async function that answers a sign-in with a ``SignInAnswer``."""
+type _SignInHandler = Callable[
+    [OpenSignIn], SignInAnswer | KeepCallbackOpen | Awaitable[SignInAnswer | KeepCallbackOpen]
+]
+"""A plain or async function that answers a sign-in with a ``SignInAnswer``, or returns
+``agents.KeepCallbackOpen()`` to leave it open: the waiting call then returns ``Blocked`` on it."""
 
 
 def _ids(ids: Iterable[str], label: str) -> tuple[str, ...]:

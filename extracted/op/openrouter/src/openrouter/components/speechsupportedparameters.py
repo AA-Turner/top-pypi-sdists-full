@@ -17,8 +17,10 @@ from typing_extensions import NotRequired, TypedDict
 class SpeechSupportedParametersTypedDict(TypedDict):
     instructions: NotRequired[SpeechUnknownParameterTypedDict]
     response_format: NotRequired[SpeechEnumParameterTypedDict]
+    separate_tracks: NotRequired[SpeechUnknownParameterTypedDict]
     speed: NotRequired[SpeechRangeParameterTypedDict]
     r"""The accepted `speed` range. Absent: the provider documents no range; some providers still forward `speed`."""
+    stream_format: NotRequired[SpeechEnumParameterTypedDict]
     timestamp_granularities: NotRequired[SpeechEnumParameterTypedDict]
     voice: NotRequired[SpeechVoiceParameterTypedDict]
     r"""`enum` lists the documented voices in `values`; some providers also accept voice IDs not listed there (custom or cloned voices). `unknown` means the field is accepted but no voices are listed."""
@@ -29,8 +31,12 @@ class SpeechSupportedParameters(BaseModel):
 
     response_format: Optional[SpeechEnumParameter] = None
 
+    separate_tracks: Optional[SpeechUnknownParameter] = None
+
     speed: Optional[SpeechRangeParameter] = None
     r"""The accepted `speed` range. Absent: the provider documents no range; some providers still forward `speed`."""
+
+    stream_format: Optional[SpeechEnumParameter] = None
 
     timestamp_granularities: Optional[SpeechEnumParameter] = None
 
@@ -43,7 +49,9 @@ class SpeechSupportedParameters(BaseModel):
             [
                 "instructions",
                 "response_format",
+                "separate_tracks",
                 "speed",
+                "stream_format",
                 "timestamp_granularities",
                 "voice",
             ]

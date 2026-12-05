@@ -1,6 +1,6 @@
 [project]
 name = "autoware-carla-scenario"
-version = "30.9.35"
+version = "30.11.5"
 description = "CARLA scenario testing framework for Autoware"
 readme = "README.md"
 license = "Apache-2.0"
@@ -18,7 +18,7 @@ classifiers = [
     "Topic :: Scientific/Engineering",
 ]
 dependencies = [
-    "typesafe-carla>=0.8.15,<0.9; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
+    "typesafe-carla==0.11.2; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
     "pyxodr>=0.1.0",
     "lxml>=5.0",
     "opencv-python-headless>=4.8",
@@ -26,7 +26,7 @@ dependencies = [
     "pytest>=9.0.1",
     "mypy>=1.19.0",
     "python-dotenv>=1.2.2",
-    "simple-lanelet2>=1.2.3",
+    "simple-lanelet2>=1.4",
     "tqdm>=4.67.1",
     "hydra-core>=1.3.2",
     "omegaconf>=2.3.0",
@@ -89,6 +89,7 @@ hils-setup = [
 pack = ["carla-pack-registry>=0.5,<0.6"]
 agent = ["agent-skill-installer>=0.5.0,<0.6"]
 viewer = ["autoware-carla-scenario-rerun[viewer]>=0.3,<0.4"]
+mini-carla = ["mini-carla==0.11.2; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')"]
 
 [project.scripts]
 scenario = "autoware_carla_scenario.examples.run:main"

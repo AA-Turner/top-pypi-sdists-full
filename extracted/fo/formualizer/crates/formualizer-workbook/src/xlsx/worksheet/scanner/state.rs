@@ -12,6 +12,8 @@ pub(super) struct OpenCellState<'a> {
     pub raw_style: Option<Range<usize>>,
     pub literal_text: Cow<'a, str>,
     pub inline_text: emission::DisplayString<'a>,
+    /// Windowed scans: the open cell's start-tag facts.
+    pub start_tag: CellStartTag,
 }
 
 impl<'a> OpenCellState<'a> {
@@ -156,7 +158,14 @@ pub(super) struct SheetState<'a, const STRICT: bool> {
     pub index: Option<SourceIndex>,
     pub extent_cells: u64,
     pub families: shared::Families,
-    pub generated_children: generated::GeneratedChildren,
+    pub generated_arrays: generated::GeneratedChildren,
+    pub generated_data_tables: generated::GeneratedChildren,
+    /// The rows whose cells the index keeps; `None` keeps every row.
+    pub window: Option<RowWindow>,
+    /// Whether the open row's cells are indexed.
+    pub row_indexed: bool,
+    pub cell_tags: Vec<CellStartTag>,
+    pub unaddressed_rows: Vec<u32>,
 }
 
 impl<'a, const STRICT: bool> SheetState<'a, STRICT> {
@@ -198,8 +207,17 @@ impl<'a, const STRICT: bool> SheetState<'a, STRICT> {
             ),
             extent_cells: 0,
             families: shared::Families::default(),
-            generated_children: generated::GeneratedChildren::default(),
+            generated_arrays: generated::GeneratedChildren::default(),
+            generated_data_tables: generated::GeneratedChildren::default(),
+            window: None,
+            row_indexed: true,
+            cell_tags: Vec::new(),
+            unaddressed_rows: Vec::new(),
         }
+    }
+
+    pub fn generated_child_hint(&mut self, row: u32, col: u32) -> bool {
+        self.generated_arrays.contains(row, col) || self.generated_data_tables.contains(row, col)
     }
 
     pub fn finish(
@@ -227,15 +245,20 @@ impl<'a, const STRICT: bool> SheetState<'a, STRICT> {
             return Err(unsupported("tablePart count disagreement", "worksheet"));
         }
         // A collapsed outline may hide grouped rows that carry no `hidden` flag:
-        // treat every grouped row as hidden.
-        if self.outline_collapsed && !self.outline_rows.is_empty() {
-            self.hidden_rows.extend(self.outline_rows);
-            self.hidden_rows.sort_unstable();
-            self.hidden_rows.dedup();
-        }
+        // keep them separate as unprovable hidden rows while explicit hidden/ht=0
+        // rows are hydrated as manual row visibility.
+        let unprovable_hidden_rows = if self.outline_collapsed && !self.outline_rows.is_empty() {
+            let mut rows = self.outline_rows;
+            rows.sort_unstable();
+            rows.dedup();
+            rows
+        } else {
+            Vec::new()
+        };
         Ok(Scan {
             active_filters: self.active_filters,
             hidden_rows: self.hidden_rows,
+            unprovable_hidden_rows,
             rows_hidden_by_default: self.rows_hidden_by_default,
             has_dimension: self.dimension.is_some(),
             raw_dimension_span: self.raw_dimension_span,
@@ -244,6 +267,8 @@ impl<'a, const STRICT: bool> SheetState<'a, STRICT> {
             table_ids: self.table_ids,
             cells: self.cells,
             index: self.index,
+            cell_tags: self.cell_tags,
+            unaddressed_rows: self.unaddressed_rows,
             serialized: self.serialized,
             bounds: (self.max_row, self.max_col),
         })

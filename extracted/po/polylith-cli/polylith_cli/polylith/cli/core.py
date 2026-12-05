@@ -53,7 +53,7 @@ def check_command(strict: Annotated[bool, options.strict]=False, verbose: Annota
         raise Exit(code=1)
 
 @app.command('diff')
-def diff_command(since: Annotated[str, Option(help='Changed since a specific tag.')]='', short: Annotated[bool, options.short]=False, bricks: Annotated[bool, Option(help='Print changed bricks.')]=False, deps: Annotated[bool, Option(help='Print bricks that depend on changes. Use with --bricks.')]=False, teams: Annotated[bool, options.team]=False):
+def diff_command(since: Annotated[str, Option(help='Changed since a specific tag.')]='', short: Annotated[bool, options.short]=False, bricks: Annotated[bool, Option(help='Print changed bricks.')]=False, deps: Annotated[bool, Option(help='Print bricks that depend on changes.')]=False, teams: Annotated[bool, options.team]=False):
     """Shows changed bricks compared to the latest git tag."""
     options = {'short': short, 'bricks': bricks, 'deps': deps, 'teams': teams}
     commands.diff.run(since, options)

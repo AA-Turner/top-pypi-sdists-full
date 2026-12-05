@@ -31,8 +31,9 @@ from dynaconf.loaders.base import SourceMetadata
 from dynaconf.utils import missing, upperfy
 from dynaconf.utils.parse_conf import parse_conf_data
 
+from scalo._env_compat import is_utf8
 from scalo.config.env_value import env_value
-from scalo.config.file_layer import overlay
+from scalo.config.file_layer import note_key, overlay, warn_fold
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,13 +53,18 @@ class EnvLayer:
     empty_as_unset: bool = False
 
     def __post_init__(self) -> None:
+        keys: dict[str, str] = {}
         for name, key in self.env_map.items():
             parts = key.split(".")
             if not name or not key or any(not part for part in parts):
                 raise ValueError(f"env_map entry {name!r}: {key!r} is not a dotted config key")
+            warn_fold(keys.setdefault(key.upper(), key), key)
 
     def items(self, environ: Mapping[str, str]) -> dict[str, str]:
-        """Return ``{KEY__PATH: value}`` for every env var this layer reads from ``environ``."""
+        """Return ``{KEY__PATH: value}`` for every env var this layer reads from ``environ``.
+
+        A value that is not UTF-8 reads as unset, with a warning naming the variable.
+        """
         data: dict[str, str] = {}
         if self.prefix:
             head = f"{self.prefix.upper()}_"
@@ -67,12 +73,14 @@ class EnvLayer:
                     continue
                 key = name.removeprefix(head)
                 key = key.removeprefix("_")
-                if key:
+                if key and is_utf8(name, value):
                     data[key] = value
         else:
-            data.update((name, value) for name, value in environ.items() if name not in self.env_map)
+            data.update(
+                (name, value) for name, value in environ.items() if name not in self.env_map and is_utf8(name, value)
+            )
         for name, dotted in self.env_map.items():
-            if name in environ:
+            if name in environ and is_utf8(name, environ[name]):
                 data[dotted.upper().replace(".", "__")] = environ[name]
         if self.empty_as_unset:
             data = {key: value for key, value in data.items() if value != ""}
@@ -149,6 +157,7 @@ def _load(
         parsed = obj.filter_strategy(parsed)
     metadata = SourceMetadata(f"{env_loader.IDENTIFIER_PREFIX}_{identifier}", layer.prefix, "global")
     for name, value in _nest(parsed).items():
+        note_key(obj, name)
         # Dynaconf's set unsets a key for a top-level @del, which an overlay can't express.
         if not getattr(value, "_dynaconf_del", False):
             value = overlay(dict.get(obj.store, upperfy(name)), value)

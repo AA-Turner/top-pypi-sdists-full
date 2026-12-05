@@ -36,7 +36,7 @@ class EmailVerifyInput(TypedDict, total=False):
     allowFallbacks: NotRequired[bool]
     """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
     email: Required[str]
-    """The email address to verify (e.g. jane.doe@acme.com). Exactly one @, a dotted domain, no whitespace or angle brackets. Addresses on reserved, never-deliverable TLDs (.invalid, .test, .example, .localhost, .local, .internal, .blink) and HTML/JSON escape artifacts (a u003e prefix) are rejected locally with no charge."""
+    """The email address to verify (e.g. jane.doe@acme.com). Exactly one @, a dotted domain, no whitespace or angle brackets. Addresses on reserved, never-deliverable TLDs (.invalid, .test, .example, .localhost, .local, .internal, .blink) and HTML/JSON escape artifacts (a u003e prefix) are rejected locally with no charge. A malformed address is rejected by the input schema with no charge. Every returned verdict is billed, including an undeliverable one."""
     ignoreSources: NotRequired[list[str]]
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
@@ -121,8 +121,6 @@ class EmailNamespace:
 
         Find a person's work email address from their name and company domain.
 
-        Price: $0.0308 per request.
-
         Example:
             res = client.email.find(person={"domain": "google.com", "firstName": "Damien", "surname": "Neil"})
         """
@@ -139,13 +137,8 @@ class EmailNamespace:
     ) -> RunResult[EmailVerifyData]:
         """Email Verifier
 
-        Verify an email address for deliverability: a status verdict (good, risky,
-        or bad) with domain, mailbox, catch-all, disposable, and role signals plus a
-        confidence score. Malformed addresses are rejected by the input schema with
-        no charge; every syntactically valid address returns a billed verdict,
-        including undeliverable ones.
-
-        Price: $0.0066 per request.
+        Verify an email address: check whether it can receive mail, with a good,
+        risky, or bad verdict plus catch-all, disposable, and role signals.
 
         Example:
             res = client.email.verify(email="patrick@stripe.com")
@@ -169,8 +162,6 @@ class AsyncEmailNamespace:
 
         Find a person's work email address from their name and company domain.
 
-        Price: $0.0308 per request.
-
         Example:
             res = client.email.find(person={"domain": "google.com", "firstName": "Damien", "surname": "Neil"})
         """
@@ -187,13 +178,8 @@ class AsyncEmailNamespace:
     ) -> RunResult[EmailVerifyData]:
         """Email Verifier
 
-        Verify an email address for deliverability: a status verdict (good, risky,
-        or bad) with domain, mailbox, catch-all, disposable, and role signals plus a
-        confidence score. Malformed addresses are rejected by the input schema with
-        no charge; every syntactically valid address returns a billed verdict,
-        including undeliverable ones.
-
-        Price: $0.0066 per request.
+        Verify an email address: check whether it can receive mail, with a good,
+        risky, or bad verdict plus catch-all, disposable, and role signals.
 
         Example:
             res = client.email.verify(email="patrick@stripe.com")

@@ -273,6 +273,68 @@ def test_scene_changes_merge_onto_their_objects(monkeypatch, host_kind):
             view.flush()
 
 
+def test_batch_sends_each_change_in_order(backend, monkeypatch):
+    seen = []
+    call = backend.call
+
+    def record(op, args, binding):
+        if op == "View.flush":
+            seen.append(args["ops"])
+        return call(op, args, binding)
+
+    monkeypatch.setattr(backend, "call", record)
+    with vis.View.open("Status", vis.ui.heading("h", "Original")) as view:
+        with view.batch():
+            view["h"].set("First")
+            view["h"].set("Second")
+    assert seen == [
+        [
+            {"op": "set", "node_id": "h", "text": "First"},
+            {"op": "set", "node_id": "h", "text": "Second"},
+        ]
+    ]
+
+
+@pytest.mark.parametrize("alternating_level", [False, True])
+def test_adjacent_unbatched_sets_share_one_request_without_crossing_other_ops(
+    backend, monkeypatch, alternating_level
+):
+    seen = []
+    call = backend.call
+
+    def record(op, args, binding):
+        if op == "View.flush":
+            seen.append(args["ops"])
+        return call(op, args, binding)
+
+    monkeypatch.setattr(backend, "call", record)
+    monkeypatch.setattr(vis.View, "_since_ms", staticmethod(lambda _: 0.0))
+    with vis.View.open(
+        "Status", vis.ui.heading("h", "Original"), vis.ui.heading("other", "Other")
+    ) as view:
+        for i in range(400):
+            if alternating_level and i % 2 == 0:
+                view["h"].set(f"{i:03d}", level=2)
+            else:
+                view["h"].set(f"{i:03d}")
+        view.flush()
+        view["h"].set("First")
+        view["other"].set("Other")
+        view["h"].set("Last")
+        view.flush()
+    final = {"op": "set", "node_id": "h", "text": "399"}
+    if alternating_level:
+        final["level"] = 2
+    assert seen == [
+        [final],
+        [
+            {"op": "set", "node_id": "h", "text": "First"},
+            {"op": "set", "node_id": "other", "text": "Other"},
+            {"op": "set", "node_id": "h", "text": "Last"},
+        ],
+    ]
+
+
 def _canvas_fixture():
     path = Path(__file__).parents[2] / (
         "vis-contract/resources/vis-contract/fixtures/live-primitives.json"
@@ -354,12 +416,51 @@ def test_canvas_builds_and_updates_the_shared_board(monkeypatch, tmp_path, host_
             ),
             "url",
         ),
-        (lambda: vis.ui.canvas.edge("item", route="zigzag"), "route"),
     ],
 )
-def test_canvas_rejects_invalid_values_at_the_call(build, field):
-    with pytest.raises(ValueError, match=field):
-        build()
+def test_canvas_host_checks_declaration(build, field):
+    node = build()
+    if node.get("type") != "canvas":
+        node = vis.ui.canvas("board", [node])
+    with pytest.raises(AssertionError, match=field):
+        with vis.View.open("Canvas", node):
+            pass
+
+
+@pytest.mark.parametrize("host_kind", ["outside", "recorder"])
+@pytest.mark.parametrize(
+    "build, path",
+    [
+        (lambda: vis.ui.canvas("bad", flow="back"), "/flow"),
+        (lambda: vis.ui.table("bad", columns=[{"id": "a"}]), "/columns/0"),
+        (
+            lambda: vis.ui.timeline(
+                "bad", lanes=[{"id": "a", "label": "A", "start": 9, "end": 3}]
+            ),
+            "/lanes/0",
+        ),
+    ],
+)
+def test_view_open_reports_declaration_faults_not_the_builder(
+    monkeypatch, host_kind, build, path
+):
+    # The builder only makes the declaration. View.open is the validation
+    # boundary; the outside host and engine show a card for the invalid node.
+    # The strict recorder raises at that same boundary instead.
+    node = build()
+    if host_kind == "recorder":
+        with pytest.raises(AssertionError, match=path):
+            vis.View.open("Status", node)
+    else:
+        with vis.View.open("Status", node) as view:
+            card = view.state()["nodes"][0]
+        assert card["type"] == "status"
+        assert path in card["text"]
+
+
+def test_canvas_edge_checks_its_own_shape():
+    with pytest.raises(ValueError, match="route"):
+        vis.ui.canvas.edge("item", route="zigzag")
 
 
 @pytest.mark.parametrize(
@@ -388,10 +489,12 @@ def test_canvas_edge_refuses_a_second_source():
         vis.ui.canvas.edge("item", **{"from": "other"})
 
 
-def test_canvas_item_builder_rejects_host_only_picture_bytes():
+def test_canvas_host_rejects_host_only_picture_bytes():
     picture = {"alt": "Board", "media_type": "image/png", "bytes": 32}
-    with pytest.raises(ValueError, match=r"/cards/0/picture/bytes .*\(readOnly\)"):
-        vis.ui.canvas.card("n", "Board", picture=picture)
+    card = vis.ui.canvas.card("n", "Board", picture=picture)
+    with pytest.raises(AssertionError, match=r"/cards/0/picture/bytes .*\(readOnly\)"):
+        with vis.View.open("Canvas", vis.ui.canvas("board", [card])):
+            pass
 
 
 @pytest.mark.parametrize(
@@ -410,26 +513,21 @@ def test_canvas_item_builder_rejects_host_only_picture_bytes():
         ),
     ],
 )
-def test_canvas_item_builder_reports_the_raw_canvas_fault(kind, spec, path):
-    item = {"id": "n", "title": "Board", "kind": kind, **spec}
-    expected = _contracts.live_node_fault(
-        {"id": "n", "type": "canvas", "cards": [item]}
-    )
-    assert expected is not None and expected.startswith(f"node n /cards/0/{path} - ")
-    with pytest.raises(ValueError) as error:
-        getattr(vis.ui.canvas, kind)("n", "Board", **spec)
-    assert str(error.value) == expected
+def test_canvas_host_reports_the_raw_canvas_fault(kind, spec, path):
+    item = getattr(vis.ui.canvas, kind)("n", "Board", **spec)
+    with pytest.raises(AssertionError, match=f"node n /cards/0/{path} - "):
+        with vis.View.open("Canvas", vis.ui.canvas("n", [item])):
+            pass
 
 
-def test_canvas_checks_an_edited_builder_value():
+def test_canvas_host_checks_an_edited_builder_value():
     canvas = vis.ui.canvas
     edge = canvas.edge("source", route="curve")
     card = canvas.card("target", "Target", after=edge)
     edge["route"] = "zigzag"
-    with pytest.raises(ValueError, match=r"/cards/0/edges/0/route"):
-        canvas("board", [card])
-    with pytest.raises(ValueError, match=r"/cards/0/edges/0/route"):
-        canvas.card("target", "Target", after=edge)
+    with pytest.raises(AssertionError, match=r"/cards/0/edges/0/route"):
+        with vis.View.open("Canvas", canvas("board", [card])):
+            pass
 
 
 @pytest.mark.parametrize("host_kind", ["outside", "recorder"])
@@ -1077,14 +1175,14 @@ def _fixture_timeline():
     return next(node for node in nodes if node["type"] == "timeline")
 
 
-def test_timeline_builder_makes_a_contract_node_and_refuses_bad_lanes():
-    from blockether.vis._contracts import problems
-
-    node = vis.ui.timeline(
-        "jobs", lanes=[{"id": "a", "label": "A", "start": 5}], label="Jobs"
-    )
-    assert problems("view", "component", node) == []
-    assert node["lanes"] == [{"id": "a", "label": "A", "tone": "idle", "start": 5}]
+def test_timeline_host_fills_defaults_and_checks_the_lanes():
+    lane = {"id": "a", "label": "A", "start": 5}
+    node = vis.ui.timeline("jobs", lanes=[lane], label="Jobs")
+    assert node["lanes"] == [lane]
+    with vis.View.open("Jobs", node) as view:
+        kept = view.state()["nodes"][0]
+        _contracts.validate("view", "component", kept)
+        assert kept["lanes"] == [dict(lane, tone="idle")]
     for lanes, reason in (
         ([{"id": "a", "label": "A", "start": 9, "end": 3}], "ends before it starts"),
         (
@@ -1096,11 +1194,13 @@ def test_timeline_builder_makes_a_contract_node_and_refuses_bad_lanes():
         ),
         ([{"id": "a", "label": "A", "start": 1.5}], "expected integer, got number"),
         ([{"id": "a", "label": "A", "start": True}], "expected integer, got boolean"),
-        ([{"id": "a", "start": 1}], "label is missing"),
-        ("a", "list of maps"),
+        ([{"id": "a", "start": 1}], 'missing required property "label"'),
+        (["a"], "string"),
     ):
-        with pytest.raises(ValueError, match=reason):
-            vis.ui.timeline("jobs", lanes=lanes)
+        node = vis.ui.timeline("jobs", lanes=lanes)
+        with pytest.raises(AssertionError, match=reason):
+            with vis.View.open("Jobs", node):
+                pass
 
 
 @pytest.mark.parametrize("host_kind", ["outside", "recorder"])
@@ -1149,7 +1249,7 @@ def test_timeline_hosts_refuse_what_the_engine_refuses(monkeypatch, host_kind):
         "Jobs", *[vis.ui.timeline("jobs", lanes=[])], flush_ms=0
     ) as view:
         jobs = view["jobs"]
-        with pytest.raises(ValueError, match="ends before it starts"):
+        with pytest.raises(RuntimeError, match="ends before it starts"):
             jobs.set("a", "A", 9, end=3)
         for op in (
             {"lanes": [late]},
@@ -1162,7 +1262,7 @@ def test_timeline_hosts_refuse_what_the_engine_refuses(monkeypatch, host_kind):
             jobs._op("set", lanes=[late])
             view.flush()
     # An opened view shows the node as an error card; the recorder fails on it.
-    bad = [{"id": "j", "type": "timeline", "lanes": [late]}]
+    bad = [vis.ui.timeline("j", lanes=[late])]
     if host_kind == "recorder":
         with pytest.raises(AssertionError, match="ends before it starts"):
             vis.View.open("Jobs", *bad, flush_ms=0)

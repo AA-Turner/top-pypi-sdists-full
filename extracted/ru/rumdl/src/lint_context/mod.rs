@@ -40,7 +40,7 @@ use crate::inline_config::InlineConfig;
 use crate::rules::front_matter_utils::FrontMatterUtils;
 use crate::utils::code_block_utils::{CodeBlockDetail, CodeBlockUtils};
 use crate::utils::range_utils::byte_to_char_count;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -406,15 +406,17 @@ pub struct LintContext<'a> {
     document_anchors_cache: OnceLock<anchors::DocumentAnchors>,
     link_destinations_cache: OnceLock<link_destinations::LinkDestinations>,
     html_comment_links_cache: OnceLock<Vec<comment_links::CommentLink>>,
-    links: Vec<ParsedLink<'a>>,                                   // Pre-parsed links
-    rendered_link_ends_cache: OnceLock<Vec<usize>>,               // Prefix maxima for containment queries
-    parsed_link_ranges: Vec<(usize, usize)>,                      // Native links, without undefined-reference fallbacks
-    images: Vec<ParsedImage<'a>>,                                 // Pre-parsed images
-    unresolved_links: Vec<ParsedLink<'a>>, // Reference candidates with no definition (literal text)
-    unresolved_images: Vec<ParsedImage<'a>>, // Image reference candidates with no definition (literal text)
-    broken_links: Vec<BrokenLinkInfo>,     // Broken/undefined references
-    footnote_refs: Vec<FootnoteRef>,       // Pre-parsed footnote references
-    reference_defs: Vec<ReferenceDef>,     // Reference definitions
+    links: Vec<ParsedLink<'a>>,                     // Pre-parsed links
+    rendered_link_ends_cache: OnceLock<Vec<usize>>, // Prefix maxima for containment queries
+    parsed_link_ranges: Vec<(usize, usize)>,        // Native links, without undefined-reference fallbacks
+    images: Vec<ParsedImage<'a>>,                   // Pre-parsed images
+    unresolved_links: Vec<ParsedLink<'a>>,          // Reference candidates with no definition (literal text)
+    unresolved_images: Vec<ParsedImage<'a>>,        // Image reference candidates with no definition (literal text)
+    broken_links: Vec<BrokenLinkInfo>,              // Broken/undefined references
+    footnote_definition_labels: Vec<String>,
+    resolved_footnote_labels: OnceLock<HashSet<String>>,
+    footnote_refs: Vec<FootnoteRef>,   // Pre-parsed footnote references
+    reference_defs: Vec<ReferenceDef>, // Reference definitions
     reference_defs_map: OnceLock<HashMap<String, usize>>, // Lowercase ID -> index in reference_defs of the definition links resolve to
     definition_candidates: Vec<link_parser::DefinitionCandidate>, // Definitions links may resolve to, in source order
     body_definitions: OnceLock<Vec<usize>>, // Indices into definition_candidates of the body definitions, first per label
@@ -433,6 +435,7 @@ pub struct LintContext<'a> {
     html_tags_cache: OnceLock<Arc<Vec<HtmlTag>>>,                 // Lazy-loaded HTML tags
     jsx_component_tags_cache: OnceLock<Arc<Vec<HtmlTag>>>, // Lazy-loaded JSX component tags (shares the html_tags parse)
     source_emphasis: Vec<SourceEmphasisSpan>,
+    mdx_sentence_delimiters: Option<Vec<(usize, usize, usize)>>,
     emphasis_spans_cache: OnceLock<Arc<Vec<EmphasisSpan>>>, // Lazy-loaded emphasis spans
     bare_urls_cache: OnceLock<Arc<Vec<BareUrl>>>,           // Lazy-loaded bare URLs
     has_mixed_list_nesting_cache: OnceLock<bool>, // Cached result for mixed ordered/unordered list nesting detection
@@ -664,6 +667,9 @@ impl<'a> LintContext<'a> {
         // via front_matter_end_line().
         #[allow(clippy::disallowed_methods)]
         let front_matter_end = FrontMatterUtils::get_front_matter_end_line(content);
+        // The delimiter line is 1-indexed, so indexing the offsets at that
+        // number gives the first body byte (or byte zero without front matter).
+        let body_start = line_offsets.get(front_matter_end).copied().unwrap_or(content.len());
 
         // Complete proof facts take precedence over a guard handoff. Both
         // must address these exact bytes, even for internal release callers.
@@ -697,7 +703,21 @@ impl<'a> LintContext<'a> {
         let rejected_definition_ranges = parse_result.rejected_definition_ranges;
         let list_items = parse_result.list_items;
         let mut code_span_ranges = parse_result.code_spans;
-        let code_block_details = parse_result.code_block_details;
+        let mut mdx_context = if flavor == MarkdownFlavor::MDX {
+            mdx::MdxContext::parse(content, body_start)
+        } else {
+            None
+        };
+        // Native MDX sees fenced code in JSX children where CommonMark sees
+        // raw HTML. Establish code ownership before classifying comments and
+        // containers, so all of the byte ranges and per-fence metadata agree.
+        let code_block_details = if let Some(mdx) = &mut mdx_context {
+            code_blocks.clone_from(&mdx.code_blocks);
+            code_span_ranges.clone_from(&mdx.code_spans);
+            mdx.take_code_block_details(content, parse_result.code_block_details)
+        } else {
+            parse_result.code_block_details
+        };
         let strong_spans = parse_result.strong_spans;
         let line_to_list = parse_result.line_to_list;
         let list_start_values = parse_result.list_start_values;
@@ -731,8 +751,8 @@ impl<'a> LintContext<'a> {
             let comment_code_ranges: Vec<(usize, usize)> = code_block_details
                 .iter()
                 .map(|detail| (detail.start, detail.end))
+                .chain(mdx_context.iter().flat_map(mdx::MdxContext::javascript_ranges))
                 .collect();
-            let body_start = line_offsets.get(front_matter_end).copied().unwrap_or(content.len());
             let comments = crate::utils::skip_context::scan_html_comments(
                 content,
                 &code_span_ranges,
@@ -822,13 +842,10 @@ impl<'a> LintContext<'a> {
                     })
                     .collect()
             })
+            .chain(mdx_context.iter().flat_map(mdx::MdxContext::javascript_ranges))
             .collect();
-        // Front matter is data, not markdown: a `<!--` in a YAML value would
-        // otherwise pair with a `-->` in the body and hide everything between
-        // them from every rule. `front_matter_end` is the 1-indexed closing
-        // delimiter line, so the body starts at the line after it, and a
-        // document without front matter starts at byte 0.
-        let body_start = line_offsets.get(front_matter_end).copied().unwrap_or(content.len());
+        // Start after front matter so a comment-shaped YAML value cannot pair
+        // with a delimiter in the Markdown body.
         let html_comment_scan = profile_section!(
             "HTML comment ranges",
             profile,
@@ -919,7 +936,7 @@ impl<'a> LintContext<'a> {
         let (jsx_expression_ranges, mdx_comment_ranges) = profile_section!(
             "JSX/MDX detection",
             profile,
-            flavor_detection::detect_jsx_and_mdx_comments(content, &mut lines, flavor, &code_blocks)
+            flavor_detection::detect_jsx_and_mdx_comments(content, &mut lines, flavor, &code_blocks, body_start)
         );
 
         // Detect `<div markdown>`-style HTML blocks (grid cards, etc.) regardless of flavor.
@@ -932,16 +949,9 @@ impl<'a> LintContext<'a> {
             flavor_detection::detect_markdown_html_blocks(&mut lines, &containers)
         );
 
-        let mdx_context = if flavor == MarkdownFlavor::MDX {
-            mdx::MdxContext::parse(content, &lines)
-        } else {
-            None
-        };
         let mdx_esm_ranges = mdx_context.as_ref().map_or_else(Vec::new, |mdx| mdx.esm.clone());
         let (jsx_expression_ranges, mdx_comment_ranges) = if let Some(mdx) = &mdx_context {
             mdx.apply_lines(&mut lines);
-            code_blocks.clone_from(&mdx.code_blocks);
-            code_span_ranges.clone_from(&mdx.code_spans);
             (mdx.expressions.clone(), mdx.comments.clone())
         } else {
             (jsx_expression_ranges, mdx_comment_ranges)
@@ -1002,10 +1012,11 @@ impl<'a> LintContext<'a> {
         // footnotes, but the code block detector may still mark 4-space-indented
         // footnote continuation lines as indented code blocks.
 
+        let mut footnote_definition_labels = Vec::new();
         let footnote_code_blocks = profile_section!(
             "Footnote definitions",
             profile,
-            detect_footnote_definitions(content, &mut lines, &line_offsets)
+            detect_footnote_definitions(content, &mut lines, &line_offsets, &mut footnote_definition_labels)
         );
 
         // Filter code_blocks to remove false positives from footnote continuation content.
@@ -1079,10 +1090,9 @@ impl<'a> LintContext<'a> {
             code_blocks = new_code_blocks;
         }
 
-        // Filter code_blocks for MDX JSX blocks (same pattern as MkDocs above).
-        // detect_jsx_blocks already corrected LineInfo.in_code_block for indented content
-        // inside JSX component blocks, but code_blocks byte ranges need updating too.
-        if flavor.supports_jsx() {
+        // JSX recovery also needs to reflect its line corrections in the code
+        // ranges. The native parse already has the exact ranges.
+        if flavor.supports_jsx() && mdx_context.is_none() {
             let mut new_code_blocks = Vec::with_capacity(code_blocks.len());
             for &(start, end) in &code_blocks {
                 let start_line = line_offsets
@@ -1447,7 +1457,7 @@ impl<'a> LintContext<'a> {
             let extra = profile_section!(
                 "MkDocs code spans",
                 profile,
-                element_parsers::scan_mkdocs_container_code_spans(content, &lines, &code_span_ranges,)
+                element_parsers::container_code_spans(flavor, content, &lines, &code_span_ranges)
             );
             if !extra.is_empty() {
                 inline_code_ranges.extend(extra);
@@ -1463,7 +1473,7 @@ impl<'a> LintContext<'a> {
             let extra = profile_section!(
                 "MDX JSX code spans",
                 profile,
-                element_parsers::scan_jsx_block_code_spans(content, &lines, &code_span_ranges)
+                element_parsers::container_code_spans(flavor, content, &lines, &code_span_ranges)
             );
             if !extra.is_empty() {
                 inline_code_ranges.extend(extra);
@@ -1654,13 +1664,26 @@ impl<'a> LintContext<'a> {
                 if char_frequency.pipe_count == 0 {
                     Vec::new()
                 } else {
+                    let mdx_table_lines = if flavor == MarkdownFlavor::MDX {
+                        crate::utils::table_utils::TableUtils::mdx_table_lines(
+                            content,
+                            &content_lines,
+                            &lines,
+                            &line_offsets,
+                            &list_items,
+                            &mdx_comment_ranges,
+                            mdx_context.is_none().then_some(jsx_expression_ranges.as_slice()),
+                        )
+                    } else {
+                        Vec::new()
+                    };
                     crate::utils::table_utils::TableUtils::find_table_blocks_with_layout(
                         &content_lines,
                         &line_offsets,
                         &code_blocks,
                         &inline_code_ranges,
                         &html_comment_ranges,
-                        &mdx_comment_ranges,
+                        &mdx_table_lines,
                         flavor,
                         &lazy_text,
                         &list_items,
@@ -1969,6 +1992,8 @@ impl<'a> LintContext<'a> {
                 broken_links,
                 footnote_refs,
                 reference_defs,
+                footnote_definition_labels,
+                resolved_footnote_labels: OnceLock::new(),
                 reference_defs_map: OnceLock::new(),
                 definition_candidates,
                 body_definitions: OnceLock::new(),
@@ -1991,6 +2016,9 @@ impl<'a> LintContext<'a> {
                 html_tags_cache: OnceLock::new(),
                 jsx_component_tags_cache: OnceLock::new(),
                 source_emphasis: emphasis_spans,
+                mdx_sentence_delimiters: mdx_context
+                    .as_mut()
+                    .map(|mdx| std::mem::take(&mut mdx.sentence_delimiters)),
                 emphasis_spans_cache: OnceLock::new(),
                 bare_urls_cache: OnceLock::new(),
                 has_mixed_list_nesting_cache: OnceLock::new(),
@@ -2352,6 +2380,26 @@ impl<'a> LintContext<'a> {
             .expect("HTML parse populates jsx_component_tags_cache")
     }
 
+    pub(crate) fn sentence_emphasis(&self) -> crate::utils::sentence_utils::SentenceEmphasis {
+        if let Some(spans) = &self.mdx_sentence_delimiters {
+            // JSX children can span tag lines and soft breaks. The native MDX
+            // tree gives their exact delimiter positions in the source.
+            let mut index = crate::utils::sentence_utils::SentenceEmphasis::default();
+            for &(start, end, width) in spans {
+                index.add_span(start, end, width);
+            }
+            return index;
+        }
+        element_parsers::sentence_emphasis(
+            self.flavor,
+            self.content,
+            &self.lines,
+            self.source_emphasis_spans(),
+            self.reference_definitions(),
+            &self.footnote_definition_labels,
+        )
+    }
+
     pub(crate) fn source_emphasis_spans(&self) -> &[SourceEmphasisSpan] {
         &self.source_emphasis
     }
@@ -2554,6 +2602,15 @@ impl<'a> LintContext<'a> {
         self.line_index().multi_line_range(start_line, end_line)
     }
 
+    /// Source lines on which the native Markdown parser opens a pipe table.
+    pub(crate) fn pipe_table_header_lines(&self) -> impl Iterator<Item = usize> + '_ {
+        self.parser_table_ranges.iter().filter_map(|&(start, _)| {
+            let line = self.line_number_at_offset(start);
+            let info = self.line_info(line)?;
+            (!info.in_front_matter && !info.in_code_block && !info.in_markdown_span).then_some(line)
+        })
+    }
+
     /// Native parser span for a table opening on this 1-indexed source line.
     /// The scanner may own fewer rows than the parser (for example a final
     /// pipe-less GFM row). Reordering rules must not rewrite just that subset.
@@ -2659,6 +2716,19 @@ impl<'a> LintContext<'a> {
     /// Parsed footnote references in document order.
     pub fn footnote_references(&self) -> &[FootnoteRef] {
         &self.footnote_refs
+    }
+
+    /// Case-folded labels of footnotes the document parser resolved. Its event
+    /// labels already have Markdown whitespace normalized.
+    pub(crate) fn spacing_footnote_labels(&self, sentence_double_space: bool) -> Option<&HashSet<String>> {
+        (sentence_double_space && !self.footnote_definition_labels.is_empty()).then(|| {
+            self.resolved_footnote_labels.get_or_init(|| {
+                self.footnote_definition_labels
+                    .iter()
+                    .map(|id| unicase::UniCase::new(id).to_folded_case())
+                    .collect()
+            })
+        })
     }
 
     /// Parsed reference definitions in document order.
@@ -3613,6 +3683,7 @@ fn detect_footnote_definitions(
     content: &str,
     lines: &mut [types::LineInfo],
     line_offsets: &[usize],
+    labels: &mut Vec<String>,
 ) -> Vec<(usize, usize)> {
     use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
 
@@ -3632,7 +3703,8 @@ fn detect_footnote_definitions(
 
     for (event, range) in parser {
         match event {
-            Event::Start(Tag::FootnoteDefinition(_)) => {
+            Event::Start(Tag::FootnoteDefinition(id)) => {
+                labels.push(id.into_string());
                 in_footnote = true;
                 footnote_ranges.push((range.start, range.end));
             }

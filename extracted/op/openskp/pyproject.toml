@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "openskp"
-version = "1.7.0"
+version = "1.8.0"
 description = "Open-source SketchUp (.skp) binary file parser, writer, and converter — extract geometry, metadata, layers, and materials; create and edit .skp files; convert to GLB, OBJ, STL, PLY, DXF, and IFC4"
 readme = "README.md"
 license = "MIT"
@@ -55,22 +55,25 @@ textures = [
 fragments = [
     "flatbuffers>=24.0",
 ]
+parquet = [
+    "pyarrow>=14.0",
+]
 
 [project.urls]
-Homepage = "https://github.com/iamahsanmehmood/openskp"
+Homepage = "https://openskp.com"
 Documentation = "https://iamahsanmehmood.github.io/openskp/docs/"
 Repository = "https://github.com/iamahsanmehmood/openskp"
 Issues = "https://github.com/iamahsanmehmood/openskp/issues"
 Changelog = "https://github.com/iamahsanmehmood/openskp/blob/main/CHANGELOG.md"
 
 [project.scripts]
-openskp = "openskp.__init__:main"
+openskp = "openskp.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-openskp = ["_scaffold/*.skp", "_fragments_fb/*.fbs", "py.typed"]
+openskp = ["_fragments_fb/*.fbs", "export/*.json", "py.typed"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

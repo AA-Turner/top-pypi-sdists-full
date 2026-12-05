@@ -2503,8 +2503,6 @@ class CompanyEnrichmentNamespace:
         history, web traffic, social following, offices, technologies and open jobs
         from a domain, a LinkedIn company URL, or an Aviato company id.
 
-        Price: $0.18 per request.
-
         Example:
             res = client.company_enrichment.aviato(domain="posthog.com")
         """
@@ -2524,8 +2522,6 @@ class CompanyEnrichmentNamespace:
         Get one company's financing and ownership status, latest deal, total
         funding, investor and acquisition counts, revenue estimate and every funding
         round from a domain, a LinkedIn company URL, or an Aviato company id.
-
-        Price: $0.12 per request.
 
         Example:
             res = client.company_enrichment.aviato_financials(domain="posthog.com")
@@ -2547,8 +2543,6 @@ class CompanyEnrichmentNamespace:
         Crunchbase profiles and an Aviato person id for Person Enrichment - Aviato,
         from a domain, a LinkedIn company URL, or an Aviato company id.
 
-        Price: $0.012 per request.
-
         Example:
             res = client.company_enrichment.aviato_founders(domain="posthog.com")
         """
@@ -2568,8 +2562,6 @@ class CompanyEnrichmentNamespace:
         List one company's funding rounds with stage, date, amount raised, valuation
         where known, and the firms and individuals that led or joined each round,
         from a domain, a LinkedIn company URL, or an Aviato company id.
-
-        Price: $0.012 per request.
 
         Example:
             res = client.company_enrichment.aviato_funding_rounds(domain="posthog.com")
@@ -2591,8 +2583,6 @@ class CompanyEnrichmentNamespace:
         to yearly follower growth and the follower history behind it from a domain,
         a LinkedIn company URL, or an Aviato company id.
 
-        Price: $0.06 per request.
-
         Example:
             res = client.company_enrichment.aviato_social_metrics(domain="posthog.com")
         """
@@ -2613,8 +2603,6 @@ class CompanyEnrichmentNamespace:
         sources, top visitor countries and monthly visit history from a domain, a
         LinkedIn company URL, or an Aviato company id.
 
-        Price: $0.036 per request.
-
         Example:
             res = client.company_enrichment.aviato_web_traffic(domain="posthog.com")
         """
@@ -2632,8 +2620,6 @@ class CompanyEnrichmentNamespace:
         """Company Enrichment - Crustdata
 
         Enrich a company by domain, name, LinkedIn URL, or Crustdata identifier.
-
-        Price: $0.096 per request.
 
         Example:
             res = client.company_enrichment.crustdata(companyDomain="posthog.com")
@@ -2657,8 +2643,6 @@ class CompanyEnrichmentNamespace:
         and turnover, workforce breakdowns by seniority, function and tenure, and
         monthly headcount history.
 
-        Price: $0.00006 per request plus $0.048 per result (maximum $0.04806).
-
         Example:
             res = client.company_enrichment.datalegion(domain="hubspot.com")
         """
@@ -2678,8 +2662,6 @@ class CompanyEnrichmentNamespace:
         Enrich one company into firmographics, industry classification, headcount,
         revenue band and social profiles from a domain, a company name, or a Lusha
         company id.
-
-        Price: $0.084 per request.
 
         Example:
             res = client.company_enrichment.lusha(domain="posthog.com")
@@ -2701,8 +2683,6 @@ class CompanyEnrichmentNamespace:
         classification, and People Data Labs' headcount growth, tenure and churn
         series from a domain or a company name.
 
-        Price: $0.12 per request.
-
         Example:
             res = client.company_enrichment.peopledatalabs(domain="posthog.com")
         """
@@ -2722,8 +2702,6 @@ class CompanyEnrichmentNamespace:
         Enrich one company into firmographics, funding history, technology stack,
         open roles and headquarters contact details from a website, a company name,
         or a LinkedIn page.
-
-        Price: $0.066 per request.
 
         Example:
             res = client.company_enrichment.prospeo(companyWebsite="stripe.com")
@@ -2752,8 +2730,6 @@ class AsyncCompanyEnrichmentNamespace:
         history, web traffic, social following, offices, technologies and open jobs
         from a domain, a LinkedIn company URL, or an Aviato company id.
 
-        Price: $0.18 per request.
-
         Example:
             res = client.company_enrichment.aviato(domain="posthog.com")
         """
@@ -2773,8 +2749,6 @@ class AsyncCompanyEnrichmentNamespace:
         Get one company's financing and ownership status, latest deal, total
         funding, investor and acquisition counts, revenue estimate and every funding
         round from a domain, a LinkedIn company URL, or an Aviato company id.
-
-        Price: $0.12 per request.
 
         Example:
             res = client.company_enrichment.aviato_financials(domain="posthog.com")
@@ -2796,8 +2770,6 @@ class AsyncCompanyEnrichmentNamespace:
         Crunchbase profiles and an Aviato person id for Person Enrichment - Aviato,
         from a domain, a LinkedIn company URL, or an Aviato company id.
 
-        Price: $0.012 per request.
-
         Example:
             res = client.company_enrichment.aviato_founders(domain="posthog.com")
         """
@@ -2817,8 +2789,6 @@ class AsyncCompanyEnrichmentNamespace:
         List one company's funding rounds with stage, date, amount raised, valuation
         where known, and the firms and individuals that led or joined each round,
         from a domain, a LinkedIn company URL, or an Aviato company id.
-
-        Price: $0.012 per request.
 
         Example:
             res = client.company_enrichment.aviato_funding_rounds(domain="posthog.com")
@@ -2840,8 +2810,6 @@ class AsyncCompanyEnrichmentNamespace:
         to yearly follower growth and the follower history behind it from a domain,
         a LinkedIn company URL, or an Aviato company id.
 
-        Price: $0.06 per request.
-
         Example:
             res = client.company_enrichment.aviato_social_metrics(domain="posthog.com")
         """
@@ -2862,8 +2830,6 @@ class AsyncCompanyEnrichmentNamespace:
         sources, top visitor countries and monthly visit history from a domain, a
         LinkedIn company URL, or an Aviato company id.
 
-        Price: $0.036 per request.
-
         Example:
             res = client.company_enrichment.aviato_web_traffic(domain="posthog.com")
         """
@@ -2881,8 +2847,6 @@ class AsyncCompanyEnrichmentNamespace:
         """Company Enrichment - Crustdata
 
         Enrich a company by domain, name, LinkedIn URL, or Crustdata identifier.
-
-        Price: $0.096 per request.
 
         Example:
             res = client.company_enrichment.crustdata(companyDomain="posthog.com")
@@ -2906,8 +2870,6 @@ class AsyncCompanyEnrichmentNamespace:
         and turnover, workforce breakdowns by seniority, function and tenure, and
         monthly headcount history.
 
-        Price: $0.00006 per request plus $0.048 per result (maximum $0.04806).
-
         Example:
             res = client.company_enrichment.datalegion(domain="hubspot.com")
         """
@@ -2927,8 +2889,6 @@ class AsyncCompanyEnrichmentNamespace:
         Enrich one company into firmographics, industry classification, headcount,
         revenue band and social profiles from a domain, a company name, or a Lusha
         company id.
-
-        Price: $0.084 per request.
 
         Example:
             res = client.company_enrichment.lusha(domain="posthog.com")
@@ -2950,8 +2910,6 @@ class AsyncCompanyEnrichmentNamespace:
         classification, and People Data Labs' headcount growth, tenure and churn
         series from a domain or a company name.
 
-        Price: $0.12 per request.
-
         Example:
             res = client.company_enrichment.peopledatalabs(domain="posthog.com")
         """
@@ -2971,8 +2929,6 @@ class AsyncCompanyEnrichmentNamespace:
         Enrich one company into firmographics, funding history, technology stack,
         open roles and headquarters contact details from a website, a company name,
         or a LinkedIn page.
-
-        Price: $0.066 per request.
 
         Example:
             res = client.company_enrichment.prospeo(companyWebsite="stripe.com")

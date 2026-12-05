@@ -18,6 +18,7 @@ from tkv.runtime._autotune_dispatch import (
     _mtp_target_waves,
     _seq_len_bucket,
     mtp_verify_closed_form_splits,
+    window_split_cap,
 )
 from tkv.runtime._autotune_mtp_cache import (
     _load_cached_mtp_table,
@@ -273,6 +274,9 @@ def _resolve_mtp_pick(
     H = int(wrapper._core._num_kv_heads)
     waves = _mtp_target_waves()
     splits = mtp_verify_closed_form_splits(num_seqs, H, wrapper._num_sms, waves)
+    filled = splits
+    window = getattr(getattr(wrapper, "_core", None), "_sliding_window", 0)
+    splits = window_split_cap(splits, int(window or 0))
     _emit_mtp_pick(
         wrapper,
         fp,
@@ -281,7 +285,7 @@ def _resolve_mtp_pick(
         "closed-form",
         splits,
         f"seq_len={max_seq_len} autotune_on={autotune_on} capturing={_stream_capturing()} "
-        f"target_waves={waves} coverage=closed-form {tw} "
+        f"target_waves={waves} coverage=closed-form window_cap={filled}->{splits} {tw} "
         f"tile_tokens={shared_tt}",
         page_size=_page_size_of(kv_cache),
     )

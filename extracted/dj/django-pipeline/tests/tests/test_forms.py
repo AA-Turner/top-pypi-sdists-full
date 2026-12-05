@@ -1,7 +1,7 @@
-from django import get_version as django_version
 from django.forms import Media
 from django.test import TestCase
 
+from pipeline.collector import default_collector
 from pipeline.forms import PipelineFormMedia
 
 from ..utils import pipeline_settings
@@ -43,6 +43,11 @@ from ..utils import pipeline_settings
 class PipelineFormMediaTests(TestCase):
     """Unit tests for pipeline.forms.PipelineFormMedia."""
 
+    def setUp(self) -> None:
+        super().setUp()
+
+        default_collector.collect()
+
     @pipeline_settings(PIPELINE_ENABLED=True)
     def test_css_packages_with_pipeline_enabled(self):
         """Testing PipelineFormMedia.css_packages with PIPELINE_ENABLED=True"""
@@ -71,8 +76,7 @@ class PipelineFormMediaTests(TestCase):
         )
         self.assertEqual(MyMedia.css, media._css)
         expected_regex = [
-            r'<link href="{}"( type="text/css")? media="all" '
-            'rel="stylesheet"( /)?>'.format(path)
+            f'<link href="{path}"( type="text/css")? media="all" rel="stylesheet"( /)?>'
             for path in (
                 "/static/extra1.css",
                 "/static/extra2.css",
@@ -116,8 +120,7 @@ class PipelineFormMediaTests(TestCase):
         self.assertEqual(MyMedia.css, media._css)
 
         expected_regex = [
-            '<link href="{}"( type="text/css")? media="all" '
-            'rel="stylesheet"( /)?>'.format(path)
+            f'<link href="{path}"( type="text/css")? media="all" rel="stylesheet"( /)?>'
             for path in (
                 "/static/extra1.css",
                 "/static/extra2.css",
@@ -140,13 +143,6 @@ class PipelineFormMediaTests(TestCase):
             js_packages = ("scripts1", "scripts2")
             js = ("extra1.js", "extra2.js")
 
-        media = Media(MyMedia)
-
-        if django_version() < "3.1":
-            script_tag = '<script type="text/javascript" src="%s"></script>'
-        else:
-            script_tag = '<script src="%s"></script>'
-
         self.assertEqual(
             MyMedia.js,
             [
@@ -156,7 +152,11 @@ class PipelineFormMediaTests(TestCase):
                 "/static/scripts2.min.js",
             ],
         )
+
+        media = Media(MyMedia)
         self.assertEqual(MyMedia.js, media._js)
+
+        script_tag = '<script src="%s"></script>'
         self.assertEqual(
             media.render_js(),
             [
@@ -178,13 +178,6 @@ class PipelineFormMediaTests(TestCase):
             js_packages = ("scripts1", "scripts2")
             js = ("extra1.js", "extra2.js")
 
-        media = Media(MyMedia)
-
-        if django_version() < "3.1":
-            script_tag = '<script type="text/javascript" src="%s"></script>'
-        else:
-            script_tag = '<script src="%s"></script>'
-
         self.assertEqual(
             MyMedia.js,
             [
@@ -195,7 +188,11 @@ class PipelineFormMediaTests(TestCase):
                 "pipeline/js/application.js",
             ],
         )
+
+        media = Media(MyMedia)
         self.assertEqual(MyMedia.js, media._js)
+
+        script_tag = '<script src="%s"></script>'
         self.assertEqual(
             media.render_js(),
             [

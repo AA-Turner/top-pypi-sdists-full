@@ -1088,10 +1088,11 @@ pub fn format_date<'t, 'py>(
     context: &mut Context,
 ) -> PyResult<Content<'t, 'py>> {
     let py = django_filter.py();
-    let value = value.to_py(py);
-    if value.is_none() {
+    // `if value in (None, ""): return ""`.
+    if crate::render::filters::Blank::of(Some(&value)).is_some() {
         return Ok("".as_content());
     }
+    let value = value.to_py(py);
     let value = template_localtime(value, context.use_tz, &mut context.date_cache.borrow_mut())?;
     format_localtime(value, format, formatter, django_filter, context)
 }
@@ -1137,10 +1138,15 @@ fn format_name<'a>(
         None => Cow::Borrowed(""),
         Some(Content::String(format)) => Cow::Borrowed(format.as_raw().as_ref()),
         Some(Content::Py(format)) if format.is_none() => Cow::Borrowed(""),
-        Some(Content::Py(format)) => match format.cast_exact::<PyString>() {
-            Ok(format) => format.to_cow()?,
-            Err(_) => return Ok(None),
-        },
+        // A `SafeString`, such as a literal passed on by another filter, is
+        // the same key to `get_format` and the same format string.
+        Some(Content::Py(format))
+            if format.is_exact_instance_of::<PyString>()
+                || crate::render::filters::is_exact_safe_string(format)? =>
+        {
+            format.cast::<PyString>()?.to_cow()?
+        }
+        Some(Content::Py(_)) => return Ok(None),
         Some(Content::Float(_) | Content::Int(_) | Content::Bool(_)) => return Ok(None),
     };
     Ok(Some(match name.is_empty() {

@@ -107,8 +107,6 @@ class MobilePhoneNamespace:
         Find a person's mobile phone from a LinkedIn URL or from a domain and full
         name.
 
-        Price: $0.084 per request.
-
         Example:
             res = client.mobile_phone.ai_ark(linkedinUrl="https://www.linkedin.com/in/tim-zheng")
         """
@@ -127,8 +125,6 @@ class MobilePhoneNamespace:
 
         Find a person's mobile phone from a profile URL or email. A no-match answer
         is a successful, billable result.
-
-        Price: $0.2016 per request.
 
         Example:
             res = client.mobile_phone.leadmagic(profileUrl="https://www.linkedin.com/in/tim-zheng")
@@ -156,8 +152,6 @@ class AsyncMobilePhoneNamespace:
         Find a person's mobile phone from a LinkedIn URL or from a domain and full
         name.
 
-        Price: $0.084 per request.
-
         Example:
             res = client.mobile_phone.ai_ark(linkedinUrl="https://www.linkedin.com/in/tim-zheng")
         """
@@ -176,8 +170,6 @@ class AsyncMobilePhoneNamespace:
 
         Find a person's mobile phone from a profile URL or email. A no-match answer
         is a successful, billable result.
-
-        Price: $0.2016 per request.
 
         Example:
             res = client.mobile_phone.leadmagic(profileUrl="https://www.linkedin.com/in/tim-zheng")

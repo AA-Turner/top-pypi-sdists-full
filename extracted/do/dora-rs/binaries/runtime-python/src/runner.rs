@@ -2,7 +2,7 @@
 
 use dora_core::{
     config::{NodeId, OperatorId},
-    descriptor::{Descriptor, PythonSource, source_is_url},
+    descriptor::{Descriptor, PythonSource, descriptor_for_display, source_is_url},
 };
 use dora_download::download_file;
 #[cfg(feature = "telemetry")]
@@ -101,9 +101,10 @@ pub fn run(
         let operator = py
             .eval(c_str!("Operator()"), None, Some(&locals))
             .map_err(traceback)?;
+        let dataflow_descriptor_display = descriptor_for_display(dataflow_descriptor)?;
         operator.setattr(
             "dataflow_descriptor",
-            pythonize::pythonize(py, dataflow_descriptor)?,
+            pythonize::pythonize(py, &dataflow_descriptor_display)?,
         )?;
 
         Result::<_, eyre::Report>::Ok(Py::from(operator))
@@ -405,7 +406,11 @@ mod callback_impl {
         fn send_output_rejects_invalid_id_without_panicking() {
             let (events_tx, _events_rx) = tokio::sync::mpsc::channel(1);
             let mut callback = SendOutputCallback {
-                handle: RuntimeHandle::new(events_tx, SharedAllocator::default()),
+                handle: RuntimeHandle::new(
+                    dora_core::config::OperatorId::from("op".to_owned()),
+                    events_tx,
+                    SharedAllocator::default(),
+                ),
             };
             // Without the `auto-initialize` feature (unified in only when
             // `dora-node-api-python` is in the same build).

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: composio-client
-Version: 2.2.0
+Version: 2.4.0
 Summary: The official Python library for the Composio API, generated from the v3.1 OpenAPI spec with hey-api
 Project-URL: Homepage, https://github.com/ComposioHQ/composio-client
 Project-URL: Repository, https://github.com/ComposioHQ/composio-client
@@ -52,7 +52,7 @@ result = client.tool_router.session.execute(
 )
 ```
 
-The checked-in OpenAPI snapshot supplies all 116 operations across the sync and async clients.
+The checked-in OpenAPI snapshot supplies all 117 operations across the sync and async clients.
 Operations marked internal are under `client._internal` and carry no compatibility promise.
 
 ## Authenticate and scope the client
@@ -267,9 +267,9 @@ pnpm codegen:check
 Run Python checks from `python/`:
 
 ```bash
-uv run ruff check
-uv run ruff format --check
-uv run mypy src scripts
+ruff check
+ruff format --check
+ty check --python .venv src scripts
 uv run pytest
 uv run python scripts/check_stainless_compatibility.py
 uv build

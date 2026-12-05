@@ -620,3 +620,27 @@ def test_release_changelog_retains_version_0_47_86_in_root_readme() -> None:
     assert "### Included Since v0.47.85" in readme
     assert "- get_command resolves internal command groups (#2406)" in readme
     assert not (REPO_ROOT / "CHANGELOG.md").exists()
+
+
+def test_release_changelog_retains_version_0_47_87_in_root_readme() -> None:
+    """Keep the 0.47.87 cut's public notes in root README, not a changelog."""
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    assert "## v0.47.87 (2026-12-04)" in readme
+    assert "### Included Since v0.47.86" in readme
+    assert (
+        "- : launch integration branch tracking PR (parent of stacked PRs) (#2408)"
+        in readme
+    )
+    assert not (REPO_ROOT / "CHANGELOG.md").exists()
+
+
+def test_release_changelog_retains_version_0_47_88_in_root_readme() -> None:
+    """Keep the 0.47.88 cut's public notes in root README, not a changelog."""
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    assert "## v0.47.88 (2026-12-05)" in readme
+    assert "### Included Since v0.47.87" in readme
+    assert (
+        "- : extend hook_rev_exemptions expiry for rev 1c9566e2c249 and add OPERATOR-CONSENT ruling (#2423)"
+        in readme
+    )
+    assert not (REPO_ROOT / "CHANGELOG.md").exists()

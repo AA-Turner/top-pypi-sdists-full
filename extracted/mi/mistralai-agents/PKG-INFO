@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: mistralai-agents
-Version: 1.1.3
+Version: 1.2.0
 Summary: Mistral Agents SDK - build and serve agents in Python
 Author-email: Mistral AI <support@mistral.ai>
 License: Apache-2.0
@@ -10,39 +10,48 @@ Classifier: Intended Audience :: Developers
 Classifier: License :: OSI Approved :: Apache Software License
 Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
 Classifier: Topic :: Scientific/Engineering :: Artificial Intelligence
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Requires-Python: <3.15,>=3.12
 Requires-Dist: cachetools<8,>=7.1.6
 Requires-Dist: httpx>=0.28.1
-Requires-Dist: mistralai-otel-observability>=0.5.0
-Requires-Dist: mistralai-vibe-harness[observability,workflows]==0.1.22
-Requires-Dist: mistralai-vibe-sdk<0.15,>=0.14.0
-Requires-Dist: mistralai-workflows-plugins-mistralai<4.0.0,>=3.0.0a1
-Requires-Dist: mistralai-workflows<4,>=3.16.0
+Requires-Dist: jmespath>=1.1.0
+Requires-Dist: markdownify>=1.2.2
+Requires-Dist: mistralai-otel-observability>=0.5.2
+Requires-Dist: mistralai-vibe-harness[observability,workflows]==0.1.35
+Requires-Dist: mistralai-workflows-plugins-mistralai<5,>=4.0.0
+Requires-Dist: mistralai-workflows-plugins-triggers<0.3,>=0.2.0
+Requires-Dist: mistralai-workflows<5,>=4.0.0
 Requires-Dist: mistralai[workflow-payload-compression]<4,>=2.8.0
 Requires-Dist: packaging>=24.1
 Requires-Dist: pydantic>=2.13.4
 Requires-Dist: pyyaml>=6.0
 Requires-Dist: structlog<26,>=25.5.0
+Requires-Dist: temporalio>=1.37.0
 Requires-Dist: typer>=0.15
 Requires-Dist: typing-extensions>=4.16.0
 Provides-Extra: bashkit
 Requires-Dist: bashkit<0.20,>=0.18; extra == 'bashkit'
+Provides-Extra: blokhus
+Requires-Dist: mistralai-blokhus<1,>=0.214.0; extra == 'blokhus'
 Provides-Extra: cli
 Requires-Dist: typer>=0.15; extra == 'cli'
+Provides-Extra: cloud
+Requires-Dist: koyeb-sdk<2,>=1.6.0; extra == 'cloud'
 Provides-Extra: koyeb
-Requires-Dist: koyeb-sdk<2,>=1.5.5; extra == 'koyeb'
+Requires-Dist: koyeb-sdk<2,>=1.6.0; extra == 'koyeb'
 Provides-Extra: sessions-client
 Requires-Dist: httpx>=0.28.1; extra == 'sessions-client'
-Requires-Dist: mistralai-vibe-harness==0.1.22; extra == 'sessions-client'
+Requires-Dist: mistralai-vibe-harness==0.1.35; extra == 'sessions-client'
 Description-Content-Type: text/markdown
 
 # Mistral Managed Agents
 
 Build an agent in Python. Try it on your laptop, then run the same code in production with one command.
 
-An agent is a model and its instructions, plus the tools, sandboxes, connectors, skills and subagents it can use. The same agent runs in your process, on your own server with `agents serve`, or on Mistral with `agents deploy`.
+An agent is a model and its instructions, plus the tools, sandboxes, connectors, skills and subagents it can use. The same agent runs in your process, on your own server with `agents serve`, or deployed with Studio (self-hosted or Mistral-managed) with `agents deploy`.
 
 ## Install
 
@@ -97,4 +106,4 @@ These git commands assume `agents init` created the repository and committed the
 
 ## Feedback
 
-Ask questions and report bugs on the [Mistral AI Discord](https://discord.gg/mistralai). For a private or account issue, contact [Mistral support](https://help.mistral.ai/en/articles/347458-how-do-i-contact-support). Never paste an API key in a report.
+Ask questions and report bugs on the [Mistral AI Discord](https://discord.gg/mistralai). Never paste an API key in a report.

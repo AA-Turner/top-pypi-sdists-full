@@ -20,16 +20,18 @@ class CdnEdgePlacement:
     its own error text (§2.57).
 
         Attributes:
-            state (CdnEdgePlacementState): `off` — no CDN tier (or no CDN row yet). `pending` — a tier is set and placement
-                has not been tried yet. `placed` — an edge exists (a zone, or the customer's own edge on `passthrough`).
-                `never_placed` — placement was tried and nothing landed; the site is served directly from its server. See
-                `reason`.
+            state (CdnEdgePlacementState): `removed` (DAY-0927) — our edge was in front, and it was taken down because the
+                domain no longer points at us; it is re-created when the domain points back. `off` — no CDN tier (or no CDN row
+                yet). `pending` — a tier is set and placement has not been tried yet. `placed` — an edge exists (a zone, or the
+                customer's own edge on `passthrough`). `never_placed` — placement was tried and nothing landed; the site is
+                served directly from its server. See `reason`.
             reason (CdnEdgePlacementReasonType1 | CdnEdgePlacementReasonType2Type1 | CdnEdgePlacementReasonType3Type1 |
-                None): Set only on `never_placed`. `domain_not_registered` — no domain registry knows the domain yet: register
-                it, or point it to us, and the edge is placed once it reaches us. `provider_refused` — the CDN network refused
-                this domain. `waiting` — the edge waits on something on our side (an origin hostname, a spend cap, a zone that
-                can only activate on its own nameservers). `earlier_attempt_failed` — an earlier attempt to place the edge
-                failed or was rolled back, and nothing retries on its own: support has to look at it.
+                None): `domain_moved_away` is set only on `removed`. The others are set only on `never_placed`.
+                `domain_not_registered` — no domain registry knows the domain yet: register it, or point it to us, and the edge
+                is placed once it reaches us. `provider_refused` — the CDN network refused this domain. `waiting` — the edge
+                waits on something on our side (an origin hostname, a spend cap, a zone that can only activate on its own
+                nameservers). `earlier_attempt_failed` — an earlier attempt to place the edge failed or was rolled back, and
+                nothing retries on its own: support has to look at it.
     """
 
     state: CdnEdgePlacementState

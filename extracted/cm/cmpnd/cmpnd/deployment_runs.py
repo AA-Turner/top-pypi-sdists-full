@@ -743,9 +743,18 @@ def submit_deployment_run(
     """Submit once and return the accepted run envelope without waiting.
 
     ``program_name`` and ``lm`` select the module and model and travel beside
-    ``inputs``; the same keys among ``inputs`` move there too.
+    ``inputs``. ``inputs`` holds only the program's inputs, so a program whose input
+    is named ``lm`` or ``program_name`` receives it.
     """
-    body = run_request_body(inputs, program_name=program_name, lm=lm, metadata=metadata, tags=tags, labels=labels)
+    body = run_request_body(
+        inputs,
+        program_name=program_name,
+        lm=lm,
+        metadata=metadata,
+        tags=tags,
+        labels=labels,
+        hoist_selectors=False,
+    )
     deadline = _deadline(timeout)
     label, path = run_target(deployment_id, config, deadline)
     with client_for(config) as client:

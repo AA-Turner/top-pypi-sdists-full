@@ -42,9 +42,9 @@ class Subscription:
             entitlements (SubscriptionEntitlements): The resolved entitlements captured at purchase (feature/quota map).
             current_period_start (datetime.datetime):
             current_period_end (datetime.datetime):
-            auto_renew (bool): Whether this subscription charges again at `current_period_end`. `false` does not mean it has
-                ended: it runs to the end of the period already paid for and is then `expired`. Changed with `POST
-                /v1/subscriptions/{subscriptionId}/auto-renew` — the only renewal flag a customer can move.
+            auto_renew (bool): Whether this subscription renews at `current_period_end`. `false` means the customer
+                cancelled the plan (`POST /v1/subscriptions/{subscriptionId}/cancel`): it runs to the end of the period already
+                paid for and is then `expired`. It has not ended before then.
             started_at (datetime.datetime):
             created_at (datetime.datetime):
             kind (SubscriptionKind | Unset): What this subscription pays for. `plan` is a hosting (or other) plan; `item`
@@ -54,6 +54,9 @@ class Subscription:
                 (owner ruling 2026-09-28, ADR 0036). Buying a plan never cancels another; only an explicit plan change or an
                 order naming `replaces_subscription_id` replaces one. So a client lists every live `plan` row rather than
                 picking one.
+            renew_by_hand (bool | Unset): `true` when auto-renew is off (owner answer A022: *invoice me each period*): the
+                plan is kept and invoiced each period, and no stored card or agreement is charged. Set by `POST
+                /v1/subscriptions/{subscriptionId}/auto-renew` with `false`.
             billing_rail (SubscriptionBillingRail | Unset): **Which clock decides when this subscription is charged**
                 (W41-G, ADR 0029). `engine` is the default and is what ADR 0011 describes: the engine decides money is due,
                 mints an order and charges off-session. `paypal` means the customer approved a PayPal subscription agreement and
@@ -105,6 +108,7 @@ class Subscription:
     started_at: datetime.datetime
     created_at: datetime.datetime
     kind: SubscriptionKind | Unset = UNSET
+    renew_by_hand: bool | Unset = UNSET
     billing_rail: SubscriptionBillingRail | Unset = UNSET
     payment_method_id: None | Unset | UUID = UNSET
     canceled_at: datetime.datetime | None | Unset = UNSET
@@ -148,6 +152,8 @@ class Subscription:
         kind: str | Unset = UNSET
         if not isinstance(self.kind, Unset):
             kind = self.kind.value
+
+        renew_by_hand = self.renew_by_hand
 
         billing_rail: str | Unset = UNSET
         if not isinstance(self.billing_rail, Unset):
@@ -224,6 +230,8 @@ class Subscription:
         )
         if kind is not UNSET:
             field_dict["kind"] = kind
+        if renew_by_hand is not UNSET:
+            field_dict["renew_by_hand"] = renew_by_hand
         if billing_rail is not UNSET:
             field_dict["billing_rail"] = billing_rail
         if payment_method_id is not UNSET:
@@ -288,6 +296,8 @@ class Subscription:
             kind = UNSET
         else:
             kind = SubscriptionKind(_kind)
+
+        renew_by_hand = d.pop("renew_by_hand", UNSET)
 
         _billing_rail = d.pop("billing_rail", UNSET)
         billing_rail: SubscriptionBillingRail | Unset
@@ -407,6 +417,7 @@ class Subscription:
             started_at=started_at,
             created_at=created_at,
             kind=kind,
+            renew_by_hand=renew_by_hand,
             billing_rail=billing_rail,
             payment_method_id=payment_method_id,
             canceled_at=canceled_at,

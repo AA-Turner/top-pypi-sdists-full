@@ -6,7 +6,8 @@ use crate::{
     Daemon, DaemonNodeEvent, Event, InterDaemonEvent, OutputId, RunningDataflow,
     ZENOH_PUBLISH_CHANNEL_CAPACITY, ZenohOutbound, close_input, drop_extension_and_notify,
     extension_table::ExtensionKey, local_delivery::DeferredDelivery,
-    note_output_sent_to_local_receivers, send_output_to_local_receivers, send_with_timestamp,
+    note_output_sent_to_local_receivers, running_dataflow::ControlPublisher,
+    send_output_to_local_receivers, send_with_timestamp,
 };
 use dora_core::{
     config::{DataId, NodeId, OperatorId},
@@ -23,7 +24,14 @@ use dora_message::{
     node_to_daemon::{DynamicNodeEvent, Timestamped},
 };
 use eyre::{Context, ContextCompat, Result, eyre};
-use std::{collections::BTreeSet, sync::Arc, time::Instant};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Instant,
+};
 use tokio::sync::{mpsc, oneshot};
 use tracing::error;
 use uuid::Uuid;
@@ -37,6 +45,113 @@ use zenoh::qos::{CongestionControl, Priority};
 /// stale-node case that is the reason it is a warning at all.
 pub(crate) const MAX_WARNED_LATE_OUTPUT_NODES: usize = 1024;
 
+/// Picks the running dataflow a connecting dynamic node `node_id` belongs to.
+///
+/// Only a live dataflow that declares `node_id` as dynamic counts: a static
+/// node with the same id in another dataflow, or a dataflow that is already
+/// stopping, must not make the join ambiguous. If no dataflow qualifies, any
+/// dataflow with that id is returned so that `dynamic_node_config` reports
+/// why (not dynamic, or stopping).
+pub(crate) fn dataflow_for_dynamic_node<'a>(
+    running: &'a mut HashMap<DataflowId, RunningDataflow>,
+    node_id: &NodeId,
+) -> Result<&'a mut RunningDataflow, String> {
+    let no_node = || format!("no node with ID `{node_id}`");
+    let mut dynamic = running
+        .iter()
+        .filter(|(_, df)| {
+            !df.stop_sent
+                && df
+                    .running_nodes
+                    .get(node_id)
+                    .is_some_and(|node| node.node_config.dynamic)
+        })
+        .map(|(id, _)| *id);
+    let id = match (dynamic.next(), dynamic.next()) {
+        (Some(_), Some(_)) => {
+            return Err(format!(
+                "multiple dataflows contain dynamic node id {node_id}. \
+                Please only have one running dataflow with the specified \
+                node id if you want to use dynamic node",
+            ));
+        }
+        (Some(id), None) => id,
+        (None, _) => running
+            .iter()
+            .find(|(_, df)| df.running_nodes.contains_key(node_id))
+            .map(|(id, _)| *id)
+            .ok_or_else(no_node)?,
+    };
+    running.get_mut(&id).ok_or_else(no_node)
+}
+
+/// What [`Daemon::send_to_remote_receivers`] does when the inter-daemon
+/// publish queue is full.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RemoteDelivery {
+    /// Drop the event and count it as a lost message. For data outputs, so a
+    /// slow zenoh link never blocks the event loop.
+    BestEffort,
+    /// Wait for a free slot in a background task, for up to
+    /// [`RELIABLE_SEND_TIMEOUT`]. For control events such as `OutputClosed`,
+    /// which nothing re-sends: dropping one would leave the remote consumer's
+    /// input open until the dataflow is stopped.
+    Reliable,
+}
+
+/// How long a [`RemoteDelivery::Reliable`] event waits for room in the
+/// inter-daemon publish queue before it is given up on, so a wedged zenoh
+/// link cannot keep the waiting task alive forever.
+const RELIABLE_SEND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The control publisher for `output_id`, declared on first use and cached
+/// per output. The cache is hit on every later message, so it is probed by
+/// reference and the `OutputId` key (two heap strings) is cloned only on the
+/// one-time miss.
+async fn control_publisher<'a>(
+    session: &zenoh::Session,
+    publishers: &'a mut BTreeMap<OutputId, ControlPublisher>,
+    dataflow_id: Uuid,
+    output_id: &OutputId,
+) -> eyre::Result<&'a ControlPublisher> {
+    if !publishers.contains_key(output_id) {
+        let publish_topic = zenoh_daemon_control_topic(dataflow_id, &output_id.0, &output_id.1);
+        tracing::debug!("declaring control publisher on {publish_topic}");
+        let publisher = session
+            .declare_publisher(publish_topic)
+            .congestion_control(CongestionControl::Drop)
+            .express(true)
+            .priority(Priority::RealTime)
+            .await
+            .map_err(|err| eyre!(err))
+            .context("failed to create zenoh publisher")?;
+        let has_subscribers = Arc::new(AtomicBool::new(false));
+        let flag = has_subscribers.clone();
+        // Lives as long as the publisher; registered before the initial read
+        // so no change between the two is missed.
+        publisher
+            .matching_listener()
+            .callback(move |status| flag.store(status.matching(), Ordering::Relaxed))
+            .background()
+            .await
+            .map_err(|err| eyre!(err))
+            .context("failed to watch the zenoh publisher's subscribers")?;
+        if let Ok(status) = publisher.matching_status().await
+            && status.matching()
+        {
+            has_subscribers.store(true, Ordering::Relaxed);
+        }
+        publishers.insert(
+            output_id.clone(),
+            ControlPublisher {
+                publisher: Arc::new(publisher),
+                has_subscribers,
+            },
+        );
+    }
+    Ok(&publishers[output_id])
+}
+
 impl Daemon {
     pub(crate) async fn handle_dynamic_node_event(
         &mut self,
@@ -47,32 +162,24 @@ impl Daemon {
                 event: DynamicNodeEvent::NodeConfig { node_id },
                 reply_tx,
             } => {
-                // Scan the running dataflows once (no allocation) instead of
-                // walking `self.running` twice — once to count, once to locate
-                // — with a duplicated predicate. Pulling two matches is enough
-                // to tell apart the none/one/many cases.
-                let mut matching = self
-                    .running
-                    .iter_mut()
-                    .filter(|(_id, dataflow)| dataflow.running_nodes.contains_key(&node_id));
-                let first = matching.next();
-                let has_more = matching.next().is_some();
-
-                let node_config = match first {
-                    None => Err(format!("no node with ID `{node_id}`")),
-                    Some(_) if has_more => Err(format!(
-                        "multiple dataflows contain dynamic node id {node_id}. \
-                        Please only have one running dataflow with the specified \
-                        node id if you want to use dynamic node",
-                    )),
-                    Some((_, dataflow)) => dataflow
-                        .dynamic_node_config(&node_id, self.zenoh_listen_endpoint.as_deref())
-                        .map_err(|err| {
-                            format!(
-                                "failed to get dynamic node config within given dataflow: {err}"
+                // Every dataflow's plan, including this one's: its own listeners
+                // are also checked against its live `zenoh_peering`.
+                let planned =
+                    crate::running_dataflow::planned_zenoh_endpoints(self.running.values());
+                let node_config =
+                    dataflow_for_dynamic_node(&mut self.running, &node_id).and_then(|dataflow| {
+                        dataflow
+                            .dynamic_node_config(
+                                &node_id,
+                                self.zenoh_listen_endpoint.as_deref(),
+                                &planned,
                             )
-                        }),
-                };
+                            .map_err(|err| {
+                                format!(
+                                    "failed to get dynamic node config within given dataflow: {err}"
+                                )
+                            })
+                    });
 
                 let (result, zenoh) = match node_config {
                     Ok((config, peering)) => (Ok(config), Some(peering)),
@@ -106,6 +213,7 @@ impl Daemon {
             DaemonNodeEvent::Subscribe {
                 event_sender,
                 pending_counter,
+                param_replay,
                 drained,
                 reply_sender,
             } => {
@@ -132,6 +240,23 @@ impl Daemon {
                             .pending_messages
                             .insert(node_id.clone(), pending_counter);
                         dataflow.drain_signals.insert(node_id.clone(), drained);
+                        // Capture before subscribe queues InputClosed/AllInputsClosed
+                        // and installs the channel for subsequent live writes.
+                        let snapshot = if dataflow.stop_sent {
+                            Default::default()
+                        } else {
+                            dataflow
+                                .runtime_params
+                                .get(&node_id)
+                                .into_iter()
+                                .flatten()
+                                .map(|(key, value)| Timestamped {
+                                    inner: (key.clone(), value.clone()),
+                                    timestamp: self.clock.new_timestamp(),
+                                })
+                                .collect()
+                        };
+                        let _ = param_replay.send(snapshot);
                         Self::subscribe(dataflow, node_id.clone(), event_sender, &self.clock).await;
 
                         let status = dataflow
@@ -344,6 +469,14 @@ impl Daemon {
         Ok(())
     }
 
+    /// Deliver a `Reload` to a node this daemon runs.
+    ///
+    /// The coordinator fans the request out to every daemon of the dataflow
+    /// and turns an `Err` into a visible CLI failure, so a reload the node
+    /// never saw must not be reported as success: a full channel (the event
+    /// was dropped) and a closed one (the node's event stream is gone) are
+    /// both errors. A node hosted by another daemon is not this daemon's to
+    /// reload and stays `Ok`.
     pub(crate) async fn send_reload(
         &mut self,
         dataflow_id: Uuid,
@@ -353,18 +486,32 @@ impl Daemon {
         let dataflow = self.running.get_mut(&dataflow_id).wrap_err_with(|| {
             format!("Reload failed: no running dataflow with ID `{dataflow_id}`")
         })?;
-        if let Some(channel) = dataflow.subscribe_channels.get(&node_id) {
-            match send_with_timestamp(channel, NodeEvent::Reload { operator_id }, &self.clock) {
-                Ok(true) => {
-                    dataflow.inc_pending(&node_id);
-                }
-                Ok(false) => { /* event dropped (channel full) */ }
-                Err(_) => {
-                    dataflow.subscribe_channels.remove(&node_id);
-                }
+        let Some(channel) = dataflow.subscribe_channels.get(&node_id) else {
+            if dataflow.running_nodes.contains_key(&node_id) {
+                return Err(eyre!(
+                    "Reload failed: node `{node_id}` is not connected to this daemon \
+                     (it has not subscribed yet or dropped its event stream)"
+                ));
+            }
+            // Hosted by another daemon: that daemon answers for it.
+            return Ok(());
+        };
+        match send_with_timestamp(channel, NodeEvent::Reload { operator_id }, &self.clock) {
+            Ok(true) => {
+                dataflow.inc_pending(&node_id);
+                Ok(())
+            }
+            Ok(false) => Err(eyre!(
+                "Reload failed: node `{node_id}` event channel is full; the reload was dropped"
+            )),
+            Err(_) => {
+                dataflow.subscribe_channels.remove(&node_id);
+                Err(eyre!(
+                    "Reload failed: node `{node_id}` event channel is closed; \
+                     the node is no longer listening"
+                ))
             }
         }
-        Ok(())
     }
 
     /// Record an output event that named a dataflow the daemon no longer
@@ -457,8 +604,36 @@ impl Daemon {
         // per-message clone of the `NodeId`/`DataId` on this output-dispatch hot
         // path.
         let output_id_key = OutputId(node_id, output_id);
+        // An output takes the remote path when a remote daemon has an input
+        // mapped to it, or, in a `--debug` dataflow, while anyone subscribes
+        // to its control topic (a user's own zenoh client, for example; dora's
+        // tools go through `has_debug_watchers` below). Publishing a `--debug`
+        // dataflow's outputs unconditionally would copy and serialize every
+        // payload for nobody, so ask zenoh whether a subscriber matches. A
+        // subscriber misses what is sent before its declaration propagates,
+        // which is fine for a debug tap.
         let remote_receivers = dataflow.open_external_mappings.contains(&output_id_key)
-            || dataflow.enable_debug_inspection;
+            || (dataflow.enable_debug_inspection
+                && match control_publisher(
+                    &self.zenoh_session,
+                    &mut dataflow.publishers,
+                    dataflow.id,
+                    &output_id_key,
+                )
+                .await
+                {
+                    Ok(publisher) => publisher.has_subscribers.load(Ordering::Relaxed),
+                    // Local delivery below must not depend on zenoh: treat a
+                    // failed lookup as "nobody subscribed" and move on.
+                    Err(err) => {
+                        tracing::warn!(
+                            "debug publishing of `{}/{}` disabled for this message: {err:?}",
+                            output_id_key.0,
+                            output_id_key.1
+                        );
+                        false
+                    }
+                });
         let has_debug_watchers = dataflow.debug_topic_watchers.contains_key(&output_id_key);
         let mut deferred = Vec::new();
         let data_bytes = send_output_to_local_receivers(
@@ -520,8 +695,13 @@ impl Daemon {
         }
 
         if remote_receivers {
-            self.send_to_remote_receivers(dataflow_id, &output_id, serialized_event)
-                .await?;
+            self.send_to_remote_receivers(
+                dataflow_id,
+                &output_id,
+                serialized_event,
+                RemoteDelivery::BestEffort,
+            )
+            .await?;
         }
 
         Ok(())
@@ -548,39 +728,29 @@ impl Daemon {
         Ok(())
     }
 
+    /// Queue `serialized_event` for publication to the daemons that consume
+    /// `output_id`. See [`RemoteDelivery`] for what happens when the publish
+    /// queue is full.
     pub(crate) async fn send_to_remote_receivers(
         &mut self,
         dataflow_id: Uuid,
         output_id: &OutputId,
         serialized_event: Vec<u8>,
+        delivery: RemoteDelivery,
     ) -> Result<(), eyre::Error> {
         let dataflow = self.running.get_mut(&dataflow_id).wrap_err_with(|| {
             format!("send out failed: no running dataflow with ID `{dataflow_id}`")
         })?;
 
-        // Get or create publisher (lazy, cached per output). The cache is
-        // populated once per output and hit on every subsequent message, so
-        // probe it by reference first and only clone the `OutputId` key (two
-        // heap strings) on the one-time miss — `entry(output_id.clone())` would
-        // otherwise clone the key on every message just to hit the cache.
-        let publisher = if let Some(publisher) = dataflow.publishers.get(output_id) {
-            publisher.clone()
-        } else {
-            let publish_topic = zenoh_daemon_control_topic(dataflow.id, &output_id.0, &output_id.1);
-            tracing::debug!("declaring control publisher on {publish_topic}");
-            let publisher = self
-                .zenoh_session
-                .declare_publisher(publish_topic)
-                .congestion_control(CongestionControl::Drop)
-                .express(true)
-                .priority(Priority::RealTime)
-                .await
-                .map_err(|err| eyre!(err))
-                .context("failed to create zenoh publisher")?;
-            let arc = Arc::new(publisher);
-            dataflow.publishers.insert(output_id.clone(), arc.clone());
-            arc
-        };
+        let publisher = control_publisher(
+            &self.zenoh_session,
+            &mut dataflow.publishers,
+            dataflow.id,
+            output_id,
+        )
+        .await?
+        .publisher
+        .clone();
         let payload_len = serialized_event.len() as u64;
 
         // Offload Zenoh I/O to the drain task — never blocks the event loop.
@@ -594,6 +764,26 @@ impl Daemon {
         };
         match self.zenoh_publish_tx.try_send(outbound) {
             Ok(()) => {}
+            Err(mpsc::error::TrySendError::Full(outbound))
+                if delivery == RemoteDelivery::Reliable =>
+            {
+                // Wait for a slot off the event loop. The data already queued
+                // for this output stays ahead of it: the queue is FIFO, and
+                // the producer has finished, so nothing new is sent on it.
+                let tx = self.zenoh_publish_tx.clone();
+                tokio::spawn(async move {
+                    match tokio::time::timeout(RELIABLE_SEND_TIMEOUT, tx.send(outbound)).await {
+                        Ok(Ok(())) => {}
+                        Ok(Err(_)) => tracing::error!(
+                            "zenoh drain task is gone — inter-daemon publish channel closed"
+                        ),
+                        Err(_) => tracing::error!(
+                            "zenoh publish channel stayed full for {RELIABLE_SEND_TIMEOUT:?}, \
+                             dropping inter-daemon control message"
+                        ),
+                    }
+                });
+            }
             Err(mpsc::error::TrySendError::Full(_)) => {
                 tracing::warn!(
                     "zenoh publish channel full ({ZENOH_PUBLISH_CHANNEL_CAPACITY}), \
@@ -628,25 +818,28 @@ impl Daemon {
         let subscription_ids: Vec<_> = subscription_ids.iter().copied().collect();
         let subscription_count = subscription_ids.len();
 
-        let message = serde_json::to_vec(&Timestamped {
-            inner: CoordinatorRequest::Event {
-                daemon_id: self.daemon_id.clone(),
-                event: DaemonEvent::TopicDebugData {
-                    dataflow_id,
-                    subscription_ids,
-                    payload: serialized_event,
-                },
-            },
-            timestamp: self.clock.new_timestamp(),
-        })?;
-        match sender.try_send_event(&message) {
+        match sender.try_send_topic_debug_frame(
+            &self.daemon_id,
+            &self.clock,
+            dataflow_id,
+            subscription_ids,
+            serialized_event,
+        ) {
             Ok(()) => {}
             Err(crate::coordinator::TrySendEventError::Full) => {
                 tracing::warn!(
                     %dataflow_id,
                     output = %format!("{}/{}", output_id.0, output_id.1),
                     subscriptions = subscription_count,
-                    "dropping topic debug frame because coordinator WS send channel is full"
+                    "dropping topic debug frame because the topic debug queue is full"
+                );
+            }
+            Err(err @ crate::coordinator::TrySendEventError::TooLarge { .. }) => {
+                tracing::warn!(
+                    %dataflow_id,
+                    output = %format!("{}/{}", output_id.0, output_id.1),
+                    subscriptions = subscription_count,
+                    "dropping topic debug frame: {err}"
                 );
             }
             Err(crate::coordinator::TrySendEventError::Closed) => {
@@ -657,7 +850,10 @@ impl Daemon {
                     "dropping topic debug frame because coordinator WS send channel is closed"
                 );
             }
-            Err(crate::coordinator::TrySendEventError::InvalidUtf8(err)) => {
+            Err(
+                err @ (crate::coordinator::TrySendEventError::InvalidUtf8(_)
+                | crate::coordinator::TrySendEventError::Encode(_)),
+            ) => {
                 return Err(eyre!(
                     "failed to encode topic debug frame for coordinator: {err}"
                 ));
@@ -714,8 +910,13 @@ impl Daemon {
             }
             .serialize()
             .wrap_err("failed to serialize inter-daemon output-closed event")?;
-            self.send_to_remote_receivers(dataflow_id, &output_id, serialized_event)
-                .await?;
+            self.send_to_remote_receivers(
+                dataflow_id,
+                &output_id,
+                serialized_event,
+                RemoteDelivery::Reliable,
+            )
+            .await?;
         }
 
         Ok(())
@@ -870,16 +1071,22 @@ impl Daemon {
         let result = self
             .handle_node_stop_inner(dataflow_id, node_id, dynamic_node, exit_clean)
             .await;
-        let _ = self
-            .events_tx
-            .send(Timestamped {
-                inner: Event::NodeStopped {
-                    dataflow_id,
-                    node_id: node_id.clone(),
-                },
-                timestamp: self.clock.new_timestamp(),
-            })
-            .await;
+        let event = Timestamped {
+            inner: Event::NodeStopped {
+                dataflow_id,
+                node_id: node_id.clone(),
+            },
+            timestamp: self.clock.new_timestamp(),
+        };
+        // This runs on the main loop, the only reader of `events_tx`, so
+        // awaiting a free slot in a full channel would wait forever. Hand
+        // the send to a task instead when the channel is full.
+        if let Err(mpsc::error::TrySendError::Full(event)) = self.events_tx.try_send(event) {
+            let events_tx = self.events_tx.clone();
+            tokio::spawn(async move {
+                let _ = events_tx.send(event).await;
+            });
+        }
         result
     }
 

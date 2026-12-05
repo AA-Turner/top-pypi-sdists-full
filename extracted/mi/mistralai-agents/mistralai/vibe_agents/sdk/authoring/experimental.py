@@ -10,7 +10,7 @@ import os
 import threading
 import warnings
 
-__all__ = ["EXPERIMENTAL_WARNINGS_ENV", "ExperimentalWarning", "warn_experimental"]
+__all__ = ["EXPERIMENTAL_WARNINGS_ENV", "ExperimentalWarning", "warn_experimental", "warn_experimental_once"]
 
 EXPERIMENTAL_WARNINGS_ENV = "AGENTS_SDK_EXPERIMENTAL_WARNINGS"
 # The values that turn the warnings off; any other value, or none, leaves them on.
@@ -33,15 +33,27 @@ def warn_experimental(keyword: str, *, stacklevel: int) -> None:
 
     ``stacklevel`` counts from the caller of this function, as ``warnings.warn`` does from its own.
     """
+    warn_experimental_once(
+        keyword,
+        f"{keyword} is experimental: a minor release may change or remove it.",
+        stacklevel=stacklevel + 1,
+    )
+
+
+def warn_experimental_once(key: str, message: str, *, stacklevel: int) -> None:
+    """Warn ``message`` as an ``ExperimentalWarning``, the first time ``key`` warns in this process.
+
+    For an experimental behaviour whose warning says more than that a keyword is experimental. ``stacklevel``
+    counts from the caller of this function.
+    """
     if os.environ.get(EXPERIMENTAL_WARNINGS_ENV, "").strip().lower() in _OFF:
         return
     with _warned_lock:
-        if keyword in _warned:
+        if key in _warned:
             return
-        _warned.add(keyword)
+        _warned.add(key)
     warnings.warn(
-        f"{keyword} is experimental: a minor release may change or remove it. "
-        f"Set {EXPERIMENTAL_WARNINGS_ENV}=0 to hide experimental warnings.",
+        f"{message} Set {EXPERIMENTAL_WARNINGS_ENV}=0 to hide experimental warnings.",
         ExperimentalWarning,
         stacklevel=stacklevel + 1,
     )

@@ -119,12 +119,24 @@ def sync_detailed(
     house" path, and it stays deliberate rather than accidental.
 
     ⭐ **A connected server (P3-010)**, the customer's own machine on the Zinn® panel, may buy
-    CloudLinux, LiteSpeed and KernelCare. Each is its own monthly charge from a verified install
-    (nothing for a failed one) and stops when the add-on is released or the server is disconnected.
-    Refused `422` with `refusal.compute.addOnsNeedPanel` until the panel is built (a watch-only server
-    cannot install software), `refusal.compute.addOnNotForConnected` for Plesk or care, and
-    `refusal.compute.accountSuspendedActiveSubscription` while its billing is held. No `access` is
-    needed: the install signs in with the server's own pinned login.
+    KernelCare. It is its own monthly charge from a verified install (nothing for a failed one) and
+    stops when the add-on is released or the server is disconnected. Refused `422` with
+    `refusal.compute.addOnsNeedPanel` until the panel is built (a watch-only server cannot install
+    software), `refusal.compute.addOnNotForConnected` for Plesk or care, the LiteSpeed and CloudLinux
+    refusals below, and `refusal.compute.accountSuspendedActiveSubscription` while its billing is held.
+    No `access` is needed: the install signs in with the server's own pinned login.
+
+    ⛔ **LiteSpeed Enterprise on a Zinn® panel server (BUILD-P3 r2).** A machine whose panel is built or
+    being built (`panel_state` `managed`/`enrolling`, and every connected server) already serves its
+    sites with OpenLiteSpeed, so `litespeed` and `litespeed_site_owner_plus` are refused `422`
+    `refusal.compute.litespeedNotOnPanelServer` before anything is recorded or charged. An order that
+    carries the licence at build is still sold: the panel enrols with LiteSpeed Enterprise from the
+    start.
+
+    ⛔ **CloudLinux on a Zinn® panel server (BUILD-P3 r3).** The panel does not run on CloudLinux yet, so
+    on the same machines `cloudlinux` is refused `422` `refusal.compute.panelCloudLinuxNotYet` before
+    anything is recorded or charged (the refusal an order asking for both already gets). A machine
+    without the panel still buys it.
 
     ⭐ **Staff move access.** Staff acting through a staff-arranged delegation (`X-Zinn-Org` names the
     account) may buy with `billing.entitlement.manage` alone, in that one account only, and the add-on
@@ -206,12 +218,24 @@ def sync(
     house" path, and it stays deliberate rather than accidental.
 
     ⭐ **A connected server (P3-010)**, the customer's own machine on the Zinn® panel, may buy
-    CloudLinux, LiteSpeed and KernelCare. Each is its own monthly charge from a verified install
-    (nothing for a failed one) and stops when the add-on is released or the server is disconnected.
-    Refused `422` with `refusal.compute.addOnsNeedPanel` until the panel is built (a watch-only server
-    cannot install software), `refusal.compute.addOnNotForConnected` for Plesk or care, and
-    `refusal.compute.accountSuspendedActiveSubscription` while its billing is held. No `access` is
-    needed: the install signs in with the server's own pinned login.
+    KernelCare. It is its own monthly charge from a verified install (nothing for a failed one) and
+    stops when the add-on is released or the server is disconnected. Refused `422` with
+    `refusal.compute.addOnsNeedPanel` until the panel is built (a watch-only server cannot install
+    software), `refusal.compute.addOnNotForConnected` for Plesk or care, the LiteSpeed and CloudLinux
+    refusals below, and `refusal.compute.accountSuspendedActiveSubscription` while its billing is held.
+    No `access` is needed: the install signs in with the server's own pinned login.
+
+    ⛔ **LiteSpeed Enterprise on a Zinn® panel server (BUILD-P3 r2).** A machine whose panel is built or
+    being built (`panel_state` `managed`/`enrolling`, and every connected server) already serves its
+    sites with OpenLiteSpeed, so `litespeed` and `litespeed_site_owner_plus` are refused `422`
+    `refusal.compute.litespeedNotOnPanelServer` before anything is recorded or charged. An order that
+    carries the licence at build is still sold: the panel enrols with LiteSpeed Enterprise from the
+    start.
+
+    ⛔ **CloudLinux on a Zinn® panel server (BUILD-P3 r3).** The panel does not run on CloudLinux yet, so
+    on the same machines `cloudlinux` is refused `422` `refusal.compute.panelCloudLinuxNotYet` before
+    anything is recorded or charged (the refusal an order asking for both already gets). A machine
+    without the panel still buys it.
 
     ⭐ **Staff move access.** Staff acting through a staff-arranged delegation (`X-Zinn-Org` names the
     account) may buy with `billing.entitlement.manage` alone, in that one account only, and the add-on
@@ -288,12 +312,24 @@ async def asyncio_detailed(
     house" path, and it stays deliberate rather than accidental.
 
     ⭐ **A connected server (P3-010)**, the customer's own machine on the Zinn® panel, may buy
-    CloudLinux, LiteSpeed and KernelCare. Each is its own monthly charge from a verified install
-    (nothing for a failed one) and stops when the add-on is released or the server is disconnected.
-    Refused `422` with `refusal.compute.addOnsNeedPanel` until the panel is built (a watch-only server
-    cannot install software), `refusal.compute.addOnNotForConnected` for Plesk or care, and
-    `refusal.compute.accountSuspendedActiveSubscription` while its billing is held. No `access` is
-    needed: the install signs in with the server's own pinned login.
+    KernelCare. It is its own monthly charge from a verified install (nothing for a failed one) and
+    stops when the add-on is released or the server is disconnected. Refused `422` with
+    `refusal.compute.addOnsNeedPanel` until the panel is built (a watch-only server cannot install
+    software), `refusal.compute.addOnNotForConnected` for Plesk or care, the LiteSpeed and CloudLinux
+    refusals below, and `refusal.compute.accountSuspendedActiveSubscription` while its billing is held.
+    No `access` is needed: the install signs in with the server's own pinned login.
+
+    ⛔ **LiteSpeed Enterprise on a Zinn® panel server (BUILD-P3 r2).** A machine whose panel is built or
+    being built (`panel_state` `managed`/`enrolling`, and every connected server) already serves its
+    sites with OpenLiteSpeed, so `litespeed` and `litespeed_site_owner_plus` are refused `422`
+    `refusal.compute.litespeedNotOnPanelServer` before anything is recorded or charged. An order that
+    carries the licence at build is still sold: the panel enrols with LiteSpeed Enterprise from the
+    start.
+
+    ⛔ **CloudLinux on a Zinn® panel server (BUILD-P3 r3).** The panel does not run on CloudLinux yet, so
+    on the same machines `cloudlinux` is refused `422` `refusal.compute.panelCloudLinuxNotYet` before
+    anything is recorded or charged (the refusal an order asking for both already gets). A machine
+    without the panel still buys it.
 
     ⭐ **Staff move access.** Staff acting through a staff-arranged delegation (`X-Zinn-Org` names the
     account) may buy with `billing.entitlement.manage` alone, in that one account only, and the add-on
@@ -373,12 +409,24 @@ async def asyncio(
     house" path, and it stays deliberate rather than accidental.
 
     ⭐ **A connected server (P3-010)**, the customer's own machine on the Zinn® panel, may buy
-    CloudLinux, LiteSpeed and KernelCare. Each is its own monthly charge from a verified install
-    (nothing for a failed one) and stops when the add-on is released or the server is disconnected.
-    Refused `422` with `refusal.compute.addOnsNeedPanel` until the panel is built (a watch-only server
-    cannot install software), `refusal.compute.addOnNotForConnected` for Plesk or care, and
-    `refusal.compute.accountSuspendedActiveSubscription` while its billing is held. No `access` is
-    needed: the install signs in with the server's own pinned login.
+    KernelCare. It is its own monthly charge from a verified install (nothing for a failed one) and
+    stops when the add-on is released or the server is disconnected. Refused `422` with
+    `refusal.compute.addOnsNeedPanel` until the panel is built (a watch-only server cannot install
+    software), `refusal.compute.addOnNotForConnected` for Plesk or care, the LiteSpeed and CloudLinux
+    refusals below, and `refusal.compute.accountSuspendedActiveSubscription` while its billing is held.
+    No `access` is needed: the install signs in with the server's own pinned login.
+
+    ⛔ **LiteSpeed Enterprise on a Zinn® panel server (BUILD-P3 r2).** A machine whose panel is built or
+    being built (`panel_state` `managed`/`enrolling`, and every connected server) already serves its
+    sites with OpenLiteSpeed, so `litespeed` and `litespeed_site_owner_plus` are refused `422`
+    `refusal.compute.litespeedNotOnPanelServer` before anything is recorded or charged. An order that
+    carries the licence at build is still sold: the panel enrols with LiteSpeed Enterprise from the
+    start.
+
+    ⛔ **CloudLinux on a Zinn® panel server (BUILD-P3 r3).** The panel does not run on CloudLinux yet, so
+    on the same machines `cloudlinux` is refused `422` `refusal.compute.panelCloudLinuxNotYet` before
+    anything is recorded or charged (the refusal an order asking for both already gets). A machine
+    without the panel still buys it.
 
     ⭐ **Staff move access.** Staff acting through a staff-arranged delegation (`X-Zinn-Org` names the
     account) may buy with `billing.entitlement.manage` alone, in that one account only, and the add-on

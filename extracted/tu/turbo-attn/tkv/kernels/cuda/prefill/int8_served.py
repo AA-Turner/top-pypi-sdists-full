@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import logging
 import weakref
 
 import torch
@@ -17,6 +18,8 @@ from tkv.rel_bias import RelBias
 #: and its version: a data pointer is not an identity, since a freed buffer's
 #: pointer comes back for the next step's freshly built offsets at version 0,
 #: and a hit there read the previous step's offsets.
+logger = logging.getLogger(__name__)
+
 _REBASED: dict[int, tuple] = {}
 _REBASED_MAX = 64
 
@@ -175,6 +178,47 @@ def _rebased(cu_q: torch.Tensor, s0: int, s1: int, r0: int) -> torch.Tensor:
     return hit
 
 
+def _walk_keys(k_bound: int, total_q: int, window_size_left) -> int:
+    """Keys the longest sequence of a launch can walk: the caller's bound, or a sliding layer's window.
+
+    A sliding layer's rows read at most the window ending at each row, whatever the context: the
+    caller's bound is the block table's width, which under a captured graph is the deployment's
+    whole context. The build is picked for the walk (the split pricing in
+    ``turbo_attn_int8._prefill_split_launch_uncached`` clamps the same way), so a windowed verify
+    launch takes the verify build at any context its window fits
+    (``TKV_PREFILL_INT8_WINDOW_BUILD``; ``0`` picks from the bound alone).
+    """
+    if window_size_left is None or int(window_size_left) < 0:
+        return int(k_bound)
+    if not ti8.launch_flags().prefill_int8_window_build:
+        return int(k_bound)
+    return min(int(k_bound), int(window_size_left) + int(total_q))
+
+
+#: Launch geometries whose build was picked for a sliding window, each logged once; the count of
+#: launches per geometry is what a caller checks to see the pick fired (:func:`window_build_counts`).
+_WINDOW_BUILDS: dict[tuple, int] = {}
+
+
+def _note_window_build(head_dim, num_splits, rows, k_bound, walk_k, window, moved) -> None:
+    key = (int(head_dim), int(num_splits), int(rows), int(k_bound), int(window), bool(moved))
+    seen = _WINDOW_BUILDS.get(key, 0)
+    _WINDOW_BUILDS[key] = seen + 1
+    if not seen:
+        logger.info(
+            "[tkv window-build] head_dim=%d splits=%d rows=%d window=%d: build picked for %d keys "
+            "instead of the bound's %d -> %s",
+            head_dim, num_splits, rows, window, walk_k, k_bound,
+            "the verify build (32-key tiles, no V-norm pre-pass)" if moved else "the same build",
+        )  # fmt: skip
+
+
+def window_build_counts() -> dict[tuple, int]:
+    """Launches per geometry ``(head_dim, splits, rows, bound, window, build moved)`` whose build
+    was picked for a sliding window's walk."""
+    return dict(_WINDOW_BUILDS)
+
+
 def _one_launch(
     q, kv_cache, block_table, cu_q, cu_k, *, k_bound, num_splits, min_q, requant, in_loop,
     head_dim, k_bit_width, v_bit_width, learnable_sink=None, lse_out=None, ancestor_mask=None,
@@ -209,7 +253,13 @@ def _one_launch(
         batch_kw["min_query_len"] = declared.block_m
         if declared.min_prefix >= 0:
             batch_kw["min_prefix"] = declared.min_prefix
-    tile = ti8.served_tile(num_splits, pick_k, pick_seqs, head_dim=head_dim, **batch_kw)
+    walk_k = _walk_keys(pick_k, pick_q, window_size_left)
+    tile = ti8.served_tile(num_splits, walk_k, pick_seqs, head_dim=head_dim, **batch_kw)
+    if walk_k < pick_k:
+        unwindowed = ti8.served_tile(num_splits, pick_k, pick_seqs, head_dim=head_dim, **batch_kw)
+        _note_window_build(
+            head_dim, num_splits, pick_q, pick_k, walk_k, window_size_left, tile != unwindowed
+        )
     if in_loop:
         tile = ti8.in_loop_tile(tile)
     splits = num_splits

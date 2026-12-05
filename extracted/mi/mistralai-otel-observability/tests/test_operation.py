@@ -8,7 +8,7 @@ from collections.abc import Callable
 import pytest
 from conftest import SDKHarness, histogram_points, metrics_by_name, point_attributes
 from opentelemetry.context import Context
-from opentelemetry.sdk.trace import ReadableSpan, Span, SpanProcessor
+from opentelemetry.sdk.trace import ReadableSpan, Span, SpanProcessor, TracerProvider
 from opentelemetry.trace import Link, SpanContext, StatusCode, TraceFlags, Tracer, get_current_span
 
 from mistralai.observability.otel import (
@@ -56,6 +56,45 @@ def test_span_attributes_status_and_exceptions(harness: SDKHarness) -> None:
     assert span.status.description == "boom"
     assert len(span.events) == 1
     assert span.events[0].name == "exception"
+
+
+def test_explicit_error_code_survives_exception_handling(harness: SDKHarness) -> None:
+    """A domain error code labels the span and metric while the event retains the exception class."""
+    with pytest.raises(RuntimeError, match="provider failed"), harness.observability.operation("chat") as operation:
+        operation.completion(error_type="context_overflow")
+        message = "provider failed"
+        raise RuntimeError(message)
+
+    harness.observability.flush()
+    span = harness.span_exporter.get_finished_spans()[0]
+    assert (span.attributes or {})[c.ATTR_ERROR_TYPE] == "context_overflow"
+    assert (span.events[0].attributes or {})[c.ATTR_EXCEPTION_TYPE] == "RuntimeError"
+    points = histogram_points(
+        metrics_by_name(harness.metric_reader.get_metrics_data())[c.METRIC_GEN_AI_CLIENT_OPERATION_DURATION]
+    )
+    assert point_attributes(points[0])[c.ATTR_ERROR_TYPE] == "context_overflow"
+
+
+def test_failed_tool_result_labels_the_span_and_duration_metric(harness: SDKHarness) -> None:
+    """A tool failure recorded as data marks the span and its duration metric when the operation ends."""
+    tool = harness.observability.tool("read")
+    tool.start()
+    tool.tool_result({"error": "missing file"}, error_type="tool_failed", attributes={"test.failure.code": "missing"})
+    tool.end(error_message="missing file")
+
+    harness.observability.flush()
+    span = harness.span_exporter.get_finished_spans()[0]
+    assert span.status.status_code is StatusCode.ERROR
+    assert span.status.description == "missing file"
+    attributes = dict(span.attributes or {})
+    assert attributes[c.ATTR_ERROR_TYPE] == "tool_failed"
+    assert attributes["test.failure.code"] == "missing"
+    assert "missing file" in str(attributes[c.ATTR_GEN_AI_TOOL_CALL_RESULT])
+    points = histogram_points(
+        metrics_by_name(harness.metric_reader.get_metrics_data())[c.METRIC_GEN_AI_EXECUTE_TOOL_DURATION]
+    )
+    assert len(points) == 1
+    assert point_attributes(points[0])[c.ATTR_ERROR_TYPE] == "tool_failed"
 
 
 def test_pythonic_convenience_api_records_signals(harness: SDKHarness) -> None:
@@ -368,7 +407,9 @@ def test_pinned_ids_are_not_reused_by_spans_started_from_on_start(
 ) -> None:
     """A pinned id serves only the requested span, not a span a processor starts while it starts."""
     processor = _SpanStartingProcessor(harness.observability.tracer)
-    harness.observability.tracer_provider.add_span_processor(processor)
+    provider = harness.observability.tracer_provider
+    assert isinstance(provider, TracerProvider)
+    provider.add_span_processor(processor)
     operation = harness.observability.tool("search", parent=parent)
 
     operation.start(set_current_context=False, span_id="c" * 16, trace_id=None if parent else "e" * 32)

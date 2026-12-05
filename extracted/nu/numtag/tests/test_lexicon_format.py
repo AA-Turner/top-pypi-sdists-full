@@ -66,7 +66,7 @@ class TestSchema(unittest.TestCase):
 
     def test_every_lexicon_validates_against_the_schema(self):
         validator = jsonschema.Draft202012Validator(SCHEMA)
-        self.assertEqual(len(NAMES), 56)
+        self.assertEqual(len(NAMES), 58)
         for name in NAMES:
             with self.subTest(lexicon=name):
                 self.assertEqual([e.message for e in validator.iter_errors(_file(name))], [])
@@ -112,7 +112,7 @@ class TestSchema(unittest.TestCase):
         bad["entries"] = [{"word": "x", "role": "unit", "value": "1", "rank": 3, "source": "s"}]
         self.assertTrue(list(validator.iter_errors(bad)))
         bad = _file("fi")
-        bad["format_version"] = 20
+        bad["format_version"] = 24
         self.assertTrue(list(validator.iter_errors(bad)))
         bad = _file("fr-FR")
         bad["format_version"] = 2
@@ -155,7 +155,7 @@ class TestVersion(unittest.TestCase):
 
     def test_a_lexicon_with_an_unknown_version_is_refused_by_name(self):
         variants = Variants(self)
-        for version in (20, 0, "1", None):
+        for version in (24, 0, "1", None):
             data = _file("en")
             data["format_version"] = version
             variants.write("variant", data)
@@ -174,10 +174,10 @@ class TestVersion(unittest.TestCase):
     def test_a_base_lexicon_with_an_unknown_version_is_refused_by_name(self):
         variants = Variants(self)
         base = _file("pt-PT")
-        base["format_version"] = 20
+        base["format_version"] = 24
         variants.write("base", base)
         variants.write("variant", {**_file("pt-BR"), "extends": "base"})
-        with self.assertRaisesRegex(ValueError, "base: format_version 20 is unknown"):
+        with self.assertRaisesRegex(ValueError, "base: format_version 24 is unknown"):
             load.__wrapped__("variant")
 
     def test_a_key_of_version_3_in_an_older_file_is_refused_by_name(self):
@@ -187,6 +187,8 @@ class TestVersion(unittest.TestCase):
             data["format_version"] = version
             if version == 1:
                 del data["writer"]
+            else:
+                del data["writer"]["decimal"]["variant_read"]  # a key of version 4
             variants.write("variant", data)
             with self.subTest(version=version), self.assertRaisesRegex(
                     ValueError, "variant: the key 'after' in entry 'er' of role 'ordinal_suffix' needs format_version 3"):
@@ -204,6 +206,14 @@ class TestVersion(unittest.TestCase):
             with self.subTest(version=version), self.assertRaisesRegex(
                     ValueError, "variant: the key 'group_mark_forms' in settings needs format_version 3"):
                 load.__wrapped__("variant")
+
+    def test_the_setting_of_version_22_in_an_older_file_is_refused_by_name(self):
+        variants = Variants(self)
+        data = _file("fr-FR")
+        data["format_version"] = 21
+        variants.write("variant", data)
+        with self.assertRaisesRegex(ValueError, "variant: the key 'half_unit_hyphen' in settings needs format_version 22"):
+            load.__wrapped__("variant")
 
     def test_a_setting_of_version_5_in_an_older_file_is_refused_by_name(self):
         variants = Variants(self)
@@ -344,8 +354,28 @@ class TestVersion(unittest.TestCase):
         variants = Variants(self)
         data = _file("fr-FR")
         data["format_version"] = 16
+        del data["settings"]["half_unit_hyphen"]
         variants.write("variant", data)
         with self.assertRaisesRegex(ValueError, "variant: the key 'decimal_unit_word' in words needs format_version 17"):
+            load.__wrapped__("variant")
+
+    def test_a_version_20_file_with_a_key_of_version_21_is_refused(self):
+        for section, key in (("words", "denominator_suffix"), ("settings", "denominator_suffix_joiner")):
+            variants = Variants(self)
+            data = _file("es")
+            data["format_version"] = 20
+            del data["words" if section == "settings" else "settings"][
+                "denominator_suffix" if section == "settings" else "denominator_suffix_joiner"]
+            variants.write("variant", data)
+            with self.assertRaisesRegex(ValueError, f"variant: the key '{key}' in {section} needs format_version 21"):
+                load.__wrapped__("variant")
+
+    def test_a_version_21_file_with_a_key_of_version_23_is_refused(self):
+        variants = Variants(self)
+        data = _file("zh")
+        data["format_version"] = 21
+        variants.write("variant", data)
+        with self.assertRaisesRegex(ValueError, "variant: the key 'denominator_first_particle' in words needs format_version 23"):
             load.__wrapped__("variant")
 
     def test_a_version_17_file_with_plural_equals_is_refused(self):
@@ -364,6 +394,24 @@ class TestVersion(unittest.TestCase):
         variants.write("variant", data)
         with self.assertRaisesRegex(ValueError, "variant: the key 'variants' in a case of a form needs format_version 19"):
             load.__wrapped__("variant")
+
+    def test_a_version_19_file_with_variant_names_is_refused(self):
+        variants = Variants(self)
+        data = _file("ar")
+        data["format_version"] = 19
+        self.assertTrue(list(jsonschema.Draft202012Validator(SCHEMA).iter_errors(data)))
+        variants.write("variant", data)
+        with self.assertRaisesRegex(ValueError, "variant: the key 'names' in a variant of a form needs format_version 20"):
+            load.__wrapped__("variant")
+
+    def test_a_variant_name_is_a_list_of_lower_case_words(self):
+        for bad in ([], ["Joined"], "joined", ["two words"]):
+            variants = Variants(self)
+            data = _file("ar")
+            data["writer"]["forms"]["cardinal"]["variants"][1]["names"] = bad
+            variants.write("variant", data)
+            with self.assertRaisesRegex(ValueError, "'names' is a non-empty list of lower-case words"):
+                load.__wrapped__("variant")
 
     def test_a_version_15_file_with_decimal_categories_is_refused(self):
         variants = Variants(self)
@@ -686,7 +734,7 @@ class TestLanguageTags(unittest.TestCase):
                 self.assertEqual(numtag.revision(tag), numtag.revision(name))
 
     def test_a_language_that_linguatag_places_near_a_lexicon_reads_it(self):
-        for tag, name in [("bs", "hr"), ("gsw", "de"), ("hbs", "sr"), ("sh", "sr"), ("arz", "ar"), ("ars", "ar"),
+        for tag, name in [("bs", "hr"), ("gsw", "de-CH"), ("hbs", "sr"), ("sh", "sr"), ("arz", "ar"), ("ars", "ar"),
                           ("arb", "ar"), ("ajp", "ar"), ("azj", "az"), ("ekk", "et"), ("pes", "fa")]:
             with self.subTest(tag=tag):
                 self.assertEqual(lexicon_name(tag), name)

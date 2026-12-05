@@ -8,6 +8,7 @@ import httpx
 import pytest
 
 from mistralai.workflows.core.auth import StaticTokenProvider
+from mistralai.workflows.core.config.config import config
 from mistralai.workflows.exceptions import WorkflowError
 from mistralai.workflows.hooks.executor_credentials_hook import (
     AsyncExecutorCredentialsHook,
@@ -77,6 +78,25 @@ class TestExecutorCredentialsHook:
         assert mock_method.call_count == 1
 
     @pytest.mark.asyncio
+    async def test_an_exchange_never_sends_a_cookie_an_earlier_exchange_set(self, hook_cls, monkeypatch):
+        sent_cookies: list[str | None] = []
+
+        def exchange(request: httpx.Request) -> httpx.Response:
+            sent_cookies.append(request.headers.get("cookie"))
+            return httpx.Response(
+                200, json={"token": _make_jwt({"exp": time.time() + 120})}, headers={"set-cookie": "route=1; Path=/"}
+            )
+
+        monkeypatch.setattr(config.http, "transport_factory", lambda _client_cls: httpx.MockTransport(exchange))
+        hook = hook_cls(server_url="http://workflows.test", token_provider=StaticTokenProvider("key"))
+
+        for execution_token in ("tok-A", "tok-B"):
+            with patch(_PATCH_RETRIEVE, return_value=_context_with_token(execution_token)):
+                await _maybe_await(hook(httpx.Request("GET", "http://example.com")))
+
+        assert sent_cookies == [None, None]
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         "token",
         [
@@ -110,6 +130,74 @@ class TestExecutorCredentialsHook:
         hook = hook_cls(server_url="http://localhost", token_provider=StaticTokenProvider("key"))
         request = httpx.Request("GET", "http://example.com")
         response = httpx.Response(status, json={"detail": detail})
+        error = SDKDefaultError("API error occurred", response)
+
+        method_name = (
+            "executor_identity_token_async" if hook_cls is AsyncExecutorCredentialsHook else "executor_identity_token"
+        )
+        mock_kwargs = {"new_callable": AsyncMock} if hook_cls is AsyncExecutorCredentialsHook else {}
+        with (
+            patch.object(PrivateWorkerClient, method_name, side_effect=error, **mock_kwargs),
+            patch(_PATCH_RETRIEVE, return_value=_context_with_token("tok-A")),
+        ):
+            with pytest.raises(WorkflowError, match=message) as exc_info:
+                await _maybe_await(hook(request))
+            assert exc_info.value.non_retryable
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("status", [301, 302, 307, 308])
+    async def test_redirect_from_exchange_raises_non_retryable(self, hook_cls, status):
+        hook = hook_cls(server_url="http://wrong.example.com", token_provider=StaticTokenProvider("key"))
+        request = httpx.Request("GET", "http://example.com")
+        exchange_request = httpx.Request("POST", "http://wrong.example.com/v1/executor-identity-token")
+        response = httpx.Response(
+            status,
+            headers={"Location": "https://wrong.example.com/v1/executor-identity-token"},
+            content="<html>301 Moved Permanently</html>",
+            request=exchange_request,
+        )
+        error = SDKDefaultError("API error occurred", response)
+
+        method_name = (
+            "executor_identity_token_async" if hook_cls is AsyncExecutorCredentialsHook else "executor_identity_token"
+        )
+        mock_kwargs = {"new_callable": AsyncMock} if hook_cls is AsyncExecutorCredentialsHook else {}
+        with (
+            patch.object(PrivateWorkerClient, method_name, side_effect=error, **mock_kwargs),
+            patch(_PATCH_RETRIEVE, return_value=_context_with_token("tok-A")),
+        ):
+            with pytest.raises(
+                WorkflowError,
+                match=rf"(?i)executor credentials exchange returned a redirect \({status}\) "
+                r"to https://wrong\.example\.com/v1/executor-identity-token "
+                r"for http://wrong\.example\.com; the exchange does not follow redirects, "
+                r"check executor_credentials_server_url points at the https endpoint",
+            ) as exc_info:
+                await _maybe_await(hook(request))
+            assert exc_info.value.non_retryable
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "body, message",
+        [
+            pytest.param(
+                '{"message":"no Route matched with those values"}',
+                r"(?i)executor credentials exchange returned 404.*"
+                r"wrong\.example\.com.*check executor_credentials_server_url",
+                id="wrong-route",
+            ),
+            pytest.param(
+                '{"detail":"Execution token not found"}',
+                r"(?i)executor credentials exchange returned 404.*wrong\.example\.com.*Execution token not found",
+                id="unknown-token",
+            ),
+        ],
+    )
+    async def test_404_from_exchange_raises_non_retryable(self, hook_cls, body, message):
+        hook = hook_cls(server_url="http://wrong.example.com", token_provider=StaticTokenProvider("key"))
+        request = httpx.Request("GET", "http://example.com")
+        exchange_request = httpx.Request("POST", "http://wrong.example.com/v1/executor-identity-token")
+        response = httpx.Response(404, content=body, request=exchange_request)
         error = SDKDefaultError("API error occurred", response)
 
         method_name = (

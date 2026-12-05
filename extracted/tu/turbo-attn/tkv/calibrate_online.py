@@ -17,6 +17,37 @@ from tkv.core import _LLOYD_CONVERGENCE_TOL, _LLOYD_MAX_ITERS, padded_dim
 #: 8 MiB per chunk rather than casting the whole value tensor.
 _LLOYD_ACCUM_CHUNK = 1 << 20
 
+#: The grid a scalar table's entries are fitted on. A table whose entries are
+#: fp16 values is staged by the tensor-core decode bodies as one exact fp16
+#: term (exact_table_one_term in _turbo_attn_decode_mma_wide.cuh) rather than
+#: three. Recorded in a store entry's calibration meta (``centroid_grid``), so
+#: a table fitted on the grid is told apart from an fp32 one.
+CENTROID_GRID = "fp16"
+
+
+def fp16_grid(centroids: torch.Tensor) -> torch.Tensor:
+    """``centroids`` rounded to the nearest fp16 values, in their own dtype."""
+    return centroids.to(torch.float16).to(centroids.dtype)
+
+
+def grid_boundaries(centroids: list[float]) -> list[float]:
+    """Nearest-centroid boundaries (midpoints, in fp32) of a sorted table."""
+    c = torch.tensor(centroids, dtype=torch.float32)
+    return ((c[:-1] + c[1:]) / 2).tolist()
+
+
+def on_fp16_grid(centroids: list[float]) -> list[float]:
+    """A fitted fp32 table moved to the fp16 grid, refusing one that the
+    rounding would collapse (two entries onto one value)."""
+    c = fp16_grid(torch.tensor(centroids, dtype=torch.float32))
+    if not bool((c[1:] > c[:-1]).all()):
+        raise ValueError(
+            "rounding this table to fp16 merges entries: its spacing is below "
+            "fp16 resolution at its scale"
+        )
+    return c.tolist()
+
+
 if TYPE_CHECKING:
     from tkv.codec import TkvCodec
 
@@ -288,8 +319,16 @@ def _lloyd_from_data(
     presorted: torch.Tensor | None = None,
     presum: torch.Tensor | None = None,
     init_centroids: torch.Tensor | list[float] | None = None,
+    grid: str | None = CENTROID_GRID,
 ) -> tuple[list[float], list[float]]:
-    "Fit centroids to data using Lloyd's algorithm, optionally weighted or initialized."
+    """Fit centroids to data using Lloyd's algorithm, optionally weighted or initialized.
+
+    With ``grid="fp16"`` the converged table is projected onto fp16 values and
+    Lloyd continues on that grid, each M-step's means rounded to fp16, until
+    the table is a fixed point of that step (or ``max_iters`` steps).
+    ``grid=None`` returns the fp32 fit."""
+    if grid not in (None, "fp16"):
+        raise ValueError(f"grid must be None or 'fp16', got {grid!r}")
     vals = values.to(torch.float32).contiguous()
     n = vals.shape[0]
     device = vals.device
@@ -342,7 +381,7 @@ def _lloyd_from_data(
         first_edge = torch.zeros(1, dtype=torch.int64, device=device)
         last_edge = torch.full((1,), n, dtype=torch.int64, device=device)
 
-    for _ in range(max_iters):
+    def lloyd_step(centroids: torch.Tensor) -> torch.Tensor:
         boundaries = (centroids[:-1] + centroids[1:]) / 2
 
         if prefix_em:
@@ -375,12 +414,23 @@ def _lloyd_from_data(
         # favour of its current centroid, which freezes it in place.
         nonempty = denom > 0
         means = (sums / torch.where(nonempty, denom, torch.ones_like(denom))).to(centroids.dtype)
-        new_centroids = torch.where(nonempty, means, centroids)
+        return torch.where(nonempty, means, centroids)
 
+    for _ in range(max_iters):
+        new_centroids = lloyd_step(centroids)
         max_shift = (centroids - new_centroids).abs().max().item()
         centroids = new_centroids
         if max_shift < _LLOYD_CONVERGENCE_TOL:
             break
+
+    if grid == "fp16":
+        centroids = fp16_grid(centroids.sort().values)
+        for _ in range(max_iters):
+            new_centroids = fp16_grid(lloyd_step(centroids))
+            if torch.equal(new_centroids, centroids):
+                break
+            centroids = new_centroids
+        on_fp16_grid(centroids.sort().values.tolist())
 
     centroids, _ = centroids.sort()
     boundaries = (centroids[:-1] + centroids[1:]) / 2

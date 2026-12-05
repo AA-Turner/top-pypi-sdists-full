@@ -1,0 +1,783 @@
+from __future__ import annotations
+
+import asyncio
+import inspect
+import json
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from typing import Any, Union
+
+from livekit.agents import Agent, AgentSession, RunContext, get_job_context
+from livekit.agents import llm as lk_llm
+from livekit.agents.testing import fake_job_context
+from livekit.agents.voice.run_result import (
+    ChatMessageEvent,
+    FunctionCallEvent,
+    RunResult,
+    mock_tools,
+)
+
+from bitfab import subtree
+from bitfab.client import (
+    CurrentSpan,
+    _active_trace_function_key,
+    _enclosing_trace_function_keys,
+    _get_span_stack,
+    _span_stack,
+    _trace_root_span_context,
+    get_current_span,
+    get_current_trace,
+)
+from bitfab.constants import INTEGRATION_FIXTURES_KEY, _replay_context
+from bitfab.integration_fixture import (
+    create_integration_fixture_context,
+    has_integration_fixture,
+)
+from bitfab.mock_matching import MATCHER
+from bitfab.mock_override import SpanNodeMeta
+from bitfab.payload_budget import MAX_SPAN_CARRIER_BYTES, byte_length
+from bitfab.warn_once import warn_once
+
+INSTRUMENTATION = "livekit-agents"
+HISTORY_BUDGET_BYTES = int(MAX_SPAN_CARRIER_BYTES * 0.7)
+HANDOFF_MARKER = "__bitfabLiveKitHandoff"
+_INSTRUCTIONS_ID_PREFIX = "lk.agent_task.instructions"
+_RECORDER_ATTRIBUTE = "_bitfab_livekit_recorder"
+USER_LATENCY_FIELDS = (
+    "transcription_delay",
+    "end_of_turn_delay",
+    "on_user_turn_completed_delay",
+)
+REPLY_LATENCY_FIELDS = ("llm_node_ttft", "tts_node_ttfb", "e2e_latency")
+
+TurnScope = list[tuple[ContextVar[Any], Any]]
+Builder = Callable[[], Union[Any, Awaitable[Any]]]
+
+
+def _current_turn_scope() -> TurnScope:
+    return [
+        (_span_stack, list(_get_span_stack())),
+        (_enclosing_trace_function_keys, _enclosing_trace_function_keys.get()),
+        (subtree._session, subtree._session.get()),
+        (subtree._open, subtree._open.get()),
+    ]
+
+
+def history_fixture_name(trace_function_key: str) -> str:
+    return f"livekit-chat:{trace_function_key}"
+
+
+def _parse_json(value: Any) -> Any:
+    if not isinstance(value, str):
+        return value
+    try:
+        return json.loads(value)
+    except ValueError:
+        return value
+
+
+def _serialized_bytes(value: Any) -> int:
+    return byte_length(json.dumps(value, default=str))
+
+
+def _is_instructions(item: dict[str, Any]) -> bool:
+    item_id = item.get("id")
+    return isinstance(item_id, str) and item_id.startswith(_INSTRUCTIONS_ID_PREFIX)
+
+
+def _chat_items(chat_ctx: lk_llm.ChatContext) -> list[dict[str, Any]]:
+    data = chat_ctx.to_dict(
+        exclude_audio=True,
+        exclude_image=True,
+        exclude_timestamp=True,
+        exclude_metrics=True,
+        exclude_config_update=True,
+    )
+    return [item for item in data["items"] if not _is_instructions(item)]
+
+
+def _items_before(items: list[dict[str, Any]], item_id: str) -> list[dict[str, Any]]:
+    for index, item in enumerate(items):
+        if item.get("id") == item_id:
+            return items[:index]
+    return items
+
+
+def most_recent_items_within_budget(
+    items: list[dict[str, Any]], budget: int = HISTORY_BUDGET_BYTES
+) -> tuple[list[dict[str, Any]], int]:
+    kept: list[dict[str, Any]] = []
+    used = 0
+    for item in reversed(items):
+        size = _serialized_bytes(item)
+        if used + size > budget:
+            break
+        kept.append(item)
+        used += size
+    kept.reverse()
+    return kept, len(items) - len(kept)
+
+
+def _last_user_message(chat_ctx: lk_llm.ChatContext) -> lk_llm.ChatMessage | None:
+    for item in reversed(chat_ctx.items):
+        if getattr(item, "type", None) == "message" and item.role == "user":
+            return item
+        if getattr(item, "type", None) == "message" and item.role == "assistant":
+            return None
+    return None
+
+
+def _recorded_job() -> dict[str, str] | None:
+    job_context = get_job_context(required=False)
+    if job_context is None or _replay_context.get() is not None:
+        return None
+    return {"id": job_context.job.id, "metadata": job_context.job.metadata}
+
+
+def _agent_name(agent: Agent) -> str:
+    cls = type(agent)
+    return f"{cls.__module__}.{cls.__qualname__}"
+
+
+def _usage_context(model: Any, usage: Any) -> dict[str, Any] | None:
+    if usage is None:
+        return None
+    context = {
+        "provider": getattr(model, "provider", None),
+        "model": getattr(model, "model", None),
+        "inputTokens": getattr(usage, "prompt_tokens", None),
+        "outputTokens": getattr(usage, "completion_tokens", None),
+        "cachedInputTokens": getattr(usage, "prompt_cached_tokens", None) or None,
+    }
+    return {key: value for key, value in context.items() if value is not None}
+
+
+async def _as_stream(value: Any) -> AsyncIterator[Any]:
+    if inspect.isawaitable(value):
+        value = await value
+    if value is None:
+        return
+    if isinstance(value, (str, lk_llm.ChatChunk)):
+        yield value
+        return
+    async for chunk in value:
+        yield chunk
+
+
+async def _call_tool(tool: Any, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
+    result = tool(*args, **kwargs)
+    if inspect.isawaitable(result):
+        return await result
+    return result
+
+
+async def _built(value: Any) -> Any:
+    if inspect.isawaitable(value):
+        return await value
+    return value
+
+
+def _tool_arguments(
+    signature: inspect.Signature, args: tuple[Any, ...], kwargs: dict[str, Any]
+) -> dict[str, Any]:
+    bound = signature.bind_partial(*args, **kwargs)
+    return {
+        name: value
+        for name, value in bound.arguments.items()
+        if not isinstance(value, RunContext)
+    }
+
+
+def _encode_tool_output(value: Any) -> Any:
+    if isinstance(value, Agent):
+        return {HANDOFF_MARKER: _agent_name(value)}
+    if isinstance(value, tuple) and len(value) == 2 and isinstance(value[0], Agent):
+        return {HANDOFF_MARKER: _agent_name(value[0]), "result": value[1]}
+    return value
+
+
+def _is_handoff(value: Any) -> bool:
+    return isinstance(value, dict) and HANDOFF_MARKER in value
+
+
+def turn_output(
+    messages: list[str], tool_calls: list[dict[str, Any]], interrupted: bool
+) -> dict[str, Any]:
+    return {"messages": messages, "toolCalls": tool_calls, "interrupted": interrupted}
+
+
+def run_result_output(result: RunResult) -> dict[str, Any]:
+    messages: list[str] = []
+    tool_calls: list[dict[str, Any]] = []
+    interrupted = False
+    for event in result.events:
+        if isinstance(event, ChatMessageEvent) and event.item.role == "assistant":
+            messages.append(event.item.text_content or "")
+            interrupted = interrupted or bool(event.item.interrupted)
+        elif isinstance(event, FunctionCallEvent):
+            tool_calls.append(
+                {
+                    "name": event.item.name,
+                    "arguments": _parse_json(event.item.arguments),
+                }
+            )
+    return turn_output(messages, tool_calls, interrupted)
+
+
+@dataclass
+class _Turn:
+    index: int
+    done: asyncio.Future[None]
+    scope: TurnScope | None = None
+    task: asyncio.Task[Any] | None = None
+    messages: list[str] = field(default_factory=list)
+    tool_calls: list[dict[str, Any]] = field(default_factory=list)
+    interrupted: bool = False
+    trace: Any = None
+    latency: dict[str, float] = field(default_factory=dict)
+
+    def record_latency(self, item: Any, fields: tuple[str, ...]) -> None:
+        metrics = getattr(item, "metrics", None) or {}
+        fresh = {
+            f"livekit.{name}": round(float(metrics[name]), 3)
+            for name in fields
+            if isinstance(metrics.get(name), (int, float))
+            and f"livekit.{name}" not in self.latency
+        }
+        if not fresh or self.trace is None:
+            return
+        self.latency.update(fresh)
+        self.trace.set_metadata(fresh)
+
+    def output(self) -> dict[str, Any]:
+        return turn_output(self.messages, self.tool_calls, self.interrupted)
+
+    def finish(self) -> None:
+        if not self.done.done():
+            self.done.set_result(None)
+
+
+class _SessionRecorder:
+    def __init__(self, integration: BitfabLiveKitIntegration, session: AgentSession):
+        self._integration = integration
+        self._session = session
+        self._turn: _Turn | None = None
+        self._turn_count = 0
+        self._seen_user_messages: set[str] = set()
+        self._tool_hooks: dict[type, dict[str, Callable[..., Any]]] = {}
+        self._conversation_id: str | None = None
+        self.replay_errors: list[BaseException] = []
+        self.replay_user_turn_pending = False
+        session.on("conversation_item_added", self._on_item_added)
+        session.on("function_tools_executed", self._on_tools_executed)
+        session.on("close", self._on_close)
+        self._wrap_session_methods()
+
+    @property
+    def _key(self) -> str:
+        return self._integration._trace_function_key
+
+    @property
+    def _client(self) -> Any:
+        return self._integration._client
+
+    def _wrap_session_methods(self) -> None:
+        session = self._session
+        original_start = session.start
+        original_update_agent = session.update_agent
+
+        async def start(*args: Any, **kwargs: Any) -> Any:
+            agent = kwargs.get("agent", args[0] if args else None)
+            if isinstance(agent, Agent):
+                self.instrument_agent(agent)
+            return await original_start(*args, **kwargs)
+
+        def update_agent(agent: Agent) -> None:
+            self.instrument_agent(agent)
+            original_update_agent(agent)
+
+        session.start = start  # type: ignore[method-assign]
+        session.update_agent = update_agent  # type: ignore[method-assign]
+
+    def instrument_agent(self, agent: Agent) -> None:
+        if agent.__dict__.get(_RECORDER_ATTRIBUTE) is self:
+            return
+        original = agent.__dict__.get("llm_node") or agent.llm_node
+
+        def llm_node(
+            chat_ctx: lk_llm.ChatContext, tools: list[Any], model_settings: Any
+        ) -> AsyncIterator[Any]:
+            return self._llm_node(agent, original, chat_ctx, tools, model_settings)
+
+        agent.llm_node = llm_node  # type: ignore[method-assign]
+        agent.__dict__[_RECORDER_ATTRIBUTE] = self
+        self._hook_tools(agent, list(agent.tools))
+
+    def _hook_tools(self, agent: Agent, tools: list[Any]) -> None:
+        cls = type(agent)
+        hooks = self._tool_hooks.setdefault(cls, {})
+        function_tools = lk_llm.ToolContext(tools).function_tools
+        missing = {
+            name: tool for name, tool in function_tools.items() if name not in hooks
+        }
+        if not missing:
+            return
+        for name, tool in missing.items():
+            hooks[name] = self._tool_hook(name, tool)
+        mock_tools(cls, dict(hooks), session=self._session)
+
+    def _tool_hook(self, name: str, tool: Any) -> Callable[..., Any]:
+        signature = inspect.signature(tool)
+
+        async def hook(*args: Any, **kwargs: Any) -> Any:
+            return await self._run_tool(name, tool, signature, args, kwargs)
+
+        hook.__signature__ = signature  # type: ignore[attr-defined]
+        hook.__name__ = name
+        return hook
+
+    def _current_tool(self, name: str, fallback: Any) -> Any:
+        agent = self._session.current_agent
+        return lk_llm.ToolContext(list(agent.tools)).function_tools.get(name, fallback)
+
+    async def _run_tool(
+        self,
+        name: str,
+        fallback_tool: Any,
+        signature: inspect.Signature,
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any],
+    ) -> Any:
+        tool = self._current_tool(name, fallback_tool)
+        if self._client._should_record():
+            self._adopt_turn_scope()
+        if _active_trace_function_key() is None or not self._client._should_record():
+            return await _call_tool(tool, args, kwargs)
+        should_mock = self._integration._should_mock(name)
+        try:
+            self._integration._assert_replay_tool_call_is_safe(name, should_mock)
+        except RuntimeError as error:
+            self.replay_errors.append(error)
+            raise
+
+        @self._client._integration_span(
+            self._key,
+            name=name,
+            type="function",
+            capture_when="nested",
+            mock_on_replay=should_mock,
+            finalize=_encode_tool_output,
+            instrumentation=INSTRUMENTATION,
+        )
+        async def execute(_arguments: dict[str, Any]) -> Any:
+            return await _call_tool(tool, args, kwargs)
+
+        value = await execute(_tool_arguments(signature, args, kwargs))
+        if _is_handoff(value):
+            return await _call_tool(tool, args, kwargs)
+        return value
+
+    async def _llm_node(
+        self,
+        agent: Agent,
+        original: Callable[..., Any],
+        chat_ctx: lk_llm.ChatContext,
+        tools: list[Any],
+        model_settings: Any,
+    ) -> AsyncIterator[Any]:
+        self._hook_tools(agent, tools)
+        if self.replay_user_turn_pending:
+            self.replay_user_turn_pending = False
+            if not await self._run_user_turn_completed(agent, chat_ctx):
+                return
+        if self._client._should_record():
+            await self._enter_turn(agent, chat_ctx)
+        if _active_trace_function_key() is None:
+            async for chunk in _as_stream(original(chat_ctx, tools, model_settings)):
+                yield chunk
+            return
+        async for chunk in self._recorded_llm_call(
+            agent, original, chat_ctx, tools, model_settings
+        ):
+            yield chunk
+
+    async def _run_user_turn_completed(
+        self, agent: Agent, chat_ctx: lk_llm.ChatContext
+    ) -> bool:
+        user_message = _last_user_message(chat_ctx)
+        if user_message is None:
+            return True
+        turn_ctx = chat_ctx.copy()
+        turn_ctx.items = [item for item in turn_ctx.items if item.id != user_message.id]
+        try:
+            await agent.on_user_turn_completed(turn_ctx, new_message=user_message)
+        except lk_llm.StopResponse:
+            return False
+        chat_ctx.items[:] = [*turn_ctx.items, user_message]
+        return True
+
+    def _recorded_llm_call(
+        self,
+        agent: Agent,
+        original: Callable[..., Any],
+        chat_ctx: lk_llm.ChatContext,
+        tools: list[Any],
+        model_settings: Any,
+    ) -> AsyncIterator[Any]:
+        text: list[str] = []
+        tool_calls: list[dict[str, Any]] = []
+        model = agent.llm if isinstance(agent.llm, lk_llm.LLM) else self._session.llm
+
+        def finalize(_chunks: Any) -> dict[str, Any]:
+            return {"text": "".join(text), "toolCalls": tool_calls}
+
+        @self._client._integration_span(
+            self._key,
+            name=f"{type(agent).__name__}.llm_node",
+            type="llm",
+            finalize=finalize,
+            instrumentation=INSTRUMENTATION,
+        )
+        async def llm_call(_request: dict[str, Any]) -> AsyncIterator[Any]:
+            usage = None
+            async for chunk in _as_stream(original(chat_ctx, tools, model_settings)):
+                if isinstance(chunk, str):
+                    text.append(chunk)
+                elif isinstance(chunk, lk_llm.ChatChunk):
+                    usage = chunk.usage or usage
+                    if chunk.delta is not None:
+                        text.append(chunk.delta.content or "")
+                        tool_calls.extend(
+                            {
+                                "name": call.name,
+                                "arguments": _parse_json(call.arguments),
+                            }
+                            for call in chunk.delta.tool_calls
+                        )
+                yield chunk
+            context = _usage_context(model, usage)
+            if context:
+                get_current_span().add_context(context)
+
+        request = {
+            "chatContext": _chat_items(chat_ctx),
+            "tools": sorted(lk_llm.ToolContext(tools).function_tools),
+        }
+        return llm_call(request)
+
+    async def _enter_turn(self, agent: Agent, chat_ctx: lk_llm.ChatContext) -> None:
+        if _active_trace_function_key() == self._key:
+            return
+        user_message = _last_user_message(chat_ctx)
+        if user_message is not None and user_message.id not in self._seen_user_messages:
+            self._seen_user_messages.add(user_message.id)
+            self.finish_turn()
+            history = _items_before(_chat_items(chat_ctx), user_message.id)
+            self._turn = await self._open_turn(
+                agent, user_message.text_content or "", history
+            )
+            self._turn.record_latency(user_message, USER_LATENCY_FIELDS)
+        self._adopt_turn_scope()
+
+    def _adopt_turn_scope(self) -> None:
+        if _active_trace_function_key() == self._key:
+            return
+        turn = self._turn
+        if turn is None or turn.scope is None:
+            return
+        for variable, value in turn.scope:
+            variable.set(value)
+
+    def _conversation(self) -> str:
+        if self._conversation_id is None:
+            try:
+                self._conversation_id = get_job_context().job.id
+            except RuntimeError:
+                self._conversation_id = str(uuid.uuid4())
+        return self._conversation_id
+
+    async def _open_turn(
+        self, agent: Agent, user_input: str, history: list[dict[str, Any]]
+    ) -> _Turn:
+        loop = asyncio.get_running_loop()
+        turn = _Turn(index=self._turn_count, done=loop.create_future())
+        self._turn_count += 1
+        scope_ready: asyncio.Future[TurnScope] = loop.create_future()
+
+        @self._client._integration_span(
+            self._key,
+            name=self._key,
+            type="agent",
+            finalize=lambda _value: turn.output(),
+            instrumentation=INSTRUMENTATION,
+        )
+        async def turn_root(_user_input: str) -> None:
+            self._record_root(agent, turn, history)
+            scope_ready.set_result(_current_turn_scope())
+            await turn.done
+
+        turn.task = loop.create_task(turn_root(user_input))
+        await asyncio.wait(
+            {scope_ready, turn.task}, return_when=asyncio.FIRST_COMPLETED
+        )
+        if scope_ready.done():
+            turn.scope = scope_ready.result()
+        return turn
+
+    def _record_root(
+        self, agent: Agent, turn: _Turn, history: list[dict[str, Any]]
+    ) -> None:
+        turn.trace = get_current_trace()
+        if _replay_context.get() is None:
+            turn.trace.set_session_id(self._conversation())
+        turn.trace.set_metadata(
+            {
+                "livekit.conversation_id": self._conversation(),
+                "livekit.turn_index": turn.index,
+                "livekit.agent": _agent_name(agent),
+            }
+        )
+        root = _trace_root_span_context()
+        name = history_fixture_name(self._key)
+        if root is None or has_integration_fixture(root, name):
+            return
+        kept, dropped = most_recent_items_within_budget(history)
+        if dropped:
+            warn_once(
+                f"livekit-conversation-too-large:{self._key}",
+                f'The conversation before a "{self._key}" turn is more than one '
+                f"span can carry, so Bitfab recorded only its most recent "
+                f"{len(kept)} of {len(history)} items. A replay of that turn "
+                "starts from those.",
+            )
+        value: dict[str, Any] = {"items": kept, "agent": _agent_name(agent)}
+        if dropped:
+            value["droppedItems"] = dropped
+        job = _recorded_job()
+        if job is not None:
+            value["job"] = job
+        CurrentSpan(root).add_context(create_integration_fixture_context(name, value))
+
+    def finish_turn(self) -> None:
+        if self._turn is not None:
+            self._turn.finish()
+            self._turn = None
+
+    def _on_item_added(self, event: Any) -> None:
+        item = event.item
+        turn = self._turn
+        if turn is None or getattr(item, "type", None) != "message":
+            return
+        if item.role == "assistant":
+            turn.messages.append(item.text_content or "")
+            turn.interrupted = turn.interrupted or bool(item.interrupted)
+            turn.record_latency(item, REPLY_LATENCY_FIELDS)
+
+    def _on_tools_executed(self, event: Any) -> None:
+        turn = self._turn
+        if turn is None:
+            return
+        turn.tool_calls.extend(
+            {"name": call.name, "arguments": _parse_json(call.arguments)}
+            for call in event.function_calls
+        )
+
+    def _on_close(self, _event: Any) -> None:
+        self.finish_turn()
+
+
+class BitfabLiveKitIntegration:
+    """Experimental tracing and per-turn replay for LiveKit Agents voice agents.
+
+    This API may change before it is stable.
+    """
+
+    def __init__(
+        self,
+        *,
+        client: Any,
+        trace_function_key: str,
+        mock_tools_on_replay: bool | list[str] | tuple[str, ...] = True,
+    ) -> None:
+        self._client = client
+        self._trace_function_key = trace_function_key
+        self._mock_tools_on_replay = mock_tools_on_replay
+
+    def instrument(self, session: AgentSession) -> AgentSession:
+        """Trace an ``AgentSession`` and return the same session.
+
+        Call it before ``session.start(agent, room=...)``. Each user turn
+        becomes one trace under this integration's key: a replayable root
+        ``agent`` span whose input is what the user said and whose output is
+        the agent's reply messages and tool calls, with one ``llm`` span per
+        LLM call and one ``function`` span per tool call beneath it. The
+        conversation before the turn is recorded on the root, so a replay
+        starts from the same history. Replies with no user input of their own
+        (``say()``, the reply after a handoff) join the open turn; a greeting
+        before the first user turn is not recorded.
+
+        Instrumenting the same session twice returns it unchanged.
+        """
+        if session.__dict__.get(_RECORDER_ATTRIBUTE) is None:
+            session.__dict__[_RECORDER_ATTRIBUTE] = _SessionRecorder(self, session)
+        return session
+
+    def run_turn(
+        self,
+        *,
+        build_session: Builder,
+        build_agent: Builder,
+    ) -> Callable[[str], Awaitable[dict[str, Any]]]:
+        """Build the replay registry entry point that runs one recorded turn.
+
+        Register what it returns in a ``ReplayRegistry`` under this
+        integration's key. For each recorded turn it builds a session and an
+        agent with your own builders (the ones production uses), restores the
+        conversation recorded before the turn, starts the session with no room
+        or audio, and runs the user's words through ``session.run``, so your
+        agent's current instructions, tools, ``llm_node`` and LLM produce a new
+        reply. Tool calls return their recorded results without running
+        (configure with ``mock_tools_on_replay``); a tool call with no
+        recording fails the replay item. The agent's ``on_enter`` does not run
+        during a replay. A turn recorded inside a LiveKit job replays inside a
+        stand-in job with the recorded job ID and dispatch metadata, so
+        builders that read ``get_job_context().job.metadata`` get the same call
+        setup as production.
+
+        Args:
+            build_session: Returns the ``AgentSession`` (or an awaitable of one)
+                configured as in production. Called once per replayed turn.
+            build_agent: Returns the ``Agent`` (or an awaitable of one) the turn
+                starts with. Called once per replayed turn.
+
+        Returns:
+            An async function taking the recorded user input and returning the
+            reply messages, tool calls, and whether the reply was interrupted.
+        """
+        integration = self
+
+        async def replay_turn(user_input: str) -> dict[str, Any]:
+            job = integration._replayed_job()
+            if job is None:
+                return await run_recorded_turn(user_input)
+            with fake_job_context(
+                job_id=job.get("id") or "fake-job",
+                job_metadata=job.get("metadata") or "",
+            ):
+                return await run_recorded_turn(user_input)
+
+        async def run_recorded_turn(user_input: str) -> dict[str, Any]:
+            session = integration.instrument(await _built(build_session()))
+            agent = await _built(build_agent())
+            recorder: _SessionRecorder = session.__dict__[_RECORDER_ATTRIBUTE]
+            await integration._restore_history(agent)
+            if _replay_context.get() is not None:
+                agent.on_enter = _skip_on_enter  # type: ignore[method-assign]
+            recorder.replay_user_turn_pending = True
+            await session.start(agent)
+            try:
+                result = await session.run(
+                    user_input=user_input, input_modality="audio"
+                )
+            finally:
+                await session.aclose()
+            if recorder.replay_errors:
+                raise recorder.replay_errors[0]
+            return run_result_output(result)
+
+        replay_turn.__name__ = "run_turn"
+        replay_turn._bitfab_trace_function_key = self._trace_function_key  # type: ignore[attr-defined]
+        return replay_turn
+
+    def _recorded_fixture(self) -> Any:
+        replay_context = _replay_context.get()
+        if replay_context is None:
+            return None
+        fixtures = replay_context.get(INTEGRATION_FIXTURES_KEY) or {}
+        return fixtures.get(history_fixture_name(self._trace_function_key))
+
+    def _replayed_job(self) -> dict[str, str] | None:
+        fixture = self._recorded_fixture()
+        job = fixture.get("job") if isinstance(fixture, dict) else None
+        return job if isinstance(job, dict) else None
+
+    async def _restore_history(self, agent: Agent) -> None:
+        if _replay_context.get() is None:
+            return
+        fixture = self._recorded_fixture()
+        if not isinstance(fixture, dict) or not isinstance(fixture.get("items"), list):
+            if fixture is not None:
+                warn_once(
+                    f"livekit-replay-conversation-unavailable:{self._trace_function_key}",
+                    f'A replayed "{self._trace_function_key}" turn had a recorded '
+                    "conversation that was too large to keep, so it replays without "
+                    "the earlier turns.",
+                )
+            return
+        if fixture.get("droppedItems"):
+            warn_once(
+                f"livekit-replay-conversation-trimmed:{self._trace_function_key}",
+                f'A replayed "{self._trace_function_key}" turn had a conversation '
+                "too large to record in full, so it replays with only the most "
+                f"recent {len(fixture['items'])} items.",
+            )
+        if fixture.get("agent") not in (None, _agent_name(agent)):
+            warn_once(
+                f"livekit-replay-agent-differs:{self._trace_function_key}",
+                f'A replayed "{self._trace_function_key}" turn was recorded while '
+                f"{fixture['agent']} was the active agent, but build_agent returned "
+                f"{_agent_name(agent)}, so the replay runs with that agent.",
+            )
+        restored = lk_llm.ChatContext.from_dict({"items": fixture["items"]})
+        await agent.update_chat_ctx(restored, exclude_invalid_function_calls=False)
+
+    def _should_mock(self, tool_name: str) -> bool:
+        if isinstance(self._mock_tools_on_replay, bool):
+            return self._mock_tools_on_replay
+        return tool_name in self._mock_tools_on_replay
+
+    def _recording_trace_function_key(self) -> str:
+        session = subtree.current_session()
+        return session.label if session is not None else self._trace_function_key
+
+    def _assert_replay_tool_call_is_safe(
+        self, tool_name: str, should_mock: bool
+    ) -> None:
+        replay_context = _replay_context.get()
+        if not replay_context or replay_context.get("mock_tree") is None:
+            return
+        trace_function_key = self._recording_trace_function_key()
+        counter_key = MATCHER.key_for(
+            replay_context,
+            trace_function_key=trace_function_key,
+            span_name=tool_name,
+            variant_chain=self._client._current_variant_chain(),
+        )
+        call_index = replay_context.get("call_counters", {}).get(counter_key, 0)
+        mock_entry = replay_context.get("mock_tree", {}).get(
+            f"{counter_key}:{call_index}"
+        )
+        node = SpanNodeMeta(
+            trace_function_key=trace_function_key,
+            span_name=tool_name,
+            type="function",
+            original_span_id=(mock_entry.get("sourceSpanId") if mock_entry else None),
+        )
+        has_matching_override = any(
+            override.match(node)
+            for override in replay_context.get("mock_overrides", [])
+        )
+        expects_recorded_output = replay_context.get("mock_strategy") == "all" or (
+            replay_context.get("mock_strategy") == "marked" and should_mock
+        )
+        if not has_matching_override and expects_recorded_output and not mock_entry:
+            raise RuntimeError(
+                f'No recorded LiveKit tool result for "{tool_name}" at call '
+                f"{call_index + 1}; refusing to run the live tool during replay."
+            )
+
+
+async def _skip_on_enter() -> None:
+    return None

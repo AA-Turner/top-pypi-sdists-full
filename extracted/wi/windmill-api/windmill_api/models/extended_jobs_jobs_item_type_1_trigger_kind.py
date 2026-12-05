@@ -16,6 +16,7 @@ class ExtendedJobsJobsItemType1TriggerKind(str, Enum):
     KAFKA = "kafka"
     MQTT = "mqtt"
     NATS = "nats"
+    NEXTCLOUD = "nextcloud"
     POSTGRES = "postgres"
     SCHEDULE = "schedule"
     SQS = "sqs"

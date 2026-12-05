@@ -146,7 +146,7 @@ def test_an_application_is_asked_where_and_nothing_is_remembered(
 
 def test_the_default_agentspec_is_kept_in_the_preferences(tmp_path: Path) -> None:
     prefs = tmp_path / "agent.json"
-    assert launch.default_agentspec(prefs) == SHIPPED_AGENTSPEC == "chat-agent"
+    assert launch.default_agentspec(prefs) == SHIPPED_AGENTSPEC == "assistant"
     assert not launch.default_agentspec_is_set(prefs)
     # An old `where` is dropped as the file is written again.
     prefs.write_text(json.dumps({"where": "cloud", "other": 1}))
@@ -269,9 +269,19 @@ class FakeClient:
         self.stopped: List[str] = []
         self.created: dict = {}
         self.stops = stops
+        #: The Agents made before each launch (`POST /agents`), and those deleted.
+        self.agents_made: List[dict] = []
+        self.agents_deleted: List[str] = []
 
     def _get_api_key(self) -> str:
         return "the-token"
+
+    def create_agent(self, **asked: Any) -> dict:
+        self.agents_made.append(asked)
+        return {"uid": "01AGENT", "name": asked["name"]}
+
+    def delete_agent(self, uid: str) -> None:
+        self.agents_deleted.append(uid)
 
     def list_environments(self) -> list:
         return [Env("ai-agents-env", "Agents", 0.02, AGENT_CAPABILITIES)]
@@ -307,7 +317,9 @@ def test_launch_reserves_what_was_chosen_and_reaches_it_through_a_relay(
             "environment": "ai-agents-env",
             "time_reservation": 15,
             "agent_spec_id": "crawler",
+            "agent_uid": "01AGENT",
         }
+        assert client.agents_made[0]["made_by"] == "catalogue"
         assert (
             started.relay.target == "https://run1.example/agent-runtimes/pool/runtime-1"
         )
@@ -492,7 +504,7 @@ def test_the_record_datalayer_sets_a_runtime_up_with_is_told_from_the_pools() ->
 
     # What configure-from-spec records: the request the agent was created from.
     configured = CreateAgentRequest(
-        name="default", agent_spec_id="chat-agent"
+        name="default", agent_spec_id="assistant"
     ).model_dump()
     configured.pop("jupyter_sandbox", None)
     assert launch.set_up_by_datalayer(configured)
@@ -503,8 +515,8 @@ def test_the_record_datalayer_sets_a_runtime_up_with_is_told_from_the_pools() ->
     assert '"id": getattr(agent_spec, "id", agent_id)' in booted_source
     assert '"selected_mcp_servers"' not in booted_source
     booted = {
-        "id": "chat-agent",
-        "agent_spec_id": "chat-agent",
+        "id": "assistant",
+        "agent_spec_id": "assistant",
         "mcp_servers": [],
     }
     assert not launch.set_up_by_datalayer(booted)

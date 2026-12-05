@@ -381,6 +381,43 @@ class TestCmpndGEPACallbackBudget:
         assert tracker.current_metric_calls == 50
         assert tracker.max_metric_calls == 500  # 50 + 450
 
+    def test_an_overshoot_keeps_the_budget_the_user_set(self):
+        """GEPA clamps metric_calls_remaining at 0, so a run that spends past its
+        budget keeps the budget and records the calls it used separately."""
+        tracker = _make_tracker()
+        cb = CmpndGEPACallback(tracker)
+
+        with mock.patch.object(tracker, "send_progress_update", autospec=True):
+            for used, remaining in ((14, 6), (20, 0), (22, 0)):
+                cb.on_budget_updated(
+                    {
+                        "iteration": 3,
+                        "metric_calls_used": used,
+                        "metric_calls_delta": 2,
+                        "metric_calls_remaining": remaining,
+                    }
+                )
+
+        assert tracker.current_metric_calls == 22
+        assert tracker.max_metric_calls == 20
+
+    def test_a_spent_budget_with_no_earlier_figure_reads_the_calls_used(self):
+        """A first budget event that already reads 0 remaining has no better figure."""
+        tracker = _make_tracker()
+        cb = CmpndGEPACallback(tracker)
+
+        with mock.patch.object(tracker, "send_progress_update", autospec=True):
+            cb.on_budget_updated(
+                {
+                    "iteration": 1,
+                    "metric_calls_used": 8,
+                    "metric_calls_delta": 8,
+                    "metric_calls_remaining": 0,
+                }
+            )
+
+        assert tracker.max_metric_calls == 8
+
     def test_sends_progress_update(self):
         tracker = _make_tracker()
         cb = CmpndGEPACallback(tracker)
@@ -1462,6 +1499,19 @@ class TestProgressEmitCoalescing:
         assert tracker.candidates_rejected == 1
         # 10s / 100s / 200s are all > _EMIT_COALESCE_SECONDS apart → each emits.
         assert emit.call_count == 3
+
+    def test_merge_verdicts_count_among_the_candidates_and_the_merges(self):
+        """A merge's verdict is a candidate verdict and a merge verdict, so serve can show
+        proposals' verdicts apart from merges'."""
+        tracker, callback = _make_tracker_and_callback()
+        with mock.patch.object(tracker, "send_progress_update", autospec=True):
+            callback.on_candidate_rejected({"iteration": 1, "old_score": 0.9, "new_score": 0.1, "reason": "x"})
+            callback.on_merge_accepted({"iteration": 2, "new_candidate_idx": 1, "parent_ids": [0, 1]})
+            callback.on_candidate_accepted({"iteration": 2, "new_candidate_idx": 1, "new_score": 0.9})
+            callback.on_merge_rejected({"iteration": 3, "parent_ids": [0, 1], "reason": "x"})
+        progress = tracker.to_progress_dict()
+        assert (progress["candidates_accepted"], progress["candidates_rejected"]) == (1, 2)
+        assert (progress["merges_accepted"], progress["merges_rejected"]) == (1, 1)
 
     def test_rapid_events_are_coalesced(self):
         tracker, callback = _make_tracker_and_callback()

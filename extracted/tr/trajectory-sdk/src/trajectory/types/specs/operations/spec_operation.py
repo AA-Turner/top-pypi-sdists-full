@@ -8,6 +8,14 @@ from typing import Literal
 from trajectory._models import BaseModel
 
 
+class SpecCopyProgress(BaseModel):
+  copied_tasks: int
+  """Tasks fully committed by the current copy attempt."""
+
+  total_tasks: int
+  """Live tasks in the source public spec version."""
+
+
 class SpecOperation(BaseModel):
   operation_id: str
   """ID to poll with getSpecOperation."""
@@ -26,3 +34,9 @@ class SpecOperation(BaseModel):
   created_at: datetime
 
   completed_at: datetime | None
+
+  copy_progress: SpecCopyProgress | None = None
+  """Task counts once a public copy attempt starts."""
+
+  copy_cancellation_status: Literal["cancelling", "cancelled"] | None = None
+  """Whether cancellation is cleaning up or has finished."""

@@ -1,10 +1,10 @@
 Metadata-Version: 2.4
 Name: openskp
-Version: 1.7.0
+Version: 1.8.0
 Summary: Open-source SketchUp (.skp) binary file parser, writer, and converter — extract geometry, metadata, layers, and materials; create and edit .skp files; convert to GLB, OBJ, STL, PLY, DXF, and IFC4
 Author: Ahsan Mehmood
 License-Expression: MIT
-Project-URL: Homepage, https://github.com/iamahsanmehmood/openskp
+Project-URL: Homepage, https://openskp.com
 Project-URL: Documentation, https://iamahsanmehmood.github.io/openskp/docs/
 Project-URL: Repository, https://github.com/iamahsanmehmood/openskp
 Project-URL: Issues, https://github.com/iamahsanmehmood/openskp/issues
@@ -38,6 +38,8 @@ Provides-Extra: textures
 Requires-Dist: pillow>=12.3.0; extra == "textures"
 Provides-Extra: fragments
 Requires-Dist: flatbuffers>=24.0; extra == "fragments"
+Provides-Extra: parquet
+Requires-Dist: pyarrow>=14.0; extra == "parquet"
 Dynamic: license-file
 
 # OpenSKP
@@ -89,7 +91,8 @@ and C++ (see [Writer validation](https://github.com/iamahsanmehmood/openskp/blob
   PLY, AutoCAD DXF (3DFACE and Polyface Mesh), IFC4 (BIM/ISO 10303-21 STEP),
   and JSON — all written from scratch, no third-party CAD/BIM SDK involved.
   The DXF writer is verified against real desktop AutoCAD, not just lenient
-  DXF readers.
+  DXF readers. Also COLLADA 1.4.1 (`.dae`) and Google Earth KMZ, placed on
+  the globe from the model's own SketchUp geo-location.
 - **Streaming / low-memory parsing** — peak memory is bounded by the
   largest single definition, not the whole file.
 - **Structured observability** — opt-in progress reporting and
@@ -164,6 +167,17 @@ dxf.export(scene, "output.dxf")
 # Export to IFC4 / BIM (ISO 10303-21 STEP ASCII format)
 ifc.export(scene, "output.ifc")
 
+# Export to COLLADA 1.4.1 (Z-up metres; textures go to textures/ next to it)
+from openskp.export import dae, kmz
+dae.export(scene, "output.dae")
+
+# Export to a Google Earth KMZ - takes the SkpFile. A model geo-located in
+# SketchUp is placed from its own location (heading included); location
+# ground tags and hidden tags are left out.
+kmz.export(skp, "output.kmz")
+# Not geo-located? Say where its origin goes:
+kmz.export(skp, "output.kmz", location=kmz.GeoLocation(latitude=48.8584, longitude=2.2945))
+
 # Export metadata as JSON - pass scene= to include the resolved hierarchy
 meta = json_export.to_dict(model, scene=scene)
 json_export.export(model, "output.json", scene=scene)
@@ -174,12 +188,59 @@ painted differently on each side; STL does not carry colour. GLB and the
 colour-capable OBJ, PLY, DXF, IFC and Fragments exports retain separately
 painted sides.
 
+### Colorized textures in scenes and GLB
+
+With `openskp[textures]` (`Pillow`) installed, `SkpFile.build_scene()` and
+`SkpFile.build_instanced_scene()` bake colorized textures directly into
+`Scene.textures` / `InstancedScene.textures` with SketchUp's hue shift or tint
+(within 1/255 of `SUTextureGetColorizedImageRep`), keeping sRGB
+`baseColorFactor` on scene materials for single-colour exporters while omitting
+`extras.sketchup.colorized` on baked entries. When `textures=True` (the default)
+is passed to `glb.export()` / `glb.to_glb()` or `instanced_glb.export()` /
+`instanced_glb.to_instanced_glb()`, baked textures are embedded with a white
+material factor `[1, 1, 1, alpha]` and JPEG EXIF `APP1` orientation blocks are
+stripped without re-encoding. Without `Pillow`, PNG and JPEG textures stay
+untinted with their material tint factor, logging one warning.
+
+## CLI
+
+Installing `openskp` also provides an `openskp` command-line tool:
+
+```bash
+# Inspect version, units, counts, tags, and materials
+openskp info model.skp
+openskp info --json model.skp
+
+# Report stored provenance records, paths, GUIDs, timestamps, and derived path summary
+openskp info --provenance model.skp
+openskp info --provenance --json model.skp
+
+# Write a copy without these traces (input file is never modified)
+openskp scrub model.skp model_clean.skp
+openskp scrub model.skp model_clean.skp --remove location history guids plugin-dictionaries warehouse
+
+# Build deterministic JSONL + per-model .npz arrays (+ models.parquet if openskp[parquet] is installed)
+openskp dataset build ./skp_models ./out_dataset
+openskp dataset build ./skp_models ./out_dataset --workers 4 --timeout 180 --no-parquet
+
+# Convert to .glb, .obj, .stl, .ply, .dxf, .ifc, .json, .dae, or .kmz (inferred from extension)
+openskp convert model.skp output.glb
+openskp convert model.skp output.obj
+openskp convert model.skp output.ifc
+openskp convert model.skp output.kmz            # geo-located model
+openskp convert model.skp output.kmz --latitude 48.8584 --longitude 2.2945
+```
+
+Programmatically, `openskp.provenance_report("model.skp")` returns a `ProvenanceReport` where every item carries `kind`, `value`, and `source` (`record`, `entity_type`, `entity_name`), and `report.derived` summarizes distinct user folders, drive letters, network shares, implied operating systems, and kept attribute dictionaries holding folder paths (dictionary name, owner, and path count — never the values) without guessing authorship. `openskp.scrub("model.skp", "model_clean.skp", remove=..., keep=..., dry_run=False)` writes a copy without selected provenance traces (never modifying the input file or rebuilding the model) and never alters user-authored names, descriptions, text/dimension labels, kept attribute values, bare filenames, or thumbnail pixels — see [docs/PROVENANCE.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/PROVENANCE.md).
+
+For machine-learning corpora, `openskp.dataset.build("./skp_models", "./out_dataset")` extracts deterministic `models.jsonl`, per-model `arrays/<model_id>.npz` (world-space triangle mesh, per-face `tag`/`material`/`definition`/`instance_path` integer labels, and 4x4 local/world transforms), optional `models.parquet` (`pip install "openskp[parquet]"`), and `summary.json` (reporting `unread_root_entities`, warnings, failures, and timeouts, running one isolated process per file) — see [docs/DATASET.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/DATASET.md). OpenSKP ships tools, not collected models: whether a set of models may be used for training depends on where they came from and on their terms.
+
 ## Writing
 
 OpenSKP can also *create* new `.skp` files from scratch — a genuine,
 from-scratch binary writer that emits a **SketchUp 2017 (`{17.0.1}`)** classic
-MFC `CArchive` file (spliced into a bundled blank-document scaffold, readable in
-SketchUp 2017+), with no SketchUp SDK involved at any point. Feature-complete
+MFC `CArchive` file (the empty document is built in code, readable in
+SketchUp 2017+), with no SketchUp SDK and no file made by SketchUp involved at any point. Feature-complete
 for common modeling needs and validated feature-by-feature against the
 real SketchUp SDK: geometry, materials
 (solid + PNG/JPEG textures), layers (with color and default visibility),
@@ -268,9 +329,44 @@ builder.add_face(wall, holes=[window])
 builder.save("output.skp")
 ```
 
+### Writing VFF (SketchUp 2021+) files
+
+Python also has a native VFF writer, `openskp.create_vff`. It starts from an
+empty SketchUp 2025 document that it builds in code (no file made by SketchUp
+is bundled), or from a template file you pass, and extends that document's
+record tree, so the file keeps every engine-level section SketchUp needs and
+gets a recomputed ZIP/integrity header. Its shared methods follow `create()`'s names, argument order,
+defaults and `SkpWriteError` cases, so the same model-building code can use
+either writer:
+
+```python
+from openskp import create_vff
+
+builder = create_vff()
+red = builder.add_material("Red", (255, 0, 0))
+tag = builder.add_layer("Roof", (0, 153, 135))
+with builder.add_component_definition("Box") as box:
+    box.add_face([(0, 0, 0), (10, 0, 0), (10, 10, 0), (0, 10, 0)])
+builder.add_instance(box, translation=(20, 0, 0), layer=tag)
+with builder.add_group("Base", translation=(0, 20, 0), layer=tag) as base:
+    base.add_face([(0, 0, 0), (10, 0, 0), (10, 10, 0), (0, 10, 0)])
+builder.add_circle((40, 0, 0), (0, 0, 1), 10, attributes={"kind": "circle"})
+builder.save("modern.skp")
+```
+
+This version covers the container/template and integrity word, faces (holes,
+edge flags, `auto_triangulate`, `front_uv`/`back_uv`), solid and image-textured
+materials, tags, component definitions and instances, (nested) groups,
+attribute dictionaries on faces/definitions/instances/groups (plus the
+VFF-only `set_model_attributes`), and polyline/circle/arc curves. Texts,
+dimensions, guides, section planes and scenes are follow-up work;
+`open_existing()` does not yet extend VFF sources, and `add_image` is not
+implemented. `set_guid` and the default `set_document_options` are supported;
+non-default document display settings are not encoded yet.
+
 ### Editing an existing file
 
-`create()` only ever starts from a blank scaffold. To load an *existing*
+`create()` only ever starts from an empty document. To load an *existing*
 legacy-format `.skp` file and add to it, use `open_existing()` instead —
 it fully parses the file with OpenSKP's own reader and replays
 everything it understood (materials, layers, every component definition,
@@ -325,9 +421,13 @@ starting code, or for a diffable, reviewable text representation of a
 | `openskp.materials` | Material and layer XML parsing |
 | `openskp.metadata` | Dynamic properties and scene hierarchy |
 | `openskp.transforms` | 3D matrix transforms and coordinate conversion |
-| `openskp.export` | GLB, OBJ/MTL, STL, PLY, DXF, IFC4, and JSON exporters |
+| `openskp.export` | GLB, OBJ/MTL, STL, PLY, DXF, IFC4, JSON, COLLADA, and KMZ exporters |
 | `openskp.create` | Writer — build new `.skp` files from scratch |
+| `openskp.create_vff` | Writer — build new VFF (SketchUp 2021+) files |
 | `openskp.edit` | Load an existing legacy `.skp` file and rebuild it as a new writer |
+| `openskp.provenance` | Inspect stored provenance records and path-derived summaries (`provenance_report`) |
+| `openskp.scrub` | Write a copy of a `.skp` file with selected provenance traces edited in place (`scrub`) |
+| `openskp.dataset` | Build deterministic JSONL, NumPy `.npz` arrays, and optional Parquet datasets (`dataset.build`) |
 
 ## Requirements
 
@@ -339,8 +439,9 @@ starting code, or for a diffable, reviewable text representation of a
 - `mapbox_earcut >= 1.0` (prebuilt wheel)
 
 Optional extras:
-- `openskp[textures]`: `pillow >= 12.3.0`
+- `openskp[textures]`: `pillow >= 12.3.0` (bakes colorized textures in scenes and GLB exports)
 - `openskp[fragments]`: `flatbuffers >= 24.0`
+- `openskp[parquet]`: `pyarrow >= 14.0` (writes `models.parquet` alongside `models.jsonl` in `openskp.dataset.build`)
 
 ## Used in Production
 

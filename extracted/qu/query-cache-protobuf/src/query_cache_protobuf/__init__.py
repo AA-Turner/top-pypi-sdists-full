@@ -26,16 +26,16 @@ def _import_proto() -> None:
         prefix=f"{__name__}._proto{PROTOBUF_MAJOR_VERSION}.query_cache_protobuf.",
     ):
         module = importlib.import_module(name)
-        # Remap e.g. query_cache_protobuf._proto4.query_cache_protobuf.query_cache.shared_pb2
+        # Remap e.g. query_cache_protobuf._proto5.query_cache_protobuf.query_cache.shared_pb2
         #          -> query_cache_protobuf.query_cache.shared_pb2
         suffix = name.split(f"._proto{PROTOBUF_MAJOR_VERSION}.query_cache_protobuf.", 1)[1]
         sys.modules[f"{__name__}.{suffix}"] = module
 
 
-if PROTOBUF_MAJOR_VERSION >= 4 and PROTOBUF_MAJOR_VERSION < 6:
+if PROTOBUF_MAJOR_VERSION == 5:
     _import_proto()
 elif PROTOBUF_MAJOR_VERSION != 6:
     raise ImportError(
         f"Unsupported protobuf major version: {PROTOBUF_MAJOR_VERSION}. "
-        "Supported major versions are 4, 5, and 6."
+        "Supported major versions are 5 and 6."
     )

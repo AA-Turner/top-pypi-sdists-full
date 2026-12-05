@@ -280,6 +280,15 @@ impl<R: EvaluationContext> EvaluationContext for GuardedResolver<R> {
             || self.inner.materialized_array_cells(),
         )
     }
+    fn materialized_array_text_bytes(&self) -> u64 {
+        let label = Label("materialized_array_text_bytes", None);
+        external_callbacks::optional_callback(
+            &self.callbacks,
+            label,
+            || FALLBACK.materialized_array_text_bytes(),
+            || self.inner.materialized_array_text_bytes(),
+        )
+    }
     fn resolve_range_view<'c>(
         &'c self,
         _reference: &ReferenceType,
@@ -288,6 +297,18 @@ impl<R: EvaluationContext> EvaluationContext for GuardedResolver<R> {
         let label = Label("resolve_range_view", None);
         external_callbacks::callback(&self.callbacks, label, || {
             self.inner.resolve_range_view(_reference, _current_sheet)
+        })?
+    }
+    fn resolve_range_view_at<'c>(
+        &'c self,
+        reference: &ReferenceType,
+        current_sheet: &str,
+        current_cell: Option<crate::reference::CellRef>,
+    ) -> Result<RangeView<'c>, ExcelError> {
+        let label = Label("resolve_range_view", None);
+        external_callbacks::callback(&self.callbacks, label, || {
+            self.inner
+                .resolve_range_view_at(reference, current_sheet, current_cell)
         })?
     }
     fn resolve_cell_reference_value(
@@ -371,6 +392,15 @@ impl<R: EvaluationContext> EvaluationContext for GuardedResolver<R> {
             label,
             || FALLBACK.locale(),
             || self.inner.locale(),
+        )
+    }
+    fn named_reference(&self, name: &str, current_sheet: &str) -> Option<ReferenceType> {
+        let label = Label("named_reference", Some(name));
+        external_callbacks::optional_callback(
+            &self.callbacks,
+            label,
+            || FALLBACK.named_reference(name, current_sheet),
+            || self.inner.named_reference(name, current_sheet),
         )
     }
     fn named_binding_presence(&self, _name: &str, _current_sheet: &str) -> Option<bool> {

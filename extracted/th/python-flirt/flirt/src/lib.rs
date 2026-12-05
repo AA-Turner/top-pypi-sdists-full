@@ -32,16 +32,26 @@ extern crate nom;
 extern crate thiserror;
 #[macro_use]
 extern crate bitflags;
-use log::trace;
-use regex::bytes::Regex;
-use std::collections::HashMap;
 
-pub mod decision_tree;
 pub mod pat;
-pub mod pattern_set;
 pub mod sig;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// parse the contents of a signature file.
+/// a file that starts with the `IDASGN` magic is a .sig file.
+/// any other file is a .pat file.
+pub fn parse(buf: &[u8]) -> anyhow::Result<Vec<FlirtSignature>> {
+    if buf.starts_with(b"IDASGN") {
+        sig::parse(buf)
+    } else {
+        pat::parse(std::str::from_utf8(buf)?)
+    }
+}
+
+/// one element of a byte signature: a byte, or a wildcard.
+///
+/// `FlirtSignatureSet` sorts signatures with the derived order:
+/// `Byte(0x00) < ... < Byte(0xFF) < Wildcard`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SigElement {
     Byte(u8),
     Wildcard,
@@ -59,6 +69,22 @@ impl std::fmt::Display for SigElement {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ByteSignature(pub Vec<SigElement>);
 
+impl ByteSignature {
+    /// return true if this matches the start of the buffer.
+    ///
+    /// a wildcard matches any byte. it also matches after the end of the buffer.
+    /// the elements after the end of a function are wildcards: version 10 .sig
+    /// files have one, and .pat files have enough to make 32 bytes. and a
+    /// function can end at the end of the buffer, for example at the end of a
+    /// section.
+    pub fn is_match(&self, buf: &[u8]) -> bool {
+        self.0.iter().enumerate().all(|(i, element)| match element {
+            SigElement::Byte(wanted) => buf.get(i) == Some(wanted),
+            SigElement::Wildcard => true,
+        })
+    }
+}
+
 impl std::fmt::Display for ByteSignature {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         for elem in self.0.iter() {
@@ -74,6 +100,9 @@ enum Offset {
     Local(u64),
     Reference(u64),
 }
+
+/// the name sigmake gives to modules that it couldn't tell apart.
+pub const UNRESOLVED_COLLISION: &str = "?";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Name {
@@ -279,20 +308,32 @@ impl std::fmt::Debug for FlirtSignature {
 }
 
 impl FlirtSignature {
-    pub fn create_matcher(&self) -> FlirtSignatureMatcher<'_> {
-        FlirtSignatureMatcher::new(self)
-    }
-
+    /// get the name of the function that this signature matches:
+    /// the public name at offset 0. if there isn't one, the local (static)
+    /// name at offset 0.
+    ///
+    /// sigmake gives the name `?` to modules that it couldn't tell apart.
+    /// this isn't a real name, so it's skipped.
     pub fn get_name(&self) -> Option<&str> {
-        for name in self.names.iter() {
-            if let Symbol::Public(name) = name {
-                if name.offset == 0x0 {
-                    return Some(&name.name);
-                }
-            }
-        }
+        let at_start = |name: &&Name| name.offset == 0x0 && name.name != UNRESOLVED_COLLISION;
 
-        None
+        self.names
+            .iter()
+            .filter_map(|name| match name {
+                Symbol::Public(name) => Some(name),
+                _ => None,
+            })
+            .find(at_start)
+            .or_else(|| {
+                self.names
+                    .iter()
+                    .filter_map(|name| match name {
+                        Symbol::Local(name) => Some(name),
+                        _ => None,
+                    })
+                    .find(at_start)
+            })
+            .map(|name| name.name.as_str())
     }
 
     /// compute the IDA-specific CRC16 checksum for the given bytes.
@@ -328,63 +369,94 @@ impl FlirtSignature {
         (h1 << 8) | h2
     }
 
+    /// return true if the byte signature matches the start of the buffer.
+    /// see `ByteSignature::is_match`.
+    pub fn match_pattern(&self, buf: &[u8]) -> bool {
+        self.byte_sig.is_match(buf)
+    }
+
+    /// return true if all parts of the signature match the start of the buffer:
+    /// the byte signature, the CRC16, the tail bytes, and the footer.
+    ///
+    /// this doesn't check the references. the caller must do that.
+    ///
+    /// ```
+    /// use lancelot_flirt;
+    /// use lancelot_flirt::pat;
+    ///
+    /// let pat_buf = "\
+    /// 518B4C240C895C240C8D5C240C508D442408F7D923C18D60F88B43F08904248B 21 B4FE 006E :0000 __EH_prolog3_GS_align ^0041 ___security_cookie ........33C5508941FC8B4DF0895DF08B4304894504FF75F464A1000000008945F48D45F464A300000000F2C3
+    /// 518B4C240C895C240C8D5C240C508D442408F7D923C18D60F88B43F08904248B 1F E4CF 0063 :0000 __EH_prolog3_align ^003F ___security_cookie ........33C5508B4304894504FF75F464A1000000008945F48D45F464A300000000F2C3
+    /// 518B4C240C895C240C8D5C240C508D442408F7D923C18D60F88B43F08904248B 22 E4CE 006F :0000 __EH_prolog3_catch_GS_align ^0042 ___security_cookie ........33C5508941FC8B4DF08965F08B4304894504FF75F464A1000000008945F48D45F464A300000000F2C3
+    /// 518B4C240C895C240C8D5C240C508D442408F7D923C18D60F88B43F08904248B 20 6562 0067 :0000 __EH_prolog3_catch_align ^0040 ___security_cookie ........33C5508965F08B4304894504FF75F464A1000000008945F48D45F464A300000000F2C3
+    /// ---";
+    ///
+    /// let sigs = pat::parse(pat_buf).unwrap();
+    /// #[allow(non_snake_case)]
+    /// let __EH_prolog3_catch_align = &sigs[3];
+    /// // utcutil.dll / abc9ea116498feb8f1de45f60d595af6
+    /// // __EH_prolog3_catch_align
+    /// let mut buf = vec![
+    ///     // first 0x20
+    ///     0x51, 0x8b, 0x4c, 0x24, 0x0c, 0x89, 0x5c, 0x24,
+    ///     0x0c, 0x8d, 0x5c, 0x24, 0x0c, 0x50, 0x8d, 0x44,
+    ///     0x24, 0x08, 0xf7, 0xd9, 0x23, 0xc1, 0x8d, 0x60,
+    ///     0xf8, 0x8b, 0x43, 0xf0, 0x89, 0x04, 0x24, 0x8b,
+    ///     // crc16 start
+    ///     0x43, 0xf8, 0x50, 0x8b, 0x43, 0xfc, 0x8b, 0x4b,
+    ///     0xf4, 0x89, 0x6c, 0x24, 0x0c, 0x8d, 0x6c, 0x24,
+    ///     0x0c, 0xc7, 0x44, 0x24, 0x08, 0xff, 0xff, 0xff,
+    ///     0xff, 0x51, 0x53, 0x2b, 0xe0, 0x56, 0x57, 0xa1,
+    ///     // crc end, footer start
+    ///     0x70, 0x14, 0x01, 0x10, 0x33, 0xc5, 0x50, 0x89,
+    ///     0x65, 0xf0, 0x8b, 0x43, 0x04, 0x89, 0x45, 0x04,
+    ///     0xff, 0x75, 0xf4, 0x64, 0xa1, 0x00, 0x00, 0x00,
+    ///     0x00, 0x89, 0x45, 0xf4, 0x8d, 0x45, 0xf4, 0x64,
+    ///     0xa3, 0x00, 0x00, 0x00, 0x00, 0xf2, 0xc3,
+    /// ];
+    /// assert!(__EH_prolog3_catch_align.is_match(&buf));
+    ///
+    /// // apds.dll has the same function, but it ends with `ret`, not `bnd ret`.
+    /// // so, the footer from the .pat file doesn't match.
+    /// buf.truncate(buf.len() - 2);
+    /// buf.push(0xc3);
+    /// assert!(!__EH_prolog3_catch_align.is_match(&buf));
+    /// ```
+    pub fn is_match(&self, buf: &[u8]) -> bool {
+        self.match_pattern(buf) && self.match_crc16(buf) && self.match_tail_bytes(buf) && self.match_footer(buf)
+    }
+
+    /// the offset of the end of the CRC16 block.
+    /// the tail byte offsets and the footer start here.
+    fn crc16_end(&self) -> usize {
+        self.byte_sig_size as usize + self.size_of_bytes_crc16 as usize
+    }
+
+    /// return true if the CRC16 of the bytes after the byte signature matches,
+    /// or if there are no CRC16 bytes.
     pub fn match_crc16(&self, buf: &[u8]) -> bool {
-        if self.size_of_bytes_crc16 > 0 {
-            let start = self.byte_sig_size as usize;
-            let end = self.byte_sig_size as usize + (self.size_of_bytes_crc16 as usize);
-            if end > buf.len() {
-                trace!("flirt signature: buffer not large enough");
-                return false;
-            }
-
-            let crc16 = FlirtSignature::crc16(&buf[start..end]);
-
-            if crc16 != self.crc16 {
-                trace!("flirt signature: crc16 fails");
-                return false;
-            }
+        if self.size_of_bytes_crc16 == 0 {
+            return true;
         }
 
-        true
+        match buf.get(self.byte_sig_size as usize..self.crc16_end()) {
+            Some(crc16_block) => FlirtSignature::crc16(crc16_block) == self.crc16,
+            None => false,
+        }
     }
 
     /// return true if all tail bytes match (if there are any).
     pub fn match_tail_bytes(&self, buf: &[u8]) -> bool {
-        !self
-            .tail_bytes
+        self.tail_bytes
             .iter()
-            .map(|tail_byte| {
-                match buf
-                    .get(self.byte_sig_size as usize + self.size_of_bytes_crc16 as usize + tail_byte.offset as usize)
-                {
-                    None => false,
-                    Some(&v) => v == tail_byte.value,
-                }
-            })
-            .any(|b| !b)
+            .all(|tail_byte| buf.get(self.crc16_end() + tail_byte.offset as usize) == Some(&tail_byte.value))
     }
 
-    /// return true if all the footer bytes match (if there are any).
+    /// return true if the footer matches (if there is one).
     pub fn match_footer(&self, buf: &[u8]) -> bool {
-        let footer_offset = self.byte_sig.0.len() + self.size_of_bytes_crc16 as usize;
-        if let Some(sig) = &self.footer {
-            !sig.0
-                .iter()
-                .enumerate()
-                .map(|(i, symbol)| (footer_offset + i, symbol))
-                .map(|(offset, symbol)| match symbol {
-                    // there are potentially a bunch of index operations here,
-                    // but we don't expect this method to be called too often,
-                    // since its the last step of matching.
-                    SigElement::Byte(wanted) => match buf.get(offset) {
-                        None => false,
-                        Some(&found) => found == *wanted,
-                    },
-                    SigElement::Wildcard => true,
-                })
-                .any(|b| !b)
-        } else {
-            true
+        match &self.footer {
+            Some(footer) => footer.is_match(buf.get(self.crc16_end()..).unwrap_or_default()),
+            None => true,
         }
     }
 
@@ -416,158 +488,76 @@ impl FlirtSignature {
     }
 }
 
-pub struct FlirtSignatureMatcher<'a> {
-    re:  Regex,
-    sig: &'a FlirtSignature,
-}
-
-/// create a binary regular expression pattern for matching the given FLIRT byte
-/// signature. using this pattern still requires creating a Regex object with
-/// the appropriate options.
-fn create_pattern(sig: &FlirtSignature) -> String {
-    // the function may be shorter than the 0x20 byte pattern,
-    // if so, only generate a pattern long enough to match the function.
-    let elements = if sig.size_of_function < 32 {
-        &sig.byte_sig.0[..sig.size_of_function as usize]
-    } else {
-        &sig.byte_sig.0
-    };
-
-    elements
-        .iter()
-        .map(|b| match b {
-            // lots of allocations here.
-            // could create a static translation table to the &str formats.
-            SigElement::Byte(v) => format!("\\x{v:02x}"),
-            SigElement::Wildcard => ".".to_string(),
-        })
-        .collect::<Vec<String>>()
-        .join("")
-}
-
-impl<'a> FlirtSignatureMatcher<'a> {
-    pub fn new(sig: &'a FlirtSignature) -> FlirtSignatureMatcher<'a> {
-        FlirtSignatureMatcher {
-            re: FlirtSignatureMatcher::create_match_re(sig),
-            sig,
-        }
-    }
-
-    /// translate the given FLIRT byte signature into a binary regex.
-    ///
-    /// it matches from the start of the input string, so its best for the
-    /// `is_match` operation.
-    fn create_match_re(sig: &'a FlirtSignature) -> Regex {
-        // the `(?-u)` disables unicode mode, which lets us match raw byte values.
-        let pattern = format!("(?-u)(^{})", create_pattern(sig));
-
-        Regex::new(&pattern).expect("failed to compile regex")
-    }
-
-    /// ```
-    /// use lancelot_flirt;
-    /// use lancelot_flirt::pat;
-    ///
-    /// let pat_buf = "\
-    /// 518B4C240C895C240C8D5C240C508D442408F7D923C18D60F88B43F08904248B 21 B4FE 006E :0000 __EH_prolog3_GS_align ^0041 ___security_cookie ........33C5508941FC8B4DF0895DF08B4304894504FF75F464A1000000008945F48D45F464A300000000F2C3
-    /// 518B4C240C895C240C8D5C240C508D442408F7D923C18D60F88B43F08904248B 1F E4CF 0063 :0000 __EH_prolog3_align ^003F ___security_cookie ........33C5508B4304894504FF75F464A1000000008945F48D45F464A300000000F2C3
-    /// 518B4C240C895C240C8D5C240C508D442408F7D923C18D60F88B43F08904248B 22 E4CE 006F :0000 __EH_prolog3_catch_GS_align ^0042 ___security_cookie ........33C5508941FC8B4DF08965F08B4304894504FF75F464A1000000008945F48D45F464A300000000F2C3
-    /// 518B4C240C895C240C8D5C240C508D442408F7D923C18D60F88B43F08904248B 20 6562 0067 :0000 __EH_prolog3_catch_align ^0040 ___security_cookie ........33C5508965F08B4304894504FF75F464A1000000008945F48D45F464A300000000F2C3
-    /// ---";
-    ///
-    /// let sigs = pat::parse(pat_buf).unwrap();
-    /// #[allow(non_snake_case)]
-    /// let __EH_prolog3_catch_align = &sigs[3];
-    /// let m = __EH_prolog3_catch_align.create_matcher();
-    /// assert!(m.r#match(&[
-    ///     // apds.dll / 4FD932C41DF96D019DC265E26E94B81B
-    ///     // __EH_prolog3_catch_align
-    ///
-    ///     // first 0x20
-    ///     0x51, 0x8B, 0x4C, 0x24, 0x0C, 0x89, 0x5C, 0x24,
-    ///     0x0C, 0x8D, 0x5C, 0x24, 0x0C, 0x50, 0x8D, 0x44,
-    ///     0x24, 0x08, 0xF7, 0xD9, 0x23, 0xC1, 0x8D, 0x60,
-    ///     0xF8, 0x8B, 0x43, 0xF0, 0x89, 0x04, 0x24, 0x8B,
-    ///     // crc16 start
-    ///     0x43, 0xF8, 0x50, 0x8B, 0x43, 0xFC, 0x8B, 0x4B,
-    ///     0xF4, 0x89, 0x6C, 0x24, 0x0C, 0x8D, 0x6C, 0x24,
-    ///     0x0C, 0xC7, 0x44, 0x24, 0x08, 0xFF, 0xFF, 0xFF,
-    ///     0xFF, 0x51, 0x53, 0x2B, 0xE0, 0x56, 0x57, 0xA1,
-    ///     // crc end
-    ///     0xD4, 0xAD, 0x19, 0x01, 0x33, 0xC5, 0x50, 0x89,
-    ///     0x65, 0xF0, 0x8B, 0x43, 0x04, 0x89, 0x45, 0x04,
-    ///     0xFF, 0x75, 0xF4, 0x64, 0xA1, 0x00, 0x00, 0x00,
-    ///     0x00, 0x89, 0x45, 0xF4, 0x8D, 0x45, 0xF4, 0x64,
-    ///     0xA3, 0x00, 0x00, 0x00, 0x00, 0xC3]));
-    /// ```
-    pub fn r#match(&self, buf: &[u8]) -> bool {
-        if !self.re.is_match(buf) {
-            trace!("flirt signature: pattern fails");
-            return false;
-        }
-
-        if !self.sig.match_crc16(buf) {
-            trace!("flirt signature: crc16 fails");
-            return false;
-        }
-
-        trace!("flirt signature: match");
-        true
-    }
-}
-
+/// a collection of signatures, indexed to match many of them at once.
+///
+/// the signatures are sorted by their byte signatures (see `SigElement` for
+/// the order). with this order, signatures with the same prefix are next to
+/// each other. so, the sorted list is a prefix tree (trie): a binary search
+/// finds the signatures that continue a prefix with a given element.
+///
+/// to match, `walk` goes down this tree with the bytes of the buffer.
+/// a wildcard is an element too, so at each position the walk follows at
+/// most two branches: the buffer's byte, and the wildcard. in theory, the
+/// work can double at each position. but in practice, the walk follows only
+/// a few branches at a time: wildcards mask relocations, and related
+/// functions have relocations at the same positions.
+///
+/// so, to build the index, we only sort the signatures. a .sig file stores
+/// its patterns as a tree, and the depth-first order of that tree is already
+/// this order. so, the sort only confirms the order.
 pub struct FlirtSignatureSet {
-    sigs_by_pattern: HashMap<pattern_set::Pattern, Vec<FlirtSignature>>,
-    matcher:         pattern_set::PatternSet,
-}
-
-impl std::convert::From<&FlirtSignature> for pattern_set::Pattern {
-    fn from(sig: &FlirtSignature) -> pattern_set::Pattern {
-        pattern_set::Pattern(
-            sig.byte_sig
-                .0
-                .iter()
-                .map(|s| match s {
-                    SigElement::Wildcard => pattern_set::WILDCARD,
-                    SigElement::Byte(v) => pattern_set::Symbol(*v as u16),
-                })
-                .collect(),
-        )
-    }
+    /// sorted by `byte_sig`.
+    sigs: Vec<FlirtSignature>,
 }
 
 impl FlirtSignatureSet {
-    pub fn with_signatures(sigs: Vec<FlirtSignature>) -> FlirtSignatureSet {
-        let mut sigs_by_pattern: HashMap<pattern_set::Pattern, Vec<FlirtSignature>> = Default::default();
-
-        for sig in sigs.into_iter() {
-            sigs_by_pattern
-                .entry(pattern_set::Pattern::from(&sig))
-                .or_default()
-                .push(sig);
-        }
-
-        let patterns = sigs_by_pattern.keys().cloned().collect();
-
-        FlirtSignatureSet {
-            sigs_by_pattern,
-            matcher: pattern_set::PatternSet::from_patterns(patterns),
-        }
+    pub fn with_signatures(mut sigs: Vec<FlirtSignature>) -> FlirtSignatureSet {
+        sigs.sort_by(|a, b| a.byte_sig.0.cmp(&b.byte_sig.0));
+        FlirtSignatureSet { sigs }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.sigs_by_pattern.is_empty()
+        self.sigs.is_empty()
     }
 
+    /// find the signatures that match the start of the buffer.
+    /// see `FlirtSignature::is_match`.
     pub fn r#match(&self, buf: &[u8]) -> Vec<&FlirtSignature> {
-        self.matcher
-            .r#match(buf)
-            .iter()
-            .flat_map(|&pattern| self.sigs_by_pattern.get(pattern).unwrap())
-            .filter(|&sig| sig.match_crc16(buf))
-            .filter(|&sig| sig.match_tail_bytes(buf))
-            .filter(|&sig| sig.match_footer(buf))
-            .collect()
+        let mut matches = vec![];
+        walk(&self.sigs, buf, 0, &mut matches);
+
+        // the byte signatures match. now check the other parts.
+        matches.retain(|sig| sig.match_crc16(buf) && sig.match_tail_bytes(buf) && sig.match_footer(buf));
+        matches
+    }
+}
+
+/// find the signatures in `sigs` whose byte signatures match `buf`.
+///
+/// `sigs` must be sorted. all of them must have the same first `depth`
+/// elements, and these elements must match `buf`.
+fn walk<'a>(sigs: &'a [FlirtSignature], buf: &[u8], depth: usize, matches: &mut Vec<&'a FlirtSignature>) {
+    let element = |sig: &FlirtSignature| sig.byte_sig.0.get(depth).copied();
+
+    // signatures that end here are matches. they are first in the order.
+    let ended = sigs.partition_point(|sig| element(sig).is_none());
+    matches.extend(&sigs[..ended]);
+
+    // signatures with a wildcard here are last in the order.
+    // a wildcard matches any byte, and also the end of the buffer.
+    let wildcards = sigs.partition_point(|sig| element(sig) < Some(SigElement::Wildcard));
+    if wildcards < sigs.len() {
+        walk(&sigs[wildcards..], buf, depth + 1, matches);
+    }
+
+    // signatures with the buffer's byte here.
+    if let Some(&b) = buf.get(depth) {
+        let byte = Some(SigElement::Byte(b));
+        let start = sigs.partition_point(|sig| element(sig) < byte);
+        let end = sigs.partition_point(|sig| element(sig) <= byte);
+        if start < end {
+            walk(&sigs[start..end], buf, depth + 1, matches);
+        }
     }
 }
 
@@ -637,6 +627,63 @@ mod tests {
         // pat references __security_cookie
         // sig does not have any references
         // assert_eq!(pat.names, sig.names);
+    }
+
+    #[test]
+    fn test_parse_either_format() {
+        let from_sig: Vec<String> = parse(&SIG).unwrap().iter().map(|s| format!("{s:?}")).collect();
+        let from_pat: Vec<String> = parse(PAT.as_bytes())
+            .unwrap()
+            .iter()
+            .map(|s| format!("{s:?}"))
+            .collect();
+        assert_eq!(
+            from_sig,
+            sig::parse(&SIG)
+                .unwrap()
+                .iter()
+                .map(|s| format!("{s:?}"))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            from_pat,
+            pat::parse(PAT)
+                .unwrap()
+                .iter()
+                .map(|s| format!("{s:?}"))
+                .collect::<Vec<_>>()
+        );
+        // not a .sig file, and not valid .pat text.
+        assert!(parse(b"MZ\x90\x00").is_err());
+    }
+
+    /// malformed .sig files are errors, not panics.
+    #[test]
+    fn test_sig_corrupt() {
+        // every truncation.
+        for len in 0..SIG.len() {
+            let _ = sig::parse(&SIG[..len]);
+        }
+
+        // every single byte replaced by every value.
+        let mut buf = SIG;
+        for i in 0..SIG.len() {
+            for v in 0..=255u8 {
+                buf[i] = v;
+                let _ = sig::parse(&buf);
+            }
+            buf[i] = SIG[i];
+        }
+
+        // also, specific cases: a name that isn't valid UTF-8, and unknown feature bits.
+        let name = SIG.windows(5).position(|w| w == b"__EH_").unwrap();
+        let mut buf = SIG;
+        buf[name] = 0xFF;
+        assert!(sig::parse(&buf).is_err());
+
+        let mut buf = SIG;
+        buf[0x11] = 0x80;
+        assert!(sig::parse(&buf).is_err());
     }
 
     #[test]
@@ -782,5 +829,221 @@ mod tests {
     #[test]
     fn test_empty_signature_set() {
         assert!(FlirtSignatureSet::with_signatures(vec![]).is_empty());
+        assert!(FlirtSignatureSet::with_signatures(vec![])
+            .r#match(b"\xAA\xBB\xCC\xDD")
+            .is_empty());
+    }
+
+    /// build a signature set from byte patterns, like `AABB..DD`.
+    /// the name of each signature is its index. the signatures have no CRC16
+    /// bytes or tail bytes, so only the byte patterns affect matching.
+    fn set_from_patterns(patterns: &[&str]) -> FlirtSignatureSet {
+        let pat: String = patterns
+            .iter()
+            .enumerate()
+            .map(|(i, p)| format!("{p} 00 0000 0100 :0000 p{i}\n"))
+            .collect();
+        FlirtSignatureSet::with_signatures(pat::parse(&format!("{pat}---\n")).unwrap())
+    }
+
+    /// match and return the indices of the matching patterns, sorted.
+    fn matching(set: &FlirtSignatureSet, buf: &[u8]) -> Vec<usize> {
+        let mut ids: Vec<usize> = set
+            .r#match(buf)
+            .iter()
+            .map(|sig| sig.get_name().unwrap()[1..].parse().unwrap())
+            .collect();
+        ids.sort();
+        ids
+    }
+
+    #[test]
+    fn test_set_match() {
+        let set = set_from_patterns(&["AABBCCDD"]);
+        assert_eq!(matching(&set, b"\xAA\xBB\xCC\xDD"), vec![0]);
+        assert_eq!(matching(&set, b"\xAA\xBB\xCC\xEE"), Vec::<usize>::new());
+
+        // trailing bytes don't matter.
+        assert_eq!(matching(&set, b"\xAA\xBB\xCC\xDD\x00"), vec![0]);
+        assert_eq!(matching(&set, b"\xAA\xBB\xCC\xDD\x11"), vec![0]);
+
+        // the buffer must be at least as long as the pattern.
+        assert_eq!(matching(&set, b"\xAA\xBB\xCC"), Vec::<usize>::new());
+        assert_eq!(matching(&set, b""), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn test_set_match_wildcards() {
+        // and the order of the patterns doesn't matter.
+        for patterns in [["AABBCC..", "AABBCCDD"], ["AABBCCDD", "AABBCC.."]] {
+            let set = set_from_patterns(&patterns);
+            assert_eq!(matching(&set, b"\xAA\xBB\xCC\xDD").len(), 2);
+            assert_eq!(matching(&set, b"\xAA\xBB\xCC\xEE").len(), 1);
+            assert_eq!(matching(&set, b"\xAA\xBB\x00\x00").len(), 0);
+        }
+
+        for patterns in [["AABB..DD", "AABBCCDD"], ["AABBCCDD", "AABB..DD"]] {
+            let set = set_from_patterns(&patterns);
+            assert_eq!(matching(&set, b"\xAA\xBB\xCC\xDD").len(), 2);
+            assert_eq!(matching(&set, b"\xAA\xBB\xEE\xDD").len(), 1);
+            assert_eq!(matching(&set, b"\xAA\xBB\x00\x00").len(), 0);
+        }
+
+        // a wildcard matches any byte, including newline.
+        let set = set_from_patterns(&["AA..BB"]);
+        for b in 0..=255u8 {
+            assert_eq!(matching(&set, &[0xAA, b, 0xBB]), vec![0]);
+        }
+        // and also the end of the buffer, for example when a short function is
+        // at the end of a section.
+        let set = set_from_patterns(&["AABB....", "AA..CC"]);
+        assert_eq!(matching(&set, b"\xAA\xBB"), vec![0]);
+        assert_eq!(matching(&set, b"\xAA\xBB\xCC"), vec![0, 1]);
+        assert_eq!(matching(&set, b"\xAA\xBB\xCD"), vec![0]);
+        // but a byte element must have a byte in the buffer.
+        assert_eq!(matching(&set, b"\xAA"), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn test_set_match_many() {
+        let set = set_from_patterns(&["AABB..DD", "AABBCCDD", "........", "....CCDD"]);
+        assert_eq!(matching(&set, b"\xAA\xBB\xCC\xDD"), vec![0, 1, 2, 3]);
+        assert_eq!(matching(&set, b"\xAA\xBB\x00\xDD"), vec![0, 2]);
+        assert_eq!(matching(&set, b"\xAA\xBB\x00\x00"), vec![2]);
+        assert_eq!(matching(&set, b"\x00\x00\xCC\xDD"), vec![2, 3]);
+        assert_eq!(matching(&set, b"\x00\x00\x00\x00"), vec![2]);
+    }
+
+    #[test]
+    fn test_set_match_lengths() {
+        // patterns of different lengths, some prefixes of others.
+        let set = set_from_patterns(&["AA", "AABB", "AABBCC", "AA..CC", "..BB", "AABBCCDDEE"]);
+        assert_eq!(matching(&set, b""), Vec::<usize>::new());
+        assert_eq!(matching(&set, b"\xAA"), vec![0]);
+        assert_eq!(matching(&set, b"\xAA\xBB"), vec![0, 1, 4]);
+        assert_eq!(matching(&set, b"\xAA\xBB\xCC"), vec![0, 1, 2, 3, 4]);
+        assert_eq!(matching(&set, b"\xAA\x00\xCC"), vec![0, 3]);
+        assert_eq!(matching(&set, b"\x00\xBB\xCC"), vec![4]);
+        assert_eq!(matching(&set, b"\xAA\xBB\xCC\xDD\xEE"), vec![0, 1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn test_set_match_duplicate_patterns() {
+        // signatures with the same byte pattern all match.
+        let set = set_from_patterns(&["AABB", "AA..", "AABB", "AA..", "AABB"]);
+        assert_eq!(matching(&set, b"\xAA\xBB"), vec![0, 1, 2, 3, 4]);
+        assert_eq!(matching(&set, b"\xAA\x00"), vec![1, 3]);
+    }
+
+    #[test]
+    fn test_set_match_pathological() {
+        // patterns longer than the usual 32 bytes work too.
+        let set = set_from_patterns(&[
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "................................................................",
+        ]);
+        assert_eq!(matching(&set, &[0xAA; 32]), vec![0, 1]);
+        assert_eq!(matching(&set, &[0xAB; 32]), vec![1]);
+        assert_eq!(matching(&set, &[0xAA; 31]), vec![1]);
+    }
+
+    #[test]
+    fn test_is_match_same_as_set() {
+        // matching one signature gives the same result as matching the set,
+        // including the tail bytes.
+        let pat = "\
+568b742408578b460ca883746f8b7c241485ff740a83ff01740583ff02755d24 0b 2ec8 008c :0000 _fseek (0050: 0D)
+568b742408578b460ca883746f8b7c241485ff740a83ff01740583ff02755d24 0b 2ec8 008d :0000 __fseek_lk (0050: 0E)
+---
+";
+        let sigs = pat::parse(pat).unwrap();
+        let set = FlirtSignatureSet::with_signatures(sigs.clone());
+
+        // a buffer with the pattern and CRC16 bytes of both signatures.
+        // then, try each tail byte.
+        let mut buf = vec![0u8; 0x100];
+        for (i, b) in [
+            0x56, 0x8b, 0x74, 0x24, 0x08, 0x57, 0x8b, 0x46, 0x0c, 0xa8, 0x83, 0x74, 0x6f, 0x8b, 0x7c, 0x24, 0x14, 0x85,
+            0xff, 0x74, 0x0a, 0x83, 0xff, 0x01, 0x74, 0x05, 0x83, 0xff, 0x02, 0x75, 0x5d, 0x24, 0xef, 0x83, 0xff, 0x01,
+            0x89, 0x46, 0x0c, 0x75, 0x0d, 0x56, 0xe8,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            buf[i] = b;
+        }
+        for tail in [0x0D, 0x0E, 0x0F] {
+            buf[32 + 0x0b + 0x50] = tail;
+            let from_set: Vec<&str> = set.r#match(&buf).iter().map(|s| s.get_name().unwrap()).collect();
+            let from_one: Vec<&str> = sigs
+                .iter()
+                .filter(|s| s.is_match(&buf))
+                .map(|s| s.get_name().unwrap())
+                .collect();
+            assert_eq!(from_set, from_one);
+            assert_eq!(from_set.len(), if tail == 0x0F { 0 } else { 1 });
+        }
+    }
+
+    #[test]
+    fn test_get_name() {
+        let name = |pat: &str| {
+            pat::parse(&format!("AABB 00 0000 0002 {pat}\n---"))
+                .unwrap()
+                .remove(0)
+                .get_name()
+                .map(String::from)
+        };
+        assert_eq!(name(":0000 foo"), Some("foo".into()));
+        // a local (static) function.
+        assert_eq!(name(":0000@ foo"), Some("foo".into()));
+        // a public name comes before a local name.
+        assert_eq!(name(":0000@ foo :0000 bar"), Some("bar".into()));
+        // only names at the start of the function.
+        assert_eq!(name(":0010 foo"), None);
+        // sigmake's placeholder for modules it couldn't tell apart.
+        assert_eq!(name(":0000 ?"), None);
+        assert_eq!(name(":0000 ? :0000@ foo"), Some("foo".into()));
+    }
+
+    #[test]
+    fn test_footer() {
+        // the footer starts at the end of the CRC16 block, even for a short pattern.
+        let sigs = pat::parse("AABB 00 0000 0030 :0000 foo ....CCDD\n---").unwrap();
+        let mut buf = vec![0u8; 0x30];
+        buf[0] = 0xAA;
+        buf[1] = 0xBB;
+        assert!(!sigs[0].is_match(&buf));
+        buf[34] = 0xCC;
+        buf[35] = 0xDD;
+        assert!(sigs[0].is_match(&buf));
+        assert_eq!(FlirtSignatureSet::with_signatures(sigs).r#match(&buf).len(), 1);
+    }
+
+    #[test]
+    fn test_is_match_wildcard_newline() {
+        // a wildcard also matches a newline (0x0A).
+        let sigs = pat::parse("AA..BB 00 0000 0003 :0000 foo\n---").unwrap();
+        let m = &sigs[0];
+        for b in 0..=255u8 {
+            assert!(m.is_match(&[0xAA, b, 0xBB]));
+        }
+        assert!(!m.is_match(&[0xAA, 0x00, 0xCC]));
+        assert!(!m.is_match(&[0xAA, 0x00]));
+    }
+
+    #[test]
+    fn test_is_match_function_shorter_than_pattern() {
+        // wildcards fill the pattern after the end of the function.
+        // the buffer can end there.
+        let sigs = pat::parse("AABB.... 00 0000 0002 :0000 foo\n---").unwrap();
+        assert!(sigs[0].is_match(&[0xAA, 0xBB]));
+        assert!(sigs[0].is_match(&[0xAA, 0xBB, 0xCC, 0xDD, 0xEE]));
+        assert!(!sigs[0].is_match(&[0xAA]));
+
+        // the function size is larger than the pattern, but less than 32 bytes.
+        let sigs = pat::parse("AABB 00 0000 0010 :0000 foo\n---").unwrap();
+        assert!(sigs[0].is_match(&[0xAA, 0xBB]));
+        assert!(!sigs[0].is_match(&[0xAA, 0xCC]));
     }
 }

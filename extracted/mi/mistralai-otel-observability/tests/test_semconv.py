@@ -5,7 +5,7 @@ import json
 from conftest import SDKHarness, histogram_points, metrics_by_name, point_attributes
 from opentelemetry.trace import SpanKind
 
-from mistralai.observability.otel import Operation
+from mistralai.observability.otel import Operation, observability
 from mistralai.observability.otel import semconv_constants as c
 
 
@@ -127,7 +127,7 @@ def test_agent_tool_and_plan_helpers_record_semconv_spans_and_metrics(harness: S
 
 def test_create_agent_helper_records_client_agent_creation_span(harness: SDKHarness) -> None:
     """Create-agent helper should emit a client span and duration metric."""
-    with harness.observability.create_agent(
+    with observability.create_agent(
         "Support Agent",
         agent_id="agent_123",
         model="mistral-large",

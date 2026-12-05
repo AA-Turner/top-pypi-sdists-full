@@ -1,7 +1,19 @@
 import os
 from io import BytesIO
 
-from .exceptions import EOFException
+from .exceptions import BufferReadError, EOFException
+
+
+# ``Buffer.current`` is on the hot path for every parser token.  Reusing these
+# immutable one-byte values avoids allocating a new ``bytes`` object for each
+# byte while preserving the parser's existing bytes-based API.
+_BYTE_VALUES = tuple(bytes([value]) for value in range(256))
+
+# Largest single file read ``Buffer.read`` issues when a request spans many
+# blocks. Bounding it keeps an untrusted length (for example a stream /Length)
+# from forcing a huge up-front allocation: memory is only used for bytes that
+# actually exist in the input.
+_BULK_READ_CHUNK = 256 * 1024
 
 
 class Buffer(object):
@@ -123,18 +135,27 @@ class Buffer(object):
         offset = self.last_block_offset + self.index
         data = self._read_chunk(offset, self.block_size)
         if not data:
-            raise EOFException()
+            raise EOFException(
+                "Unexpected end of PDF input.",
+                recovery_action="check that the PDF is complete and seekable",
+            )
         self._set_window(offset, data)
 
     def _read_backward(self):
         end = self.last_block_offset + self.index + 1
         if end <= 0:
-            raise EOFException()
+            raise EOFException(
+                "Unexpected beginning of PDF input.",
+                recovery_action="check that the PDF stream starts at offset zero",
+            )
         size = min(end, self.block_size)
         offset = end - size
         data = self._read_chunk(offset, size)
         if not data:
-            raise EOFException()
+            raise EOFException(
+                "Unexpected end of PDF input.",
+                recovery_action="check that the PDF is complete and seekable",
+            )
         self._set_window(offset, data, len(data) - 1)
 
     def _read_head(self, offset):
@@ -142,9 +163,10 @@ class Buffer(object):
         self._set_window(offset, data)
 
     def _read_tail(self, offset):
-        real_offset = self.fileobj.seek(offset, os.SEEK_END)
+        # Never seek before the start: files shorter than the requested tail
+        # would make a relative seek fail with OSError (EINVAL).
         end = self.fileobj.seek(0, os.SEEK_END)
-        start = max(real_offset, end - self.block_size)
+        start = max(0, end + offset, end - self.block_size)
         data = self._read_chunk(start, end - start)
         self._set_window(start, data, len(data) - 1)
 
@@ -167,7 +189,7 @@ class Buffer(object):
                 self._read_forward()
             elif self.index < 0:
                 self._read_backward()
-            res = bytes([self.data[self.index]])
+            res = _BYTE_VALUES[self.data[self.index]]
         except EOFException:
             res = None
         return res
@@ -286,14 +308,77 @@ class Buffer(object):
         self.reset(current - distance)
         return True
 
+    def remaining_bytes(self):
+        """Number of bytes between the current position and the end of the input.
+
+        Returns ``None`` when the input size cannot be determined.
+        """
+        try:
+            end = self.fileobj.seek(0, os.SEEK_END)
+            self.fileobj.seek(max(0, self.position))
+        except (AttributeError, OSError, ValueError):
+            return None
+        return max(0, end - max(0, self.position))
+
+    def peek_at(self, offset, size):
+        """Returns up to ``size`` bytes found at the absolute ``offset``.
+
+        The buffer position and window are not changed. An out of range
+        ``offset`` or a read error gives ``b''``.
+
+        >>> Buffer(b'0123456789', 0, 4).peek_at(3, 4)
+        b'3456'
+        >>> Buffer(b'0123456789', 0, 4).peek_at(100, 4)
+        b''
+        """
+        if offset < 0 or size <= 0:
+            return b''
+        try:
+            return self._read_chunk(offset, size)
+        except (OSError, ValueError):
+            return b''
+        finally:
+            try:
+                self.fileobj.seek(max(0, self.position))
+            except (OSError, ValueError):
+                pass
+
     def _raise_forward_read_error(self, remaining, message):
-        for _ in range(remaining):
-            self.next()
-        raise TypeError(message)
+        # Skip the unread bytes in O(1). The window is reloaded lazily by
+        # ``current`` if the new index falls outside of it.
+        self.index += remaining
+        raise BufferReadError(
+            message,
+            recovery_action="check that the input is a complete, valid PDF",
+        )
 
     def _raise_backward_read_error(self, message):
         self.prev()
-        raise TypeError(message)
+        raise BufferReadError(
+            message,
+            recovery_action="check that the input is a complete, valid PDF",
+        )
+
+    def _read_forward_bulk(self, remaining):
+        """Read ``remaining`` bytes after the window in large file reads.
+
+        Returns ``None`` (leaving the buffer untouched) when the input is
+        shorter than requested so the block loop reports the usual error.
+        """
+        offset = self.last_block_offset + len(self.data)
+        chunks = []
+        position = offset
+        while position - offset < remaining:
+            size = min(_BULK_READ_CHUNK, remaining - (position - offset))
+            chunk = self._read_chunk(position, size)
+            if len(chunk) != size:
+                return None
+            chunks.append(chunk)
+            position += size
+        data = b''.join(chunks)
+        keep = min(remaining, self.block_size)
+        self._set_window(position - keep, data[-keep:], keep)
+        return data
 
     def read(self, n):
         chunks = []
@@ -318,6 +403,11 @@ class Buffer(object):
             chunks.append(self.data[self.index:self.index + size])
             self.index += size
             remaining -= size
+            if remaining > self.block_size and self.index == len(self.data):
+                bulk = self._read_forward_bulk(remaining)
+                if bulk is not None:
+                    chunks.append(bulk)
+                    remaining = 0
         return b''.join(chunks)
 
     def read_backward(self, n):

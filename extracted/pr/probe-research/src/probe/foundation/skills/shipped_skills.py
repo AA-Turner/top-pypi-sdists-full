@@ -1,5 +1,6 @@
 """The skills the CLI's wheel ships (`share/probe-research/skills`, pyproject's shared-data): where they are,
-each install profile's list (`profiles.json`), and each listed skill's name and description. Stdlib only."""
+each install profile's list (`profiles.json`), each listed skill's name and description, and where Runs only
+copies them in each agent. Stdlib only, but for the harness registry where an agent's folder is asked."""
 
 from __future__ import annotations
 
@@ -23,6 +24,8 @@ PROBE_SKILL = "track-work"
 SKILL_FILE = "SKILL.md"
 #: A skill folder name: a slug, so a profile entry can never name a path.
 SKILL_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
+#: The marker's `source` for a skill the CLI's wheel shipped (Runs only has no plugin to name).
+SHIPPED_SOURCE = "probe-research"
 
 
 @dataclass(frozen=True)
@@ -52,6 +55,42 @@ def load_profile_skills(name: str, root: Path | None = None) -> tuple[str, ...]:
     except (OSError, ValueError, AttributeError):
         return ()
     return tuple(slug for slug in listed if isinstance(slug, str)) if isinstance(listed, list) else ()
+
+
+def get_copies_root(harness, env: "dict[str, str] | None" = None) -> Path | None:
+    """Where Runs only copies these skills for `harness` (it has no plugin to carry them): the agent's own
+    home's `skills/` (D77), never the shared `~/.agents/skills`. An agent reads it when it has a global
+    instructions file or takes the gated copies there (Cursor: no rules file, so its skills alone, B1)."""
+    from probe.foundation.harness_registry.harness_registry import CAPABILITY_GATED_SKILLS
+
+    if harness is None or not ((harness.instructions or {}).get("global") or harness.can(CAPABILITY_GATED_SKILLS)):
+        return None
+    home = harness.home_dir(env)
+    return None if home is None else home / "skills"
+
+
+def has_copies(root: Path | None) -> bool:
+    """A copy Runs only made from this wheel (`SHIPPED_SOURCE` in its marker; never a gated copy, nor a
+    plugin's copy a Full install left) is in `root`: Runs only was set up in that agent. The one mark it
+    leaves in an agent with no rules file (Cursor, B1)."""
+    if root is None:
+        return False
+    try:
+        return any(_is_shipped_copy(folder) for folder in root.iterdir())
+    except OSError:
+        return False
+
+
+def _is_shipped_copy(folder: Path) -> bool:
+    from probe.foundation.skills import root_skills_core as core
+
+    if not core.is_ours(folder) or core.is_gated_copy(folder):
+        return False
+    try:
+        mark = json.loads((folder / core.MARKER).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(mark, dict) and mark.get("source") == SHIPPED_SOURCE
 
 
 def get_description(front_matter: str) -> str:

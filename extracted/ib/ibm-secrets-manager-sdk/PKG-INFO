@@ -1,11 +1,11 @@
-Metadata-Version: 2.4
+Metadata-Version: 2.5
 Name: ibm-secrets-manager-sdk
-Version: 2.1.19
+Version: 2.2.0
 Summary: IBM Cloud Secrets Manager Python SDK
 Project-URL: Repository, https://github.com/IBM/secrets-manager-python-sdk
 Project-URL: Documentation, https://cloud.ibm.com/apidocs/secrets-manager
 Project-URL: Issues, https://github.com/IBM/secrets-manager-python-sdk/issues
-Project-URL: Changelog, https://github.com/IBM/secrets-manager-python-sdk/blob/main/CHANGELOG.md
+Project-URL: Changelog, https://github.com/IBM/secrets-manager-python-sdk/releases
 Author: IBM
 License-File: LICENSE
 Keywords: cloud,ibm,ibm cloud services,secrets manager
@@ -24,16 +24,16 @@ Classifier: Topic :: Software Development :: Libraries :: Application Frameworks
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Requires-Python: >=3.9
 Requires-Dist: ibm-cloud-sdk-core<4.0.0,>=3.24.4
-Requires-Dist: python-dateutil<3.0.0,>=2.5.3
+Requires-Dist: python-dateutil<3.1.0
 Requires-Dist: requests<3.0.0,>=2.32.4
 Requires-Dist: urllib3<3.0.0,>=2.6.3
 Provides-Extra: dev
-Requires-Dist: black<26.3.2,>=26.3.1; extra == 'dev'
+Requires-Dist: black<26.10.2,>=26.10.1; extra == 'dev'
 Requires-Dist: coverage<8.0.0,>=7.3.2; extra == 'dev'
-Requires-Dist: pylint<4.1.0,>=4.0.5; extra == 'dev'
-Requires-Dist: pytest-cov<7.1.0,>=7.0.0; extra == 'dev'
+Requires-Dist: pylint<4.2.0,>=4.1.1; extra == 'dev'
+Requires-Dist: pytest-cov<7.2.0,>=7.1.0; extra == 'dev'
 Requires-Dist: pytest-rerunfailures>=3.1; extra == 'dev'
-Requires-Dist: pytest<9.1.0,>=9.0.2; extra == 'dev'
+Requires-Dist: pytest<9.3.0,>=9.2.0; extra == 'dev'
 Requires-Dist: responses<1.0.0,>=0.23.3; extra == 'dev'
 Description-Content-Type: text/markdown
 
@@ -101,14 +101,12 @@ secretsManager = SecretsManagerV2(
 To learn more about IAM authenticators and how to use them in your Python application, see the [IBM Python SDK Core documentation](https://github.com/IBM/python-sdk-core/blob/master/Authentication.md).
 
 ## Using the SDK
-
 ### Basic usage
 
 - Use the `set_service_url` method to set the endpoint URL that is specific to your Secrets Manager service instance. To
   find your endpoint URL; you can copy it from the **Endpoints** page in the Secrets Manager UI.
 
 #### Examples
-
 Construct a service client and use it to create and retrieve a secret from your Secrets Manager instance.
 
 Here's an example `secrets_manager.py` file:

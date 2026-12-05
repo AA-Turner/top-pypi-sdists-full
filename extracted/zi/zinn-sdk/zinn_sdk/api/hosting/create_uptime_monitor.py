@@ -94,8 +94,9 @@ def sync_detailed(
     and it need not belong to the customer at all. Refused with 422 when the address is not a public web
     address (an internal or non-HTTP address is refused in wording that does not confirm our network
     shape), when this organisation already watches it, or when its allowance is used up. Every account
-    includes three monitored URLs; further capacity is the `uptime_urls_10` extra. A caller in more than
-    one organisation who selects none (`X-Zinn-Org` or `?org_id=`) gets `422` and nothing is created.
+    includes ten monitored URLs; further capacity is the `uptime_urls_10`, `uptime_urls_50` or
+    `uptime_urls_200` extra. A caller in more than one organisation who selects none (`X-Zinn-Org` or
+    `?org_id=`) gets `422` and nothing is created.
 
     Args:
         org_id (UUID | Unset):
@@ -133,8 +134,9 @@ def sync(
     and it need not belong to the customer at all. Refused with 422 when the address is not a public web
     address (an internal or non-HTTP address is refused in wording that does not confirm our network
     shape), when this organisation already watches it, or when its allowance is used up. Every account
-    includes three monitored URLs; further capacity is the `uptime_urls_10` extra. A caller in more than
-    one organisation who selects none (`X-Zinn-Org` or `?org_id=`) gets `422` and nothing is created.
+    includes ten monitored URLs; further capacity is the `uptime_urls_10`, `uptime_urls_50` or
+    `uptime_urls_200` extra. A caller in more than one organisation who selects none (`X-Zinn-Org` or
+    `?org_id=`) gets `422` and nothing is created.
 
     Args:
         org_id (UUID | Unset):
@@ -167,8 +169,9 @@ async def asyncio_detailed(
     and it need not belong to the customer at all. Refused with 422 when the address is not a public web
     address (an internal or non-HTTP address is refused in wording that does not confirm our network
     shape), when this organisation already watches it, or when its allowance is used up. Every account
-    includes three monitored URLs; further capacity is the `uptime_urls_10` extra. A caller in more than
-    one organisation who selects none (`X-Zinn-Org` or `?org_id=`) gets `422` and nothing is created.
+    includes ten monitored URLs; further capacity is the `uptime_urls_10`, `uptime_urls_50` or
+    `uptime_urls_200` extra. A caller in more than one organisation who selects none (`X-Zinn-Org` or
+    `?org_id=`) gets `422` and nothing is created.
 
     Args:
         org_id (UUID | Unset):
@@ -204,8 +207,9 @@ async def asyncio(
     and it need not belong to the customer at all. Refused with 422 when the address is not a public web
     address (an internal or non-HTTP address is refused in wording that does not confirm our network
     shape), when this organisation already watches it, or when its allowance is used up. Every account
-    includes three monitored URLs; further capacity is the `uptime_urls_10` extra. A caller in more than
-    one organisation who selects none (`X-Zinn-Org` or `?org_id=`) gets `422` and nothing is created.
+    includes ten monitored URLs; further capacity is the `uptime_urls_10`, `uptime_urls_50` or
+    `uptime_urls_200` extra. A caller in more than one organisation who selects none (`X-Zinn-Org` or
+    `?org_id=`) gets `422` and nothing is created.
 
     Args:
         org_id (UUID | Unset):

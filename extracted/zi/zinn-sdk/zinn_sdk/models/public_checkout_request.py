@@ -75,6 +75,13 @@ class PublicCheckoutRequest:
             full (`422`, `details[0].code = EMAIL_MAILBOX_FULL`) and chose "Continue anyway": with `true` the checkout goes
             ahead with this address and the result carries `email_warning`. Absent or `false`, a full inbox answers the
             `422` and nothing is created.
+        idempotency_key (str | Unset): PAYFIRST r7. The storefront's key for this checkout ATTEMPT (a random UUID kept
+            in the tab's session storage, so it survives a reload). When the first `201` was lost and the visitor rebuilt
+            the basket, a repeat with the SAME key, the same address and the same basket, within 30 minutes, while the
+            account is unverified and the order is still `pending_payment`, answers that SAME order (`201`, the same
+            `order_id` and its `status_token`) instead of `409 ACCOUNT_EXISTS`. Nothing is created or charged twice. Without
+            a key there is no resume (never the client address: a stranger on a shared IP must never reach another buyer's
+            order). Optional; a value shorter than 16 characters is ignored. Example: 00000000-0000-4000-8000-000000000001.
         accept_refund_terms (bool | Unset): The customer's EXPRESS agreement that **refunds are issued as Zinn® credit**
             on their account, not to the original payment method (owner ruling 2026-10-26; Consumer Contracts Regulations
             2013 reg 34(6)). A tick box on every sign-up form, unticked by default. Without `true` the checkout is refused
@@ -99,6 +106,7 @@ class PublicCheckoutRequest:
     promo_code: str | Unset = UNSET
     expected_total_minor: int | None | Unset = UNSET
     email_warning_accepted: bool | Unset = UNSET
+    idempotency_key: str | Unset = UNSET
     accept_refund_terms: bool | Unset = UNSET
     attribution: PublicCheckoutRequestAttribution | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -146,6 +154,8 @@ class PublicCheckoutRequest:
 
         email_warning_accepted = self.email_warning_accepted
 
+        idempotency_key = self.idempotency_key
+
         accept_refund_terms = self.accept_refund_terms
 
         attribution: dict[str, Any] | Unset = UNSET
@@ -187,6 +197,8 @@ class PublicCheckoutRequest:
             field_dict["expected_total_minor"] = expected_total_minor
         if email_warning_accepted is not UNSET:
             field_dict["email_warning_accepted"] = email_warning_accepted
+        if idempotency_key is not UNSET:
+            field_dict["idempotency_key"] = idempotency_key
         if accept_refund_terms is not UNSET:
             field_dict["accept_refund_terms"] = accept_refund_terms
         if attribution is not UNSET:
@@ -256,6 +268,8 @@ class PublicCheckoutRequest:
 
         email_warning_accepted = d.pop("email_warning_accepted", UNSET)
 
+        idempotency_key = d.pop("idempotency_key", UNSET)
+
         accept_refund_terms = d.pop("accept_refund_terms", UNSET)
 
         _attribution = d.pop("attribution", UNSET)
@@ -282,6 +296,7 @@ class PublicCheckoutRequest:
             promo_code=promo_code,
             expected_total_minor=expected_total_minor,
             email_warning_accepted=email_warning_accepted,
+            idempotency_key=idempotency_key,
             accept_refund_terms=accept_refund_terms,
             attribution=attribution,
         )

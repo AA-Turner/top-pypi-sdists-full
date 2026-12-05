@@ -1014,8 +1014,6 @@ class AmazonNamespace:
         Look up to 10 Amazon products in one call by ASIN (title, brand, price,
         ratings, images, and attributes) as normalized JSON.
 
-        Price: $0 per request plus $0.0036 per asin (maximum $0.036).
-
         Example:
             res = client.amazon.asins(asins=["B09G9FPHY6"], limit=3)
         """
@@ -1034,8 +1032,6 @@ class AmazonNamespace:
 
         List the top-ranked products of any Amazon Best Sellers category (rank,
         title, price, and rating) in one normalized request.
-
-        Price: $0.00105 per request.
 
         Example:
             res = client.amazon.bestsellers(limit=3, url="https://www.amazon.com/gp/bestsellers/electronics")
@@ -1056,8 +1052,6 @@ class AmazonNamespace:
         List today's Amazon deals for one marketplace and get ASIN, title, deal
         price, list price, discount, deal type, badge and image for each deal in one
         normalized response.
-
-        Price: $0.00085 per request.
 
         Example:
             res = client.amazon.deals(region="amazon.com")
@@ -1080,8 +1074,6 @@ class AmazonNamespace:
         ID, seller rating, Prime, delivery estimate and fulfillment for each in one
         normalized response.
 
-        Price: $0.00085 per request.
-
         Example:
             res = client.amazon.offers(product="B00000IZJB")
         """
@@ -1100,8 +1092,6 @@ class AmazonNamespace:
 
         Fetch full Amazon product details (title, brand, price when in stock,
         images, ratings, review count, variants, and attributes) from a product URL.
-
-        Price: $0.0008 per request.
 
         Example:
             res = client.amazon.product(url="https://www.amazon.com/dp/B00NTCH52W")
@@ -1122,8 +1112,6 @@ class AmazonNamespace:
         Pull customer reviews for any Amazon product by ASIN or URL: rating, title,
         text, date, and verified-purchase badge.
 
-        Price: $0.0013 per request.
-
         Example:
             res = client.amazon.reviews(limit=3, product="B07PXGQC1Q")
         """
@@ -1140,10 +1128,8 @@ class AmazonNamespace:
     ) -> RunResult[AmazonSearchData]:
         """Amazon Search
 
-        Search Amazon from any search or category URL and get up to 20 matching
-        products (title, price, rating, and thumbnail) in one normalized response.
-
-        Price: $0.00075 per request.
+        Search Amazon products by search or category URL: title, price, rating, and
+        image for up to 20 products per call.
 
         Example:
             res = client.amazon.search(limit=3, url="https://www.amazon.com/s?k=laptop")
@@ -1166,8 +1152,6 @@ class AmazonNamespace:
         12 months and lifetime, and its registered business name and address in one
         normalized response.
 
-        Price: $0.00085 per request.
-
         Example:
             res = client.amazon.seller(sellerId="A11V4PRB7HXYNG")
         """
@@ -1188,8 +1172,6 @@ class AmazonNamespace:
         ASIN, title, price, list price, rating, reviews count, image, coupon and
         sponsored, Prime, best seller and Amazon's Choice flags for each product in
         one normalized response.
-
-        Price: $0.00085 per request.
 
         Example:
             res = client.amazon.seller_products(sellerId="A1AU32JJ4K70WE")
@@ -1217,8 +1199,6 @@ class AsyncAmazonNamespace:
         Look up to 10 Amazon products in one call by ASIN (title, brand, price,
         ratings, images, and attributes) as normalized JSON.
 
-        Price: $0 per request plus $0.0036 per asin (maximum $0.036).
-
         Example:
             res = client.amazon.asins(asins=["B09G9FPHY6"], limit=3)
         """
@@ -1237,8 +1217,6 @@ class AsyncAmazonNamespace:
 
         List the top-ranked products of any Amazon Best Sellers category (rank,
         title, price, and rating) in one normalized request.
-
-        Price: $0.00105 per request.
 
         Example:
             res = client.amazon.bestsellers(limit=3, url="https://www.amazon.com/gp/bestsellers/electronics")
@@ -1259,8 +1237,6 @@ class AsyncAmazonNamespace:
         List today's Amazon deals for one marketplace and get ASIN, title, deal
         price, list price, discount, deal type, badge and image for each deal in one
         normalized response.
-
-        Price: $0.00085 per request.
 
         Example:
             res = client.amazon.deals(region="amazon.com")
@@ -1283,8 +1259,6 @@ class AsyncAmazonNamespace:
         ID, seller rating, Prime, delivery estimate and fulfillment for each in one
         normalized response.
 
-        Price: $0.00085 per request.
-
         Example:
             res = client.amazon.offers(product="B00000IZJB")
         """
@@ -1303,8 +1277,6 @@ class AsyncAmazonNamespace:
 
         Fetch full Amazon product details (title, brand, price when in stock,
         images, ratings, review count, variants, and attributes) from a product URL.
-
-        Price: $0.0008 per request.
 
         Example:
             res = client.amazon.product(url="https://www.amazon.com/dp/B00NTCH52W")
@@ -1325,8 +1297,6 @@ class AsyncAmazonNamespace:
         Pull customer reviews for any Amazon product by ASIN or URL: rating, title,
         text, date, and verified-purchase badge.
 
-        Price: $0.0013 per request.
-
         Example:
             res = client.amazon.reviews(limit=3, product="B07PXGQC1Q")
         """
@@ -1343,10 +1313,8 @@ class AsyncAmazonNamespace:
     ) -> RunResult[AmazonSearchData]:
         """Amazon Search
 
-        Search Amazon from any search or category URL and get up to 20 matching
-        products (title, price, rating, and thumbnail) in one normalized response.
-
-        Price: $0.00075 per request.
+        Search Amazon products by search or category URL: title, price, rating, and
+        image for up to 20 products per call.
 
         Example:
             res = client.amazon.search(limit=3, url="https://www.amazon.com/s?k=laptop")
@@ -1369,8 +1337,6 @@ class AsyncAmazonNamespace:
         12 months and lifetime, and its registered business name and address in one
         normalized response.
 
-        Price: $0.00085 per request.
-
         Example:
             res = client.amazon.seller(sellerId="A11V4PRB7HXYNG")
         """
@@ -1391,8 +1357,6 @@ class AsyncAmazonNamespace:
         ASIN, title, price, list price, rating, reviews count, image, coupon and
         sponsored, Prime, best seller and Amazon's Choice flags for each product in
         one normalized response.
-
-        Price: $0.00085 per request.
 
         Example:
             res = client.amazon.seller_products(sellerId="A1AU32JJ4K70WE")

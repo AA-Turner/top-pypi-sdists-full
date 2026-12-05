@@ -8,15 +8,19 @@ import dataclasses
 import threading
 from collections.abc import AsyncIterator
 from types import TracebackType
-from typing import Self
+from typing import Annotated, Self
 from uuid import UUID
 
 import httpx
+from pydantic import SecretStr
 
+from mistralai.vibe.harness.session_values import EXPERIMENTAL
 from mistralai.vibe_agents._http import _client_headers, _mistral_api_transport
 from mistralai.vibe_agents.sdk.authoring import errors as sdk_errors
+from mistralai.vibe_agents.sdk.authoring.experimental import warn_experimental
 from mistralai.vibe_agents.sdk.client import listing
 from mistralai.vibe_agents.sdk.client.records import SessionInfo
+from mistralai.vibe_agents.sdk.content_encryption import ContentKey
 from mistralai.vibe_agents.sdk.transport import remote as remote_transport
 
 __all__ = ["Client"]
@@ -55,6 +59,21 @@ class Client:
             given.
         async_client: Your own ``httpx.AsyncClient`` for the requests; the client never closes it.
             ``None`` opens the client's own connection pool at its first call.
+        content_encryption_key: Experimental: warns ``ExperimentalWarning`` the first time it is given. The hex key of
+            encrypted sessions, the same as the agent's, deployed or run by ``agents serve``: every session started
+            through this client is encrypted, and the client decrypts what it reads. A key that is not a hex AES key of
+            16, 24 or 32 bytes raises ``SdkError`` here. A session that is not encrypted is refused with
+            ``experimental.SessionEncryptionMismatchError`` before anything is sent to it. The client also refuses what
+            the Agents API would store in clear: a session title, a file upload, and ``agent=`` settings other than
+            ``model``, ``reasoning_effort``, ``additional_instructions`` (encrypted) and
+            ``concurrent_child_turn_limit``. An interrupt or cancel sends the default reason, which the Agents API
+            would otherwise store in clear. A value the key cannot decrypt raises
+            ``experimental.SessionDecryptionError``. A deployed agent, or one ``agents serve`` runs, that has no key
+            refuses the start with ``UnsupportedAgentFeatureError``. The client reads no environment variable for its
+            keys. ``None`` starts plain sessions.
+        content_encryption_previous_key: Experimental, and warns as ``content_encryption_key`` does. The hex key
+            before a rotation, which only decrypts what it encrypted. It needs ``content_encryption_key``, else
+            ``SdkError``; a malformed key raises ``SdkError`` too.
     """
 
     __slots__ = (
@@ -75,14 +94,29 @@ class Client:
         server_url: str | None = None,
         agents_url: str | None = None,
         async_client: httpx.AsyncClient | None = None,
+        content_encryption_key: Annotated[str | None, EXPERIMENTAL] = None,
+        content_encryption_previous_key: Annotated[str | None, EXPERIMENTAL] = None,
     ) -> None:
         if async_client is not None and not isinstance(async_client, httpx.AsyncClient):
             raise sdk_errors.SdkError(
                 f"async_client must be an httpx.AsyncClient or None, got {type(async_client).__name__}"
             )
         self._server_url, control_plane_url = remote_transport._client_urls(server_url, agents_url)
+        if content_encryption_previous_key is not None and content_encryption_key is None:
+            raise sdk_errors.SdkError("content_encryption_previous_key= needs content_encryption_key=")
+        content_key = None
+        if content_encryption_key is not None:
+            warn_experimental("content_encryption_key=", stacklevel=2)
+            previous_key = None
+            if content_encryption_previous_key is not None:
+                warn_experimental("content_encryption_previous_key=", stacklevel=2)
+                previous_key = SecretStr(content_encryption_previous_key)
+            content_key = ContentKey(SecretStr(content_encryption_key), previous_key)
         self._deployment = remote_transport.RemoteAgentDeployment(
-            server_url=control_plane_url, api_key=remote_transport._client_api_key(api_key), pool=self._pool
+            server_url=control_plane_url,
+            api_key=remote_transport._client_api_key(api_key),
+            pool=self._pool,
+            content_key=content_key,
         )
         self._async_client = async_client
         self._own_http: httpx.AsyncClient | None = None

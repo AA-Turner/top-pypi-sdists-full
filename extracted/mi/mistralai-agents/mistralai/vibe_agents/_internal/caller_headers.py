@@ -4,7 +4,7 @@ from typing import Final
 
 from mistralai.vibe_agents.session_workflow import Principal
 
-# Names the application that owns the Sessions a caller starts. Kong strips every `x-internal-*`
+# Names the application that owns the Sessions a caller starts. The API gateway strips every `x-internal-*`
 # header, so only a direct caller can set it; gateway callers get the server default.
 APPLICATION_NAME_HEADER: Final = "x-internal-application-name"
 

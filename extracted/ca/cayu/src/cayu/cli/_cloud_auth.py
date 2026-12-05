@@ -1,4 +1,4 @@
-"""WorkOS device authentication for the Cayu Cloud CLI."""
+"""WorkOS device authentication for the Cayu Cloud CLI, and how an install signs the CLI in."""
 
 from __future__ import annotations
 
@@ -11,6 +11,8 @@ import json
 import math
 import os
 import re
+import socket
+import ssl
 import sys
 import time
 from collections.abc import Coroutine, Iterator
@@ -44,6 +46,8 @@ _AUTH_TEXT_MAX_BYTES = 32_768
 _AUTH_REFRESH_STAGING_PREFIX = ".cayu-cloud-auth-refresh-"
 _WORKOS_ERROR_CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _WORKOS_CLIENT_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
+#: A path `portal-config`'s `cli_sign_in` names: one under `/v1/` on the install's own address.
+CLI_SIGN_IN_PATH = re.compile(r"/v1/[a-z0-9_/-]{1,128}")
 
 
 class CloudAuthError(RuntimeError):
@@ -103,6 +107,28 @@ class DeviceAuthorization:
     verification_uri_complete: str
     expires_in: float
     interval: float
+
+
+@dataclass(frozen=True, slots=True)
+class CliSignInPaths:
+    """Where an install signs the CLI in through its portal (`portal-config`'s `cli_sign_in`),
+    each a path on the install's own address (`_cloud_cli_sign_in`)."""
+
+    device_path: str
+    token_path: str
+    logout_path: str
+
+
+@dataclass(frozen=True, slots=True)
+class PortalSignIn:
+    """How an install signs the CLI in, as ``GET /v1/portal-config`` says."""
+
+    authentication: str | None
+    #: The WorkOS client id and sign-in host; None when the install doesn't sign in through WorkOS.
+    workos: tuple[str, str] | None
+    #: Signing in through the portal, which the CLI uses whenever it is offered, WorkOS installs
+    #: included; None where the install doesn't offer it.
+    cli_sign_in: CliSignInPaths | None
 
 
 class CloudAuthStore:
@@ -323,7 +349,10 @@ class WorkOSDeviceAuthClient:
             raise ValueError("API timeout must be positive.")
         self.timeout_seconds = timeout_seconds
 
-    def portal_config(self) -> tuple[str, str]:
+    def sign_in(self) -> PortalSignIn:
+        """How this install signs the CLI in (``GET /v1/portal-config``), which `cayu cloud
+        login` reads without a login."""
+
         response = self._request("GET", f"{self.api_url}/v1/portal-config")
         if not 200 <= response.status_code < 300:
             # The portal serves its sign-in settings; an install's bare API host doesn't.
@@ -338,15 +367,25 @@ class WorkOSDeviceAuthClient:
                 f"answered HTTP {response.status_code}.{hint}",
             )
         payload = _json_object(response)
-        if payload.get("authentication") != "workos":
-            raise CloudAuthError(
-                "workos_unavailable",
-                "This Cayu Cloud does not offer WorkOS CLI authentication.",
-            )
-        client_id = _required_string(payload, "workos_client_id")
-        api_hostname = _required_string(payload, "workos_api_hostname")
-        _workos_base_url(api_hostname)
-        return client_id, api_hostname
+        authentication = payload.get("authentication")
+        workos = None
+        if authentication == "workos":
+            client_id = _required_string(payload, "workos_client_id")
+            api_hostname = _required_string(payload, "workos_api_hostname")
+            _workos_base_url(api_hostname)
+            workos = (client_id, api_hostname)
+        return PortalSignIn(
+            authentication if isinstance(authentication, str) else None,
+            workos,
+            _cli_sign_in_paths(payload.get("cli_sign_in")),
+        )
+
+    def sign_in_host(self) -> str | None:
+        """The host a login signs in and renews at (`workos_api_hostname`), or None when this
+        Cayu Cloud offers no WorkOS sign-in. Read without a login, as `cayu cloud login` reads it."""
+
+        workos = self.sign_in().workos
+        return None if workos is None else workos[1]
 
     def authorize_device(
         self,
@@ -453,6 +492,10 @@ class WorkOSDeviceAuthClient:
             "refresh_token": credentials.refresh_token,
         }
         response: httpx.Response | None = None
+        refresh_url = (
+            f"{_workos_base_url(credentials.workos_api_hostname)}/user_management/authenticate"
+        )
+        failure = ""
         retry_started_monotonic = time.monotonic()
         retry_started_wall = time.time()
         for attempt, retry_delay in enumerate((*_REFRESH_RETRY_DELAYS_SECONDS, None)):
@@ -460,7 +503,7 @@ class WorkOSDeviceAuthClient:
                 started_monotonic=retry_started_monotonic,
                 started_wall=retry_started_wall,
             ):
-                return _transient_refresh_fallback(credentials)
+                return _transient_refresh_fallback(credentials, failure)
             try:
                 attempt_timeout_seconds = min(
                     self.timeout_seconds,
@@ -468,7 +511,7 @@ class WorkOSDeviceAuthClient:
                 )
                 response = self._request(
                     "POST",
-                    f"{_workos_base_url(credentials.workos_api_hostname)}/user_management/authenticate",
+                    refresh_url,
                     form=form,
                     timeout_seconds=attempt_timeout_seconds,
                     total_timeout_seconds=attempt_timeout_seconds,
@@ -476,9 +519,11 @@ class WorkOSDeviceAuthClient:
             except CloudAuthError as exc:
                 if exc.category != "login_unavailable":
                     raise
+                failure = str(exc)
             else:
                 if 200 <= response.status_code < 300:
                     break
+                failure = f"{_url_host(refresh_url)} answered HTTP {response.status_code}."
                 if not _transient_refresh_status(response.status_code):
                     if (
                         organization_id is not None
@@ -504,7 +549,7 @@ class WorkOSDeviceAuthClient:
                 started_wall=retry_started_wall,
                 additional_seconds=retry_delay,
             ):
-                return _transient_refresh_fallback(credentials)
+                return _transient_refresh_fallback(credentials, failure)
             time.sleep(retry_delay)
 
         if response is None:  # pragma: no cover - the loop always attempts one request
@@ -553,10 +598,11 @@ class WorkOSDeviceAuthClient:
                 timeout=(self.timeout_seconds if timeout_seconds is None else timeout_seconds),
             ) as client:
                 return client.request(method, url, data=form)
-        except (httpx.RequestError, TimeoutError):
+        except (httpx.RequestError, TimeoutError) as exc:
             raise CloudAuthError(
                 "login_unavailable",
-                "Cayu Cloud authentication service is unavailable.",
+                f"Couldn't connect to {_url_host(url)} ({_connection_failure(exc)}). "
+                "If you're behind a proxy or a sandbox allowlist, allow that host.",
             ) from None
 
     async def _request_with_total_timeout(
@@ -870,13 +916,65 @@ def _refresh_retry_window_open(
 
 def _transient_refresh_fallback(
     credentials: CloudAuthCredentials,
+    failure: str,
 ) -> CloudAuthCredentials:
+    """The login as it was while it still works; otherwise an error saying what ``failure``
+    stopped the refresh (the host that couldn't be reached, or its answer)."""
+
     if credentials.expires_at > time.time():
         return credentials
     raise CloudAuthError(
         "login_refresh_unavailable",
-        "The Cayu Cloud login could not refresh temporarily; retry this command.",
+        " ".join(
+            ("The Cayu Cloud login could not refresh temporarily; retry this command.", failure)
+        ).rstrip(),
     )
+
+
+def _url_host(url: str) -> str:
+    return urlsplit(url).netloc.rpartition("@")[2]
+
+
+def _connection_failure(exc: BaseException) -> str:
+    """What kind of connection failure ``exc`` is, in a few words for an error message."""
+
+    if isinstance(exc, TimeoutError | httpx.TimeoutException):
+        return "timed out"
+    if isinstance(exc, httpx.ProxyError):
+        return "the proxy refused the connection"
+    seen: set[int] = set()
+    cause: BaseException | None = exc
+    while cause is not None and id(cause) not in seen:
+        seen.add(id(cause))
+        if isinstance(cause, ssl.SSLError):
+            return "TLS handshake failed"
+        if isinstance(cause, socket.gaierror):
+            return "DNS lookup failed"
+        if isinstance(cause, ConnectionRefusedError):
+            return "connection refused"
+        if isinstance(cause, ConnectionResetError):
+            return "connection reset"
+        cause = cause.__cause__ or cause.__context__
+    return "connection failed"
+
+
+def _cli_sign_in_paths(value: Any) -> CliSignInPaths | None:
+    """`portal-config`'s `cli_sign_in`: None where the install doesn't offer it."""
+
+    if value is None:
+        return None
+    invalid = CloudAuthError(
+        "portal_config_invalid", "This Cayu Cloud's CLI sign-in settings are invalid."
+    )
+    if not isinstance(value, dict):
+        raise invalid
+    paths: list[str] = []
+    for key in ("device_path", "token_path", "logout_path"):
+        path = value.get(key)
+        if not isinstance(path, str) or CLI_SIGN_IN_PATH.fullmatch(path) is None:
+            raise invalid
+        paths.append(path)
+    return CliSignInPaths(*paths)
 
 
 def _workos_payload(response: httpx.Response) -> dict[str, Any] | None:

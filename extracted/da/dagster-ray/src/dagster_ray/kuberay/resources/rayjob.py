@@ -59,7 +59,7 @@ class KubeRayInteractiveJob(BaseKubeRayResource):
 
     lifecycle: Lifecycle = Field(
         default_factory=lambda: Lifecycle(
-            cleanup="on_exception"  # RayJob has it's own lifecycle management so it makes sense to only interfere when the step has been cancelled, otherwise it will be left in Waiting state (see https://github.com/ray-project/kuberay/issues/4037)
+            cleanup="on_exception"  # RayJob has it's own lifecycle management so it makes sense to only interfere when the step has been cancelled, otherwise it will be left in Waiting state (see https://github.com/kuberay-project/kuberay/issues/4037)
         ),
         description="Actions to perform during resource setup.",
     )
@@ -128,6 +128,7 @@ class KubeRayInteractiveJob(BaseKubeRayResource):
             image=(self.image or context.dagster_run.tags.get("dagster/image")),
             labels=normalize_k8s_label_values(self.get_dagster_tags(context)),
             env_vars=self.get_env_vars_to_inject(),
+            ray_start_params=self.get_ray_start_params_to_inject(),
         )
 
         k8s_manifest["metadata"]["name"] = self.name
@@ -177,7 +178,7 @@ class KubeRayInteractiveJob(BaseKubeRayResource):
     def connect(self, context: AnyDagsterContext) -> "RayBaseContext":
         """Connect to Ray and set `RayJobSpec.jobId` to bind the client session to the `RayJob` CR. Requires KubeRay 1.3.0.
 
-        This procedure is described in https://github.com/ray-project/kuberay/pull/2364
+        This procedure is described in https://github.com/kuberay-project/kuberay/pull/2364
         """
         ray_context = super().connect(context)
 

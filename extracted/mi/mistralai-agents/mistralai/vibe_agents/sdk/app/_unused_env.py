@@ -19,7 +19,12 @@ ENV_PREFIX = "AGENTS_SDK_"
 STRICT_ENV = "AGENTS_SDK_STRICT_SETTINGS"
 # Read with os.environ or by a CLI option, outside any settings class.
 READ_DIRECTLY = frozenset(
-    {"AGENTS_SDK_DEBUG", "AGENTS_SDK_EXPERIMENTAL_WARNINGS", STRICT_ENV, "AGENTS_SDK_SERVE_SEND_CONFIG"}
+    {
+        "AGENTS_SDK_DEBUG",
+        "AGENTS_SDK_EXPERIMENTAL_WARNINGS",
+        STRICT_ENV,
+        "AGENTS_SDK_SERVE_SEND_CONFIG",
+    }
 )
 # Owned by the agents_sdk end-to-end tests, never by the SDK.
 TEST_PREFIX = "AGENTS_SDK_E2E_"
@@ -29,6 +34,10 @@ _FALSE = frozenset({"", "0", "false", "no", "off"})
 # Names the SDK once read, with what to do now.
 RETIRED = {
     "AGENTS_SDK_REMOTE_RUNTIME": "the SDK no longer reads it; remove it",
+    "AGENTS_SDK_DEPLOY_RUNTIME_LOGS_URL": (
+        "the SDK no longer reads it: logs come from the Workflows API, at "
+        "AGENTS_SDK_DEPLOY_WORKFLOW_DEPLOYMENTS_URL, which follows MISTRAL_API_URL; remove it"
+    ),
 }
 
 
@@ -93,14 +102,53 @@ def strict_mode(environ: Mapping[str, str]) -> bool:
     return value in _TRUE
 
 
+def deprecated_env_messages(
+    environ: Mapping[str, str],
+    renamed: Mapping[str, str],
+    deprecated: Mapping[str, str],
+) -> list[str]:
+    """One line for each variable in ``environ`` the SDK still reads but warns about.
+
+    ``renamed`` maps an old name to the name that replaces it. ``deprecated`` maps a name of a
+    deprecated feature to what to do instead. A variable set to an empty value counts as unset.
+    """
+
+    names = {name.upper() for name in environ}
+    messages: list[str] = []
+    for name in sorted(environ):
+        if not environ[name].strip():
+            continue
+        upper = name.upper()
+        if (replacement := renamed.get(upper)) is not None:
+            precedence = ", which is also set and wins" if replacement in names else ""
+            messages.append(f"{name} is deprecated: use {replacement}{precedence}")
+        elif (advice := deprecated.get(upper)) is not None:
+            messages.append(f"{name} is deprecated: {advice}")
+    return messages
+
+
 def check_environment(
     classes: Iterable[type[BaseSettings]],
     environ: Mapping[str, str] | None = None,
+    *,
+    renamed: Mapping[str, str] | None = None,
+    deprecated: Mapping[str, str] | None = None,
 ) -> None:
-    """Warn about each ``AGENTS_SDK_`` variable nothing reads, or refuse them in strict mode."""
+    """Warn about each ``AGENTS_SDK_`` variable nothing reads, or refuse them in strict mode.
+
+    Also warn about each variable in ``renamed`` or ``deprecated`` (see ``deprecated_env_messages``).
+    Strict mode does not refuse these, since the SDK still reads them.
+    """
 
     environ = os.environ if environ is None else environ
     strict = strict_mode(environ)
+    if old := deprecated_env_messages(environ, renamed or {}, deprecated or {}):
+        warnings.warn(
+            "The agents SDK still reads these deprecated environment variables:\n"
+            + "\n".join(f"- {message}" for message in old),
+            FutureWarning,
+            stacklevel=3,
+        )
     messages = unused_env_messages(environ, settings_env_names(classes))
     if not messages:
         return

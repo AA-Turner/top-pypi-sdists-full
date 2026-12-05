@@ -1,8 +1,9 @@
 Metadata-Version: 2.5
 Name: surya-ocr
-Version: 0.24.0
+Version: 0.24.1
 Summary: OCR, layout, reading order, and table recognition in 90+ languages.
 Project-URL: Repository, https://github.com/datalab-to/surya
+Project-URL: Community, https://www.datalab.to/community?utm_source=pypi-surya-ocr&utm_medium=project-urls
 Author-email: Vik Paruchuri <vik@datalab.to>
 License: Apache-2.0
 License-File: LICENSE
@@ -25,7 +26,7 @@ Requires-Dist: python-dotenv<2,>=1.0.0
 Requires-Dist: tqdm<5,>=4.66.0
 Provides-Extra: build
 Requires-Dist: torch>=2.4.0; extra == 'build'
-Requires-Dist: transformers>=4.45.0; extra == 'build'
+Requires-Dist: transformers<5.18,>=4.45.0; extra == 'build'
 Description-Content-Type: text/markdown
 
 <p align="center">
@@ -38,11 +39,11 @@ Description-Content-Type: text/markdown
 <p align="center">
   <a href="https://www.apache.org/licenses/LICENSE-2.0"><img src="https://img.shields.io/badge/Code%20License-Apache--2.0-green.svg" alt="Code License"></a>
   <a href="https://www.datalab.to/pricing"><img src="https://img.shields.io/badge/Model%20License-OpenRAIL--M-blue.svg" alt="Model License"></a>
-  <a href="https://discord.gg/KuZwXNGnfH"><img src="https://img.shields.io/badge/Discord-Join%20us-5865F2?logo=discord&logoColor=white" alt="Discord"></a>
+  <a href="https://www.datalab.to/community?utm_source=gh-surya&utm_medium=readme"><img src="https://img.shields.io/badge/Slack-Join%20the%20community-4A154B?logo=slack&logoColor=white" alt="Slack"></a>
 </p>
 <p align="center">
   <a href="https://www.datalab.to"><img src="https://img.shields.io/badge/Homepage-datalab.to-blue" alt="Homepage"></a>
-  <a href="https://documentation.datalab.to"><img src="https://img.shields.io/badge/Docs-Read%20the%20docs-blue" alt="Docs"></a>
+  <a href="https://docs.datalab.to"><img src="https://img.shields.io/badge/Docs-Read%20the%20docs-blue" alt="Docs"></a>
   <a href="https://www.datalab.to/playground"><img src="https://img.shields.io/badge/Datalab Playground-Try%20it-orange" alt="Datalab Playground"></a>
 </p>
 
@@ -117,6 +118,8 @@ Surya auto-spawns the inference server on first use, using `vllm` (NVIDIA GPU) o
   brew install llama.cpp     # macOS
   # or grab a release from https://github.com/ggml-org/llama.cpp/releases
   ```
+
+**Supported versions.** transformers 5.18 and later load Surya's tokenizer incorrectly, so accented characters come back as `�` ([huggingface/transformers#50902](https://github.com/huggingface/transformers/issues/50902)). Surya's default vLLM image (`vllm/vllm-openai:v0.25.1`) is unaffected. If you run your own vLLM, use v0.25.1, or a newer image with `transformers==5.17.0` installed. For the MLX backend, install `transformers<5.18`.
 
 ## Upgrading from Surya v1
 
@@ -339,7 +342,7 @@ export SURYA_INFERENCE_API_KEY=your-api-key   # optional
 ## MLX backend (Apple Silicon)
 
 ```bash
-pip install mlx-vlm==0.7.10   # tested version; experimental backend
+pip install mlx-vlm==0.7.10 "transformers<5.18"   # tested versions; experimental backend
 export SURYA_INFERENCE_BACKEND=mlx
 export SURYA_MLX_MODEL=/path/to/surya-mlx-int8     # or an HF repo with MLX weights
 surya_ocr page.png
@@ -355,7 +358,7 @@ pip install "surya-ocr[build]"
 # llama.cpp (Metal / CPU / CUDA): writes <name>.gguf and <name>-mmproj.gguf
 python -m surya.scripts.build_gguf --checkpoint <repo-or-dir> --out-dir ./gguf-build --name <name> --outtype bf16
 
-# MLX (Apple Silicon), optionally quantized (needs `pip install mlx-vlm==0.7.10`)
+# MLX (Apple Silicon), optionally quantized (needs `pip install mlx-vlm==0.7.10 "transformers<5.18"`)
 python surya/scripts/build_mlx.py --checkpoint <repo-or-dir> --out-dir ./mlx-build --q-bits 8
 ```
 
@@ -499,6 +502,10 @@ prompt.
 
 If you want help finetuning Surya on your own data, or to use our managed
 training stack, reach us at hi@datalab.to.
+
+# Community
+
+Join the [Datalab Slack community](https://www.datalab.to/community?utm_source=gh-surya&utm_medium=readme) to ask questions, share what you're building and hear about new releases. Report bugs and request features in [GitHub issues](https://github.com/datalab-to/surya/issues).
 
 # Thanks
 

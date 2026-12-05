@@ -92,6 +92,8 @@ from .tool_retrieve_required_scopes_response import ToolRetrieveRequiredScopesRe
 from .tool_retrieve_response import ToolRetrieveResponse
 from .toolkit_list_params import ToolkitListParams
 from .toolkit_list_response import ToolkitListResponse
+from .toolkit_list_scopes_params import ToolkitListScopesParams
+from .toolkit_list_scopes_response import ToolkitListScopesResponse
 from .toolkit_recommend_scopes_params import ToolkitRecommendScopesParams
 from .toolkit_recommend_scopes_response import ToolkitRecommendScopesResponse
 from .toolkit_retrieve_categories_response import ToolkitRetrieveCategoriesResponse
@@ -222,6 +224,8 @@ __all__ = [
     "ToolRetrieveResponse",
     "ToolkitListParams",
     "ToolkitListResponse",
+    "ToolkitListScopesParams",
+    "ToolkitListScopesResponse",
     "ToolkitRecommendScopesParams",
     "ToolkitRecommendScopesResponse",
     "ToolkitRetrieveCategoriesResponse",

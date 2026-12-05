@@ -11,7 +11,7 @@ import time
 from queue import Empty, Queue
 
 import pytest
-from blockether.vis import AsyncClient, Attachment, Client, View, aio, ui
+from blockether.vis import AsyncClient, Attachment, Client, View, aio, errors, ui
 from blockether.vis._contracts import validate
 from blockether.vis.testing import LiveRecorder, LocalBackend
 from test_attachments import attachment_gateway as attachment_gateway
@@ -62,6 +62,8 @@ class Gateway:
             }
             if envelope["view"].get("placement") == "global":
                 envelope["view"].update(placement="attachment", scope="global")
+            elif envelope["view"].get("placement") == "session":
+                envelope["view"]["placement"] = "panel"
         elif tail[-1] == "events":
             envelope = {
                 "op": "events",
@@ -70,7 +72,7 @@ class Gateway:
             }
         elif len(tail) >= 2 and tail[-2] == "watch":
             envelope = {
-                "op": "unwatch" if method == "DELETE" else "watch-result",
+                "op": "unwatch" if method == "DELETE" else "watch_result",
                 "watch_id": tail[-1],
                 "timeout_ms": int(query.get("wait_ms", [0])[0]),
             }
@@ -137,10 +139,17 @@ class Gateway:
 
                 return 200, write, "text/event-stream"
             return 200, json.loads(self.engine.host_live(json.dumps(envelope)))
-        if envelope["op"] == "open":
-            result = json.loads(self.engine.live(json.dumps(envelope), self._hear))
-        else:
-            result = json.loads(self.engine.host_live(json.dumps(envelope)))
+        try:
+            if envelope["op"] == "open":
+                result = json.loads(self.engine.live(json.dumps(envelope), self._hear))
+            else:
+                result = json.loads(self.engine.host_live(json.dumps(envelope)))
+        except (ValueError, RuntimeError, errors.VisError):
+            if envelope["op"] not in {"open", "patch"}:
+                raise
+            return 400, {
+                "error": {"type": "invalid-request", "message": "SDK request refused"}
+            }
         if envelope["op"] == "open":
             return 201, {
                 "view_id": "app-1",
@@ -233,11 +242,11 @@ def test_an_app_note_reaches_the_view_and_a_blank_text_removes_it(open_gateway):
     handle.set_agent_note(" ")
     assert "agent_note" not in gateway.engine._view
     sent = len(gateway.calls)
-    with pytest.raises(TypeError, match="text"):
+    with pytest.raises(errors.GatewayError, match="invalid-request"):
         handle.set_agent_note(3)
-    with pytest.raises(ValueError, match="at most 4000"):
+    with pytest.raises(errors.GatewayError, match="invalid-request"):
         handle.set_agent_note("x" * 4001)
-    assert len(gateway.calls) == sent
+    assert len(gateway.calls) == sent + 2
     handle.close()
 
 
@@ -357,6 +366,15 @@ def test_a_long_log_detail_reaches_the_host_before_any_cut(open_gateway):
     handle.close()
 
 
+def test_canvas_controls_reach_the_host_for_validation(open_gateway):
+    gateway = open_gateway()
+    handle = gateway.attach(ui.app("Board", ui.canvas("board")), owner="bot")
+    with pytest.raises(errors.GatewayError, match="invalid-request"):
+        handle["board"].set(pattern="stripes").flush()
+    assert gateway.envelopes("patch")[-1]["patch"]["ops"][-1]["pattern"] == "stripes"
+    handle.close()
+
+
 def test_run_rejects_an_awaitable_return_value(open_gateway):
     gateway = open_gateway()
     handle = gateway.attach(app(), owner="bot")
@@ -454,7 +472,7 @@ def test_separate_app_wrappers_observe_the_same_owned_view(open_gateway):
     second = gateway.attach(app(), owner="bot")
     handles = {first.changed(), second.changed()}
     try:
-        assert wait_for(lambda: gateway.envelopes("watch-result"), seconds=2)
+        assert wait_for(lambda: gateway.envelopes("watch_result"), seconds=2)
         assert all(not handle.done() for handle in handles)
     finally:
         first.close()
@@ -856,8 +874,10 @@ def test_the_door_opens_an_app_again_with_its_current_validators(
     handle.close()
 
 
-def test_shortcut_lists_fail_early_in_the_sdk(monkeypatch, open_gateway):
-    # Live apps D7: the SDK refuses a bad shortcut list before the host does.
+def test_shortcut_builders_validate_locally_and_open_defers_to_the_host(
+    monkeypatch, open_gateway
+):
+    # Live apps D7: standalone builders still validate without a host.
     r = ui.app.shortcut("r", "refresh")
     with pytest.raises(ValueError, match="given twice"):
         ui.app("A", ui.button("go", label="Go"), shortcuts=[r, r])
@@ -873,15 +893,17 @@ def test_shortcut_lists_fail_early_in_the_sdk(monkeypatch, open_gateway):
     ):
         with pytest.raises(ValueError, match=message):
             ui.app("A", ui.button("go", label="Go"), shortcuts=[bad])
-        with LocalBackend() as backend, backend.bind(session_id="s-1"):
-            with pytest.raises(ValueError, match=message):
+        gateway = open_gateway()
+        with gateway.client.bind(session="s-1"):
+            with pytest.raises(errors.GatewayError, match="invalid-request"):
                 View.open("A", ui.button("go", label="Go"), shortcuts=[bad])
+        assert gateway.envelopes("open")[-1]["view"]["shortcuts"] == [bad]
     gateway = open_gateway()
     handle = gateway.attach(app(), owner="bot")
     sent = len(gateway.calls)
-    with pytest.raises(ValueError, match="given twice"):
+    with pytest.raises(errors.GatewayError, match="invalid-request"):
         handle.set_shortcuts([r, r])
-    assert len(gateway.calls) == sent
+    assert len(gateway.calls) == sent + 1
     handle.close()
 
 

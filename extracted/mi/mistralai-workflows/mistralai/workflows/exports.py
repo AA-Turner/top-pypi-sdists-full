@@ -1,5 +1,6 @@
 from ._version import __version__
-from .core.activity import activity, activity_heartbeat
+from .core._events.event_context import EVENT_PUBLISH_FAILED_ERROR_TYPE
+from .core.activity import ActivityCancellationType, activity, activity_heartbeat
 from .core.config.config import (
     AgentConfig,
     BlobStorageConfig,
@@ -60,6 +61,7 @@ __all__ = [
     "__version__",
     "activity",
     "activity_heartbeat",
+    "ActivityCancellationType",
     "ParentClosePolicy",
     "run_worker",
     "prepare_workflows",
@@ -90,6 +92,7 @@ __all__ = [
     "discover_all_workflows_in_package",
     "WorkflowError",
     "ActivityError",
+    "EVENT_PUBLISH_FAILED_ERROR_TYPE",
     "Schedule",
     "ScheduleCalendar",
     "ScheduleInterval",

@@ -32,12 +32,15 @@ from blockether.vis import _binding, _records, errors
 from blockether.vis._backend import Args
 from blockether.vis._backend._streams import _Replay
 from blockether.vis._backend._transport import (
+    _OPERATIONS,
     JobEvent,
     Response,
     SessionOptions,
+    _decode_route,
     _field,
 )
 from blockether.vis._binding import Binding
+from blockether.vis._contracts import definition
 from blockether.vis._ops import table
 from blockether.vis._wire import to_wire
 
@@ -49,6 +52,15 @@ if TYPE_CHECKING:
 
 
 _task_reader: ContextVar[bool] = ContextVar("vis_task_reader", default=False)
+_OWNER_WAIT_MAX_MS = definition("gateway", "owner_turn_wait_ms")["maximum"]
+
+
+def _is_owner_turn_wait(method: str, route: str, query: Mapping[str, Any]) -> bool:
+    return (
+        method == "GET"
+        and route == "/v1/sessions/:sid/turns/:tid"
+        and "owner_wait_ms" in query
+    )
 
 
 class RouteRequest(NamedTuple):
@@ -210,14 +222,6 @@ class RouteDispatch:
                 raise TypeError("use iteration_budget, not token_budget")
             budget_flag = f"--budget {budget} " if budget is not None else ""
             values["request"] = f"/goal {budget_flag}-- {objective}"
-        if op_id == "Session.select_model" and not all(
-            isinstance(values[key], str) for key in ("provider", "model")
-        ):
-            raise TypeError("provider and model must be text")
-        if op_id == "Session.create" and (values["provider"] is None) != (
-            values["model"] is None
-        ):
-            raise ValueError("give provider and model together")
         if op_id in {"Session.assign_group", "Session.create"}:
             group = values.get("group")
             if group is not None and not isinstance(group, str):
@@ -686,7 +690,11 @@ def _run_turn(
             if remaining <= 0:
                 raise errors.VisTimeout("turn wait timed out; turn was not cancelled")
             turn = yield read, remaining
-            if _response_field("Session.run", turn, "status") in _TURN_SETTLED_STATUSES:
+            if (
+                turn is not None
+                and _response_field("Session.run", turn, "status")
+                in _TURN_SETTLED_STATUSES
+            ):
                 break
         if contract is None:
             return turn
@@ -998,6 +1006,7 @@ class RouteBackend:
     _sdk_routes: Routes | AsyncRoutes
     _views: dict[str, tuple[_ViewStop, threading.Thread | asyncio.Task[None]]]
     _dispatch = RouteDispatch()
+    _protocol_features: frozenset[str] | None = None
 
     def _view_route(
         self, op: str, route: RouteRequest, args: Args, binding: Binding
@@ -1092,9 +1101,11 @@ class RouteBackend:
         return self._view_opened(route, raw, args, binding)
 
     def _callback_sessions(
-        self, route: str, path: Mapping[str, Any]
+        self, method: str, route: str, options: Mapping[str, Any]
     ) -> tuple[str, ...]:
         """Find callback owners for this request on the SDK calling thread."""
+        if _is_owner_turn_wait(method, route, options.get("query") or {}):
+            return ()
         if _task_reader.get() or route.startswith(
             (
                 "/v1/sessions/:sid/client-calls",
@@ -1102,7 +1113,7 @@ class RouteBackend:
             )
         ):
             return ()
-        sid = path.get("sid")
+        sid = (options.get("path") or {}).get("sid")
         binding = _binding.current.get()
         if sid is None and binding is not None and binding.backend is self:
             sid = binding.session_id
@@ -1116,10 +1127,10 @@ class RouteBackend:
             if (sid is None or sid == owner) and entry._thread == thread
         )
 
-    def _pump(self, session: str) -> None:
+    def _pump(self, session: str, pending: Response | None = None) -> None:
         """Deliver pending synchronous callbacks."""
 
-    async def _apump(self, session: str) -> None:
+    async def _apump(self, session: str, pending: Response | None = None) -> None:
         """Deliver pending asynchronous callbacks."""
 
     @staticmethod
@@ -1236,29 +1247,47 @@ class RouteBackend:
 
         return _turn_handle(self, session_id, result, cursor, binding)
 
+    def _owner_turn_query(
+        self, request: RouteRequest, timeout: float
+    ) -> RouteRequest | None:
+        if request.method != "GET" or "owner_turn_wait" not in (
+            self._protocol_features or ()
+        ):
+            return None
+        sid = request.path_params["sid"]
+        extensions = getattr(self, "_client_extensions", {}).get(sid)
+        if extensions is None or extensions._draining:
+            return None
+        extensions._check_thread()
+        return request._replace(
+            query={"owner_wait_ms": min(_OWNER_WAIT_MAX_MS, int(timeout * 1000))}
+        )
+
     def _turn_run(self, route: RouteRequest, args: Args) -> Any:
         with closing(_run_turn(route, args)) as plan:
             request, timeout = next(plan)
             while True:
-                raw = self._request(*request, timeout)
+                wait = self._owner_turn_query(request, timeout)
+                if wait is None and request.method == "GET":
+                    time.sleep(min(0.1, timeout))
+                raw = self._request(*(wait or request), timeout)
                 try:
                     request, timeout = plan.send(raw)
                 except StopIteration as done:
                     return done.value
-                if request.method == "GET":
-                    time.sleep(min(0.1, timeout))
 
     async def _aturn_run(self, route: RouteRequest, args: Args) -> Any:
         with closing(_run_turn(route, args)) as plan:
             request, timeout = next(plan)
             while True:
-                raw = await self._arequest(*request, timeout)
+                wait = self._owner_turn_query(request, timeout)
+                if wait is None and request.method == "GET":
+                    await asyncio.sleep(min(0.1, timeout))
+                raw = await self._arequest(*(wait or request), timeout)
                 try:
                     request, timeout = plan.send(raw)
                 except StopIteration as done:
                     return done.value
-                if request.method == "GET":
-                    await asyncio.sleep(min(0.1, timeout))
 
     def _speech(self, op: str, route: RouteRequest, args: Args) -> Any:
         from blockether.vis._backend._transport import _audio_bytes, _duration
@@ -1908,7 +1937,15 @@ class RouteBackend:
         body: Any,
         timeout: float | None,
     ) -> Any:
-        raise NotImplementedError
+        operation = _OPERATIONS[(method, path)]
+        wire = {"content" if operation["request"] == "binary" else "body": body}
+        reply = self.request(
+            method, path, path=path_params, query=query, timeout=timeout, **wire
+        )
+        if reply.status == 202 and _is_owner_turn_wait(method, path, query):
+            self._pump(path_params["sid"], reply)
+            return None
+        return _decode_route(path, reply, operation)
 
     async def _arequest(
         self,
@@ -1919,7 +1956,15 @@ class RouteBackend:
         body: Any,
         timeout: float | None,
     ) -> Any:
-        raise NotImplementedError
+        operation = _OPERATIONS[(method, path)]
+        wire = {"content" if operation["request"] == "binary" else "body": body}
+        reply = await self.arequest(
+            method, path, path=path_params, query=query, timeout=timeout, **wire
+        )
+        if reply.status == 202 and _is_owner_turn_wait(method, path, query):
+            await self._apump(path_params["sid"], reply)
+            return None
+        return _decode_route(path, reply, operation)
 
     def _stream(
         self,

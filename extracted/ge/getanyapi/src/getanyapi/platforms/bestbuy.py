@@ -443,8 +443,6 @@ class BestbuyNamespace:
         Fetch a BestBuy.com product by URL and get title, price, brand, model, UPC,
         rating, description, and images in one normalized response.
 
-        Price: $0.00085 per request.
-
         Example:
             res = client.bestbuy.product(url="https://www.bestbuy.com/product/apple-airpods-5-true-wireless-active-noise-cancelling-earbuds-with-wireless-charging-case-white/JJGCQP634G/sku/6376564")
         """
@@ -465,8 +463,6 @@ class BestbuyNamespace:
         newest first or by relevance, helpfulness, or rating: rating, title, text,
         date, reviewer, and verified-purchase badge.
 
-        Price: $0.00085 per request.
-
         Example:
             res = client.bestbuy.reviews(url="https://www.bestbuy.com/product/apple-airpods-5-true-wireless-active-noise-cancelling-earbuds-with-wireless-charging-case-white/JJGCQP634G/sku/6376564")
         """
@@ -486,8 +482,6 @@ class BestbuyNamespace:
         Search BestBuy.com by keyword with optional sort, price-range, and page
         filters and get title, price, rating, and brand for each product in one
         normalized response.
-
-        Price: $0.0009 per request.
 
         Example:
             res = client.bestbuy.search(query="airpods")
@@ -515,8 +509,6 @@ class AsyncBestbuyNamespace:
         Fetch a BestBuy.com product by URL and get title, price, brand, model, UPC,
         rating, description, and images in one normalized response.
 
-        Price: $0.00085 per request.
-
         Example:
             res = client.bestbuy.product(url="https://www.bestbuy.com/product/apple-airpods-5-true-wireless-active-noise-cancelling-earbuds-with-wireless-charging-case-white/JJGCQP634G/sku/6376564")
         """
@@ -537,8 +529,6 @@ class AsyncBestbuyNamespace:
         newest first or by relevance, helpfulness, or rating: rating, title, text,
         date, reviewer, and verified-purchase badge.
 
-        Price: $0.00085 per request.
-
         Example:
             res = client.bestbuy.reviews(url="https://www.bestbuy.com/product/apple-airpods-5-true-wireless-active-noise-cancelling-earbuds-with-wireless-charging-case-white/JJGCQP634G/sku/6376564")
         """
@@ -558,8 +548,6 @@ class AsyncBestbuyNamespace:
         Search BestBuy.com by keyword with optional sort, price-range, and page
         filters and get title, price, rating, and brand for each product in one
         normalized response.
-
-        Price: $0.0009 per request.
 
         Example:
             res = client.bestbuy.search(query="airpods")

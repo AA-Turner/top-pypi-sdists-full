@@ -7,7 +7,7 @@ from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, JsonValue
 
-from mistralai.vibe.harness.app_server.session import ContentBlock
+from mistralai.vibe.harness.app_server.session import ContentBlock, ContextMessage
 from mistralai.vibe.harness.core import protocol
 from mistralai.vibe.harness.runtime.capabilities import (
     PostAgentTurnHookInvocation,
@@ -19,6 +19,8 @@ from mistralai.vibe.harness.runtime.capabilities import (
 )
 from mistralai.vibe.harness.runtime.content import to_core_content, to_session_content, tool_returned_error
 from mistralai.vibe_agents.sdk.authoring.tool_result import ToolResult
+from mistralai.vibe_agents.sdk.client.protocol_errors import ProtocolError, protocol_error
+from mistralai.vibe_agents.sdk.client.unknown_values import UnknownValue, read_value
 from mistralai.vibe_agents.sdk.transport.results import ToolCall
 
 type HookDecisionKind = Literal["skip", "retry", "reject"]
@@ -92,7 +94,17 @@ class PreAgentTurn(_HookView):
     """The turn a ``pre_agent_turn`` hook receives."""
 
     user_content: list[ContentBlock]
-    """The user's content for the turn. Blocks handed back unchanged reach the model as they came."""
+    """The user's message for the turn, empty for a turn that context starts. Blocks handed back
+    unchanged reach the model as they came."""
+    input_kind: Literal["user", "context"] | UnknownValue = "user"
+    """``"user"`` for a turn on the user's message; ``"context"`` for a turn that context starts,
+    such as a subagent's result or context sent alone, where ``user_content`` is empty; or an
+    ``agents.UnknownValue`` for a kind added after your SDK version."""
+    context_messages: list[ContextMessage] = []
+    """The context the model reads before ``user_content``, in the order the model reads it: a subagent's
+    message or result, a background process end, then context sent with or before the message. Each is an
+    ``agents.ContextMessage``, with its blocks in ``content``. Read-only: the turn reads it whatever the hook
+    returns."""
 
 
 class PreLlmCall(_HookView):
@@ -135,7 +147,8 @@ class PreToolCall(_HookView):
     tool_call_id: str
     """The call's ID, as ``ToolCallEntry.tool_call_id`` and ``ToolCallbackContext.tool_call_id`` give it."""
     arguments: dict[str, JsonValue]
-    """The arguments the model produced."""
+    """The arguments the model produced, or the ``effective_arguments`` that an earlier ``pre_tool_call``
+    hook returned for the call."""
 
 
 class PostToolCall(PreToolCall):
@@ -146,6 +159,15 @@ class PostToolCall(PreToolCall):
     tool_result: ToolResult
     """The call's result. Return it, or a copy, in ``hook.PostToolCallHookContinue``: blocks handed
     back unchanged reach the model as they came, and a failed call kept ``is_error=True`` keeps its
+    error. A call that failed with no result from the tool, such as one the harness could not run, has
+    ``content`` ``[]``: ``error`` says why."""
+    error: ProtocolError | None = None
+    """Why the call failed, or ``None`` when it succeeded. ``code`` says what failed, such as
+    ``"tool_returned_error"`` for a tool that raised or returned an error. ``message`` is the error's text.
+    The model reads it only when the result has no content, and a hook that rewrites the result does not
+    change it. For a tool that raises an exception other than ``agents.ToolError`` with the default
+    ``tool_errors="hide"``, ``message`` is ``"The tool failed with an unexpected error."`` and the cause is
+    only in the SDK's log. ``ProtocolError`` lists the codes. A failed call kept ``is_error=True`` keeps this
     error."""
 
 
@@ -161,7 +183,13 @@ class PostToolCallHookContinue(BaseModel):
 
 def pre_agent_turn_view(invocation: PreAgentTurnHookInvocation) -> PreAgentTurn:
     return PreAgentTurn.model_construct(
-        turn_id=invocation.turn_id, user_content=to_session_content(invocation.user_content, keep_origin=True)
+        turn_id=invocation.turn_id,
+        user_content=to_session_content(invocation.user_content, keep_origin=True),
+        input_kind=read_value(invocation.input_kind, "PreAgentTurn.input_kind"),
+        context_messages=[
+            ContextMessage.model_construct(content=to_session_content(context.content, keep_origin=True))
+            for context in invocation.context_messages
+        ],
     )
 
 
@@ -211,6 +239,12 @@ def _tool_call_fields(tool_call: protocol.HookToolCall) -> dict[str, Any]:
     }
 
 
+def hook_tool_id(tool_call: protocol.HookToolCall) -> str:
+    """The tool ID of ``tool_call``, as ``PreToolCall.tool_id`` gives it, without building the view."""
+
+    return _tool_id(tool_call.call)
+
+
 def pre_tool_call_view(invocation: PreToolCallHookInvocation) -> PreToolCall:
     return PreToolCall.model_construct(turn_id=invocation.turn_id, **_tool_call_fields(invocation.tool_call))
 
@@ -228,9 +262,16 @@ def _tool_result_view(result: protocol.ToolResult) -> ToolResult:
 
 
 def post_tool_call_view(invocation: PostToolCallHookInvocation) -> PostToolCall:
+    result = invocation.tool_result
+    error = None
+    if isinstance(result, protocol.ToolFailureResult):
+        # A copy: a failed call the Hook keeps failed sends the original error on, so a Hook that
+        # edits its view's details in place must not change it.
+        error = protocol_error(result.error.model_copy(deep=True))
     return PostToolCall.model_construct(
         turn_id=invocation.turn_id,
-        tool_result=_tool_result_view(invocation.tool_result),
+        tool_result=_tool_result_view(result),
+        error=error,
         **_tool_call_fields(invocation.tool_call),
     )
 

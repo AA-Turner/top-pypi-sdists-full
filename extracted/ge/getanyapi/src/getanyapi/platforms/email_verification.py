@@ -376,8 +376,6 @@ class EmailVerificationNamespace:
         Validate an email address and return its deliverability verdict and mailbox
         signals.
 
-        Price: $0.0144 per request.
-
         Example:
             res = client.email_verification.allegrow(email="tim@apollo.io")
         """
@@ -397,8 +395,6 @@ class EmailVerificationNamespace:
         Verify an email address, including catch-all handling. Completion uses the
         durable Request lifecycle; a negative verdict is a successful result.
 
-        Price: $0.0072 per request.
-
         Example:
             res = client.email_verification.bounceban(email="tim@apollo.io", mode="regular")
         """
@@ -417,8 +413,6 @@ class EmailVerificationNamespace:
 
         Verify an email address. A valid negative verdict is a successful, billable
         result.
-
-        Price: $0.0024 per request.
 
         Example:
             res = client.email_verification.icypeas(email="support@stripe.com")
@@ -440,8 +434,6 @@ class EmailVerificationNamespace:
         verdict, why it was reached, the mailbox provider, and any owner details
         ZeroBounce holds. A negative verdict is a successful, billable result.
 
-        Price: $0.0336 per request.
-
         Example:
             res = client.email_verification.zerobounce(email="tim@apollo.io")
         """
@@ -461,8 +453,6 @@ class EmailVerificationNamespace:
         Check whether an email address has shown recent activity across ZeroBounce's
         engagement network before you re-engage it. A no-activity answer is a
         successful, billable result.
-
-        Price: $0.0336 per request.
 
         Example:
             res = client.email_verification.zerobounce_activity(email="dshah@hubspot.com")
@@ -490,8 +480,6 @@ class AsyncEmailVerificationNamespace:
         Validate an email address and return its deliverability verdict and mailbox
         signals.
 
-        Price: $0.0144 per request.
-
         Example:
             res = client.email_verification.allegrow(email="tim@apollo.io")
         """
@@ -511,8 +499,6 @@ class AsyncEmailVerificationNamespace:
         Verify an email address, including catch-all handling. Completion uses the
         durable Request lifecycle; a negative verdict is a successful result.
 
-        Price: $0.0072 per request.
-
         Example:
             res = client.email_verification.bounceban(email="tim@apollo.io", mode="regular")
         """
@@ -531,8 +517,6 @@ class AsyncEmailVerificationNamespace:
 
         Verify an email address. A valid negative verdict is a successful, billable
         result.
-
-        Price: $0.0024 per request.
 
         Example:
             res = client.email_verification.icypeas(email="support@stripe.com")
@@ -554,8 +538,6 @@ class AsyncEmailVerificationNamespace:
         verdict, why it was reached, the mailbox provider, and any owner details
         ZeroBounce holds. A negative verdict is a successful, billable result.
 
-        Price: $0.0336 per request.
-
         Example:
             res = client.email_verification.zerobounce(email="tim@apollo.io")
         """
@@ -575,8 +557,6 @@ class AsyncEmailVerificationNamespace:
         Check whether an email address has shown recent activity across ZeroBounce's
         engagement network before you re-engage it. A no-activity answer is a
         successful, billable result.
-
-        Price: $0.0336 per request.
 
         Example:
             res = client.email_verification.zerobounce_activity(email="dshah@hubspot.com")

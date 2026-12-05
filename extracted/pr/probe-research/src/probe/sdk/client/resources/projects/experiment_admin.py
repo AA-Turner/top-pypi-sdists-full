@@ -31,9 +31,15 @@ class ExperimentAdminMixin:
         project_id: str | None = None,
         dead_end: str | None = None,
         clear_dead_end: bool = False,
+        is_hidden: bool | None = None,
     ) -> dict:
         """Amend an experiment's question, conclusion, name or visible Markdown,
-        or mark it a dead end.
+        mark it a dead end, or hide it.
+
+        ``is_hidden=True`` hides the experiment, and the runs in it, from the
+        dashboard's lists; ``False`` shows it again. Search, the CLI and agents
+        still see it. A call that sets only ``is_hidden`` is no edit on the server:
+        it records no session link or contribution and moves no ``updated_at``.
 
         ``question``, ``conclusion`` and ``name`` go to
         ``PATCH /v1/projects/{P}/experiments/{E}``. ``conclusion`` is the
@@ -76,7 +82,13 @@ class ExperimentAdminMixin:
             }.items()
             if value is not None
         }
-        if not identity and document is None and dead_end is None and not clear_dead_end:
+        if (
+            not identity
+            and document is None
+            and dead_end is None
+            and not clear_dead_end
+            and is_hidden is None
+        ):
             raise ValueError("update_experiment needs at least one field to set")
         project, experiment = self._experiment_ids(experiment_id, project_id)
         body: dict[str, Any] = dict(identity)
@@ -86,6 +98,8 @@ class ExperimentAdminMixin:
             body["outcome"], body["outcome_reason"] = "dead_end", dead_end
         elif clear_dead_end:
             body["outcome"] = None
+        if is_hidden is not None:
+            body["hidden"] = bool(is_hidden)
         # AFTER the emptiness check, deliberately. `authored_by` declares who
         # wrote the OTHER fields; on its own it declares authorship of nothing.
         _put_authorship(body, authored_by)

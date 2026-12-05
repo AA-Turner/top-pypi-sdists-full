@@ -30,7 +30,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from queue import Empty, Queue
-from typing import Protocol, TypeVar
+from typing import Literal, Protocol, TypeVar
 
 _log = logging.getLogger(__name__)
 
@@ -484,21 +484,38 @@ class ReadCheckpoint:
 
     def __init__(self, budget: RequestBudget, *, bound_disclosure: bool = False,
                  bound_store_reads: bool = False, store_sql_steps: int | None = None,
-                 wait_for_store_read_slot: bool = False) -> None:
+                 wait_for_store_read_slot: bool = False, wait_for_coordinator_slot: bool | None = None,
+                 parent: ReadCheckpoint | None = None) -> None:
         self.budget = budget
         self.bound_disclosure = bound_disclosure
         self.bound_store_reads = bound_store_reads
         self.wait_for_store_read_slot = wait_for_store_read_slot
+        # Whether a coordinator sample waits, within the allowance, for the sole passive-read slot. It is separate
+        # from the final-release wait above, which marks one stage of a read; a read on its own thread waits at every stage.
+        self.wait_for_coordinator_slot = wait_for_store_read_slot if wait_for_coordinator_slot is None \
+            else wait_for_coordinator_slot
         self._store_sql_steps = store_sql_steps
+        self._parent = parent
+        if parent is not None:
+            self.bound_disclosure |= parent.bound_disclosure
+            self.bound_store_reads |= parent.bound_store_reads
+            self.wait_for_store_read_slot |= parent.wait_for_store_read_slot
+            self.wait_for_coordinator_slot |= parent.wait_for_coordinator_slot
+            self.waits_for_store_locks = parent.waits_for_store_locks
 
     def remaining(self) -> float:
-        return self.budget.remaining()
+        remaining = self.budget.remaining()
+        return remaining if self._parent is None else min(remaining, self._parent.remaining())
 
     def __call__(self) -> None:
+        if self._parent is not None:
+            self._parent()
         if self.remaining() <= 0 or (self._store_sql_steps is not None and self._store_sql_steps <= 0):
             raise ReadBudgetExhausted()
 
     def store_sql_progress(self, steps: int) -> None:
+        if self._parent is not None:
+            self._parent.store_sql_progress(steps)
         if self._store_sql_steps is not None:
             self._store_sql_steps -= steps
 
@@ -527,6 +544,14 @@ class _BlockingSlots(Protocol):
     def release(self) -> None: ...
 
 
+class BlockingCallTimeout(TimeoutError):
+    """The caller's bounded wait expired before dispatch, at admission, or during work."""
+
+    def __init__(self, phase: Literal["budget", "slot", "work"]) -> None:
+        super().__init__()
+        self.phase = phase
+
+
 def bounded_blocking_call(
     operation: Callable[[], _Result], *, remaining: Callable[[], float], slots: _BlockingSlots, wait_for_slot: bool = True,
     slot_seconds: float | None = None,
@@ -537,8 +562,10 @@ def bounded_blocking_call(
     """
     seconds = remaining()
     wait = (seconds if slot_seconds is None else min(seconds, slot_seconds)) if wait_for_slot else 0
-    if seconds <= 0 or not slots.acquire(timeout=wait):
-        raise TimeoutError()
+    if seconds <= 0:
+        raise BlockingCallTimeout("budget")
+    if not slots.acquire(timeout=wait):
+        raise BlockingCallTimeout("slot")
     result: Queue[_Result | BaseException] = Queue(maxsize=1)
 
     def run() -> None:
@@ -559,9 +586,9 @@ def bounded_blocking_call(
     try:
         value = result.get(timeout=max(0, remaining()))
     except Empty as error:
-        raise TimeoutError() from error
+        raise BlockingCallTimeout("work") from error
     if remaining() <= 0:
-        raise TimeoutError()
+        raise BlockingCallTimeout("work")
     if isinstance(value, BaseException):
         raise value
     return value

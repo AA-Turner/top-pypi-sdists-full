@@ -95,7 +95,7 @@ from dataclasses import asdict, dataclass, is_dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import call_spans, owner_relation_review, page_ids, published_admission
+from . import call_spans, context_refs, owner_relation_review, page_ids, published_admission
 from . import promotions as promotions_module
 from . import review_state as review_state_module
 from .collection_store.preview import (
@@ -1160,14 +1160,21 @@ def _has_entries(payload: Any) -> bool:
     return False
 
 
-def _page_exists(vault_root: Path, rel_path: str) -> bool:
-    """Whether a stored entry's page still exists in its canonical owner.
+def _page_exists(vault_root: Path, rel_path: str) -> bool | None:
+    """Whether a stored entry's page exists. None keeps an unreadable page's status unknown.
 
     Named rather than inlined so the drop it guards is a mechanism a test can
     remove: patching `Path.exists` wholesale also breaks reading the projection,
     which would make the removal test pass for the wrong reason.
     """
-    writer = selected_projection_writer(vault_root, rel_path)
+    from .structured_collections import CollectionError
+
+    try:
+        writer = selected_projection_writer(vault_root, rel_path)
+    except CollectionError as error:
+        if error.code != "COLLECTION_NOT_FOUND":
+            raise
+        return None
     if writer is not None:
         with writer.read_snapshot():
             if writer._projection_path_exists(rel_path):
@@ -2641,7 +2648,8 @@ def apply_observation_write_delta(
                             if (
                                 not isinstance(prior, Mapping)
                                 or prior.get("collection") != collection
-                                or prior.get("observation_ref") != str(observation_ref)
+                                or context_refs.stored(str(prior.get("observation_ref") or ""))
+                                != context_refs.stored(str(observation_ref))
                             ):
                                 continue
                             old_matched = {
@@ -2655,7 +2663,7 @@ def apply_observation_write_delta(
                                 if (
                                     not record_path
                                     or not record_key
-                                    or not _page_exists(Path(vault_root), record_path)
+                                    or _page_exists(Path(vault_root), record_path) is False
                                 ):
                                     continue
                                 support = record.get("support")
@@ -3159,7 +3167,7 @@ def _prune_missing_joined(
             if not stored:
                 rebuilt.append(row)
                 continue
-            survivors = [pair for pair in stored if _page_exists(vault_root, pair[0])]
+            survivors = [pair for pair in stored if _page_exists(vault_root, pair[0]) is not False]
             if len(survivors) == len(stored):
                 rebuilt.append(row)
                 continue
@@ -4028,7 +4036,7 @@ def _resolved_leads(packet: Mapping[str, Any]) -> list[tuple[str, str]]:
 
 def relevant_material(packet: Mapping[str, Any]) -> dict[str, str]:
     """Exact released current page paths and their already served parent identities."""
-    from . import context_refs, retained_inputs
+    from . import retained_inputs
     from .governance import egress
 
     leads = _resolved_leads(packet)
@@ -5126,6 +5134,9 @@ def _fingerprints_for(vault_root: Path) -> dict[str, tuple[str, str, str]]:
 def _fingerprints_by_ref(payload: dict[str, Any]) -> dict[str, tuple[str, str, str]]:
     """``ref -> (fingerprint, category, path)`` over the projection. One pass, no ordering.
 
+    A `ref` is keyed in the stored spelling: the projection file keeps the refs of the release that
+    wrote it, and a lookup by a ref that a later release emits must still find it.
+
     **The coupling this depends on.** A `ref` is a page-level identity and a
     fingerprint is a per-finding one, so the map is only well defined while at
     most one projection row per ref carries a fingerprint. That holds today
@@ -5146,7 +5157,7 @@ def _fingerprints_by_ref(payload: dict[str, Any]) -> dict[str, tuple[str, str, s
             continue
         for page, entries in pages.items():
             for entry in _unbucket(entries):
-                ref = str(entry.get("ref") or "")
+                ref = context_refs.stored(str(entry.get("ref") or ""))
                 finger = str(entry.get("fingerprint") or "")
                 if not ref or not finger:
                     continue
@@ -5171,7 +5182,9 @@ def stored_identity(vault_root: Path, review_id: str) -> tuple[str, str, str] | 
     Read from the per-projection-file index the carrier already keeps, so a
     review of one delivered ref costs a dictionary lookup once it is warm.
     """
-    return _fingerprints_for(vault_root).get(review_state_module.review_ref(review_id))
+    return _fingerprints_for(vault_root).get(
+        context_refs.stored(review_state_module.review_ref(review_id))
+    )
 
 
 #: `short-id head -> refs` per vault, valid for the one `_fingerprints_for` index it was built from.

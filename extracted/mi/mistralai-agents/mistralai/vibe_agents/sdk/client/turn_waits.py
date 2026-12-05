@@ -13,6 +13,8 @@ import dataclasses
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterable, Mapping
 from typing import Any
 
+from pydantic import BaseModel
+
 from mistralai.vibe.harness.app_server import session as harness_session
 from mistralai.vibe.harness.app_server.session import SessionClient as _RawSession
 from mistralai.vibe.harness.app_server.session import SessionTransport
@@ -135,6 +137,7 @@ class _Wait:
         approvals: Approvals | None = None,
         *,
         tools: Mapping[str, _Tool] = NO_TOOLS,
+        output_type: type[BaseModel] | None = None,
         client_tools: ClientToolRegistry = NO_CLIENT_TOOLS,
         confirmed: bool = False,
     ) -> None:
@@ -177,6 +180,8 @@ class _Wait:
         self.approvals = approvals
         # The agent's tool objects by tool id, for the requests of approvals.
         self.tools = tools
+        # The model a ``Completed`` record's output is parsed into, the ``TurnEnded``'s too.
+        self.output_type = output_type
         # The client tools, by the name the host gives them, that a client attached in this process
         # answers in the session tree: like an approval the handler answers, a call of one is not a
         # reason to return.
@@ -206,7 +211,7 @@ class _Wait:
             # An event that names no turn, given before the turn's start: no turn runs there.
             self.active, self.active_known, self.gap = None, True, True
 
-    def returns(self, state: TurnState[str]) -> bool:
+    def returns(self, state: TurnState[Any]) -> bool:
         """Whether a wait returns this record: the turn ended, or it waits on a callback that opened
         and that no handler answers."""
         if isinstance(state, Blocked):
@@ -216,7 +221,7 @@ class _Wait:
             )
         return _ended(state)
 
-    def returns_at_first_read(self, state: TurnState[str]) -> bool:
+    def returns_at_first_read(self, state: TurnState[Any]) -> bool:
         """Whether the wait's first read returns this ``Blocked``: without ``after``, any callback
         that no handler answers; after a position, as ``returns``. A wait that starts again after a
         handler left an approval open has it among ``opened``, or reads its opening next."""
@@ -227,14 +232,14 @@ class _Wait:
     def _answered(self, callback: OpenCallback) -> bool:
         if isinstance(callback, OpenClientToolCall):
             # The caller's client answers the client tools of the whole tree, its subagents' too, but
-            # not a provided tool's call, such as the connector sign-in: that one returns. One its
-            # answer left open with agents.KeepCallbackOpen() is not answered.
+            # not a provided tool's call: that one returns. One its answer left open with
+            # agents.KeepCallbackOpen() is not answered.
             registry = self.client_tools
             return registry.covers(callback.call.name) and not left_open(registry, callback.session_id, callback.id)
         return self.approvals is not None and self.approvals.answers(callback.kind, callback.session_id, callback.id)
 
 
-def _ended(state: TurnState[str]) -> bool:
+def _ended(state: TurnState[Any]) -> bool:
     return not isinstance(state, Running | Blocked)
 
 
@@ -250,13 +255,15 @@ async def wait_for_turn(
     start: str | None = None,
     approvals: Approvals | None = None,
     tools: Mapping[str, _Tool] = NO_TOOLS,
+    output_type: type[BaseModel] | None = None,
     client_tools: ClientToolRegistry = NO_CLIENT_TOOLS,
     confirmed: bool = False,
-) -> TurnState[str]:
+) -> TurnState[Any]:
     """Return the turn's record at its end, or at a callback opened after ``after``.
 
     ``raw`` and the event stream share ``transport``; ``tools`` are the agent's tool objects by tool
-    ID. Without ``after``, the first read returns any ``Blocked``. After a position, a callback of
+    ID. ``output_type`` parses the output of a ``Completed`` record, the one the turn's ``TurnEnded``
+    carries too. Without ``after``, the first read returns any ``Blocked``. After a position, a callback of
     the turn whose opening the events show wakes the wait, and the wait returns only if the host
     still lists it as open: one another client already answered does not. A subagent's callback
     returns while open, unless a ``Blocked`` given as ``after`` lists it. ``timeout`` bounds the
@@ -285,7 +292,16 @@ async def wait_for_turn(
             the turn has not ended.
         Exception: The approval handler raised this error; its approval stays open.
     """
-    wait = _Wait(session_id, turn_id, after, approvals, tools=tools, client_tools=client_tools, confirmed=confirmed)
+    wait = _Wait(
+        session_id,
+        turn_id,
+        after,
+        approvals,
+        tools=tools,
+        output_type=output_type,
+        client_tools=client_tools,
+        confirmed=confirmed,
+    )
     if on_event is not None and start is not None and after is None:
         wait.seen = wait.start = start
     # A notebook's stop must land while the turn is quiet: see ``waking``.
@@ -310,7 +326,7 @@ async def _wait_answering(
     after: TurnState[object] | str | None,
     budget: WaitBudget,
     on_event: EventHandler | None,
-) -> TurnState[str]:
+) -> TurnState[Any]:
     """Wait as ``_wait_for_turn`` does while the handlers answer approvals and client tool calls.
 
     When the approval handler leaves an approval open, or an answer leaves a client tool call open
@@ -352,13 +368,13 @@ async def _wait_for_turn(
     after: TurnState[object] | str | None,
     budget: WaitBudget,
     on_event: EventHandler | None,
-) -> TurnState[str]:
+) -> TurnState[Any]:
     turn_id = wait.turn_id
     if not budget.spent():
         deadline: asyncio.Timeout | None = None
         try:
             async with budget.bounding() as deadline:
-                state = await _read_from_start(raw, wait, on_event=on_event)
+                state, position = await _read_from_start(raw, wait, on_event=on_event)
                 # Without ``after``, the first read returns any ``Blocked`` (on a callback no handler answers).
                 target = state if isinstance(state, Blocked) and wait.returns_at_first_read(state) else None
                 if on_event is None:
@@ -370,39 +386,38 @@ async def _wait_for_turn(
                 if isinstance(state, Running | Blocked):
                     return await _follow(raw, transport, wait, on_event=on_event, target=target)
                 if not ended_record(after, turn_id):
-                    await _up_to_end(raw, transport, wait, state, on_event=on_event)
+                    await _up_to_end(raw, transport, wait, state, position, on_event=on_event)
                 return state
         except TimeoutError:
             if deadline is None or not deadline.expired():
                 raise
     # The wait ran out: return the turn's record now. Nothing is sent to the host.
-    state = await _read_from_start(raw, wait, on_event=on_event)
+    state, position = await _read_from_start(raw, wait, on_event=on_event)
     if on_event is None or state.cursor in (None, wait.seen) or ended_record(after, turn_id):
         return state
-    return await _catch_up(raw, transport, wait, state, on_event=on_event)
+    return await _catch_up(raw, transport, wait, state, position, on_event=on_event)
 
 
-async def _read_from_start(raw: _RawSession, wait: _Wait, *, on_event: EventHandler | None) -> TurnState[str]:
-    """Read the turn. A handler with no position yet gets the turn's events from the previous turn's start.
+async def _read_from_start(
+    raw: _RawSession, wait: _Wait, *, on_event: EventHandler | None
+) -> tuple[TurnState[Any], str]:
+    """Read the turn, and return the read's position too. A handler with no position yet gets the
+    turn's events from the previous turn's start.
 
     Without one recorded, the events are read from the session's start, and the other turns' are skipped.
     """
+    read = await read_turn_and_start(
+        raw, wait.session_id, wait.turn_id, tools=wait.tools, output_type=wait.output_type, confirmed=wait.confirmed
+    )
     if wait.before:
-        state, wait.start = await read_turn_and_start(
-            raw, wait.session_id, wait.turn_id, tools=wait.tools, confirmed=wait.confirmed
-        )
+        wait.start = read.start
         # Once read: a read cut short by the deadline is made again.
         wait.before = False
         # The previous turn's start: no turn runs there.
         wait.start_active, wait.start_known = None, True
-        return state
-    if on_event is None or wait.seen is not None:
-        return await read_turn(raw, wait.session_id, wait.turn_id, tools=wait.tools, confirmed=wait.confirmed)
-    state, start = await read_turn_and_start(
-        raw, wait.session_id, wait.turn_id, tools=wait.tools, confirmed=wait.confirmed
-    )
-    wait.seen = wait.start = start
-    return state
+    elif on_event is not None and wait.seen is None:
+        wait.seen = wait.start = read.start
+    return read.state, read.position
 
 
 async def _follow(
@@ -412,7 +427,7 @@ async def _follow(
     *,
     on_event: EventHandler | None = None,
     target: Blocked | None = None,
-) -> TurnState[str]:
+) -> TurnState[Any]:
     """Follow the turn's events after ``wait.seen`` until a record returns.
 
     The turn is read again when one of its callbacks opens, or one of its subagents', and the host
@@ -423,7 +438,7 @@ async def _follow(
     Once a ``Blocked`` returns, the subagents are no longer watched: losing their list then cannot
     raise ``ObservationLost`` in place of it.
     """
-    ends: dict[str, TurnState[str]] = {}
+    ends: dict[str, TurnState[Any]] = {}
     async with (
         contextlib.aclosing(_events(raw, transport, wait, ends=ends)) as events,
         # ``target`` is read at each item: the watch stops once it is set.
@@ -454,7 +469,12 @@ async def _follow(
                 # The stream ended: the session may have ended with the turn.
                 if _ended(
                     state := await read_turn(
-                        raw, wait.session_id, wait.turn_id, tools=wait.tools, confirmed=wait.confirmed
+                        raw,
+                        wait.session_id,
+                        wait.turn_id,
+                        tools=wait.tools,
+                        output_type=wait.output_type,
+                        confirmed=wait.confirmed,
                     )
                 ):
                     return state
@@ -563,7 +583,7 @@ async def _subagent_changes(transport: SessionTransport, wait: _Wait) -> AsyncGe
         return
 
 
-async def _read_opened(raw: _RawSession, wait: _Wait, opened: frozenset[tuple[str, str]]) -> TurnState[str] | None:
+async def _read_opened(raw: _RawSession, wait: _Wait, opened: frozenset[tuple[str, str]]) -> TurnState[Any] | None:
     """Read the turn after callbacks ``opened``; ``None`` when the host no longer lists any of them.
 
     The host's open callbacks can list a callback of the turn before the session read does, and no
@@ -579,7 +599,9 @@ async def _read_opened(raw: _RawSession, wait: _Wait, opened: frozenset[tuple[st
         listed = await _still_open(raw, wait, opened)
         if listed is not None and not listed:
             return None
-        state = await read_turn(raw, wait.session_id, wait.turn_id, tools=wait.tools, confirmed=wait.confirmed)
+        state = await read_turn(
+            raw, wait.session_id, wait.turn_id, tools=wait.tools, output_type=wait.output_type, confirmed=wait.confirmed
+        )
         if _ended(state) or (isinstance(state, Blocked) and _lists(state, opened)):
             return state
         if listed is None:
@@ -623,18 +645,20 @@ async def _up_to_end(
     raw: _RawSession,
     transport: SessionTransport,
     wait: _Wait,
-    state: TurnState[str],
+    state: TurnState[Any],
+    until: str,
     *,
     on_event: EventHandler | None,
     reconnect: bool = True,
 ) -> None:
-    """Give the events of the turn that ended, ``state`` its record, after ``wait.seen``, as ``up_to_end`` does.
+    """Give the events of the turn that ended, ``state`` its record read at ``until``, after ``wait.seen``,
+    as ``up_to_end`` does.
 
     ``up_to_end`` raises ``ObservationLost`` before it gives any event: at ``wait.position()``.
     """
     events = _events(raw, transport, wait, ends={wait.turn_id: state}, reconnect=reconnect)
     try:
-        async for event in up_to_end(events, after=wait.seen, state=state):
+        async for event in up_to_end(events, after=wait.seen, state=state, until=until):
             wait.note(event.id, event)
             await _deliver(wait, on_event, event)
     except ObservationLost as error:
@@ -642,16 +666,24 @@ async def _up_to_end(
 
 
 async def _catch_up(
-    raw: _RawSession, transport: SessionTransport, wait: _Wait, state: TurnState[str], *, on_event: EventHandler
-) -> TurnState[str]:
+    raw: _RawSession,
+    transport: SessionTransport,
+    wait: _Wait,
+    state: TurnState[Any],
+    position: str,
+    *,
+    on_event: EventHandler,
+) -> TurnState[Any]:
     """Give the turn's events after ``wait.seen`` up to ``state``'s position; return the record then.
+
+    ``position`` is where the record was read: a turn that ended is read up to its end, at or before it.
 
     They are read, as ``_read_to`` says, up to that position or the stream's end. The record is
     the turn's state here: a turn's end it does not show yet is not read again. A stream that fails
     is not reconnected: the wait raises ``ObservationLost``.
     """
     if _ended(state):
-        await _up_to_end(raw, transport, wait, state, on_event=on_event, reconnect=False)
+        await _up_to_end(raw, transport, wait, state, position, on_event=on_event, reconnect=False)
         return state
     async with (
         contextlib.aclosing(_events(raw, transport, wait, reconnect=False, reread=False)) as stream,
@@ -663,7 +695,7 @@ async def _catch_up(
     return _read_to(wait, state)
 
 
-def _read_to(wait: _Wait, state: TurnState[str]) -> TurnState[str]:
+def _read_to(wait: _Wait, state: TurnState[Any]) -> TurnState[Any]:
     """``state`` at the position the handler's events reached, if short of its own.
 
     ``up_to`` can stop before the record's position, at the stream's end: the next leg, after the
@@ -685,7 +717,7 @@ def _events(
     transport: SessionTransport,
     wait: _Wait,
     *,
-    ends: Mapping[str, TurnState[str]] | None = None,
+    ends: Mapping[str, TurnState[Any]] | None = None,
     reconnect: bool = True,
     reread: bool = True,
 ) -> AsyncGenerator[tuple[str, Event | None]]:
@@ -709,11 +741,12 @@ def _events(
         reconnect=reconnect,
         reread=reread,
         tools=wait.tools,
+        output_type=wait.output_type,
         confirmed=wait.confirmed,
     )
 
 
-async def _take(wait: _Wait, on_event: EventHandler | None, cursor: str, event: Event | None) -> TurnState[str] | None:
+async def _take(wait: _Wait, on_event: EventHandler | None, cursor: str, event: Event | None) -> TurnState[Any] | None:
     """Give ``event`` and note it in ``wait``; the turn's record if it ended there."""
     wait.note(cursor, event)
     if event is not None:

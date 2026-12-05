@@ -1067,6 +1067,7 @@ class CanvasGroupAssignmentsIn(BaseModel):
 
 class CanvasLiveRun(BaseModel):
     hidden: bool | None = Field(False, title='Hidden')
+    hidden_with_experiment: bool | None = Field(False, title='Hidden With Experiment')
     id: UUID = Field(..., title='Id')
     name: str | None = Field(None, title='Name')
 
@@ -1090,6 +1091,7 @@ class CanvasRun(BaseModel):
     created_at: AwareDatetime = Field(..., title='Created At')
     ended_at: AwareDatetime | None = Field(None, title='Ended At')
     hidden: bool | None = Field(False, title='Hidden')
+    hidden_with_experiment: bool | None = Field(False, title='Hidden With Experiment')
     id: UUID = Field(..., title='Id')
     name: str | None = Field(None, title='Name')
     parent_relation: str | None = Field(None, title='Parent Relation')
@@ -2608,6 +2610,7 @@ class EpisodeTaskPage(BaseModel):
     mixed_tasks: int = Field(..., title='Mixed Tasks')
     next_cursor: str | None = Field(..., title='Next Cursor')
     other_steps: list[EpisodeStepCount] | None = Field(None, title='Other Steps')
+    scored_steps: dict[str, list[int]] | None = Field(None, title='Scored Steps')
     selected_task: EpisodeTaskHeader | None = None
     step: int | None = Field(..., title='Step')
     steps: list[int] = Field(..., title='Steps')
@@ -6058,6 +6061,11 @@ class ProjectExperimentCreate(BaseModel):
         None,
         description="Who composed the name and question on this write: `human` or `agent`. Omitted reads as a person's, and a person's name or question is never rewritten by generation; `agent` leaves them for the title and description lanes to improve.",
     )
+    hidden: bool | None = Field(
+        False,
+        description='Hide the experiment, and the runs in it, from the dashboard\'s lists (a viewer\'s "show hidden" brings them back). Search, the CLI, MCP and agents still see it. Changing it is not activity: the experiment\'s and its project\'s `updated_at` stay. Set on a fresh create only.',
+        title='Hidden',
+    )
     name: Name10 | None = Field(
         None,
         description='Display name. Omit it to let the title lane name the experiment once it has work worth naming; until then it reads as its slug.',
@@ -6117,6 +6125,11 @@ class ProjectExperimentMutationOut(BaseModel):
         None,
         description='The overview page\'s authored Markdown block as this write left it: set only when the request sent `document` (`""` when it cleared it), else null.',
         title='Document',
+    )
+    hidden: bool | None = Field(
+        False,
+        description="Hidden from the dashboard's lists, with the runs in it, unless the viewer shows hidden ones. Every list still serves it: the client drops hidden rows.",
+        title='Hidden',
     )
     id: UUID = Field(..., title='Id')
     legacy_slug: str | None = Field(
@@ -6242,6 +6255,11 @@ class ProjectExperimentOut(BaseModel):
         None,
         description="Server-stamped creator: 'user:<uuid>' or 'ingest:<token-uuid>'; null when unknown.",
         title='Created By',
+    )
+    hidden: bool | None = Field(
+        False,
+        description="Hidden from the dashboard's lists, with the runs in it, unless the viewer shows hidden ones. Every list still serves it: the client drops hidden rows.",
+        title='Hidden',
     )
     id: UUID = Field(..., title='Id')
     legacy_slug: str | None = Field(
@@ -6429,6 +6447,11 @@ class ProjectExperimentPatch(BaseModel):
         description='Replace the notes WITHOUT a precondition: the one way to say "I know the notes moved and I mean to overwrite them" (an operator\'s escape hatch, and the way forward when no read version is at hand). Only with `notes`, and never with `base_version`.',
         title='Force',
     )
+    hidden: bool | None = Field(
+        None,
+        description='Hide the experiment, and the runs in it, from the dashboard\'s lists (a viewer\'s "show hidden" brings them back). Search, the CLI, MCP and agents still see it. Changing it is not activity: the experiment\'s and its project\'s `updated_at` stay. `true` hides, `false` shows; omitted or `null` leaves it. A body that sets only this (with or without `authored_by`) records no edit: no session link, no contribution.',
+        title='Hidden',
+    )
     name: Name11 | None = Field(
         None,
         description='The new display name. Generation never renames it afterwards, unless `authored_by` is `agent` and no person has named it before.',
@@ -6505,6 +6528,7 @@ class ProjectMutationOut(BaseModel):
 
 class ProjectOpeningExperiment(BaseModel):
     created_at: AwareDatetime = Field(..., title='Created At')
+    hidden: bool | None = Field(False, title='Hidden')
     id: UUID = Field(..., title='Id')
     name: str = Field(..., title='Name')
     project_id: UUID = Field(..., title='Project Id')
@@ -6845,6 +6869,7 @@ class PublicExperimentDetailOut(BaseModel):
     description: str | None = Field(None, title='Description')
     document: str | None = Field(None, title='Document')
     has_published_note: bool | None = Field(False, title='Has Published Note')
+    hidden: bool | None = Field(False, title='Hidden')
     hierarchy: list[HierarchyPathSegment] | None = Field(None, title='Hierarchy')
     id: UUID = Field(..., title='Id')
     metadata: dict[str, Any] | None = Field(None, title='Metadata')
@@ -6898,6 +6923,7 @@ class PublicExperimentOut(BaseModel):
     conclusion_source: str | None = Field(None, title='Conclusion Source')
     created_at: AwareDatetime = Field(..., title='Created At')
     description: str | None = Field(None, title='Description')
+    hidden: bool | None = Field(False, title='Hidden')
     id: UUID = Field(..., title='Id')
     metadata: dict[str, Any] | None = Field(None, title='Metadata')
     name: str = Field(..., title='Name')
@@ -11370,6 +11396,7 @@ class CanvasEdge(BaseModel):
 class CanvasExperiment(BaseModel):
     blurb: str | None = Field(None, title='Blurb')
     created_at: AwareDatetime = Field(..., title='Created At')
+    hidden: bool | None = Field(False, title='Hidden')
     id: UUID = Field(..., title='Id')
     live_run_count: int | None = Field(
         0,
@@ -12711,6 +12738,11 @@ class ExperimentForkOut(BaseModel):
         title='Document',
     )
     fork: ExperimentForkedOut
+    hidden: bool | None = Field(
+        False,
+        description="Hidden from the dashboard's lists, with the runs in it, unless the viewer shows hidden ones. Every list still serves it: the client drops hidden rows.",
+        title='Hidden',
+    )
     id: UUID = Field(..., title='Id')
     legacy_slug: str | None = Field(
         None,
@@ -14297,6 +14329,7 @@ class ProjectOpeningRun(BaseModel):
     created_at: AwareDatetime = Field(..., title='Created At')
     experiment_id: UUID | None = Field(..., title='Experiment Id')
     hidden: bool | None = Field(False, title='Hidden')
+    hidden_with_experiment: bool | None = Field(False, title='Hidden With Experiment')
     id: UUID = Field(..., title='Id')
     name: str = Field(..., title='Name')
     project_id: UUID = Field(..., title='Project Id')
@@ -14905,6 +14938,7 @@ class RunCreatedOut(BaseModel):
     foreign_keys: dict[str, Any] | None = Field(None, title='Foreign Keys')
     group_id: UUID | None = Field(None, title='Group Id')
     hidden: bool | None = Field(False, title='Hidden')
+    hidden_with_experiment: bool | None = Field(False, title='Hidden With Experiment')
     id: UUID = Field(..., title='Id')
     labeled_point_budget: int | None = Field(None, title='Labeled Point Budget')
     labeled_point_count: int | None = Field(0, title='Labeled Point Count')
@@ -14971,6 +15005,7 @@ class RunDetailOut(BaseModel):
     foreign_keys: dict[str, Any] | None = Field(None, title='Foreign Keys')
     group_id: UUID | None = Field(None, title='Group Id')
     hidden: bool | None = Field(False, title='Hidden')
+    hidden_with_experiment: bool | None = Field(False, title='Hidden With Experiment')
     id: UUID = Field(..., title='Id')
     labeled_point_budget: int | None = Field(None, title='Labeled Point Budget')
     labeled_point_count: int | None = Field(0, title='Labeled Point Count')
@@ -15121,6 +15156,7 @@ class RunLineageNodeOut(BaseModel):
     foreign_keys: dict[str, Any] | None = Field(None, title='Foreign Keys')
     group_id: UUID | None = Field(None, title='Group Id')
     hidden: bool | None = Field(False, title='Hidden')
+    hidden_with_experiment: bool | None = Field(False, title='Hidden With Experiment')
     id: UUID = Field(..., title='Id')
     labeled_point_budget: int | None = Field(None, title='Labeled Point Budget')
     labeled_point_count: int | None = Field(0, title='Labeled Point Count')
@@ -15179,6 +15215,7 @@ class RunListLightOut(BaseModel):
     experiment_id: UUID | None = Field(..., title='Experiment Id')
     group_id: UUID | None = Field(None, title='Group Id')
     hidden: bool | None = Field(False, title='Hidden')
+    hidden_with_experiment: bool | None = Field(False, title='Hidden With Experiment')
     id: UUID = Field(..., title='Id')
     last_heartbeat_at: AwareDatetime | None = Field(None, title='Last Heartbeat At')
     liveness_mode: str | None = Field(None, title='Liveness Mode')
@@ -15213,6 +15250,7 @@ class RunListLightRowOut(BaseModel):
     experiment_id: UUID | None = Field(..., title='Experiment Id')
     group_id: UUID | None = Field(None, title='Group Id')
     hidden: bool | None = Field(False, title='Hidden')
+    hidden_with_experiment: bool | None = Field(False, title='Hidden With Experiment')
     id: UUID = Field(..., title='Id')
     last_heartbeat_at: AwareDatetime | None = Field(None, title='Last Heartbeat At')
     latest_metrics: dict[str, FinalMetricOut] | None = Field(
@@ -15260,6 +15298,7 @@ class RunListRowOut(BaseModel):
     foreign_keys: dict[str, Any] | None = Field(None, title='Foreign Keys')
     group_id: UUID | None = Field(None, title='Group Id')
     hidden: bool | None = Field(False, title='Hidden')
+    hidden_with_experiment: bool | None = Field(False, title='Hidden With Experiment')
     id: UUID = Field(..., title='Id')
     labeled_point_budget: int | None = Field(None, title='Labeled Point Budget')
     labeled_point_count: int | None = Field(0, title='Labeled Point Count')
@@ -17471,6 +17510,11 @@ class ProjectExperimentDetailOut(BaseModel):
         None,
         description="The experiment this one was forked from (`POST .../fork`), or null. Its runs' files are listed by `GET .../inherited`.",
     )
+    hidden: bool | None = Field(
+        False,
+        description="Hidden from the dashboard's lists, with the runs in it, unless the viewer shows hidden ones. Every list still serves it: the client drops hidden rows.",
+        title='Hidden',
+    )
     id: UUID = Field(..., title='Id')
     inherits: bool | None = Field(
         False,
@@ -17936,6 +17980,7 @@ class RunPageDetailOut(BaseModel):
     foreign_keys: dict[str, Any] | None = Field(None, title='Foreign Keys')
     group_id: UUID | None = Field(None, title='Group Id')
     hidden: bool | None = Field(False, title='Hidden')
+    hidden_with_experiment: bool | None = Field(False, title='Hidden With Experiment')
     hierarchy: list[HierarchyPathSegment] | None = Field(None, title='Hierarchy')
     id: UUID = Field(..., title='Id')
     ingest: RunIngestOut | None = None

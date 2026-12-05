@@ -15,6 +15,7 @@ from ..authoring.permissions import PermissionPolicy
 from ..authoring.subagent import Subagent
 from ..authoring.tool import tool_id
 from ..authoring.types import builtins_to_config
+from ..resources import tools as resource_tools
 from .loader import AgentApp
 
 if TYPE_CHECKING:
@@ -97,7 +98,13 @@ def render(app: AgentApp, *, errors: Sequence[str] = (), warnings: Sequence[str]
         sandbox.append_text(Text.assemble(_SEPARATOR, f"access {app.harness.sandbox.access}"))
     tree.row("sandbox", sandbox)
 
-    tree.section("tools", [_Item(tool_id(t)) for t in app.harness.tools])
+    tools = [_Item(tool_id(t)) for t in app.harness.tools]
+    # Added by the worker, so `agent.run()` and local Sessions never get it.
+    if kinds := resource_tools.resource_kinds(app.harness, app.agent.subagents):
+        copied = ", ".join(f"{kind} links" for kind in sorted(kinds))
+        detail = Text.assemble(("when deployed or served", _DIM), _SEPARATOR, f"copies {copied}")
+        tools.append(_Item(tool_id(resource_tools.materialize_resource_tool(kinds)), detail))
+    tree.section("tools", tools)
 
     # Connectors and MCP servers keep their declaration order, so the list reads like the code.
     connectors = [_describe_connector(slot) for slot in app.harness.connectors]
@@ -170,6 +177,8 @@ def _options(*parts: tuple[str, str] | str) -> Text:
 def _describe_connector(slot: ConnectorSlot) -> _Item:
     """Name the connector with the options that were set."""
 
+    if getattr(slot, "gateway", False) is True:
+        return _Item(slot.connector_name, _options("connectors gateway"))
     options: list[tuple[str, str] | str] = []
     if slot.run_as_explicit:
         options.append(("run_as", slot.run_as.value))

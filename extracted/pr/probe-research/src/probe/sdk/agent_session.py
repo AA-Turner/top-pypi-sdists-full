@@ -481,13 +481,20 @@ def mark_run_process() -> None:
         pass
 
 
+def is_run_process(session: str | None, env: Mapping[str, str] | None = None) -> bool:
+    """Was this process (``env``, else `os.environ`) marked as `session`'s run
+    (`mark_run_process`)? `session` is `<agent>:<id>`. A coding agent started
+    beneath a run runs as another session, so it is not its run process."""
+    marked = (os.environ if env is None else env).get(RUN_PROCESS_ENV, "")
+    return bool(session) and marked == session
+
+
 def run_write_origin(session: str | None) -> str | None:
     """`RUN_WRITE_ORIGIN` when a write sent as `session` (`<agent>:<id>`) is a
     run process's: this process was marked as that session's run. Else None.
     An outbox op records it beside its session, so a run's queued write stays
     the run's whichever process drains it."""
-    marked = os.environ.get(RUN_PROCESS_ENV, "")
-    return RUN_WRITE_ORIGIN if session and marked == session else None
+    return RUN_WRITE_ORIGIN if is_run_process(session) else None
 
 
 def queued_event_at(env: Mapping[str, str] | None = None) -> str | None:

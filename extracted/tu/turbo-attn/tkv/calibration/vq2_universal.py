@@ -12,6 +12,7 @@ from pathlib import Path
 
 import torch
 
+from tkv.calibrate_online import CENTROID_GRID, fp16_grid
 from tkv.calibration._centroid_fit import _extract_kv
 from tkv.calibration._corpus import build_corpus_tokens
 from tkv.calibration.calibrate_centroids import get_kv_cache_layers
@@ -252,10 +253,19 @@ def kmeans_fit(
     iters: int = DEFAULT_KMEANS_ITERS,
     seed: int = 0,
     device: torch.device | None = None,
+    grid: str | None = CENTROID_GRID,
 ) -> torch.Tensor:
     """Standard vector k-means (Lloyd) on (N, G) data with kmeans++ init and
     dead-centroid reseeding from the farthest current points.
+
+    With ``grid="fp16"`` (the default) the converged codebook is projected onto
+    fp16 values and k-means continues on that grid, each M-step's means rounded
+    to fp16, until it is a fixed point (or ``iters`` steps). The decode stages a
+    vq2 codebook as fp16 pairs, so a codebook on the grid is served exactly
+    rather than rounded at load; compress and decode then agree on every entry.
     """
+    if grid not in (None, "fp16"):
+        raise ValueError(f"grid must be None or 'fp16', got {grid!r}")
     device = device or (torch.device("cuda") if torch.cuda.is_available() else torch.device("cpu"))
     x = pairs.to(device=device, dtype=torch.float32)
     n = x.shape[0]
@@ -276,7 +286,8 @@ def kmeans_fit(
         d2 = torch.minimum(d2, newd2)
 
     chunk = 2_000_000
-    for _it in range(iters):
+
+    def kmeans_step(centroids: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         sums = torch.zeros((k, x.shape[1]), device=device, dtype=torch.float64)
         counts = torch.zeros(k, device=device, dtype=torch.float64)
         for start in range(0, n, chunk):
@@ -290,6 +301,10 @@ def kmeans_fit(
         new_centroids = torch.where(
             empty.unsqueeze(-1), centroids.double(), sums / counts.clamp_min(1).unsqueeze(-1)
         ).float()
+        return new_centroids, empty
+
+    for _it in range(iters):
+        new_centroids, empty = kmeans_step(centroids)
         shift = (new_centroids - centroids).abs().max().item()
         centroids = new_centroids
         if empty.any():
@@ -301,6 +316,13 @@ def kmeans_fit(
             centroids[empty] = xb[worst[:n_dead]]
         if shift < 1e-7:
             break
+    if grid == "fp16":
+        centroids = fp16_grid(centroids)
+        for _it in range(iters):
+            new_centroids = fp16_grid(kmeans_step(centroids)[0])
+            if torch.equal(new_centroids, centroids):
+                break
+            centroids = new_centroids
     return centroids.cpu()
 
 
@@ -613,6 +635,7 @@ def add_vq2_to_store(
             draft_head_layers=draft,
             provenance={
                 "source": source_note or "tkv.calibration.vq2_universal",
+                "centroid_grid": CENTROID_GRID,
                 "widths": {"k": k_bit_width, "v": v_bit_width},
                 "threshold_pct": threshold_pct,
                 "k": {

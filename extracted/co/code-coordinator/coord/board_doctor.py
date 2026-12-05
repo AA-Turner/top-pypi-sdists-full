@@ -95,9 +95,13 @@ CONVERGENCE_LIMIT = 3
 #: SAME counter the hourly sweep still relies on for these causes.
 MECHANICAL_SWEEP_COUNTER_NAMESPACE = "mechanical-only"
 
-#: Merge-queue states this sweep treats as "stuck". A row merely waiting
-#: its turn (``pending``/``merging``) or past (``merged``/``skipped``) is
-#: not this doctor's problem — only a row that cannot progress on its own.
+#: Merge-queue states this sweep treats as "stuck" UNCONDITIONALLY, with no
+#: staleness check at all. A row merely waiting its turn (``pending``) or
+#: past (``merged``/``skipped``) is not this doctor's problem on its own —
+#: but see :func:`merge_queue_rows`'s own #4332 paragraph: ``pending`` AND
+#: ``merging`` both still get a STALENESS-gated fallback candidate below,
+#: since either can also mean "stuck", just not unconditionally the way
+#: ``conflict``/``human_required`` are.
 _MERGE_QUEUE_STUCK_CAUSE: dict[str, str] = {
     "conflict": queue_diagnose.CAUSE_MERGE_CONFLICT,
     "human_required": queue_diagnose.CAUSE_GATE_BLOCKED,
@@ -274,11 +278,13 @@ CAUSE_LATCH_STALE_MERGEABLE = "latch-stale-mergeable"
 #: stuck` re-confirms, LIVE, via `coord.merge_queue.entry_gate_status`
 #: (review/smoke/CI/epic-keyword/reservation, the SAME order `process()`
 #: evaluates), and drops the row entirely unless that read is
-#: `coord.merge_queue.PLAN_READY` — only THEN does this cause survive to
-#: the `merge` action (`coord.merge_queue.process()` via #3881's
-#: investigator wrapper, `coord.board_doctor_permissions.
+#: `coord.merge_queue.PLAN_READY` — or (#4120) every OTHER gate reads clear
+#: and the only open one is CI, failing in the specific verdictless shape
+#: `coord.merge_queue.ci_infra_reason` already classifies — only THEN does
+#: this cause survive to the `merge` action (`coord.merge_queue.process()`
+#: via #3881's investigator wrapper, `coord.board_doctor_permissions.
 #: investigator_merge`), which re-confirms every gate live a second time
-#: right before merging anything.
+#: right before merging (or, for the #4120 shape, auto-rerunning) anything.
 CAUSE_MERGE_PENDING_STUCK = "merge-pending-not-progressing"
 
 #: #3887, pairs with #3871: a `HUMAN_REQUIRED` merge-queue row whose
@@ -1335,8 +1341,17 @@ def build_partial_merge(
     non-load-bearing — the prompt already tells it to verify everything
     against the code, not trust supplied context — so the degradation is
     "a slightly thinner prompt", not "an unreliable plan".
+
+    ``epic_candidates`` (#4319) is populated only when the live sub-issue
+    relation finds no parent at all: every OPEN, ``epic``-labelled issue
+    under the row's own milestone, each with its real body so
+    :func:`~coord.board_doctor_followthrough.resolve_parent_epic` can check
+    ``## Sub-issues``/``## Work order`` membership before falling back to
+    "the milestone's sole tracking epic". Best-effort like the rest of this
+    builder — any read failure leaves it empty, same as an unset epic today.
     """
     from coord import github_ops  # noqa: PLC0415
+    from coord.milestone_order import TRACKING_ISSUE_LABEL  # noqa: PLC0415
 
     github_repo = _github_slug(repo_name, config)
 
@@ -1350,6 +1365,41 @@ def build_partial_merge(
             epic_body = github_ops.get_issue(github_repo, epic_number).get("body") or ""
         except Exception:  # noqa: BLE001 — epic body is advisory context only
             epic_body = ""
+
+    # #4319: `get_issue_parent` only answers the live GitHub sub-issue
+    # relation — a row can be unambiguously a child of an epic (named in
+    # that epic's own `## Sub-issues`/`## Work order` checklist, or simply
+    # the sole `epic`-labelled tracking issue of the row's own milestone)
+    # without that relation ever having been set. `epic_candidates` lets
+    # `board_doctor_followthrough.resolve_parent_epic` try both before
+    # giving up — best-effort, so any read failure here just leaves the
+    # row with no candidates, the existing (pre-#4319) behavior.
+    epic_candidates: tuple[board_doctor_followthrough.EpicCandidate, ...] = ()
+    if epic_number is None and milestone.get("title"):
+        try:
+            ms_issues = github_ops.get_milestone_issues(
+                github_repo, milestone["title"], state="open",
+            )
+            tracking_numbers = [
+                i["number"] for i in ms_issues
+                if i.get("number") != issue_number
+                and any(
+                    (lbl.get("name") == TRACKING_ISSUE_LABEL)
+                    for lbl in (i.get("labels") or [])
+                )
+            ]
+            candidates = []
+            for number in tracking_numbers:
+                try:
+                    body = github_ops.get_issue(github_repo, number).get("body") or ""
+                except Exception:  # noqa: BLE001 — one unreadable candidate must not sink the rest
+                    continue
+                candidates.append(
+                    board_doctor_followthrough.EpicCandidate(number=number, body=body)
+                )
+            epic_candidates = tuple(candidates)
+        except Exception:  # noqa: BLE001 — epic_candidates is advisory context only
+            epic_candidates = ()
 
     resolution_text = ""
     for a in reversed(list(board.completed)):
@@ -1375,6 +1425,7 @@ def build_partial_merge(
         resolution_text=resolution_text,
         epic_number=epic_number,
         epic_body=epic_body,
+        epic_candidates=epic_candidates,
         milestone=milestone.get("title"),
         claude_md=claude_md,
     )
@@ -3206,9 +3257,10 @@ def merge_queue_rows(
       reading of the SAME live evidence `_MERGE_QUEUE_STUCK_CAUSE` already
       has in hand, not a reclassification of a settled verdict, so it
       belongs here rather than in a post-hoc ``_reclassify_*`` pass.
-    * A ``pending`` entry (otherwise invisible to this function entirely —
-      waiting its turn is not stuck) whose ``last_attempt`` is set and at
-      least :data:`MERGE_PENDING_STALE_AFTER_SECONDS` old is labelled
+    * A ``pending`` OR ``merging`` entry (otherwise invisible to this
+      function entirely — waiting its turn, or mid-attempt, is not stuck)
+      whose ``last_attempt`` is set and at least
+      :data:`MERGE_PENDING_STALE_AFTER_SECONDS` old is labelled
       :data:`CAUSE_MERGE_PENDING_STUCK` — but only as a cheap candidate
       filter. Staleness alone is not proof the row is actually stuck
       (see :func:`_confirm_merge_pending_stuck`'s docstring), so this
@@ -3229,6 +3281,27 @@ def merge_queue_rows(
       the owning drive is very likely still alive and polling, so leaving
       this entry OFF this filter is what lets that shape see it.
 
+      #4332 (follow-up on #4120's own "Expected #1"): ``merging`` joins
+      ``pending`` in this filter because it is the SAME "stale candidate,
+      not yet proof" shape, one state later — :func:`coord.merge_queue.
+      process` sets ``entry.state = MERGING`` and ``entry.last_attempt =
+      time.time()`` together, immediately before the single `gh_ops.
+      merge_pr` call that resolves to ``merged``/``conflict`` within the
+      SAME function call; a persisted row still reading ``merging`` after
+      the staleness floor means that one call never returned — the
+      process crashed or was killed mid-attempt — not that a merge is
+      genuinely in flight. Before this, such a row was invisible to this
+      ENTIRE sweep: :data:`_MERGE_QUEUE_STUCK_CAUSE` has no entry for
+      ``merging`` (it is not a cause `queue_diagnose` recognises as
+      "stuck" on its own — a live attempt is normal, not a problem), and
+      the ``pending``-only fallback above never matched it either. #4120's
+      review=approved/Test=passed + CI-stranded incident shape is not
+      specific to the drive-queue row's own last known state; a dead
+      process can leave a merge-queue row stuck exactly this way too, and
+      :func:`_confirm_merge_pending_stuck`'s live re-check below already
+      re-derives the real gate fresh — it is never more trusting of a
+      ``merging`` candidate than a ``pending`` one.
+
     *now* defaults to :func:`time.time` — overridable so a replay test can
     assert on a fixed, reproducible staleness window.
 
@@ -3243,7 +3316,11 @@ def merge_queue_rows(
     """
     import time as _time  # noqa: PLC0415
 
-    from coord.merge_queue import CONFLICT_FIX_HEAD_UNMOVED_SIGNAL, PENDING  # noqa: PLC0415
+    from coord.merge_queue import (  # noqa: PLC0415
+        CONFLICT_FIX_HEAD_UNMOVED_SIGNAL,
+        MERGING,
+        PENDING,
+    )
 
     moment = _time.time() if now is None else now
     stale_after = (
@@ -3258,8 +3335,12 @@ def merge_queue_rows(
         ):
             cause = CAUSE_CONFLICT_FIX_HEAD_UNMOVED
         if cause is None:
+            # #4332: `merging` joins `pending` here — see the docstring's
+            # #4332 paragraph for why a persisted `merging` row past the
+            # SAME staleness floor is the identical "stale candidate, not
+            # yet proof" shape, never a merge genuinely still in flight.
             if (
-                entry.state == PENDING
+                entry.state in (PENDING, MERGING)
                 and entry.last_attempt is not None
                 and moment - entry.last_attempt >= stale_after
             ):
@@ -3304,7 +3385,12 @@ def _confirm_merge_pending_stuck(
     SAME order `process()` would — one re-derivation covers both
     counterexamples above, the same "ask the live gate, don't guess"
     posture `coord.board_doctor_policy._sealed_confined_lines` already
-    takes for a different cause. Fail-closed throughout: no matching
+    takes for a different cause. This re-derivation never reads
+    *entry*'s own stored ``state`` at all (see its own docstring) — a
+    #4332 ``merging``-stale candidate (:func:`merge_queue_rows`'s own
+    #4332 paragraph) is re-checked by the identical call, on equal
+    footing with a ``pending``-stale one; nothing here needs to special-
+    case which state produced the candidate. Fail-closed throughout: no matching
     merge-queue entry, no CI store configured, a `gh` read that raises, or
     a gate that reads anything other than `coord.merge_queue.PLAN_READY`
     all drop the row from this sweep rather than mint a cause this sweep
@@ -3312,10 +3398,36 @@ def _confirm_merge_pending_stuck(
     the next sweep, while a false "stuck" label would otherwise burn a
     convergence-ladder slot (and eventually a human page) for a row that
     was never wrong.
+
+    #4120: a SECOND, narrower way to confirm this cause — a row whose live
+    gate reads :func:`coord.merge_queue.is_ci_failed_reason` (every OTHER
+    gate — review, smoke, UAT, epic-keyword, the #3886 reservation —
+    already read clear; CI is the one open question) AND whose failing
+    check(s) are ALL classified verdictless by
+    :func:`coord.merge_queue.ci_infra_reason` (never assigned a runner, or
+    died before checkout — #1892's own GitHub-capacity signature, e.g. a
+    macOS runner cancellation). A live drive already auto-reruns exactly
+    this shape under `ci_infra_reruns`'s bound before ever spending a
+    launch attempt on it; a drive that exited first (its deadline, or the
+    #2972 fix-round ceiling) leaves the PR permanently stuck on a failure
+    that says nothing about the code, with nothing left to retry it,
+    because this sweep used to require the FULL gate read clear before
+    acting at all. This still never claims the row is `PLAN_READY` — it
+    stays confirmed on this narrower evidence and is handed, unmodified,
+    to the SAME `merge` action (`coord.merge_queue.process()`), which
+    re-confirms every gate live a second time and only ever reruns/merges
+    if ITS OWN read agrees; a genuinely red or still-pending check is
+    simply left alone by both classifiers and this row is dropped like any
+    other unconfirmed reading.
     """
     from coord import github_ops  # noqa: PLC0415
-    from coord.ci_store import build_ci_store  # noqa: PLC0415
-    from coord.merge_queue import PLAN_READY, entry_gate_status  # noqa: PLC0415
+    from coord.ci_store import build_ci_store, failed_checks  # noqa: PLC0415
+    from coord.merge_queue import (  # noqa: PLC0415
+        PLAN_READY,
+        ci_infra_reason,
+        entry_gate_status,
+        is_ci_failed_reason,
+    )
 
     entries_by_key = {
         f"{entry.repo_name}#{entry.issue_number}": entry for entry in merge_entries
@@ -3327,16 +3439,37 @@ def _confirm_merge_pending_stuck(
             continue
         entry = entries_by_key.get(row.key)
         live_ready = False
+        verdictless_note = ""
         if entry is not None:
             try:
                 ci_cfg = config.ci_store
                 ci_store = build_ci_store(
                     ci_cfg.type or "github", host=ci_cfg.host, token_env=ci_cfg.token_env,
                 )
-                status, _reason = entry_gate_status(
+                status, reason = entry_gate_status(
                     entry, board, config, ci_store, github_ops,
                 )
                 live_ready = status == PLAN_READY
+                if (
+                    not live_ready
+                    and is_ci_failed_reason(reason)
+                    and entry.pr_number
+                ):
+                    checks = ci_store.list_checks_for_pr(
+                        entry.repo_github, entry.pr_number,
+                    )
+                    infra_reason = ci_infra_reason(
+                        ci_store, entry.repo_github, entry.pr_number,
+                        failed_checks(checks),
+                    )
+                    if infra_reason is not None:
+                        live_ready = True
+                        verdictless_note = (
+                            f"merge_queue: {infra_reason} — every other "
+                            "gate already reads clear (#4120); handing off "
+                            "to `coord merge --only` for the #1892 "
+                            "auto-rerun rather than waiting on a dead drive"
+                        )
             except Exception:  # noqa: BLE001 — best-effort live confirm; see docstring
                 _log.debug(
                     "board-doctor: merge-pending-stuck live confirm failed for %s",
@@ -3344,7 +3477,11 @@ def _confirm_merge_pending_stuck(
                 )
                 live_ready = False
         if live_ready:
-            confirmed.append(row)
+            confirmed.append(
+                replace(row, evidence=row.evidence + (verdictless_note,))
+                if verdictless_note
+                else row
+            )
         # else: not confirmed stuck THIS sweep — drop it rather than act
         # (or escalate) on an unconfirmed reading.
     return confirmed

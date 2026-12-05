@@ -792,16 +792,30 @@ impl InMemoryFs {
         // If any validation fails, return early WITHOUT clearing.
         let mut total_bytes = 0u64;
         let mut file_count = 0u64;
+        let mut dir_count = 0u64;
 
         for entry in &snapshot.entries {
             self.limits
                 .validate_path(&entry.path)
                 .map_err(|e| IoError::new(ErrorKind::InvalidInput, e.to_string()))?;
-            if let VfsEntryKind::File { content } = &entry.kind {
-                self.limits
-                    .check_file_size(content.len() as u64)
-                    .map_err(|e| IoError::new(ErrorKind::InvalidInput, e.to_string()))?;
-                total_bytes += content.len() as u64;
+            match &entry.kind {
+                VfsEntryKind::File { content } => {
+                    self.limits
+                        .check_file_size(content.len() as u64)
+                        .map_err(|e| IoError::new(ErrorKind::InvalidInput, e.to_string()))?;
+                    total_bytes = total_bytes.saturating_add(content.len() as u64);
+                }
+                VfsEntryKind::Directory => {
+                    dir_count += 1;
+                }
+                VfsEntryKind::Symlink { target } => {
+                    self.limits
+                        .validate_path(target)
+                        .map_err(|e| IoError::new(ErrorKind::InvalidInput, e.to_string()))?;
+                    total_bytes = total_bytes
+                        .saturating_add(target.as_os_str().as_encoded_bytes().len() as u64);
+                }
+                VfsEntryKind::Fifo => {}
             }
             if Self::snapshot_entry_counts_toward_file_count(&entry.kind) {
                 file_count += 1;
@@ -810,6 +824,13 @@ impl InMemoryFs {
 
         if total_bytes > self.limits.max_total_bytes {
             return Err(IoError::other("snapshot total bytes exceed limit").into());
+        }
+        if dir_count > self.limits.max_dir_count {
+            return Err(IoError::new(
+                ErrorKind::InvalidInput,
+                "snapshot directory count exceeds limit",
+            )
+            .into());
         }
         self.limits
             .check_final_file_count(file_count)
@@ -821,10 +842,14 @@ impl InMemoryFs {
         let now = SystemTime::now();
 
         for entry in &snapshot.entries {
+            let norm_path = Self::normalize_path(&entry.path);
+            if norm_path != entry.path {
+                continue;
+            }
             match &entry.kind {
                 VfsEntryKind::File { content } => {
                     entries.insert(
-                        entry.path.clone(),
+                        norm_path,
                         FsEntry::File {
                             content: content.clone(),
                             metadata: Metadata {
@@ -841,7 +866,7 @@ impl InMemoryFs {
                 }
                 VfsEntryKind::Directory => {
                     entries.insert(
-                        entry.path.clone(),
+                        norm_path,
                         FsEntry::Directory {
                             metadata: Metadata {
                                 uid: 1000,
@@ -857,7 +882,7 @@ impl InMemoryFs {
                 }
                 VfsEntryKind::Symlink { target } => {
                     entries.insert(
-                        entry.path.clone(),
+                        norm_path,
                         FsEntry::Symlink {
                             target: target.clone(),
                             metadata: Metadata {
@@ -874,7 +899,7 @@ impl InMemoryFs {
                 }
                 VfsEntryKind::Fifo => {
                     entries.insert(
-                        entry.path.clone(),
+                        norm_path,
                         FsEntry::Fifo {
                             content: Vec::new(),
                             metadata: Metadata {
@@ -1844,6 +1869,14 @@ impl FileSystem for InMemoryFs {
                     (vfs_join(&to, suffix), path.clone(), entry.clone())
                 })
                 .collect::<Vec<_>>();
+            // THREAT[TM-DOS-012/013]: Validate every moved descendant path
+            // before mutating entries so directory rename cannot bypass
+            // max_path_depth or max_path_length.
+            for (new_path, _, _) in &moved {
+                self.limits
+                    .validate_path(new_path)
+                    .map_err(|e| IoError::new(ErrorKind::InvalidInput, e.to_string()))?;
+            }
             for (_, old_path, _) in &moved {
                 entries.remove(old_path);
             }
@@ -3139,5 +3172,29 @@ mod tests {
         assert!(result.is_err());
         let err = result.unwrap_err().to_string();
         assert!(err.contains("too many files") || err.contains("limit"));
+    }
+
+    #[tokio::test]
+    async fn test_rename_enforces_limits_on_moved_descendants() {
+        let limits = FsLimits::new().max_path_depth(5);
+        let fs = InMemoryFs::with_limits(limits);
+
+        // /a/b/c/d has depth 4; /x/y/z has depth 3. Moving /a under /x/y/z/a
+        // makes /x/y/z/a/b/c/d depth 7 (> 5) and must fail without mutating FS.
+        fs.mkdir(Path::new("/a/b/c/d"), true).await.unwrap();
+        fs.write_file(Path::new("/a/b/c/d/f"), b"hi").await.unwrap();
+        fs.mkdir(Path::new("/x/y/z"), true).await.unwrap();
+
+        let err = fs
+            .rename(Path::new("/a"), Path::new("/x/y/z/a"))
+            .await
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("depth") || err.to_string().contains("limit"),
+            "unexpected error: {err}"
+        );
+        // Original subtree remains intact.
+        assert_eq!(fs.read_file(Path::new("/a/b/c/d/f")).await.unwrap(), b"hi");
+        assert!(!fs.exists(Path::new("/x/y/z/a")).await.unwrap());
     }
 }

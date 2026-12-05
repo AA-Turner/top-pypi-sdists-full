@@ -29,9 +29,7 @@ class Package:
 
     @property
     def paths(self):
-        return [
-            path for path in self.sources if not path.endswith(settings.TEMPLATE_EXT)
-        ]
+        return [path for path in self.sources if not path.endswith(settings.TEMPLATE_EXT)]
 
     @property
     def templates(self):
@@ -90,9 +88,7 @@ class Packager:
             return self.packages[kind][package_name]
         except KeyError:
             raise PackageNotFound(
-                "No corresponding package for {} package name : {}".format(
-                    kind, package_name
-                )
+                f"No corresponding package for {kind} package name : {package_name}"
             )
 
     def individual_url(self, filename):
@@ -108,7 +104,10 @@ class Packager:
             **kwargs,
         )
 
-    def compile(self, paths, compiler_options={}, force=False):
+    def compile(self, paths, compiler_options=None, force=False):
+        if compiler_options is None:
+            compiler_options = {}
+
         paths = self.compiler.compile(
             paths,
             compiler_options=compiler_options,
@@ -168,7 +167,7 @@ class Packager:
             for short_path, storage in finder.list(""):
                 if short_path == path:
                     if self.verbose:
-                        print(f"Found storage: {str(self.storage)}")
+                        print(f"Found storage: {self.storage!s}")
                     return storage
         return None
 

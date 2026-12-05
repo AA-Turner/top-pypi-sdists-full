@@ -1,11 +1,15 @@
 """Project Harness Session history and status onto Vibe Agents event documents."""
 
-from collections.abc import Iterable
+import contextlib
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from typing import ClassVar
+from typing import ClassVar, Literal
 
-from pydantic import TypeAdapter
+import temporalio.exceptions
+import temporalio.workflow
+from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
 
+import mistralai.workflows as workflows
 from mistralai.vibe.harness.app_server import session as harness_session
 from mistralai.vibe.harness.runtime.hosts.workflows import session_events as workflow_events
 from mistralai.vibe.harness.runtime.session.events import state as runtime_event_state
@@ -20,6 +24,77 @@ _JSON_OBJECT_ADAPTER: TypeAdapter[session_wire.JsonObject] = TypeAdapter(session
 _TURN_FAILED_MESSAGE = "The turn failed."
 
 
+async def emit_workflow_task_lifecycle(
+    *,
+    task_id: str,
+    task_type: str,
+    initial_state: workflow_events.WorkflowJsonObject,
+    in_progress_states: Iterable[workflow_events.WorkflowJsonObject] = (),
+    completed_state: workflow_events.WorkflowJsonObject | None = None,
+    failed: bool = False,
+    failure_message: str | None = None,
+    include_started: bool = True,
+) -> None:
+    """Publish a Session event as the Harness does, but from Workflow code as a local activity.
+
+    A local activity runs in the worker that runs the Workflow task, so it costs no Temporal round
+    trip, and a step publishes several events. Publications stay awaited and in order; the worker
+    retries a failed one. Inside an activity, the event is one HTTP post, as before.
+    """
+
+    try:
+        with workflows.run_activities_locally() if temporalio.workflow.in_workflow() else contextlib.nullcontext():
+            await workflow_events.emit_workflow_task_lifecycle(
+                task_id=task_id,
+                task_type=task_type,
+                initial_state=initial_state,
+                in_progress_states=in_progress_states,
+                completed_state=completed_state,
+                failed=failed,
+                failure_message=failure_message,
+                include_started=include_started,
+            )
+    except (temporalio.exceptions.ApplicationError, temporalio.exceptions.TimeoutError) as error:
+        if not temporalio.workflow.in_workflow():
+            raise
+        # A failed local activity reaches Workflow code as its bare cause, where an Activity's comes in an
+        # ActivityError: callers, such as the message and steer Updates, catch that one.
+        raise temporalio.exceptions.ActivityError(
+            "Local activity failed",
+            scheduled_event_id=0,
+            started_event_id=0,
+            identity="",
+            activity_type=workflow_events.SESSION_EVENT_LIFECYCLE_ACTIVITY_NAME,
+            activity_id="",
+            retry_state=None,
+        ) from error
+
+
+async def emit_workflow_task_lifecycles(lifecycles: Sequence[workflow_events.WorkflowTaskLifecycle]) -> None:
+    """Publish a Session event batch's lifecycles in one request, from Workflow code as a local activity.
+
+    One request, not one per event: each awaited post is a round trip, and a Turn start's batch holds
+    several. The events keep their order, and the worker retries a failed post as a whole.
+    """
+
+    try:
+        with workflows.run_activities_locally() if temporalio.workflow.in_workflow() else contextlib.nullcontext():
+            await workflow_events.emit_workflow_task_lifecycles(lifecycles)
+    except (temporalio.exceptions.ApplicationError, temporalio.exceptions.TimeoutError) as error:
+        if not temporalio.workflow.in_workflow():
+            raise
+        # As for one lifecycle: callers catch a failed publication as an ActivityError.
+        raise temporalio.exceptions.ActivityError(
+            "Local activity failed",
+            scheduled_event_id=0,
+            started_event_id=0,
+            identity="",
+            activity_type=workflow_events.SESSION_EVENT_LIFECYCLES_ACTIVITY_NAME,
+            activity_id="",
+            retry_state=None,
+        ) from error
+
+
 @dataclass(frozen=True, slots=True)
 class _WaitingStatus:
     reason: str = "waiting_for_input"
@@ -30,6 +105,7 @@ class LegacyTaskSessionEventPublisher(workflow_events.WorkflowSessionEventPublis
     """Publish legacy history and status rows from canonical Harness events."""
 
     publisher_type: ClassVar[str] = "agents_sdk_legacy_task_protocol"
+    withholds_empty_assistant_messages: ClassVar[bool] = True
     workflow_task_type: ClassVar[str] = session_wire.SESSION_EVENT_TASK_TYPE
 
     def __init__(
@@ -38,7 +114,7 @@ class LegacyTaskSessionEventPublisher(workflow_events.WorkflowSessionEventPublis
         *,
         lifecycle_emitter: workflow_events.WorkflowTaskLifecycleEmitter | None = None,
     ) -> None:
-        self._product_lifecycle_emitter = lifecycle_emitter or workflow_events.emit_workflow_task_lifecycle
+        self._product_lifecycle_emitter = lifecycle_emitter or emit_workflow_task_lifecycle
         super().__init__(lifecycle_emitter=self._emit_lifecycle_with_status_sidecar)
         self._batches = batches
         self._status_reasons: dict[str, _WaitingStatus] = {}
@@ -56,7 +132,7 @@ class LegacyTaskSessionEventPublisher(workflow_events.WorkflowSessionEventPublis
         self,
         entry: harness_session.HistoryEntry,
     ) -> workflow_events.WorkflowTaskProjection | None:
-        if _is_command_user_message(entry) or _is_empty_assistant_message(entry):
+        if _is_command_user_message(entry):
             return None
         if isinstance(
             entry,
@@ -165,30 +241,43 @@ def _waiting_status_for_termination(termination: harness_session.Termination | N
             return _WaitingStatus()
 
 
+class _StatusContent(BaseModel):
+    status: str
+    # Read leniently: a row whose reason is not a string still waits, for the default reason.
+    reason: JsonValue = None
+
+
+class _StatusPayload(BaseModel):
+    type: Literal["workflow_status"]
+    content: _StatusContent
+
+
+class _StatusEntry(BaseModel):
+    payload: _StatusPayload
+
+
+class _StatusRow(BaseModel):
+    """A ``workflow_status`` history row as the lifecycle emitter receives it; other rows do not validate."""
+
+    type: Literal["history_entry"]
+    entry: _StatusEntry
+
+
 def _status_sidecar(
     state: workflow_events.WorkflowJsonObject,
 ) -> workflow_events.WorkflowJsonObject | None:
-    if state.get("type") != "history_entry":
+    try:
+        content = _StatusRow.model_validate(state).entry.payload.content
+    except ValidationError:
         return None
-    entry = state.get("entry")
-    if not isinstance(entry, dict):
-        return None
-    payload = entry.get("payload")
-    if not isinstance(payload, dict) or payload.get("type") != "workflow_status":
-        return None
-    content = payload.get("content")
-    if not isinstance(content, dict):
-        return None
-    status = content.get("status")
-    if status == "running":
+    if content.status == "running":
         event = session_wire.WorkflowSessionStatusChangedEvent(
             status=session_wire.WorkflowSessionStatus.RUNNING,
         )
-    elif status == "waiting_for_input":
-        reason = content.get("reason")
+    elif content.status == "waiting_for_input":
         event = session_wire.WorkflowSessionStatusChangedEvent(
             status=session_wire.WorkflowSessionStatus.WAITING,
-            reason=reason if isinstance(reason, str) else "waiting_for_input",
+            reason=content.reason if isinstance(content.reason, str) else "waiting_for_input",
         )
     else:
         return None
@@ -197,12 +286,6 @@ def _status_sidecar(
 
 def _is_command_user_message(entry: harness_session.HistoryEntry) -> bool:
     return isinstance(entry, harness_session.MessageHistoryEntry) and entry.role == "user"
-
-
-def _is_empty_assistant_message(entry: harness_session.HistoryEntry) -> bool:
-    if not isinstance(entry, harness_session.MessageHistoryEntry) or entry.role != "assistant":
-        return False
-    return not any(not isinstance(block, harness_session.TextContentBlock) or block.text for block in entry.content)
 
 
 def _history_entry_state(entry: harness_session.HistoryEntry) -> session_wire.JsonObject:
@@ -281,18 +364,18 @@ def _history_entry_to_legacy_task_protocol(
             ),
         )
     if isinstance(entry, harness_session.CheckpointHistoryEntry):
-        content: session_wire.JsonObject = {"checkpointKind": entry.checkpoint_kind}
-        if entry.message is not None:
-            content["message"] = entry.message
-        if entry.details is not None:
-            content["details"] = entry.details
         return session_wire.StateHistoryEntry(
             id=entry.id,
             generation_status=entry.generation_status,
             annotations=annotations,
             payload=session_wire.StateHistoryEntryPayload(
                 type="checkpoint",
-                content=content,
+                content=entry.model_dump(
+                    mode="json",
+                    by_alias=True,
+                    exclude_none=True,
+                    include={"checkpoint_kind", "message", "details"},
+                ),
             ),
         )
     raise TypeError(f"Unsupported Harness history entry: {type(entry).__name__}")

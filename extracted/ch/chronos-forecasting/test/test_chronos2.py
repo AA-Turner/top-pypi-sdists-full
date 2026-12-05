@@ -333,7 +333,7 @@ def test_when_input_is_invalid_then_predict_raises_value_error(pipeline, inputs,
 @pytest.mark.parametrize("input_dtype", [torch.float32, torch.bfloat16, torch.int64])
 def test_pipeline_predict_can_handle_different_model_and_input_dtypes(dtype: torch.dtype, input_dtype: torch.dtype):
     pipeline = BaseChronosPipeline.from_pretrained(
-        Path(__file__).parent / "dummy-chronos2-model", device_map="cpu", torch_dtype=dtype
+        Path(__file__).parent / "dummy-chronos2-model", device_map="cpu", dtype=dtype
     )
     context = 10 * torch.rand(size=(4, 3, 16)) + 10
     context = context.to(dtype=input_dtype)
@@ -538,6 +538,20 @@ def test_predict_df_future_df_validation_errors(pipeline, future_data, error_mat
     future_df = pd.DataFrame(future_data)
     with pytest.raises(ValueError, match=error_match):
         pipeline.predict_df(df, future_df=future_df)
+
+
+@pytest.mark.parametrize("categories", [None, ["Z", "A", "B"]])
+@pytest.mark.parametrize("freq", [None, "h"])
+def test_predict_df_with_categorical_item_ids_matches_object_ids(pipeline, categories, freq):
+    # B comes first in the rows and is shorter. With a categorical id column the series boundaries
+    # used to follow the category order: frequency inference failed, and with an explicit freq the
+    # series were silently mixed up.
+    df = create_df(series_ids=["B", "A"], n_points=[10, 15], freq="h")
+    expected = pipeline.predict_df(df, prediction_length=3, freq=freq)
+
+    df["item_id"] = pd.Categorical(df["item_id"], categories=categories)
+    result = pipeline.predict_df(df, prediction_length=3, freq=freq)
+    pd.testing.assert_frame_equal(result.astype({"item_id": str}), expected.astype({"item_id": str}))
 
 
 @pytest.mark.parametrize("validate_inputs", [True, False])
@@ -1169,13 +1183,13 @@ def test_eager_and_sdpa_produce_identical_outputs(pipeline):
     # Reload pipeline with SDPA
     model_path = Path(__file__).parent / "dummy-chronos2-model"
     pipeline_sdpa = BaseChronosPipeline.from_pretrained(
-        model_path, device_map="cpu", attn_implementation="sdpa", torch_dtype=torch.float32
+        model_path, device_map="cpu", attn_implementation="sdpa", dtype=torch.float32
     )
 
     # Note: the original pipeline fixture uses default attn_implementation which should be sdpa
     # Force eager for comparison
     pipeline_eager = BaseChronosPipeline.from_pretrained(
-        model_path, device_map="cpu", attn_implementation="eager", torch_dtype=torch.float32
+        model_path, device_map="cpu", attn_implementation="eager", dtype=torch.float32
     )
 
     # Test 1: Simple univariate input

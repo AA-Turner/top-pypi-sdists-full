@@ -19,8 +19,8 @@ FEEDBACK_DESCRIPTION = (
 
 
 def _route_unmounted(err: api_client.CliError) -> bool:
-    """Whether a 404 came from a server that has no such route (Go's plain-text 404)."""
-    return err.status_code == 404 and "404 page not found" in str(err)
+    """Whether the server has no feedback route, which a server without a database leaves out."""
+    return err.error_code == "route_not_found"
 
 
 def _client_version() -> str:

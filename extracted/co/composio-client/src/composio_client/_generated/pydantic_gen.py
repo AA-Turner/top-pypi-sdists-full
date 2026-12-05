@@ -1409,6 +1409,22 @@ class PostV31LogsToolExecutionFilters(BaseModel):
     value: str
 
 
+class PostV31LogsToolExecutionFiltersField_(str, Enum):
+    TOOLKIT_SLUG = "toolkit_slug"
+    TOOL_SLUG = "tool_slug"
+
+
+class PostV31LogsToolExecutionFiltersOperator_(str, Enum):
+    IN = "in"
+
+
+class PostV31LogsToolExecutionFilters_(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+    field: PostV31LogsToolExecutionFiltersField_
+    operator: PostV31LogsToolExecutionFiltersOperator_
+    value: Annotated[list[str], Field(min_length=1, max_length=100)] = Field(..., description="Toolkit or tool slugs, matching `field`; a log matches when its toolkit or tool is any of them")
+
+
 class PostV31LogsToolExecutionTimeRange(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="allow")
     from_: Union[int, float] = Field(..., alias="from", description="Start time in epoch milliseconds")
@@ -1419,7 +1435,7 @@ class PostV31LogsToolExecutionBody(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="allow")
     limit: Optional[Annotated[Union[int, float], Field(ge=1, le=100)]] = 20
     cursor: Optional[str] = Field(default=None, description="The `next_cursor` from the previous page. Omit it for the first page.")
-    filters: Optional[list[PostV31LogsToolExecutionFilters]] = Field(default_factory=list)
+    filters: Optional[list[Union[PostV31LogsToolExecutionFilters, PostV31LogsToolExecutionFilters_]]] = Field(default_factory=list)
     time_range: Optional[PostV31LogsToolExecutionTimeRange] = None
 
 
@@ -1447,12 +1463,19 @@ class PostV31LogsToolExecutionLogsMetadata(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="allow")
     credential_source: Optional[PostV31LogsToolExecutionLogsMetadataCredentialSource] = Field(default=None, description="Credential used for this execution. instant_account means a Composio Instant account. Omitted when no credential source was recorded.")
     instant_charge: Optional[str] = Field(default=None, description="Instant charge in USD for this tool, as an exact decimal string. Omitted when no charge was recorded; zero is returned as the string 0.")
+    auth_config_id: Optional[str] = Field(default=None, description="Auth config of the connected account the execution used. Omitted when it used none.")
+    session_id: Optional[str] = Field(default=None, description="Tool router session the execution ran in. Omitted when it ran outside a session.")
 
 
 class PostV31LogsToolExecutionLogsParent(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="allow")
     log_id: str
     tool_slug: str
+
+
+class PostV31LogsToolExecutionLogsTimings(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+    start_time: float = Field(..., description="When the execution began, in epoch milliseconds")
 
 
 class PostV31LogsToolExecutionLogs(BaseModel):
@@ -1466,6 +1489,7 @@ class PostV31LogsToolExecutionLogs(BaseModel):
     metadata: PostV31LogsToolExecutionLogsMetadata
     metrics: dict[str, object]
     parent: Optional[PostV31LogsToolExecutionLogsParent] = None
+    timings: Optional[PostV31LogsToolExecutionLogsTimings] = None
 
 
 class PostV31LogsToolExecutionResponse(BaseModel):
@@ -1505,6 +1529,8 @@ class GetV31LogsToolExecutionByIdMetadata(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="allow")
     credential_source: Optional[GetV31LogsToolExecutionByIdMetadataCredentialSource] = Field(default=None, description="Credential used for this execution. instant_account means a Composio Instant account. Omitted when no credential source was recorded.")
     instant_charge: Optional[str] = Field(default=None, description="Instant charge in USD for this tool, as an exact decimal string. Omitted when no charge was recorded; zero is returned as the string 0.")
+    auth_config_id: Optional[str] = Field(default=None, description="Auth config of the connected account the execution used. Omitted when it used none.")
+    session_id: Optional[str] = Field(default=None, description="Tool router session the execution ran in. Omitted when it ran outside a session.")
 
 
 class GetV31LogsToolExecutionByIdParent(BaseModel):
@@ -3089,6 +3115,42 @@ class RecommendToolkitScopesGrantContextResponse(BaseModel):
     toolkit_version: str = Field(..., description="Concrete toolkit version the answer was computed from; pass it back as toolkit_version to pin.")
     grant_context_dimensions: list[RecommendToolkitScopesGrantContextGrantContextDimensions] = Field(..., description="Dimensions this toolkit accepts in grant_context under the auth scheme; [] when no scope depends on grant_context.")
     default_grant_context: dict[str, str] = Field(..., description="The grant_context assumed when you pass none — pass a dimension and its selected value only to override or extend it.")
+
+
+class ListToolkitScopesPath(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+    toolkit_slug: Annotated[str, Field(min_length=1)] = Field(..., description="Toolkit to list scopes for.")
+
+
+class ListToolkitScopesAuthScheme(str, Enum):
+    """Auth scheme whose scopes to list: OAUTH2 or S2S_OAUTH2, the auth schemes that carry scopes. Defaults to OAUTH2."""
+
+    OAUTH2 = "OAUTH2"
+    S2S_OAUTH2 = "S2S_OAUTH2"
+
+
+class ListToolkitScopesQuery(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+    auth_scheme: Optional[ListToolkitScopesAuthScheme] = Field(default=None, description="Auth scheme whose scopes to list: OAUTH2 or S2S_OAUTH2, the auth schemes that carry scopes. Defaults to OAUTH2.")
+    toolkit_version: Optional[Annotated[str, Field(min_length=1)]] = Field(default="latest", description="Toolkit version to read the scopes from; defaults to the latest published version. Pass a concrete version to pin.")
+
+
+class ListToolkitScopesScopes(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+    scope: str = Field(..., description="Scope name exactly as the provider spells it.")
+    description: str = Field(..., description="What the scope grants, in the provider's wording.")
+    deprecated: bool = Field(..., description="Whether the provider has deprecated this scope.")
+    grantable_when: dict[str, list[str]] = Field(..., description="Grant contexts in which the provider grants this scope: dimension to its allowed values, using the dimensions listed by GET /api/v3.1/toolkits/{toolkit_slug}/scopes/grant_context. {} means every grant context can grant it.")
+    implied_by: list[str] = Field(..., description="Scopes that directly imply this one: granting any of them also grants this scope. Direct impliers only, not transitive: follow implied_by of each implier for chains.")
+
+
+class ListToolkitScopesResponse(BaseModel):
+    """Successfully listed the auth scheme's scopes"""
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+    auth_scheme: str = Field(..., description="Auth scheme whose scope catalog is listed.")
+    toolkit_version: str = Field(..., description="Concrete toolkit version the catalog was read from; pass it back as toolkit_version to pin.")
+    scopes: list[ListToolkitScopesScopes] = Field(..., description="Every scope in the auth scheme's catalog, in catalog order; [] only when the catalog has no scopes.")
 
 
 class PostV31ToolRouterSessionToolkits(BaseModel):
@@ -7115,8 +7177,8 @@ class GetV31ConnectedAccountsItemsExperimentalAclConfigForShared(BaseModel):
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
     allow_all_users: bool
-    allowed_user_ids: list[str]
-    not_allowed_user_ids: list[str]
+    allowed_user_ids: Optional[list[str]] = Field(default=None, description="Deprecated: this list will no longer be returned in responses. You can still set it on create and update.", deprecated=True)
+    not_allowed_user_ids: Optional[list[str]] = Field(default=None, description="Deprecated: this list will no longer be returned in responses. You can still set it on create and update.", deprecated=True)
 
 
 class GetV31ConnectedAccountsItemsExperimental(BaseModel):
@@ -10296,7 +10358,7 @@ class GetV31ConnectedAccountsItems(BaseModel):
     auth_scheme: Optional[GetV31ConnectedAccountsItemsAuthScheme] = Field(default=None, alias="authScheme", description="Duplicates state.authScheme. Kept for backward compatibility with existing readers; use state.authScheme instead.", deprecated=True)
     word_id: Optional[str] = Field(default=None, description='A short, token-friendly identifier for multi-account disambiguation, typically toolkit-prefixed with 1-2 words (e.g., "gmail_red-castle")')
     alias: Optional[str] = Field(default=None, description="A user-defined alias for the connected account")
-    user_id: str = Field(..., description="This is deprecated, we will not be providing userId from this api anymore, you will only be able to read via userId not get it back", deprecated=True)
+    user_id: Optional[str] = Field(default=None, description="This is deprecated, we will not be providing userId from this api anymore, you will only be able to read via userId not get it back", deprecated=True)
     status: GetV31ConnectedAccountsItemsStatus = Field(..., description="The status of the connection")
     experimental: Optional[GetV31ConnectedAccountsItemsExperimental] = Field(default=None, description="Experimental features - not stable, may be modified or removed in future versions.")
     created_at: str = Field(..., description="The created at of the connection")
@@ -16712,8 +16774,8 @@ class PostV31ConnectedAccountsExperimentalAclConfigForShared(BaseModel):
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
     allow_all_users: bool
-    allowed_user_ids: list[str]
-    not_allowed_user_ids: list[str]
+    allowed_user_ids: Optional[list[str]] = Field(default=None, description="Deprecated: this list will no longer be returned in responses. You can still set it on create and update.", deprecated=True)
+    not_allowed_user_ids: Optional[list[str]] = Field(default=None, description="Deprecated: this list will no longer be returned in responses. You can still set it on create and update.", deprecated=True)
 
 
 class PostV31ConnectedAccountsExperimental(BaseModel):
@@ -16836,8 +16898,8 @@ class GetV31ConnectedAccountsByNanoidExperimentalAclConfigForShared(BaseModel):
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
     allow_all_users: bool
-    allowed_user_ids: list[str]
-    not_allowed_user_ids: list[str]
+    allowed_user_ids: Optional[list[str]] = Field(default=None, description="Deprecated: this list will no longer be returned in responses. You can still set it on create and update.", deprecated=True)
+    not_allowed_user_ids: Optional[list[str]] = Field(default=None, description="Deprecated: this list will no longer be returned in responses. You can still set it on create and update.", deprecated=True)
 
 
 class GetV31ConnectedAccountsByNanoidExperimental(BaseModel):
@@ -20019,7 +20081,7 @@ class GetV31ConnectedAccountsByNanoidResponse(BaseModel):
     auth_scheme: Optional[GetV31ConnectedAccountsByNanoidAuthScheme] = Field(default=None, alias="authScheme", description="Duplicates state.authScheme. Kept for backward compatibility with existing readers; use state.authScheme instead.", deprecated=True)
     word_id: Optional[str] = Field(default=None, description='A short, token-friendly identifier for multi-account disambiguation, typically toolkit-prefixed with 1-2 words (e.g., "gmail_red-castle")')
     alias: Optional[str] = Field(default=None, description="A user-defined alias for the connected account")
-    user_id: str = Field(..., description="This is deprecated, we will not be providing userId from this api anymore, you will only be able to read via userId not get it back", deprecated=True)
+    user_id: Optional[str] = Field(default=None, description="This is deprecated, we will not be providing userId from this api anymore, you will only be able to read via userId not get it back", deprecated=True)
     status: GetV31ConnectedAccountsByNanoidStatus = Field(..., description="The status of the connection")
     experimental: Optional[GetV31ConnectedAccountsByNanoidExperimental] = Field(default=None, description="Experimental features - not stable, may be modified or removed in future versions.")
     created_at: str = Field(..., description="The created at of the connection")
@@ -22727,8 +22789,8 @@ class PostV31ConnectedAccountsLinkExperimentalAclConfigForShared_(BaseModel):
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
     allow_all_users: bool
-    allowed_user_ids: list[str]
-    not_allowed_user_ids: list[str]
+    allowed_user_ids: Optional[list[str]] = Field(default=None, description="Deprecated: this list will no longer be returned in responses. You can still set it on create and update.", deprecated=True)
+    not_allowed_user_ids: Optional[list[str]] = Field(default=None, description="Deprecated: this list will no longer be returned in responses. You can still set it on create and update.", deprecated=True)
 
 
 class PostV31ConnectedAccountsLinkExperimental_(BaseModel):
@@ -23085,6 +23147,7 @@ class GetV31InternalActionExecutionLogByIdResponse(BaseModel):
     app: GetV31InternalActionExecutionLogByIdApp
     version: str
     connection: GetV31InternalActionExecutionLogByIdConnection
+    auth_config_id: Optional[str] = Field(default=None, alias="authConfigId", description="The `ac_` id of the connected account's auth config; absent when the call used none")
     credential_source: Optional[GetV31InternalActionExecutionLogByIdCredentialSource] = Field(default=None, alias="credentialSource")
     instant_charge: Optional[str] = Field(default=None, alias="instantCharge", description="Instant charge in USD for this tool, as an exact decimal string.")
     session: dict[str, object]
@@ -24152,6 +24215,7 @@ class GetV31ToolkitsBySlugAuthConfigDetails(BaseModel):
     name: str = Field(..., description="Display name for this authentication method")
     auth_hint_url: Optional[str] = Field(default=None, description="URL to a page where users can obtain or configure credentials for this authentication method")
     is_connection_revoke_supported: bool = Field(..., description="Whether a connection made with this authentication method can be revoked at the provider")
+    all_scopes: Optional[list[str]] = Field(default=None, description="Every scope in this auth scheme's scope catalog. Null when the auth scheme has no scope catalog: not added for this toolkit yet, or the auth scheme has no scopes. An empty array means the catalog has no scopes. GET /api/v3.1/toolkits/{toolkit_slug}/scopes returns each scope's description and grant conditions.")
     deprecated_auth_provider_details: Optional[GetV31ToolkitsBySlugAuthConfigDetailsDeprecatedAuthProviderDetails] = Field(default=None, description="Authentication URL fields for OAuth 2.0 and OAuth 1.0. We don't recommend using this field for authentication and might break post Aug 31 2025.", deprecated=True)
 
 
@@ -25116,8 +25180,8 @@ class PostV31ToolRouterSessionBySessionIdLinkExperimentalAclConfigForShared_(Bas
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
     allow_all_users: bool
-    allowed_user_ids: list[str]
-    not_allowed_user_ids: list[str]
+    allowed_user_ids: Optional[list[str]] = Field(default=None, description="Deprecated: this list will no longer be returned in responses. You can still set it on create and update.", deprecated=True)
+    not_allowed_user_ids: Optional[list[str]] = Field(default=None, description="Deprecated: this list will no longer be returned in responses. You can still set it on create and update.", deprecated=True)
 
 
 class PostV31ToolRouterSessionBySessionIdLinkExperimental_(BaseModel):

@@ -221,6 +221,15 @@ pub trait Function: Send + Sync + 'static {
         None
     }
 
+    /// Engine-internal: true only for the built-in `SumFn` implementation, so
+    /// top-level unparenthesized `SUM(...)` can apply Excel's `< 8` ULP
+    /// cancellation snap without invoking `family_kernel()` or intercepting
+    /// custom user overrides.
+    #[doc(hidden)]
+    fn is_builtin_sum(&self) -> bool {
+        false
+    }
+
     fn name(&self) -> &'static str;
     fn namespace(&self) -> &'static str {
         ""
@@ -401,6 +410,21 @@ pub trait Function: Send + Sync + 'static {
             return self
                 .eval(args, ctx)
                 .map(|result| self.apply_format_propagation(result));
+        }
+
+        // A scalar parameter handed several cells evaluates once per cell.
+        let caps =
+            crate::external_callbacks::dispatch_metadata(self, FnCaps::empty, || self.caps());
+        if caps.contains(FnCaps::ELEMENTWISE) {
+            let schema = crate::external_callbacks::dispatch_metadata(
+                self,
+                || &[] as &'static [ArgSchema],
+                || self.arg_schema(),
+            );
+            if let Some(result) = crate::lift::lift_scalar_arguments(self, caps, args, schema, ctx)
+            {
+                return result;
+            }
         }
 
         // Central argument validation (includes min-arity check)

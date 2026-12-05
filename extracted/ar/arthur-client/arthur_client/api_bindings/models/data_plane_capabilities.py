@@ -30,7 +30,8 @@ class DataPlaneCapabilities(BaseModel):
     discovery_source_test: Optional[StrictBool] = Field(default=False, description="Whether the engine can run TEST_DISCOVERY_SOURCE jobs; reported by the engine when it asks for work.")
     onboarding_analysis: Optional[StrictBool] = Field(default=False, description="Whether the engine can run ONBOARDING_ANALYSIS jobs; reported by the engine when it asks for work.")
     agent_task_sync: Optional[StrictBool] = Field(default=False, description="Whether the engine can run a FETCH_DISCOVERED_AGENTS job with no discovery source, which uploads every task no source reported as an agent; reported by the engine when it asks for work.")
-    __properties: ClassVar[List[str]] = ["gen_ai_enabled", "discovery_source_test", "onboarding_analysis", "agent_task_sync"]
+    gcp_project_exclusions: Optional[StrictBool] = Field(default=False, description="Whether the engine honours a GCP source's exclude_project_ids and exclude_folder_ids; reported by the engine when it asks for work. A scan or test of a source that sets either is handed only to an engine that reports it, since an older engine reads the projects they leave out.")
+    __properties: ClassVar[List[str]] = ["gen_ai_enabled", "discovery_source_test", "onboarding_analysis", "agent_task_sync", "gcp_project_exclusions"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -86,7 +87,8 @@ class DataPlaneCapabilities(BaseModel):
             "gen_ai_enabled": obj.get("gen_ai_enabled") if obj.get("gen_ai_enabled") is not None else False,
             "discovery_source_test": obj.get("discovery_source_test") if obj.get("discovery_source_test") is not None else False,
             "onboarding_analysis": obj.get("onboarding_analysis") if obj.get("onboarding_analysis") is not None else False,
-            "agent_task_sync": obj.get("agent_task_sync") if obj.get("agent_task_sync") is not None else False
+            "agent_task_sync": obj.get("agent_task_sync") if obj.get("agent_task_sync") is not None else False,
+            "gcp_project_exclusions": obj.get("gcp_project_exclusions") if obj.get("gcp_project_exclusions") is not None else False
         })
         return _obj
 

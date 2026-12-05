@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import math
 import warnings
 from collections.abc import Mapping, MutableMapping
 from contextlib import contextmanager, nullcontext
@@ -27,12 +29,18 @@ from anndata._core.merge import intersect_keys
 from anndata._core.sparse_dataset import _CSCDataset, _CSRDataset, sparse_dataset
 from anndata._core.storage import _check_x_and_layers_are_2d_on_write
 from anndata._io.utils import (
+    IndexedLayout,
     _check_has_no_slash_key,
     check_key,
+    df_children,
+    mapping_items,
+    read_df_index,
+    write_indexed,
     zero_dim_array_as_scalar,
 )
 from anndata._types import StorageType
 from anndata._warnings import OldFormatWarning
+from anndata._write_compat import WriteFeatures
 from anndata.compat import (
     AwkArray,
     CupyArray,
@@ -40,13 +48,15 @@ from anndata.compat import (
     CupyCSRMatrix,
     DaskArray,
     _decode_structured_array,
+    _dtype_fields,
     _from_fixed_length_strings,
     _read_attr,
     _require_group_write_dataframe,
 )
 
 from ..._settings import settings
-from ...compat import PANDAS_STRING_ARRAY_TYPES
+from ...acc import AdAcc, AdRef, RefAcc
+from ...compat import PANDAS_3, PANDAS_STRING_ARRAY_TYPES
 from ...utils import iter_outer, warn
 from .registry import _REGISTRY, IOSpec, read_elem, read_elem_partial
 
@@ -58,23 +68,19 @@ if TYPE_CHECKING:
     from numpy import typing as npt
     from numpy.typing import NDArray
 
+    from anndata import acc
+    from anndata._core.sparse_dataset import BackedSparseMatrix
     from anndata._types import _ArrayStorageType, _GroupStorageType, _WriteInternal
     from anndata.compat import CSArray, CSMatrix, CupyCSMatrix
-    from anndata.typing import AxisStorable, RWAble, _InMemoryArrayOrScalarType
+    from anndata.typing import RWAble, Storable, _StorableArrayOrScalar
 
     from .registry import Reader, Writer
 
-####################
-# Dask utils       #
-####################
+_STORE_TYPES: tuple[type[zarr.Group | h5py.Group], ...] = (
+    h5py.Group,
+    zarr.Group,
+)
 
-try:
-    from dask.utils import SerializableLock as Lock
-except ImportError:
-    from threading import Lock
-
-# to fix https://github.com/dask/distributed/issues/780
-GLOBAL_LOCK = Lock()
 
 ####################
 # Dispatch methods #
@@ -144,6 +150,44 @@ def zarr_v3_sharding(dataset_kwargs: dict, format: Literal[2, 3]) -> Generator[d
         yield dataset_kwargs
 
 
+# Only warn about small shards for arrays big enough that the file count matters.
+SMALL_SHARD_WARNING_MIN_ARRAY_MB = 10_000
+
+
+def is_greater_than_n_mb(shape: tuple[int, ...], dtype: np.dtype, n: int) -> bool:
+    return math.prod(shape) * np.dtype(dtype).itemsize > n * 1_000_000
+
+
+def try_create_one_mb_subchunks(
+    shape: tuple[int, ...], dtype: np.dtype, target_bytes: int = 1_000_000
+) -> tuple[int, ...] | None:
+    """Inner chunk shape of at most ~`target_bytes` that evenly divides `shape` (the shard shape).
+
+    Repeatedly shrinks the currently longest axis to its next smaller divisor,
+    so inner chunks end up roughly balanced across axes.
+    Returns `None` (with a warning) if no divisor of `shape` gets reasonably close to `target_bytes`.
+    """
+    itemsize = np.dtype(dtype).itemsize
+    # shard shape must be a multiple of the inner chunk shape
+    divisors = [
+        {d for i in range(1, math.isqrt(n) + 1) if n % i == 0 for d in (i, n // i)}
+        for n in shape
+    ]
+    chunks = list(shape)
+    while math.prod(chunks) * itemsize > target_bytes and max(chunks) > 1:
+        i = chunks.index(max(chunks))
+        chunks[i] = max(d for d in divisors[i] if d < chunks[i])
+    if chunks != list(shape) and math.prod(chunks) * itemsize < target_bytes // 4:
+        warn(
+            f"Could not find inner chunks of ~{target_bytes} bytes evenly dividing "
+            f"the dask chunk shape {shape}. Writing each dask chunk as a single "
+            "unsharded zarr chunk instead. Consider rechunking.",
+            UserWarning,
+        )
+        return None
+    return tuple(chunks)
+
+
 def _to_cpu_mem_wrapper(write_func):
     """
     Wrapper to bring cupy types into cpu memory before writing.
@@ -204,7 +248,13 @@ def suppress_autoshard_warning[S: StorageType, T: RWAble](
 @_REGISTRY.register_read(h5py.Dataset, IOSpec("", ""))
 def read_basic(
     elem: h5py.File | h5py.Group | h5py.Dataset, *, _reader: Reader
-) -> dict[str, _InMemoryArrayOrScalarType] | npt.NDArray | CSMatrix | CSArray:
+) -> (
+    dict[str, _StorableArrayOrScalar]
+    | npt.NDArray[np.generic]
+    | CSMatrix
+    | CSArray
+    | CupyCSMatrix
+):
     from anndata._io.h5ad import read_dataset
 
     msg = f"Element '{elem.name}' was written without encoding metadata."
@@ -215,15 +265,20 @@ def read_basic(
         if "h5sparse_format" in elem.attrs:
             return sparse_dataset(elem).to_memory()
         return {k: _reader.read_elem(v) for k, v in dict(elem).items()}
-    elif isinstance(elem, h5py.Dataset):
-        return read_dataset(elem)  # TODO: Handle legacy
+    return read_dataset(elem)  # TODO: Handle legacy
 
 
 @_REGISTRY.register_read(zarr.Group, IOSpec("", ""))
 @_REGISTRY.register_read(zarr.Array, IOSpec("", ""))
 def read_basic_zarr(
     elem: zarr.Group | zarr.Array, *, _reader: Reader
-) -> dict[str, _InMemoryArrayOrScalarType] | npt.NDArray | CSMatrix | CSArray:
+) -> (
+    dict[str, _StorableArrayOrScalar]
+    | npt.NDArray[np.generic]
+    | CSMatrix
+    | CSArray
+    | CupyCSMatrix
+):
     from anndata._io.zarr import read_dataset
 
     msg = f"Element '{elem.name}' was written without encoding metadata."
@@ -253,13 +308,7 @@ def read_basic_zarr(
 
 
 def read_indices(group):
-    obs_group = group["obs"]
-    obs_idx_elem = obs_group[_read_attr(obs_group.attrs, "_index")]
-    obs_idx = read_elem(obs_idx_elem)
-    var_group = group["var"]
-    var_idx_elem = var_group[_read_attr(var_group.attrs, "_index")]
-    var_idx = read_elem(var_idx_elem)
-    return obs_idx, var_idx
+    return read_df_index(group["obs"]), read_df_index(group["var"])
 
 
 def read_partial(  # noqa: PLR0913
@@ -343,11 +392,13 @@ def write_anndata(
     for sub_key, elem in iter_outer(adata):
         if sub_key == "X" and elem is None:
             continue
-        _check_has_no_slash_key(sub_key, elem)
+        _check_has_no_slash_key(sub_key, elem, compat=_writer.compat)
         if sub_key == "layers":
-            if None in elem:
-                _writer.write_elem(g, "X", elem[None], dataset_kwargs=dataset_kwargs)
-            elem = {k: v for k, v in elem.items() if k is not None}
+            assert isinstance(elem, MutableMapping)
+            layers: Mapping[Any, Any] = elem
+            if None in layers:
+                _writer.write_elem(g, "X", layers[None], dataset_kwargs=dataset_kwargs)
+            elem = {k: v for k, v in layers.items() if k is not None}
         _writer.write_elem(
             g,
             sub_key,
@@ -436,10 +487,10 @@ def write_null_zarr(f, k, _v, _writer, dataset_kwargs=MappingProxyType({})):
 
 @_REGISTRY.register_read(h5py.Group, IOSpec("dict", "0.1.0"))
 @_REGISTRY.register_read(zarr.Group, IOSpec("dict", "0.1.0"))
-def read_mapping(
-    elem: _GroupStorageType, *, _reader: Reader
-) -> dict[str, AxisStorable]:
-    return {k: _reader.read_elem(v) for k, v in dict(elem).items()}
+@_REGISTRY.register_read(h5py.Group, IOSpec("dict", "0.2.0"))
+@_REGISTRY.register_read(zarr.Group, IOSpec("dict", "0.2.0"))
+def read_mapping(elem: _GroupStorageType, *, _reader: Reader) -> dict[str, Storable]:
+    return {k: _reader.read_elem(v) for k, v in mapping_items(elem)}
 
 
 @_REGISTRY.register_write(h5py.Group, dict, IOSpec("dict", "0.1.0"))
@@ -448,14 +499,40 @@ def read_mapping(
 def write_mapping(
     f: _GroupStorageType,
     k: str,
-    v: dict[str, AxisStorable],
+    v: dict[str, Storable],
     *,
     _writer: Writer,
     dataset_kwargs: Mapping[str, Any] = MappingProxyType({}),
 ):
+    v = {check_key(sub_k): sub_v for sub_k, sub_v in v.items()}
     g = f.require_group(k)
     for sub_k, sub_v in v.items():
         _writer.write_elem(g, sub_k, sub_v, dataset_kwargs=dataset_kwargs)
+
+
+@_REGISTRY.register_write(
+    h5py.Group, dict, IndexedLayout.DICT.spec, when=WriteFeatures.INDEXED_KEYS
+)
+@_REGISTRY.register_write(
+    zarr.Group, dict, IndexedLayout.DICT.spec, when=WriteFeatures.INDEXED_KEYS
+)
+@suppress_autoshard_warning
+def write_mapping_indexed(
+    f: _GroupStorageType,
+    k: str,
+    v: dict[str, Storable],
+    *,
+    _writer: Writer,
+    dataset_kwargs: Mapping[str, Any] = MappingProxyType({}),
+):
+    items = [(check_key(sub_k), sub_v) for sub_k, sub_v in v.items()]
+    write_indexed(
+        f.require_group(k),
+        IndexedLayout.DICT,
+        items,
+        _writer=_writer,
+        dataset_kwargs=dataset_kwargs,
+    )
 
 
 ##############
@@ -469,7 +546,7 @@ def write_mapping(
 def write_list(
     f: _GroupStorageType,
     k: str,
-    elem: list[AxisStorable],
+    elem: list[Storable],
     *,
     _writer: Writer,
     dataset_kwargs: Mapping[str, Any] = MappingProxyType({}),
@@ -507,17 +584,17 @@ def write_basic(
         with zarr_v3_sharding(
             dataset_kwargs, format=f.metadata.zarr_format
         ) as dataset_kwargs:
-            f.create_array(k, shape=elem.shape, dtype=dtype, **dataset_kwargs)
+            arr = f.create_array(k, shape=elem.shape, dtype=dtype, **dataset_kwargs)
         # see https://github.com/zarr-developers/zarr-python/discussions/2712
         if isinstance(elem, zarr.Array | h5py.Dataset):
-            f[k][...] = elem[...]
+            arr[...] = elem[...]
         else:
-            f[k][...] = elem
+            arr[...] = elem
 
 
 def _iter_chunks_for_copy(
     elem: _ArrayStorageType, dest: _ArrayStorageType
-) -> Iterator[slice | tuple[list[slice]]]:
+) -> Iterator[slice | tuple[slice, ...]]:
     """
     Returns an iterator of tuples of slices for copying chunks from `elem` to `dest`.
 
@@ -572,7 +649,6 @@ _REGISTRY.register_write(zarr.Group, CupyArray, IOSpec("array", "0.2.0"))(
 @_REGISTRY.register_write(zarr.Group, DaskArray, IOSpec("array", "0.2.0"))
 @_REGISTRY.register_write(h5py.Group, views.DaskArrayView, IOSpec("array", "0.2.0"))
 @_REGISTRY.register_write(h5py.Group, DaskArray, IOSpec("array", "0.2.0"))
-@suppress_autoshard_warning
 def write_basic_dask_dask_dense(
     f: zarr.Group | h5py.Group,
     k: str,
@@ -584,16 +660,45 @@ def write_basic_dask_dask_dense(
     import dask.array as da
 
     dataset_kwargs = dict(dataset_kwargs)
-    is_h5 = isinstance(f, h5py.Group)
-    if not is_h5:
-        dataset_kwargs = zarr_v3_compressor_compat(dataset_kwargs)
-    if is_h5:
+
+    if isinstance(f, h5py.Group):
+        if "chunks" not in dataset_kwargs and da.core._check_regular_chunks(
+            elem.chunks
+        ):
+            dataset_kwargs["chunks"] = tuple(c[0] for c in elem.chunks)
         g = f.require_dataset(k, shape=elem.shape, dtype=elem.dtype, **dataset_kwargs)
     else:
-        with zarr_v3_sharding(
-            dataset_kwargs, format=f.metadata.zarr_format
-        ) as dataset_kwargs:
-            g = f.require_array(k, shape=elem.shape, dtype=elem.dtype, **dataset_kwargs)
+        dataset_kwargs = zarr_v3_compressor_compat(dataset_kwargs)
+        if (
+            "shards" not in dataset_kwargs
+            and "chunks" not in dataset_kwargs
+            and da.core._check_regular_chunks(elem.chunks)
+        ):
+            dask_chunks = tuple(max(int(c), 1) for c in elem.chunksize)
+            # without sharding, zarr chunks must still align with dask chunks
+            # so that no two dask tasks write to the same zarr chunk - chunks being None triggers that.
+            zarr_chunks = None
+            if ad.settings.auto_shard_zarr_v3:
+                if not is_greater_than_n_mb(
+                    dask_chunks, elem.dtype, 100
+                ) and is_greater_than_n_mb(
+                    elem.shape, elem.dtype, SMALL_SHARD_WARNING_MIN_ARRAY_MB
+                ):
+                    warn(
+                        "Auto-sharding is enabled, but the dask chunk size is less than 100MB. "
+                        "This may result in a large number of files. Consider rechunking.",
+                        UserWarning,
+                    )
+                zarr_chunks = try_create_one_mb_subchunks(dask_chunks, elem.dtype)
+            dataset_kwargs = {
+                **dataset_kwargs,
+                **(
+                    {"chunks": dask_chunks}
+                    if zarr_chunks is None
+                    else {"chunks": zarr_chunks, "shards": dask_chunks}
+                ),
+            }
+        g = f.require_array(k, shape=elem.shape, dtype=elem.dtype, **dataset_kwargs)
     # use threaded scheduler with dask<=2025.3.0 avoid "Could not serialize object of type HighLevelGraph" error
     if isinstance(f, h5py.Group) or Version(version("dask")) <= Version("2025.3.0"):
         da.store(elem, g, scheduler="threads")
@@ -604,8 +709,8 @@ def write_basic_dask_dask_dense(
 @_REGISTRY.register_read(h5py.Dataset, IOSpec("array", "0.2.0"))
 @_REGISTRY.register_read(zarr.Array, IOSpec("array", "0.2.0"))
 @_REGISTRY.register_read(zarr.Array, IOSpec("string-array", "0.2.0"))
-def read_array(elem: _ArrayStorageType, *, _reader: Reader) -> npt.NDArray:
-    return elem[()]
+def read_array(elem: _ArrayStorageType, *, _reader: Reader) -> npt.NDArray[np.generic]:
+    return np.asarray(elem[()])
 
 
 @_REGISTRY.register_read_partial(h5py.Dataset, IOSpec("array", "0.2.0"))
@@ -686,22 +791,24 @@ def write_vlen_string_array_zarr(
 ):
     dataset_kwargs = dict(dataset_kwargs)
     dataset_kwargs = zarr_v3_compressor_compat(dataset_kwargs)
-    dtype = VariableLengthUTF8()
+    filters: list[VLenUTF8] | None
+    fill_value: str | None
     filters, fill_value = None, None
     if f.metadata.zarr_format == 2:
         filters, fill_value = [VLenUTF8()], ""
     with zarr_v3_sharding(
         dataset_kwargs, format=f.metadata.zarr_format
     ) as dataset_kwargs:
-        f.create_array(
+        arr = f.create_array(
             k,
             shape=elem.shape,
-            dtype=dtype,
+            # zarr’s `ZDTypeLike` is invariant, so its own dtypes don’t satisfy it
+            dtype=VariableLengthUTF8(),  # type: ignore[arg-type]
             filters=filters,
             fill_value=fill_value,
             **dataset_kwargs,
         )
-    f[k][:] = elem
+    arr[:] = elem
 
 
 ###############
@@ -712,7 +819,7 @@ def write_vlen_string_array_zarr(
 def _to_hdf5_vlen_strings(value: np.ndarray) -> np.ndarray:
     """This corrects compound dtypes to work with hdf5 files."""
     new_dtype = []
-    for dt_name, (dt_type, _) in value.dtype.fields.items():
+    for dt_name, (dt_type, *_) in _dtype_fields(value.dtype).items():
         if dt_type.kind in {"U", "O"}:
             new_dtype.append((dt_name, h5py.special_dtype(vlen=str)))
         else:
@@ -725,11 +832,10 @@ def _to_hdf5_vlen_strings(value: np.ndarray) -> np.ndarray:
 def read_recarray(
     d: _ArrayStorageType, *, _reader: Reader
 ) -> np.recarray | npt.NDArray:
-    value = d[()]
-    value = _decode_structured_array(
+    value = np.asarray(d[()])
+    return _decode_structured_array(
         _from_fixed_length_strings(value), dtype=value.dtype
     )
-    return value
 
 
 @_REGISTRY.register_write(h5py.Group, (np.ndarray, "V"), IOSpec("rec-array", "0.2.0"))
@@ -764,8 +870,8 @@ def write_recarray_zarr(
     # with zarr_v3_sharding(
     #     dataset_kwargs, format=f.metadata.zarr_format
     # ) as dataset_kwargs:
-    f.create_array(k, shape=elem.shape, dtype=elem.dtype, **dataset_kwargs)
-    f[k][...] = elem
+    arr = f.create_array(k, shape=elem.shape, dtype=elem.dtype, **dataset_kwargs)
+    arr[...] = elem
 
 
 #################
@@ -773,16 +879,24 @@ def write_recarray_zarr(
 #################
 
 
-def write_sparse_compressed(
+@suppress_autoshard_warning
+def write_cs(
     f: _GroupStorageType,
     key: str,
-    value: CSMatrix | CSArray,
+    value: CSMatrix | CSArray | BackedSparseMatrix,
     *,
     _writer: Writer,
-    fmt: Literal["csr", "csc"],
     dataset_kwargs=MappingProxyType({}),
-):
-    g = f.require_group(key)
+) -> None:
+    if value.indptr.shape[0] != value.shape[0 if value.format == "csr" else 1] + 1:
+        maj = "row" if value.format == "csr" else "column"
+        msg = f"Corrupt sparse array: the number of {maj}s does not match the index pointer size."
+        raise ValueError(msg)
+    if value.indices.shape != value.data.shape:
+        msg = "Corrupt sparse array: indices and data should have the same size."
+        raise ValueError(msg)
+
+    g: _GroupStorageType = f.require_group(key)
     g.attrs["shape"] = value.shape
     dataset_kwargs = dict(dataset_kwargs)
     indptr_dtype = dataset_kwargs.pop("indptr_dtype", value.indptr.dtype)
@@ -813,13 +927,13 @@ def write_sparse_compressed(
                 dtype = np.dtype("uint32")
             elif minor_axis_size <= np.iinfo(np.uint64).max:
                 dtype = np.dtype("uint64")
-        if isinstance(f, h5py.Group):
+        if isinstance(g, h5py.Group):
             g.create_dataset(
                 attr_name, data=attr, shape=attr.shape, dtype=dtype, **dataset_kwargs
             )
         else:
             with zarr_v3_sharding(
-                dataset_kwargs, format=f.metadata.zarr_format
+                dataset_kwargs, format=g.metadata.zarr_format
             ) as dataset_kwargs_local:
                 arr = g.create_array(
                     attr_name, shape=attr.shape, dtype=dtype, **dataset_kwargs_local
@@ -828,36 +942,31 @@ def write_sparse_compressed(
             arr[...] = attr[...]
 
 
-write_csr, write_csc = (
-    suppress_autoshard_warning(partial(write_sparse_compressed, fmt=fmt))
-    for fmt in ["csr", "csc"]
-)
-
 for store_type, (cls, spec, func) in product(
-    (h5py.Group, zarr.Group),
+    _STORE_TYPES,
     [
         # spmatrix
-        (sparse.csr_matrix, IOSpec("csr_matrix", "0.1.0"), write_csr),
-        (views.SparseCSRMatrixView, IOSpec("csr_matrix", "0.1.0"), write_csr),
-        (sparse.csc_matrix, IOSpec("csc_matrix", "0.1.0"), write_csc),
-        (views.SparseCSCMatrixView, IOSpec("csc_matrix", "0.1.0"), write_csc),
+        (sparse.csr_matrix, IOSpec("csr_matrix", "0.1.0"), write_cs),
+        (views.SparseCSRMatrixView, IOSpec("csr_matrix", "0.1.0"), write_cs),
+        (sparse.csc_matrix, IOSpec("csc_matrix", "0.1.0"), write_cs),
+        (views.SparseCSCMatrixView, IOSpec("csc_matrix", "0.1.0"), write_cs),
         # sparray
-        (sparse.csr_array, IOSpec("csr_matrix", "0.1.0"), write_csr),
-        (views.SparseCSRArrayView, IOSpec("csr_matrix", "0.1.0"), write_csr),
-        (sparse.csc_array, IOSpec("csc_matrix", "0.1.0"), write_csc),
-        (views.SparseCSCArrayView, IOSpec("csc_matrix", "0.1.0"), write_csc),
+        (sparse.csr_array, IOSpec("csr_matrix", "0.1.0"), write_cs),
+        (views.SparseCSRArrayView, IOSpec("csr_matrix", "0.1.0"), write_cs),
+        (sparse.csc_array, IOSpec("csc_matrix", "0.1.0"), write_cs),
+        (views.SparseCSCArrayView, IOSpec("csc_matrix", "0.1.0"), write_cs),
         # cupy spmatrix
-        (CupyCSRMatrix, IOSpec("csr_matrix", "0.1.0"), _to_cpu_mem_wrapper(write_csr)),
+        (CupyCSRMatrix, IOSpec("csr_matrix", "0.1.0"), _to_cpu_mem_wrapper(write_cs)),
         (
             views.CupySparseCSRView,
             IOSpec("csr_matrix", "0.1.0"),
-            _to_cpu_mem_wrapper(write_csr),
+            _to_cpu_mem_wrapper(write_cs),
         ),
-        (CupyCSCMatrix, IOSpec("csc_matrix", "0.1.0"), _to_cpu_mem_wrapper(write_csc)),
+        (CupyCSCMatrix, IOSpec("csc_matrix", "0.1.0"), _to_cpu_mem_wrapper(write_cs)),
         (
             views.CupySparseCSCView,
             IOSpec("csc_matrix", "0.1.0"),
-            _to_cpu_mem_wrapper(write_csc),
+            _to_cpu_mem_wrapper(write_cs),
         ),
     ],
 ):
@@ -868,7 +977,6 @@ for store_type, (cls, spec, func) in product(
 @_REGISTRY.register_write(h5py.Group, _CSCDataset, IOSpec("csc_matrix", "0.1.0"))
 @_REGISTRY.register_write(zarr.Group, _CSRDataset, IOSpec("csr_matrix", "0.1.0"))
 @_REGISTRY.register_write(zarr.Group, _CSCDataset, IOSpec("csc_matrix", "0.1.0"))
-@suppress_autoshard_warning
 def write_sparse_dataset(
     f: _GroupStorageType,
     k: str,
@@ -877,14 +985,7 @@ def write_sparse_dataset(
     _writer: Writer,
     dataset_kwargs: Mapping[str, Any] = MappingProxyType({}),
 ):
-    write_sparse_compressed(
-        f,
-        k,
-        elem._to_backed(),
-        _writer=_writer,
-        fmt=elem.format,
-        dataset_kwargs=dataset_kwargs,
-    )
+    write_cs(f, k, elem._to_backed(), _writer=_writer, dataset_kwargs=dataset_kwargs)
 
 
 def write_cupy_dask(f, k, elem, _writer, dataset_kwargs=MappingProxyType({})):
@@ -919,10 +1020,9 @@ def write_dask_sparse(
         msg = f"Cannot write dask sparse arrays with format {sparse_format}"
         raise NotImplementedError(msg)
 
-    def chunk_slice(start: int, stop: int) -> tuple[slice | None, slice | None]:
-        result = [slice(None), slice(None)]
-        result[axis] = slice(start, stop)
-        return tuple(result)
+    def chunk_slice(start: int, stop: int) -> tuple[slice, slice]:
+        chunk = slice(start, stop)
+        return (chunk, slice(None)) if axis == 0 else (slice(None), chunk)
 
     axis_chunks = elem.chunks[axis]
     chunk_start = 0
@@ -935,7 +1035,11 @@ def write_dask_sparse(
         dataset_kwargs=dataset_kwargs,
     )
 
-    disk_mtx = sparse_dataset(f[k])
+    group = f[k]
+    assert isinstance(group, h5py.Group | zarr.Group)
+    # `append` is not part of the public `CSRDataset`/`CSCDataset` API
+    disk_mtx = sparse_dataset(group)
+    assert isinstance(disk_mtx, _CSRDataset | _CSCDataset)
 
     for chunk_size in axis_chunks[1:]:
         chunk_start = chunk_stop
@@ -944,9 +1048,7 @@ def write_dask_sparse(
         disk_mtx.append(elem[chunk_slice(chunk_start, chunk_stop)].compute())
 
 
-for array_type, group_type in product(
-    [DaskArray, views.DaskArrayView], [h5py.Group, zarr.Group]
-):
+for array_type, group_type in product([DaskArray, views.DaskArrayView], _STORE_TYPES):
     for cupy_array_type, spec in [
         (CupyArray, IOSpec("array", "0.2.0")),
         (CupyCSCMatrix, IOSpec("csc_matrix", "0.1.0")),
@@ -970,7 +1072,9 @@ for array_type, group_type in product(
 @_REGISTRY.register_read(h5py.Group, IOSpec("csr_matrix", "0.1.0"))
 @_REGISTRY.register_read(zarr.Group, IOSpec("csc_matrix", "0.1.0"))
 @_REGISTRY.register_read(zarr.Group, IOSpec("csr_matrix", "0.1.0"))
-def read_sparse(elem: _GroupStorageType, *, _reader: Reader) -> CSMatrix | CSArray:
+def read_sparse(
+    elem: _GroupStorageType, *, _reader: Reader
+) -> CSMatrix | CSArray | CupyCSMatrix:
     return sparse_dataset(elem).to_memory()
 
 
@@ -1023,8 +1127,9 @@ def write_awkward(
 def read_awkward(elem: _GroupStorageType, *, _reader: Reader) -> AwkArray:
     from anndata.compat import awkward as ak
 
-    form = _read_attr(elem.attrs, "form")
-    length = _read_attr(elem.attrs, "length")
+    attrs: Mapping[str, Any] = elem.attrs
+    form = _read_attr(attrs, "form")
+    length = _read_attr(attrs, "length")
     container = {k: _reader.read_elem(elem[k]) for k in elem}
 
     return ak.from_buffers(form, int(length), container)
@@ -1035,31 +1140,27 @@ def read_awkward(elem: _GroupStorageType, *, _reader: Reader) -> AwkArray:
 ##############
 
 
-@_REGISTRY.register_write(h5py.Group, views.DataFrameView, IOSpec("dataframe", "0.2.0"))
-@_REGISTRY.register_write(h5py.Group, pd.DataFrame, IOSpec("dataframe", "0.2.0"))
-@_REGISTRY.register_write(zarr.Group, views.DataFrameView, IOSpec("dataframe", "0.2.0"))
-@_REGISTRY.register_write(zarr.Group, pd.DataFrame, IOSpec("dataframe", "0.2.0"))
-@suppress_autoshard_warning
-def write_dataframe(
+def _prepare_dataframe(
     f: _GroupStorageType,
     key: str,
     df: views.DataFrameView | pd.DataFrame,
     *,
-    _writer: Writer,
-    dataset_kwargs: Mapping[str, Any] = MappingProxyType({}),
-):
-    # Check arguments
-    for reserved in ("_index",):
-        if reserved in df.columns:
-            msg = f"{reserved!r} is a reserved name for dataframe columns."
-            raise ValueError(msg)
+    indexed: bool,
+) -> tuple[_GroupStorageType, str, Any, list[tuple[str, Any]]]:
+    """Validate `df` and create its group.
+
+    Returns the group, the index’s name and values, and the columns’ names and values.
+    """
+    # in the 0.2.0 layout, `_index` is the child key of an unnamed index
+    if not indexed and "_index" in df.columns:
+        msg = "'_index' is a reserved name for dataframe columns."
+        raise ValueError(msg)
     group = _require_group_write_dataframe(f, key, df)
     if not df.columns.is_unique:
         duplicates = list(df.columns[df.columns.duplicated()])
         msg = f"Found repeated column names: {duplicates}. Column names must be unique."
         raise ValueError(msg)
     col_names = [check_key(c) for c in df.columns]
-    group.attrs["column-order"] = col_names
 
     if df.index.name is not None:
         if df.index.name in col_names and not pd.Series(
@@ -1073,57 +1174,114 @@ def write_dataframe(
             raise ValueError(msg)
         index_name = df.index.name
     else:
-        index_name = "_index"
-    group.attrs["_index"] = check_key(index_name)
+        index_name = "" if indexed else "_index"
+    index_name = check_key(index_name)
 
-    # ._values is "the best" array representation. It's the true array backing the
-    # object, where `.values` is always a np.ndarray and .array is always a pandas
-    # array.
-    _writer.write_elem(
-        group, index_name, df.index._values, dataset_kwargs=dataset_kwargs
+    if TYPE_CHECKING:  # `pd.DataFrame.index` is `Index[Any]`
+        assert isinstance(df.index.array, pd.arrays.ExtensionArray)
+    # We support non-nullable numpy arrays and nullable pandas string/numeric extension arrays
+    index_values = (
+        df.index.to_numpy()
+        if isinstance(df.index.array, pd.arrays.NumpyExtensionArray)
+        else df.index.array
     )
-    for colname, series in df.items():
-        # TODO: this should write the "true" representation of the series (i.e. the underlying array or ndarray depending)
-        _writer.write_elem(
-            group, colname, series._values, dataset_kwargs=dataset_kwargs
-        )
+    # TODO: this should write the "true" representation of the series (i.e. the underlying array or ndarray depending)
+    columns = [(c, s._values) for c, (_, s) in zip(col_names, df.items(), strict=True)]
+    return group, index_name, index_values, columns
+
+
+@suppress_autoshard_warning
+def write_dataframe(
+    f: _GroupStorageType,
+    key: str,
+    df: views.DataFrameView | pd.DataFrame,
+    *,
+    _writer: Writer,
+    dataset_kwargs: Mapping[str, Any] = MappingProxyType({}),
+):
+    group, index_name, index_values, columns = _prepare_dataframe(
+        f, key, df, indexed=False
+    )
+    group.attrs["column-order"] = [c for c, _ in columns]
+    group.attrs["_index"] = index_name
+    for colname, values in [(index_name, index_values), *columns]:
+        _writer.write_elem(group, colname, values, dataset_kwargs=dataset_kwargs)
+
+
+@suppress_autoshard_warning
+def write_dataframe_indexed(
+    f: _GroupStorageType,
+    key: str,
+    df: views.DataFrameView | pd.DataFrame,
+    *,
+    _writer: Writer,
+    dataset_kwargs: Mapping[str, Any] = MappingProxyType({}),
+):
+    """Write `df` following https://github.com/scverse/zarr-convention-dataframe, with the index first."""
+    group, index_name, index_values, columns = _prepare_dataframe(
+        f, key, df, indexed=True
+    )
+    n_cols = write_indexed(
+        group,
+        IndexedLayout.DATAFRAME,
+        [(index_name, index_values), *columns],
+        _writer=_writer,
+        dataset_kwargs=dataset_kwargs,
+    )
+    group.attrs.update({"df:shape": [len(df), n_cols], "df:index": 0})
+
+
+for store_type, df_type in product(_STORE_TYPES, (views.DataFrameView, pd.DataFrame)):
+    _REGISTRY.register_write(store_type, df_type, IOSpec("dataframe", "0.2.0"))(
+        write_dataframe
+    )
+    _REGISTRY.register_write(
+        store_type,
+        df_type,
+        IndexedLayout.DATAFRAME.spec,
+        when=WriteFeatures.INDEXED_KEYS,
+    )(write_dataframe_indexed)
+del store_type, df_type
 
 
 @_REGISTRY.register_read(h5py.Group, IOSpec("dataframe", "0.2.0"))
 @_REGISTRY.register_read(zarr.Group, IOSpec("dataframe", "0.2.0"))
+@_REGISTRY.register_read(h5py.Group, IOSpec("dataframe", "0.3.0"))
+@_REGISTRY.register_read(zarr.Group, IOSpec("dataframe", "0.3.0"))
 def read_dataframe(elem: _GroupStorageType, *, _reader: Reader) -> pd.DataFrame:
-    columns = list(_read_attr(elem.attrs, "column-order"))
-    idx_key = _read_attr(elem.attrs, "_index")
+    children = df_children(elem)
+    idx, columns = children.index, children.columns
     df = pd.DataFrame(
-        {k: _reader.read_elem(elem[k]) for k in columns},
-        index=_reader.read_elem(elem[idx_key]),
-        columns=columns if columns else None,
+        {name: _reader.read_elem(elem[k]) for name, k in columns},
+        index=read_df_index(elem) if idx is None else _reader.read_elem(elem[idx.key]),
+        columns=[name for name, _ in columns] or None,
     )
-    if idx_key != "_index":
-        df.index.name = idx_key
+    if idx is not None:
+        df.index.name = idx.name
     return df
 
 
 # TODO: Figure out what indices is allowed to be at each element
 @_REGISTRY.register_read_partial(h5py.Group, IOSpec("dataframe", "0.2.0"))
 @_REGISTRY.register_read_partial(zarr.Group, IOSpec("dataframe", "0.2.0"))
+@_REGISTRY.register_read_partial(h5py.Group, IOSpec("dataframe", "0.3.0"))
+@_REGISTRY.register_read_partial(zarr.Group, IOSpec("dataframe", "0.3.0"))
 def read_dataframe_partial(
     elem, *, items=None, indices=(slice(None, None), slice(None, None))
 ):
+    children = df_children(elem)
+    idx, columns = children.index, children.columns
     if items is not None:
-        columns = [
-            col for col in _read_attr(elem.attrs, "column-order") if col in items
-        ]
-    else:
-        columns = list(_read_attr(elem.attrs, "column-order"))
-    idx_key = _read_attr(elem.attrs, "_index")
+        columns = [c for c in columns if c.name in items]
     df = pd.DataFrame(
-        {k: read_elem_partial(elem[k], indices=indices[0]) for k in columns},
-        index=read_elem_partial(elem[idx_key], indices=indices[0]),
-        columns=columns if columns else None,
+        {name: read_elem_partial(elem[k], indices=indices[0]) for name, k in columns},
+        index=read_df_index(elem)[indices[0]]
+        if idx is None
+        else read_elem_partial(elem[idx.key], indices=indices[0]),
+        columns=[name for name, _ in columns] or None,
     )
-    if idx_key != "_index":
-        df.index.name = idx_key
+    if idx is not None:
+        df.index.name = idx.name
     return df
 
 
@@ -1133,8 +1291,9 @@ def read_dataframe_partial(
 @_REGISTRY.register_read(h5py.Group, IOSpec("dataframe", "0.1.0"))
 @_REGISTRY.register_read(zarr.Group, IOSpec("dataframe", "0.1.0"))
 def read_dataframe_0_1_0(elem: _GroupStorageType, *, _reader: Reader) -> pd.DataFrame:
-    columns = _read_attr(elem.attrs, "column-order")
-    idx_key = _read_attr(elem.attrs, "_index")
+    attrs: Mapping[str, Any] = elem.attrs
+    columns = _read_attr(attrs, "column-order")
+    idx_key = _read_attr(attrs, "_index")
     df = pd.DataFrame(
         {k: read_series(elem[k]) for k in columns},
         index=read_series(elem[idx_key]),
@@ -1145,22 +1304,23 @@ def read_dataframe_0_1_0(elem: _GroupStorageType, *, _reader: Reader) -> pd.Data
     return df
 
 
-def read_series(dataset: h5py.Dataset) -> np.ndarray | pd.Categorical:
+def read_series(dataset: StorageType) -> np.ndarray | pd.Categorical:
     # For reading older dataframes
-    if "categories" in dataset.attrs:
-        if isinstance(dataset, zarr.Array):
-            parent_name = dataset.name.rstrip(dataset.basename).strip("/")
-            parent = zarr.open(dataset.store, mode="r")[parent_name]
-        else:
-            parent = dataset.parent
-        categories_dset = parent[_read_attr(dataset.attrs, "categories")]
-        categories = read_elem(categories_dset)
-        ordered = bool(_read_attr(categories_dset.attrs, "ordered", default=False))
-        return pd.Categorical.from_codes(
-            read_elem(dataset), categories, ordered=ordered
-        )
+    attrs: Mapping[str, Any] = dataset.attrs
+    values = read_elem(dataset)
+    assert isinstance(values, np.ndarray)
+    if "categories" not in attrs:
+        return values
+    if isinstance(dataset, zarr.Array | zarr.Group):
+        parent_name = dataset.name.rstrip(dataset.basename).strip("/")
+        parent = zarr.open_group(dataset.store, mode="r", path=parent_name)
     else:
-        return read_elem(dataset)
+        parent = dataset.parent
+    categories_dset = parent[_read_attr(attrs, "categories")]
+    categories = read_elem(categories_dset)
+    assert isinstance(categories, np.ndarray | pd.api.extensions.ExtensionArray)
+    ordered = bool(_read_attr(categories_dset.attrs, "ordered", default=False))
+    return pd.Categorical.from_codes(values, pd.Index(categories), ordered=ordered)
 
 
 @_REGISTRY.register_read_partial(h5py.Group, IOSpec("dataframe", "0.1.0"))
@@ -1266,6 +1426,7 @@ def write_nullable(
         # if implicitly set to `False`, we error out
         if (
             settings.allow_write_nullable_strings is None
+            and not PANDAS_3
             and not pd.options.future.infer_string
         ):
             msg = (
@@ -1289,23 +1450,22 @@ def write_nullable(
     values = (
         v.to_numpy(na_value="")
         if isinstance(v, pd.arrays.StringArray | pd.arrays.ArrowStringArray)
-        else v.to_numpy(na_value=0, dtype=v.dtype.numpy_dtype)
+        else v.to_numpy(na_value=0, dtype=v.dtype.type)
     )
     _writer.write_elem(g, "values", values, dataset_kwargs=dataset_kwargs)
     _writer.write_elem(g, "mask", v.isna(), dataset_kwargs=dataset_kwargs)
 
 
-for store_type, array_type in product(
-    [h5py.Group, zarr.Group], PANDAS_STRING_ARRAY_TYPES
-):
+for store_type, array_type in product(_STORE_TYPES, PANDAS_STRING_ARRAY_TYPES):
     _REGISTRY.register_write(
         store_type, array_type, IOSpec("nullable-string-array", "0.1.0")
     )(write_nullable)
 
 
 class _BaseMaskedArray(Protocol):
+    # `IntegerArray` and `BooleanArray` take disjoint dtypes, so nothing narrower fits both
     def __call__(
-        self, values: NDArray[np.number], /, *, mask: NDArray[np.bool_]
+        self, values: NDArray[Any], /, *, mask: NDArray[np.bool_]
     ) -> pd.api.extensions.ExtensionArray: ...
 
 
@@ -1364,7 +1524,7 @@ def _read_nullable_string(
 def read_scalar(elem: _ArrayStorageType, *, _reader: Reader) -> np.number:
     # TODO: `item` ensures the return is in fact a scalar (needed after zarr v3 which now returns a 1 elem array)
     # https://github.com/zarr-developers/zarr-python/issues/2713
-    return elem[()].item()
+    return np.asarray(elem[()]).item()
 
 
 def _remove_scalar_compression_args(dataset_kwargs: Mapping[str, Any]) -> dict:
@@ -1395,6 +1555,9 @@ def write_scalar_zarr(
     # and error out in v3
     dataset_kwargs = _remove_scalar_compression_args(dataset_kwargs)
 
+    filters: list[VLenUTF8] | None
+    dtype: VariableLengthUTF8 | np.dtype
+    fill_value: str | None
     match f.metadata.zarr_format, value:
         case 2, str():
             filters, dtype, fill_value = [VLenUTF8()], VariableLengthUTF8(), ""
@@ -1405,7 +1568,8 @@ def write_scalar_zarr(
     a = f.create_array(
         key,
         shape=(),
-        dtype=dtype,
+        # zarr’s `ZDTypeLike` is invariant, so its own dtypes don’t satisfy it
+        dtype=dtype,  # type: ignore[arg-type]
         filters=filters,
         fill_value=fill_value,
         **dataset_kwargs,
@@ -1426,13 +1590,15 @@ def write_hdf5_scalar(
     f.create_dataset(key, data=np.array(value), **dataset_kwargs)
 
 
-for numeric_scalar_type in [
+_NUMERIC_SCALAR_TYPES: list[type] = [
     *(bool, np.bool_),
     *(np.uint8, np.uint16, np.uint32, np.uint64),
     *(int, np.int8, np.int16, np.int32, np.int64),
-    *(float, *np.floating.__subclasses__()),
+    float,
+    *np.floating.__subclasses__(),
     *np.complexfloating.__subclasses__(),
-]:
+]
+for numeric_scalar_type in _NUMERIC_SCALAR_TYPES:
     _REGISTRY.register_write(
         h5py.Group, numeric_scalar_type, IOSpec("numeric-scalar", "0.2.0")
     )(write_hdf5_scalar)
@@ -1476,6 +1642,56 @@ def write_string(
     f.create_dataset(
         k, data=np.array(v, dtype=h5py.string_dtype(encoding="utf-8")), **dataset_kwargs
     )
+
+
+#############
+# Accessors #
+#############
+
+
+def write_accessor(
+    f: _GroupStorageType,
+    k: str,
+    elem: AdRef | RefAcc | AdAcc,
+    *,
+    _writer: Writer,
+    dataset_kwargs: Mapping[str, Any] = MappingProxyType({}),
+):
+    """Write an :mod:`anndata.acc` accessor as a JSON-encoded string scalar.
+
+    Byte-compatible with the zarr v3 `json` data type (encoded via `vlen-utf8`).
+    The project defining the accessor (see `anndata.acc` entry points) is stored as `accessor-project`.
+    """
+    from anndata.acc._entry_points import to_json
+
+    project, json_data = to_json(elem)
+    data = json.dumps(json_data, separators=(",", ":"))
+    if isinstance(f, h5py.Group):
+        write_string(f, k, data, _writer=_writer, dataset_kwargs=dataset_kwargs)
+    else:
+        write_scalar_zarr(f, k, data, _writer=_writer, dataset_kwargs=dataset_kwargs)
+    f[k].attrs["accessor-project"] = project
+
+
+# Subclasses dispatch to these via `_iter_patterns`.
+# Includes ones without JSON form like `A.obs`: `to_json` rejects them.
+for store_type, acc_type in product(_STORE_TYPES, (AdRef, RefAcc, AdAcc)):
+    _REGISTRY.register_write(
+        store_type, acc_type, IOSpec("accessor", "0.1.0"), when=WriteFeatures.ACCESSOR
+    )(write_accessor)
+del store_type, acc_type
+
+
+@_REGISTRY.register_read(h5py.Dataset, IOSpec("accessor", "0.1.0"))
+@_REGISTRY.register_read(zarr.Array, IOSpec("accessor", "0.1.0"))
+def read_accessor(
+    elem: _ArrayStorageType, *, _reader: Reader
+) -> acc.AdRef | acc.RefAcc | acc.AdAcc:
+    from anndata.acc._entry_points import load_acc
+
+    read = read_hdf5_string if isinstance(elem, h5py.Dataset) else read_zarr_string
+    adacc = load_acc(str(_read_attr(elem.attrs, "accessor-project")))
+    return adacc.from_json(json.loads(read(elem, _reader=_reader)))
 
 
 # @_REGISTRY.register_write(np.bytes_, IOSpec("bytes", "0.2.0"))

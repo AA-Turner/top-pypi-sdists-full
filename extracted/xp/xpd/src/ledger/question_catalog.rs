@@ -236,10 +236,6 @@ impl QuestionCatalog {
             .filter_map(|place| tracked(&place.path))
             .map(|path| (path.clone(), path))
             .collect();
-        SurveyOutput {
-            read,
-            findings: named(findings),
-            checklist: self.checklist(entities, "module"),
-        }
+        SurveyOutput::new(read, named(findings), self.checklist(entities, "module"))
     }
 }

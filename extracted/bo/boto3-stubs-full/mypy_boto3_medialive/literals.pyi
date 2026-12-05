@@ -30,7 +30,9 @@ __all__ = (
     "AacSpecType",
     "AacVbrQualityType",
     "AbWatermarkerIdLengthType",
+    "AbWatermarkingFrequencyModeType",
     "AbWatermarkingProfileType",
+    "AbWatermarkingVmaskPresetType",
     "Ac3AttenuationControlType",
     "Ac3BitstreamModeType",
     "Ac3CodingModeType",
@@ -438,7 +440,11 @@ AacRawFormatType = Literal["LATM_LOAS", "NONE"]
 AacSpecType = Literal["MPEG2", "MPEG4"]
 AacVbrQualityType = Literal["HIGH", "LOW", "MEDIUM_HIGH", "MEDIUM_LOW"]
 AbWatermarkerIdLengthType = Literal["ID_2048", "ID_512"]
-AbWatermarkingProfileType = Literal["CAMCORDING", "CUSTOM", "DEFAULT", "HQ", "MEZZANINE", "ROBUST"]
+AbWatermarkingFrequencyModeType = Literal["FRAMES", "MILLISECONDS", "NONE", "PERIODICAL"]
+AbWatermarkingProfileType = Literal[
+    "CAMCORDING", "CUSTOM", "DEFAULT", "HQ", "MEZZANINE", "ROBUST", "VMASK"
+]
+AbWatermarkingVmaskPresetType = Literal["CUSTOM", "LIGHT", "MEDIUM", "STRONG"]
 Ac3AttenuationControlType = Literal["ATTENUATE_3_DB", "NONE"]
 Ac3BitstreamModeType = Literal[
     "COMMENTARY",
@@ -1475,6 +1481,7 @@ ServiceName = Literal[
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
     "partnercentral-marketing",

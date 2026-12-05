@@ -11,26 +11,34 @@ if typing.TYPE_CHECKING:
     from .get_alert_response import GetAlertResponse
     from .get_evidence_response import GetEvidenceResponse
     from .get_investigation_response import GetInvestigationResponse
+    from .get_siem_case_response import GetSiemCaseResponse
     from .investigation import Investigation
     from .log_provider import LogProvider
     from .patch_investigation_request import PatchInvestigationRequest
     from .query_investigation_response import QueryInvestigationResponse
     from .query_log_providers_response import QueryLogProvidersResponse
     from .query_siem_alerts_response import QuerySiemAlertsResponse
+    from .query_siem_cases_response import QuerySiemCasesResponse
     from .query_siem_events_response import QuerySiemEventsResponse
+    from .update_case_request import UpdateCaseRequest
+    from .update_siem_case_response import UpdateSiemCaseResponse
 _dynamic_imports: typing.Dict[str, str] = {
     "CreateSiemEventsResponse": ".create_siem_events_response",
     "Evidence": ".evidence",
     "GetAlertResponse": ".get_alert_response",
     "GetEvidenceResponse": ".get_evidence_response",
     "GetInvestigationResponse": ".get_investigation_response",
+    "GetSiemCaseResponse": ".get_siem_case_response",
     "Investigation": ".investigation",
     "LogProvider": ".log_provider",
     "PatchInvestigationRequest": ".patch_investigation_request",
     "QueryInvestigationResponse": ".query_investigation_response",
     "QueryLogProvidersResponse": ".query_log_providers_response",
     "QuerySiemAlertsResponse": ".query_siem_alerts_response",
+    "QuerySiemCasesResponse": ".query_siem_cases_response",
     "QuerySiemEventsResponse": ".query_siem_events_response",
+    "UpdateCaseRequest": ".update_case_request",
+    "UpdateSiemCaseResponse": ".update_siem_case_response",
 }
 
 
@@ -61,11 +69,15 @@ __all__ = [
     "GetAlertResponse",
     "GetEvidenceResponse",
     "GetInvestigationResponse",
+    "GetSiemCaseResponse",
     "Investigation",
     "LogProvider",
     "PatchInvestigationRequest",
     "QueryInvestigationResponse",
     "QueryLogProvidersResponse",
     "QuerySiemAlertsResponse",
+    "QuerySiemCasesResponse",
     "QuerySiemEventsResponse",
+    "UpdateCaseRequest",
+    "UpdateSiemCaseResponse",
 ]

@@ -54,6 +54,9 @@ class GetSettingsResponse200AiConfig:
         web_search (Union[Unset, GetSettingsResponse200AiConfigWebSearch]): The search API the AI chat searches the web
             and reads pages through when the model's provider has no built-in web search. Read from the workspace's own
             settings like `copilot_disabled`.
+        workspace_models_in_flows_disabled (Union[Unset, bool]): Refuses the calls of AI agent and AI decision steps on
+            `$ai_settings` (saved agents and eval judges included); other callers of the AI proxy are not restricted. Set on
+            the instance, it applies to the workspaces running on the instance's providers.
     """
 
     providers: Union[Unset, "GetSettingsResponse200AiConfigProviders"] = UNSET
@@ -69,6 +72,7 @@ class GetSettingsResponse200AiConfig:
     sessions_storage_disabled: Union[Unset, bool] = UNSET
     sessions_retention_days: Union[Unset, int] = UNSET
     web_search: Union[Unset, "GetSettingsResponse200AiConfigWebSearch"] = UNSET
+    workspace_models_in_flows_disabled: Union[Unset, bool] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -115,6 +119,8 @@ class GetSettingsResponse200AiConfig:
         if not isinstance(self.web_search, Unset):
             web_search = self.web_search.to_dict()
 
+        workspace_models_in_flows_disabled = self.workspace_models_in_flows_disabled
+
         field_dict: Dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
@@ -144,6 +150,8 @@ class GetSettingsResponse200AiConfig:
             field_dict["sessions_retention_days"] = sessions_retention_days
         if web_search is not UNSET:
             field_dict["web_search"] = web_search
+        if workspace_models_in_flows_disabled is not UNSET:
+            field_dict["workspace_models_in_flows_disabled"] = workspace_models_in_flows_disabled
 
         return field_dict
 
@@ -253,6 +261,8 @@ class GetSettingsResponse200AiConfig:
         else:
             web_search = GetSettingsResponse200AiConfigWebSearch.from_dict(_web_search)
 
+        workspace_models_in_flows_disabled = d.pop("workspace_models_in_flows_disabled", UNSET)
+
         get_settings_response_200_ai_config = cls(
             providers=providers,
             default_model=default_model,
@@ -267,6 +277,7 @@ class GetSettingsResponse200AiConfig:
             sessions_storage_disabled=sessions_storage_disabled,
             sessions_retention_days=sessions_retention_days,
             web_search=web_search,
+            workspace_models_in_flows_disabled=workspace_models_in_flows_disabled,
         )
 
         get_settings_response_200_ai_config.additional_properties = d

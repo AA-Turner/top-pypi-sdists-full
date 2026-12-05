@@ -75,7 +75,7 @@ if TYPE_CHECKING:
     from obstore.store import ObjectStore
 
     from application_sdk.storage.batch import DataObject
-    from application_sdk.storage.ops import BoundStore
+    from application_sdk.storage.ops import BoundStore, ObjectMeta
 
 from application_sdk.contracts.types import StorageTier
 from application_sdk.errors._legacy_codes import STORAGE_HANDOFF_INCOMPLETE
@@ -479,7 +479,7 @@ async def _persist_file(
             if (
                 hashed.stable
                 and remote_digest == local_digest
-                and (data_present or await exists(key, store, normalize=False))
+                and (data_present or await exists(key, store=store, normalize=False))
             ):
                 await run_in_thread(
                     _write_local_sidecar, str(local), local_digest, local_fp
@@ -488,7 +488,8 @@ async def _persist_file(
         # The upload streams and hashes the file; the stat bracket around it
         # ties the marker's fingerprint to the bytes that were hashed.
         uploaded = await fingerprinted(
-            str(local), lambda: upload_file(key, local, store, normalize=False)
+            str(local),
+            lambda: upload_file(key, local_path=local, store=store, normalize=False),
         )
         sha256, uploaded_fp = uploaded.value, uploaded.fingerprint
         # compute_hash defaults to True, so the digest is always returned here.
@@ -520,7 +521,7 @@ async def _list_target_objects(
     )
 
     try:
-        objects = await list_data_objects(prefix, store, normalize=False)
+        objects = await list_data_objects(prefix, store=store, normalize=False)
     except StorageError:
         logger.warning(
             "Could not list upload target prefix '%s' — falling back to "
@@ -944,7 +945,7 @@ async def materialize_file_reference(
     # The listing records which objects carry a ``{key}.sha256`` sidecar, so
     # the per-file integrity check below the transfer call costs no extra
     # existence probe (FND-306).
-    data_objects = await list_data_objects(ref.storage_path, store)
+    data_objects = await list_data_objects(ref.storage_path, store=store)
 
     if data_objects:
         # No manifest, so the listing is all there is. It is a lower bound
@@ -988,7 +989,7 @@ async def materialize_file_reference(
     # the range GETs — so it is made once here and handed down. Only the
     # empty-prefix path, which until now crashed, pays a round trip it did not
     # pay before.
-    remote_meta = await get_file_meta(ref.storage_path, store, normalize=False)
+    remote_meta = await get_file_meta(ref.storage_path, store=store, normalize=False)
 
     # A HEAD that finds 0 bytes does not prove a single file either. Object
     # stores have no directories, so an empty one is represented by a 0-byte
@@ -1013,7 +1014,7 @@ async def materialize_file_reference(
     # to carry one.
     local = Path(ref.local_path) if ref.local_path is not None else None
 
-    if remote_meta is None or remote_meta[0] == 0:
+    if remote_meta is None or remote_meta.size == 0:
         # Nothing under the prefix, and at the exact key either no object at all
         # or only a marker's zero bytes. A ref whose ``local_path`` is a
         # directory is a directory-backed ref over an empty prefix — exactly the shape ``download()`` hands back for a prefix with
@@ -1233,7 +1234,7 @@ async def _materialize_single_file(
     ref: FileReference,
     local_dir: str | None,
     *,
-    remote_meta: tuple[int, str | None] | None = None,
+    remote_meta: ObjectMeta | None = None,
     reuse: _Reuse = _Reuse.VERIFIED,
 ) -> tuple[FileReference, int]:
     """Materialise one durable single-file ref (see ``materialize_file_reference``).
@@ -1246,7 +1247,7 @@ async def _materialize_single_file(
     duplicate download.
 
     Args:
-        remote_meta: The ``(size, etag)`` HEAD on ``ref.storage_path`` that the
+        remote_meta: The :class:`ObjectMeta` HEAD on ``ref.storage_path`` that the
             dispatcher already made to route here, handed down so the same
             round trip is not made twice. ``None`` means "not supplied" and the
             HEAD is made below — the dispatcher never passes ``None``, because
@@ -1335,7 +1336,8 @@ async def _materialize_single_file(
         remote_meta = await _get_file_meta_confirmed(
             ref.storage_path, store, normalize=False
         )
-    remote_size, remote_etag = remote_meta if remote_meta is not None else (None, None)
+    remote_size = remote_meta.size if remote_meta is not None else None
+    remote_etag = remote_meta.etag if remote_meta is not None else None
     if remote_size is None:
         raise StorageNotFoundError(
             f"FileReference path '{ref.storage_path}' resolved to no "
@@ -1394,8 +1396,8 @@ async def _materialize_single_file(
         if _is_chunked:
             sha256 = await download_file_chunked(
                 ref.storage_path,
-                out_path,
-                store,
+                local_path=out_path,
+                store=store,
                 chunk_size_bytes=FILE_REF_CHUNK_SIZE_BYTES,
                 max_concurrent_chunks=FILE_REF_CHUNK_CONCURRENCY,
                 compute_hash=True,
@@ -1416,8 +1418,8 @@ async def _materialize_single_file(
         else:
             sha256 = await download_file(
                 ref.storage_path,
-                out_path,
-                store,
+                local_path=out_path,
+                store=store,
                 compute_hash=True,
                 normalize=False,
                 expected_sha256=stored_hash,
@@ -1622,8 +1624,8 @@ async def _materialize_directory(
         # overall-request timeout.
         sha256 = await download_file_chunked(
             key,
-            dest,
-            store,
+            local_path=dest,
+            store=store,
             chunk_size_bytes=FILE_REF_CHUNK_SIZE_BYTES,
             max_concurrent_chunks=FILE_REF_CHUNK_CONCURRENCY,
             compute_hash=True,

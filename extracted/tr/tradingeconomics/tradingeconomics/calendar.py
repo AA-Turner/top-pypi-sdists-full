@@ -113,8 +113,6 @@ def getCalendarId(id=None, output_type=None):
 
     """
 
-    fn.setup_ssl_context()
-
     if id == None:
         linkAPI = "/calendar"
     else:
@@ -391,7 +389,7 @@ def getCalendarEvents(
     -------
             getCalendarEvents(output_type='df')
             getCalendarEvents(country='china', output_type='df')
-            getCalendarEvents(country=['china', 'canada'] output_type='dict')
+            getCalendarEvents(country=['china', 'canada'], output_type='dict')
 
     """
 

@@ -21,10 +21,11 @@ from __future__ import annotations
 import copy
 import difflib
 import logging
-from collections.abc import Callable, Iterable, Mapping, Sequence
-from contextvars import ContextVar
-from typing import Any, Literal
+import re
+from collections.abc import Callable, Iterable, Sequence
+from typing import Any, Literal, cast
 
+from adcp._idempotency import is_mutating
 from adcp.server._hooks import (
     PreValidationHookChain,
     PreValidationHookError,
@@ -40,29 +41,46 @@ from adcp.types import (
     unwrap_enum_value,
 )
 from adcp.types.error_narrowing import narrow_union_errors
+from adcp.validation import schema_validator as _schema_validator
 from adcp.validation._response_envelope import uses_task_status_envelope
-from adcp.validation.client_hooks import UnknownFieldPolicy, ValidationHookConfig
+from adcp.validation.client_hooks import (
+    DEFAULT_SERVER_RESPONSE_MAX_NODES,
+    UnknownFieldPolicy,
+    ValidationHookConfig,
+)
 from adcp.validation.envelope import DEFAULT_UNNEGOTIATED_ADCP_VERSION
 from adcp.validation.schema_loader import (
     get_mcp_schema,
+    get_schema_url,
     get_validator,
     list_validator_keys,
 )
+from adcp.validation.schema_validator import ValidationOutcome, count_payload_nodes
 
 logger = logging.getLogger(__name__)
 
-SchemaMode = Literal["compact", "defs", "inline"]
-"""Shape used for Pydantic-derived MCP input discovery schemas.
+SchemaMode = Literal["lean", "compact", "defs", "inline"]
+"""Shape of the MCP ``tools/list`` input schemas.
 
+``lean`` (the default) is ``compact`` with every optional object or array root
+field reduced to its type and description (a field some branch of the root
+rules requires keeps its schema), every description cut to its first
+sentence, and the published schema's URL in ``x-adcp-schema``. It keeps a
+typical sales agent's ``tools/list`` under AdCP's 128 KiB discovery target.
 ``compact`` keeps every top-level request field, required nested fields, and a
 small discovery floor while pruning optional nested detail. It retains only
-reachable local references. ``defs`` keeps the complete Pydantic schema with
-local references, and ``inline`` preserves the historical fully expanded
-shape for clients that do not resolve references.
+reachable local references. ``defs`` keeps the complete schema with local
+references, and ``inline`` preserves the historical fully expanded shape for
+clients that do not resolve references. The server validates every request
+against the exact bundled contract whatever the mode.
 """
 
-_SCHEMA_MODES: frozenset[str] = frozenset({"compact", "defs", "inline"})
-_SCHEMA_LITERAL_KEYS: frozenset[str] = frozenset({"const", "default", "examples"})
+_SCHEMA_MODES: frozenset[str] = frozenset({"lean", "compact", "defs", "inline"})
+#: Keywords whose value is not a schema: instances, and ``dependentRequired``'s
+#: map of property names to name lists. Copied untouched by every transform.
+_SCHEMA_LITERAL_KEYS: frozenset[str] = frozenset(
+    {"const", "default", "examples", "dependentRequired"}
+)
 #: Subschemas whose meaning inverts under compaction. Pruning only ever
 #: *loosens* a subschema (an optional nested field is dropped and re-admitted
 #: as ``true``), which is sound for a positive assertion but not for a negated
@@ -156,20 +174,23 @@ def _normalize_response_envelope(
 
     if method_name == "list_products":
         # The compact list response is a synchronous listed/unchanged union.
-        # Unlike the general task envelope, neither arm permits ``status``.
-        # A products-bearing response is unambiguously the listed arm, so keep
+        # Through AdCP 3.2 neither arm permits ``status``; from 3.3.0-beta.3 the
+        # response composes the protocol envelope, which requires it. A
+        # products-bearing response is unambiguously the listed arm, so keep
         # accepting the ergonomic handler shape that predates the explicit
         # outcome discriminator.
         if "outcome" not in result and "products" in result:
             result["outcome"] = "listed"
-        return
-    if (
-        uses_task_status_envelope(method_name)
-        and "status" not in result
-        and "task_id" not in result
-    ):
+    status_envelope = uses_task_status_envelope(method_name, adcp_version)
+    if status_envelope and "status" not in result and "task_id" not in result:
         if not (is_sync_media_buy_success and not _is_adcp_31_or_newer(adcp_version)):
             result["status"] = "completed"
+    elif not status_envelope and result.get("status") == "completed":
+        # The typed response models default ``status`` to ``completed`` (3.3
+        # requires it). The served release has none for this tool, so the
+        # model's default must not reach a closed 3.2.x root. Only the implied
+        # synchronous value goes; a submitted arm keeps its status.
+        del result["status"]
     if (
         method_name in {"get_products", "get_signals"}
         and "cache_scope" not in result
@@ -226,7 +247,16 @@ def _widen_media_buy_output_schema_for_legacy_statuses(
             continue
 
         status_schema = properties.get("status")
-        if not (isinstance(status_schema, dict) and status_schema.get("const") == "completed"):
+        if not isinstance(status_schema, dict):
+            continue
+        # ``completed`` is the marker that tells this arm from the submitted
+        # one, whichever way the generated arm spells it: as a default beside
+        # the protocol envelope's ``TaskStatus`` reference, which is what it
+        # carries since adcp#9302, or pinned as a ``completed`` const, which
+        # it carried before and would again if the schema ever narrowed it.
+        # An already-widened arm has neither and is skipped, so this is
+        # idempotent.
+        if "completed" not in {status_schema.get("const"), status_schema.get("default")}:
             continue
 
         if source_name is not None:
@@ -486,6 +516,79 @@ ADCP_TOOL_DEFINITIONS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "list_collections",
+        "description": "List a seller's collection cards (shows, creators, podcasts) by key or with filters, without products (AdCP 3.3, experimental media_buy.collection_catalog).",
+        "annotations": _RO,
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "account": {"type": "object"},
+                "collections": {"type": "array", "items": {"type": "object"}},
+                "filters": {"type": "object"},
+                "pagination": {"type": "object"},
+                "if_collections_version": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "list_proposals",
+        "description": "List the seller's current proposals and their lifecycle state for an account or opportunity (AdCP 3.3, experimental media_buy.open_opportunities).",
+        "annotations": _RO,
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "account": {"type": "object"},
+                "opportunity_ids": {"type": "array", "items": {"type": "string"}},
+                "media_buy_ids": {"type": "array", "items": {"type": "string"}},
+                "proposal_ids": {"type": "array", "items": {"type": "string"}},
+                "dispositions": {"type": "array", "items": {"type": "string"}},
+                "cursor": {"type": "string"},
+                "max_results": {"type": "integer"},
+            },
+            "required": ["account"],
+        },
+    },
+    {
+        "name": "report_media_buy_issue",
+        "description": "Report an urgent seller-side delivery, creative, safety or tracking issue on a media buy (AdCP 3.3).",
+        "annotations": _IDEMP,
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "account": {"type": "object"},
+                "media_buy_id": {"type": "string"},
+                "package_id": {"type": "string"},
+                "creative_id": {"type": "string"},
+                "severity": {"type": "string"},
+                "category": {"type": "string"},
+                "description": {"type": "string"},
+                "idempotency_key": {"type": "string"},
+            },
+            "required": [
+                "idempotency_key",
+                "account",
+                "media_buy_id",
+                "severity",
+                "category",
+                "description",
+            ],
+        },
+    },
+    {
+        "name": "get_media_buy_issue",
+        "description": "Read the acknowledgement and resolution status of a reported media-buy issue (AdCP 3.3).",
+        "annotations": _RO,
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "account": {"type": "object"},
+                "media_buy_id": {"type": "string"},
+                "issue_id": {"type": "string"},
+            },
+            "required": ["account", "media_buy_id", "issue_id"],
+        },
+    },
     # Signal Operations
     {
         "name": "get_signals",
@@ -539,6 +642,23 @@ ADCP_TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 "filters": {"type": "object"},
                 "pagination": {"type": "object"},
             },
+        },
+    },
+    {
+        "name": "request_account",
+        "description": "Request an advertiser account, or change an existing one by account_id (AdCP 3.3, experimental account.requests). The seller matches, creates or updates the account, possibly after review.",
+        "annotations": _IDEMP,
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "idempotency_key": {"type": "string"},
+                "account_id": {"type": "string"},
+                "request_id": {"type": "string"},
+                "revision": {"type": "integer"},
+                "brand": {"type": "object"},
+                "operator": {"type": "string"},
+            },
+            "required": ["idempotency_key"],
         },
     },
     {
@@ -2104,6 +2224,7 @@ def _generate_pydantic_schemas(
             GetCreativeFeaturesRequest,
             GetMediaBuyArtifactsRequest,
             GetMediaBuyDeliveryRequest,
+            GetMediaBuyIssueRequest,
             GetMediaBuysRequest,
             GetPlanAuditLogsRequest,
             GetPrincipalRequest,
@@ -2117,18 +2238,22 @@ def _generate_pydantic_schemas(
             ListAccountChangesRequest,
             ListAccountsRequest,
             ListCollectionListsRequest,
+            ListCollectionsRequest,
             ListContentStandardsRequest,
             ListCreativesRequest,
             ListProductsRequest,
             ListPropertyListsRequest,
+            ListProposalsRequest,
             ListTasksRequest,
             ListTransformersRequest,
             LogEventRequest,
             ProvidePerformanceFeedbackRequest,
             RefineProposalsRequest,
+            ReportMediaBuyIssueRequest,
             ReportPlanAdjustmentRequest,
             ReportPlanOutcomeRequest,
             ReportUsageRequest,
+            RequestAccountRequest,
             RequestProposalsRequest,
             SiGetOfferingRequest,
             SiInitiateSessionRequest,
@@ -2190,6 +2315,10 @@ def _generate_pydantic_schemas(
         "update_media_buy": UpdateMediaBuyRequest,
         "get_media_buy_delivery": GetMediaBuyDeliveryRequest,
         "get_media_buys": GetMediaBuysRequest,
+        "list_collections": ListCollectionsRequest,
+        "list_proposals": ListProposalsRequest,
+        "report_media_buy_issue": ReportMediaBuyIssueRequest,
+        "get_media_buy_issue": GetMediaBuyIssueRequest,
         "get_reporting_status": GetReportingStatusRequest,
         "sync_reporting_receipts": SyncReportingReceiptsRequest,
         "sync_reporting_status": SyncReportingStatusRequest,
@@ -2199,6 +2328,7 @@ def _generate_pydantic_schemas(
         # Account
         "list_account_changes": ListAccountChangesRequest,
         "list_accounts": ListAccountsRequest,
+        "request_account": RequestAccountRequest,
         "sync_accounts": SyncAccountsRequest,
         "get_account_financials": GetAccountFinancialsRequest,
         "report_usage": ReportUsageRequest,
@@ -2345,6 +2475,7 @@ def _generate_pydantic_output_schemas(
             GetCreativeFeaturesResponse,
             GetMediaBuyArtifactsResponse,
             GetMediaBuyDeliveryResponse,
+            GetMediaBuyIssueResponse,
             GetMediaBuysResponse,
             GetPlanAuditLogsResponse,
             GetPrincipalResponse,
@@ -2358,18 +2489,22 @@ def _generate_pydantic_output_schemas(
             ListAccountChangesResponse,
             ListAccountsResponse,
             ListCollectionListsResponse,
+            ListCollectionsResponse,
             ListContentStandardsResponse,
             ListCreativesResponse,
             ListProductsResponse,
             ListPropertyListsResponse,
+            ListProposalsResponse,
             ListTasksResponse,
             ListTransformersResponse,
             LogEventResponse,
             ProvidePerformanceFeedbackResponse,
             RefineProposalsResponse,
+            ReportMediaBuyIssueResponse,
             ReportPlanAdjustmentResponse,
             ReportPlanOutcomeResponse,
             ReportUsageResponse,
+            RequestAccountResponse,
             RequestProposalsResponse,
             SiGetOfferingResponse,
             SiInitiateSessionResponse,
@@ -2432,6 +2567,10 @@ def _generate_pydantic_output_schemas(
         "update_media_buy": UpdateMediaBuyResponse,
         "get_media_buy_delivery": GetMediaBuyDeliveryResponse,
         "get_media_buys": GetMediaBuysResponse,
+        "list_collections": ListCollectionsResponse,
+        "list_proposals": ListProposalsResponse,
+        "report_media_buy_issue": ReportMediaBuyIssueResponse,
+        "get_media_buy_issue": GetMediaBuyIssueResponse,
         "get_reporting_status": GetReportingStatusResponse,
         "sync_reporting_receipts": SyncReportingReceiptsResponse,
         "sync_reporting_status": SyncReportingStatusResponse,
@@ -2441,6 +2580,7 @@ def _generate_pydantic_output_schemas(
         # Account
         "list_account_changes": ListAccountChangesResponse,
         "list_accounts": ListAccountsResponse,
+        "request_account": RequestAccountResponse,
         "sync_accounts": SyncAccountsResponse,
         "get_account_financials": GetAccountFinancialsResponse,
         "report_usage": ReportUsageResponse,
@@ -2531,10 +2671,11 @@ def _generate_pydantic_output_schemas(
         if _widen_media_buy_output_schema_for_legacy_statuses(tool_name, schema):
             # Widening repoints an arm at a new definition, which strands the
             # one it was pointing at. Leaving it published is not just dead
-            # weight: the stranded twin still carries the narrow
-            # ``status: {"const": "completed"}``, so a client that resolves
-            # definitions by model name rather than by following ``$ref``
-            # would pick the shape this widening exists to replace.
+            # weight: the stranded twin still carries the un-widened
+            # ``status``, which admits no 3.0 lifecycle value, so a client
+            # that resolves definitions by model name rather than by
+            # following ``$ref`` would pick the shape this widening exists to
+            # replace.
             schema = _drop_unreachable_defs(schema)
         schemas[tool_name] = schema
 
@@ -2702,20 +2843,9 @@ def _resolve_handler_adcp_version(
     explicit_version: str | None,
 ) -> str | None:
     """Resolve one trusted server pin for both discovery and dispatch."""
-    if explicit_version is not None:
-        return explicit_version
-    if instance is None:
-        return None
-    getter = getattr(instance, "get_adcp_version", None)
-    if callable(getter):
-        try:
-            candidate = getter()
-        except Exception:
-            candidate = None
-        if isinstance(candidate, str):
-            return candidate
-    candidate = getattr(instance, "_adcp_version", None)
-    return candidate if isinstance(candidate, str) else None
+    from adcp.server.version_policy import handler_adcp_version_pin
+
+    return handler_adcp_version_pin(instance, explicit_version)
 
 
 #: Keywords whose value is a map of *names* to schemas rather than a schema.
@@ -2816,16 +2946,174 @@ def _compact_wire_schema(schema: dict[str, Any]) -> dict[str, Any]:
     return _drop_unreachable_defs(_prune_to_required_fields(_simplify_wire_schema(schema)))
 
 
+#: Root keywords whose arms can make a root field required.
+_ROOT_RULE_KEYS: tuple[str, ...] = ("allOf", "anyOf", "oneOf", "if", "then", "else")
+#: End of a description's first sentence: terminal punctuation followed by the
+#: start of another sentence, or by the end of the text.
+_SENTENCE_END = re.compile(r"[.!?](?=\s+[A-Z]|\s*$)")
+
+
+def _required_somewhere(
+    schema: Any, defs: dict[str, Any], *, _seen: frozenset[str] = frozenset()
+) -> set[str]:
+    """Root field names that ``schema`` or some branch of its root rules requires.
+
+    Reads ``required``, the targets of ``dependentRequired`` and array-valued
+    ``dependencies``, every arm of a root ``allOf`` / ``anyOf`` / ``oneOf``,
+    and both arms of a conditional, following local references. ``packages``
+    on ``create_media_buy`` is optional at the root but required by one arm
+    of its ``anyOf``, so it counts.
+    """
+    names: set[str] = set()
+    if not isinstance(schema, dict):
+        return names
+    required = schema.get("required")
+    if isinstance(required, list):
+        names.update(name for name in required if isinstance(name, str))
+    for key in ("dependentRequired", "dependencies"):
+        dependents = schema.get(key)
+        if isinstance(dependents, dict):
+            for targets in dependents.values():
+                if isinstance(targets, list):
+                    names.update(name for name in targets if isinstance(name, str))
+    ref = schema.get("$ref")
+    if isinstance(ref, str):
+        target = _local_definition_name(ref, whole=True)
+        if target is not None and target not in _seen and target in defs:
+            names |= _required_somewhere(defs[target], defs, _seen=_seen | {target})
+    for key in _ROOT_RULE_KEYS:
+        rule = schema.get(key)
+        for branch in rule if isinstance(rule, list) else [rule]:
+            names |= _required_somewhere(branch, defs, _seen=_seen)
+    return names
+
+
+def _resolved_definition(schema: dict[str, Any], defs: dict[str, Any]) -> dict[str, Any]:
+    """``schema``'s local ``$ref`` target when it is a bare reference, else itself."""
+    ref = schema.get("$ref")
+    target = _local_definition_name(ref, whole=True) if isinstance(ref, str) else None
+    definition = defs.get(target) if target is not None else None
+    return definition if isinstance(definition, dict) else schema
+
+
+def _is_scalar_list_schema(schema: Any, defs: dict[str, Any]) -> bool:
+    """An array whose items are scalars (``product_ids``, ``buyer_refs``)."""
+    if not isinstance(schema, dict):
+        return False
+    resolved = _resolved_definition(schema, defs)
+    kind = resolved.get("type")
+    if kind != "array" and not (isinstance(kind, list) and "array" in kind):
+        return False
+    return _is_scalar_discovery_schema(resolved.get("items"), defs)
+
+
+def _lean_root_field(schema: dict[str, Any], defs: dict[str, Any]) -> dict[str, Any]:
+    """An optional root field reduced to its JSON type and description.
+
+    Always an object, never the boolean schema ``true``: MCP clients such as
+    the TypeScript SDK refuse a ``tools/list`` whose root ``properties`` hold
+    a boolean.
+    """
+    resolved = _resolved_definition(schema, defs)
+    lean: dict[str, Any] = {}
+    kind = schema.get("type", resolved.get("type"))
+    if isinstance(kind, (str, list)):
+        lean["type"] = kind
+    description = schema.get("description", resolved.get("description"))
+    if isinstance(description, str):
+        lean["description"] = description
+    return lean
+
+
+def _first_sentence(text: str) -> str:
+    match = _SENTENCE_END.search(text)
+    return text[: match.end()] if match is not None else text
+
+
+#: Annotations a lean schema leaves out; none of them affects validation.
+_LEAN_DROPPED_ANNOTATIONS: frozenset[str] = frozenset({"title", "examples", "$comment"})
+
+
+def _lean_annotations(node: Any, *, names: bool = False) -> Any:
+    """Cut every ``description`` to its first sentence and drop other prose.
+
+    ``title``, ``examples`` and ``$comment`` are removed (the Pydantic path
+    still carries them). Property names (keys of :data:`_SCHEMA_MAP_KEYS`)
+    are names, not keywords, and literal values are instances; neither is
+    touched.
+    """
+    if isinstance(node, dict):
+        result: dict[str, Any] = {}
+        for key, value in node.items():
+            if not names:
+                if key in _LEAN_DROPPED_ANNOTATIONS:
+                    continue
+                if key == "description" and isinstance(value, str):
+                    result[key] = _first_sentence(value)
+                    continue
+                if key in _SCHEMA_LITERAL_KEYS or key == "enum":
+                    result[key] = value
+                    continue
+            result[key] = _lean_annotations(value, names=not names and key in _SCHEMA_MAP_KEYS)
+        return result
+    if isinstance(node, list):
+        return [_lean_annotations(item) for item in node]
+    return node
+
+
+def _lean_input_schema(
+    schema: dict[str, Any],
+    schema_url: str | None,
+    *,
+    also_keep: frozenset[str] = frozenset(),
+) -> dict[str, Any]:
+    """Bound a compact input schema to AdCP's discovery-size target.
+
+    Every root field keeps its name. A required field, a field some branch of
+    the root rules requires, and a scalar or scalar-list field keep their
+    schema; every other root field keeps only its JSON type and description,
+    so the definitions only it reached drop out. Descriptions are cut to
+    their first sentence, and ``title``, ``examples`` and ``$comment`` are
+    dropped. The result only loosens the compact schema: every
+    request the exact contract accepts still validates against it, and the
+    server validates against the exact contract. ``x-adcp-schema`` names the
+    published schema for a client that wants the full shape. ``also_keep``
+    names further root fields to keep whole.
+    """
+    raw_defs = schema.get("$defs")
+    defs = raw_defs if isinstance(raw_defs, dict) else {}
+    keep = _required_somewhere(schema, defs) | also_keep
+    result = dict(schema)
+    properties = schema.get("properties")
+    if isinstance(properties, dict):
+        result["properties"] = {
+            name: (
+                field
+                if name in keep
+                or not isinstance(field, dict)
+                or _is_scalar_discovery_schema(field, defs)
+                or _is_scalar_list_schema(field, defs)
+                else _lean_root_field(field, defs)
+            )
+            for name, field in properties.items()
+        }
+    if schema_url is not None:
+        result["x-adcp-schema"] = schema_url
+    return cast(dict[str, Any], _lean_annotations(_drop_unreachable_defs(result)))
+
+
 def _versioned_discovery_schema(
     tool_name: str,
     direction: Literal["request", "sync"],
     version: str,
     *,
     compact: bool,
+    lean: bool = False,
 ) -> dict[str, Any] | None:
     """The bundled wire schema a pinned server advertises, compact on request.
 
-    Both shapes are memoized with the loader state for ``version`` — see
+    ``lean`` applies :func:`_lean_input_schema` on top of compaction. Every
+    shape is memoized with the loader state for ``version`` — see
     :func:`adcp.validation.schema_loader.get_derived_mcp_schema` — so a
     per-request caller (the pre-auth agent-card route) pays the transform
     once, and a loader reset discards it with everything else.
@@ -2834,6 +3122,15 @@ def _versioned_discovery_schema(
         return get_mcp_schema(tool_name, direction, version=version)
     from adcp.validation.schema_loader import get_derived_mcp_schema
 
+    if lean:
+        schema_url = get_schema_url(tool_name, direction, version=version)
+        return get_derived_mcp_schema(
+            tool_name,
+            direction,
+            version=version,
+            derivation="lean",
+            derive=lambda schema: _lean_input_schema(_compact_wire_schema(schema), schema_url),
+        )
     return get_derived_mcp_schema(
         tool_name,
         direction,
@@ -2841,6 +3138,34 @@ def _versioned_discovery_schema(
         derivation="compact",
         derive=_compact_wire_schema,
     )
+
+
+#: Lean input schemas of the unpinned (current-model) surface, per tool. The
+#: compact registry they derive from is built once per process.
+_LEAN_SCHEMAS: dict[str, dict[str, Any]] = {}
+
+
+def _unpinned_lean_input_schema(name: str, compact: dict[str, Any]) -> dict[str, Any]:
+    """:func:`_lean_input_schema` of a current-model compact input schema.
+
+    A Pydantic request model does not carry the wire schema's root rules
+    (``create_media_buy`` requires ``packages`` in one ``anyOf`` arm), so the
+    packaged release's wire schema also says which root fields to keep whole.
+    """
+    cached = _LEAN_SCHEMAS.get(name)
+    if cached is None:
+        # The compact wire schema, so both paths keep the same root fields.
+        wire = get_mcp_schema(name, "request")
+        also_keep: frozenset[str] = frozenset()
+        if isinstance(wire, dict):
+            compact_wire = _compact_wire_schema(wire)
+            wire_defs = compact_wire.get("$defs")
+            also_keep = frozenset(
+                _required_somewhere(compact_wire, wire_defs if isinstance(wire_defs, dict) else {})
+            )
+        cached = _lean_input_schema(compact, get_schema_url(name, "request"), also_keep=also_keep)
+        _LEAN_SCHEMAS[name] = cached
+    return copy.deepcopy(cached)
 
 
 #: Non-compact schemas, memoized per (kind, mode, tool). The compact path
@@ -2881,7 +3206,8 @@ def get_tools_for_handler(
     *,
     advertise_all: bool = False,
     adcp_version: str | None = None,
-    schema_mode: SchemaMode = "compact",
+    schema_mode: SchemaMode = "lean",
+    advertise_output_schemas: bool = False,
     _include_schemas: bool = True,
 ) -> list[dict[str, Any]]:
     """Return tool definitions the handler will actually answer.
@@ -2917,20 +3243,35 @@ def get_tools_for_handler(
         adcp_version: Trusted server protocol pin used to select request and
             response schemas. When omitted for an instance, the handler's
             ``get_adcp_version()`` / ``_adcp_version`` pin is used when
-            available. Class-only introspection retains the current generated
-            model surface.
-        schema_mode: Pydantic-derived input discovery shape. ``"compact"``
-            (default) keeps every root request field, required nested fields,
-            scalar optionals, and protected mutation surfaces; ``"defs"``
-            keeps the complete schema with local references, and ``"inline"``
-            preserves the historical fully expanded schema. Both non-default
-            modes regenerate input *and* output schemas on every call with no
-            memoization — seconds per construction for a 13-tool handler —
-            where ``"compact"`` reads the memoized registry.
-            A version-pinned handler advertises the bundled wire schemas of
-            that release: compacted by the same rules under ``"compact"``,
-            and exact — complete local ``$defs`` — under ``"defs"`` and
-            ``"inline"``.
+            available. The transport factories pass the newest of a server's
+            ``supported_versions`` here when it has no pin of its own, so
+            discovery describes the release its handlers run on. Class-only
+            introspection retains the current generated model surface.
+        schema_mode: Input discovery shape (see :data:`SchemaMode`).
+            ``"lean"`` (default) is ``"compact"`` with optional object and
+            array root fields reduced to their type and description (a field
+            some branch of the root rules requires keeps its schema),
+            descriptions cut to their first sentence, and the published
+            schema URL in ``x-adcp-schema``; it keeps a typical sales agent's
+            ``tools/list`` under AdCP's 128 KiB discovery target.
+            ``"compact"`` keeps every root request field, required nested
+            fields, scalar optionals, and protected mutation surfaces;
+            ``"defs"`` keeps the complete schema with local references, and
+            ``"inline"`` preserves the historical fully expanded schema.
+            ``"defs"`` and ``"inline"`` regenerate input *and* output schemas
+            on every call with no memoization — seconds per construction for
+            a 13-tool handler — where ``"lean"`` and ``"compact"`` read
+            memoized registries. A version-pinned handler (an
+            ``adcp_version`` pin, or the newest of its ``supported_versions``)
+            advertises the bundled wire schemas of that release: reduced by
+            the same rules under ``"lean"`` and ``"compact"``, and exact —
+            complete local ``$defs`` — under ``"defs"`` and ``"inline"``.
+        advertise_output_schemas: Include each tool's ``outputSchema``.
+            Off by default: MCP makes it optional, AdCP asks agents not to
+            publish response schemas in ``tools/list``, and it was nearly
+            half of a sales agent's listing. Results still travel as
+            ``structuredContent`` either way. Under ``"lean"`` an advertised
+            output schema has the ``"compact"`` shape.
 
     Returns:
         Filtered list of tool definitions.
@@ -3003,13 +3344,22 @@ def get_tools_for_handler(
         # startup compact. Public definitions remain ordinary independently
         # mutable JSON values, matching the pre-memoization behavior.
         definitions = [_copy_json_without_aliases(tool) for tool in selected]
-        if schema_mode != "compact":
+        if schema_mode == "lean":
+            for definition in definitions:
+                compact_input = definition.get("inputSchema")
+                if isinstance(compact_input, dict):
+                    definition["inputSchema"] = _unpinned_lean_input_schema(
+                        definition["name"], compact_input
+                    )
+        elif schema_mode != "compact":
             names = [definition["name"] for definition in definitions]
             alternate_inputs = _alternate_schemas("input", names, schema_mode)
             # Outputs follow the same mode. They used to be inlined
             # unconditionally, which is what made a 13-tool seller advertise a
             # 24 MB tools/list while its input schemas were 15 KB each.
-            alternate_outputs = _alternate_schemas("output", names, schema_mode)
+            alternate_outputs = (
+                _alternate_schemas("output", names, schema_mode) if advertise_output_schemas else {}
+            )
             for definition in definitions:
                 alternate = alternate_inputs.get(definition["name"])
                 if alternate is not None:
@@ -3033,6 +3383,8 @@ def get_tools_for_handler(
 
                 definition["inputSchema"] = feed_schema("request")
                 definition["outputSchema"] = feed_schema("sync")
+            if not advertise_output_schemas:
+                definition.pop("outputSchema", None)
         return definitions
 
     if not list_validator_keys(version=resolved_version):
@@ -3045,12 +3397,12 @@ def get_tools_for_handler(
     # also removes tools absent from that release (for example, the compact
     # 3.2 lifecycle on a 3.1 endpoint) instead of leaking the process-global
     # current-model surface into tools/list.
-    compact = schema_mode == "compact"
+    compact = schema_mode in {"lean", "compact"}
     versioned: list[dict[str, Any]] = []
     for tool in selected:
         name = tool["name"]
         input_schema = _versioned_discovery_schema(
-            name, "request", resolved_version, compact=compact
+            name, "request", resolved_version, compact=compact, lean=schema_mode == "lean"
         )
         if input_schema is None:
             continue
@@ -3067,7 +3419,8 @@ def get_tools_for_handler(
             from adcp.reporting.receipts.wire import receipt_schema
 
             definition["inputSchema"] = receipt_schema("request", version=resolved_version)
-            definition["outputSchema"] = receipt_schema("sync", version=resolved_version)
+            if advertise_output_schemas:
+                definition["outputSchema"] = receipt_schema("sync", version=resolved_version)
             versioned.append(definition)
             continue
         if (
@@ -3077,16 +3430,19 @@ def get_tools_for_handler(
             from adcp.reporting.feed.request import feed_schema
 
             definition["inputSchema"] = feed_schema("request", version=resolved_version)
-            definition["outputSchema"] = feed_schema("sync", version=resolved_version)
+            if advertise_output_schemas:
+                definition["outputSchema"] = feed_schema("sync", version=resolved_version)
             versioned.append(definition)
             continue
         definition["inputSchema"] = input_schema
-        output_schema = _versioned_discovery_schema(name, "sync", resolved_version, compact=compact)
+        output_schema = (
+            _versioned_discovery_schema(name, "sync", resolved_version, compact=compact)
+            if advertise_output_schemas
+            else None
+        )
         if output_schema is not None:
             output_schema.setdefault("type", "object")
             definition["outputSchema"] = output_schema
-        else:
-            definition.pop("outputSchema", None)
         versioned.append(definition)
     return versioned
 
@@ -3240,6 +3596,62 @@ def _apply_unknown_field_policy(
     )
 
 
+def _handler_runs_adcp_33(application_version: str | None) -> bool:
+    """Whether the handler runs on AdCP 3.3 or later, where 3.3 seller rules apply.
+
+    Gates ``changed_paths`` on ``list_account_changes`` and the
+    ``creative_start_policy`` check on ``control_media_buy``.
+    """
+    from adcp._version import normalize_to_release_precision
+
+    if application_version is None:
+        return True
+    try:
+        release = normalize_to_release_precision(application_version)
+        major, minor = release.split("-", 1)[0].split(".")[:2]
+        return (int(major), int(minor)) >= (3, 3)
+    except (TypeError, ValueError):
+        return True
+
+
+def _project_account_change_feed(
+    result: Any, ctx: ToolContext, application_version: str | None
+) -> Any:
+    """Project a ``list_account_changes`` page for the caller (#1647).
+
+    Records lose ``idempotency_key`` unless the caller originated them, and a
+    page carrying an ``adcp`` / ``seller_operator`` record without
+    ``changed_paths`` is refused rather than served.
+    """
+    from adcp.account_change_feed import (
+        AccountChangeRecordError,
+        project_list_account_changes_response,
+    )
+
+    try:
+        return project_list_account_changes_response(
+            result,
+            reader=ctx,
+            require_changed_paths=_handler_runs_adcp_33(application_version),
+        )
+    except AccountChangeRecordError as exc:
+        from adcp.exceptions import ADCPTaskError
+        from adcp.types import Error
+
+        logger.error("list_account_changes handler returned a non-conformant record: %s", exc)
+        raise ADCPTaskError(
+            operation="list_account_changes",
+            errors=[
+                Error(
+                    code="VALIDATION_ERROR",
+                    field=exc.pointer or None,
+                    message=f"list_account_changes response failed validation: {exc}",
+                    details={"tool": "list_account_changes", "side": "response"},
+                )
+            ],
+        ) from exc
+
+
 def _creative_capabilities_for_handler(handler: Any) -> Any:
     """Return deterministic server-owned creative capability evidence.
 
@@ -3264,26 +3676,71 @@ def _creative_capabilities_for_handler(handler: Any) -> Any:
     return getattr(handler, "_framework_adcp_capabilities", None)
 
 
-# Tools whose handlers receive the as-supplied request on
-# ``ToolContext.raw_request``: the spec defines hashes over these requests'
-# supplied bytes (``plan_hash`` over each ``sync_plans`` plan, and the governed
-# ``payload`` a ``check_governance`` token binds).
-_RAW_REQUEST_TOOLS = frozenset({"sync_plans", "check_governance"})
+def mark_not_applied(exc: BaseException) -> None:
+    """Set ``mutation_outcome='not_applied'`` on a pre-commit rejection.
 
-# Set by the transports' skill-middleware composer
-# (``adcp.server.serve._dispatch_with_middleware``) to the request as it
-# arrived, before any middleware can rewrite the shared params dict in place.
-# ``call_tool`` prefers it over its own params when the tool name matches.
-_RAW_REQUEST_SNAPSHOT: ContextVar[tuple[str, dict[str, Any]] | None] = ContextVar(
-    "adcp_raw_request_snapshot", default=None
-)
+    For a structured error the framework raised before a mutating handler
+    ran (schema and model validation, version gates, pre-validation hooks):
+    AdCP 3.3 lets a seller claim ``not_applied`` only with pre-commit
+    evidence, which a rejection that never reached the handler is. A value
+    the raise already states is kept; any other exception (a crash the
+    catch-all turns into ``INTERNAL_ERROR``) is left without a claim.
+    """
+    from adcp.decisioning.types import AdcpError
+    from adcp.exceptions import ADCPTaskError
+
+    if isinstance(exc, AdcpError):
+        if exc.mutation_outcome is None:
+            exc.mutation_outcome = "not_applied"
+    elif isinstance(exc, ADCPTaskError):
+        for entry in exc.errors:
+            if isinstance(entry, dict):
+                entry.setdefault("mutation_outcome", "not_applied")
+            elif hasattr(entry, "mutation_outcome") and entry.mutation_outcome is None:
+                entry.mutation_outcome = "not_applied"
+        # ``error_info`` is cached from the entries as they were at __init__.
+        exc.__dict__.pop("error_info", None)
 
 
-def _snapshot_raw_request(tool_name: str, params: Any) -> dict[str, Any] | None:
-    """Return a private deep copy of ``params`` when ``tool_name`` gets one."""
-    if tool_name not in _RAW_REQUEST_TOOLS or not isinstance(params, Mapping):
+def _validate_own_response(
+    method_name: str,
+    payload: dict[str, Any],
+    *,
+    version: str | None,
+    budget: int | None,
+    stage: str,
+) -> ValidationOutcome | None:
+    """Validate a response this server built, within its node budget.
+
+    The validator's fixed ``DEFAULT_MAX_PAYLOAD_NODES`` cap guards against a
+    hostile peer making ``iter_errors`` walk a huge payload. A server checking
+    what it is about to send is not parsing hostile input, so refusing a large
+    valid response there only denies the buyer a correct answer. Under
+    ``budget`` the response is validated in full, so strict mode still refuses
+    any schema violation. At or over it, validation would block the event loop
+    for too long; the response is sent unvalidated and the skip is logged at
+    ERROR so it is never silent. Returns ``None`` for that case.
+    """
+    if budget is not None and count_payload_nodes(payload, budget) >= budget:
+        logger.error(
+            "Schema validation skipped (%s) for %s: the response is at least %d JSON"
+            " nodes, the server's validation budget, and was sent without schema"
+            " validation. Page or trim the response, or raise"
+            " ValidationHookConfig.server_response_max_nodes (None validates every"
+            " response in full).",
+            stage,
+            method_name,
+            budget,
+            extra={
+                "adcp_validation": "response_over_budget",
+                "adcp_tool": method_name,
+                "adcp_validation_budget": budget,
+            },
+        )
         return None
-    return copy.deepcopy(dict(params))
+    return _schema_validator.validate_response(
+        method_name, payload, version=version, max_nodes=None
+    )
 
 
 def create_tool_caller(
@@ -3295,6 +3752,7 @@ def create_tool_caller(
     default_unnegotiated_adcp_version: str | None = DEFAULT_UNNEGOTIATED_ADCP_VERSION,
     response_enhancer: ResponseEnhancer | None = None,
     supported_versions: Sequence[str] | None = None,
+    adcp_version: str | None = None,
 ) -> Callable[..., Any]:
     """Create a tool caller function for an ADCP handler method.
 
@@ -3375,6 +3833,21 @@ def create_tool_caller(
             applied to every successful response after context echo and
             before schema validation. See :data:`ResponseEnhancer` for the
             two supported arities and the failure/idempotency semantics.
+        supported_versions: Wire versions this server serves; buyers
+            claiming another version are refused. See
+            :func:`adcp.server.version_policy.resolve_supported_versions`.
+        adcp_version: Trusted server pin. Defaults to the handler's own
+            ``get_adcp_version()`` / ``_adcp_version`` pin.
+
+    **Application version.** The handler runs on one release: the server's
+    pin, else the newest of ``supported_versions``, else the release
+    packaged with the SDK (see
+    :func:`adcp.server.version_policy.resolve_application_adcp_version`).
+    A buyer's request is converted from its wire version to that release
+    before validation and typed parsing, and the handler's response is
+    converted back to the buyer's version. ``ToolContext.resolved_adcp_version``
+    keeps the buyer's version; ``ToolContext.application_adcp_version`` is
+    the handler's.
 
     Returns:
         Async callable ``call_tool(params, context=None)``. The ``context``
@@ -3387,6 +3860,7 @@ def create_tool_caller(
     """
     from pydantic import ValidationError
 
+    from adcp._creative_start_policy import refuse_undeclared_creative_start_policy
     from adcp._version import normalize_to_release_precision
     from adcp.canonical_formats import (
         CanonicalFormatLegacyResolutionError,
@@ -3407,6 +3881,7 @@ def create_tool_caller(
         log_conversion_summary,
     )
     from adcp.exceptions import ADCPFeatureUnsupportedError, ADCPTaskError
+    from adcp.platform_ids import _dual_emit_platform_ids
     from adcp.server._creative_batch import (
         normalize_lenient_creative_batch,
         partial_creative_batch,
@@ -3421,11 +3896,10 @@ def create_tool_caller(
         detect_wire_version,
     )
     from adcp.validation.schema_errors import build_adcp_validation_error_payload
-    from adcp.validation.schema_loader import Direction
+    from adcp.validation.schema_loader import Direction, get_portable_schema
     from adcp.validation.schema_validator import (
         format_issues,
         validate_request,
-        validate_response,
     )
 
     adopter_method_name = {
@@ -3449,6 +3923,11 @@ def create_tool_caller(
     # ``createAdcpServer`` is the same: validation is an explicit opt-in.
     request_mode = validation.requests if validation is not None else None
     response_mode = validation.responses if validation is not None else None
+    response_node_budget = (
+        validation.server_response_max_nodes
+        if validation is not None
+        else DEFAULT_SERVER_RESPONSE_MAX_NODES
+    )
     unknown_field_policy = _normalize_unknown_field_policy(
         validation.unknown_fields if validation is not None else None
     )
@@ -3459,8 +3938,15 @@ def create_tool_caller(
     )
     accepted_versions = selected_versions or SUPPORTED_WIRE_VERSIONS
     from adcp._version import resolve_adcp_version_alias
+    from adcp.compat.versions import is_convertible_version
+    from adcp.server.version_policy import resolve_application_adcp_version
 
     served_contracts = {resolve_adcp_version_alias(version) for version in accepted_versions}
+    # The release the handler runs on. Requests are converted to it and
+    # responses from it; wire-side validation keeps the buyer's version.
+    application_version = resolve_application_adcp_version(
+        handler, adcp_version=adcp_version, supported_versions=selected_versions
+    )
 
     def unsupported_version_error(exc: UnsupportedVersionError) -> ADCPTaskError:
         return ADCPTaskError(
@@ -3494,6 +3980,28 @@ def create_tool_caller(
                 loss_log_level=logging.DEBUG,
             )
         except ADCPFeatureUnsupportedError as exc:
+            if (
+                direction == "request"
+                and not isinstance(exc, ADCPVersionConversionError)
+                and get_portable_schema(method_name, "request", version=source_version) is None
+            ):
+                # The caller's release does not define this task (list_proposals
+                # or list_collections for a 3.2 caller). Its version is
+                # supported; the task is not, which the spec reports as
+                # UNSUPPORTED_FEATURE (list_collections requires it).
+                raise ADCPTaskError(
+                    operation=method_name,
+                    errors=[
+                        Error(
+                            code="UNSUPPORTED_FEATURE",
+                            message=(
+                                f"{method_name} is not defined in AdCP {source_version}; "
+                                "negotiate a release that defines it"
+                            ),
+                            details={"task": method_name, "adcp_version": source_version},
+                        )
+                    ],
+                ) from exc
             details = None
             if isinstance(exc, ADCPVersionConversionError):
                 details = {
@@ -3521,22 +4029,27 @@ def create_tool_caller(
         )
         return converted
 
+    mutating = is_mutating(method_name)
+
     async def call_tool(params: dict[str, Any], context: ToolContext | None = None) -> Any:
+        if not mutating:
+            return await _call_tool(params, context, None)
+        dispatched = [False]
+        try:
+            return await _call_tool(params, context, dispatched)
+        except Exception as exc:
+            if not dispatched[0]:
+                # Rejected before the handler ran: no write was attempted.
+                mark_not_applied(exc)
+            raise
+
+    async def _call_tool(
+        params: dict[str, Any], context: ToolContext | None, dispatched: list[bool] | None
+    ) -> Any:
         ctx = context if context is not None else ToolContext()
+        ctx.application_adcp_version = application_version
 
         raw_params = params  # Preserve original wire params for context echo.
-        # Governance hashes (plan_hash, authorized_payload_hash) are defined
-        # over the request as supplied. Hand the handler a private copy taken
-        # before skill middleware, hooks, conversion, unknown-field handling or
-        # model defaults touch it (#1852). Always assign so a reused context
-        # never carries a previous call's request.
-        transport_snapshot = _RAW_REQUEST_SNAPSHOT.get()
-        if transport_snapshot is not None and transport_snapshot[0] == method_name:
-            # Taken before skill middleware ran; copy again so the handler's
-            # copy is private even if middleware retried the call.
-            ctx.raw_request = copy.deepcopy(transport_snapshot[1])
-        else:
-            ctx.raw_request = _snapshot_raw_request(method_name, params)
 
         if frozen_reporting_feed and params.get("view") == "periods":
             from adcp.reporting.feed.errors import ReportingFeedError
@@ -3675,12 +4188,11 @@ def create_tool_caller(
         if wire_version is None:
             wire_version = default_unnegotiated_adcp_version
         if selected_versions is not None:
-            # A2A's unpinned default is the packaged contract. Legacy shape
-            # probes and omitted envelopes must obey the same selected set as
-            # explicit version claims, even when schema validation is off.
-            from adcp._version import resolve_adcp_version
-
-            effective_version = wire_version or resolve_adcp_version(None)
+            # An omitted A2A envelope is served as the application release.
+            # Legacy shape probes and omitted envelopes must obey the same
+            # selected set as explicit version claims, even when schema
+            # validation is off.
+            effective_version = wire_version or application_version
             effective_version = resolve_adcp_version_alias(
                 normalize_to_release_precision(effective_version)
             )
@@ -3701,10 +4213,10 @@ def create_tool_caller(
         ctx.resolved_adcp_version = wire_version
 
         if pinned_reporting_status:
-            from adcp._version import is_adcp_version_at_least, resolve_adcp_version
+            from adcp._version import is_adcp_version_at_least
 
-            mounted_version = default_unnegotiated_adcp_version or resolve_adcp_version(None)
-            requested_version = wire_version or resolve_adcp_version(None)
+            mounted_version = default_unnegotiated_adcp_version or application_version
+            requested_version = wire_version or application_version
             if is_adcp_version_at_least(mounted_version, "3.2-rc.6") != is_adcp_version_at_least(
                 requested_version, "3.2-rc.6"
             ):
@@ -3795,24 +4307,29 @@ def create_tool_caller(
                     phase="request",
                     exception=exc,
                 ) from exc
-            # Adapter output is validated against the SDK pin
+            # Adapter output is validated against the application release
             # (catches translator bugs with v3 field paths). The
             # ``post_adapter_validator_version`` name documents
             # which side of the adapter this value plays.
-            post_adapter_validator_version: str | None = None
+            post_adapter_validator_version: str | None = application_version
         else:
             post_adapter_validator_version = wire_version
-        response_validator_version = None if legacy_adapter is not None else wire_version
+        # A legacy buyer's response is validated in the application shape
+        # before the adapter rewrites it. An omitted A2A envelope is served
+        # as the application release.
+        response_validator_version = (
+            application_version if legacy_adapter is not None else wire_version
+        ) or application_version
 
-        from adcp._version import resolve_adcp_version
-
-        application_version = resolve_adcp_version(None)
         convert_minor_version = (
             legacy_adapter is None
             and wire_version is not None
-            and wire_version != application_version
+            and resolve_adcp_version_alias(normalize_to_release_precision(wire_version))
+            != application_version
             and wire_version.startswith("3.")
-            and "-" not in wire_version
+            and is_convertible_version(wire_version)
+            # A frozen historical prerelease mount serves its own contract.
+            and is_convertible_version(application_version)
             and method_name != "sync_reporting_receipts"
             and not frozen_reporting_feed
         )
@@ -3844,7 +4361,7 @@ def create_tool_caller(
                 source_version=wire_version,
                 target_version=application_version,
             ).payload
-            post_adapter_validator_version = None
+            post_adapter_validator_version = application_version
             ctx.metadata[CONVERSION_METADATA_KEY] = {"wire_version": wire_version, "losses": []}
 
         if (
@@ -4036,6 +4553,10 @@ def create_tool_caller(
                         )
                     ],
                 ) from exc
+        if method_name == "control_media_buy" and _handler_runs_adcp_33(application_version):
+            # A seller without media_buy.features.creative_start_policy must
+            # refuse an opted-in package before mutation (#1869).
+            await refuse_undeclared_creative_start_policy(handler, call_params, ctx)
         result: Any
         token = partial_creative_batch.set(creative_batch)
         hash_token = _CREATIVE_BATCH_HASH_SOURCE.set(
@@ -4047,12 +4568,16 @@ def create_tool_caller(
             if all_creatives_rejected:
                 result = {"creatives": [], "dry_run": bool(params.get("dry_run"))}
             else:
+                if dispatched is not None:
+                    dispatched[0] = True
                 result = await method(call_params, ctx)
         finally:
             _CREATIVE_BATCH_HASH_SOURCE.reset(hash_token)
             partial_creative_batch.reset(token)
         if creative_batch is not None:
             creative_batch.merge(result)
+        if method_name == "list_account_changes":
+            result = _project_account_change_feed(result, ctx, application_version)
         if method_name == "get_adcp_capabilities":
             if isinstance(result, dict):
                 from adcp.canonical_formats.dialect import canonical_creatives_capability
@@ -4144,6 +4669,18 @@ def create_tool_caller(
                     application_version if convert_minor_version else response_validator_version
                 ),
             )
+            if "adcp_error" not in result:
+                # AdCP 3.3 dual emission of event source and audience platform
+                # IDs, projected for the release the caller is served (#1639).
+                try:
+                    _dual_emit_platform_ids(
+                        method_name, result, adcp_version=wire_version or application_version
+                    )
+                except ValueError as exc:
+                    raise ADCPTaskError(
+                        operation=method_name,
+                        errors=[Error(code="INTERNAL_ERROR", message=str(exc))],
+                    ) from exc
             inject_context(raw_params, result)
             # Run the seller's response enhancer AFTER ``inject_context``
             # (so it sees the credential-stripped echo envelope and can't
@@ -4167,6 +4704,36 @@ def create_tool_caller(
             and isinstance(result, dict)
             and "adcp_error" not in result
         ):
+            # The handler answers in the application release. Check that
+            # contract before converting, so a response the handler's own
+            # schema refuses is reported against the handler's field paths
+            # rather than silently projected for the buyer.
+            if response_mode is not None and response_mode != "off":
+                application_outcome = _validate_own_response(
+                    method_name,
+                    result,
+                    version=application_version,
+                    budget=response_node_budget,
+                    stage="application response",
+                )
+                if application_outcome is not None and not application_outcome.valid:
+                    logger.warning(
+                        "Schema validation warning (application response, %s) for %s: %s",
+                        application_version,
+                        method_name,
+                        format_issues(application_outcome.issues),
+                    )
+                    if response_mode == "strict":
+                        raise ADCPTaskError(
+                            operation=method_name,
+                            errors=[
+                                Error(
+                                    **build_adcp_validation_error_payload(
+                                        method_name, "response", application_outcome.issues
+                                    )
+                                )
+                            ],
+                        )
             response_direction = result.get("status")
             converted = convert_version_payload(
                 result,
@@ -4190,9 +4757,15 @@ def create_tool_caller(
             # per-tool response schema would false-positive on it and
             # convert a real protocol error into a fake VALIDATION_ERROR.
             if "adcp_error" not in result:
-                outcome = validate_response(method_name, result, version=response_validator_version)
-                if not outcome.valid:
-                    summary = format_issues(outcome.issues)
+                response_outcome = _validate_own_response(
+                    method_name,
+                    result,
+                    version=response_validator_version,
+                    budget=response_node_budget,
+                    stage="response",
+                )
+                if response_outcome is not None and not response_outcome.valid:
+                    summary = format_issues(response_outcome.issues)
                     logger.warning(
                         "Schema validation warning (response) for %s: %s",
                         method_name,
@@ -4200,7 +4773,7 @@ def create_tool_caller(
                     )
                     if response_mode == "strict":
                         payload = build_adcp_validation_error_payload(
-                            method_name, "response", outcome.issues
+                            method_name, "response", response_outcome.issues
                         )
                         raise ADCPTaskError(
                             operation=method_name,
@@ -4253,7 +4826,8 @@ class MCPToolSet:
         response_enhancer: ResponseEnhancer | None = None,
         supported_versions: Sequence[str] | None = None,
         adcp_version: str | None = None,
-        schema_mode: SchemaMode = "compact",
+        schema_mode: SchemaMode = "lean",
+        advertise_output_schemas: bool = False,
     ):
         """Create tool set from handler.
 
@@ -4273,21 +4847,27 @@ class MCPToolSet:
             response_enhancer: Optional server-wide :data:`ResponseEnhancer`
                 applied to every successful response. See
                 :func:`create_tool_caller`.
-            schema_mode: Pydantic-derived input discovery shape. See
+            schema_mode: Input discovery shape. See
                 :func:`get_tools_for_handler`.
+            advertise_output_schemas: Include each tool's ``outputSchema``
+                in ``tool_definitions``. See :func:`get_tools_for_handler`.
         """
         self.handler = handler
         resolved_adcp_version = _resolve_handler_adcp_version(handler, adcp_version)
-        from adcp.server.version_policy import resolve_supported_versions
+        from adcp.server.version_policy import default_adcp_version, resolve_supported_versions
 
         supported_versions = resolve_supported_versions(
             supported_versions, handler=handler, adcp_version=resolved_adcp_version
         )
+        # Discovery describes the release the handlers run on: the pin, else
+        # the newest of ``supported_versions`` (the application version, as
+        # ``create_tool_caller`` resolves it), else the packaged release.
         self._filtered_definitions = get_tools_for_handler(
             handler,
             advertise_all=advertise_all,
-            adcp_version=resolved_adcp_version,
+            adcp_version=default_adcp_version(resolved_adcp_version, supported_versions),
             schema_mode=schema_mode,
+            advertise_output_schemas=advertise_output_schemas,
         )
         # Adopters who wire ``tool_definitions`` into their own
         # ``@server.list_tools()`` never reach ``create_mcp_server``, so this
@@ -4311,6 +4891,7 @@ class MCPToolSet:
                 pre_validation_hook=hook,
                 response_enhancer=response_enhancer,
                 supported_versions=supported_versions,
+                adcp_version=resolved_adcp_version,
                 default_unnegotiated_adcp_version=(
                     resolved_adcp_version or DEFAULT_UNNEGOTIATED_ADCP_VERSION
                 ),
@@ -4352,7 +4933,8 @@ def create_mcp_tools(
     response_enhancer: ResponseEnhancer | None = None,
     supported_versions: Sequence[str] | None = None,
     adcp_version: str | None = None,
-    schema_mode: SchemaMode = "compact",
+    schema_mode: SchemaMode = "lean",
+    advertise_output_schemas: bool = False,
 ) -> MCPToolSet:
     """Create MCP tools from an ADCP handler.
 
@@ -4397,10 +4979,14 @@ def create_mcp_tools(
         adcp_version: Trusted server protocol pin for version-scoped
             ``tools/list`` schemas. Decorator-built handlers carry this pin
             automatically; class-based handlers can pass it here.
-        schema_mode: Pydantic-derived input discovery shape. ``"compact"``
-            is bounded and complete at the request root; use ``"defs"`` for
-            the full referenced schema or ``"inline"`` for legacy clients
-            that do not resolve local JSON Schema references.
+        schema_mode: Input discovery shape. ``"lean"`` (default) keeps
+            ``tools/list`` under AdCP's 128 KiB target; ``"compact"`` keeps
+            each optional root field's bounded schema; use ``"defs"`` for the
+            full referenced schema or ``"inline"`` for legacy clients that
+            do not resolve local JSON Schema references. See
+            :func:`get_tools_for_handler`.
+        advertise_output_schemas: Include each tool's ``outputSchema``.
+            Off by default; see :func:`get_tools_for_handler`.
 
     Returns:
         MCPToolSet with tool definitions and handlers.
@@ -4414,4 +5000,5 @@ def create_mcp_tools(
         supported_versions=supported_versions,
         adcp_version=adcp_version,
         schema_mode=schema_mode,
+        advertise_output_schemas=advertise_output_schemas,
     )

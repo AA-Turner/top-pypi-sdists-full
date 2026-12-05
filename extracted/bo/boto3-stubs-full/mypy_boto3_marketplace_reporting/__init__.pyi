@@ -11,16 +11,20 @@ Usage::
     from boto3.session import Session
     from mypy_boto3_marketplace_reporting import (
         Client,
+        ListDataSubscriptionsPaginator,
         MarketplaceReportingServiceClient,
     )
 
     session = Session()
     client: MarketplaceReportingServiceClient = session.client("marketplace-reporting")
+
+    list_data_subscriptions_paginator: ListDataSubscriptionsPaginator = client.get_paginator("list_data_subscriptions")
     ```
 """
 
 from .client import MarketplaceReportingServiceClient
+from .paginator import ListDataSubscriptionsPaginator
 
 Client = MarketplaceReportingServiceClient
 
-__all__ = ("Client", "MarketplaceReportingServiceClient")
+__all__ = ("Client", "ListDataSubscriptionsPaginator", "MarketplaceReportingServiceClient")

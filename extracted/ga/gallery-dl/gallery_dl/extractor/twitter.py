@@ -90,7 +90,6 @@ class TwitterExtractor(Extractor):
 
     def items(self):
         self.login()
-        metadata = self.metadata()
         seen_tweets = set() if self.config("unique", True) else None
 
         if self.twitpic:
@@ -140,7 +139,6 @@ class TwitterExtractor(Extractor):
                 continue
 
             tdata = self._transform_tweet(tweet)
-            tdata.update(metadata)
             tdata["count"] = len(files)
             yield Message.Directory, "", tdata
 
@@ -489,11 +487,7 @@ class TwitterExtractor(Extractor):
                 files.append({"url": url})
 
     def _transform_tweet(self, tweet):
-        if "legacy" in tweet:
-            legacy = tweet["legacy"]
-
-        else:
-            legacy = tweet
+        legacy = tweet["legacy"] if "legacy" in tweet else tweet
         tweet_id = int(legacy["id_str"])
 
         if "author" in tweet:
@@ -546,6 +540,7 @@ class TwitterExtractor(Extractor):
             "reply_count"   : tget("reply_count"),
             "retweet_count" : tget("retweet_count"),
             "bookmark_count": tget("bookmark_count"),
+            "ai_generated"  : None,
         }
 
         if "views" in tweet:
@@ -598,6 +593,13 @@ class TwitterExtractor(Extractor):
             except KeyError:
                 self.log.debug("Unable to extract 'birdwatch' note from %s",
                                tweet["birdwatch_pivot"])
+        if "content_disclosure" in tweet:
+            try:
+                tdata["ai_generated"] = (
+                    tweet["content_disclosure"]["ai_generated_disclosure"]
+                    ["has_ai_generated_media"])
+            except KeyError:
+                pass
         if "article" in tweet:
             tdata["article"] = tweet["article"]
         if "in_reply_to_screen_name" in legacy:
@@ -670,7 +672,7 @@ class TwitterExtractor(Extractor):
         except KeyError:
             pass
 
-        if "core" in user:
+        if "relationship_counts" in user:
             core = user["core"]
             rels = user["relationship_counts"]
             twts = user["tweet_counts"]
@@ -713,6 +715,15 @@ class TwitterExtractor(Extractor):
 
         else:
             # legacy user profile
+            if "core" in user:
+                user.update(user["core"])
+                user.update(user["legacy"])
+                user.update(user["privacy"])
+                user.update(user["location"])
+                user.update(user["verification"])
+                if u := user.get("avatar"):
+                    user["profile_image_url_https"] = u.get("image_url")
+
             uget = user.get
             self._user_cache[uid] = udata = {
                 "id"              : text.parse_int(uid),
@@ -772,10 +783,13 @@ class TwitterExtractor(Extractor):
         if not userfmt or userfmt == "user":
             cls = TwitterUserExtractor
             fmt = (self.root + "/i/user/{rest_id}").format_map
+        elif userfmt == "timeline":
+            cls = TwitterTimelineExtractor
+            fmt = (self.root + "/id:{rest_id}/timeline").format_map
         elif userfmt == "media":
             cls = TwitterMediaExtractor
             fmt = (self.root + "/id:{rest_id}/media").format_map
-        elif userfmt in {"tweets", "timeline"}:
+        elif userfmt in {"tweets", "all"}:
             cls = TwitterTweetsExtractor
             fmt = (self.root + "/id:{rest_id}/tweets").format_map
         else:
@@ -894,14 +908,12 @@ class TwitterNotificationsExtractor(TwitterExtractor):
 class TwitterSearchExtractor(TwitterExtractor):
     """Extractor for Twitter search results"""
     subcategory = "search"
-    pattern = BASE_PATTERN + r"/search/?\?(?:[^&#]+&)*q=([^&#]+)"
+    pattern = BASE_PATTERN + r"/search/?\?([^#]+)"
     example = "https://x.com/search?q=QUERY"
 
-    def metadata(self):
-        return {"search": text.unquote(self.user)}
-
     def tweets(self):
-        query = text.unquote(self.user.replace("+", " "))
+        params = text.parse_query(self.user)
+        self.kwdict["search"] = query = params.get("q")
 
         user = None
         for item in query.split():
@@ -919,7 +931,7 @@ class TwitterSearchExtractor(TwitterExtractor):
             except KeyError:
                 pass
 
-        return self.api.search_timeline(query)
+        return self.api.search_timeline(query, params.get("f"))
 
 
 class TwitterHashtagExtractor(TwitterExtractor):
@@ -946,44 +958,156 @@ class TwitterUserExtractor(Dispatch, TwitterExtractor):
         if user_id is not None:
             user = "id:" + user_id
 
-        default = ["tweets"]
-        if self.config("retweets", False):
-            default.append("reposts")
-        if self.config("replies", True):
-            default.append("with-replies")
-
         base = f"{self.root}/{user}/"
         return self._dispatch_extractors((
             (TwitterInfoExtractor       , base + "info"),
             (TwitterAvatarExtractor     , base + "photo"),
             (TwitterBackgroundExtractor , base + "header_photo"),
-            (TwitterTweetsExtractor     , base + "tweets"),
+            (TwitterTimelineExtractor   , base + "timeline"),
+            (TwitterTweetsExtractor     , base + "all"),
             (TwitterMediaExtractor      , base + "media"),
             (TwitterWithRepliesExtractor, base + "with_replies"),
             (TwitterRepostsExtractor    , base + "reposts"),
             (TwitterHighlightsExtractor , base + "highlights"),
             (TwitterArticlesExtractor   , base + "articles"),
-        ), default, (
+        ), ("timeline",), (
             ("with-replies", "replies", None),
+            ("tweets", "all"  , base + "all"),
+            ("tweets", "posts", base + "posts"),
             ("media", "photos", base + "media?filter=photo"),
             ("media", "videos", base + "media?filter=video"),
         ))
 
 
+class TwitterTimelineExtractor(TwitterExtractor):
+    """Extractor for a Twitter user timeline"""
+    subcategory = "timeline"
+    pattern = USER_PATTERN + r"/timeline(?!\w)"
+    example = "https://x.com/USER/timeline"
+
+    def _init_cursor(self):
+        if self._cursor:
+            return self._cursor.partition("/")[2] or None
+        return None
+
+    def _update_cursor(self, cursor):
+        if cursor:
+            self._cursor = self._cursor_prefix + cursor
+            self.log.debug("Cursor: %s", self._cursor)
+        else:
+            self._cursor = None
+        return cursor
+
+    def tweets(self):
+        reset = False
+
+        cursor = self.config("cursor", True)
+        if not cursor:
+            self._update_cursor = util.identity
+        elif cursor.__class__ is str:
+            self._cursor = cursor
+        else:
+            cursor = None
+
+        if cursor:
+            state = cursor.partition("/")[0]
+            state, _, tweet_id = state.partition("_")
+            state = text.parse_int(state, 1)
+        else:
+            state = 1
+
+        if state <= 1:
+            self._cursor_prefix = "1/"
+
+            # yield initial batch of (media) tweets
+            tweet = None
+            for tweet in self._select_tweet_source()(self.user):
+                yield tweet
+            if tweet is None and not cursor:
+                return
+            tweet_id = tweet["rest_id"]
+
+            state = reset = 2
+        else:
+            self.api._user_id(self.user)
+
+        # build search query
+        user = self._user
+        try:
+            name = user["name"]
+        except KeyError:
+            name = user["core"]["screen_name"]
+
+        query = f"from:{name} max_id:{tweet_id}"
+        if self.retweets:
+            query += " include:retweets include:nativeretweets"
+
+        if state <= 2:
+            self._cursor_prefix = f"2_{tweet_id}/"
+            if reset:
+                self._cursor = self._cursor_prefix
+
+            if not self.textonly:
+                # check search threshold
+                if (threshold := self.config("search-threshold", 700)) and \
+                        (mc := (user.get("tweet_counts") or user).get(
+                        "media_count")) and mc < threshold:
+                    self.log.debug("%s: Skipping media search (%s < %s)",
+                                   name, mc, threshold)
+                    return
+
+                # try to search for media-only tweets
+                tweet = None
+                for tweet in self.api.search_timeline(query + " filter:media"):
+                    yield tweet
+                if tweet is not None:
+                    return self._update_cursor(None)
+
+            state = reset = 3
+
+        if state <= 3:
+            # yield unfiltered search results
+            self._cursor_prefix = f"3_{tweet_id}/"
+            if reset:
+                self._cursor = self._cursor_prefix
+
+            yield from self.api.search_timeline(query)
+            return self._update_cursor(None)
+
+    def _select_tweet_source(self):
+        strategy = self.config("strategy")
+        if strategy is None or strategy == "auto":
+            if self.retweets:
+                return self.api.user_tweets_and_replies
+            elif self.textonly:
+                return self.api.user_original_timeline
+            else:
+                return self.api.user_media
+        if strategy == "media":
+            return self.api.user_media
+        if strategy == "posts":
+            return self.api.user_original_timeline
+        if strategy in {"all", "tweets", "with_replies"}:
+            return self.api.user_tweets_and_replies
+        raise self.exc.AbortExtraction(f"Invalid strategy '{strategy}'")
+
+
 class TwitterTweetsExtractor(TwitterExtractor):
     """Extractor for Tweets from a user's Posts timeline"""
     subcategory = "tweets"
-    pattern = USER_PATTERN + r"/t(?:weets|imeline)(?!\w)"
-    example = "https://x.com/USER/tweets"
+    pattern = USER_PATTERN + r"/(all|tweets|posts)(?!\w)"
+    example = "https://x.com/USER/all"
 
     def tweets(self):
-        return self.api.user_original_timeline(self.user)
+        if self.groups[1] == "posts":
+            return self.api.user_original_timeline(self.user)
+        return self.api.user_tweets_and_replies(self.user)
 
 
 class TwitterWithRepliesExtractor(TwitterExtractor):
     """Extractor for Tweets from a user's Replies timeline"""
     subcategory = "with-replies"
-    pattern = USER_PATTERN + r"/with_replies(?!\w)"
+    pattern = USER_PATTERN + r"/(?:with_)?replies(?!\w)"
     example = "https://x.com/USER/with_replies"
 
     def tweets(self):
@@ -998,7 +1122,8 @@ class TwitterRepostsExtractor(TwitterExtractor):
     example = "https://x.com/USER/reposts"
 
     def tweets(self):
-        self.retweets = True
+        if not self.retweets:
+            self.retweets = True
         return self.api.user_reposts(self.user)
 
 
@@ -1059,12 +1184,16 @@ class TwitterLikesExtractor(TwitterExtractor):
 class TwitterBookmarkExtractor(TwitterExtractor):
     """Extractor for bookmarked tweets"""
     subcategory = "bookmark"
-    pattern = BASE_PATTERN + r"/i/(?:history|bookmarks)/?$()"
+    pattern = (BASE_PATTERN +
+               r"/i/(?:history(?:/bookmarks(?:/(\d+))?)?|bookmarks)/?$")
     example = "https://x.com/i/history"
 
     def tweets(self):
         self.replies = True if self.replies else False
-        return self.api.user_bookmarks()
+        if self.user:
+            self.kwdict["bookmark_folder"] = self.user
+            return self.api.bookmark_folder_timeline(self.user)
+        return self.api.bookmarks()
 
     def _transform_tweet(self, tweet):
         tdata = TwitterExtractor._transform_tweet(self, tweet)
@@ -1158,10 +1287,8 @@ class TwitterEventExtractor(TwitterExtractor):
     pattern = BASE_PATTERN + r"/i/events/(\d+)"
     example = "https://x.com/i/events/12345"
 
-    def metadata(self):
-        return {"event": self.api.live_event(self.user)}
-
     def tweets(self):
+        self.kwdict["event"] = self.api.live_event(self.user)
         return self.api.live_event_timeline(self.user)
 
 
@@ -1210,14 +1337,24 @@ class TwitterTweetExtractor(TwitterExtractor):
 
         while True:
             parent_id = tweet["rest_id"]
-            tweet_id = tweet["legacy"].get("quoted_status_id_str")
-            if not tweet_id:
+            quoted = tweet.get("quoted_tweet_results")
+            if not quoted:
                 break
-            tweet = self.api.tweet_result_by_rest_id(tweet_id)
-            if "legacy" not in tweet:
+
+            tweet = quoted.get("result")
+            tweet_id = quoted.get("rest_id")
+            if tweet and len(tweet) < 8 and tweet_id:
+                tweet = self.api.tweet_result_by_rest_id(tweet_id)
+            if legacy := tweet.pop("legacy", None):
+                tweet.update(legacy)
+            else:
                 self.log.debug("%s: %s", tweet_id, tweet)
                 break
-            tweet["legacy"]["quoted_by_id_str"] = parent_id
+
+            tweet["id_str"] = tweet["rest_id"]
+            tweet["extended_entities"] = {
+                "media": tweet.pop("media_entities2", "")}
+            tweet["quoted_by_id_str"] = parent_id
             yield tweet
 
     def _tweets_detail(self, tweet_id):
@@ -1563,11 +1700,23 @@ class TwitterAPI():
             field_toggles=field_toggles, cursor=cursor)
 
     def user_original_timeline(self, handle):
-        endpoint = "/graphql/0L_XictlTdXhxJyxhMDxQA/UserOriginalsTimeline"
+        endpoint = "/graphql/ZFKu1DFS63hgrkLzR3Hsdw/UserOriginalsTimeline"
         variables = {
             "userId": self._user_id(handle),
             "count": self.extractor.config("limit", 50),
             "includePromotedContent": False,
+            "withQuickPromoteEligibilityTweetFields": False,
+            "withVoice": True,
+        }
+        return self._pagination_tweets(endpoint, variables)
+
+    def user_tweets_and_replies(self, handle):
+        endpoint = "/graphql/FmuxExUC21Xn_C2NwtX5sQ/UserTweetsAndReplies"
+        variables = {
+            "userId": self._user_id(handle),
+            "count": self.extractor.config("limit", 50),
+            "includePromotedContent": False,
+            "withCommunity": True,
             "withQuickPromoteEligibilityTweetFields": False,
             "withVoice": True,
         }
@@ -1615,9 +1764,16 @@ class TwitterAPI():
         return self._pagination_tweets(endpoint, variables)
 
     def user_media(self, handle):
-        return itertools.chain(
-            self.user_media_photos(handle),
-            self.user_media_videos(handle))
+        endpoint = "/graphql/jCRhbOzdgOHp6u9H4g2tEg/UserMedia"
+        variables = {
+            "userId": self._user_id(handle),
+            "count": self.extractor.config("limit", 50),
+            "includePromotedContent": False,
+            "withClientEventToken": False,
+            "withBirdwatchNotes": False,
+            "withVoice": True,
+        }
+        return self._pagination_tweets(endpoint, variables)
 
     def user_media_photos(self, handle):
         endpoint = "/graphql/9SiNhJMRCvjdE957jGo3aQ/UserPhotoTimeline"
@@ -1655,7 +1811,7 @@ class TwitterAPI():
         }
         return self._pagination_tweets(endpoint, variables)
 
-    def user_bookmarks(self):
+    def bookmarks(self):
         endpoint = "/graphql/jbqsfdzI0EMFHAtpEC6vyA/Bookmarks"
         variables = {
             "count": self.extractor.config("limit", 50),
@@ -1665,20 +1821,29 @@ class TwitterAPI():
             endpoint, variables, ("bookmark_timeline_v2", "timeline"),
             stop_tweets=128)
 
+    def bookmark_folder_timeline(self, folder_id):
+        endpoint = "/graphql/nz7Djl5BU-GrZck9H4HnUA/BookmarkFolderTimeline"
+        variables = {
+            "bookmark_collection_id": folder_id,
+            "count": self.extractor.config("limit", 50),
+            "includePromotedContent": False,
+        }
+        return self._pagination_tweets(
+            endpoint, variables, ("bookmark_collection_timeline", "timeline"))
+
     def search_timeline(self, query, product=None):
         cfg = self.extractor.config
 
-        if product is None:
-            if product := cfg("search-results"):
-                product = {
-                    "top"  : "Top",
-                    "live" : "Latest",
-                    "user" : "People",
-                    "media": "Media",
-                    "list" : "Lists",
-                }.get(product.lower(), product).capitalize()
-            else:
-                product = "Latest"
+        if product is not None or (product := cfg("search-results")):
+            product = {
+                "top"  : "Top",
+                "live" : "Latest",
+                "user" : "People",
+                "media": "Media",
+                "list" : "Lists",
+            }.get(product.lower(), product).capitalize()
+        else:
+            product = "Latest"
 
         endpoint = "/graphql/3fEctOs2-FvTB7_mvm1hrQ/SearchTimeline"
         variables = {
@@ -2001,8 +2166,9 @@ class TwitterAPI():
 
             retry = False
             for error in errors:
-                msg = error.get("message") or "Unspecified"
-                self.log.debug("API error: '%s'", msg)
+                if msg := error.get("message") or "":
+                    self.log.warning("'%s'", msg)
+                self.log.debug("API error: %s", error)
 
                 if "this account is temporarily locked" in msg:
                     msg = "Account temporarily locked"
@@ -2012,7 +2178,7 @@ class TwitterAPI():
                     self.extractor.input("Press ENTER to retry.")
                     retry = True
 
-                elif "Could not authenticate you" in msg:
+                elif "ould not authenticate you" in msg:
                     raise self.exc.AbortExtraction(f"'{msg}'")
 
                 elif msg.lower().startswith("timeout"):
@@ -2120,10 +2286,8 @@ class TwitterAPI():
                         tweet = retweet
                     elif retweet:
                         tweet["author"] = users[retweet["user_id_str"]]
-                        if "extended_entities" in retweet and \
-                                "extended_entities" not in tweet:
-                            tweet["extended_entities"] = \
-                                retweet["extended_entities"]
+                        if ee := retweet.get("extended_entities"):
+                            tweet["extended_entities"] = ee
                 tweet["user"] = users[tweet["user_id_str"]]
                 yield tweet
 
@@ -2369,10 +2533,8 @@ class TwitterAPI():
                             if "note_tweet" in retweet:
                                 tweet["note_tweet"] = retweet["note_tweet"]
 
-                            if "extended_entities" in rtlegacy and \
-                                    "extended_entities" not in legacy:
-                                legacy["extended_entities"] = \
-                                    rtlegacy["extended_entities"]
+                            if ee := rtlegacy.get("extended_entities"):
+                                legacy["extended_entities"] = ee
 
                             if "withheld_scope" in rtlegacy and \
                                     "withheld_scope" not in legacy:

@@ -30,6 +30,35 @@ def test_schemas_are_the_only_contract_resources():
         assert not hasattr(_contracts, retired)
 
 
+def test_gateway_schema_has_no_duplicate_object_keys():
+    def unique_keys(pairs):
+        result = {}
+        for key, value in pairs:
+            assert key not in result, f"Duplicate gateway schema key: {key}"
+            result[key] = value
+        return result
+
+    json.loads(
+        (_contracts._DATA / "schema/gateway.json").read_text(encoding="utf-8"),
+        object_pairs_hook=unique_keys,
+    )
+
+
+def test_store_codec_accepts_the_engine_fixture():
+    fixture_path = (
+        Path(__file__).resolve().parents[2]
+        / "vis-contract/resources/vis-contract/fixtures/storage-codec.json"
+    )
+    value = json.loads(fixture_path.read_text(encoding="utf-8"))
+    assert _contracts.problems("codec", None, value) == []
+    assert _contracts.problems("codec", None, {**value, "version": 2})
+
+
+def test_native_preload_accepts_names_but_not_qualified_vars():
+    assert _contracts.problems("native-preload", None, ["example.my-module"]) == []
+    assert _contracts.problems("native-preload", None, ["example.my-module/start!"])
+
+
 def test_gateway_routes_and_lease_policy_are_shared():
     gateway = _contracts.schema("gateway")
     routes = gateway["x-vis-routes"]
@@ -157,6 +186,13 @@ def test_gateway_routes_and_lease_policy_are_shared():
             "response": "websocket",
         },
     )
+
+
+def test_public_contracts_export_media_type():
+    from blockether.vis import contracts
+
+    assert contracts.media_type(b"OggS", "audio") == "audio/ogg"
+    assert contracts.media_type(b"not media", "audio") is None
 
 
 def test_gateway_envelopes_validate_real_payloads():
@@ -752,6 +788,16 @@ def test_each_json_route_has_a_response_type():
     names.update(
         node.target.id for node in module.body if isinstance(node, ast.AnnAssign)
     )
+    names.update(
+        target.id
+        for node in module.body
+        if isinstance(node, ast.Assign)
+        and isinstance(node.value, ast.Call)
+        and isinstance(node.value.func, ast.Name)
+        and node.value.func.id == "TypedDict"
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    )
     responses = _generated_response_types()
     for route in _contracts.schema("gateway")["x-vis-routes"]:
         for method, operation in route["operations"].items():
@@ -897,11 +943,10 @@ def test_session_alert_sends_question_filter():
         }
 
 
-def test_raw_sdk_rejects_none_query_before_transport():
+def test_raw_sdk_sends_none_query_as_omitted():
     def respond(method, path, body):
         return compatible(method, path, body) or (200, {"sessions": []})
 
     with endpoint(respond) as (url, calls), Client.gateway(url) as client:
-        with pytest.raises(TypeError, match="query must be a mapping"):
-            client.routes.get_sessions(query=None)
-        assert not any(path == "/v1/sessions" for _, path, *_ in calls)
+        assert client.routes.get_sessions(query=None) == {"sessions": []}
+        assert any(path == "/v1/sessions" for _, path, *_ in calls)

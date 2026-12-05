@@ -16389,10 +16389,10 @@ class PayoutTransfer(TypedDict):
     """El RFC del proveedor."""
     supplier_name: str | None
     """El nombre del proveedor, o null."""
-    payee_account: str
-    """La cuenta del proveedor (pya_…) a la que va."""
-    clabe: str
-    """La CLABE de 18 dígitos a la que va."""
+    payee_account: str | None
+    """La cuenta del proveedor (pya_…) a la que va; null en awaiting_account."""
+    clabe: str | None
+    """La CLABE de 18 dígitos a la que va; null en awaiting_account."""
     bank: str | None
     """El banco de la CLABE, o null."""
     amount: float
@@ -16403,8 +16403,8 @@ class PayoutTransfer(TypedDict):
     """El concepto que ve el proveedor en su banco."""
     reference: str | None
     """La referencia numérica SPEI, o null."""
-    status: Literal["queued", "sending", "in_transit", "unknown", "succeeded", "failed", "returning", "returned", "not_sent", "removed"]
-    """queued (por salir), sending, in_transit (en camino), unknown (por confirmar con el banco), succeeded (llegó), failed (no salió), returning (el banco la está devolviendo), returned (la devolvieron), not_sent o removed (se quitó del pago)."""
+    status: Literal["queued", "sending", "in_transit", "unknown", "succeeded", "failed", "returning", "returned", "not_sent", "removed", "awaiting_account"]
+    """queued (por salir), sending, in_transit (en camino), unknown (por confirmar con el banco), succeeded (llegó), failed (no salió), returning (el banco la está devolviendo), returned (la devolvieron), not_sent, removed (se quitó del pago) o awaiting_account (en un borrador, el proveedor todavía no tiene cuenta lista: no se puede mandar a firmar)."""
     tracking_key: str | None
     """La clave de rastreo SPEI, o null antes de salir."""
     cep_url: str | None
@@ -17263,6 +17263,8 @@ class IssuerBranding(TypedDict):
     """Estilo del PDF: clasico, moderno, compacto o minimalista; null: clasico."""
     pdf_color: str | None
     """Color del PDF (#RRGGBB); null: el de Fiscalisto (#0B7C77)."""
+    pdf_payment_note: bool
+    """Si el PDF de sus facturas de ingreso lleva «Cómo se paga» (PUE o PPD explicado al cliente) junto al total; true por omisión."""
     logo_url: str | None
     """Dirección pública del logo; null si no tiene."""
 
@@ -22479,6 +22481,8 @@ class UpdateIssuerBrandingParams(TypedDict):
     """Estilo del PDF: clasico (por omisión), moderno (encabezado y total con color, renglones alternados), compacto (letra chica, márgenes cortos) o minimalista (sin rellenos, el color solo en el total)."""
     pdf_color: NotRequired[str | None]
     """Color del PDF, como #2563EB. null: el de Fiscalisto (#0B7C77)."""
+    pdf_payment_note: NotRequired[bool]
+    """Si el PDF de sus facturas de ingreso lleva «Cómo se paga» junto al total: una frase que explica al cliente si se paga en una sola exhibición (PUE) o en parcialidades (PPD). Por omisión true. El método y la forma de pago se imprimen siempre."""
 
 
 class GetScheduleSettingsParams(TypedDict):

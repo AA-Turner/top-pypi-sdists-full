@@ -858,9 +858,7 @@ class ModelConfig(BaseConfig):
         # variant default, prevent the published checkpoint from loading cleanly.
         # Includes major architecture knobs, "less obvious" knobs (bbox_reparam,
         # lite_refpoint_refine, layer_norm, two_stage), defense-in-depth for
-        # fields that currently raise hard errors (patch_size, segmentation_head),
-        # and num_channels (loads via heuristic but result isn't real pretrained
-        # weights for the new input domain).
+        # fields that currently raise hard errors (patch_size, segmentation_head).
         breaking_fields: tuple[str, ...] = (
             "encoder",
             "hidden_dim",
@@ -878,14 +876,11 @@ class ModelConfig(BaseConfig):
             "two_stage",
             "patch_size",
             "segmentation_head",
-            "num_channels",
         )
         # Fields where only an *increase* above the variant default is load-breaking:
-        # num_queries / group_detr add slots whose shape differs — decrease is fine.
-        breaking_on_increase: tuple[str, ...] = (
-            "num_queries",
-            "group_detr",
-        )
+        # group_detr adds groups whose shape differs — decrease is fine. num_queries is not listed: the loader pads
+        # a larger value with freshly initialised slots and warns itself (see load_pretrain_weights).
+        breaking_on_increase: tuple[str, ...] = ("group_detr",)
 
         for name in breaking_fields:
             if name not in fields_set:
@@ -951,8 +946,9 @@ class ModelConfig(BaseConfig):
         """Expand and resolve the pretrain_weights path.
 
         Bare filenames (no directory component, e.g. ``rf-detr-base.pth``) are resolved to the model cache directory so
-        weights land in a stable, user-configurable location (``~/.roboflow/models`` by default, or the path set via the
-        ``RF_HOME`` environment variable) instead of CWD.
+        weights land in a stable, user-configurable location instead of CWD. The location follows the resolution order
+        documented on :func:`rfdetr.assets.model_weights.get_model_cache_dir` (``RF_HOME`` and ``ROBOFLOW_HOME`` first,
+        then the XDG cache directory, with an existing ``~/.roboflow/models`` kept only while the XDG one is absent).
 
         Paths that already contain a directory separator (e.g. ``~/models/x.pth``, ``/abs/path/x.pth``,
         ``models/x.pth``) are normalised with ``os.path.realpath`` as before.
@@ -1248,7 +1244,7 @@ class TrainConfig(BaseConfig):
     # autograd activation storage, but in-fit validation still shares device memory with the model and optimizer
     # state and needs memory for its own forward outputs. A train batch_size lowered to fit an optimizer step can
     # therefore still unnecessarily shrink eval batches. The `eval_` prefix (not `val_`) matches the other
-    # evaluation-side knobs here (eval_ema_only, eval_max_dets, eval_interval, eval_masks_head_resolution)
+    # evaluation-side knobs here (eval_base_model, eval_max_dets, eval_interval, eval_masks_head_resolution)
     # and reflects that this governs all three eval loaders, not validation alone. Unlike batch_size it
     # accepts no "auto": it is never probed, and an explicit value stays usable even when batch_size="auto"
     # has not been resolved.
@@ -1279,8 +1275,10 @@ class TrainConfig(BaseConfig):
     smooth_alpha: float = 0.0
     # ge=0: a negative value shifts the managed LR schedule so it starts part-way through its decay.
     warmup_epochs: float = Field(default=0.0, ge=0.0)
-    lr_vit_layer_decay: float = 0.8
-    lr_component_decay: float = 0.7
+    # A negative ViT decay alternates the learning-rate sign across layers; zero partially freezes the encoder.
+    lr_vit_layer_decay: float = Field(default=0.8, gt=0.0)
+    # Zero intentionally freezes the encoder and decoder learning rates; a negative value reverses the decoder update.
+    lr_component_decay: float = Field(default=0.7, ge=0.0)
     # [0, 1): ``drop_path=1.0`` divides by a zero keep probability and turns every drop-path layer output into NaN.
     drop_path: float = Field(default=0.0, ge=0.0, lt=1.0)
     cls_loss_coef: float = 1.0
@@ -1325,10 +1323,6 @@ class TrainConfig(BaseConfig):
     # accumulator and always follows validation_step's own forward — under the default that is the EMA
     # model, which now agrees with the mAP under the same key.
     eval_base_model: bool = False
-    # Deprecated: superseded by eval_base_model (removal in v1.13). Evaluating only the EMA model is now
-    # the default, so this no-op flag remains through the 0.3-cycle deprecation window; setting it emits a
-    # FutureWarning. It still requires use_ema=True and contradicts eval_base_model=True.
-    eval_ema_only: bool = False
     num_workers: int = 2
     weight_decay: float = 1e-4
     amp_dtype: AmpDtype = Field(
@@ -1376,6 +1370,31 @@ class TrainConfig(BaseConfig):
     eval_max_dets: int = 500
     eval_interval: int = 1
     log_per_class_metrics: bool = False
+    min_class_support: int = Field(
+        default=0,
+        ge=0,
+        description=(
+            "Minimum ground-truth instances a class needs in the evaluated split to count toward the gated "
+            "'<split>/mAP_50_95_gated' (and its 'ema_' / 'segm_' variants) and toward the macro-F1 that the "
+            "confidence-threshold sweep maximises. With log_per_class_metrics=True, classes below the floor are still "
+            "reported per class (table rows with a Support column, and AP keys). When above "
+            "0 and best_model_metric='map', best-checkpoint selection and early stopping monitor the gated metric, "
+            "so a class with a handful of instances cannot swing model selection. 0 disables gating."
+        ),
+    )
+    class_agnostic_eval: bool = Field(
+        default=False,
+        description=(
+            "Also evaluate validation and test boxes with every label collapsed to one class, logged as "
+            "'<split>/mAP_50_95_agnostic' and '<split>/mAP_50_agnostic'. Separates localisation quality from "
+            "classification quality. Adds a second box-metric accumulation to every evaluation: one more host copy "
+            "of the boxes, scores and ground truth, and one more all_gather per list state under DDP. It is never "
+            "streamed, even with eval_backend='hotcoco_streaming'. The agnostic rows come from the class-aware "
+            "top-num_select query x class selection, de-duplicated per box afterwards; queries displaced by a "
+            "neighbour's extra labels are not recovered, so agnostic recall can read lower than a selection made "
+            "directly over queries."
+        ),
+    )
     eval_backend: CocoEvalBackend = Field(
         default="vernier",
         description=(
@@ -1402,6 +1421,13 @@ class TrainConfig(BaseConfig):
     eval_masks_head_resolution: bool = False
     aug_config: Optional[Dict[str, Any]] = None
     scale_jitter: bool = True
+    # Opt-in, training split only. A failed image read (missing, truncated or I/O-failed file) is retried, and an
+    # image that stays unreadable is replaced by the next readable sample and logged as an error, so one bad file
+    # does not end the run. False (the default) raises on the first failed read. Validation and test splits always
+    # raise. Applies to COCO-format and YOLO datasets only, not WebDataset shards. A YOLO dataset scans image headers
+    # once while it is built; a file that goes bad later is handled by the read-time substitution. See
+    # docs/learn/train/training-parameters.md for the retry behaviour.
+    skip_unreadable_images: bool = False
     augmentation_backend: AugmentationBackend | Literal["cpu", "auto"] = "cpu"
     save_dataset_grids: bool = False
 
@@ -1678,49 +1704,6 @@ class TrainConfig(BaseConfig):
                 "probe Transformer Engine layers. Choose batch_size manually or use amp_dtype='bf16'/'fp16'."
             )
         return self
-
-    @model_validator(mode="after")
-    def validate_eval_ema_only(self) -> "TrainConfig":
-        """``eval_ema_only`` has no EMA model to evaluate without ``use_ema=True``, and contradicts ``eval_base_model``.
-
-        The flag is deprecated (see ``_warn_deprecated_eval_ema_only``) but still validated: absorbing a contradictory
-        pair into the no-op alias would leave one of the two settings silently without effect.
-        """
-        if self.eval_ema_only and not self.use_ema:
-            raise ValueError("eval_ema_only=True requires use_ema=True.")
-        if self.eval_ema_only and self.eval_base_model:
-            raise ValueError(
-                "eval_ema_only=True contradicts eval_base_model=True. Drop the deprecated eval_ema_only: "
-                "evaluating only the selected model is now the default."
-            )
-        return self
-
-    @model_validator(mode="before")
-    @classmethod
-    def _warn_deprecated_eval_ema_only(cls, data: Any) -> Any:
-        """Warn that ``eval_ema_only`` is superseded by the default single-model evaluation policy.
-
-        Legacy input that contains ``eval_ema_only`` without the new ``eval_base_model`` field is migrated to the
-        equivalent old base-plus-EMA policy and warns. New dumps contain both fields, so reloading them stays silent.
-        """
-        if not isinstance(data, dict):
-            return data
-        if "eval_ema_only" not in data:
-            return data
-        if "eval_base_model" in data and not data["eval_base_model"]:
-            return data
-        data = dict(data)
-        if "eval_base_model" not in data:
-            data["eval_base_model"] = not bool(data["eval_ema_only"])
-        if data.get("eval_ema_only") is not None:
-            warnings.warn(
-                "eval_ema_only is deprecated. New configurations evaluate only the selected model "
-                "(EMA when use_ema=True) by default; legacy configurations are migrated from this flag. "
-                "Set eval_base_model=True to also evaluate the base model.",
-                FutureWarning,
-                stacklevel=2,
-            )
-        return data
 
     @model_validator(mode="before")
     @classmethod

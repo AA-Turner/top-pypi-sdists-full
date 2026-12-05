@@ -1,13 +1,13 @@
 Metadata-Version: 2.4
 Name: django-pipeline
-Version: 4.1.0
+Version: 4.2.0
 Summary: Pipeline is an asset packaging library for Django.
 Author-email: Timothée Peignier <timothee.peignier@tryphon.org>
 License: MIT
-Project-URL: homepage, https://github.com/jazzband/django-pipeline/
+Project-URL: homepage, https://github.com/django-commons/django-pipeline/
 Project-URL: documentation, https://django-pipeline.readthedocs.io/
-Project-URL: repository, https://github.com/jazzband/django-pipeline
-Project-URL: changelog, https://github.com/jazzband/django-pipeline/blob/master/HISTORY.rst
+Project-URL: repository, https://github.com/django-commons/django-pipeline
+Project-URL: changelog, https://django-pipeline.readthedocs.io/en/latest/release-notes.html
 Keywords: django,pipeline,asset,compiling,concatenation,compression,packaging
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Environment :: Web Environment
@@ -18,6 +18,8 @@ Classifier: Framework :: Django :: 4.2
 Classifier: Framework :: Django :: 5.0
 Classifier: Framework :: Django :: 5.1
 Classifier: Framework :: Django :: 5.2
+Classifier: Framework :: Django :: 6.0
+Classifier: Framework :: Django :: 6.1
 Classifier: Intended Audience :: Developers
 Classifier: License :: OSI Approved :: MIT License
 Classifier: Operating System :: OS Independent
@@ -29,6 +31,8 @@ Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Programming Language :: Python :: Implementation :: PyPy
 Classifier: Topic :: Utilities
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
@@ -40,38 +44,31 @@ License-File: LICENSE
 License-File: AUTHORS
 Requires-Dist: setuptools
 Requires-Dist: wheel
-Provides-Extra: testing
-Requires-Dist: coveralls; extra == "testing"
-Requires-Dist: tox; extra == "testing"
-Requires-Dist: wheel; extra == "testing"
-Requires-Dist: django; extra == "testing"
 Dynamic: license-file
 
 Pipeline
 ========
 
-.. image:: https://jazzband.co/static/img/badge.svg
-    :alt: Jazzband
-    :target: https://jazzband.co/
+|build-status| |coverage| |docs|
 
-.. image:: https://github.com/jazzband/django-pipeline/workflows/Test/badge.svg
-   :target: https://github.com/jazzband/django-pipeline/actions
-   :alt: GitHub Actions
+.. |build-status| image:: https://github.com/django-commons/django-pipeline/workflows/Test/badge.svg
+   :target: https://github.com/django-commons/django-pipeline/actions
+   :alt: Build status
 
-.. image:: https://codecov.io/gh/jazzband/django-pipeline/branch/master/graph/badge.svg
-   :target: https://codecov.io/gh/jazzband/django-pipeline
-   :alt: Coverage
+.. |coverage| image:: https://codecov.io/gh/django-commons/django-pipeline/branch/master/graph/badge.svg
+   :target: https://codecov.io/gh/django-commons/django-pipeline
+   :alt: Test coverage status
 
-.. image:: https://readthedocs.org/projects/django-pipeline/badge/?version=latest
-    :alt: Documentation Status
-    :target: https://django-pipeline.readthedocs.io/en/latest/?badge=latest
+.. |docs| image:: https://app.readthedocs.org/projects/django-pipeline/badge/?version=latest
+   :target: https://django-pipeline.readthedocs.io/en/latest
+   :alt: Documentation Status
 
 
 Pipeline is an asset packaging library for Django, providing both CSS and
 JavaScript concatenation and compression, built-in JavaScript template support,
 and optional data-URI image and font embedding.
 
-.. image:: https://github.com/jazzband/django-pipeline/raw/master/img/django-pipeline.svg
+.. image:: https://github.com/django-commons/django-pipeline/raw/master/img/django-pipeline.svg
    :alt: Django Pipeline Overview
 
 
@@ -106,11 +103,18 @@ Add Pipeline to your installed apps:
     ]
 
 
-Use Pipeline specified classes for ``STATICFILES_FINDERS`` and ``STATICFILES_STORAGE``:
+Use Pipeline specified classes for ``STATICFILES_FINDERS`` and the ``staticfiles`` storage:
 
 .. code-block:: python
 
-    STATICFILES_STORAGE = 'pipeline.storage.PipelineManifestStorage'
+    STORAGES = {
+        "default": {
+            "BACKEND": "django.core.files.storage.FileSystemStorage",
+        },
+        "staticfiles": {
+            "BACKEND": "pipeline.storage.PipelineManifestStorage",
+        },
+    }
 
     STATICFILES_FINDERS = (
         'django.contrib.staticfiles.finders.FileSystemFinder',
@@ -118,12 +122,15 @@ Use Pipeline specified classes for ``STATICFILES_FINDERS`` and ``STATICFILES_STO
         'pipeline.finders.PipelineFinder',
     )
 
+On Django 4.0 and 4.1, use ``STATICFILES_STORAGE = 'pipeline.storage.PipelineManifestStorage'``
+instead of ``STORAGES``.
+
 
 Configure Pipeline:
 
 .. code-block:: python
 
-    # The folowing config merges CSS files(main.css, normalize.css)
+    # The following config merges CSS files(main.css, normalize.css)
     # and JavaScript files(app.js, script.js) and compress them using
     # `yuglify` into `css/styles.css` and `js/main.js`
     # NOTE: Pipeline only works when DEBUG is False
@@ -183,10 +190,10 @@ https://django-pipeline.readthedocs.io
 
 Issues
 ------
-You can report bugs and discuss features on the `issues page <https://github.com/jazzband/django-pipeline/issues>`_.
+You can report bugs and discuss features on the `issues page <https://github.com/django-commons/django-pipeline/issues>`_.
 
 
 Changelog
 ---------
 
-See `HISTORY.rst <https://github.com/jazzband/django-pipeline/blob/master/HISTORY.rst>`_.
+See the `release notes <https://django-pipeline.readthedocs.io/en/latest/release-notes.html>`_.

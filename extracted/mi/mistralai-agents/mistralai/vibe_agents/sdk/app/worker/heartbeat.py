@@ -8,39 +8,11 @@ import temporalio.activity
 from temporalio.client import AsyncActivityCancelledError
 from temporalio.service import RPCError, RPCStatusCode
 
-import mistralai.workflows as workflows
-
 # The worker sends at most one heartbeat per 0.8 x the heartbeat timeout, and a cancel reaches the
 # activity only in a heartbeat answer: 48 s for a 60 s timeout. Asking the server directly is faster.
 _CANCEL_CHECK_INTERVAL = timedelta(seconds=1)
 # Bounds each attempt of one check while the server is slow to answer; the client retries some errors.
 _CANCEL_CHECK_RPC_TIMEOUT = timedelta(seconds=5)
-
-
-@asynccontextmanager
-async def heartbeat_while_running() -> AsyncIterator[None]:
-    """Heartbeat for as long as the body runs, so a lost worker is detected before the activity timeout."""
-
-    if not temporalio.activity.in_activity():
-        yield
-        return
-    heartbeat_timeout = temporalio.activity.info().heartbeat_timeout
-    if heartbeat_timeout is None:
-        yield
-        return
-
-    async def beat() -> None:
-        while True:
-            workflows.activity_heartbeat()
-            await asyncio.sleep(heartbeat_timeout.total_seconds() / 3)
-
-    beating = asyncio.create_task(beat())
-    try:
-        yield
-    finally:
-        beating.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await beating
 
 
 @asynccontextmanager

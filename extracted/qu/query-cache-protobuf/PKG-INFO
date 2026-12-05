@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: query-cache-protobuf
-Version: 2.12.0
+Version: 2.13.0
 Summary: Generated protobuf code for Query Cache
 License: 
                                          Apache License
@@ -206,4 +206,4 @@ License:
            limitations under the License.
 Requires-Python: >=3.9
 Requires-Dist: packaging
-Requires-Dist: protobuf>=4.0.0
+Requires-Dist: protobuf>=5.0.0

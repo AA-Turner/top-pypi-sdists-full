@@ -54,16 +54,14 @@
 # A tool whose new release lacks one, or whose assets live off GitHub (helm),
 # is reported for a hand bump instead.
 tools:
-  # First pin of this tool. v0.14.0 was 4 days old at pin time - inside the
-  # 7-day cooldown - taken deliberately: 0.13.0's repeatable `-c` silently
-  # honours only the first config file, contradicting its own help text
-  # (0.14.0 rejects multiple `-c` and fixes the contract).
+  # The PyPI wheel, because github.com/asamarts/alint no longer serves releases.
+  # The digests are the wheels'.
   alint:
-    version: "v0.21.0"
-    repo: asamarts/alint
+    version: "0.23.0"
+    pypi: alint
     sha256:
-      x86_64: 33d8fe0463e2f5eaff7586c7748dac3e37ffabb41df0973d544be3d7ebe17ce0
-      aarch64: c72ed301a414d0aa27f6ecbae4da53eee8e219f2ad6ee5cd8d5edac72809c667
+      x86_64: 9b5dae83e058941ad1ea5c0b58fd7e31066cabddd7f1808de7430588d8662ece
+      aarch64: bf0754da6c507fb918a9d8b7fe0d83ab5a7849eb65774c858b8848233bff3fd0
   gitleaks:
     version: v8.30.1
     repo: gitleaks/gitleaks
@@ -326,6 +324,14 @@ tools:
     alpine: v3.24
     sha256:
       x86_64: 0a1a0682375f66a83b7b903f6e4638ccfe312547d50d336b5f2be9fc391281be
+  # sign.py signs GHCR images and SHA256SUMS keyless with it. Digests from
+  # upstream's cosign_checksums.txt.
+  cosign:
+    version: v3.1.6
+    repo: sigstore/cosign
+    sha256:
+      amd64: 318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
+      arm64: bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334
   # native_tools.py fetches Helm from get.helm.sh for a project's tests
   # (`test.native_tools`) and for lint-iac, and checks these digests. They were cross-checked
   # against upstream's `.sha256sum` files and the release notes at pin time.
@@ -392,6 +398,9 @@ tools:
   semgrep:
     version: "1.183.0"
     pypi: semgrep
+    # semgrep-core is killed on 3.15 (1.183.0 and 1.187.0 exit 2). Drop this
+    # once a release scans clean on runtimes.python.
+    python: "3.14"
   pip-audit:
     version: 2.10.1
     pypi: pip-audit
@@ -518,6 +527,19 @@ static_libs:
     url: https://github.com/confluentinc/librdkafka/archive/refs/tags/v{version}.tar.gz
     commit: c6c9973cf1b25394c58e0cade13a36f386856f77
     sha256: e6b61de61d3282879a88e4ee3d9f634a8b05bf78a9198dfc25c4820c0c9ed231
+  # Before re2, which finds it under the prefix.
+  abseil:
+    version: "20260817.0"
+    repo: abseil/abseil-cpp
+    tag_prefix: ""
+    url: https://github.com/abseil/abseil-cpp/releases/download/{version}/abseil-cpp-{version}.tar.gz
+    sha256: f7e05179df39c45434cad433f5783840bb3788ef322976f9138bc6b72b3a107d
+  re2:
+    version: "2025-11-05"
+    repo: google/re2
+    tag_prefix: ""
+    url: https://github.com/google/re2/releases/download/{version}/re2-{version}.tar.gz
+    sha256: 87f6029d2f6de8aa023654240a03ada90e876ce9a4676e258dd01ea4c26ffd67
 
 # The Static libs release a Rust build with `build.rust.static_libs` links, and
 # each archive's sha256, matched against the release's .sha256 files and
@@ -527,10 +549,10 @@ static_libs_release:
   # digests below. Delete this line to fetch from hyperi-ci's GitHub releases,
   # which the static-libs workflow always publishes to as well.
   base_url: https://downloads.hyperi.io/hyperi-ci/static-libs
-  tag: static-libs-rdkafka2.16.0-openssl3.5.9-f87f317c3a39
+  tag: static-libs-rdkafka2.16.0-openssl3.5.9-152897e17d06
   sha256:
-    x86_64-unknown-linux-gnu: e00ca47ad334607e4ce4231506bc5ec3c16cd33293c60946ebb5b31d65a6236d
-    aarch64-unknown-linux-gnu: bb0724afe40bb2d2b983f647c62bf62d73bc6b219227f336fcf5014c9c320f0e
+    x86_64-unknown-linux-gnu: a23730d77608daffff81536c12ec3c286634acacdcc9f4cc083b9a89e6ef79cb
+    aarch64-unknown-linux-gnu: 57f78dc9883bd6691b507aef5a8ceaf785e52cfcba73c14a5587034fc3456ff9
 
 # Upstream capabilities we WANT but that are not ready yet.
 #
@@ -574,16 +596,15 @@ watch:
 # None of them auto-bump (scripts/update-versions.py resolves `tools:` only):
 # a runtime major is a decision, not a dependency refresh.
 runtimes:
-  # 3.14 is the baseline -- the fleet moved 3.12 -> 3.14 and skipped 3.13.
-  # 3.12 went security-only on 2025-04-02, so it kept taking CVE fixes but no
-  # compatibility work for newer libraries.
+  # 3.15 is the baseline: its ssl sets TLS groups per context, which CNSA 2.0
+  # needs and 3.14 can't do.
   #
   # This is the DEFAULT for a project that declares nothing, not a version every
   # project is held to. A repo declaring `requires-python = ">=3.12"` is built
   # and tested on 3.12 -- a wheel whose own advertised floor never ran would
   # otherwise publish green (issue #150). hyperi_ci.python_version resolves it.
   python:
-    version: "3.14"
+    version: "3.15"
     pin:
       - .github/workflows/python-ci.yml
       - .github/workflows/_release-tail.yml

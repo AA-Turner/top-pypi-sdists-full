@@ -16,18 +16,11 @@ from dbt.contracts.graph.nodes import (
     ModelNode,
     SeedNode,
 )
+from dbt_common.clients.jinja import get_environment
+from dbt_common.context import get_invocation_context
 from jinja2 import nodes as jinja_nodes
 
 from dbt_state._typing import ModelOrSnapshotOrTestOrSeedNode
-
-try:
-    from dbt_common.clients.jinja import get_environment
-    from dbt_common.context import get_invocation_context
-except ImportError:
-    # dbt 1.7: no dbt_common; jinja lives in dbt and env vars come from os.environ
-    from dbt.clients.jinja import get_environment  # type: ignore[no-redef]
-
-    get_invocation_context = None  # type: ignore[assignment]
 
 _HASH_READ_CHUNK_SIZE = 64 * 1024
 
@@ -185,7 +178,7 @@ class NodeHashCalculator(ABC):
             for name in sorted(var_names)
             if run_var.has_var(name)
         }
-        env = get_invocation_context().env if get_invocation_context else os.environ
+        env = get_invocation_context().env
         env_values = {name: env.get(name) for name in sorted(env_var_names)}
         return {"vars": vars_values, "env_vars": env_values}
 

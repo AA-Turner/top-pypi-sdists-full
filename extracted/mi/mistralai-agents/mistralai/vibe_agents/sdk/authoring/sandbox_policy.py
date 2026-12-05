@@ -4,128 +4,28 @@ Each sandbox type translates this policy to its own mechanism, and refuses at co
 part it cannot enforce: a sandbox never runs with a weaker policy than the one its author wrote.
 """
 
-import ipaddress
-import re
 from collections.abc import Sequence
-from typing import Annotated, Literal, Self
-from urllib.parse import unquote, urlsplit
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from mistralai.vibe_agents.session_workflow import settings_rules
+from mistralai.vibe_agents.session_workflow.agent_settings import Network
+from mistralai.vibe_agents.session_workflow.settings_rules import NetworkMode
 
 from ..sandbox.proxy_lifecycle import SANDBOX_PROXY_RENEWAL_MARGIN_SECONDS
 from .secrets import SecretOrigin, validate_secret_name
 
-type NetworkMode = Literal["none", "all", "allow"]
 NETWORK_MODES: tuple[NetworkMode, ...] = ("none", "all", "allow")
-
-_HOST_LABEL = re.compile(r"(?!-)[a-z0-9-]{1,63}(?<!-)")
-# RFC 9110 field-name token.
-_HEADER_NAME = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
-# Sandbox Proxy enforces the same header, affix and path rules on the rules it stores
-# (sandbox-proxy/sandbox_proxy/secret_injection/domain.py): a binding it would refuse is refused here.
-_FORBIDDEN_HEADERS = frozenset(
-    {
-        "connection",
-        "content-length",
-        "host",
-        "keep-alive",
-        "proxy-authenticate",
-        "proxy-authorization",
-        "proxy-connection",
-        "te",
-        "trailer",
-        "transfer-encoding",
-        "upgrade",
-    }
-)
-
-
-def _normalize_host(entry: str) -> str:
-    """Return ``entry`` as a lowercase ``host[:port]``, or raise ``ValueError``."""
-
-    host = entry.strip().lower()
-    invalid = ValueError(f"Invalid host {entry!r}: expected a host name or IP address, with an optional :port")
-    if not host or any(character in host for character in "/?#@*\\ "):
-        raise invalid
-    try:
-        parts = urlsplit(f"//{host}")
-        hostname, port = parts.hostname, parts.port
-    except ValueError:
-        raise invalid from None
-    if hostname is None or port == 0 or host.endswith(":"):
-        raise invalid
-    try:
-        ipaddress.ip_address(hostname)
-    except ValueError:
-        if len(hostname) > 253 or not all(_HOST_LABEL.fullmatch(label) for label in hostname.split(".")):
-            raise invalid from None
-    return host
-
-
-class Network(BaseModel):
-    """Outbound network of a sandbox. Build it with `none()`, `all()` or `allow(hosts=...)`."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    mode: NetworkMode = "none"
-    """``"none"`` for no outbound connection, ``"all"`` for every one, ``"allow"`` for the listed hosts only."""
-    hosts: tuple[str, ...] = ()
-    """The ``host`` or ``host:port`` entries an ``"allow"`` network reaches over HTTPS; empty otherwise."""
-
-    @classmethod
-    def none(cls) -> Self:
-        """No outbound connection."""
-
-        return cls(mode="none")
-
-    @classmethod
-    def all(cls) -> Self:
-        """Every outbound connection."""
-
-        return cls(mode="all")
-
-    @classmethod
-    def allow(cls, *, hosts: Sequence[str]) -> Self:
-        """Only HTTPS connections to the listed ``host`` or ``host:port`` entries. Wildcards are not accepted.
-
-        Args:
-            hosts: The ``host`` or ``host:port`` entries, at least one.
-        """
-
-        if isinstance(hosts, str):
-            raise TypeError(f"Network.allow takes a sequence of hosts, not a string: write hosts=({hosts!r},)")
-        return cls(mode="allow", hosts=tuple(hosts))
-
-    def reaches(self, host: str) -> bool:
-        """Whether this network opens connections to ``host``, a ``host[:port]`` entry.
-
-        Args:
-            host: The ``host`` or ``host:port`` entry to check.
-        """
-
-        return self.mode == "all" or (self.mode == "allow" and _normalize_host(host) in self.hosts)
-
-    @field_validator("hosts")
-    @classmethod
-    def _validate_hosts(cls, hosts: tuple[str, ...]) -> tuple[str, ...]:
-        return tuple(dict.fromkeys(_normalize_host(host) for host in hosts))
-
-    @model_validator(mode="after")
-    def _validate_mode(self) -> Self:
-        if self.mode == "allow" and not self.hosts:
-            raise ValueError("Network.allow needs at least one host; use Network.none() instead")
-        if self.mode != "allow" and self.hosts:
-            raise ValueError(f"hosts is only valid with Network.allow, not Network.{self.mode}()")
-        return self
 
 
 class HeaderBinding(BaseModel):
     """Add a secret to the HTTPS requests that a sandbox sends to one host.
 
-    ``secret_name`` picks a secret that ``Agent(secrets=...)`` declares. An ``experimental.CustomSandbox`` that lists
+    ``secret_name`` picks a secret that ``Agent(secrets=...)`` declares. A sandbox that lists
     ``HeaderBinding`` in ``supported_header_bindings`` takes it, and adds ``prefix + value + suffix`` as
-    the ``header`` of each matching request. For a ``MistralSandbox``, a workspace admin stores such
-    rules in Sandbox Proxy: pass ``WorkspaceHeaderBindings``.
+    the ``header`` of each matching request. A ``MistralSandbox`` takes it too, for a secret declared
+    as ``MistralSecret.workspace(NAME)``.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -148,24 +48,17 @@ class HeaderBinding(BaseModel):
     @field_validator("host")
     @classmethod
     def _validate_host(cls, host: str) -> str:
-        return _normalize_host(host)
+        return settings_rules.normalize_host(host)
 
     @field_validator("header")
     @classmethod
     def _validate_header(cls, header: str) -> str:
-        if _HEADER_NAME.fullmatch(header) is None:
-            raise ValueError(f"Invalid header name {header!r}")
-        if header.lower() in _FORBIDDEN_HEADERS:
-            raise ValueError(f"Header {header!r} frames the request or is hop-by-hop; it cannot carry a secret")
-        return header
+        return settings_rules.check_secret_header(header)
 
     @field_validator("prefix", "suffix")
     @classmethod
     def _validate_affix(cls, affix: str) -> str:
-        # A control character such as CRLF would end the header and start another.
-        if any(ord(character) < 32 or ord(character) == 127 for character in affix):
-            raise ValueError("prefix and suffix must not contain control characters")
-        return affix
+        return settings_rules.check_header_affix(affix)
 
     @field_validator("secret_name")
     @classmethod
@@ -175,22 +68,7 @@ class HeaderBinding(BaseModel):
     @field_validator("path_prefix")
     @classmethod
     def _validate_path_prefix(cls, path_prefix: str) -> str:
-        if not path_prefix.startswith("/") or any(character in path_prefix for character in "?#"):
-            raise ValueError(f"Invalid path_prefix {path_prefix!r}: it must start with / and have no query")
-        if _has_dot_segments(path_prefix):
-            raise ValueError(f"Invalid path_prefix {path_prefix!r}: it must not contain . or .. segments")
-        return path_prefix
-
-
-def _has_dot_segments(path: str) -> bool:
-    # Decode until stable, so a percent-encoded `..` cannot pass either.
-    seen: set[str] = set()
-    while path not in seen:
-        if any(segment in {".", ".."} for segment in path.split("/")):
-            return True
-        seen.add(path)
-        path = unquote(path)
-    return False
+        return settings_rules.check_path_prefix(path_prefix)
 
 
 # git reaches github.com, and gh reaches the GitHub API.

@@ -1,0 +1,108 @@
+from io import BytesIO
+from typing import Any, BinaryIO, Iterator, List, Optional
+
+from PIL.Image import Image as PILImage
+
+from pdfreader import (
+    CacheLimits,
+    ImageConversionError,
+    IndexFormatError,
+    PDFDocument,
+    PDFException,
+    PersistentIndexError,
+    SimplePDFViewer,
+    UnknownGlyphError,
+)
+from pdfreader.codecs import GlyphDiagnostic, GlyphInfo
+from pdfreader.types import (
+    IndirectObject,
+    IndirectReference,
+    Image,
+    Name,
+    Operator,
+    Stream,
+    XRefEntry,
+)
+from pdfreader.viewer import SimpleCanvas
+
+
+def resolve_glyph(info: GlyphInfo) -> Optional[str]:
+    if info.code_hex == "02":
+        return "?"
+    return None
+
+
+def inspect_document(stream: BinaryIO) -> None:
+    document = PDFDocument(
+        stream,
+        cache_limits=CacheLimits(pages=2, canvases=2),
+    )
+    metadata = document.metadata
+    if metadata is not None:
+        metadata.get("Title")
+    for page in document.pages():
+        page.MediaBox
+    document.page(1)
+    document.cache_statistics["resolved_objects"]
+
+
+def extract_text(stream: BinaryIO) -> Iterator[str]:
+    viewer = SimplePDFViewer(
+        stream,
+        collect_glyph_diagnostics=True,
+        glyph_resolver=resolve_glyph,
+    )
+    for canvas in viewer:
+        reveal_canvas(canvas)
+        yield canvas.text_content
+    for diagnostic in viewer.glyph_diagnostics:
+        reveal_diagnostic(diagnostic)
+
+
+def reveal_canvas(canvas: SimpleCanvas) -> None:
+    canvas.strings.append(canvas.text_content)
+    canvas.forms.get("form")
+    canvas.annotations
+
+
+def reveal_diagnostic(diagnostic: GlyphDiagnostic) -> None:
+    diagnostic.code_hex
+    diagnostic.page_numbers
+
+
+def handle_error(error: UnknownGlyphError) -> GlyphInfo:
+    return error.glyph
+
+
+def make_stream() -> BinaryIO:
+    return BytesIO(b"%PDF")
+
+
+def classify_failure(error: Exception) -> str:
+    if isinstance(error, IndexFormatError):
+        return "index-format"
+    if isinstance(error, PersistentIndexError):
+        return "index"
+    if isinstance(error, ImageConversionError):
+        return "image"
+    if isinstance(error, PDFException):
+        return str(error.context)
+    return "other"
+
+
+def is_value_error(error: PersistentIndexError) -> ValueError:
+    return error
+
+
+def inspect_objects(stream: Stream, image: Image, operator: Operator) -> int:
+    declared: Any = stream.declared_length
+    data: bytes = stream.filtered
+    width: Any = image.Width
+    pil: PILImage = image.to_Pillow()
+    pil.size
+    name: str = operator.name
+    args: List[Any] = operator.args
+    ref = IndirectReference(10, 0)
+    obj = IndirectObject(ref.num, ref.gen, Name("x"))
+    entry = XRefEntry(0, 1, 0, "n")
+    return stream.length + len(data) + len(name) + len(args) + entry.offset + obj.id[0]

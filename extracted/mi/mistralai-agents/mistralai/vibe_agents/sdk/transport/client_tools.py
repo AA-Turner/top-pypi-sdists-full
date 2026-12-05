@@ -9,7 +9,6 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, Never, Protocol, cast
 
-import structlog
 from pydantic import JsonValue, ValidationError
 from pydantic_core import PydanticSerializationError
 
@@ -29,6 +28,7 @@ from mistralai.vibe.harness.app_server.session.models import AllowApproval, Deny
 from mistralai.vibe.harness.app_server.session.procedures.session import CallbackResultResponse
 from mistralai.vibe.harness.runtime.capabilities import ProvidedToolInvocationFailed
 from mistralai.vibe.harness.runtime.content import to_session_content
+from mistralai.vibe.harness.runtime.logging import get_logger
 from mistralai.vibe_agents.sdk.assembly import assemble, tool_results
 from mistralai.vibe_agents.sdk.authoring import contracts
 from mistralai.vibe_agents.sdk.authoring import tool as tool_authoring
@@ -44,13 +44,13 @@ from mistralai.vibe_agents.sdk.authoring.tool_errors import (
     ToolError,
     ToolErrors,
     ToolFunctionError,
-    call_is_cancelling,
+    ends_more_than_the_call,
     failed_tool_result,
 )
 from mistralai.vibe_agents.sdk.authoring.tool_errors import logger as tool_error_logger
 from mistralai.vibe_agents.sdk.authoring.tool_result import is_rich_tool_result
 
-logger = structlog.get_logger(__name__)
+logger = get_logger(__name__)
 
 # Answers kept after they finish, so a restarted loop that still sees their call pending resends
 # them instead of calling the answer function again. Past this, the oldest finished ones go, those
@@ -150,8 +150,8 @@ class ClientToolCall:
     ``name`` is the tool's ID, its namespace then the name it was declared with, such as
     ``client.get_weather`` (``client`` is the default namespace) or ``ui.get_location``: the same
     as ``agents.ToolCall.name`` in ``Completed.tool_calls``.
-    ``arguments`` holds the call's arguments, not validated: the model's, or the ones a
-    ``pre_tool_call`` hook set. The handler checks them.
+    ``arguments`` holds the call's arguments: the model's, or the ones a ``pre_tool_call`` hook
+    set. Always an object, validated against the tool's input schema.
 
     A tool with its own answer in ``agents.ClientToolAnswers`` never reaches the default handler:
     its answer wins.
@@ -161,15 +161,17 @@ class ClientToolCall:
     """The tool's ID, its namespace then the name it was declared with, such as
     ``client.get_weather`` (``client`` is the default namespace) or ``ui.get_location``: the same
     as ``agents.ToolCall.name`` in ``Completed.tool_calls``."""
-    arguments: JsonValue
-    """The call's arguments, not validated: the model's, or the ones a ``pre_tool_call`` hook set.
-    The handler checks them."""
+    arguments: dict[str, JsonValue]
+    """The call's arguments: the model's, or the ones a ``pre_tool_call`` hook set. Always an
+    object, validated against the tool's input schema."""
 
 
 def client_tool_call(callback: ClientToolCallback) -> ClientToolCall:
     """The call that ``callback`` asks the program to answer."""
 
-    return ClientToolCall(name=callback.name, arguments=callback.input)
+    # Core refuses a call whose arguments are not an object before the Runtime sends it, and the
+    # Runtime takes a client tool call's arguments as an object.
+    return ClientToolCall(name=callback.name, arguments=cast(dict[str, JsonValue], callback.input))
 
 
 class ClientToolHandler(Protocol):
@@ -726,11 +728,9 @@ async def _run_handler(handler: ClientToolHandler, callback: ClientToolCallback)
     # alias, so a list of models, a dataclass or a datetime reach the model as JSON, as an answer's do.
     try:
         return await tool_authoring.call_handler(functools.partial(handler, call))
-    except asyncio.CancelledError as error:
-        if call_is_cancelling():
+    except BaseException as error:
+        if ends_more_than_the_call(error):
             raise
-        raise ToolFunctionError(error) from error
-    except Exception as error:
         raise ToolFunctionError(error) from error
 
 
@@ -891,10 +891,11 @@ def given_answer(callback: ClientToolCallback, output: object, tool: object) -> 
 def _answer_context(callback: ClientToolCallback, session_id: SessionId) -> contracts.ToolCallbackContext:
     """The context an answer gets: the Session and turn that called the tool, and the call's ID.
 
-    The sandbox is unbound: the answer runs in the application, not where the agent runs.
+    The sandbox is unbound, and ``update_result`` raises: the answer runs in the application, not where
+    the agent runs, and is not a running call.
     """
 
-    return contracts.ToolCallbackContext(
+    return contracts.ToolCallbackContext._for_client_tool_answer(
         contracts.CallbackSession(id=session_id, turn_id=callback_turn_id(callback)),
         tool_call_id=callback.tool_call_id,
     )

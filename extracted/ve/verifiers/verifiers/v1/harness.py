@@ -1,22 +1,24 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 import os
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, ClassVar, Generic, TypeVar
+from typing import TYPE_CHECKING, Any, ClassVar, Generic, TypeVar
 
 from verifiers.v1.clients import ModelContext
 from verifiers.v1.configs.harness import DialectName, HarnessConfig, skill_destination
 from verifiers.v1.errors import (
+    COMPACTION_FAILED_EXIT_CODE,
+    COMPACTION_FORMAT_VIOLATION_EXIT_CODE,
     MODEL_TRANSPORT_ERROR_EXIT_CODE,
     HarnessError,
     InterceptionError,
     SandboxError,
     boundary,
 )
-from verifiers.v1.runtimes import ProgramResult, Runtime
+from verifiers.v1.runtimes import Program, ProgramResult, Runtime
+from verifiers.v1.runtimes.base import current_program
 from verifiers.v1.task import TaskData
 from verifiers.v1.types import Message, Messages
 from verifiers.v1.utils.decorators import (
@@ -25,13 +27,18 @@ from verifiers.v1.utils.decorators import (
     seed,
     unseed,
 )
+from verifiers.v1.utils.logging import get_logger
 
 if TYPE_CHECKING:
     # Annotation-only: `Trace` appears in signatures only, so this module stays
     # importable below the trace record.
     from verifiers.v1.trace import Trace
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
+
+_WARNED_SYSTEM_PROMPT: set[str] = set()
+"""Harness ids already warned about folding the system prompt: the warning is per
+config, so it fires once per process, not once per rollout."""
 
 
 ConfigT = TypeVar("ConfigT", bound=HarnessConfig)
@@ -64,6 +71,18 @@ class Harness(ABC, Generic[ConfigT]):
     leaks host state (auth, config, processes) both ways. Only the minimal
     in-house loops (`bash`, `null`) override to False."""
 
+    SUPPORTS_MEMORY_RESTORE: ClassVar[bool] = False
+    """Whether a box restored from a memory snapshot continues this harness: its
+    program runs as a job of the box that the host only waits for (`Runtime.run(...,
+    program=)`), and it reaches the host only through the endpoint it was given."""
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        if "__init__" in cls.__dict__:
+            raise TypeError(
+                f"{cls.__name__} must not override Harness.__init__; use setup() instead"
+            )
+
     def __init__(self, config: ConfigT) -> None:
         self.config = config
 
@@ -94,11 +113,13 @@ class Harness(ABC, Generic[ConfigT]):
                 f"{'Messages' if prompt is not None else 'None'} prompt; set "
                 "APPENDS_SYSTEM_PROMPT to emit it as a system message."
             )
-        logger.warning(
-            "Harness %r does not support a separate system prompt; prepending "
-            "task.system_prompt to the user prompt.",
-            self.config.id,
-        )
+        if self.config.id not in _WARNED_SYSTEM_PROMPT:
+            _WARNED_SYSTEM_PROMPT.add(self.config.id)
+            logger.warning(
+                "Harness %s does not support a separate system prompt - prepending "
+                "task.system_prompt to the user prompt",
+                self.config.id,
+            )
         return None, f"{system}\n\n{prompt}"
 
     def resolve_text_prompt(self, task: TaskData) -> tuple[str | None, str | None]:
@@ -184,6 +205,13 @@ copy_failed=$(
         if trace.stop_condition is not None:
             return  # a @stop refused a turn mid-rollout; the exit is expected
         if result.exit_code == 0:
+            return
+        # A failed compaction ends the rollout like a framework limit, not as an error.
+        if result.exit_code == COMPACTION_FORMAT_VIOLATION_EXIT_CODE:
+            trace.stop("format_violation")
+            return
+        if result.exit_code == COMPACTION_FAILED_EXIT_CODE:
+            trace.stop("compaction_failed")
             return
         # The real cause is at the END of a traceback, so keep the tail.
         detail = (result.stderr or result.stdout).strip()[-2000:] or "<no output>"
@@ -320,7 +348,7 @@ copy_failed=$(
         differ from `trace.task.data`, the run's recorded view); model calls must
         reach the interception server at `endpoint` (bearer token `secret`);
         `mcp_urls` are the task's tool servers to wire in. Each harness owns the
-        env its program needs (the bash/compact harnesses set OPENAI_*).
+        env its program needs (the compact harness sets OPENAI_*).
 
         The interception is the contract, not the process: a harness may run its
         loop in-process instead of launching a program, as long as every model call
@@ -358,6 +386,13 @@ class HarnessSession:
         self.data = data
         self.tool_interception_url = tool_interception_url
         self._closed = False
+        self.program = Program()
+        """The main program's job while a segment runs (`Runtime.run(..., program=)`)."""
+        self.memory = False
+        """Whether the rollout takes memory snapshots: the session then keeps no
+        connection into the box that a stopped box would break."""
+        self._attached: dict[str, Any] | None = None
+        """The state of the segment the restored box still runs (`reattach`)."""
 
     async def steer(self, message: str, *, message_id: str | None = None) -> dict:
         """Deliver a user message during a running turn, if supported by the harness."""
@@ -371,9 +406,33 @@ class HarnessSession:
             raise HarnessError(
                 f"harness {self.harness.config.id!r} session is already closed"
             )
-        async with boundary(HarnessError, f"harness {self.harness.config.id!r}"):
-            result = await self._run(messages)
+        attached, self._attached = self._attached, None
+        token = current_program.set(self.program)
+        try:
+            async with boundary(HarnessError, f"harness {self.harness.config.id!r}"):
+                if attached is not None:
+                    result = await self._continue(attached)
+                else:
+                    result = await self._run(messages)
+        finally:
+            current_program.reset(token)
         await self.harness._check_result(self.trace, self.runtime, result)
+
+    def memory_state(self) -> dict[str, Any] | None:
+        """What `reattach` needs to continue the running segment in a box restored from
+        a memory snapshot taken now, or None when no segment runs."""
+        if self.program.job is None:
+            return None
+        return {"job": dict(self.program.job)}
+
+    def reattach(self, state: dict[str, Any]) -> None:
+        """Prepare this new session for a box restored from a memory snapshot: its
+        first `turn` waits for the segment the box still runs instead of starting
+        one. `state` is what `memory_state` returned when the snapshot was taken."""
+        self._attached = state
+
+    async def _continue(self, state: dict[str, Any]) -> ProgramResult:
+        return await self.runtime.attach(state["job"], program=self.program)
 
     async def _run(self, messages: Messages | None) -> ProgramResult:
         if messages is None:

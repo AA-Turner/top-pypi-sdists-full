@@ -31,6 +31,7 @@ from ocrmypdf._jobcontext import PageContext, PdfContext
 from ocrmypdf._logging import PageNumberFilter
 from ocrmypdf._metadata import PikepdfProgress
 from ocrmypdf._options import OcrOptions
+from ocrmypdf._pageboxes import _format_pages
 from ocrmypdf._pipeline import (
     FinishedPdf,
     create_ocr_image,
@@ -51,7 +52,7 @@ from ocrmypdf._plugin_manager import OcrmypdfPluginManager
 from ocrmypdf._validation import (
     report_output_file_size,
 )
-from ocrmypdf.exceptions import ExitCode, ExitCodeException
+from ocrmypdf.exceptions import BadArgsError, ExitCode, ExitCodeException
 from ocrmypdf.helpers import (
     check_pdf,
     pikepdf_enable_mmap,
@@ -380,7 +381,7 @@ def do_get_pdfinfo(pdf_path: Path, executor: Executor, options) -> PdfInfo:
         check_pages = _pages_from_ranges(check_pages, total_pages=total_pages)
         options.pages = check_pages
 
-    return get_pdfinfo(
+    pdfinfo = get_pdfinfo(
         pdf_path,
         executor=executor,
         detailed_analysis=options.redo_ocr,
@@ -389,6 +390,17 @@ def do_get_pdfinfo(pdf_path: Path, executor: Executor, options) -> PdfInfo:
         use_threads=options.use_threads,
         check_pages=check_pages,
     )
+    if check_pages:
+        missing = [pageno for pageno in check_pages if pageno >= len(pdfinfo)]
+        if missing:
+            message = (
+                f"--pages refers to page(s) {_format_pages(missing)}, "
+                f"but the input file has only {len(pdfinfo)} pages"
+            )
+            if len(missing) == len(check_pages):
+                raise BadArgsError(message)
+            log.warning(message)
+    return pdfinfo
 
 
 def preprocess(
@@ -431,7 +443,7 @@ def make_intermediate_images(
 
     ocr_image = preprocess_out = None
     rasterize_out = rasterize(
-        page_context.origin,
+        page_context.raster_source,
         page_context,
         correction=orientation_correction,
         remove_vectors=False,
@@ -456,7 +468,7 @@ def make_intermediate_images(
             )
         if options.remove_vectors:
             rasterize_ocr_out = rasterize(
-                page_context.origin,
+                page_context.raster_source,
                 page_context,
                 correction=orientation_correction,
                 remove_vectors=True,
@@ -489,7 +501,9 @@ def process_page(page_context: PageContext) -> PageImages:
     orientation_correction = 0
     if options.rotate_pages:
         # Rasterize
-        rasterize_preview_out = rasterize_preview(page_context.origin, page_context)
+        rasterize_preview_out = rasterize_preview(
+            page_context.raster_source, page_context
+        )
         orientation_correction = get_orientation_correction(
             rasterize_preview_out, page_context
         )
@@ -547,9 +561,10 @@ def report_output_pdf(
     *,
     plugin_manager: OcrmypdfPluginManager,
 ) -> ExitCode:
-    if options.output_file == '-':
+    destination = options.output_target
+    if destination.is_stdio:
         log.info("Output sent to stdout")
-    elif hasattr(options.output_file, 'writable') and options.output_file.writable():
+    elif destination.is_stream:
         log.info("Output written to stream")
     elif samefile(options.output_file, Path(os.devnull)):
         pass  # Say nothing when sending to dev null

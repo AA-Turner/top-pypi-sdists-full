@@ -282,7 +282,9 @@ class LivenessMonitor:
                 relationships = self._relationship_instances_locked()
             if peer_instance_id in relationships:
                 continue
-            if len(relationships) >= STABLE_OBSERVER_COUNT:
+            # 稳态已有两条边时，环上新节点仍需要先接入，随后才能安全裁掉
+            # 已不属于新环的旧边。允许短暂使用第 3 条连接完成无缝换边。
+            if len(relationships) >= MAX_OBSERVER_CONNECTIONS:
                 continue
             self._observe(peer_id, peer)
 
@@ -319,7 +321,9 @@ class LivenessMonitor:
     def _close_obsolete_connections(
         self, desired: dict[str, dict[str, Any]]
     ) -> None:
-        del desired
+        desired_instances = {
+            peer["instance_id"] for peer in desired.values()
+        }
         with self._lock:
             relationships = self._relationship_instances_locked()
             remove_count = max(
@@ -327,10 +331,21 @@ class LivenessMonitor:
             )
             if remove_count == 0:
                 return
-            selected_instances = set(random.sample(
-                sorted(relationships),
-                min(remove_count, len(relationships)),
-            ))
+            obsolete_instances = sorted(
+                relationships - desired_instances
+            )
+            selected_instances = set(
+                obsolete_instances[:remove_count]
+            )
+            remaining_count = remove_count - len(selected_instances)
+            if remaining_count > 0:
+                candidates = sorted(
+                    relationships - selected_instances
+                )
+                selected_instances.update(random.sample(
+                    candidates,
+                    min(remaining_count, len(candidates)),
+                ))
             outbound = [
                 (peer_id, instance_id)
                 for peer_id, instance_id
@@ -507,18 +522,53 @@ class LivenessMonitor:
         with self._lock:
             snapshot = self._snapshots.get(target_instance_id)
         _, observer_instance_id = self.state.identity()
+        inferred_single_observer = False
         if snapshot is None:
-            # 从未完成 observe_ack 的目标没有观察者快照，无法形成权威
-            # 下线共识；但本地连接失败仍须计数，达到阈值后停止重复连接。
+            advertised_observers = peer.get("observer_instances")
+            advertised_single_observer = (
+                peer.get("observer_topology_stable") is True
+                and isinstance(advertised_observers, list)
+                and set(advertised_observers) == {observer_instance_id}
+            )
+            physical_instances = {observer_instance_id}
+            physical_instances.update(
+                candidate["instance_id"]
+                for candidate in self.registry.direct_peers().values()
+                if isinstance(candidate.get("instance_id"), str)
+                and candidate["instance_id"]
+                and not candidate.get("reverse")
+                and not candidate.get("observer_exempt")
+            )
+            inferred_single_observer = (
+                advertised_single_observer
+                or physical_instances == {
+                    observer_instance_id,
+                    target_instance_id,
+                }
+            )
+            # observe_ack 不是观察关系的唯一事实来源。目标已经明确公布
+            # 单观察者，或当前物理网络只有两个实例时，本机就是它的全部
+            # 观察者；三次失败即可完成共识。其他情况仍只做本地熔断。
             snapshot = {
-                "generation": 0,
-                "observers": set(),
+                "generation": int(peer.get("observer_generation") or 0),
+                "observers": (
+                    {observer_instance_id}
+                    if inferred_single_observer else set()
+                ),
             }
         if not self._record_consecutive_failure(
             target_instance_id,
             snapshot,
             observer_instance_id,
         ):
+            return
+        if inferred_single_observer:
+            self._declare_offline(
+                target_instance_id,
+                peer.get("node_id"),
+                snapshot["generation"],
+                [observer_instance_id],
+            )
             return
         self.event_bus.publish(
             {

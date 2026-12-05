@@ -483,8 +483,6 @@ class CardsNamespace:
         90 days, when the seller put the number in the title), in one normalized
         response. Sports cards, Pokemon and other trading card games.
 
-        Price: $0.00338 per request.
-
         Example:
             res = client.cards.graded_cert(certNumber="0011562845", gradingCompany="BGS")
         """
@@ -508,8 +506,6 @@ class CardsNamespace:
         qualified grades (OC, MK and the like), with the date the population last
         changed. Sports cards, Pokemon and other trading card games.
 
-        Price: $0.00338 per request.
-
         Example:
             res = client.cards.population(cardId="ffb8699bb7f435eff4e9761f8e29358e351d777e")
         """
@@ -531,8 +527,6 @@ class CardsNamespace:
         variant with its card ID, year, set, number, parallel, total graded
         population, gem count and gem rate. Pass the card ID to Graded Card
         Population for the count at every grade.
-
-        Price: $0.00225 per request.
 
         Example:
             res = client.cards.population_search(query="1999 Pokemon Base Charizard")
@@ -566,8 +560,6 @@ class AsyncCardsNamespace:
         90 days, when the seller put the number in the title), in one normalized
         response. Sports cards, Pokemon and other trading card games.
 
-        Price: $0.00338 per request.
-
         Example:
             res = client.cards.graded_cert(certNumber="0011562845", gradingCompany="BGS")
         """
@@ -591,8 +583,6 @@ class AsyncCardsNamespace:
         qualified grades (OC, MK and the like), with the date the population last
         changed. Sports cards, Pokemon and other trading card games.
 
-        Price: $0.00338 per request.
-
         Example:
             res = client.cards.population(cardId="ffb8699bb7f435eff4e9761f8e29358e351d777e")
         """
@@ -614,8 +604,6 @@ class AsyncCardsNamespace:
         variant with its card ID, year, set, number, parallel, total graded
         population, gem count and gem rate. Pass the card ID to Graded Card
         Population for the count at every grade.
-
-        Price: $0.00225 per request.
 
         Example:
             res = client.cards.population_search(query="1999 Pokemon Base Charizard")

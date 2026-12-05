@@ -32,6 +32,10 @@ pub struct DataStore {
 }
 
 impl DataStore {
+    pub(crate) fn has_three_dimensional_refs(&self) -> bool {
+        self.asts.has_three_dimensional_refs()
+    }
+
     pub fn new() -> Self {
         Self {
             scalars: ScalarArena::new(),
@@ -382,6 +386,11 @@ impl DataStore {
         self.asts.subtotal_calls(id) != 0
     }
 
+    /// Whether `id` was explicitly wrapped in grouping parentheses.
+    pub(crate) fn ast_is_parenthesized(&self, id: AstNodeId) -> bool {
+        self.asts.is_parenthesized(id)
+    }
+
     pub fn get_args(&self, id: AstNodeId) -> Option<&[AstNodeId]> {
         self.asts.get_function_args(id)
     }
@@ -454,7 +463,12 @@ impl DataStore {
             ASTNodeType::BinaryOp { op, left, right } => {
                 let left_id = self.convert_ast_node(left, sheet_registry);
                 let right_id = self.convert_ast_node(right, sheet_registry);
-                self.asts.insert_binary_op(*op, left_id, right_id)
+                self.asts.insert_binary_op_with_paren(
+                    *op,
+                    left_id,
+                    right_id,
+                    node.is_parenthesized(),
+                )
             }
 
             ASTNodeType::Function { name, args } => {
@@ -462,7 +476,8 @@ impl DataStore {
                     .iter()
                     .map(|arg| self.convert_ast_node(arg, sheet_registry))
                     .collect();
-                self.asts.insert_function(name, arg_ids)
+                self.asts
+                    .insert_function_with_paren(name, arg_ids, node.is_parenthesized())
             }
 
             ASTNodeType::Array(rows) => {
@@ -721,9 +736,19 @@ impl DataStore {
             }
         };
 
+        let source_token = if self.asts.is_parenthesized(id) {
+            Some(formualizer_parse::tokenizer::Token::new(
+                "(".to_string(),
+                formualizer_parse::tokenizer::TokenType::Paren,
+                formualizer_parse::tokenizer::TokenSubType::Open,
+            ))
+        } else {
+            None
+        };
+
         Some(ASTNode {
             node_type,
-            source_token: None, // Token information is not preserved in arena
+            source_token,
             contains_volatile: false,
         })
     }

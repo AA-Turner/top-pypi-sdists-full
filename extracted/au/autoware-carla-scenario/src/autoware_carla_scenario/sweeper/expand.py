@@ -82,6 +82,7 @@ from .distributions import (
     parse_distribution,
 )
 from .grid import CASE_TAGS_KEY, Grid, case_values, number_text, parse_grid
+from .overridden import overridden_message as _overridden_message
 from .relations import (
     RelationSolver,
     RelationsUnsatisfiable,
@@ -256,6 +257,9 @@ def expand_sweep(
         lanelets = [_case_lanelet(case) for case in base_cases]
     elif lanelet_constraints:
         base_cases, picks = _lanelet_cases(sweep, lanelet_map)
+        _refuse_case_set_grid_keys(
+            grid, base_cases, "the lanelet cases (their target key or bindings)"
+        )
         # Every lanelet case in every combination of the grid.
         base_cases = [[*case, *combo] for combo in combos for case in base_cases]
         picks = [pick for _ in combos for pick in picks]
@@ -473,6 +477,8 @@ def _route_cases(
             len(combos),
             len(found),
         )
+    for matches in searches:
+        _refuse_case_set_grid_keys(grid, matches, "the route's matches")
     cases = [
         [*combo, *_without_case_count(match)]
         for combo, matches in zip(combos, searches)
@@ -680,6 +686,40 @@ def _parsed_overrides(
                 written = _written_paths(value)
         parsed_overrides.append((key, written))
     return parsed_overrides
+
+
+def _refuse_case_set_grid_keys(
+    grid: Grid, cases: Sequence[Sequence[str]], setter: str
+) -> None:
+    """Refuse a grid over a key *cases* (lanelet cases with their bindings, or
+    route matches) set, or a derived term that reads one (#2919).
+
+    The grid is laid out before those cases exist, so a derived term reads
+    the config's value of such a key, not the case's; and of a grid key and
+    a case's value of it, the run would follow whichever comes last, while
+    the case recorded both -- as a drawn key over one is refused
+    (:func:`_with_distribution_draws`).
+
+    Raises:
+        ValueError: Naming the keys.
+    """
+    keys = {*grid.enumerated, *grid.derived}
+    read = {key for term in grid.derived.values() for key in term.keys}
+    for case in cases:
+        clash = _clashes(keys, case)
+        if clash:
+            raise ValueError(
+                f"the sweep's grid sets {clash} (sweep.constraints type: values, "
+                f"or sweep.derived), but {setter} set it too"
+            )
+        clash = _clashes(read, case)
+        if clash:
+            raise ValueError(
+                f"sweep.derived reads {clash}, which {setter} set for each case "
+                "after the grid is laid out; the term would read the config's "
+                "value, not the case's (use sweep.relations or sweep.tags, "
+                "which read the case's own values)"
+            )
 
 
 def _clashes(keys: set[str], overrides: Sequence[str]) -> str:
@@ -1040,8 +1080,9 @@ def _with_odd_samples(
     docstring), so a base case may run more than once, or not at all; without
     it, the base cases are taken in turn.  The map reads each base case's
     lanelet, one of *lanelets* (the constraints' pick, not the lanelet a
-    walk-back moved its spawn to), or, without them, its first
-    ``*lanelet_id`` override (:func:`.case_choice.case_lanelet`).
+    walk-back moved its spawn to), or, without them, its
+    ``ego.spawn_lanelet_id``, else its first ``*lanelet_id`` override
+    (:func:`.case_choice.case_lanelet`).
 
     *arguments* are the run's own overrides: one that sets a key a drawn
     case sets is refused (:func:`_refuse_overridden`); one that sets the grip
@@ -1056,13 +1097,14 @@ def _with_odd_samples(
         ODD_CASE_KEY,
         QUANTILE_DRAWS,
         encode_case,
+        key_name,
         sample_draws,
         sample_knobs,
         sample_odd,
         search_from_config,
     )
 
-    raw = {str(k): v for k, v in odd_sample.items()}
+    raw = {key_name(k): v for k, v in odd_sample.items()}
     parsed_arguments = _parsed_overrides(arguments)
     for name, key, _quantity, fixed in QUANTILE_DRAWS:
         # Read strictly first (check_sample_settings()): "ture" is refused
@@ -1219,80 +1261,7 @@ def _refuse_overridden(
         controls_from_mapping(controls),
         scenario_backend(rules, environment_rules),
     )
-    reasons: list[str] = []
-    for set_key, keys in clashes.items():
-        if keys == [set_key]:
-            reasons.append(_overridden_reason(set_key, settings))
-            continue
-        # One line for the argument: the keys drawn it sets, then how to
-        # hold each kind of them.
-        drawn_by: list[str] = []
-        advice: list[str] = []
-        for key in keys:
-            kind, name = settings.get(key, ("", ""))
-            what, how = _OVERRIDDEN_KINDS.get(
-                kind, ("set by each case drawn from the ODD", "")
-            )
-            drawn_by.append(f"{key} ({what.format(name=name)})")
-            if how and how not in advice:
-                advice.append(how)
-        reasons.append(
-            f"{set_key} sets {', '.join(drawn_by)}, which each case draws"
-            + (f": {', or '.join(advice)} instead of overriding it" if advice else "")
-        )
-    raise ValueError(
-        "sweep.odd_sample: the run's overrides set what a drawn case sets, "
-        "and the run would follow them while the case records the value "
-        "drawn: " + "; ".join(reasons)
-    )
-
-
-#: What draws a key of each kind of :func:`~.sampler.case_settings`, and how
-#: to hold it instead of overriding it: :func:`_refuse_overridden`'s words
-#: for an argument that sets more than the key it names.
-_OVERRIDDEN_KINDS = {
-    "attribute": (
-        "drawn by the ODD's {name}",
-        "pin an attribute with a knob for it in sweep.odd_sample.knobs, or "
-        "narrow the ODD",
-    ),
-    "control": (
-        "drawn by the scenario's control {name}",
-        "change the control's node (scenario_rules)",
-    ),
-    "weather": (
-        "following the weather rules' {name}",
-        "change the rules (environment.rules) or the conditions drawn",
-    ),
-}
-
-
-def _overridden_reason(key: str, settings: Mapping[str, tuple[str, str]]) -> str:
-    """Why an argument of the drawn *key* itself is refused, and how to hold
-    it instead (:func:`_refuse_overridden`)."""
-    kind, name = settings.get(key, ("", ""))
-    if kind == "attribute":
-        return (
-            f"{key} is drawn by the ODD's {name}; pin it in the sweep "
-            "instead of overriding it, with a knob for that attribute "
-            f"in sweep.odd_sample.knobs ({{key: {key}, values: "
-            "{<label>: <value>}} to draw one label, a narrower range for "
-            "a number), or narrow the ODD, so that the case records, its "
-            "weather follows and coverage counts what runs"
-        )
-    if kind == "control":
-        return (
-            f"{key} is drawn with each case by the scenario's control "
-            f"{name}, from its node of the rules; change that node "
-            "(scenario_rules) instead of overriding it"
-        )
-    if kind == "weather":
-        return (
-            f"{key} follows from the conditions each case draws, by the "
-            f"weather rules' {name}; change the rules (environment.rules) "
-            "or the conditions drawn instead of overriding it"
-        )
-    return f"{key} is set by each case drawn from the ODD"
+    raise ValueError(_overridden_message(clashes, settings))
 
 
 def check_sweep_shape(sweep_cfg: Any) -> None:

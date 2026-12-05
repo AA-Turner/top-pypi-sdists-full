@@ -5,7 +5,8 @@ import os
 import re
 import uuid
 from probe.analytics import core as core
-from probe.analytics.analytics import TelemetryContext, current, null_context
+from probe.analytics import envelope
+from probe.analytics.analytics import TelemetryContext, current, get_stamp, null_context
 from probe.analytics.generated import ProductSurface
 from probe.analytics.outcomes import InvokedBy, Via
 from probe.analytics import sender  # call through the module: one binding for tests to patch
@@ -18,6 +19,9 @@ WORKER_SURFACE_ENV = "PROBE_TELEMETRY_SURFACE"
 #: Origin fields are validated on the way OUT of the job record, never trusted: the
 #: record is a local file that survives upgrades and downgrades.
 _ORIGIN_SESSION = re.compile(r"[A-Za-z0-9_-]{1,64}")
+#: An install's facts a job keeps from its approval (install-audit C2, O11): the attempt id and the profile word.
+ORIGIN_INSTALL_KEYS = ("install_attempt", "profile")
+_ORIGIN_WORD = re.compile(r"[a-z_]{1,32}")
 
 
 def origin_stamp() -> dict | None:
@@ -30,7 +34,13 @@ def origin_stamp() -> dict | None:
     context = current()
     if not context.enabled:
         return None
-    return {"session_id": context.session_id, "via": str(context.via), "invoked_by": str(context.invoked_by)}
+    stamp = {"session_id": context.session_id, "via": str(context.via), "invoked_by": str(context.invoked_by)}
+    held, install = get_stamp(), envelope.get_install_props()
+    for key in ORIGIN_INSTALL_KEYS:  # the install this approval belongs to, so a job ending overnight keeps it
+        value = held.get(key) or install.get(key)
+        if isinstance(value, str) and value:
+            stamp[key] = value
+    return stamp
 
 
 def job_context(origin: object) -> TelemetryContext:
@@ -59,6 +69,11 @@ def job_context(origin: object) -> TelemetryContext:
     invoked_by = origin.get("invoked_by")
     if invoked_by in tuple(InvokedBy):
         context.invoked_by = str(invoked_by)
+    attempt, profile = origin.get("install_attempt"), origin.get("profile")
+    if isinstance(attempt, str) and _ORIGIN_SESSION.fullmatch(attempt):
+        context.origin_props["install_attempt"] = attempt
+    if isinstance(profile, str) and _ORIGIN_WORD.fullmatch(profile):
+        context.origin_props["profile"] = profile
     return context
 
 

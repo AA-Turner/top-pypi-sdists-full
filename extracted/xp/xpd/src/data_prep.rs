@@ -10,8 +10,6 @@ use serde::{Deserialize, Serialize};
 use crate::ledger::{self, LedgerKind as _, QuestionCatalog, Select, WorkflowId};
 use crate::output::Format;
 
-#[cfg(feature = "ledger-distributed")]
-pub(crate) use column_adapter::adapter_command;
 pub(crate) use column_adapter::record_target;
 
 const CATALOG: &str = include_str!("../rules/xpd/data-prep.yml");
@@ -43,7 +41,6 @@ enum Kind {
     MergeAsofUnsorted,
     PolarsJoinAsofUnsorted,
     ConcatColumnsUnchecked,
-    JoinKeyUnvalidated,
     JoinerConflictingKeys,
     TransformedTargetPair,
     ScaledTargetWithoutInverse,
@@ -93,7 +90,6 @@ impl ledger::LedgerKind for Kind {
             | Self::MergeAsofUnsorted
             | Self::PolarsJoinAsofUnsorted
             | Self::ConcatColumnsUnchecked
-            | Self::JoinKeyUnvalidated
             | Self::JoinerConflictingKeys => Group::Joins,
             Self::TransformedTargetPair | Self::ScaledTargetWithoutInverse => Group::Target,
             Self::CompareToMissing

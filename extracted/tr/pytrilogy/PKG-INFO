@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pytrilogy
-Version: 0.3.560
+Version: 0.3.563
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3.11
@@ -20,6 +20,7 @@ Requires-Dist: databricks-sqlalchemy ; extra == 'databricks'
 Requires-Dist: fastapi ; extra == 'mcp'
 Requires-Dist: uvicorn ; extra == 'mcp'
 Requires-Dist: mcp>=2,<3 ; extra == 'mcp'
+Requires-Dist: opentelemetry-api<1.46 ; extra == 'mcp'
 Requires-Dist: pymysql ; extra == 'mysql'
 Requires-Dist: pyodbc ; extra == 'odbc'
 Requires-Dist: psycopg2-binary ; extra == 'postgres'
@@ -30,6 +31,7 @@ Requires-Dist: vl-convert-python ; extra == 'report'
 Requires-Dist: playwright ; extra == 'report'
 Requires-Dist: fastapi ; extra == 'serve'
 Requires-Dist: uvicorn ; extra == 'serve'
+Requires-Dist: opentelemetry-api<1.46 ; extra == 'serve'
 Requires-Dist: snowflake-sqlalchemy ; extra == 'snowflake'
 Requires-Dist: haybarn>=2.0.1rc3,<2.0.2 ; extra == 'vgi'
 Requires-Dist: vgi-python>=0.55.2,<0.56 ; python_full_version >= '3.13' and extra == 'vgi'

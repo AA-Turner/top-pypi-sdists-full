@@ -1,7 +1,8 @@
+import mmap
 import unittest
 from io import BytesIO
 
-from .buffer import Buffer
+from .buffer import Buffer, _BULK_READ_CHUNK
 
 
 class ShortReadBytesIO(BytesIO):
@@ -26,6 +27,26 @@ class BufferTest(unittest.TestCase):
         self.assertEqual(buffer.read(8), b'01234567')
         self.assertEqual(buffer.current, b'8')
         self.assertLessEqual(len(buffer.data), buffer.block_size)
+
+    def test_current_reuses_immutable_one_byte_values(self):
+        buffer = Buffer(b'00', 0, 2)
+
+        first = buffer.current
+        buffer.next()
+
+        self.assertIs(first, buffer.current)
+
+    def test_mapped_input_preserves_boundary_reads(self):
+        mapped = mmap.mmap(-1, 10)
+        try:
+            mapped.write(b'0123456789')
+            mapped.seek(0)
+            buffer = Buffer(mapped, 0, 3)
+
+            self.assertEqual(buffer.read(8), b'01234567')
+            self.assertEqual(buffer.current, b'8')
+        finally:
+            mapped.close()
 
     def test_read_tolerates_short_file_reads(self):
         buffer = Buffer(ShortReadBytesIO(b'0123456789', 1), 0, 4)
@@ -79,6 +100,28 @@ class BufferTest(unittest.TestCase):
         self.assertEqual(buffer.data, b'789')
         self.assertEqual(buffer.read_backward(8), b'23456789')
 
+    def test_reset_to_tail_clamps_to_a_short_input(self):
+        for size in (0, 1, 5, 1023, 1024, 1025, 3000):
+            for offset in (-1, -1024, -5000):
+                with self.subTest(size=size, offset=offset):
+                    data = bytes(bytearray(i % 251 for i in range(size)))
+                    buffer = Buffer(BytesIO(data), offset, 1024)
+                    want = data[max(0, size + offset):][-1024:]
+                    self.assertEqual(buffer.data, want)
+                    self.assertEqual(buffer.position, len(want) - 1 + max(0, size - len(want)))
+
+    def test_reset_to_tail_of_a_short_file_on_disk(self):
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "short.bin")
+            with open(path, "wb") as target:
+                target.write(b"%PDF-short\n%%EOF\n")
+            with open(path, "rb") as source:
+                buffer = Buffer(source, -1024, 1024)
+                self.assertEqual(buffer.rfind(b"%%EOF", max_bytes=1024), 5)
+                self.assertEqual(buffer.data, b"%PDF-short\n%%EOF\n")
+
     def test_large_sequential_reads_keep_the_window_bounded(self):
         stream = ShortReadBytesIO(b'x' * (1024 * 1024), 4096)
         buffer = Buffer(stream, 0, 1024)
@@ -87,7 +130,36 @@ class BufferTest(unittest.TestCase):
             self.assertEqual(len(buffer.read(64 * 1024)), 64 * 1024)
 
         self.assertLessEqual(len(buffer.data), buffer.block_size)
-        self.assertLessEqual(stream.max_requested_size, buffer.block_size)
+        self.assertLessEqual(stream.max_requested_size, _BULK_READ_CHUNK)
+
+    def test_bulk_read_matches_block_reads_and_keeps_navigation(self):
+        payload = bytes(bytearray(range(256))) * 4096
+        for n in (1025, 5000, _BULK_READ_CHUNK + 7,
+                  3 * _BULK_READ_CHUNK + 1, len(payload) - 2000):
+            for start in (0, 1, 1023, 1024, 777):
+                buffer = Buffer(BytesIO(payload), start, 1024)
+                self.assertEqual(payload[start:start + n], buffer.read(n))
+                end = start + n
+                self.assertEqual(end, buffer.position)
+                self.assertEqual(payload[end:end + 1], buffer.current)
+                self.assertEqual(payload[end:end + 1], buffer.next())
+                self.assertEqual(payload[end + 1:end + 2], buffer.current)
+                buffer.prev()
+                buffer.prev()
+                self.assertEqual(payload[end - 1:end], buffer.current)
+                self.assertEqual(
+                    payload[end - 5:end], buffer.read_backward(5))
+
+    def test_bulk_read_past_eof_preserves_error_and_position(self):
+        payload = b'x' * 5000
+        buffer = Buffer(BytesIO(payload), 0, 1024)
+        with self.assertRaises(TypeError):
+            buffer.read(20000)
+        self.assertIsNone(buffer.current)
+        short = ShortReadBytesIO(payload, 100)
+        buffer = Buffer(short, 0, 1024)
+        self.assertEqual(payload, buffer.read(5000))
+        self.assertLessEqual(short.max_requested_size, _BULK_READ_CHUNK)
 
     def test_find_handles_a_token_across_block_boundaries(self):
         buffer = Buffer(b'abc--token--tail', 0, 4)
@@ -187,6 +259,55 @@ class BufferTest(unittest.TestCase):
             buffer.read_backward(10)
         self.assertEqual(buffer.position, -2)
         self.assertIsNone(buffer.next())
+
+    def test_remaining_bytes(self):
+        buffer = Buffer(b'0123456789', 4, 3)
+
+        self.assertEqual(buffer.remaining_bytes(), 6)
+        buffer.read(6)
+        self.assertEqual(buffer.remaining_bytes(), 0)
+        self.assertEqual(buffer.read(0), b'')
+
+    def assertSameLocation(self, expected, actual):
+        self.assertEqual(expected.position, actual.position)
+        self.assertEqual(expected.current, actual.current)
+        for _ in range(4):
+            self.assertEqual(expected.prev(), actual.prev())
+
+    def test_forward_read_error_matches_stepping_one_byte_at_a_time(self):
+        for data, start, block, count in (
+                (b'012', 0, 2, 4), (b'012', 1, 2, 50), (b'0123456789', 3, 4, 40),
+                (b'0123456789', 0, 3, 11), (b'', 0, 2, 5)):
+            actual = Buffer(data, start, block)
+            expected = Buffer(data, start, block)
+            with self.assertRaises(TypeError):
+                actual.read(count)
+            available = max(0, len(data) - start)
+            expected.read(available)
+            for _ in range(count - available):
+                expected.next()
+            self.assertSameLocation(expected, actual)
+
+    def test_read_before_start_error_matches_stepping_one_byte_at_a_time(self):
+        for count in (1, 3, 7):
+            actual = Buffer(b'0123', 0, 2)
+            expected = Buffer(b'0123', 0, 2)
+            actual.prev()
+            expected.prev()
+            with self.assertRaises(TypeError):
+                actual.read(count)
+            for _ in range(count):
+                expected.next()
+            self.assertSameLocation(expected, actual)
+
+    def test_forward_read_error_with_a_huge_count_is_constant_time(self):
+        buffer = Buffer(b'0123', 0, 2)
+
+        with self.assertRaises(TypeError):
+            buffer.read(10 ** 15)
+
+        self.assertEqual(buffer.position, 10 ** 15)
+        self.assertIsNone(buffer.current)
 
 
 if __name__ == '__main__':

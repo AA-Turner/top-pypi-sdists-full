@@ -20,12 +20,13 @@ from collections.abc import Mapping
 from contextlib import AbstractAsyncContextManager
 from typing import Protocol
 
-from mistralai.vibe.harness.runtime.genai import GenAIAgentIdentity, GenAIOperationObserver, GenAIRootTraceParent
+from mistralai.vibe.harness.runtime.genai import GenAIAgentIdentity, GenAIRootTraceParent
+from mistralai.vibe.harness.runtime.observability import ObservabilitySink
 from mistralai.vibe_agents.session_workflow.commands import CommandObservability
 
 __all__ = [
     "HarnessTurnObservability",
-    "ObserverOnlyTurnObservability",
+    "SinkOnlyTurnObservability",
     "TurnScopeBinder",
     "genai_trace_parent",
     "get_harness_turn_observability",
@@ -45,39 +46,39 @@ class HarnessTurnObservability(Protocol):
         """Bind the identity scope for one host call; ``headers`` are always present."""
         ...
 
-    def session_genai_observer(self) -> GenAIOperationObserver | None:
-        """Return the workflow-side observer for agent/tool spans, or ``None``."""
+    def session_sink(self) -> ObservabilitySink | None:
+        """Return the workflow-side sink for agent and tool events, or ``None``."""
         ...
 
 
 class _NoopHarnessTurnObservability:
-    """Default implementation: binds nothing and installs no observer."""
+    """Default implementation: binds nothing and installs no sink."""
 
     def bind_turn(self, *, headers: Mapping[str, str]) -> AbstractAsyncContextManager[None]:
         del headers
         return contextlib.nullcontext()
 
-    def session_genai_observer(self) -> GenAIOperationObserver | None:
+    def session_sink(self) -> ObservabilitySink | None:
         return None
 
 
-class ObserverOnlyTurnObservability:
-    """Fixed observer with no identity binding.
+class SinkOnlyTurnObservability:
+    """Fixed sink with no identity binding.
 
     For hosts that attribute identity ingest-side (e.g. from a service-account
     token) rather than stamping it from per-turn headers, so ``bind_turn`` is a
-    no-op while the observer still feeds the provider.
+    no-op while the sink still feeds the provider.
     """
 
-    def __init__(self, observer: GenAIOperationObserver) -> None:
-        self._observer = observer
+    def __init__(self, sink: ObservabilitySink) -> None:
+        self._sink = sink
 
     def bind_turn(self, *, headers: Mapping[str, str]) -> AbstractAsyncContextManager[None]:
         del headers
         return contextlib.nullcontext()
 
-    def session_genai_observer(self) -> GenAIOperationObserver:
-        return self._observer
+    def session_sink(self) -> ObservabilitySink:
+        return self._sink
 
 
 _NOOP: HarnessTurnObservability = _NoopHarnessTurnObservability()

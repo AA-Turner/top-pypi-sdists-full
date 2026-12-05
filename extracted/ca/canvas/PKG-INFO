@@ -1,10 +1,10 @@
 Metadata-Version: 2.5
 Name: canvas
-Version: 1.29.1
+Version: 1.31.1
 Summary: SDK to customize event-driven actions in your Canvas instance
 Author-email: Canvas Team <engineering@canvasmedical.com>
 License-Expression: MIT
-Requires-Python: <3.15,>=3.11
+Requires-Python: <3.16,>=3.11
 Requires-Dist: anthropic<2,>=1.0.0
 Requires-Dist: certifi>=2026.10.23
 Requires-Dist: cookiecutter
@@ -18,16 +18,18 @@ Requires-Dist: django<6,>=5.1.1
 Requires-Dist: env-tools<3,>=2.4.0
 Requires-Dist: factory-boy>=3.3.3
 Requires-Dist: frozendict>=2.4.6
-Requires-Dist: grpcio<2,>=1.78.0
+Requires-Dist: grpcio<2,>=1.85.4
 Requires-Dist: ipython<9,>=8.21.0
 Requires-Dist: jsonschema<5,>=4.21.1
 Requires-Dist: nh3<0.4,>=0.3.0
 Requires-Dist: packaging>=24.2
 Requires-Dist: pathspec>=0.12.1
-Requires-Dist: protobuf<7,>=6
+Requires-Dist: protobuf<8,>=7.35.1
 Requires-Dist: psutil<8,>=7.2.2
 Requires-Dist: psycopg[binary,pool]<4,>=3.3.3
+Requires-Dist: psycopg[binary,pool]<4,>=3.3.6; python_version >= '3.15'
 Requires-Dist: pydantic<3,>=2.12.5
+Requires-Dist: pydantic<3,>=2.14.0; python_version >= '3.15'
 Requires-Dist: pyjwt<3,>=2.15.0
 Requires-Dist: python-dotenv<2,>=1.0.1
 Requires-Dist: python-logstash-async>=4.0.2
@@ -36,7 +38,7 @@ Requires-Dist: redis<6,>=5.0.4
 Requires-Dist: requests
 Requires-Dist: restrictedpython<9,>=8.5
 Requires-Dist: sentry-sdk>=2.33.2
-Requires-Dist: snowflake-connector-python<5,>=4.7.2
+Requires-Dist: snowflake-connector-python<5,>=4.8.1
 Requires-Dist: statsd<5,>=4.0.1
 Requires-Dist: stripe>=14.1.0
 Requires-Dist: typer<0.26,>=0.19.2

@@ -123,23 +123,6 @@ def test_a_serve_with_no_credential_service_has_nothing_to_seal(key):
     assert [r.method for r in route.requests] == ["POST"]
 
 
-@pytest.mark.parametrize(
-    ("status", "answer"),
-    [(404, "404 page not found\n"), (405, "Method Not Allowed\n")],
-    ids=["no-such-route", "method-not-allowed"],
-)
-def test_a_serve_that_predates_defaults_has_no_default_to_set(key, status, answer):
-    """A serve that predates defaults resolves a credential by the model's prefix, so its
-    mux's own refusal of the default route is not a failure."""
-    with credential_route(default_status=status, default_answer=answer) as route:
-        target = seal_lm_credential(
-            endpoint=route.endpoint, platform_key="p", model="bedrock/x", api_key=key, api_base=None
-        )
-
-    assert target == "bedrock"
-    assert [r.method for r in route.requests] == ["POST", "PUT"]
-
-
 def test_a_refused_default_raises_with_serves_reason(key):
     """A serve with the route answers JSON. Its 404 says the org holds no credential under
     the name, which no retry of the deploy fixes, so the helper stops here."""

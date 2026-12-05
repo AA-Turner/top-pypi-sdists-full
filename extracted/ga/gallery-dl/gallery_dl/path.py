@@ -118,7 +118,18 @@ class PathFormat():
         elif strip == "windows":
             strip = ". "
         self.strip = strip
+
         self.sub = sub if (sub := config("path-sub")) else None
+        if sublist := config("path-subl"):
+            if sub is not None:
+                sublist = {**sub, **sublist}
+        elif sublist is None:
+            sublist = {".": "․", "..": "․․"}
+            if sub is not None:
+                sublist.update(sub)
+        else:
+            sublist = sub
+        self.sublist = sublist
 
         if WINDOWS:
             self.extended = config("path-extended", True)
@@ -292,12 +303,14 @@ class PathFormat():
 
             segments = []
             sub = self.sub
+            sublist = self.sublist
             strip = self.strip
+            dots = {".", ".."}
             for fmt in formatters:
                 segment = fmt(kwdict)
                 if segment.__class__ is str:
                     segment = segment.strip()
-                    if strip and segment not in {".", ".."}:
+                    if strip and segment not in dots:
                         segment = segment.rstrip(strip)
                     if sub is not None and segment in sub:
                         segment = sub[segment]
@@ -306,10 +319,10 @@ class PathFormat():
                 else:  # assume list
                     for segment in segment:
                         segment = segment.strip()
-                        if strip and segment not in {".", ".."}:
+                        if strip and segment not in dots:
                             segment = segment.rstrip(strip)
-                        if sub is not None and segment in sub:
-                            segment = sub[segment]
+                        if segment in sublist:
+                            segment = sublist[segment]
                         if segment:
                             segments.append(self.clean_segment(segment))
             return segments

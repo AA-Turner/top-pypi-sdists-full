@@ -6,7 +6,6 @@ from attrs import field as _attrs_field
 from dateutil.parser import isoparse
 
 from ..models.list_audit_logs_response_200_item_action_kind import ListAuditLogsResponse200ItemActionKind
-from ..models.list_audit_logs_response_200_item_operation import ListAuditLogsResponse200ItemOperation
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
@@ -24,11 +23,14 @@ class ListAuditLogsResponse200Item:
         id (int):
         timestamp (datetime.datetime):
         username (str):
-        operation (ListAuditLogsResponse200ItemOperation):
+        operation (str): what was done, as `<domain>.<action>` (e.g. `jobs.run.script`, `jobs.suspend_resume`)
         action_kind (ListAuditLogsResponse200ItemActionKind):
         resource (Union[Unset, str]):
         parameters (Union[Unset, ListAuditLogsResponse200ItemParameters]):
         span (Union[Unset, str]):
+        token_label (Union[Unset, str]): Label of the token whose prefix is in span, while that token still exists
+        token_owner (Union[Unset, str]): Workspace username of that token's owner, while the token and the user still
+            exist
         client_ip (Union[Unset, str]): Address of the client that made the request. Forwarding headers are believed only
             from the proxies listed in the TRUSTED_PROXIES environment variable, or, when it is unset, from loopback and the
             private ranges, where a reverse proxy usually sits. Any host that reaches the server directly from a private
@@ -45,11 +47,13 @@ class ListAuditLogsResponse200Item:
     id: int
     timestamp: datetime.datetime
     username: str
-    operation: ListAuditLogsResponse200ItemOperation
+    operation: str
     action_kind: ListAuditLogsResponse200ItemActionKind
     resource: Union[Unset, str] = UNSET
     parameters: Union[Unset, "ListAuditLogsResponse200ItemParameters"] = UNSET
     span: Union[Unset, str] = UNSET
+    token_label: Union[Unset, str] = UNSET
+    token_owner: Union[Unset, str] = UNSET
     client_ip: Union[Unset, str] = UNSET
     user_agent: Union[Unset, str] = UNSET
     peer_ip: Union[Unset, str] = UNSET
@@ -62,8 +66,7 @@ class ListAuditLogsResponse200Item:
         timestamp = self.timestamp.isoformat()
 
         username = self.username
-        operation = self.operation.value
-
+        operation = self.operation
         action_kind = self.action_kind.value
 
         resource = self.resource
@@ -72,6 +75,8 @@ class ListAuditLogsResponse200Item:
             parameters = self.parameters.to_dict()
 
         span = self.span
+        token_label = self.token_label
+        token_owner = self.token_owner
         client_ip = self.client_ip
         user_agent = self.user_agent
         peer_ip = self.peer_ip
@@ -95,6 +100,10 @@ class ListAuditLogsResponse200Item:
             field_dict["parameters"] = parameters
         if span is not UNSET:
             field_dict["span"] = span
+        if token_label is not UNSET:
+            field_dict["token_label"] = token_label
+        if token_owner is not UNSET:
+            field_dict["token_owner"] = token_owner
         if client_ip is not UNSET:
             field_dict["client_ip"] = client_ip
         if user_agent is not UNSET:
@@ -119,7 +128,7 @@ class ListAuditLogsResponse200Item:
 
         username = d.pop("username")
 
-        operation = ListAuditLogsResponse200ItemOperation(d.pop("operation"))
+        operation = d.pop("operation")
 
         action_kind = ListAuditLogsResponse200ItemActionKind(d.pop("action_kind"))
 
@@ -133,6 +142,10 @@ class ListAuditLogsResponse200Item:
             parameters = ListAuditLogsResponse200ItemParameters.from_dict(_parameters)
 
         span = d.pop("span", UNSET)
+
+        token_label = d.pop("token_label", UNSET)
+
+        token_owner = d.pop("token_owner", UNSET)
 
         client_ip = d.pop("client_ip", UNSET)
 
@@ -152,6 +165,8 @@ class ListAuditLogsResponse200Item:
             resource=resource,
             parameters=parameters,
             span=span,
+            token_label=token_label,
+            token_owner=token_owner,
             client_ip=client_ip,
             user_agent=user_agent,
             peer_ip=peer_ip,

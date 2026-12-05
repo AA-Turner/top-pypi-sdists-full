@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -20,7 +21,14 @@ from temporalio.exceptions import ApplicationError
 
 from mistralai.workflows import get_workflow_definition, workflow
 from mistralai.workflows.plugins.evaluations import GEPA, MutatorProposal, MutatorRequest, Tunable, evaluation
-from mistralai.workflows.plugins.evaluations._activities import optimize_fetch_records, optimize_mutate
+from mistralai.workflows.plugins.evaluations._activities import (
+    heartbeat_optimization,
+    heartbeat_run,
+    optimize_change_descriptor,
+    optimize_fetch_records,
+    optimize_mutate,
+    patch_run_status,
+)
 from mistralai.workflows.plugins.evaluations.types import Evaluator, Score, TaskContext, TunableSystem
 
 from .test_evaluation_plugin import (
@@ -57,8 +65,46 @@ class BumpMutatorSubworkflow:
         return MutatorProposal(changed={"x": 8}, hypothesis="subworkflow bump to 8")
 
 
-def _mock_obs_client_with_record(output: str, value: float) -> Any:
+# The activities evaluation.optimize schedules around the search itself: each candidate run's lifecycle
+# (heartbeat_run, patch_run_status), the optimization's liveness beat and the change descriptor. They are
+# registered so each one succeeds on its first attempt, as in production. If one is missing, it fails with
+# NotFoundError and the time-skipping test server skips its retry backoff: about 28 s of virtual time over a
+# 9-run search, which runs into the optimize workflow's 30 s heartbeat (_optimize._HEARTBEAT_INTERVAL_S). A
+# beat scheduled at the very end can hang the test server: it rejects the cancel of an activity whose result
+# is already buffered (ACTIVITY_UNKNOWN) and the workflow task never completes. Each test asserts that
+# _activity_retries_and_failures finds no activity that failed, timed out or retried, beyond the ones it expects.
+_OPTIMIZE_RUN_ACTIVITIES = [heartbeat_run, patch_run_status, heartbeat_optimization, optimize_change_descriptor]
+
+
+def _optimize_obs_client() -> Any:
     mock_client = _make_mock_obs_client()
+    # patch_run_status returns the run verdict from the PATCH response; no verdict, as before.
+    mock_client.evaluation.beta.update_run = AsyncMock(return_value=SimpleNamespace(passed=None, goal_results={}))
+    return mock_client
+
+
+async def _activity_retries_and_failures(handle: Any) -> list[tuple[str, str]]:
+    """Every activity in the workflow's history that did not succeed on its first attempt."""
+    names: dict[int, str] = {}
+    found: list[tuple[str, str]] = []
+    async for event in handle.fetch_history_events():
+        if event.HasField("activity_task_scheduled_event_attributes"):
+            names[event.event_id] = event.activity_task_scheduled_event_attributes.activity_type.name
+        elif event.HasField("activity_task_started_event_attributes"):
+            started = event.activity_task_started_event_attributes
+            if started.attempt > 1:
+                found.append((names[started.scheduled_event_id], f"attempt {started.attempt}"))
+        elif event.HasField("activity_task_failed_event_attributes"):
+            failed = event.activity_task_failed_event_attributes
+            found.append((names[failed.scheduled_event_id], failed.failure.message))
+        elif event.HasField("activity_task_timed_out_event_attributes"):
+            timed_out = event.activity_task_timed_out_event_attributes
+            found.append((names[timed_out.scheduled_event_id], "timed out"))
+    return found
+
+
+def _mock_obs_client_with_record(output: str, value: float) -> Any:
+    mock_client = _optimize_obs_client()
     record = EvaluationRunRecordResponse(
         id="r1",
         input={"a": 1},
@@ -159,7 +205,7 @@ class OptimizeSubworkflowMutatorWorkflow:
 class TestEvaluationOptimize:
     @pytest.mark.asyncio
     async def test_optimize_climbs_and_returns_winner(self, temporal_env: Any) -> None:
-        mock_client = _make_mock_obs_client()
+        mock_client = _optimize_obs_client()
         # The reflective mutation activity asks the LLM for improved values; stub it to
         # jump the tunable to 9 (score 0.9) so the search visibly climbs off the seed.
         response = MagicMock()
@@ -187,7 +233,14 @@ class TestEvaluationOptimize:
         async with _create_test_worker_with_mock_obs(
             temporal_env,
             workflows=[OptimizeWorkflow],
-            activities=[opt_task, opt_scorer, optimize_mutate, optimize_fetch_records, *_EVAL_ACTIVITIES],
+            activities=[
+                opt_task,
+                opt_scorer,
+                optimize_mutate,
+                optimize_fetch_records,
+                *_EVAL_ACTIVITIES,
+                *_OPTIMIZE_RUN_ACTIVITIES,
+            ],
             mock_client=mock_client,
         ):
             workflow_def = get_workflow_definition(OptimizeWorkflow)
@@ -198,6 +251,7 @@ class TestEvaluationOptimize:
                 task_queue="test-task-queue",
             )
             result = await handle.result()
+            assert await _activity_retries_and_failures(handle) == []
 
         out = result["result"]
         assert out["baseline_x"] == 1  # the initial seed
@@ -223,7 +277,14 @@ class TestEvaluationOptimize:
         async with _create_test_worker_with_mock_obs(
             temporal_env,
             workflows=[OptimizeCustomMutatorWorkflow],
-            activities=[opt_task, opt_scorer, bump_to_nine, optimize_fetch_records, *_EVAL_ACTIVITIES],
+            activities=[
+                opt_task,
+                opt_scorer,
+                bump_to_nine,
+                optimize_fetch_records,
+                *_EVAL_ACTIVITIES,
+                *_OPTIMIZE_RUN_ACTIVITIES,
+            ],
             mock_client=mock_client,
         ):
             workflow_def = get_workflow_definition(OptimizeCustomMutatorWorkflow)
@@ -234,6 +295,7 @@ class TestEvaluationOptimize:
                 task_queue="test-task-queue",
             )
             result = await handle.result()
+            assert await _activity_retries_and_failures(handle) == []
 
         out = result["result"]
         assert out["baseline_x"] == 1
@@ -249,7 +311,7 @@ class TestEvaluationOptimize:
         async with _create_test_worker_with_mock_obs(
             temporal_env,
             workflows=[OptimizeSubworkflowMutatorWorkflow, BumpMutatorSubworkflow],
-            activities=[opt_task, opt_scorer, optimize_fetch_records, *_EVAL_ACTIVITIES],
+            activities=[opt_task, opt_scorer, optimize_fetch_records, *_EVAL_ACTIVITIES, *_OPTIMIZE_RUN_ACTIVITIES],
             mock_client=mock_client,
         ):
             workflow_def = get_workflow_definition(OptimizeSubworkflowMutatorWorkflow)
@@ -260,6 +322,7 @@ class TestEvaluationOptimize:
                 task_queue="test-task-queue",
             )
             result = await handle.result()
+            assert await _activity_retries_and_failures(handle) == []
 
         out = result["result"]
         assert out["baseline_x"] == 1
@@ -271,7 +334,7 @@ class TestEvaluationOptimize:
     async def test_optimize_persists_optimization_create_first(self, temporal_env: Any) -> None:
         # The workflow-side create-first wiring: an upfront create_optimization, each candidate run
         # linked via _orchestrator.run, and a completed finalize — end-to-end through the worker.
-        mock_client = _make_mock_obs_client()
+        mock_client = _optimize_obs_client()
         response = MagicMock()
         response.choices = [MagicMock()]
         response.choices[0].message.content = json.dumps({"hypothesis": "raise x", "x": 9})
@@ -296,7 +359,14 @@ class TestEvaluationOptimize:
         async with _create_test_worker_with_mock_obs(
             temporal_env,
             workflows=[OptimizeWorkflow],
-            activities=[opt_task, opt_scorer, optimize_mutate, optimize_fetch_records, *_EVAL_ACTIVITIES],
+            activities=[
+                opt_task,
+                opt_scorer,
+                optimize_mutate,
+                optimize_fetch_records,
+                *_EVAL_ACTIVITIES,
+                *_OPTIMIZE_RUN_ACTIVITIES,
+            ],
             mock_client=mock_client,
         ):
             workflow_def = get_workflow_definition(OptimizeWorkflow)
@@ -307,6 +377,7 @@ class TestEvaluationOptimize:
                 task_queue="test-task-queue",
             )
             result = await handle.result()
+            assert await _activity_retries_and_failures(handle) == []
 
         # 1. The optimization row is created up front with source="workflow".
         create = mock_client.evaluation._endpoints.create_optimization
@@ -327,10 +398,17 @@ class TestEvaluationOptimize:
             assert call.kwargs["optimization_observation_type"] is not None
 
         # 3. The optimization is finalized completed, with an outcome.
+        # The liveness beat re-sends status "running" on the same PATCH endpoint (heartbeat_optimization), so
+        # count the finalize PATCH apart from the beats, and check every other PATCH is a pure beat: an early
+        # or duplicate finalize can't hide among them.
         patch = mock_client.evaluation._endpoints.patch_optimization
-        patch.assert_awaited_once()
-        assert patch.call_args.args[0] == "test-optimization-id"
-        patch_req = patch.call_args.args[1]
+        finalize = [c for c in patch.await_args_list if c.args[1].status != "running"]
+        beats = [c for c in patch.await_args_list if c.args[1].status == "running"]
+        assert len(finalize) == 1
+        assert all(c.args[0] == "test-optimization-id" for c in beats)
+        assert all(c.args[1].model_dump(exclude_unset=True) == {"status": "running"} for c in beats)
+        assert finalize[0].args[0] == "test-optimization-id"
+        patch_req = finalize[0].args[1]
         assert patch_req.status == "completed"
         assert patch_req.outcome is not None
         # (optimization_url on the result is covered by the SDK test; OptimizeWorkflow here returns a
@@ -351,7 +429,7 @@ class TestEvaluationOptimize:
     async def test_optimize_marks_optimization_failed_on_search_error(self, temporal_env: Any) -> None:
         # If the search raises (here: the reflective mutation LLM call keeps failing), the workflow
         # must finalize the optimization as `failed` before propagating.
-        mock_client = _make_mock_obs_client()
+        mock_client = _optimize_obs_client()
         mock_client.chat.complete_async = AsyncMock(side_effect=RuntimeError("llm unavailable"))
         record = EvaluationRunRecordResponse(
             id="r1",
@@ -373,7 +451,14 @@ class TestEvaluationOptimize:
         async with _create_test_worker_with_mock_obs(
             temporal_env,
             workflows=[OptimizeWorkflow],
-            activities=[opt_task, opt_scorer, optimize_mutate, optimize_fetch_records, *_EVAL_ACTIVITIES],
+            activities=[
+                opt_task,
+                opt_scorer,
+                optimize_mutate,
+                optimize_fetch_records,
+                *_EVAL_ACTIVITIES,
+                *_OPTIMIZE_RUN_ACTIVITIES,
+            ],
             mock_client=mock_client,
         ):
             workflow_def = get_workflow_definition(OptimizeWorkflow)
@@ -385,6 +470,8 @@ class TestEvaluationOptimize:
             )
             with pytest.raises(WorkflowFailureError):
                 await handle.result()
+            # Only the search's own mutation fails: the run and optimization lifecycle still succeed.
+            assert {name for name, _ in await _activity_retries_and_failures(handle)} == {"optimize_mutate"}
 
         patch = mock_client.evaluation._endpoints.patch_optimization
         statuses = [call.args[1].status for call in patch.call_args_list]

@@ -1,7 +1,7 @@
 mod optimize_javascript;
 mod optimize_native;
 mod optimize_python;
-mod runtime;
+pub(crate) mod runtime;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -142,6 +142,9 @@ pub(crate) enum Kind {
     RepeatedCall,
     /// A function computes the same boolean mask or masked slice more than once.
     RepeatedMask,
+    /// A join validation or a uniqueness test scans a key that an earlier line already made
+    /// unique.
+    RedundantKeyCheck,
     /// A loop or comprehension computes a call on every pass and changes nothing it reads.
     LoopInvariantCall,
     /// A matrix of every element against every other is built and then reduced or contracted.
@@ -169,7 +172,10 @@ impl ledger::LedgerKind for Kind {
     fn group(self) -> Group {
         match self {
             Self::RuleIssue => Group::Rulekit,
-            Self::RepeatedCall | Self::RepeatedMask | Self::LoopInvariantCall => Group::DoneAgain,
+            Self::RepeatedCall
+            | Self::RepeatedMask
+            | Self::RedundantKeyCheck
+            | Self::LoopInvariantCall => Group::DoneAgain,
             Self::MatrixReduced | Self::MaterializedForOne | Self::LinearScanInLoop => {
                 Group::LargerThanTheAnswer
             }
@@ -205,6 +211,8 @@ struct Read {
     environment: Option<runtime::Environment>,
     #[serde(skip_serializing_if = "Option::is_none")]
     adapter_error: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    bench_hints: Vec<String>,
 }
 
 /// Find work that spends CPU, memory or I/O the result does not need.
@@ -552,16 +560,20 @@ fn finish_survey(
             entities.insert((format!("{file}:{}", function.name), file));
         }
     }
-    SurveyOutput {
-        read: Read {
+    let bench_hints = std::env::current_dir()
+        .map(|cwd| crate::doctor::bench_hints(&cwd))
+        .unwrap_or_default();
+    SurveyOutput::new(
+        Read {
             files: surveyed.len(),
             python: surveyed.iter().filter(|file| file.python.is_some()).count(),
             lines: surveyed.iter().map(|file| file.lines).sum(),
             workloads,
             environment,
             adapter_error,
+            bench_hints,
         },
-        findings: ledger::named(findings),
-        checklist: catalog.checklist(entities, "function"),
-    }
+        ledger::named(findings),
+        catalog.checklist(entities, "function"),
+    )
 }

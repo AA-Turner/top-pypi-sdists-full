@@ -8,6 +8,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from mistralai.workflows.core import worker
 from mistralai.workflows.core._dataflow import CONTROL_FLOW_VIEW, expand_views
 from mistralai.workflows.core._graph import build_graph_statically
 from mistralai.workflows.core.config.config import config
@@ -107,6 +108,15 @@ class FakeWorkflow:
 _workflow_definition = MagicMock(name="FakeWorkflow")
 _workflow_definition.name = "FakeWorkflow"
 setattr(FakeWorkflow, "__workflows_workflow_def", _workflow_definition)
+
+
+def _workflow_class(name: str) -> type:
+    """A stand-in workflow class whose definition carries its own name."""
+    cls = type(name, (), {})
+    definition = MagicMock(name=name)
+    definition.name = name
+    setattr(cls, "__workflows_workflow_def", definition)
+    return cls
 
 
 class TestUploadWorkflowGraphs:
@@ -465,21 +475,44 @@ class TestUploadWorkflowGraphs:
 
         assert client.sdk_configuration.async_client.send.call_count == 2
 
-    async def test_bounds_concurrent_summary_requests(self) -> None:
+    async def test_bounds_concurrent_summary_requests(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """At most _GRAPH_SUMMARY_CONCURRENCY summaries run at once, and that many do.
+
+        Graphs are built one at a time, so workflows reach the summary slots one by one.
+        Each summary holds its slot until every workflow has reached the slots, not for a
+        fixed time: with a fixed sleep, slow builds let the first summaries finish before
+        the last of the first wave started, and the peak fell below the limit.
+        """
         client = _make_client()
         refs = [_make_ref(uuid4(), uuid4()) for _ in range(_GRAPH_SUMMARY_CONCURRENCY * 2)]
         classes = [FakeWorkflow] * len(refs)
+        arrived = 0
+        all_arrived = asyncio.Event()
         active = 0
         peak = 0
+
+        real_lookup = worker.get_workflow_definition
+
+        def lookup(cls):
+            # The worker looks the definition up on the loop right before waiting for a
+            # summary slot, with no await in between, so this marks arrival at the slots.
+            nonlocal arrived
+            arrived += 1
+            if arrived == len(refs):
+                all_arrived.set()
+            return real_lookup(cls)
 
         async def summarise(**kwargs):
             nonlocal active, peak
             active += 1
             peak = max(peak, active)
-            await asyncio.sleep(0.01)
-            active -= 1
-            return SummaryResult(status="ready", summaries={})
+            try:
+                await all_arrived.wait()
+                return SummaryResult(status="ready", summaries={})
+            finally:
+                active -= 1
 
+        monkeypatch.setattr(worker, "get_workflow_definition", lookup)
         with (
             patch("mistralai.workflows.core._graph.build_graph_dynamically", return_value=FAKE_GRAPH),
             patch(_SUMMARISE_PATH, side_effect=summarise),
@@ -487,6 +520,9 @@ class TestUploadWorkflowGraphs:
         ):
             await _upload_workflow_graphs(refs=refs, classes=classes, client=client)
 
+        # Every workflow reached the slots while the first wave held them, so a missing
+        # or looser bound would have let more than the limit run at once.
+        assert arrived == len(refs)
         assert peak == _GRAPH_SUMMARY_CONCURRENCY
 
     async def test_analyses_one_workflow_at_a_time(self) -> None:
@@ -543,28 +579,65 @@ class TestUploadWorkflowGraphs:
 
         assert client.sdk_configuration.async_client.send.await_count == len(refs)
 
-    async def test_queued_workflows_are_not_charged_for_the_wait_for_a_slot(self) -> None:
+    async def test_queued_workflows_are_not_charged_for_the_wait_for_a_slot(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """The deadline starts when the concurrency slot is acquired.
 
         Counted from submission instead, every workflow queued behind more waves than
         the budget covers is cancelled while still waiting, without ever having sent a
         summary request.
+
+        The test compares where each budget starts, not how long a summary takes: the
+        first wave holds every slot until all workflows are queued and then for twice
+        the queued budget, so each queued workflow waits longer than its budget before
+        its slot, and its own summary returns without suspending, so its deadline
+        cannot fire. Loop stalls only lengthen the wait, which the fixed code ignores.
         """
+        loop = asyncio.get_running_loop()
         client = _make_client()
         refs = [_make_ref(uuid4(), uuid4()) for _ in range(_GRAPH_SUMMARY_CONCURRENCY * 3)]
-        classes = [FakeWorkflow] * len(refs)
+        classes = [_workflow_class(f"Workflow{i}") for i in range(len(refs))]
+        queued_budget = 0.05
+        arrived_at: dict[str, float] = {}
+        started_at: dict[str, float] = {}
+        all_queued = asyncio.Event()
+        in_flight = 0
+        peak = 0
 
-        async def summarise(**kwargs):
-            await asyncio.sleep(0.25)
-            return SummaryResult(status="ready", summaries={"step_a": NodeSummary(short="s", long="l")})
+        real_lookup = worker.get_workflow_definition
 
+        def lookup(cls):
+            # The worker looks the definition up on the loop right before waiting for a
+            # summary slot, with no await in between, so this marks arrival at the slot.
+            definition = real_lookup(cls)
+            arrived_at[definition.name] = loop.time()
+            if len(arrived_at) == len(refs):
+                all_queued.set()
+            return definition
+
+        async def summarise(*, workflow_identifier, **kwargs):
+            nonlocal in_flight, peak
+            started_at[workflow_identifier] = loop.time()
+            in_flight += 1
+            peak = max(peak, in_flight)
+            try:
+                if len(started_at) <= _GRAPH_SUMMARY_CONCURRENCY:
+                    if len(started_at) == _GRAPH_SUMMARY_CONCURRENCY:
+                        # Every slot is now held. The holders entered their deadlines with
+                        # the real budget, so a stalled loop cannot time them out; only
+                        # workflows that reach a slot from now on get the short one.
+                        monkeypatch.setattr(worker, "_GRAPH_SUMMARY_LIFECYCLE_TIMEOUT_S", queued_budget)
+                    await all_queued.wait()
+                    await asyncio.sleep(queued_budget * 2)
+                return SummaryResult(status="ready", summaries={"step_a": NodeSummary(short="s", long="l")})
+            finally:
+                in_flight -= 1
+
+        monkeypatch.setattr(worker, "get_workflow_definition", lookup)
         with (
             patch("mistralai.workflows.core._graph.build_graph_dynamically", side_effect=lambda cls: _fake_graph()),
             patch(_SUMMARISE_PATH, side_effect=summarise),
-            # Room for one summary but not for the three waves ahead of the last one.
-            # The two durations are an order of magnitude apart so a slow CI event loop
-            # cannot flip which side of the budget a summary lands on.
-            patch("mistralai.workflows.core.worker._GRAPH_SUMMARY_LIFECYCLE_TIMEOUT_S", 0.5),
             _MOCK_SUMMARY_CONFIG,
         ):
             await _upload_workflow_graphs(refs=refs, classes=classes, client=client)
@@ -574,6 +647,13 @@ class TestUploadWorkflowGraphs:
         ]
         assert len(bodies) == len(refs)
         assert all(body["graph_data"]["node_summaries"] for body in bodies)
+        # Guards against a vacuous pass: the first wave filled every slot at once, and
+        # every later workflow waited longer than its budget before its slot.
+        assert peak == _GRAPH_SUMMARY_CONCURRENCY
+        holders = set(sorted(started_at, key=started_at.__getitem__)[:_GRAPH_SUMMARY_CONCURRENCY])
+        waits = {name: started_at[name] - arrived_at[name] for name in started_at if name not in holders}
+        assert len(waits) == len(refs) - _GRAPH_SUMMARY_CONCURRENCY
+        assert all(wait > queued_budget for wait in waits.values()), waits
 
     async def test_summary_failure_does_not_embed_exception_message_in_graph_payload(self) -> None:
         client = _make_client()

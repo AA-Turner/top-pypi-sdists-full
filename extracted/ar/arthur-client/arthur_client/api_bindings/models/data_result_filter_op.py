@@ -34,6 +34,8 @@ class DataResultFilterOp(str, Enum):
     LESS_THAN_OR_EQUAL = 'less_than_or_equal'
     IN = 'in'
     NOT_IN = 'not_in'
+    CONTAINS = 'contains'
+    NOT_CONTAINS = 'not_contains'
 
     @classmethod
     def from_json(cls, json_str: str) -> Self:

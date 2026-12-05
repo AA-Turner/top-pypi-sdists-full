@@ -193,7 +193,9 @@ def _warm_rotation_state(core, bits: tuple[int, int], device) -> None:
         )
 
 
-def _compile_combo_or_raise(core, spec, bits: tuple[int, int], *, mtp_block_ms) -> int:
+def _compile_combo_or_raise(
+    core, spec, bits: tuple[int, int], *, mtp_block_ms, decode_cells=None
+) -> int:
     "Compile decode and compress-store kernels for a serving combo."
     from tkv.kernels.bake_grid import compile_decode_and_cs
     from tkv.runtime._attend_config import core_decode_rotation_fusion
@@ -230,13 +232,13 @@ def _compile_combo_or_raise(core, spec, bits: tuple[int, int], *, mtp_block_ms) 
             **core_decode_rotation_fusion(core)._asdict(),
             k_nc=tkv_flags().k_nc,
             include_swa=sw > 0,
-            include_lse=False,
             # Speculative-verify fused kernel at the serving tile
             # width(s); no-op when the caller passes None.
             mtp_block_ms=mtp_block_ms,
             vq_mode_k=vq_k,
             vq_mode_v=vq_v,
             ring=ring_window(core) is not None,
+            decode_cells=decode_cells,
         )
 
     try:

@@ -121,6 +121,7 @@ class AuthConfigDetail(BaseModel):
     "Configuration for proxying authentication requests to external services"
     required_scopes: list[str]
     is_connection_revoke_supported: bool
+    all_scopes: list[str] | None
 
 
 class ComposioManagedAuthScopes(BaseModel):

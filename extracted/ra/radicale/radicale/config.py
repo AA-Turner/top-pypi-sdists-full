@@ -364,14 +364,42 @@ DEFAULT_CONFIG_SCHEMA: types.CONFIG_SCHEMA = OrderedDict([
             "value": "false",
             "help": "cache successful/failed logins for until expiration time",
             "type": bool}),
+        ("cache_successful_logins_max_count", {
+            "value": "1000",
+            "help": "maximum number of cached successful logins",
+            "type": positive_int}),
+        ("cache_failed_logins_max_count", {
+            "value": "1000",
+            "help": "maximum number of cached failed logins (set to 0 to disable caching of failed logins)",
+            "type": positive_int}),
         ("cache_successful_logins_expiry", {
             "value": "15",
             "help": "expiration time for caching successful logins in seconds",
-            "type": int}),
+            "type": positive_int}),
         ("cache_failed_logins_expiry", {
             "value": "90",
             "help": "expiration time for caching failed logins in seconds",
+            "type": positive_int}),
+        ("concurrency_limit_enabled", {
+            "value": "false",
+            "help": "limit concurrent password checks per authentication instance",
+            "type": bool}),
+        ("concurrency_total_limit", {
+            "value": "6",
+            "help": "maximum number of requests allowed to concurrently call authentication backend or wait for it",
             "type": int}),
+        ("concurrency_active_limit", {
+            "value": "4",
+            "help": "maximum number of concurrent backend authentication calls",
+            "type": int}),
+        ("concurrency_per_user_limit", {
+            "value": "2",
+            "help": "maximum number of concurrent backend checks per normalized login",
+            "type": int}),
+        ("concurrency_wait_timeout", {
+            "value": "5.0",
+            "help": "maximum that a request is allowed to stay blocked while waiting to enter backend authentication",
+            "type": float}),
         ("htpasswd_filename", {
             "value": "/etc/radicale/users",
             "help": "htpasswd filename",
@@ -414,6 +442,18 @@ DEFAULT_CONFIG_SCHEMA: types.CONFIG_SCHEMA = OrderedDict([
             "value": "1",
             "help": "incorrect authentication delay",
             "type": positive_float}),
+        ("failed_auth_delay_min", {
+            "value": "0.5",
+            "help": "minimum padding for failed authentications",
+            "type": positive_float}),
+        ("failed_auth_delay_max", {
+            "value": "3.0",
+            "help": "maximum padding for failed authentications",
+            "type": positive_float}),
+        ("failed_auth_delay_learn_from_outliers", {
+            "value": "True",
+            "help": "raise padding to failed_max_padding upon failed authentication taking longer than this value",
+            "type": bool}),
         ("ldap_uri", {
             "value": "ldap://localhost",
             "help": "URI to the LDAP server",
@@ -609,7 +649,7 @@ DEFAULT_CONFIG_SCHEMA: types.CONFIG_SCHEMA = OrderedDict([
             "value": "False",
             "help": "strict preconditions check on PUT",
             "type": bool}),
-        ("_filesystem_fsync", {
+        ("filesystem_fsync", {
             "value": "True",
             "help": "sync all changes to filesystem during requests",
             "type": bool}),
@@ -644,6 +684,10 @@ DEFAULT_CONFIG_SCHEMA: types.CONFIG_SCHEMA = OrderedDict([
             "help": "permit create of map-based sharing: true, self (to self only) or false",
             "type": permit_create_map,
             "internal": PERMIT_CREATE_MAP}),
+        ("permit_create_map_for_group", {
+            "value": "false",
+            "help": "permit create of map-based sharing for group",
+            "type": bool}),
         ("permit_properties_overlay", {
             "value": "false",
             "help": "permit properties overlay",
@@ -752,10 +796,12 @@ DEFAULT_CONFIG_SCHEMA: types.CONFIG_SCHEMA = OrderedDict([
                     "must be deliberate. Set to False for the legacy behaviour.",
             "type": bool}),
         ("itip_owner_map", {
-            "value": "",
-            "help": "Explicit actor-to-organizer-email map for iTIP, as "
-                    "actor=email pairs separated by commas, e.g. "
-                    "alice=alice@example.com. Required when "
+            "value": "{}",
+            "help": "Ordered username-regex-to-email map for iTIP, as a JSON "
+                    "object with full-string, case-insensitive patterns and "
+                    "numeric brace replacements ({1}, {2}; {0} is the whole "
+                    "username). First matching rule wins, e.g. "
+                    '{"(alice|bob)": "{1}@example.com"}. Required when '
                     "itip_enabled is True. When set, only the mapped email "
                     "for the authenticated actor counts as organizer "
                     "ownership; unmapped actors send nothing, and an empty "
@@ -765,6 +811,13 @@ DEFAULT_CONFIG_SCHEMA: types.CONFIG_SCHEMA = OrderedDict([
                     "The user's own principal lists the mapped address "
                     "first in calendar-user-address-set.",
             "type": str}),
+        ("itip_owner_reply_to", {
+            "value": "False",
+            "help": "For iTIP messages only, set Reply-To from the authenticated "
+                    "actor's explicit itip_owner_map entry. If no entry exists, "
+                    "omit Reply-To; do not fall back to the username. The global "
+                    "from_email remains the From and SMTP sender.",
+            "type": bool}),
         ("itip_organizer_is_username", {
             "value": "False",
             "help": "For iTIP, an actor whose username is an email "
@@ -982,7 +1035,7 @@ def load(paths: Optional[Iterable[Tuple[str, bool]]] = None
         config_source = "config file %r" % path
         config: types.CONFIG
         try:
-            with open(path) as f:
+            with open(path, encoding="utf-8-sig") as f:
                 parser.read_file(f)
                 config = {s: {o: parser[s][o] for o in parser.options(s)}
                           for s in parser.sections()}

@@ -20,7 +20,7 @@ class DatasetNotFoundError(Exception):
 
 
 class VersionNotFoundError(Exception):
-    """Raised when a dataset version or tag is not found."""
+    """Raised when a dataset has no version by the number asked for."""
 
     def __init__(self, dataset_name: str, version: str | int | None):
         self.dataset_name = dataset_name
@@ -88,7 +88,7 @@ def _fetch_dataset(
 
     Args:
         name: Name of the dataset to load
-        version: Optional version number (int) or tag name (str). None = latest.
+        version: Optional version number. None = latest.
 
     Returns:
         Dictionary with dataset info and examples:
@@ -121,13 +121,12 @@ def _fetch_dataset(
 
     # Handle errors
     if response.status_code == 404:
-        # Check if it's a dataset not found or version not found
         try:
-            detail = response.json().get("detail", "")
-        except Exception:
-            detail = ""
-
-        if "Version" in detail or "tag" in detail.lower():
+            body = response.json()
+        except ValueError:
+            body = None
+        code = body.get("error_code") if isinstance(body, dict) else None
+        if code == "dataset_version_not_found":
             raise VersionNotFoundError(name, version)
         raise DatasetNotFoundError(name)
 
@@ -148,7 +147,7 @@ def load_dataset(
 
     Args:
         name: Name of the dataset to load
-        version: Optional version number (int) or tag name (str).
+        version: Optional version number.
             If not specified, loads the latest version.
 
     Returns:
@@ -176,8 +175,8 @@ def load_dataset(
         >>> # Load specific version by number
         >>> trainset = cmpnd.load_dataset("my-training-set", version=5)
         >>>
-        >>> # Load by version tag
-        >>> valset = cmpnd.load_dataset("my-validation-set", version="prod")
+        >>> # Load a validation set
+        >>> valset = cmpnd.load_dataset("my-validation-set")
         >>>
         >>> # Use with DSPy
         >>> evaluator = dspy.Evaluate(devset=valset, metric=my_metric)

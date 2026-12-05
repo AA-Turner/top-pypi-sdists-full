@@ -42,6 +42,47 @@ MTP_FLAG_SPECS: dict[str, FlagSpec] = {
         "sibling CTAs that rescan the same KV.",
         _parse_int,
     ),
+    "verify_row_pack": _spec(
+        "TKV_VERIFY_ROW_PACK",
+        "auto",
+        "choice",
+        "Tensor-core MTP verify, a KV head with fewer than eight query heads: how a "
+        "block lays its rows out. 'auto' (default): per head layout and row count, "
+        "the layout timed fastest and never slower than a unit of warps per row "
+        "(tkv.kernels.turbo_attn_decode._VERIFY_BLOCK_LAYOUT); a layout not timed "
+        "keeps a unit per row. 'on': the rows fill the mma's eight head columns "
+        "wherever that holds them in fewer units (TKV_VERIFY_STAGE_WARPS says how "
+        "they are staged). 'off': a unit per row (the rollback). A column's "
+        "arithmetic does not depend on its neighbours. Part of the verify build's "
+        "name.",
+        _parse_str_stripped,
+        choices=("auto", "on", "off"),
+    ),
+    "verify_stage_warps": _spec(
+        "TKV_VERIFY_STAGE_WARPS",
+        -1,
+        "int",
+        "Tensor-core MTP verify: warps per token group that dequantise its K/V "
+        "sub-tile, where a block's packed rows (TKV_VERIFY_ROW_PACK) hold fewer "
+        "state units than that; the extra warps stage only. -1 (default): as many "
+        "as the block's rows would be units unpacked. 0: the units stage alone (the "
+        "rollback). >0: that many. Held to a 1024-thread CTA. Part of the verify "
+        "build's name.",
+        _parse_int,
+    ),
+    "mtp_window_split_keys": _spec(
+        "TKV_MTP_WINDOW_SPLIT_KEYS",
+        160,
+        "int",
+        "Split-K MTP verify of a sliding-window layer on the closed-form split pick "
+        "(a windowed shape is never swept): fewest keys a KV split walks. The pick "
+        "fills the SM waves whatever the scan, which cuts a window of about a "
+        "thousand keys into splits of a few sub-tiles each, all fixed cost; the "
+        "window is instead cut into splits of at least this many keys. Default 160. "
+        "0: the wave-filling count alone (the rollback). TKV_MTP_DECODE_SPLITS "
+        "still overrides the count.",
+        _parse_int,
+    ),
     "mtp_prefill_split": _spec(
         "TKV_MTP_PREFILL_SPLIT",
         -1,

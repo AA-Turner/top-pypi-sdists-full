@@ -19,6 +19,10 @@ class LocalMistralClient:
     api_key: str
 
 
+class MissingLocalMistralIdentity(ValueError):
+    """The process has no Mistral credential for a local Host effect."""
+
+
 def local_mistral_client(feature: str) -> LocalMistralClient:
     """Build a client for ``feature`` from the local process credentials.
 
@@ -31,7 +35,7 @@ def local_mistral_client(feature: str) -> LocalMistralClient:
 
     name = next((name for name in ("MISTRAL_API_KEY", "MISTRAL_CLIENT_API_KEY") if os.getenv(name, "").strip()), None)
     if name is None:
-        raise ValueError(f"{feature} require MISTRAL_API_KEY or MISTRAL_CLIENT_API_KEY")
+        raise MissingLocalMistralIdentity(f"{feature} require MISTRAL_API_KEY or MISTRAL_CLIENT_API_KEY")
     api_key = _header_api_key(os.environ[name], name=name)
     http = mistral_httpclient.httpx.AsyncClient(follow_redirects=True)
     return LocalMistralClient(

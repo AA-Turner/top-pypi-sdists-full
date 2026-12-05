@@ -27,10 +27,11 @@ class E621Extractor(danbooru.DanbooruExtractor):
             if includes.__class__ is str:
                 includes = includes.split(",")
             elif includes.__class__ is not list:
-                includes = ("notes", "pools")
+                includes = {"notes", "pools", "verified"}
 
         notes = ("notes" in includes)
         pools = ("pools" in includes)
+        self.verified = ("verified" in includes)
 
         tags_categories = False
         if self.config("v1"):
@@ -160,6 +161,17 @@ class E621Extractor(danbooru.DanbooruExtractor):
             pool["name"] = pool["name"].replace("_", " ")
         return pools
 
+    def _get_verified(self, ids):
+        url = self.root + "/posts.json"
+        params = {
+            "only": "id",
+            "tags": f"id:{ids} artverified:true",
+        }
+        return {
+            meta["id"]
+            for meta in self.request_json(url, params=params)
+        }
+
 
 BASE_PATTERN = E621Extractor.update({
     "e621": {
@@ -225,7 +237,11 @@ class E621PostExtractor(E621Extractor, danbooru.DanbooruPostExtractor):
         pid = self.groups[-2] or int(self.groups[-1], 32)
         url = f"{self.root}/posts/{pid}.json"
         post = self.request_json(url, params=self.params_extra)
-        return (post["post"] if "post" in post else post,)
+        if "post" in post:
+            post = post["post"]
+        if self.verified:
+            post["verified"] = (post["id"] in self._get_verified(pid))
+        return (post,)
 
 
 class E621PopularExtractor(E621Extractor, danbooru.DanbooruPopularExtractor):

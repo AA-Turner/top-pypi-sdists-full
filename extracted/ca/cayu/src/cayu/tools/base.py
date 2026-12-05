@@ -1227,6 +1227,11 @@ class ToolContext(BaseModel):
     #: knowledge operations to them.
     agent_knowledge_scope: Any = Field(default=None, exclude=True)
     mcp_servers: tuple[Any, ...] = Field(default_factory=tuple, exclude=True)
+    #: The largest result this call may return, in the bytes the runtime measures
+    #: (``tool_result_payload_bytes``): the tool's enforced ``max_terminal_payload_bytes``,
+    #: or the largest terminal result Cayu stores when the tool declares none. ``None``
+    #: outside the runtime. ``fit_items`` keeps a list of items inside it.
+    max_terminal_payload_bytes: StrictInt | None = Field(default=None, ge=1, exclude=True)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("session_labels", mode="before")
@@ -1442,6 +1447,12 @@ class Tool(ABC):
     #: registers it, unless ``tool_effect_reconcilers`` names one for the tool; a connector
     #: toolkit sets it. None, the default, registers none.
     tool_effect_reconciler: ToolEffectReconciliationRegistration | None = None
+    #: Whether the tool's results carry content that someone outside the application could
+    #: have written (a web page, a search result, a message, an issue), which can steer the
+    #: model. ``cayu check`` reports such a source that no ``TaintAwareToolPolicy`` takes as a
+    #: taint source protecting the agent's external-effect tools
+    #: (``UNTRUSTED_SOURCE_UNTAINTED``). A declaration about the tool, not a policy decision.
+    untrusted_content_source: bool = False
 
     def __init__(self, spec: ToolSpec | None = None) -> None:
         if spec is not None:

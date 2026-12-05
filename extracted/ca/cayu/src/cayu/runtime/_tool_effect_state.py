@@ -7,17 +7,21 @@ callers must supply frozen runtime authority and already projected evidence.
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 from hashlib import sha256
 from typing import Any, Literal
 from uuid import uuid4
 
 from pydantic import (
+    AwareDatetime,
     BaseModel,
     ConfigDict,
     Field,
+    SerializerFunctionWrapHandler,
     StrictInt,
     StrictStr,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
@@ -68,6 +72,14 @@ EffectState = Literal[
     "reconciled_completed",
     "reconciled_failed",
 ]
+
+#: Whether a call moving to ``executing`` records ``dispatched_at``. A deploy must
+#: roll back to the previous minor line (``ROLLBACK_RELEASE``, docs/stability.md),
+#: and the 0.24 line's ToolEffectRecord forbids unknown keys and has no
+#: ``dispatched_at``, so records leave the key out until that line reads it. A
+#: test fails once ``ROLLBACK_RELEASE`` is 0.25 or later, to turn this on.
+_RECORD_DISPATCH_TIME = False
+
 _TERMINAL = frozenset({"completed", "failed", "reconciled_completed", "reconciled_failed"})
 _NEXT = {
     "prepared": frozenset({"executing", "failed"}),
@@ -210,6 +222,9 @@ class ToolEffectRecord(BaseModel):
     revision: StrictInt = Field(ge=0)
     state: EffectState
     dispatch_id: StrictStr | None = None
+    # When this runtime's clock read the call as consumed, just before the
+    # implementation started; the external system's own clock may differ.
+    dispatched_at: AwareDatetime | None = None
     terminal: ToolEffectTerminal | None = None
     observation: ToolEffectObservation | None = None
     reconciliation_attempt: ToolEffectReconciliationAttempt | None = None
@@ -224,12 +239,26 @@ class ToolEffectRecord(BaseModel):
     def detach_unverified_output(cls, value):
         return _copy_unverified_output(value)
 
+    @field_validator("dispatched_at")
+    @classmethod
+    def normalize_dispatch_time(cls, value: datetime | None) -> datetime | None:
+        return None if value is None else value.astimezone(UTC)
+
     @field_validator("child_recovery_arguments", mode="before")
     @classmethod
     def detach_child_arguments(cls, value):
         if value is None:
             return None
         return copy_durable_json_object(value, "child_recovery_arguments")
+
+    @model_serializer(mode="wrap")
+    def _leave_out_unrecorded_dispatch_time(self, handler: SerializerFunctionWrapHandler) -> Any:
+        # A record without a dispatch time dumps, stores and hashes without the key,
+        # exactly as the previous minor line writes and reads it.
+        dumped = handler(self)
+        if type(dumped) is dict and dumped.get("dispatched_at", False) is None:
+            del dumped["dispatched_at"]
+        return dumped
 
     @field_validator("resource_versions", mode="before")
     @classmethod
@@ -240,6 +269,8 @@ class ToolEffectRecord(BaseModel):
     def validate_state(self) -> ToolEffectRecord:
         if self.unverified_output is not None and self.dispatch_id is None:
             raise ValueError("Unverified output requires a consumed effect dispatch.")
+        if self.dispatched_at is not None and self.dispatch_id is None:
+            raise ValueError("Dispatch time requires a consumed effect dispatch.")
         if self.child_recovery_arguments is not None and (
             sha256(
                 canonical_durable_json_bytes(
@@ -554,6 +585,7 @@ class ToolEffectStateOwner:
             expected=None,
             state="prepared",
             dispatch_id=None,
+            dispatched_at=None,
             terminal=None,
             run_epoch=run_epoch,
             mutation=RuntimePublicationMutation(),
@@ -608,6 +640,7 @@ class ToolEffectStateOwner:
             expected=expected,
             state=expected.state,
             dispatch_id=expected.dispatch_id,
+            dispatched_at=expected.dispatched_at,
             terminal=None,
             reconciliation_attempt=attempt,
             run_epoch=run_epoch,
@@ -659,6 +692,11 @@ class ToolEffectStateOwner:
             expected=expected,
             state=state,
             dispatch_id=str(uuid4()) if state == "executing" else expected.dispatch_id,
+            dispatched_at=(
+                (datetime.now(UTC) if _RECORD_DISPATCH_TIME else None)
+                if state == "executing"
+                else expected.dispatched_at
+            ),
             terminal=terminal,
             observation=observation,
             run_epoch=run_epoch,
@@ -675,6 +713,7 @@ class ToolEffectStateOwner:
         expected: ToolEffectRecord | None,
         state: EffectState,
         dispatch_id: str | None,
+        dispatched_at: datetime | None,
         terminal: ToolEffectTerminal | None,
         run_epoch: int,
         mutation: RuntimePublicationMutation,
@@ -782,6 +821,7 @@ class ToolEffectStateOwner:
             "intent": intent.model_dump(mode="json"),
             "state": state,
             "dispatch_id": dispatch_id,
+            **({} if dispatched_at is None else {"dispatched_at": dispatched_at.isoformat()}),
             # Argument content is already bound by intent.arguments_digest.
             # Do not duplicate potentially large private inputs in the bounded
             # publication material on every state transition.
@@ -863,6 +903,7 @@ class ToolEffectStateOwner:
             revision=0 if expected is None else expected.revision + 1,
             state=state,
             dispatch_id=dispatch_id,
+            dispatched_at=dispatched_at,
             terminal=terminal,
             observation=observation,
             resource_versions=resources,

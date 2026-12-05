@@ -207,8 +207,6 @@ class UnsplashNamespace:
         several sizes, dimensions, alt text, the photographer's name and profile,
         and the photo's Unsplash page.
 
-        Price: $0.0006 per request plus $0.0018 per result (maximum $0.0366).
-
         Example:
             res = client.unsplash.search_photos(limit=2, query="coffee")
         """
@@ -235,8 +233,6 @@ class AsyncUnsplashNamespace:
         Search Unsplash for free stock photos by keyword. Returns image URLs in
         several sizes, dimensions, alt text, the photographer's name and profile,
         and the photo's Unsplash page.
-
-        Price: $0.0006 per request plus $0.0018 per result (maximum $0.0366).
 
         Example:
             res = client.unsplash.search_photos(limit=2, query="coffee")

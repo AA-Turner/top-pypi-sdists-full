@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: agilicus
-Version: 1.456.2
+Version: 1.456.6
 Summary: Agilicus SDK
 License: MIT
 License-File: LICENSE.txt
@@ -22,7 +22,7 @@ Requires-Dist: certifi (>=2026.11.20)
 Requires-Dist: click (>=8.5.1)
 Requires-Dist: click-shell (>=2.1)
 Requires-Dist: colorama (>=0.4.6)
-Requires-Dist: cryptography (>=51.0.0)
+Requires-Dist: cryptography (>=51.0.1)
 Requires-Dist: dateparser (>=1.5.1)
 Requires-Dist: httpx (>=0.29.0)
 Requires-Dist: keyring (>=25.7.0)

@@ -11,8 +11,24 @@ every JSON Schema conditional or ``x-adcp-validation`` behavioral rule.
 
 import copy
 import os
+import warnings
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Annotated, Any, Final, Generic, Literal, TypeVar, cast
+from contextvars import ContextVar
+from functools import lru_cache
+from types import NoneType, UnionType
+from typing import (
+    TYPE_CHECKING,
+    Annotated,
+    Any,
+    Final,
+    Generic,
+    Literal,
+    TypeVar,
+    Union,
+    cast,
+    get_args,
+    get_origin,
+)
 
 from pydantic import (
     AfterValidator,
@@ -82,57 +98,32 @@ if TYPE_CHECKING:
 MessageFormatter = Callable[[Any], str]
 
 
-def _resolve_extra_policy() -> Literal["ignore", "forbid"]:
+def _resolve_extra_policy() -> Literal["allow", "forbid"]:
     """Choose the ``extra`` policy for :class:`AdCPBaseModel`.
 
-    ``ignore`` (default) silently drops unknown fields, preserving
-    forward compatibility when newer spec versions add fields. This is
-    the production-safe default — a client on spec N sending to a
-    server on spec N+1 keeps working.
+    ``allow`` (default) keeps an unknown field in ``model_extra`` and writes
+    it back on dump. The generator sets ``extra='forbid'`` on every class
+    whose schema object is closed (``additionalProperties: false``) and
+    ``extra='allow'`` where the schema says ``true``; a class whose schema
+    says nothing inherits this default, which is JSON Schema's own reading of
+    an absent ``additionalProperties``. A document that carried a property the
+    pinned model does not declare -- a field a newer spec added, a sibling
+    arm's property the schema admits -- therefore survives parse → dump
+    (#1614). SDK 9 dropped it (``ignore``).
 
-    ``forbid`` raises on unknown fields so CI catches the silent-drop
-    case that production-safe defaults obscure. Most useful during
-    upgrades: right after a major spec revision, run tests with
-    ``ADCP_STRICT_VALIDATION=1`` to surface every place the upgrade
-    dropped a renamed field, then ship with the flag unset for the
-    forward-compat default.
+    ``forbid`` raises on unknown fields so a test run catches a stray keyword
+    argument or a renamed field. Set ``ADCP_STRICT_VALIDATION=1`` in CI during
+    upgrades, then ship with the flag unset.
 
     Values accepted: ``"1"``, ``"true"``, ``"yes"``, ``"on"`` (any
     case). Anything else — including empty string and ``"0"`` — keeps
-    the ``ignore`` default.
+    the ``allow`` default.
     """
     raw = os.environ.get("ADCP_STRICT_VALIDATION", "").strip().lower()
-    return "forbid" if raw in {"1", "true", "yes", "on"} else "ignore"
+    return "forbid" if raw in {"1", "true", "yes", "on"} else "allow"
 
 
-_EXTRA_POLICY: Literal["ignore", "forbid"] = _resolve_extra_policy()
-
-
-_RootT = TypeVar("_RootT")
-
-
-class AdCPRootModel(RootModel[_RootT], Generic[_RootT]):
-    """``RootModel`` under the SDK's deferred-build policy.
-
-    ``class X(RootModel[A | B])`` parametrizes a concrete class at the
-    ``RootModel[...]`` expression, and that class carries pydantic's default
-    config: its validator for the whole union is built right there, before
-    ``X`` and any config ``X`` declares exist. For a composing root such as
-    ``adagents.AdcpAgentsAuthorization`` that walked most of its domain into
-    pydantic-core at import (#1694). Parametrizing this class instead inherits
-    ``defer_build=True`` into ``AdCPRootModel[A | B]`` and into ``X``, so the
-    build waits for first use like every other generated model's.
-    ``scripts/post_generate_fixes.defer_rootmodel_builds`` points every
-    generated composing root here; a value root is a scalar subclass instead
-    (``adcp.types._scalar``).
-    """
-
-    model_config = ConfigDict(defer_build=True)
-
-    @classmethod
-    def __pydantic_init_subclass__(cls, **kwargs: Any) -> None:
-        super().__pydantic_init_subclass__(**kwargs)
-        _install_deferred_valsers(cls)
+_EXTRA_POLICY: Literal["allow", "forbid"] = _resolve_extra_policy()
 
 
 def _build_deferred_serializers(value: Any, seen: set[int]) -> None:
@@ -616,7 +607,11 @@ def inherit_field(source: type[BaseModel], name: str, *, required: bool = False)
         # The marker belongs to an optional property (omit it, or supply a
         # value); a required field has no "omitted" to spell, and the tree-wide
         # invariant is that every marked field is optional.
-        field.metadata = [item for item in field.metadata if item is not _REFUSE_JSON_NULL]
+        field.metadata = [
+            item
+            for item in field.metadata
+            if item is not _REFUSE_JSON_NULL and item is not OmitUnsetDefault
+        ]
         if field.exclude_if is NoExplicitNull.exclude_if:
             field.exclude_if = None
     return field
@@ -630,6 +625,120 @@ def is_no_explicit_null(field: FieldInfo) -> bool:
     half). A redeclaration that copies the generated ``FieldInfo`` keeps both.
     """
     return field.exclude_if is NoExplicitNull.exclude_if
+
+
+class _OmitUnsetDefault:
+    """Marks a schema-optional property that carries a schema ``default``.
+
+    The generator writes the schema default into the field (``sandbox: bool =
+    False``), which is the right Python surface: the attribute reads as the
+    default when the property was omitted. On the wire, though, "omitted" and
+    "present with the default" are different bytes, and a digest or echo over
+    the document tells them apart (#1613). A field carrying this marker is
+    left off the default dump unless it is in ``model_fields_set`` -- the wire
+    set it, or the caller did. A schema-required property with a default
+    (and a generator-injected discriminator default) carries no marker and is
+    emitted either way.
+
+    Carried in ``Annotated`` metadata; pydantic keeps unknown metadata on
+    ``FieldInfo.metadata``. One marker however the field is copied, like
+    :class:`_RefuseJsonNull`.
+    """
+
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return "OmitUnsetDefault"
+
+    def __copy__(self) -> _OmitUnsetDefault:
+        return self
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> _OmitUnsetDefault:
+        return self
+
+    def __reduce__(self) -> str:
+        return "OmitUnsetDefault"
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _OmitUnsetDefault)
+
+    def __hash__(self) -> int:
+        return hash(_OmitUnsetDefault)
+
+
+#: The marker the generator appends to a schema-optional property with a
+#: schema ``default`` (``scripts/generate_types.py`` marks it,
+#: ``scripts/post_generate_fixes.py`` points it here). See
+#: :class:`_OmitUnsetDefault`.
+OmitUnsetDefault: Final = _OmitUnsetDefault()
+
+
+def is_omit_unset_default(field: FieldInfo) -> bool:
+    """Whether ``field`` carries :data:`OmitUnsetDefault`."""
+    return any(item is OmitUnsetDefault for item in field.metadata)
+
+
+@lru_cache(maxsize=4096)
+def omit_unset_default_fields(model: type[BaseModel]) -> frozenset[str]:
+    """The fields of ``model`` the default dump leaves off unless they were set."""
+    return frozenset(
+        name for name, field in model.model_fields.items() if is_omit_unset_default(field)
+    )
+
+
+#: Set for the duration of a dump the caller asked for with
+#: ``exclude_unset=False``: every field is emitted, defaults included, which is
+#: the SDK 9 output.
+_EMIT_UNSET_DEFAULTS: ContextVar[bool] = ContextVar("adcp_emit_unset_defaults", default=False)
+
+
+def _admits_none(annotation: Any) -> bool:
+    """Whether ``annotation`` accepts ``None`` as a value."""
+    if annotation is Any or annotation is NoneType:
+        return True
+    origin = get_origin(annotation)
+    if origin is Annotated:
+        return _admits_none(get_args(annotation)[0])
+    if origin is Union or origin is UnionType:
+        return any(_admits_none(arm) for arm in get_args(annotation))
+    return False
+
+
+@lru_cache(maxsize=4096)
+def null_admitting_fields(model: type[BaseModel]) -> frozenset[str]:
+    """The fields of ``model`` whose schema admits an explicit ``null``.
+
+    A generated optional property is ``T | None = None``; when its schema does
+    not admit ``null`` it also carries :data:`NoExplicitNull`, which refuses a
+    JSON ``null`` and leaves a ``None`` off every dump. The fields left over --
+    an annotation that admits ``None`` and no marker -- are the ones a wire
+    ``null`` is a legal value for, and the ones :class:`AdCPBaseModel`
+    re-emits a received ``null`` on (#1615).
+    """
+    return frozenset(
+        name
+        for name, field in model.model_fields.items()
+        if not is_no_explicit_null(field) and _admits_none(field.annotation)
+    )
+
+
+def _is_required_key(model: type[BaseModel], key: str) -> bool:
+    """Whether ``key`` (Python name or alias) names a required field, or no field at all."""
+    name = _field_name_for_key(model, key)
+    if name is None:
+        return True  # an unknown key is left for pydantic (extras, or a refusal)
+    return model.model_fields[name].is_required()
+
+
+def _field_name_for_key(model: type[BaseModel], key: str) -> str | None:
+    """The field ``key`` names, whether ``key`` is the Python name or the alias."""
+    fields = model.model_fields
+    if key in fields:
+        return key
+    for name, field in fields.items():
+        if field.alias == key or field.validation_alias == key:
+            return name
+    return None
 
 
 def _keep_opaque_nulls(
@@ -661,19 +770,41 @@ def _keep_opaque_nulls(
     return kept
 
 
+def _put_back_null_extras(
+    value: dict[str, Any], extra: dict[str, Any], info: SerializationInfo
+) -> None:
+    """Re-emit an unknown key whose value is ``null`` on an open model.
+
+    ``exclude_none`` drops it with the ``None`` fields; an unknown key is a
+    value the document carried, and the schema that admits it admits its
+    ``null`` (#1614).
+    """
+    include, exclude = info.include, info.exclude
+    for key, item in extra.items():
+        if (
+            item is None
+            and key not in value
+            and (include is None or key in include)
+            and (exclude is None or key not in exclude)
+        ):
+            value[key] = None
+
+
 class AdCPBaseModel(BaseModel):
     """Base model for AdCP types with spec-compliant serialization.
 
-    Defaults to ``extra='ignore'`` so unknown fields from newer spec
-    versions are silently dropped rather than causing validation
-    errors. Generated types whose schemas set
-    ``additionalProperties: true`` override this with ``extra='allow'``
-    in their own ``model_config``.
+    Defaults to ``extra='allow'``: an unknown field from a newer spec
+    version, or a sibling arm's property the schema admits, is kept in
+    ``model_extra`` and written back on dump instead of being dropped
+    (#1614). Generated types whose schemas close the object
+    (``additionalProperties: false``) set ``extra='forbid'`` in their own
+    ``model_config``; the rest follow the schema's reading of an absent
+    ``additionalProperties``, which is open.
 
     Set ``ADCP_STRICT_VALIDATION=1`` in the environment (``"1"``,
     ``"true"``, ``"yes"``, ``"on"`` are accepted) to flip the default
-    to ``extra='forbid'``. Use this during spec upgrades to catch
-    silently-dropped renamed fields in tests. See :func:`_resolve_extra_policy`.
+    to ``extra='forbid'``. Use this in tests to catch a stray keyword
+    argument or a renamed field. See :func:`_resolve_extra_policy`.
 
     .. important::
        The env var is resolved **once at module import time**. Set it
@@ -684,6 +815,12 @@ class AdCPBaseModel(BaseModel):
 
     Consumers who want per-model strict validation can override
     ``model_config`` on their subclass.
+
+    Dumps write wire names: a field the generator aliased because its wire
+    key is not a Python identifier (``field_schema`` for ``$schema``,
+    ``pass_`` for ``pass``) is emitted under the wire key by ``model_dump()``
+    and ``model_dump_json()`` with no ``by_alias`` argument. Pass
+    ``by_alias=False`` for the Python names.
     """
 
     # ``defer_build=True`` skips building each model's pydantic-core
@@ -691,7 +828,19 @@ class AdCPBaseModel(BaseModel):
     # modules, eager builds dominate ``import adcp`` memory; deferring means each
     # model's core schema is built lazily on first validate/serialize, so only
     # the handful of models actually used are paid for.
-    model_config = ConfigDict(extra=_EXTRA_POLICY, defer_build=True)
+    # ``serialize_by_alias``: a dump writes the wire name of an aliased field
+    # (``$schema``, ``pass``, ``from``, ``media-buy``, ``_truncation``, ``2xl``)
+    # without the caller passing ``by_alias=True``, so ``model_dump()`` is the
+    # document and not a Python-named rendering of it (#1615). Construction
+    # accepts either spelling (``validate_by_name`` alongside the default
+    # ``validate_by_alias``).
+    model_config = ConfigDict(
+        extra=_EXTRA_POLICY,
+        defer_build=True,
+        serialize_by_alias=True,
+        validate_by_alias=True,
+        validate_by_name=True,
+    )
 
     @classmethod
     def __pydantic_init_subclass__(cls, **kwargs: Any) -> None:
@@ -715,23 +864,152 @@ class AdCPBaseModel(BaseModel):
         Also keeps an opaque object's ``null`` values (see
         :func:`_keep_opaque_nulls`).
         """
-        value = handler(self)
+        return self._finish_wire_dump(handler(self), info)
+
+    def _finish_wire_dump(self, value: Any, info: SerializationInfo) -> Any:
+        """The wire-fidelity pass every AdCP model serializer ends with.
+
+        A subclass that declares its own wrap serializer replaces this
+        class's, so it calls this on ``handler(self)`` itself
+        (``canonical_creative._serialize_canonical_model``).
+        """
         if not isinstance(value, dict):
             return value
+        cls = type(self)
         extra = self.__pydantic_extra__
-        if extra and info.exclude_none and not type(self).model_fields:
-            return _keep_opaque_nulls(value, extra, info)
+        if extra and info.exclude_none:
+            if not cls.model_fields:
+                return _keep_opaque_nulls(value, extra, info)
+            _put_back_null_extras(value, extra, info)
+        if not info.exclude_unset and not _EMIT_UNSET_DEFAULTS.get():
+            self._drop_unset_defaults(value, info)
+        if info.exclude_none:
+            self._put_back_explicit_nulls(value, info)
         # Bundled schemas can rename or inline the same wire shape. Match its
         # declared fields rather than generated class/module names; supplied
         # values still come exclusively from this instance's fields-set.
-        fields = type(self).model_fields
+        fields = cls.model_fields
         if {"subscriber_id", "url", "event_types", "product_payload_view"} <= fields.keys():
             events = getattr(self, "event_types", ())
-            if "product_payload_view" not in self.model_fields_set and not any(
-                str(getattr(e, "value", e)).startswith("product.") for e in events
-            ):
-                value.pop("product_payload_view", None)
+            product_event = any(str(getattr(e, "value", e)).startswith("product.") for e in events)
+            if "product_payload_view" not in self.model_fields_set:
+                if not product_event:
+                    value.pop("product_payload_view", None)
+                elif "product_payload_view" not in value:
+                    # Releases whose schema defaults the view (3.2) emit it on a
+                    # product subscription even when the caller left it unset
+                    # (the one schema default the SDK keeps emitting unset; see
+                    # ``_drop_unset_defaults``). From 3.3.0-beta.2 the default is
+                    # prose only (absent means legacy), so an unset view stays
+                    # absent rather than becoming an explicit null.
+                    view = getattr(self, "product_payload_view")
+                    if view is not None:
+                        value["product_payload_view"] = (
+                            getattr(view, "value", view) if info.mode == "json" else view
+                        )
         return value
+
+    # -- Explicit nulls (#1615) --------------------------------------------
+    #
+    # On the Python side ``None`` means "not supplied": ``Model(x=None)`` and
+    # ``Model()`` are the same document. On the wire an explicit ``null`` on a
+    # property whose schema admits it is a value, and a digest or echo over the
+    # document includes it. The two meet in ``model_fields_set``: a field the
+    # wire set to ``null`` is set, with value ``None``; an optional field a
+    # Python caller passed as ``None`` is left out here, so the dump can emit ``null`` for
+    # exactly the fields that were received as (or deliberately given as, via a
+    # dict document) ``null``. ``model_validate``, ``model_validate_json`` and
+    # nested validation never pass through ``__init__``, so what they set stays
+    # set. A class that defines its own ``__init__`` makes pydantic call it
+    # during validation as well, so it must not declare a null-admitting field
+    # (``tests/test_explicit_nulls.py`` guards that).
+
+    def __init__(self, /, **data: Any) -> None:
+        # A class with its own ``__init__`` is also constructed through it by
+        # validation, where a ``None`` is a document value; such a class keeps
+        # pydantic's reading of a ``None`` keyword argument (and, by
+        # ``tests/test_explicit_nulls.py``, has no null-admitting field).
+        if None in data.values() and not type(self).__pydantic_custom_init__:
+            # A ``None`` keyword argument for an optional field is the same as
+            # leaving it out, so it is left out before validation runs: a
+            # validator that asks ``model_fields_set`` whether a field is
+            # present (a root required-group rule) gets the answer the wire
+            # would. A required field keeps its ``None``: that is a value, and
+            # ``null`` on the wire where the schema admits it.
+            cls = type(self)
+            data = {
+                key: item
+                for key, item in data.items()
+                if item is not None or _is_required_key(cls, key)
+            }
+        super().__init__(**data)
+
+    # Pydantic calls a model's ``__init__`` from inside validation only when it
+    # is not the base one; this override has base semantics.
+    cast(Any, __init__).__pydantic_base_init__ = True
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        super().__setattr__(name, value)
+        if value is None and name in type(self).model_fields:
+            self.__pydantic_fields_set__.discard(name)
+
+    def model_copy(self, *, update: Any = None, deep: bool = False) -> Self:
+        copied = super().model_copy(update=update, deep=deep)
+        if update and None in update.values():
+            copied._unset_none_keys(update)
+        return copied
+
+    def _unset_none_keys(self, data: Any) -> None:
+        cls = type(self)
+        for key, item in data.items():
+            if item is None:
+                name = _field_name_for_key(cls, key)
+                if name is not None:
+                    self.__pydantic_fields_set__.discard(name)
+
+    def _drop_unset_defaults(self, value: dict[str, Any], info: SerializationInfo) -> None:
+        """Leave off a schema-optional default the document (or caller) did not set."""
+        cls = type(self)
+        marked = omit_unset_default_fields(cls)
+        if not marked:
+            return
+        # pydantic reports ``None`` here when the call passed no ``by_alias``.
+        by_alias: bool | None = info.by_alias
+        if by_alias is None:
+            by_alias = bool(cls.model_config.get("serialize_by_alias"))
+        fields_set = self.__pydantic_fields_set__
+        for name in marked:
+            if name in fields_set:
+                continue
+            field = cls.model_fields[name]
+            key = (field.serialization_alias or field.alias or name) if by_alias else name
+            value.pop(key, None)
+
+    def _put_back_explicit_nulls(self, value: dict[str, Any], info: SerializationInfo) -> None:
+        """Re-emit ``null`` for a set, null-admitting field that ``exclude_none`` dropped."""
+        cls = type(self)
+        admitting = null_admitting_fields(cls)
+        if not admitting:
+            return
+        include, exclude = info.include, info.exclude
+        # pydantic reports ``None`` here when the call passed no ``by_alias``.
+        by_alias: bool | None = info.by_alias
+        if by_alias is None:
+            by_alias = bool(cls.model_config.get("serialize_by_alias"))
+        for name in self.__pydantic_fields_set__:
+            if name not in admitting or self.__dict__.get(name) is not None:
+                continue
+            field = cls.model_fields[name]
+            if field.exclude:
+                continue
+            key = (field.serialization_alias or field.alias or name) if by_alias else name
+            if key in value:
+                continue
+            if include is not None and name not in include and key not in include:
+                continue
+            if exclude is not None and (name in exclude or key in exclude):
+                continue
+            value[key] = None
 
     def model_dump(self, **kwargs: Any) -> dict[str, Any]:
         # ``serialize_as_any=True`` makes Pydantic dispatch on the runtime type of
@@ -745,6 +1023,7 @@ class AdCPBaseModel(BaseModel):
             kwargs["exclude_none"] = True
         if "serialize_as_any" not in kwargs:
             kwargs["serialize_as_any"] = True
+        token = _EMIT_UNSET_DEFAULTS.set(kwargs.get("exclude_unset", None) is False)
         try:
             return super().model_dump(**kwargs)
         except (TypeError, PydanticSerializationError) as exc:
@@ -752,39 +1031,27 @@ class AdCPBaseModel(BaseModel):
                 raise
             _build_deferred_serializers(self, set())
             return super().model_dump(**kwargs)
+        finally:
+            _EMIT_UNSET_DEFAULTS.reset(token)
 
     def model_dump_as_received(self, **kwargs: Any) -> dict[str, Any]:
-        """The document this model was parsed from, as JSON values.
+        """Deprecated: ``model_dump(mode="json")`` is the document now.
 
-        ``model_dump(mode="json")`` emits every field, so a property the wire
-        omitted comes back carrying the schema default the generator wrote
-        into the field (``sandbox: false``, ``timezone: "inventory_local"``),
-        and an explicit ``null`` the schema admits is dropped by
-        ``exclude_none``. A reader treats those as the same document; a
-        digest does not. ``core/canonical-proposal.json`` binds
-        ``terms_digest`` to the JCS form of ``commercial_terms`` *as declared*,
-        and a buyer recomputing it over a default dump gets a mismatch whenever
-        the seller left a defaulted property out (#1613).
-
-        This dump leaves off every field the document did not set
-        (``exclude_unset``), keeps an explicit ``null`` on a property whose
-        schema admits one (``exclude_none=False``; a property the schema
-        refuses ``null`` on is left off by its own :data:`NoExplicitNull`
-        exclusion either way), and writes wire names (``by_alias``). With the
-        wire-preserving scalar types (:mod:`adcp.types._wire`), a schema-valid
-        document that reached the model round-trips byte-for-byte under RFC
-        8785 -- except for a property the model never held, which
-        ``extra='ignore'`` dropped on input (#1614).
-        ``tests/conformance/test_wire_round_trip.py`` holds every digest- and
-        echo-covered schema to that, with no allowlist.
-
-        For a model built in Python the result is exactly the fields the
-        caller set, in the deterministic forms the wire types document.
+        In SDK 9 the default dump emitted every field, so a schema default the
+        wire omitted came back, an admitted explicit ``null`` was dropped and
+        an aliased key was written under its Python name; this method was the
+        recipe that recovered the bytes (#1613, #1615). In SDK 10 the default
+        dump leaves an unset schema default off, re-emits a received ``null``
+        and writes wire names, so the two are the same document. This alias
+        stays through 10.x and is removed in 11.
         """
+        warnings.warn(
+            "model_dump_as_received() is deprecated: model_dump(mode='json') now dumps the "
+            "document as received. It will be removed in SDK 11.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         kwargs.setdefault("mode", "json")
-        kwargs.setdefault("exclude_unset", True)
-        kwargs.setdefault("exclude_none", False)
-        kwargs.setdefault("by_alias", True)
         return self.model_dump(**kwargs)
 
     def model_dump_json(self, **kwargs: Any) -> str:
@@ -792,6 +1059,7 @@ class AdCPBaseModel(BaseModel):
             kwargs["exclude_none"] = True
         if "serialize_as_any" not in kwargs:
             kwargs["serialize_as_any"] = True
+        token = _EMIT_UNSET_DEFAULTS.set(kwargs.get("exclude_unset", None) is False)
         try:
             return super().model_dump_json(**kwargs)
         except (TypeError, PydanticSerializationError) as exc:
@@ -799,6 +1067,8 @@ class AdCPBaseModel(BaseModel):
                 raise
             _build_deferred_serializers(self, set())
             return super().model_dump_json(**kwargs)
+        finally:
+            _EMIT_UNSET_DEFAULTS.reset(token)
 
     def model_summary(self) -> str:
         """Human-readable summary for protocol responses.
@@ -813,6 +1083,69 @@ class AdCPBaseModel(BaseModel):
         if formatter:
             return formatter(self)
         return f"{self.__class__.__name__} response"
+
+
+_RootT = TypeVar("_RootT")
+
+
+class AdCPRootModel(RootModel[_RootT], Generic[_RootT]):
+    """The ``RootModel`` base for generated composing roots.
+
+    A generated schema root that is a union of object models, or a wrapper
+    another union discriminates against, keeps its ``RootModel``
+    (``post_generate_fixes.unwrap_rootmodel_unions``). Pydantic's own
+    ``RootModel.model_dump`` emits every ``None`` of the arm it holds, so the
+    wrapper's dump differed from the arm's; this base gives it
+    :class:`AdCPBaseModel`'s defaults (``exclude_none``, ``serialize_as_any``)
+    so a root dumps the document its arm would (#1613).
+
+    It also parametrizes under the SDK's deferred-build policy. ``class
+    X(RootModel[A | B])`` builds the union's validator at the ``RootModel[...]``
+    expression, before ``X`` or any config it declares exists; a composing root
+    such as ``adagents.AdcpAgentsAuthorization`` walked most of its domain into
+    pydantic-core at import that way (#1694). Parametrizing this class inherits
+    ``defer_build=True`` into ``AdCPRootModel[A | B]`` and into ``X``, so the
+    build waits for first use like every other generated model's.
+    """
+
+    model_config = ConfigDict(defer_build=True)
+
+    @classmethod
+    def __pydantic_init_subclass__(cls, **kwargs: Any) -> None:
+        super().__pydantic_init_subclass__(**kwargs)
+        _install_deferred_valsers(cls)
+
+    def model_dump(self, **kwargs: Any) -> Any:
+        if "exclude_none" not in kwargs:
+            kwargs["exclude_none"] = True
+        if "serialize_as_any" not in kwargs:
+            kwargs["serialize_as_any"] = True
+        token = _EMIT_UNSET_DEFAULTS.set(kwargs.get("exclude_unset", None) is False)
+        try:
+            return super().model_dump(**kwargs)
+        except (TypeError, PydanticSerializationError) as exc:
+            if "MockValSer" not in str(exc):
+                raise
+            _build_deferred_serializers(self, set())
+            return super().model_dump(**kwargs)
+        finally:
+            _EMIT_UNSET_DEFAULTS.reset(token)
+
+    def model_dump_json(self, **kwargs: Any) -> str:
+        if "exclude_none" not in kwargs:
+            kwargs["exclude_none"] = True
+        if "serialize_as_any" not in kwargs:
+            kwargs["serialize_as_any"] = True
+        token = _EMIT_UNSET_DEFAULTS.set(kwargs.get("exclude_unset", None) is False)
+        try:
+            return super().model_dump_json(**kwargs)
+        except (TypeError, PydanticSerializationError) as exc:
+            if "MockValSer" not in str(exc):
+                raise
+            _build_deferred_serializers(self, set())
+            return super().model_dump_json(**kwargs)
+        finally:
+            _EMIT_UNSET_DEFAULTS.reset(token)
 
 
 class RegistryBaseModel(BaseModel):

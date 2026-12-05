@@ -33,6 +33,9 @@ class UptimeMonitor:
         expect_text (str | Unset):
         check_from (None | str | Unset): Upper-case ISO alpha-2 country the second-opinion check runs from; null = any
             of our locations.
+        fast_checks (bool | Unset): The 30-second switch (A227). A preference: it applies only while the organisation
+            holds a live 50 or 200 pack (`fast_checks_available` on the allowance); otherwise the monitor keeps its 60- or
+            300-second cadence.
         site_id (None | Unset | UUID): Set only when the address happens to be one of this organisation's own sites.
             Navigation only — the monitor works identically without it, and must, because the product exists to watch
             addresses we do not host.
@@ -54,6 +57,7 @@ class UptimeMonitor:
     name: str | Unset = UNSET
     expect_text: str | Unset = UNSET
     check_from: None | str | Unset = UNSET
+    fast_checks: bool | Unset = UNSET
     site_id: None | Unset | UUID = UNSET
     last_result_at: datetime.datetime | None | Unset = UNSET
     last_up_at: datetime.datetime | None | Unset = UNSET
@@ -82,6 +86,8 @@ class UptimeMonitor:
             check_from = UNSET
         else:
             check_from = self.check_from
+
+        fast_checks = self.fast_checks
 
         site_id: None | str | Unset
         if isinstance(self.site_id, Unset):
@@ -140,6 +146,8 @@ class UptimeMonitor:
             field_dict["expect_text"] = expect_text
         if check_from is not UNSET:
             field_dict["check_from"] = check_from
+        if fast_checks is not UNSET:
+            field_dict["fast_checks"] = fast_checks
         if site_id is not UNSET:
             field_dict["site_id"] = site_id
         if last_result_at is not UNSET:
@@ -182,6 +190,8 @@ class UptimeMonitor:
             return cast(None | str | Unset, data)
 
         check_from = _parse_check_from(d.pop("check_from", UNSET))
+
+        fast_checks = d.pop("fast_checks", UNSET)
 
         def _parse_site_id(data: object) -> None | Unset | UUID:
             if data is None:
@@ -274,6 +284,7 @@ class UptimeMonitor:
             name=name,
             expect_text=expect_text,
             check_from=check_from,
+            fast_checks=fast_checks,
             site_id=site_id,
             last_result_at=last_result_at,
             last_up_at=last_up_at,

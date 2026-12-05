@@ -20,6 +20,8 @@ SESSION_PROCEDURES = (
     "app_server/session/history/list",
     "app_server/session/turns/list",
     "app_server/session/message/send",
+    "app_server/session/instructions/upsert",
+    "app_server/session/instructions/delete",
     "app_server/session/turn/start",
     "app_server/session/turn/steer",
     "app_server/session/turn/interrupt",
@@ -57,12 +59,19 @@ def refuse_unlisted_procedure(method: str, *, backend: str, procedures: frozense
 
 
 def _advertise_sdk_procedures(info: InfoResponse, allowed: frozenset[str]) -> InfoResponse:
-    """Keep only the procedures in `allowed` in the host's capabilities."""
+    """Keep only the procedures in `allowed` in the host's capabilities.
+
+    A namespace with none left is dropped: a client that checks only the namespace must not read
+    it as available.
+    """
     capabilities = {}
     for namespace, capability in info.capabilities.items():
         procedures = capability.get("procedures")
         if isinstance(procedures, list):
-            capability = {**capability, "procedures": [method for method in procedures if method in allowed]}
+            kept = [method for method in procedures if method in allowed]
+            if not kept:
+                continue
+            capability = {**capability, "procedures": kept}
         capabilities[namespace] = capability
     return info.model_copy(update={"capabilities": capabilities})
 

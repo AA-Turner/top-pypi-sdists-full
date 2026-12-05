@@ -564,8 +564,6 @@ class AliexpressNamespace:
         rating, reviews count, images, options, variants with stock, specifications,
         store, ship-from country and delivery estimate in one normalized response.
 
-        Price: $0.0009 per request.
-
         Example:
             res = client.aliexpress.product(productId="3256807039224587")
         """
@@ -587,8 +585,6 @@ class AliexpressNamespace:
         the product's total reviews, average rating and star distribution, in one
         normalized response.
 
-        Price: $0.00085 per request.
-
         Example:
             res = client.aliexpress.reviews(productId="3256807039224587")
         """
@@ -608,8 +604,6 @@ class AliexpressNamespace:
         Search AliExpress by keyword with optional sort, price-range, page, ship-to
         country and currency, and get title, price, original price, units sold and
         image for each product in one normalized response.
-
-        Price: $0.00085 per request.
 
         Example:
             res = client.aliexpress.search(query="minecraft room projector")
@@ -638,8 +632,6 @@ class AsyncAliexpressNamespace:
         rating, reviews count, images, options, variants with stock, specifications,
         store, ship-from country and delivery estimate in one normalized response.
 
-        Price: $0.0009 per request.
-
         Example:
             res = client.aliexpress.product(productId="3256807039224587")
         """
@@ -661,8 +653,6 @@ class AsyncAliexpressNamespace:
         the product's total reviews, average rating and star distribution, in one
         normalized response.
 
-        Price: $0.00085 per request.
-
         Example:
             res = client.aliexpress.reviews(productId="3256807039224587")
         """
@@ -682,8 +672,6 @@ class AsyncAliexpressNamespace:
         Search AliExpress by keyword with optional sort, price-range, page, ship-to
         country and currency, and get title, price, original price, units sold and
         image for each product in one normalized response.
-
-        Price: $0.00085 per request.
 
         Example:
             res = client.aliexpress.search(query="minecraft room projector")

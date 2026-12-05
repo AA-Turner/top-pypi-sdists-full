@@ -125,8 +125,6 @@ class TrustpilotNamespace:
         Pull Trustpilot reviews for any company by brand name: star ratings, review
         text, dates, and reviewer details as clean JSON.
 
-        Price: $0.0008 per request.
-
         Example:
             res = client.trustpilot.reviews(company="stripe.com", limit=3)
         """
@@ -152,8 +150,6 @@ class AsyncTrustpilotNamespace:
 
         Pull Trustpilot reviews for any company by brand name: star ratings, review
         text, dates, and reviewer details as clean JSON.
-
-        Price: $0.0008 per request.
 
         Example:
             res = client.trustpilot.reviews(company="stripe.com", limit=3)

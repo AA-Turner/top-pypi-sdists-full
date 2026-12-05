@@ -8,9 +8,9 @@ from adcp.types.base import AdcpResponse
 
 from typing import Annotated, Literal, TypeAlias
 
+from adcp.types.base import NoExplicitNull
 from pydantic import ConfigDict, StringConstraints
 
-from ..core.version_envelope import AdcpVersionEnvelope
 from ..core import context as context_1
 from ..core import error as error_1
 from ..core import ext as ext_1
@@ -18,26 +18,25 @@ from ..core.protocol_envelope import ProtocolEnvelope
 from ..enums import task_status as task_status_1
 
 
-class GetCreativeFeaturesResponse1(AdcpResponse, AdcpVersionEnvelope, ProtocolEnvelope):
+class GetCreativeFeaturesResponse1(AdcpResponse, ProtocolEnvelope):
     model_config = ConfigDict(extra='allow')
 
 
-class GetCreativeFeaturesResponse2(AdcpResponse, AdcpVersionEnvelope, ProtocolEnvelope):
+class GetCreativeFeaturesResponse2(AdcpResponse, ProtocolEnvelope):
     model_config = ConfigDict(extra='allow')
-    evaluation_id: Annotated[str, StringConstraints(min_length=1)] | None = None
+    evaluation_id: Annotated[Annotated[str, StringConstraints(min_length=1)] | None, NoExplicitNull] = None
     errors: list[error_1.Error]
-    context: context_1.ContextObject | None = None
-    ext: ext_1.ExtensionObject | None = None
+    context: Annotated[context_1.ContextObject | None, NoExplicitNull] = None
+    ext: Annotated[ext_1.ExtensionObject | None, NoExplicitNull] = None
 
 
-class GetCreativeFeaturesResponse3(AdcpResponse, AdcpVersionEnvelope, ProtocolEnvelope):
+class GetCreativeFeaturesResponse3(AdcpResponse, ProtocolEnvelope):
     model_config = ConfigDict(extra='allow')
     status: Literal[task_status_1.TaskStatus.submitted] = task_status_1.TaskStatus.submitted
     task_id: Annotated[str, StringConstraints(min_length=1)]
-    evaluation_id: Annotated[str, StringConstraints(min_length=1)] | None = None
-    message: Annotated[str, StringConstraints(max_length=2000)] | None = None
-    context: context_1.ContextObject | None = None
-    ext: ext_1.ExtensionObject | None = None
+    evaluation_id: Annotated[Annotated[str, StringConstraints(min_length=1)] | None, NoExplicitNull] = None
+    context: Annotated[context_1.ContextObject | None, NoExplicitNull] = None
+    ext: Annotated[ext_1.ExtensionObject | None, NoExplicitNull] = None
 
 
 GetCreativeFeaturesResponse: TypeAlias = GetCreativeFeaturesResponse1 | GetCreativeFeaturesResponse2 | GetCreativeFeaturesResponse3

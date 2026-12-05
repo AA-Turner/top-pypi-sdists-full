@@ -1,6 +1,6 @@
 Metadata-Version: 2.2
 Name: elaraai-east-py-datascience
-Version: 1.0.121
+Version: 1.0.122
 Summary: East Data Science - ML/optimization platform functions for East Python runtime
 License: BSL-1.1
 Requires-Python: >=3.12

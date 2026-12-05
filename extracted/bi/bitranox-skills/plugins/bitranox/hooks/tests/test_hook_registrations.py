@@ -1,0 +1,114 @@
+"""hook_registrations expands hooks.json into one row per (event, matcher, script).
+
+The readers in this test suite ask it which scripts run where, so a dispatcher group must expand to
+every script it runs, and a command in neither known form must yield no row rather than a guess.
+"""
+
+import json
+
+from hook_registrations import (
+    DISPATCHER,
+    Registration,
+    dispatch_groups,
+    registrations,
+    unreadable,
+)
+
+ROOT = '"${CLAUDE_PLUGIN_ROOT}/hooks/%s"'
+SHIM = 'bash "${CLAUDE_PLUGIN_ROOT}/hooks/run-python.sh" --hook '
+
+
+def _write(tmp_path, hooks):
+    path = tmp_path / "hooks.json"
+    path.write_text(json.dumps({"hooks": hooks}), encoding="utf-8")
+    return path
+
+
+def _handler(*scripts):
+    return {"type": "command", "command": SHIM + " ".join(ROOT % s for s in scripts)}
+
+
+def test_both_forms_expand_in_file_order(tmp_path):
+    path = _write(tmp_path, {
+        "PreToolUse": [{"matcher": "Bash|PowerShell", "hooks": [_handler(DISPATCHER, "a.py", "b.py")]},
+                       {"matcher": "Task", "hooks": [_handler("c.py")]}],
+        "Stop": [{"hooks": [_handler("d.py")]}],
+    })
+    assert registrations(path) == [
+        Registration("PreToolUse", "Bash|PowerShell", "a.py", True),
+        Registration("PreToolUse", "Bash|PowerShell", "b.py", True),
+        Registration("PreToolUse", "Task", "c.py", False),
+        Registration("Stop", "", "d.py", False),
+    ]
+    assert unreadable(path) == []
+
+
+def test_tools_reads_a_plain_matcher_and_is_empty_for_every_tool():
+    assert Registration("PreToolUse", "Bash|PowerShell", "a.py", True).tools == {"Bash", "PowerShell"}
+    assert Registration("Stop", "", "a.py", False).tools == frozenset()
+    assert Registration("PreToolUse", "*", "a.py", False).tools == frozenset()
+
+
+def test_a_command_in_neither_form_yields_no_row_and_is_reported(tmp_path):
+    odd = "python3 somewhere/x.py"
+    path = _write(tmp_path, {"Stop": [{"hooks": [{"type": "command", "command": odd}, _handler("ok.py")]}]})
+    assert [r.script for r in registrations(path)] == ["ok.py"]
+    assert unreadable(path) == [("Stop", odd)]
+
+
+def test_the_real_hooks_json_registers_existing_scripts_only():
+    rows = registrations()
+    assert len(rows) >= 60
+    assert all(r.script != DISPATCHER for r in rows)
+    from hook_registrations import HOOKS_JSON
+    assert all((HOOKS_JSON.parent / r.script).is_file() for r in rows)
+
+
+def test_a_when_filter_is_the_rows_effective_matcher(tmp_path):
+    command = (SHIM + ROOT % DISPATCHER + ' "--when=Edit|Write" ' + ROOT % "a.py" + " " + ROOT % "b.py")
+    path = _write(tmp_path, {"PreToolUse": [{"matcher": "Bash|Edit|Write", "hooks": [{"type": "command",
+                                                                                       "command": command}]}]})
+    assert registrations(path) == [
+        Registration("PreToolUse", "Edit|Write", "a.py", True),
+        Registration("PreToolUse", "Bash|Edit|Write", "b.py", True),
+    ]
+    [group] = dispatch_groups(path)
+    assert group.argv == ["--when=Edit|Write", "a.py", "b.py"]
+    assert unreadable(path) == []
+
+
+def test_a_when_filter_on_a_single_script_registration_is_unreadable(tmp_path):
+    command = SHIM + '"--when=Bash" ' + ROOT % "a.py"
+    path = _write(tmp_path, {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": command}]}]})
+    assert registrations(path) == []
+    assert unreadable(path) == [("PreToolUse", command)]
+
+
+def _by_event(event):
+    return {"type": "command", "command": SHIM + ROOT % DISPATCHER + f' "--event={event}"'}
+
+
+def test_an_event_command_reads_its_list_from_the_dispatch_json_beside_it(tmp_path):
+    path = _write(tmp_path, {"PreToolUse": [{"matcher": "Bash|Edit", "hooks": [_by_event("PreToolUse")]}]})
+    (tmp_path / "dispatch.json").write_text(json.dumps(
+        {"PreToolUse": [{"script": "a.py", "when": "Edit"}, {"script": "b.py"}]}), encoding="utf-8")
+    assert registrations(path) == [
+        Registration("PreToolUse", "Edit", "a.py", True),
+        Registration("PreToolUse", "Bash|Edit", "b.py", True),
+    ]
+    [group] = dispatch_groups(path)
+    assert group.scripts == (("a.py", "Edit"), ("b.py", ""))
+    assert group.command_args == ("--event=PreToolUse",)
+    assert unreadable(path) == []
+
+
+def test_an_event_command_without_a_usable_list_is_unreadable(tmp_path):
+    hooks = {"Stop": [{"hooks": [_by_event("Stop")]}],
+             "UserPromptSubmit": [{"hooks": [_by_event("Stop")]}]}
+    path = _write(tmp_path, hooks)
+    commands = [("Stop", _by_event("Stop")["command"]), ("UserPromptSubmit", _by_event("Stop")["command"])]
+    assert unreadable(path) == commands  # no dispatch.json at all
+    (tmp_path / "dispatch.json").write_text(json.dumps({"Stop": [{"script": "a.py"}]}), encoding="utf-8")
+    # The list is read, but a command registered under another event than it names is still refused.
+    assert unreadable(path) == commands[1:]
+    assert registrations(path) == [Registration("Stop", "", "a.py", True)]

@@ -1,51 +1,33 @@
 """Optional worker-owned durability, independent of provider and Session lifetime."""
 
-from collections.abc import Callable, Mapping
-from typing import Protocol
+from collections.abc import Callable
 
 from pydantic import JsonValue
 
-from mistralai.vibe.harness.runtime.hosts.workflows.sandbox_definitions import SandboxDriver
+from mistralai.vibe.harness.runtime.sandbox import (
+    SandboxCheckpoints,
+    SandboxDurability,
+)
 from mistralai.vibe_agents import session_workflow as wire
 
-
-class SandboxLifecycle(Protocol):
-    @property
-    def workspace_attempts(self) -> int:
-        """Fresh sandboxes the workspace provisioning step may use."""
-        ...
-
-    def activity(self) -> None: ...
-
-    def expired(self, provider_state: Mapping[str, JsonValue]) -> bool:
-        """Whether a ready sandbox must be replaced before new work reaches it; pure."""
-        ...
-
-    def lost(self) -> None:
-        """Record that the ready sandbox was marked lost, before activity() for the same command."""
-        ...
-
-    def reattach(self, driver: SandboxDriver) -> None:
-        """Bind a sandbox carried through Continue-As-New, without I/O."""
-        ...
-
-    async def provision(self, driver: SandboxDriver) -> None:
-        """Prepare the workspace of a new sandbox, as its workspace provisioning step."""
-        ...
-
-    async def checkpoint(self, is_idle: Callable[[], bool]) -> None: ...
-
-    def notice(self) -> str | None:
-        """Model context the next Start, Steer, or Send Message must carry."""
-        ...
-
-    def notice_delivered(self, notice: str) -> None: ...
-
-    def continuation(self) -> dict[str, JsonValue]: ...
-
-
-# Called with the start input, the attested caller (None for a Session that runs for no user), and
-# the lifecycle state carried across Continue-As-New.
+# Called with the start input, the attested caller (None for a Session that runs for no user), the
+# lifecycle state carried across Continue-As-New, and the chain id: the id of the chain's first run, the
+# same in every run of the chain and when a run replays or is reset, and new for each revival. Not the
+# Workflow id, which is the Session id in every chain of the Session.
 type SandboxLifecycleFactory = Callable[
-    [wire.SessionWorkflowStartInput, wire.Principal | None, dict[str, JsonValue] | None], SandboxLifecycle | None
+    [wire.SessionWorkflowStartInput, wire.Principal | None, dict[str, JsonValue] | None, str],
+    SandboxDurability | None,
 ]
+
+
+def checkpoints_factory(
+    params: wire.SessionWorkflowStartInput,
+    principal: wire.Principal | None,
+    state: dict[str, JsonValue] | None,
+    chain_id: str,
+) -> SandboxCheckpoints:
+    """The ``SandboxLifecycleFactory`` of a worker whose agent runs on a sandbox that checkpoints, as a
+    ``BlokhusSandbox`` does."""
+
+    del principal, chain_id
+    return SandboxCheckpoints.from_continuation(state, session_id=str(params.session_id))

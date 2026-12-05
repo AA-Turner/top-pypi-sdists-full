@@ -1,7 +1,7 @@
 import copy
 import glob as glob_module
 import shlex
-from collections.abc import ItemsView, ValuesView
+from collections.abc import Callable, ItemsView, Mapping, ValuesView
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -331,31 +331,59 @@ class DatasourceMetadata:
 StorageValue = bool | int | float | str
 
 #: The `storage (...)` options each written format accepts, with their types.
+#: Names are DuckDB's own `COPY` options; other writers translate them.
 STORAGE_OPTIONS: dict[AddressType, dict[str, type]] = {
-    AddressType.PARQUET: {"row_group_size": int},
+    AddressType.PARQUET: {
+        "row_group_size": int,
+        "parquet_version": str,
+        "compression": str,
+        "compression_level": int,
+    },
+}
+
+#: The values a string storage option may take (compared case-insensitively).
+STORAGE_CHOICES: dict[str, tuple[str, ...]] = {
+    "parquet_version": ("v1", "v2"),
+    "compression": (
+        "uncompressed",
+        "snappy",
+        "gzip",
+        "zstd",
+        "brotli",
+        "lz4",
+        "lz4_raw",
+    ),
 }
 
 
-def validate_storage(address: "Address", storage: dict[str, StorageValue]) -> None:
-    """Refuse a `storage` option the target's format does not accept, rather
-    than writing the file without it."""
-    if not storage:
-        return
-    accepted = STORAGE_OPTIONS.get(address.type, {})
+def check_storage_options(
+    address_type: AddressType, storage: Mapping[str, StorageValue]
+) -> None:
+    """Refuse an option the format does not accept, rather than writing the
+    file without it."""
+    accepted = STORAGE_OPTIONS.get(address_type, {})
     for key, value in storage.items():
         if key not in accepted:
             allowed = ", ".join(accepted) or "none"
             raise ValueError(
-                f"`storage ({key} = ...)` is not an option for a"
-                f" {address.type.value} target (accepted: {allowed})."
+                f"`{key}` is not an option for a"
+                f" {address_type.value} target (accepted: {allowed})."
             )
         expected = accepted[key]
         if type(value) is not expected:
-            raise ValueError(
-                f"`storage ({key} = {value!r})` must be {expected.__name__}."
-            )
+            raise ValueError(f"`{key} = {value!r}` must be {expected.__name__}.")
         if isinstance(value, int) and value <= 0:
-            raise ValueError(f"`storage ({key} = {value})` must be positive.")
+            raise ValueError(f"`{key} = {value}` must be positive.")
+        choices = STORAGE_CHOICES.get(key)
+        if choices and str(value).lower() not in choices:
+            raise ValueError(
+                f"`{key} = {value!r}` must be one of: {', '.join(choices)}."
+            )
+
+
+def validate_storage(address: "Address", storage: dict[str, StorageValue]) -> None:
+    if storage:
+        check_storage_options(address.type, storage)
 
 
 AssertionCondition = (
@@ -477,16 +505,19 @@ def _and_where(parts: list[WhereClause | None]) -> WhereClause | None:
 
 
 def _single_setting(
-    attribute: str, child: "DatasourceTemplate", bases: list["DatasourceTemplate"]
+    attribute: str,
+    read: Callable[["DatasourceTemplate"], Any],
+    child: "DatasourceTemplate",
+    bases: list["DatasourceTemplate"],
 ) -> Any:
     """The child's value when it declares one, else the one value the bases
     agree on. Two bases disagreeing is a conflict the child must settle."""
-    own = getattr(child, attribute)
+    own = read(child)
     if own:
         return own
     declared: dict[str, tuple[str, Any]] = {}
     for base in bases:
-        value = getattr(base, attribute)
+        value = read(base)
         if value:
             declared.setdefault(str(value), (base.identifier, value))
     if len(declared) > 1:
@@ -522,19 +553,31 @@ def compose_datasource(
         name=child.name,
         namespace=child.namespace,
         columns=list(columns.values()),
-        grain=_single_setting("grain", child, bases),
+        grain=_single_setting("grain", lambda d: d.grain, child, bases),
         where=_and_where([*(b.where for b in bases), child.where]),
         non_partial_for=_and_where(
             [*(b.non_partial_for for b in bases), child.non_partial_for]
         ),
-        incremental_by=_single_setting("incremental_by", child, bases),
-        partition_by=_single_setting("partition_by", child, bases),
-        freshness_by=_single_setting("freshness_by", child, bases),
-        freshness_probe=_single_setting("freshness_probe", child, bases),
-        refresh_script=_single_setting("refresh_script", child, bases),
-        allowed_lag=_single_setting("allowed_lag", child, bases),
-        order_by=_single_setting("order_by", child, bases),
-        storage=_single_setting("storage", child, bases),
+        incremental_by=_single_setting(
+            "incremental_by", lambda d: d.incremental_by, child, bases
+        ),
+        partition_by=_single_setting(
+            "partition_by", lambda d: d.partition_by, child, bases
+        ),
+        freshness_by=_single_setting(
+            "freshness_by", lambda d: d.freshness_by, child, bases
+        ),
+        freshness_probe=_single_setting(
+            "freshness_probe", lambda d: d.freshness_probe, child, bases
+        ),
+        refresh_script=_single_setting(
+            "refresh_script", lambda d: d.refresh_script, child, bases
+        ),
+        allowed_lag=_single_setting(
+            "allowed_lag", lambda d: d.allowed_lag, child, bases
+        ),
+        order_by=_single_setting("order_by", lambda d: d.order_by, child, bases),
+        storage=_single_setting("storage", lambda d: d.storage, child, bases),
         assertions=assertions,
         is_partial=child.is_partial or any(b.is_partial for b in bases),
         column_level_partial_addresses=set().union(
@@ -542,7 +585,7 @@ def compose_datasource(
             *(b.column_level_partial_addresses for b in bases),
         ),
         extends=child.extends,
-        address=_single_setting("address", child, bases),
+        address=_single_setting("address", lambda d: d.address, child, bases),
     )
 
 

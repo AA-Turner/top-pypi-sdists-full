@@ -15,7 +15,9 @@ use super::ChecklistOwners;
 use super::chart_evidence::ChartEvidence;
 use super::feature_evidence::FeatureEvidence;
 use super::model_evidence::ModelEvidence;
-use super::run_journal::{JournalBench, JournalCheck, RunJournal, Timing};
+use super::run_journal::{
+    BenchTiming, JournalBench, JournalCheck, RunJournal, Timing, WorkloadSource,
+};
 use super::workflow_registry::{CheckDeterminismPolicy, WorkflowId};
 use super::{git_repository, walk_code_files};
 
@@ -28,9 +30,13 @@ pub(super) struct StageEvidence {
     pub(super) feature: Option<FeatureEvidence>,
     pub(super) model: Option<ModelEvidence>,
     pub(super) chart: Option<ChartEvidence>,
+    /// The ids among the surveyed findings that are advice: a fix may cite one, and no stage
+    /// counts one against the run.
+    pub(super) advice: BTreeSet<String>,
 }
 
-/// Surveyed finding IDs, checklist item owners, and optional workflow evidence.
+/// Surveyed finding IDs with the advice among them, checklist item owners, and optional
+/// workflow evidence.
 pub(super) type SurveyedFindings = (BTreeSet<String>, ChecklistOwners, StageEvidence);
 
 /// The findings and checklist owners of a run at a commit, or of the working tree for `None`.
@@ -221,12 +227,47 @@ fn round_ms(ms: f64) -> f64 {
     (ms * 100.0).round() / 100.0
 }
 
-/// Times `command` with one warmup run followed by `runs` measured runs.
-pub(super) fn measure_bench(command: &str, runs: usize) -> Result<Timing> {
-    measure_bench_in(Path::new("."), command, runs)
+/// Times a recorded workload (`--bench` command or `--adapter` spec) inside `folder`. An
+/// adapter gives the timing of each workload, and the total is the sum of them.
+pub(super) fn measure_workload_in(
+    folder: &Path,
+    source: WorkloadSource,
+    command: &str,
+    runs: usize,
+) -> Result<BenchTiming> {
+    match source {
+        WorkloadSource::BenchCommand => Ok(BenchTiming {
+            total: measure_bench_in(folder, command, runs)?,
+            workloads: BTreeMap::new(),
+        }),
+        WorkloadSource::Adapter => {
+            let measured = crate::optimize::runtime::measure_timings(command, folder)?;
+            let workloads: BTreeMap<String, Timing> = (measured.iter())
+                .map(|workload| {
+                    let timing = Timing {
+                        median_ms: round_ms(workload.median_ms),
+                        p95_ms: workload.p95_ms.map(round_ms),
+                        min_ms: round_ms(workload.min_ms),
+                        max_ms: round_ms(workload.max_ms),
+                        runs: workload.runs,
+                    };
+                    (workload.name.clone(), timing)
+                })
+                .collect();
+            let sum = |field: fn(&Timing) -> f64| round_ms(workloads.values().map(field).sum());
+            let total = Timing {
+                median_ms: sum(|t| t.median_ms),
+                p95_ms: (workloads.values().map(|t| t.p95_ms).sum::<Option<f64>>()).map(round_ms),
+                min_ms: sum(|t| t.min_ms),
+                max_ms: sum(|t| t.max_ms),
+                runs: workloads.values().map(|t| t.runs).min().unwrap_or(1),
+            };
+            Ok(BenchTiming { total, workloads })
+        }
+    }
 }
 
-pub(super) fn measure_bench_in(folder: &Path, command: &str, runs: usize) -> Result<Timing> {
+fn measure_bench_in(folder: &Path, command: &str, runs: usize) -> Result<Timing> {
     let runs = runs.max(1);
     let (passed, printed) = shell_check_passes_in(folder, command);
     ensure!(
@@ -278,15 +319,6 @@ pub(super) fn diff_changed_files(
             .collect())
     })?;
     Ok(changed.iter().cloned().collect())
-}
-
-/// Runs each check that passed at the start and returns the ones that fail now.
-#[cfg(feature = "ledger-distributed")]
-pub(super) fn broken_checks<'a>(
-    workflow: WorkflowId,
-    checks: impl IntoIterator<Item = (&'a str, bool)>,
-) -> Vec<String> {
-    broken_checks_in(Path::new("."), workflow, checks)
 }
 
 pub(super) fn broken_checks_in<'a>(
@@ -493,6 +525,7 @@ pub(super) enum ModuleReviewScope {
     reason = "Start stage captures CLI flags and probes before creating the initial RunJournal."
 )]
 pub(super) fn build_initial_journal(
+    workflow: WorkflowId,
     workspace: &RunWorkspace,
     here: &Path,
     paths: &[PathBuf],
@@ -529,13 +562,21 @@ pub(super) fn build_initial_journal(
         StartMode::WorkingTree => snapshot_working_tree(&workspace.top, &head, &paths)?,
     };
     let lines = count_lines(&paths);
-    let bench = bench
-        .map(|(command, runs)| -> Result<JournalBench> {
-            let timing = measure_bench(&command, runs)?;
+    let workload = match (bench, adapter.as_ref()) {
+        (Some((command, runs)), _) => Some((WorkloadSource::BenchCommand, command, runs)),
+        (None, Some(adapter_spec)) if workflow.spec().benchmark.requires_workload() => {
+            Some((WorkloadSource::Adapter, adapter_spec.clone(), 1))
+        }
+        _ => None,
+    };
+    let bench = workload
+        .map(|(source, command, runs)| -> Result<JournalBench> {
+            let timing = measure_workload_in(&workspace.top, source, &command, runs)?;
             Ok(JournalBench {
+                source,
                 command,
-                runs: timing.runs,
-                baseline: timing,
+                runs: timing.total.runs,
+                baseline: timing.clone(),
                 current: timing,
                 host_fingerprint: Some(host_fingerprint()),
             })
@@ -564,6 +605,7 @@ pub(super) fn build_initial_journal(
         rounds: Vec::new(),
         accepted: BTreeMap::new(),
         answered: BTreeMap::new(),
+        outside_added: BTreeSet::new(),
         finished: false,
     };
     let (findings, _, evidence) = found(&journal, None)?;

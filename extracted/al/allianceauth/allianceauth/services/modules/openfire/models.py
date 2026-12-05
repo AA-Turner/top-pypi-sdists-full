@@ -161,8 +161,16 @@ class GroupMessageWebhook(OpenfireWebhook):
 
 class RoomMessageWebhook(OpenfireWebhook):
     room_name = models.CharField(max_length=255, help_text='Name of the room in which to send the message.')
-    room_password = models.CharField(blank=True, help_text='Password for access to the room (if needed).')
-    chat_service = models.CharField(default='conference', help_text='Name of the multi-user chat service in which this room is located.')
+    room_password = models.CharField(
+        max_length=255,
+        blank=True,
+        help_text='Password for access to the room (if needed).',
+    )
+    chat_service = models.CharField(
+        max_length=255,
+        default='conference',
+        help_text='Name of the multi-user chat service in which this room is located.',
+    )
 
     def process_message(self, payload: dict):
         message = self.process_payload(payload, room_name=self.room_name)  # insert room_name name as arg
@@ -173,7 +181,10 @@ class RoomMessageWebhook(OpenfireWebhook):
 
 
 class UserMessageWebhook(OpenfireWebhook):
-    username = models.CharField(help_text='Username of the Openfire user account to which to send the message.')
+    username = models.CharField(
+        max_length=255,
+        help_text='Username of the Openfire user account to which to send the message.',
+    )
 
     def process_message(self, payload: dict):
         message = self.process_payload(payload, username=self.username) # insert username as arg

@@ -103,6 +103,13 @@ def sync_detailed(
     automated workflow, or a staff task). The price and fulfilment path are server-decided. Requires
     `billing.payment.manage`.
 
+    **Extra bandwidth (ANS-217).** `extra_bandwidth_100gb`, `extra_bandwidth_300gb` and
+    `extra_bandwidth_1tb` are monthly packs for ONE website and need `site_id`. The door refuses, before
+    any charge, with a keyed refusal (`refusal.bandwidth.*`: `unknownPack`, `notOnSale`, `noSite`,
+    `notYours`, `onTrial`, `notInGoodStanding`, `noBaseLimit`, `unlimited`). A pack adds its transfer to
+    the site's monthly bandwidth allowance and lifts a bandwidth quota freeze it is the remedy for; it
+    is listed in `GET /v1/extras` only while its launch switch offers it to the caller.
+
     Two different `422`s, and a client must tell them apart: `PAYMENT_METHOD_REQUIRED` means the
     organization holds no chargeable payment method, so nothing was presented to any gateway and nothing
     was refused — the remedy is to add a payment method — or pay with PayPal or cryptocurrency — and buy
@@ -166,6 +173,13 @@ def sync(
     automated workflow, or a staff task). The price and fulfilment path are server-decided. Requires
     `billing.payment.manage`.
 
+    **Extra bandwidth (ANS-217).** `extra_bandwidth_100gb`, `extra_bandwidth_300gb` and
+    `extra_bandwidth_1tb` are monthly packs for ONE website and need `site_id`. The door refuses, before
+    any charge, with a keyed refusal (`refusal.bandwidth.*`: `unknownPack`, `notOnSale`, `noSite`,
+    `notYours`, `onTrial`, `notInGoodStanding`, `noBaseLimit`, `unlimited`). A pack adds its transfer to
+    the site's monthly bandwidth allowance and lifts a bandwidth quota freeze it is the remedy for; it
+    is listed in `GET /v1/extras` only while its launch switch offers it to the caller.
+
     Two different `422`s, and a client must tell them apart: `PAYMENT_METHOD_REQUIRED` means the
     organization holds no chargeable payment method, so nothing was presented to any gateway and nothing
     was refused — the remedy is to add a payment method — or pay with PayPal or cryptocurrency — and buy
@@ -223,6 +237,13 @@ async def asyncio_detailed(
      Buys the extra: it is charged wallet-first then gateway, and handed to durable fulfilment (an
     automated workflow, or a staff task). The price and fulfilment path are server-decided. Requires
     `billing.payment.manage`.
+
+    **Extra bandwidth (ANS-217).** `extra_bandwidth_100gb`, `extra_bandwidth_300gb` and
+    `extra_bandwidth_1tb` are monthly packs for ONE website and need `site_id`. The door refuses, before
+    any charge, with a keyed refusal (`refusal.bandwidth.*`: `unknownPack`, `notOnSale`, `noSite`,
+    `notYours`, `onTrial`, `notInGoodStanding`, `noBaseLimit`, `unlimited`). A pack adds its transfer to
+    the site's monthly bandwidth allowance and lifts a bandwidth quota freeze it is the remedy for; it
+    is listed in `GET /v1/extras` only while its launch switch offers it to the caller.
 
     Two different `422`s, and a client must tell them apart: `PAYMENT_METHOD_REQUIRED` means the
     organization holds no chargeable payment method, so nothing was presented to any gateway and nothing
@@ -284,6 +305,13 @@ async def asyncio(
      Buys the extra: it is charged wallet-first then gateway, and handed to durable fulfilment (an
     automated workflow, or a staff task). The price and fulfilment path are server-decided. Requires
     `billing.payment.manage`.
+
+    **Extra bandwidth (ANS-217).** `extra_bandwidth_100gb`, `extra_bandwidth_300gb` and
+    `extra_bandwidth_1tb` are monthly packs for ONE website and need `site_id`. The door refuses, before
+    any charge, with a keyed refusal (`refusal.bandwidth.*`: `unknownPack`, `notOnSale`, `noSite`,
+    `notYours`, `onTrial`, `notInGoodStanding`, `noBaseLimit`, `unlimited`). A pack adds its transfer to
+    the site's monthly bandwidth allowance and lifts a bandwidth quota freeze it is the remedy for; it
+    is listed in `GET /v1/extras` only while its launch switch offers it to the caller.
 
     Two different `422`s, and a client must tell them apart: `PAYMENT_METHOD_REQUIRED` means the
     organization holds no chargeable payment method, so nothing was presented to any gateway and nothing

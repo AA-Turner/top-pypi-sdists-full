@@ -1,6 +1,6 @@
 [project]
 name = "atlan-application-sdk"
-version = "3.62.0"
+version = "3.63.0"
 description = "Atlan Application SDK is a Python library for developing applications on the Atlan Platform"
 license = "Apache-2.0"
 authors = [
@@ -21,7 +21,7 @@ classifiers = [
 ]
 keywords = ["atlan", "sdk", "platform", "app", "development"]
 dependencies = [
-    "atlan-application-sdk-api==3.62.0",
+    "atlan-application-sdk-api==3.63.0",
     # The OTLP gRPC exporters only, not the opentelemetry-exporter-otlp meta
     # package: that also pulls the HTTP exporter, which nothing imports.
     "opentelemetry-exporter-otlp-proto-grpc>=1.45.0,<2.0.0",
@@ -39,15 +39,15 @@ dependencies = [
     # was never imported and shipped in every connector image.
     "fastapi>=0.165.0,<0.166.0",
     "uvicorn[standard]>=0.30.0,<1.0.0",
-    "pyatlan>=11.9.0,<12",  # floor carries authlib~=1.9.1 (CVE-2026-96760) to consumers
-    "httpx>=0.27.0,<0.29.0",
-    "httpx-retries>=0.6.0,<0.7.0",
+    "pyatlan>=11.10.0,<12",  # floor carries authlib~=1.9.1 (CVE-2026-96760) to consumers
+    "httpx>=0.29.0,<1",
+    "httpx-retries>=0.6.0,<1",
     # Published floor (not just [tool.uv] constraint-dependencies, which only
     # pins this repo's own lock) so connector apps inherit it on SDK upgrade.
     "certifi>=2026.10.19",  # GHSA-6q48-6c7w-9gw2
     # Arrives via pyatlan (~=1.9.1 on Python >=3.10). Published as well so the
     # api wheel's pyatlan extra can carry the same pin (test_api_distribution).
-    "authlib>=1.9.9,<2",  # CVE-2026-96760; GHSA-9qr6-8289-9j56, GHSA-f3fg-34g9-v7jx, GHSA-gp2m-377p-m4j3; GHSA-f7j6-p4qx-gq99; GHSA-cg3f-7pqx-v33v
+    "authlib>=1.9.11,<2",  # CVE-2026-96760; GHSA-9qr6-8289-9j56, GHSA-f3fg-34g9-v7jx, GHSA-gp2m-377p-m4j3; GHSA-f7j6-p4qx-gq99; GHSA-cg3f-7pqx-v33v; GHSA-2c3j-qwxw-7hg9, GHSA-7j7q-pr24-2r3f, GHSA-j9px-qhmf-w8c3, GHSA-vg67-6p2g-mfhc
     # Transitive runtime deps, published for the same reason as certifi:
     # protobuf arrives via temporalio / opentelemetry-proto, pyjwt via
     # azure-identity -> msal.
@@ -179,7 +179,7 @@ mcp = [
 ]
 tests = [
     "pandera[io]>=0.36.0,<0.37.0",
-    "httpx>=0.27.0,<0.29.0",
+    "httpx>=0.29.0,<1",
     # starlette's TestClient (fastapi.testclient) transport. Apps' tests got it
     # through fastapi[standard]; without it TestClient falls back to httpx with
     # a deprecation warning, which fails a suite run with `-W error`.
@@ -473,6 +473,7 @@ exclude = [
     "application_sdk/storage/_ops_listing.py",
     "application_sdk/storage/_ops_seam.py",
     "application_sdk/storage/_ops_stream.py",
+    "application_sdk/storage/_positional.py",
     "application_sdk/storage/_settings.py",
     "application_sdk/storage/_telemetry.py",
     "application_sdk/storage/chunked.py",
@@ -541,10 +542,20 @@ pythonpath = ["."]
 # of CPU (FND-4237). Inert without -n. pytest 9.2 breaks the grouping with
 # pytest-xdist 3.8, hence the `pytest<9.2` constraint under [tool.uv]; the
 # guard is tests/unit/test_xdist_loadgroup.py (FND-5243).
+# --max-worker-restart=0: a crashed worker ends the run instead of being
+# replaced. pytest-xdist 3.8.0's loadgroup scheduler requeues every work unit
+# the dead worker ever held, finished ones included, and hands one to the
+# replacement as an empty batch; no worker then reports again and the run
+# idles until the job's timeout, as `cancelled`, naming no test. A per-test
+# --timeout-method=thread timeout is a worker crash too, so it hung the same
+# way. Stopping instead fails in seconds with "worker 'gwN' crashed while
+# running '<test>'". Fixed upstream (pytest-dev/pytest-xdist#1323, #1327) but
+# not released after 3.8.0; drop this with a release that has the fix. The
+# guard is tests/unit/test_xdist_loadgroup.py (FND-5898).
 # --strict-markers: an unregistered mark is a collection error, so a typo such
 # as `@pytest.mark.integraton` cannot slip past the -m filter and run a
 # Temporal-bound test in the unit legs. Register new marks in `markers` below.
-addopts = "-m 'not integration and not e2e and not s3_integration and not azure_integration and not gcs_integration and not storage_emulator and not load and not perf' --dist loadgroup --strict-markers"
+addopts = "-m 'not integration and not e2e and not s3_integration and not azure_integration and not gcs_integration and not storage_emulator and not load and not perf' --dist loadgroup --max-worker-restart=0 --strict-markers"
 # A DeprecationWarning attributed to an application_sdk module (the usual
 # stacklevel=2 attribution when SDK code calls a deprecated third-party or
 # stdlib API) fails the test, so a deprecation lands on the PR that reaches it,
@@ -772,7 +783,6 @@ ignore = ["UP042"]
 ".github/scripts/git_auth.py" = ["RUF100"]
 ".github/scripts/lens/__main__.py" = ["RUF100"]
 ".github/scripts/lens/github.py" = ["RUF100"]
-".github/scripts/lens/llm.py" = ["RUF100"]
 ".github/scripts/lens/review.py" = ["RUF100"]
 ".github/scripts/poll_check_runs_gate.py" = ["RUF100"]
 ".github/scripts/poll_dispatched_run.py" = ["RUF100"]
@@ -863,7 +873,6 @@ ignore = ["UP042"]
 ".github/scripts/tests/test_renovate_artifact_gate.py" = ["RUF100"]
 ".github/scripts/tests/test_renovate_auto_approve_fanin.py" = ["RUF100"]
 ".github/scripts/tests/test_renovate_concurrency.py" = ["RUF100"]
-".github/scripts/tests/test_renovate_dashboard_stage.py" = ["RUF100"]
 ".github/scripts/tests/test_renovate_fleet_scan.py" = ["RUF100"]
 ".github/scripts/tests/test_renovate_reap_refused_locks.py" = ["RUF100"]
 ".github/scripts/tests/test_renovate_rearm_automerge.py" = ["RUF100"]
@@ -957,7 +966,7 @@ default-groups = ["dev", "test"]
 constraint-dependencies = [
     "python-multipart>=0.0.26",  # CVE-2026-24486, CVE-2026-40347
     "protobuf>=6.33.5",          # CVE-2026-0994
-    "authlib>=1.9.9",  # CVE-2026-96760 (signature bypass), CVE-2026-28802, GHSA-jj8c-mmj3-mmgv, GHSA-9qr6-8289-9j56, GHSA-f3fg-34g9-v7jx, GHSA-gp2m-377p-m4j3, GHSA-f7j6-p4qx-gq99, GHSA-cg3f-7pqx-v33v
+    "authlib>=1.9.11",  # CVE-2026-96760 (signature bypass), CVE-2026-28802, GHSA-jj8c-mmj3-mmgv, GHSA-9qr6-8289-9j56, GHSA-f3fg-34g9-v7jx, GHSA-gp2m-377p-m4j3, GHSA-f7j6-p4qx-gq99, GHSA-cg3f-7pqx-v33v, GHSA-2c3j-qwxw-7hg9, GHSA-7j7q-pr24-2r3f, GHSA-j9px-qhmf-w8c3, GHSA-vg67-6p2g-mfhc
     "pyjwt>=2.12.0",             # CVE-2026-32597
     "python-dotenv>=1.2.2",      # CVE-2026-28684 (symlink file overwrite)
     "certifi>=2026.10.19",  # GHSA-6q48-6c7w-9gw2

@@ -29,7 +29,8 @@ class RenewalMethod:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         mode (RenewalMethodMode):
         method (None | RenewalMethodMethodType1 | RenewalMethodMethodType2Type1 | RenewalMethodMethodType3Type1): The
-            automatic method; null when the plan renews by hand.
+            automatic method (`card`, `paypal`); `crypto` while the plan renews by hand with a crypto payment link on each
+            renewal invoice; null when by hand otherwise.
         paypal_agreement_active (bool): True when a PayPal agreement is bound to this plan.
         paid_until (datetime.datetime): The end of the paid period. No change of method moves it.
         approval_url (None | str): Where the buyer approves a new PayPal agreement; null otherwise.
@@ -41,8 +42,8 @@ class RenewalMethod:
             charges this card first while it is active and chargeable, else the primary.
         charged_to (None | RenewalChargedTo | Unset): What the automatic renewal is charged to (display only, never a
             full card number): the chosen card's (`payment_method_id`) or else the primary card's brand, last four and
-            expiry; the PayPal agreement reference; or the masked address the crypto renewal link is e-mailed to. Null when
-            the plan renews by hand or no card is saved.
+            expiry; the PayPal agreement reference; or the masked address the renewal invoice with its crypto link is
+            e-mailed to. Null when the plan renews by hand without crypto or no card is saved.
     """
 
     subscription_id: UUID

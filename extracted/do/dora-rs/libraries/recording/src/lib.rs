@@ -54,12 +54,16 @@
 //! ```
 
 use std::io::{self, BufReader, BufWriter, Read, Write};
+use std::ops::Range;
+use std::time::Instant;
 
 use eyre::Context;
 use uuid::Uuid;
 
 const MAGIC: &[u8; 8] = b"DORAREC\x00";
 const FOOTER_MAGIC: &[u8; 8] = b"DORAEND\x00";
+/// The whole footer `finish` writes: the magic, then the two `u64` totals.
+const FOOTER_LEN: usize = FOOTER_MAGIC.len() + 16;
 /// Version stamped into the header of newly written `.drec` files.
 ///
 /// Bumped from 1 to 2 when `event_bytes` moved from bincode to postcard: the
@@ -69,6 +73,19 @@ const FOOTER_MAGIC: &[u8; 8] = b"DORAEND\x00";
 /// Writers must stamp [`RecordingHeader::version`] with this rather than a
 /// literal, or they produce files their own reader rejects.
 pub const FORMAT_VERSION: u16 = 2;
+/// Env var through which `dora record` hands the recorded dataflow's
+/// descriptor YAML to the record node: raw-deflate compressed, then
+/// base64-encoded.
+///
+/// Every `env:` value is `$VAR`-expanded each time the descriptor is parsed,
+/// so the raw YAML cannot travel as one; the base64 alphabet has no `$`.
+/// It is compressed because the daemon also hands the whole submitted
+/// descriptor, this value included, to every node in `DORA_NODE_CONFIG`.
+pub const DESCRIPTOR_ENV: &str = "DORA_RECORD_DESCRIPTOR_DEFLATE_BASE64";
+/// The raw descriptor env var that record nodes before
+/// [`DESCRIPTOR_ENV`] read. `dora record` still sets it when that is safe,
+/// so an older record node keeps writing the descriptor.
+pub const LEGACY_DESCRIPTOR_ENV: &str = "DORA_RECORD_DESCRIPTOR";
 /// Oldest `.drec` version this build can read.
 ///
 /// The entry payloads are opaque to the container, so a version that only the
@@ -80,9 +97,13 @@ const MIN_SUPPORTED_FORMAT_VERSION: u16 = 2;
 /// A bump that leaves the writers stamping a version below the reader's floor
 /// would make every freshly written recording unreadable by the same build.
 const _: () = assert!(FORMAT_VERSION >= MIN_SUPPORTED_FORMAT_VERSION);
-/// Maximum size for a single record or YAML descriptor in a `.drec` file.
-/// Guards against OOM from crafted files with `u32::MAX` length fields.
-const MAX_RECORD_BYTES: usize = 64 * 1024 * 1024; // 64 MB
+/// Maximum size for a single record body (see [`RecordEntry::encoded_len`]) or
+/// YAML descriptor in a `.drec` file.
+///
+/// The writer refuses anything larger and the reader rejects a length prefix
+/// above it, which guards against OOM from crafted files with `u32::MAX`
+/// length fields.
+pub const MAX_RECORD_BYTES: usize = 64 * 1024 * 1024; // 64 MB
 
 /// Header written at the start of a `.drec` file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,6 +112,29 @@ pub struct RecordingHeader {
     pub start_nanos: u64,
     pub dataflow_id: Uuid,
     pub descriptor_yaml: Vec<u8>,
+}
+
+/// The [`RecordEntry::timestamp_offset_nanos`] of an entry recorded now, for a
+/// capture that started at the monotonic instant `start`.
+///
+/// Offsets are measured on the monotonic clock, not as wall-clock now minus
+/// [`RecordingHeader::start_nanos`]: an NTP/GPS sync landing mid-capture steps
+/// the wall clock, which would make every later offset jump by up to decades
+/// (a board booting at 1970) or collapse to 0, and stall or scramble replay
+/// pacing. Saturates at `u64::MAX` (~584 years).
+///
+/// ```
+/// use std::time::{Duration, Instant};
+///
+/// let start = Instant::now();
+/// std::thread::sleep(Duration::from_millis(5));
+/// let offset = dora_recording::offset_since(start);
+/// assert!(offset >= 5_000_000);
+/// // Offsets never go backwards.
+/// assert!(dora_recording::offset_since(start) >= offset);
+/// ```
+pub fn offset_since(start: Instant) -> u64 {
+    u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX)
 }
 
 /// A single recorded message entry.
@@ -115,20 +159,49 @@ impl RecordEntry {
         2 + self.node_id.len() + 2 + self.output_id.len() + 8 + 4 + self.event_bytes.len()
     }
 
-    /// Assemble an owned entry from the borrowed fields produced by
-    /// `parse_record`, copying the ids and payload out of the record buffer.
-    fn owned(
+    /// Build an owned entry from a record's fields, as [`parse_record`]
+    /// returns them.
+    fn from_parts(
         node_id: &str,
         output_id: &str,
         timestamp_offset_nanos: u64,
-        event_bytes: &[u8],
+        payload: &[u8],
     ) -> Self {
         Self {
             node_id: node_id.to_string(),
             output_id: output_id.to_string(),
             timestamp_offset_nanos,
-            event_bytes: event_bytes.to_vec(),
+            event_bytes: payload.to_vec(),
         }
+    }
+}
+
+/// A recorded entry borrowed from a [`RecordingReader`]'s internal buffer,
+/// produced by [`RecordingReader::next_record`].
+///
+/// Unlike [`RecordEntry`] it owns nothing: the ids and the payload are slices
+/// of the record the reader just read, valid until the reader's next call. A
+/// caller that only decodes the payload (as `dora replay` does) avoids an
+/// allocation and a copy of up to [`MAX_RECORD_BYTES`] per entry; use
+/// [`to_owned_entry`](Self::to_owned_entry) to keep it longer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecordRef<'a> {
+    pub node_id: &'a str,
+    pub output_id: &'a str,
+    pub timestamp_offset_nanos: u64,
+    pub event_bytes: &'a [u8],
+}
+
+impl RecordRef<'_> {
+    /// Copy this record out of the reader's buffer into an owned
+    /// [`RecordEntry`].
+    pub fn to_owned_entry(&self) -> RecordEntry {
+        RecordEntry::from_parts(
+            self.node_id,
+            self.output_id,
+            self.timestamp_offset_nanos,
+            self.event_bytes,
+        )
     }
 }
 
@@ -265,6 +338,19 @@ impl<W: Write> RecordingWriter<W> {
 pub struct RecordingReader<R: Read> {
     reader: BufReader<R>,
     header: RecordingHeader,
+    /// The current record body, reused from record to record: a replay
+    /// process reads every node's records to find its own, so a fresh
+    /// buffer per record would allocate (and, past the allocator's mmap
+    /// threshold, page-fault in) every payload of the recording just to drop
+    /// it. Only the payload of a record that is returned gets its own
+    /// allocation (and none at all through
+    /// [`next_record`](RecordingReader::next_record)). Keeps the capacity of
+    /// the largest record read so far, at most [`MAX_RECORD_BYTES`].
+    record_buf: Vec<u8>,
+    /// See [`last_timestamp_offset_nanos`](Self::last_timestamp_offset_nanos).
+    last_timestamp_offset_nanos: u64,
+    /// See [`reached_footer`](Self::reached_footer).
+    reached_footer: bool,
 }
 
 impl<R: Read> RecordingReader<R> {
@@ -272,7 +358,13 @@ impl<R: Read> RecordingReader<R> {
     pub fn open(inner: R) -> eyre::Result<Self> {
         let mut reader = BufReader::new(inner);
         let header = read_header(&mut reader)?;
-        Ok(Self { reader, header })
+        Ok(Self {
+            reader,
+            header,
+            record_buf: Vec::new(),
+            last_timestamp_offset_nanos: 0,
+            reached_footer: false,
+        })
     }
 
     /// The recording header parsed by [`open`](Self::open).
@@ -280,37 +372,47 @@ impl<R: Read> RecordingReader<R> {
         &self.header
     }
 
-    /// Read the next entry. Returns `None` at EOF or footer.
-    pub fn next_entry(&mut self) -> eyre::Result<Option<RecordEntry>> {
-        let Some(record_buf) = self.read_next_record()? else {
-            return Ok(None);
-        };
-        let (node_id, output_id, timestamp_offset_nanos, event_bytes) = parse_record(&record_buf)?;
-        Ok(Some(RecordEntry::owned(
-            node_id,
-            output_id,
-            timestamp_offset_nanos,
-            event_bytes,
-        )))
+    /// The largest [`RecordEntry::timestamp_offset_nanos`] among the records
+    /// read so far, from *any* node — including the ones
+    /// [`next_entry_for_node`](Self::next_entry_for_node) skipped. Once a
+    /// `next_*` call has returned `None`, this is the offset of the
+    /// recording's last message: the length of one pass, which every replay
+    /// node of a `--loop` replay must agree on to stay aligned.
+    pub fn last_timestamp_offset_nanos(&self) -> u64 {
+        self.last_timestamp_offset_nanos
     }
 
-    /// Read the next entry's metadata, *without* copying its event payload out
-    /// of the record buffer. Returns `None` at EOF or footer.
+    /// Whether reading stopped at a whole footer, as
+    /// [`RecordingWriter::finish`] writes it. A `next_*` call also returns
+    /// `None` at the end of a recording that was never finished (a crash, or
+    /// a second Ctrl-C), at a torn last record, and at a torn footer or bytes
+    /// that only start like one; this stays `false` then, so a caller can tell
+    /// a complete recording from one that may be missing its last messages.
+    pub fn reached_footer(&self) -> bool {
+        self.reached_footer
+    }
+
+    /// Read the next entry. Returns `None` at EOF or footer.
+    ///
+    /// The returned entry owns a copy of the payload; see
+    /// [`next_record`](Self::next_record) to borrow it instead.
+    pub fn next_entry(&mut self) -> eyre::Result<Option<RecordEntry>> {
+        Ok(self.next_record()?.map(|record| record.to_owned_entry()))
+    }
+
+    /// Read the next entry's metadata, *without* its event payload. Returns
+    /// `None` at EOF or footer.
     ///
     /// Every length field is still bounds-checked and both ids are still
     /// validated as UTF-8, so a corrupt record is rejected exactly as by
-    /// [`next_entry`](Self::next_entry); only the payload `.to_vec()` is
-    /// skipped. Use this when the caller needs the entry's ids or timing but
+    /// [`next_entry`](Self::next_entry); only the payload is dropped instead
+    /// of returned. Use this when the caller needs the entry's ids or timing but
     /// not the payload — e.g. counting how many messages each output recorded.
     pub fn next_entry_header(&mut self) -> eyre::Result<Option<RecordEntryHeader>> {
-        let Some(record_buf) = self.read_next_record()? else {
-            return Ok(None);
-        };
-        let (node_id, output_id, timestamp_offset_nanos, _event_bytes) = parse_record(&record_buf)?;
-        Ok(Some(RecordEntryHeader {
-            node_id: node_id.to_string(),
-            output_id: output_id.to_string(),
-            timestamp_offset_nanos,
+        Ok(self.next_record()?.map(|record| RecordEntryHeader {
+            node_id: record.node_id.to_string(),
+            output_id: record.output_id.to_string(),
+            timestamp_offset_nanos: record.timestamp_offset_nanos,
         }))
     }
 
@@ -319,42 +421,87 @@ impl<R: Read> RecordingReader<R> {
     ///
     /// Foreign entries are still fully read from the stream and validated (so
     /// corruption is rejected exactly as by [`next_entry`](Self::next_entry)),
-    /// but nothing is copied out of the record buffer for them — neither the
-    /// (potentially multi-megabyte) event payload nor the ids. `dora replay`
-    /// spawns one replay process per node, each scanning the whole recording
-    /// and keeping only its own node's entries; using
-    /// [`next_entry`](Self::next_entry) there makes every process heap-copy
-    /// every *other* node's payloads just to discard them.
+    /// but nothing is allocated or copied out for them — neither the
+    /// (potentially multi-megabyte) event payload nor the ids.
+    ///
+    /// The returned entry owns a copy of the payload. A caller that only
+    /// needs to look at it (as `dora replay` does) can call
+    /// [`next_record`](Self::next_record) and skip foreign nodes itself, which
+    /// copies nothing for any record.
     pub fn next_entry_for_node(&mut self, node: &str) -> eyre::Result<Option<RecordEntry>> {
-        loop {
-            let Some(record_buf) = self.read_next_record()? else {
-                return Ok(None);
-            };
-            let (node_id, output_id, timestamp_offset_nanos, event_bytes) =
-                parse_record(&record_buf)?;
-            if node_id != node {
-                // Validated above; skip without allocating the ids or copying
-                // the payload (all borrowed from `record_buf`).
-                continue;
+        while let Some(record) = self.next_record()? {
+            if record.node_id == node {
+                return Ok(Some(record.to_owned_entry()));
             }
-            return Ok(Some(RecordEntry::owned(
-                node_id,
-                output_id,
-                timestamp_offset_nanos,
-                event_bytes,
-            )));
         }
+        Ok(None)
     }
 
-    /// Read the next record body from the stream, or `None` at EOF/footer.
-    /// Shared framing for [`next_entry`](Self::next_entry),
+    /// Read the next entry, borrowed from the reader's buffer instead of
+    /// copied out of it. Returns `None` at EOF or footer.
+    ///
+    /// Nothing is allocated or copied, so this is the cheapest way to scan a
+    /// recording; the borrow ends at the reader's next call. `dora replay`
+    /// spawns one replay process per node, each scanning the whole recording
+    /// and keeping only its own node's entries, so it uses this and skips the
+    /// foreign ones.
+    ///
+    /// ```
+    /// use dora_recording::{RecordEntry, RecordingHeader, RecordingReader, RecordingWriter};
+    /// use std::io::Cursor;
+    ///
+    /// let header = RecordingHeader {
+    ///     version: dora_recording::FORMAT_VERSION,
+    ///     start_nanos: 0,
+    ///     dataflow_id: uuid::Uuid::nil(),
+    ///     descriptor_yaml: Vec::new(),
+    /// };
+    /// let mut buf = Vec::new();
+    /// let mut writer = RecordingWriter::new(&mut buf, &header)?;
+    /// for (node, payload) in [("camera", &[1u8, 2][..]), ("lidar", &[3]), ("camera", &[4])] {
+    ///     writer.write_entry(&RecordEntry {
+    ///         node_id: node.into(),
+    ///         output_id: "out".into(),
+    ///         timestamp_offset_nanos: 0,
+    ///         event_bytes: payload.to_vec(),
+    ///     })?;
+    /// }
+    /// writer.finish()?;
+    ///
+    /// let mut reader = RecordingReader::open(Cursor::new(buf))?;
+    /// let mut camera_payloads = Vec::new();
+    /// while let Some(record) = reader.next_record()? {
+    ///     if record.node_id == "camera" {
+    ///         camera_payloads.push(record.event_bytes.to_vec());
+    ///     }
+    /// }
+    /// assert_eq!(camera_payloads, [vec![1, 2], vec![4]]);
+    /// # Ok::<(), eyre::Report>(())
+    /// ```
+    pub fn next_record(&mut self) -> eyre::Result<Option<RecordRef<'_>>> {
+        if !self.read_next_record()? {
+            return Ok(None);
+        }
+        let (node_id, output_id, timestamp_offset_nanos, payload) = parse_record(&self.record_buf)?;
+        self.last_timestamp_offset_nanos =
+            self.last_timestamp_offset_nanos.max(timestamp_offset_nanos);
+        Ok(Some(RecordRef {
+            node_id,
+            output_id,
+            timestamp_offset_nanos,
+            event_bytes: &self.record_buf[payload],
+        }))
+    }
+
+    /// Read the next record body from the stream into `record_buf`, or
+    /// return `false` at EOF/footer. Shared framing for [`next_entry`](Self::next_entry),
     /// [`next_entry_header`](Self::next_entry_header), and
     /// [`next_entry_for_node`](Self::next_entry_for_node).
-    fn read_next_record(&mut self) -> eyre::Result<Option<Vec<u8>>> {
+    fn read_next_record(&mut self) -> eyre::Result<bool> {
         let mut len_buf = [0u8; 4];
         match self.reader.read_exact(&mut len_buf) {
             Ok(()) => {}
-            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(false),
             Err(e) => return Err(e).wrap_err("failed to read record length"),
         }
 
@@ -363,20 +510,36 @@ impl<R: Read> RecordingReader<R> {
         // ≈ 1.09 GB), far above MAX_RECORD_BYTES, so such a length is never
         // written. The moment the 4-byte length prefix equals the footer prefix
         // we're therefore at the footer (or trailing garbage) — either way,
-        // stop reading. (The trailing "END\0" bytes are not re-validated: both
-        // outcomes of that check already meant "stop", so reading them was dead
-        // work.)
+        // stop reading. Only the rest of the magic and the two totals make it
+        // the footer `finish` wrote, which is what `reached_footer` reports.
+        // Nothing past them is read: on a pipe whose writer stays open, a
+        // check for the end of the stream would block.
         if len_buf == FOOTER_MAGIC[..4] {
-            return Ok(None);
+            let mut rest = [0u8; FOOTER_LEN - 4];
+            // A torn footer (EOF) is an incomplete recording, but any other
+            // read error is an I/O failure the caller must see rather than
+            // a quiet "missing footer".
+            self.reached_footer = match self.reader.read_exact(&mut rest) {
+                Ok(()) => rest[..4] == FOOTER_MAGIC[4..],
+                Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => false,
+                Err(e) => return Err(e).wrap_err("failed to read recording footer"),
+            };
+            return Ok(false);
         }
 
         let record_len = u32::from_le_bytes(len_buf) as usize;
         if record_len > MAX_RECORD_BYTES {
             eyre::bail!("record too large: {record_len} bytes (max {MAX_RECORD_BYTES})");
         }
-        let mut record_buf = vec![0u8; record_len];
-        match self.reader.read_exact(&mut record_buf) {
-            Ok(()) => {}
+        // Read straight into the reused buffer's spare capacity: no fresh
+        // allocation, and no zero-fill ahead of a read that overwrites it.
+        self.record_buf.clear();
+        self.record_buf.reserve(record_len);
+        match (&mut self.reader)
+            .take(record_len as u64)
+            .read_to_end(&mut self.record_buf)
+        {
+            Ok(n) if n == record_len => {}
             // A crash (SIGKILL / Ctrl-C) can flush a record's 4-byte length
             // prefix but only part of the record body that follows. Treat such
             // a torn trailing record the same way as a torn length prefix
@@ -385,21 +548,36 @@ impl<R: Read> RecordingReader<R> {
             // `truncated record`. Genuine intra-record corruption in a
             // *complete* record is still rejected by the bounds checks in
             // `read_array` / `read_slice` (see `parse_record`).
-            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
+            //
+            // A torn tail never ends in the footer, though: `finish` writes
+            // it after the last record. A short body that ends in the footer
+            // was read to the end of a finished recording through a corrupt
+            // length prefix, and stopping here would drop every record after
+            // it without a word. (In a recording without a footer, a corrupt
+            // length past EOF still looks like a torn tail; the format cannot
+            // tell the two apart.)
+            Ok(_) if ends_with_footer(&self.record_buf) => {
+                eyre::bail!(
+                    "record length {record_len} runs past the end of the recording: \
+                     the length prefix is corrupt"
+                )
+            }
+            Ok(_) => return Ok(false),
             Err(e) => return Err(e).wrap_err("failed to read record"),
         }
 
-        Ok(Some(record_buf))
+        Ok(true)
     }
 }
 
 /// Parse a record body into its `(node_id, output_id, timestamp_offset_nanos,
-/// event_bytes)` fields, all **borrowed** from `record_buf`. Callers copy out
-/// only the fields they keep — [`RecordingReader::next_entry_for_node`] compares
-/// the borrowed node id and skips foreign records without allocating anything.
+/// payload)` fields: the ids **borrowed** from `record_buf`, the payload as its
+/// byte range there. Callers copy out only the fields they keep —
+/// [`RecordingReader::next_entry_for_node`] compares the borrowed node id and
+/// skips a foreign record without allocating anything.
 /// Every length field is bounds-checked via [`read_array`] / [`read_slice`], so
 /// a corrupt or crafted record fails gracefully rather than panicking.
-fn parse_record(record_buf: &[u8]) -> eyre::Result<(&str, &str, u64, &[u8])> {
+fn parse_record(record_buf: &[u8]) -> eyre::Result<(&str, &str, u64, Range<usize>)> {
     let mut pos = 0;
 
     let node_id_len = u16::from_le_bytes(read_array(record_buf, &mut pos)?) as usize;
@@ -412,9 +590,34 @@ fn parse_record(record_buf: &[u8]) -> eyre::Result<(&str, &str, u64, &[u8])> {
 
     let timestamp_offset_nanos = u64::from_le_bytes(read_array(record_buf, &mut pos)?);
     let event_bytes_len = u32::from_le_bytes(read_array(record_buf, &mut pos)?) as usize;
-    let event_bytes = read_slice(record_buf, &mut pos, event_bytes_len)?;
+    let payload_start = pos;
+    read_slice(record_buf, &mut pos, event_bytes_len)?;
 
-    Ok((node_id, output_id, timestamp_offset_nanos, event_bytes))
+    // The fields fully determine the body length, so a length prefix that
+    // claims more is corrupt. Accepting it would swallow the start of the
+    // records that follow as unread trailing bytes, dropping them silently.
+    if pos != record_buf.len() {
+        eyre::bail!(
+            "record length {} disagrees with its fields ({pos} bytes)",
+            record_buf.len()
+        );
+    }
+
+    Ok((
+        node_id,
+        output_id,
+        timestamp_offset_nanos,
+        payload_start..pos,
+    ))
+}
+
+/// Whether `bytes` ends in a whole footer as written by
+/// [`RecordingWriter::finish`]: the magic followed by the two totals.
+fn ends_with_footer(bytes: &[u8]) -> bool {
+    bytes
+        .len()
+        .checked_sub(FOOTER_LEN)
+        .is_some_and(|start| bytes[start..].starts_with(FOOTER_MAGIC))
 }
 
 fn read_array<const N: usize>(buf: &[u8], pos: &mut usize) -> eyre::Result<[u8; N]> {
@@ -613,7 +816,9 @@ mod tests {
             let actual = reader.next_entry().unwrap().unwrap();
             assert_eq!(expected, &actual);
         }
+        assert!(!reader.reached_footer());
         assert!(reader.next_entry().unwrap().is_none());
+        assert!(reader.reached_footer());
     }
 
     #[test]
@@ -635,6 +840,7 @@ mod tests {
         assert_eq!(entry, read_entry);
         // Should gracefully return None at EOF
         assert!(reader.next_entry().unwrap().is_none());
+        assert!(!reader.reached_footer());
     }
 
     /// A crash can flush a record's length prefix but only part of its body.
@@ -661,6 +867,71 @@ mod tests {
         assert_eq!(entry, reader.next_entry().unwrap().unwrap());
         // The torn trailing record is discarded gracefully (no error).
         assert!(reader.next_entry().unwrap().is_none());
+        assert!(!reader.reached_footer());
+    }
+
+    /// An I/O error while reading the footer surfaces as an error instead of
+    /// being reported as a recording that merely lacks its footer.
+    #[test]
+    fn footer_read_error_is_not_swallowed() {
+        /// Fails every read, standing in for `EIO` from failing storage.
+        struct AlwaysErr;
+        impl std::io::Read for AlwaysErr {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("disk on fire"))
+            }
+        }
+
+        let header = sample_header();
+        let mut finished = Vec::new();
+        let mut writer = RecordingWriter::new(&mut finished, &header).unwrap();
+        writer
+            .write_entry(&sample_entry("node1", "out1", 10, b"data"))
+            .unwrap();
+        writer.finish().unwrap();
+        // Everything up to and including the 4-byte footer prefix reads fine;
+        // the rest of the footer hits an I/O error.
+        let footer_start = finished.len() - FOOTER_LEN;
+        let input = std::io::Read::chain(&finished[..footer_start + 4], AlwaysErr);
+        let mut reader = RecordingReader::open(input).unwrap();
+        assert!(reader.next_entry().unwrap().is_some());
+        let err = reader.next_entry().unwrap_err();
+        assert!(
+            format!("{err:?}").contains("disk on fire"),
+            "unexpected error: {err:?}"
+        );
+        assert!(!reader.reached_footer());
+    }
+
+    /// Only a whole footer counts as reached: not a torn one, and not bytes
+    /// that merely start with the footer magic.
+    #[test]
+    fn only_a_whole_footer_is_reached() {
+        let header = sample_header();
+        let mut finished = Vec::new();
+        let mut writer = RecordingWriter::new(&mut finished, &header).unwrap();
+        writer
+            .write_entry(&sample_entry("node1", "out1", 10, b"data"))
+            .unwrap();
+        writer.finish().unwrap();
+        let footer_start = finished.len() - FOOTER_LEN;
+
+        let reached = |bytes: &[u8]| {
+            let mut reader = RecordingReader::open(std::io::Cursor::new(bytes)).unwrap();
+            assert!(reader.next_entry().unwrap().is_some());
+            assert!(reader.next_entry().unwrap().is_none());
+            reader.reached_footer()
+        };
+        assert!(reached(&finished));
+        // Torn after the first 4 bytes of the magic, and after the magic.
+        assert!(!reached(&finished[..footer_start + 4]));
+        assert!(!reached(&finished[..footer_start + FOOTER_MAGIC.len()]));
+        // Starts like the footer, but the rest of the magic is wrong.
+        let mut garbage = finished.clone();
+        garbage[footer_start + 4] = b'X';
+        assert!(!reached(&garbage));
+        // Torn inside the totals.
+        assert!(!reached(&finished[..finished.len() - 1]));
     }
 
     /// A crafted `node_id_len` larger than the record buffer must return `Err`,
@@ -706,6 +977,71 @@ mod tests {
         assert!(
             result.is_err(),
             "corrupt event_bytes_len must return Err, got: {result:?}"
+        );
+    }
+
+    /// A length prefix larger than its record's fields must return `Err`, not
+    /// read on into the next record and silently drop it as trailing bytes.
+    #[test]
+    fn overlong_record_len_returns_err_not_dropped_records() {
+        let header = sample_header();
+        let entries = [
+            sample_entry("n", "o", 0, b"first"),
+            sample_entry("n", "o", 1, b"second"),
+            sample_entry("n", "o", 2, b"third"),
+        ];
+        let mut buf = Vec::new();
+        let mut writer = RecordingWriter::new(&mut buf, &header).unwrap();
+        for e in &entries {
+            writer.write_entry(e).unwrap();
+        }
+        writer.finish().unwrap();
+
+        // Stretch the first record's prefix to cover the whole second record.
+        let mut header_bytes = Vec::new();
+        write_header(&mut header_bytes, &header).unwrap();
+        let prefix = header_bytes.len();
+        let stretched = (entries[0].encoded_len() + 4 + entries[1].encoded_len()) as u32;
+        buf[prefix..prefix + 4].copy_from_slice(&stretched.to_le_bytes());
+
+        let mut reader = RecordingReader::open(std::io::Cursor::new(&buf)).unwrap();
+        let result = reader.next_entry();
+        assert!(
+            result.is_err(),
+            "overlong record length must return Err, got: {result:?}"
+        );
+    }
+
+    /// A corrupt length prefix in a finished recording that points past the
+    /// end of the file must return `Err`. Its short body ends in the footer
+    /// `finish` wrote, so it is not a torn tail from a crash, and stopping
+    /// there as if it were would drop every later record without a word.
+    #[test]
+    fn record_len_past_the_footer_returns_err_not_dropped_records() {
+        let header = sample_header();
+        let entries: Vec<_> = (0..100)
+            .map(|i| sample_entry("n", "o", i, b"payload"))
+            .collect();
+        let mut buf = Vec::new();
+        let mut writer = RecordingWriter::new(&mut buf, &header).unwrap();
+        for e in &entries {
+            writer.write_entry(e).unwrap();
+        }
+        writer.finish().unwrap();
+
+        // Overwrite the second record's prefix with a length under the cap
+        // but past the end of the file.
+        let mut header_bytes = Vec::new();
+        write_header(&mut header_bytes, &header).unwrap();
+        let second = header_bytes.len() + 4 + entries[0].encoded_len();
+        buf[second..second + 4].copy_from_slice(&(1u32 << 20).to_le_bytes());
+
+        let mut reader = RecordingReader::open(std::io::Cursor::new(&buf)).unwrap();
+        assert_eq!(entries[0], reader.next_entry().unwrap().unwrap());
+        let result = reader.next_entry();
+        assert!(
+            result.is_err(),
+            "a record length past the footer must return Err, got: {result:?}"
         );
     }
 
@@ -924,6 +1260,76 @@ mod tests {
         assert!(reader.next_entry_header().unwrap().is_none());
     }
 
+    /// The reader reuses one record buffer; a record shorter than the one
+    /// before it must come back exactly, with none of the longer record's
+    /// bytes left behind, through every read path.
+    #[test]
+    fn records_of_shrinking_and_growing_size_read_back_exactly() {
+        let header = sample_header();
+        let entries = vec![
+            sample_entry("lidar", "points", 0, &[0xAA; 4096]),
+            sample_entry("cam", "frame", 1, b"\x01\x02"),
+            sample_entry("lidar", "points", 2, &[0xBB; 3]),
+            sample_entry("cam", "frame", 3, &[0xCC; 8192]),
+            sample_entry("cam", "frame", 4, b""),
+        ];
+
+        let mut buf = Vec::new();
+        let mut writer = RecordingWriter::new(&mut buf, &header).unwrap();
+        for e in &entries {
+            writer.write_entry(e).unwrap();
+        }
+        writer.finish().unwrap();
+
+        let mut reader = RecordingReader::open(std::io::Cursor::new(&buf)).unwrap();
+        for expected in &entries {
+            assert_eq!(&reader.next_entry().unwrap().unwrap(), expected);
+        }
+        assert!(reader.next_entry().unwrap().is_none());
+
+        let mut reader = RecordingReader::open(std::io::Cursor::new(&buf)).unwrap();
+        for expected in entries.iter().filter(|e| e.node_id == "cam") {
+            assert_eq!(
+                &reader.next_entry_for_node("cam").unwrap().unwrap(),
+                expected
+            );
+        }
+        assert!(reader.next_entry_for_node("cam").unwrap().is_none());
+    }
+
+    /// A filtered read still learns the offsets of the entries it skips, so a
+    /// node whose own last entry comes early sees the recording's true end —
+    /// the shared loop period of a `dora replay --loop`.
+    #[test]
+    fn last_timestamp_offset_counts_skipped_entries() {
+        let header = sample_header();
+        let entries = vec![
+            sample_entry("cam", "frame", 0, b"\x01"),
+            sample_entry("cam", "frame", 9_000_000_000, b"\x02"),
+            sample_entry("lidar", "points", 10_000_000_000, b"\x03"),
+        ];
+
+        let mut buf = Vec::new();
+        let mut writer = RecordingWriter::new(&mut buf, &header).unwrap();
+        for e in &entries {
+            writer.write_entry(e).unwrap();
+        }
+        writer.finish().unwrap();
+
+        let mut reader = RecordingReader::open(std::io::Cursor::new(&buf)).unwrap();
+        assert_eq!(reader.last_timestamp_offset_nanos(), 0);
+        while reader.next_entry_for_node("cam").unwrap().is_some() {}
+        assert_eq!(reader.last_timestamp_offset_nanos(), 10_000_000_000);
+
+        let mut reader = RecordingReader::open(std::io::Cursor::new(&buf)).unwrap();
+        while reader.next_entry().unwrap().is_some() {}
+        assert_eq!(reader.last_timestamp_offset_nanos(), 10_000_000_000);
+
+        let mut reader = RecordingReader::open(std::io::Cursor::new(&buf)).unwrap();
+        while reader.next_entry_header().unwrap().is_some() {}
+        assert_eq!(reader.last_timestamp_offset_nanos(), 10_000_000_000);
+    }
+
     /// `next_entry_for_node` returns only the requested node's entries, in
     /// order, with their payloads intact, and skips every other node's entries.
     #[test]
@@ -949,6 +1355,18 @@ mod tests {
         assert_eq!(&second, &entries[2]);
         // Only two `cam` entries exist; the `lidar` entry must have been skipped.
         assert!(reader.next_entry_for_node("cam").unwrap().is_none());
+
+        // The borrowing reader yields the same entries, foreign ones included.
+        let mut reader = RecordingReader::open(std::io::Cursor::new(&buf)).unwrap();
+        for expected in &entries {
+            let record = reader.next_record().unwrap().unwrap();
+            assert_eq!(record.node_id, expected.node_id);
+            assert_eq!(record.output_id, expected.output_id);
+            assert_eq!(record.event_bytes, &expected.event_bytes[..]);
+            assert_eq!(&record.to_owned_entry(), expected);
+        }
+        assert!(reader.next_record().unwrap().is_none());
+        assert!(reader.reached_footer());
     }
 
     /// A corrupt record (a length field claiming more bytes than the record

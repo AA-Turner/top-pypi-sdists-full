@@ -9,6 +9,7 @@ open callbacks of its subagents, from ``callbacks/tree``.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from typing import Any, NamedTuple
 
 from pydantic import BaseModel, ValidationError
 
@@ -17,6 +18,7 @@ from mistralai.vibe.harness.app_server.session import SessionClient as _RawSessi
 from mistralai.vibe_agents.sdk.authoring.errors import TurnNotFoundError
 from mistralai.vibe_agents.sdk.authoring.tool import ClientTool
 from mistralai.vibe_agents.sdk.client.approval_requests import NO_TOOLS, _Tool, approval_request
+from mistralai.vibe_agents.sdk.client.protocol_errors import protocol_error
 from mistralai.vibe_agents.sdk.client.records import (
     Blocked,
     Completed,
@@ -26,22 +28,34 @@ from mistralai.vibe_agents.sdk.client.records import (
     OpenApproval,
     OpenCallback,
     OpenClientToolCall,
-    ProtocolError,
     Running,
     TurnState,
     UnknownOpenCallback,
     UnknownOutcome,
 )
 from mistralai.vibe_agents.sdk.client.sign_ins import open_sign_in, sign_in_requests
+from mistralai.vibe_agents.sdk.client.unknown_values import read_value
 from mistralai.vibe_agents.sdk.transport.client_tools import callback_turn_id, client_tool_call
 from mistralai.vibe_agents.sdk.transport.results import parsed_output, turn_text, turn_tool_calls
 
-__all__ = ["open_callback", "read_turn", "read_turn_and_start", "typed"]
+__all__ = ["TurnRead", "open_callback", "read_turn", "read_turn_and_start"]
 
 # The turns read with the session; an older turn is looked up with turns/list.
 _RECENT_TURNS = 50
 # Large pages: a deployment-backed host rebuilds the session from its events for every request.
 _PAGE_LIMIT = 1000
+
+
+class TurnRead(NamedTuple):
+    """A read of one turn: its record, where its events start, and where the read was."""
+
+    state: TurnState[Any]
+    """The turn's record."""
+    start: str | None
+    """The event ID the turn's events are read after: see ``read_turn_and_start``."""
+    position: str
+    """The session's last event ID at the read. The host has every event up to it, the turn's
+    end too when ``state`` ended."""
 
 
 async def read_turn(
@@ -50,19 +64,23 @@ async def read_turn(
     turn_id: str,
     *,
     tools: Mapping[str, _Tool] = NO_TOOLS,
+    output_type: type[BaseModel] | None = None,
     confirmed: bool = False,
-) -> TurnState[str]:
-    """Return the turn's state as of the session's last event ID, read first.
+) -> TurnState[Any]:
+    """Return the turn's state: as of the event that ended it, or of the session's last event ID, read first.
 
     ``tools`` are the agent's tool objects by tool ID, for the requests of its open approvals.
+    ``output_type`` parses the output of a ``Completed`` record, as ``agent.run`` does: the record
+    is then the one the caller's wait returns, ``None`` for a turn that ended early.
     ``confirmed`` says that the host confirmed the turn, as a start's or a send's answer does: a
     session that does not list it yet reads it ``Running``.
 
     Raises:
         TurnNotFoundError: The session has no turn with this ID, and it is not ``confirmed``.
     """
-    state, _start = await read_turn_and_start(raw, session_id, turn_id, tools=tools, confirmed=confirmed)
-    return state
+    return (
+        await read_turn_and_start(raw, session_id, turn_id, tools=tools, output_type=output_type, confirmed=confirmed)
+    ).state
 
 
 async def read_turn_and_start(
@@ -71,9 +89,10 @@ async def read_turn_and_start(
     turn_id: str,
     *,
     tools: Mapping[str, _Tool] = NO_TOOLS,
+    output_type: type[BaseModel] | None = None,
     confirmed: bool = False,
-) -> tuple[TurnState[str], str | None]:
-    """Return what ``read_turn`` does, and the event ID the turn's events are read after.
+) -> TurnRead:
+    """Return what ``read_turn`` does, the event ID the turn's events are read after, and the read's.
 
     It is the previous turn's start, which the host records: the events that name no turn
     since the previous turn's end are this turn's too. It is ``None`` for the session's first turn, and
@@ -83,6 +102,13 @@ async def read_turn_and_start(
     A deployment answers a start or a send before its session read lists the turn: the read is
     rebuilt from the events the control plane has projected so far. A ``confirmed`` turn it does
     not list yet reads ``Running`` at the session's last event ID; its events come after it.
+
+    A turn the host ended is read at the event that ended it, which the host records: every read
+    of it, and its ``TurnEnded``, give the same record. A host that ended the session without
+    reporting the turn's end records no such event: the turn is then read at the session's last event ID.
+    When the Agent Controller ends a remote session mid-turn, it records the turn's end too. A session
+    that an older Agent Controller ended has no such event: the transport ends the turn at an ID of its
+    own, and the session's next terminal update ends it again.
 
     Raises:
         TurnNotFoundError: The session has no turn with this ID, and it is not ``confirmed``.
@@ -98,7 +124,6 @@ async def read_turn_and_start(
         harness_session.SessionReadResponse,
     )
     state = read.state
-    session = state.session
     # Newest first: the turn before this one comes after it, on this page or a later one.
     listed, more = (state.turns.items, state.turns.next_cursor is not None) if state.turns is not None else ([], True)
     index = next((index for index, found in enumerate(listed) if found.id == turn_id), None)
@@ -111,10 +136,31 @@ async def read_turn_and_start(
         if turn is None and not confirmed:
             raise TurnNotFoundError(session_id, turn_id)
     entries = await _turn_entries(raw, session_id, turn_id)
-    base = {"session_id": session_id, "turn_id": turn_id, "cursor": read.last_event_id}
     start = None if previous is None else previous.started_after_event_id
+    record = await _turn_record(raw, state, session_id, turn_id, turn, entries, read.last_event_id, tools, output_type)
+    return TurnRead(record, start, read.last_event_id)
+
+
+async def _turn_record(
+    raw: _RawSession,
+    state: harness_session.SessionState,
+    session_id: str,
+    turn_id: str,
+    turn: harness_session.TurnState | None,
+    entries: list[harness_session.HistoryEntry],
+    position: str,
+    tools: Mapping[str, _Tool],
+    output_type: type[BaseModel] | None,
+) -> TurnState[Any]:
+    """The record of ``turn`` (``None`` when the session does not list it yet), read at ``position``."""
+    session = state.session
+    base = {"session_id": session_id, "turn_id": turn_id, "cursor": position}
 
     if turn is not None and turn.status == "terminated" and turn.termination is not None:
+        if turn.terminated_event_id is not None:
+            # The turn's state no longer changes after its end: reads give it at that event (but see
+            # the docstring for a turn whose end an older Agent Controller did not record).
+            base["cursor"] = turn.terminated_event_id
         termination = turn.termination
         ended_with_session = (
             session.status == "terminated" and turn.completed_at is not None and turn.completed_at >= session.updated_at
@@ -129,70 +175,44 @@ async def read_turn_and_start(
         callbacks = await _blocking_callbacks(raw, state, session_id, turn_id, tools)
         text = turn_text(None, entries)
         if callbacks:
-            return Blocked(**base, text=text, callbacks=callbacks), start
-        return Running(**base, text=text), start
+            return Blocked(**base, text=text, callbacks=callbacks)
+        return Running(**base, text=text)
 
     match termination:
         case harness_session.CompletedTermination():
             text = turn_text(termination, entries)
-            return Completed[str](
+            stop_reason = read_value(termination.stop_reason, "Completed.stop_reason")
+            if output_type is None:
+                output: object = text or ""
+            else:
+                output = _parsed(output_type, stop_reason, text or "")
+            return Completed[Any](
                 **base,
                 text=text,
-                output=text or "",
-                stop_reason=None if termination.stop_reason is None else str(termination.stop_reason),
+                output=output,
+                stop_reason=stop_reason,
                 tool_calls=turn_tool_calls(entries),
-            ), start
+            )
         case harness_session.CancelledTermination():
             # The hosts name the cause of a cancel or a limit. Without one, as from an older host,
             # a turn that ended with its session was cancelled with it, any other was interrupted.
             cause = termination.cause or ("cancelled" if ended_with_session else "interrupted")
-            return Interrupted(**base, text=turn_text(termination, entries), cause=cause), start
+            return Interrupted(**base, text=turn_text(termination, entries), cause=cause)
         case harness_session.FailedTermination():
-            return Failed(**base, text=turn_text(None, entries), error=protocol_error(termination.error)), start
+            return Failed(**base, text=turn_text(None, entries), error=protocol_error(termination.error))
         case _:
             return UnknownOutcome(
                 **base, text=turn_text(None, entries), outcome=termination.original_outcome, raw=termination.raw
-            ), start
+            )
 
 
-def protocol_error(error: harness_session.ProtocolError) -> ProtocolError:
-    """Return the SDK record of an error the host reported."""
-    return ProtocolError(
-        message=error.message,
-        code=error.code,
-        retryable=error.retryable,
-        details=error.details if isinstance(error.details, dict) else None,
-    )
-
-
-def typed[M: BaseModel](state: TurnState[str], output_type: type[M]) -> TurnState[M]:
-    """Return the record with a ``Completed`` output validated as JSON against ``output_type``.
-
-    The rule is ``agent.run``'s: the output is ``None`` when the turn did not end ``"completed"``
-    (its iteration limit, a skip by a hook, a reply a hook rejected, or a reply cut off at the output
-    token limit). An output that does not validate becomes
-    ``InvalidOutput``, with the text in ``raw``. Other records have no output and are returned as
-    they are.
-    """
-    if not isinstance(state, Completed):
-        return state
-    output: M | InvalidOutput | None
-    if state.output is None or isinstance(state.output, InvalidOutput):
-        output = state.output
-    else:
-        try:
-            output = parsed_output(output_type, state.stop_reason, state.output)
-        except ValidationError as error:
-            output = InvalidOutput(raw=state.output, error=str(error))
-    return Completed[M](
-        session_id=state.session_id,
-        turn_id=state.turn_id,
-        cursor=state.cursor,
-        text=state.text,
-        output=output,
-        stop_reason=state.stop_reason,
-        tool_calls=state.tool_calls,
-    )
+def _parsed(output_type: type[BaseModel], stop_reason: object, text: str) -> BaseModel | InvalidOutput | None:
+    """The output of a ``Completed`` record with ``output_type``: ``text`` parsed, ``InvalidOutput`` with
+    the text in ``raw`` when it does not validate, or ``None`` when the turn did not end ``"completed"``."""
+    try:
+        return parsed_output(output_type, None if stop_reason is None else str(stop_reason), text)
+    except ValidationError as error:
+        return InvalidOutput(raw=text, error=str(error))
 
 
 async def _find_turn(

@@ -17,9 +17,16 @@ from blockether.vis._wire import JSONValue
 from blockether.vis.activity import ActivityProjection
 from blockether.vis.errors import GatewayError, ProtocolError
 
+_DECISION_INPUT_LIMIT_CODE = definition("gateway", "decision_input_limit_code")["const"]
 _PROTOCOL = definition("gateway", "handshake")["properties"]["protocol"]["const"]
 _MIN_GATEWAY = definition("gateway", "handshake")["properties"]["min_gateway"]["const"]
 _ROUTES = schema("gateway")["x-vis-routes"]
+_OPERATIONS = {
+    (method.upper(), entry["path"]): spec
+    for entry in _ROUTES
+    if entry["audience"] == "sdk"
+    for method, spec in entry["operations"].items()
+}
 _LEASE_POLICY = schema("gateway")["x-vis-client-lease"]
 
 _TURN_SETTLED_STATUSES = frozenset(
@@ -67,9 +74,11 @@ class SessionOptions(TypedDict):
 def _gateway_error(
     status: int, content: bytes, token: str | None = None
 ) -> GatewayError:
-    """Decode the shared error envelope without exposing its message or credentials."""
+    """Decode the error envelope without exposing private text or credentials."""
     code = "http_error"
     counts = {}
+    public_message = manifest_field = None
+    allow_legacy_guidance = True
     try:
         body = json.loads(content)
         error = body.get("error")
@@ -77,13 +86,30 @@ def _gateway_error(
             code = error["type"]
             if token and token in code:
                 code = "http_error"
-            if code == "input-too-long":
-                validate("gateway", "error_response", {"error": error})
+            allow_legacy_guidance = "is_public" not in error
+            if (
+                allow_legacy_guidance
+                and code == "invalid_client_extension"
+                and status == 400
+            ):
+                field = error.get("manifest_field")
+                if isinstance(field, str) and not (token and token in field):
+                    manifest_field = field
+            if code == _DECISION_INPUT_LIMIT_CODE:
+                validate("gateway", "decision_input_limit_error", error)
                 counts = {
                     key: int(error[key])
                     for key in ("input_tokens", "max_input_tokens")
                     if key in error and not (token and token in str(int(error[key])))
                 }
+            message = error.get("message")
+            if (
+                error.get("is_public") is True
+                and isinstance(message, str)
+                and message.isprintable()
+                and not (token and token in message)
+            ):
+                public_message = message
         elif body.get("is_accepted") is False:
             # A refused view action answers its outcome. Its reason is a closed token.
             reason = body.get("reason")
@@ -92,7 +118,14 @@ def _gateway_error(
                     code = reason
     except (ValueError, AttributeError):
         pass
-    return GatewayError(status, code, **counts)
+    return GatewayError(
+        status,
+        code,
+        public_message=public_message,
+        manifest_field=manifest_field,
+        allow_legacy_guidance=allow_legacy_guidance,
+        **counts,
+    )
 
 
 def _duration(value: float) -> float:
@@ -302,7 +335,7 @@ def snapshot_manifest(data: bytes) -> dict[str, JSONValue]:
         raise ValueError("This file is not a Vis session snapshot")
     version = int.from_bytes(view[8:12], "big", signed=True)
     length = int.from_bytes(view[12:16], "big", signed=True)
-    if version != 1:
+    if version != 3:
         raise ValueError(f"Unsupported session snapshot format version {version}")
     if length < 0 or 16 + length > len(view):
         raise ValueError("The session snapshot manifest is damaged")

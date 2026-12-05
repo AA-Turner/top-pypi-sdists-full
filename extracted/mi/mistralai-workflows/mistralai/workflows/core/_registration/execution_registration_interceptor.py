@@ -30,6 +30,9 @@ from mistralai.workflows.core.utils.contextvars import reset_contextvar, unwrap_
 
 logger = get_logger(__name__)
 
+# About 5 min of backoff, enough to outlast several 60 s rate-limit blocks on the API edge.
+_REGISTRATION_RETRY_POLICY = temporalio.common.RetryPolicy(maximum_interval=timedelta(seconds=30), maximum_attempts=15)
+
 
 def _hash_token(raw_token: str) -> str:
     return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
@@ -91,7 +94,7 @@ class _ExecutionRegistrationWorkflowInboundInterceptor(temporalio.worker.Workflo
                 search_key_metadata or None,
             ],
             start_to_close_timeout=timedelta(seconds=10),
-            retry_policy=temporalio.common.RetryPolicy(maximum_attempts=3),
+            retry_policy=_REGISTRATION_RETRY_POLICY,
         )
 
         _, registration = unwrap_contextual_result(raw_result)

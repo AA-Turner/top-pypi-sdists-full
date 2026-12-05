@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from adcp import ADCPClient, ValidationHookConfig
+from adcp._version import resolve_adcp_version
 from adcp.types import AgentConfig, Protocol
 
 
@@ -66,6 +67,8 @@ class TestMCPAdapterHooks:
             result.error or ""
         )
         session.call_tool.assert_not_called()
+        # Nothing was sent, so the result is marked as a local refusal.
+        assert result.dispatched is False
 
     @pytest.mark.asyncio
     async def test_strict_response_fails_task_on_drift(self) -> None:
@@ -101,7 +104,8 @@ class TestMCPAdapterHooks:
     async def test_off_mode_skips_validator(self) -> None:
         client = ADCPClient(
             _agent_config(),
-            server_version="3.2",
+            # The served release: no version conversion touches the response.
+            server_version=resolve_adcp_version(None),
             validation=ValidationHookConfig(requests="off", responses="off"),
         )
 

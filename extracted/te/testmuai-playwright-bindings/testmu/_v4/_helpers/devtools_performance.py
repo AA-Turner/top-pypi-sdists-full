@@ -168,6 +168,7 @@ def devtools_performance_query(
         # Non-Chromium only: fail loud rather than read a silent None.
         return DevtoolsQueryResult(success=False, error=unsupported_err)
     try:
+        _net._ensure_worker()
         future = _net._executor.submit(_run_perf_worker, code, cwv)
         tag, val = future.result(timeout=timeout_sec)
     except concurrent.futures.TimeoutError:

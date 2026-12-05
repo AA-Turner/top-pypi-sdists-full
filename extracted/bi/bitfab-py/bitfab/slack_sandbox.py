@@ -657,7 +657,7 @@ class SlackCall:
             f"The Slack sandbox runs in {RECORDED} mode and the original trace "
             f"recorded no {method} read it can answer this call with "
             f"({_read_key(params)}). Replay with "
-            f'sandbox_modes={{"slack": "{READ_REAL_WRITE_FAKE}"}} to read the '
+            f'sandboxes={{"slack": "{READ_REAL_WRITE_FAKE}"}} to read the '
             "real workspace, or seed the Slack entry of a sandbox store."
         )
         fail_replay_item(missing)

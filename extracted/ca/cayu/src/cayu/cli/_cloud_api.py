@@ -122,7 +122,9 @@ CANDIDATE_REFUSAL_CODES = frozenset({"candidate_baseline_changed", "candidate_ex
 # settings`), an environment change's (`cayu cloud env set|unset` with several names), a
 # source or SBOM download's (`cayu cloud deployment source|sbom`) and an inbox decision's
 # (`cayu inbox` and `cayu cloud inbox`), whose structured fields (such as a refused settle's
-# `item`) those commands read from `CloudApiError.body`.
+# `item`) those commands read from `CloudApiError.body`. A registered code is a stable contract:
+# it is set as `CloudApiError.code`. Any other well-formed refusal still shows its code and
+# message, in the error's text only (`_unregistered_code`).
 _REPORTED_API_REFUSALS = frozenset(
     {
         *_INBOX_REFUSALS,
@@ -141,6 +143,12 @@ _REPORTED_API_REFUSALS = frozenset(
         (409, "disabled"),
         (409, "enrollment_incomplete"),
         (409, "fork_controller_conflict"),
+        # `cayu cloud reach rotate`: no grant on the Agent, one whose token Cloud doesn't make,
+        # an install that can't make one, or a grant that changed while it was being rotated.
+        (404, "reach_not_granted"),
+        (409, "fork_controller_changed"),
+        (409, "reach_not_derived"),
+        (409, "reach_unavailable"),
         (409, "idempotency_key_reused"),
         (409, "no_schedule"),
         (409, "no_selected_release"),
@@ -170,6 +178,9 @@ _REPORTED_API_REFUSALS = frozenset(
         (422, "compass_refused"),
         (422, "idempotency_key_required"),
         (502, "invalid_compass_record"),
+        # `cayu cloud deploy`: a source that would drop a promoted Compound change, whose
+        # `changes` name each one (an API key acknowledging one gets `person_required`, above).
+        (409, "drops_kept_change"),
         # `cayu cloud schedule runs`: an install whose platform can't list schedule runs.
         (501, "schedule_runs_unsupported"),
         # `cayu cloud eval run`: an evaluation service without isolated corpus runs, or an eval
@@ -246,6 +257,13 @@ _REPORTED_API_REFUSALS = frozenset(
         (422, "scope_not_allowed"),
         (422, "scope_required"),
         (422, "too_many_agents"),
+        # `connections add --binding`, `binding`, `requests`, `approve` and `decline`: why Cloud
+        # refused who may bind a connection, or a decision on a binding that waits.
+        (403, "binding_free_admin_only"),
+        (404, "binding_request_not_found"),
+        (409, "binding_request_changed"),
+        (409, "binding_request_decided"),
+        (422, "binding_not_applicable"),
         # `connections repositories` and a GitHub App's `bind --repository`: why Cloud couldn't
         # list or bind the App's repositories (or a pending connection's); each message names
         # them or the wait.
@@ -373,6 +391,8 @@ _REPORTED_API_REFUSALS = frozenset(
         (422, "invalid_status"),
         (422, "mission_budget_required"),
         (422, "mission_budget_too_large"),
+        # ... a Release whose eval target lacks what sealing a hosted mission reads.
+        (422, "mission_unsealable"),
         (422, "no_improvement_evals"),
         (502, "invalid_compound_record"),
         (503, "compound_agent_unavailable"),
@@ -631,6 +651,16 @@ def _transport_error(exc: httpx.RequestError) -> str:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class CloudLogin:
+    """The saved login a client acts with: its file, the person, and the Organization it acts in
+    for this command (``--organization`` included)."""
+
+    path: Path
+    user_id: str
+    organization_id: str
+
+
 @dataclass(frozen=True)
 class CloudApiClient:
     api_url: str
@@ -652,6 +682,13 @@ class CloudApiClient:
     # Compound it needs is starting (`_starting_wait`), counted from its first send; 0 never
     # sends it again.
     agent_start_wait_seconds: float = DEFAULT_AGENT_START_WAIT_SECONDS
+    # The person's saved login, for state kept beside it (an Agent sign-in); None for a key.
+    login: CloudLogin | None = field(default=None, repr=False, compare=False)
+    # Given Cloud's HTTP 401 for a credential it has ended, the error to raise instead (a CLI
+    # sign-in through the portal, which can't be renewed); None raises Cloud's own.
+    ended_credential: Callable[[CloudApiError], Exception] | None = field(
+        default=None, repr=False, compare=False
+    )
 
     def __post_init__(self) -> None:
         _check_api_url(self.api_url)
@@ -731,7 +768,7 @@ class CloudApiClient:
         if not 200 <= response.status_code < 300:
             if told and product is not None:
                 raise _still_starting(response, product, _monotonic() - started) from None
-            raise _rejection(response) from None
+            raise self._refusal(_rejection(response)) from None
         if response.status_code == 204:
             return {}
         try:
@@ -747,6 +784,13 @@ class CloudApiClient:
                 "Cayu Cloud API returned an unsupported response.",
             )
         return result
+
+    def _refusal(self, error: CloudApiError) -> Exception:
+        """Cloud's refusal ``error``, or for a 401 what `ended_credential` makes of it."""
+
+        if error.status_code == 401 and self.ended_credential is not None:
+            return self.ended_credential(error)
+        return error
 
     def _send_with_login(
         self,
@@ -862,7 +906,9 @@ class CloudApiClient:
                                 api_key = replacement
                                 continue
                         if not 200 <= response.status_code < 300:
-                            raise _rejection(_bounded_error_response(response)) from None
+                            raise self._refusal(
+                                _rejection(_bounded_error_response(response))
+                            ) from None
                         digest = hashlib.sha256()
                         written = 0
                         for chunk in response.iter_bytes(_DOWNLOAD_CHUNK_BYTES):
@@ -1041,13 +1087,19 @@ def _rejection(response: httpx.Response) -> CloudApiError:
 
     structured = _structured_api_error(response)
     detail = _safe_api_error_detail(response.status_code, structured)
+    code = _safe_api_error_code(response.status_code, structured)
+    unregistered = _unregistered_code(code, structured)
+    if unregistered is not None and structured is not None:
+        detail = _reported_message(structured[1].get("message"))
+        if detail is not None and _echoes_credential(response, detail):
+            detail = None
     if detail is None and structured is None:
         detail = _safe_conflict_detail(response)
     suffix = f": {detail}" if detail is not None else "."
-    code = _safe_api_error_code(response.status_code, structured)
+    named = "" if unregistered is None else f" ({unregistered})"
     return CloudApiError(
         "api_request_rejected",
-        f"Cayu Cloud API returned HTTP {response.status_code}{suffix}",
+        f"Cayu Cloud API returned HTTP {response.status_code}{named}{suffix}",
         status_code=response.status_code,
         # A documented candidate refusal's own message is its plain-text reason.
         detail=detail if code in CANDIDATE_REFUSAL_CODES else _plain_api_error_detail(response),
@@ -1105,10 +1157,15 @@ def _bounded_error_response(response: httpx.Response) -> httpx.Response:
             del content[_ERROR_BODY_LIMIT:]
             break
     content_type = response.headers.get("content-type")
+    try:
+        request = response.request
+    except RuntimeError:
+        request = None
     return httpx.Response(
         response.status_code,
         headers={} if content_type is None else {"content-type": content_type},
         content=bytes(content),
+        request=request,
     )
 
 
@@ -1191,10 +1248,39 @@ def _safe_api_error_detail(
     allowlisted = _SAFE_API_ERROR_DETAILS.get((status_code, code))
     if allowlisted is None and (
         (status_code, code) in _REPORTED_API_REFUSALS
-        or (status_code == 409 and _CLOUD_ERROR_CODE.fullmatch(code))
+        or (status_code == 409 and code in CANDIDATE_REFUSAL_CODES)
     ):
         return _reported_message(detail.get("message"))
     return allowlisted
+
+
+def _echoes_credential(response: httpx.Response, text: str) -> bool:
+    """Whether ``text`` repeats the credential the refused request was sent with."""
+
+    try:
+        authorization = response.request.headers.get("authorization")
+    except RuntimeError:
+        # A response built without its request (a test's fake answer).
+        return False
+    credential = (authorization or "").partition(" ")[2].strip()
+    return bool(credential) and credential in text
+
+
+def _unregistered_code(
+    code: str | None, structured: tuple[str, dict[str, Any]] | None
+) -> str | None:
+    """A structured refusal's own code when this CLI doesn't register it, if well formed.
+
+    A newer Cayu Cloud refuses with codes an older CLI doesn't know. Their code and message
+    are still shown, as text and filtered like a registered refusal's message, so the
+    refusal stays readable; only registered codes are set as `CloudApiError.code`, the stable
+    contract scripts and commands read.
+    """
+
+    if code is not None or structured is None:
+        return None
+    candidate = structured[0]
+    return candidate if _CLOUD_ERROR_CODE.fullmatch(candidate) else None
 
 
 def _reported_message(value: object) -> str | None:

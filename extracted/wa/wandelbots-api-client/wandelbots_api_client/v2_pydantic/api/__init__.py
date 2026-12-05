@@ -5,6 +5,7 @@ from .action_chunk_streaming_api import ActionChunkStreamingApi
 from .application_api import ApplicationApi
 from .bus_inputs_outputs_api import BUSInputsOutputsApi
 from .cell_api import CellApi
+from .command_routines_api import CommandRoutinesApi
 from .controller_api import ControllerApi
 from .controller_inputs_outputs_api import ControllerInputsOutputsApi
 from .datasets_api import DatasetsApi
@@ -17,6 +18,7 @@ from .nova_cloud_api import NOVACloudApi
 from .program_api import ProgramApi
 from .robot_configurations_api import RobotConfigurationsApi
 from .session_api import SessionApi
+from .store_bucket_api import StoreBucketApi
 from .store_collision_components_api import StoreCollisionComponentsApi
 from .store_collision_setups_api import StoreCollisionSetupsApi
 from .store_object_api import StoreObjectApi
@@ -35,6 +37,7 @@ __all__ = [
     "ApplicationApi",
     "BUSInputsOutputsApi",
     "CellApi",
+    "CommandRoutinesApi",
     "ControllerApi",
     "ControllerInputsOutputsApi",
     "DatasetsApi",
@@ -47,6 +50,7 @@ __all__ = [
     "ProgramApi",
     "RobotConfigurationsApi",
     "SessionApi",
+    "StoreBucketApi",
     "StoreCollisionComponentsApi",
     "StoreCollisionSetupsApi",
     "StoreObjectApi",

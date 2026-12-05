@@ -1,8 +1,5 @@
 """Turn what an authored tool handler returned into a Runtime tool result."""
 
-from collections.abc import Sequence
-from typing import TypeGuard
-
 from mcp import types as mcp_types
 from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
 from pydantic_core import to_jsonable_python
@@ -18,11 +15,11 @@ from mistralai.vibe.harness.runtime.content import (
     to_model_json_text,
     tool_returned_error,
 )
-from mistralai.vibe.harness.runtime.hosts.mcp_results import from_mcp_result
-from mistralai.vibe.sdk.capabilities.types import ToolResult as LegacyToolResult
+from mistralai.vibe.harness.runtime.hosts.mcp_results import from_mcp_result, with_structured_content_from_text
 from mistralai.vibe_agents.sdk.authoring.tool_result import (
     ToolResult,
     is_content_block,
+    is_content_block_sequence,
     structured_content_model,
     to_session_blocks,
 )
@@ -84,30 +81,12 @@ def _is_schema_instance(value: object, result_schema: type[BaseModel]) -> bool:
 def _to_tool_result(value: object) -> ToolResult:
     if isinstance(value, ToolResult):
         return value
-    if isinstance(value, LegacyToolResult):
-        structured = to_json_value(value.value)
-        return ToolResult(
-            content=[
-                TextContentBlock(text=value.value if isinstance(value.value, str) else to_model_json_text(structured))
-            ],
-            structured_content=structured,
-            meta=dict(value.annotations),
-        )
     if is_content_block(value):
         return ToolResult(content=to_session_blocks([value]))
-    if _is_block_list(value):
+    if is_content_block_sequence(value):
         return ToolResult(content=to_session_blocks(value))
     structured = to_json_value(value)
     return ToolResult(content=[TextContentBlock(text=_visible_text(value, structured))], structured_content=structured)
-
-
-def _is_block_list(value: object) -> TypeGuard[Sequence[object]]:
-    return (
-        isinstance(value, Sequence)
-        and not isinstance(value, str | bytes)
-        and bool(value)
-        and all(is_content_block(item) for item in value)
-    )
 
 
 def _visible_text(value: object, structured: JsonValue | None = None) -> str:
@@ -119,7 +98,8 @@ def _visible_text(value: object, structured: JsonValue | None = None) -> str:
 def _from_mcp_call_tool_result(
     value: mcp_types.CallToolResult, *, result_schema: type[BaseModel] | None
 ) -> ProvidedToolResult:
-    parts = from_mcp_result(value)
+    # A text-only result keeps the structured value of its text, so `result_schema` checks it.
+    parts = with_structured_content_from_text(from_mcp_result(value))
     return _provided(
         content=parts.content,
         structured_content=parts.structured_content,

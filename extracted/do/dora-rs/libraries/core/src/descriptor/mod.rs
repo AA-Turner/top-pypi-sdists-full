@@ -18,6 +18,7 @@ pub use dora_message::descriptor::{
     OperatorSource, PythonSource, RUNTIME_PYTHON, RUNTIME_SHARED_LIBRARY, RUNTIME_WASM,
     ResolvedNode, RmwZenohCompatibility, Ros2BridgeConfig, Ros2Direction, Ros2QosConfig,
     Ros2TopicConfig, Ros2TransportConfig, RuntimeNode, SHELL_SOURCE, SingleOperatorDefinition,
+    descriptor_for_display,
 };
 pub use validate::ResolvedNodeExt;
 pub use visualize::collect_dora_timers;
@@ -49,7 +50,7 @@ mod visualize;
 
 pub use expand::{
     ExpandedDescriptor, ModuleBoundaries, check_module_file, expand_modules,
-    expand_modules_with_boundaries,
+    expand_modules_with_boundaries, reject_path_fallback,
 };
 
 /// Operations on a parsed [`Descriptor`].
@@ -300,9 +301,10 @@ pub fn resolve_aliases_and_set_defaults_in_topology(
                 );
 
                 // The bridge binary is fixed, so `path` is a constant and
-                // `source` stays at its default. `path_sha256` and `build` are
-                // not accepted on a `ros2:` node (classification rejects them),
-                // so `from_node` finds them unset.
+                // `source` stays at its default. `path_sha256`,
+                // `path_fallback` and `build` are not accepted on a `ros2:`
+                // node (classification rejects them), so `from_node` finds
+                // them unset.
                 let mut custom =
                     CustomNode::from_node(&mut node, "dora-ros2-bridge-node".to_string());
                 custom.envs = Some(envs);
@@ -317,6 +319,12 @@ pub fn resolve_aliases_and_set_defaults_in_topology(
             );
         }
         let mut resolved_node = ResolvedNode::from_node(node, kind);
+        // Checked here on the resolution path rather than in `validate` alone:
+        // the coordinator's `dora start`, `dora node add/replace` and recovery
+        // paths resolve without validating, and an invalid operator id makes
+        // `DataId::from` panic in the coordinator and the daemon.
+        validate::check_operator_ids(&resolved_node)?;
+        validate::check_runtime_operator_count(&resolved_node)?;
         // Merge the dataflow-level `env` into the per-node `env`. Per-node keys
         // win on conflict so a node can override a shared default (e.g. global
         // `RUST_LOG=info` with one verbose node setting `RUST_LOG=debug`).
@@ -484,7 +492,16 @@ impl DescriptorExt for Descriptor {
     }
 
     fn parse(buf: Vec<u8>) -> eyre::Result<Descriptor> {
-        serde_yaml::from_slice(&buf).context("failed to parse given descriptor")
+        let descriptor: Descriptor =
+            serde_yaml::from_slice(&buf).context("failed to parse given descriptor")?;
+        reject_duplicate_keys(&buf).context("failed to parse given descriptor")?;
+        // A dataflow file must not set the internal `path_fallback`. Checked
+        // here, not in expansion: the daemon also expands a descriptor that
+        // was expanded already (`dora build`'s session), which carries it.
+        for node in &descriptor.nodes {
+            expand::reject_path_fallback(node, None)?;
+        }
+        Ok(descriptor)
     }
 
     fn check(&self, working_dir: &Path) -> eyre::Result<()> {
@@ -529,6 +546,34 @@ fn merge_env(
     };
     // Normalize an empty result to `None` regardless of which side was empty.
     (!merged.is_empty()).then_some(merged)
+}
+
+/// Fail if any YAML mapping in `buf` repeats a key.
+///
+/// YAML forbids duplicate keys, but `serde_yaml`'s typed deserializer hands a
+/// repeated key to a map field (`inputs`, `env`, ...) as a second insert, so
+/// the last entry silently wins: a copy-pasted `image:` input line would drop
+/// the first subscription without any error. `serde_yaml::Value` does reject
+/// them, naming the key and its location, so parse `buf` into it as a check.
+/// Struct fields already reject duplicates on their own, so this only adds
+/// errors for map-valued fields.
+///
+/// [`DescriptorExt::parse`], module loading, node manifests and user type
+/// files call this already; call it when deserializing other YAML that users
+/// write (such as a single node) directly.
+///
+/// ```
+/// use dora_core::descriptor::reject_duplicate_keys;
+///
+/// let yaml = b"id: sink\npath: ./sink\ninputs:\n  image: cam/img\n  image: dora/timer/millis/20\n";
+/// let err = reject_duplicate_keys(yaml).unwrap_err();
+/// assert!(err.to_string().contains(r#"duplicate entry with key "image""#));
+///
+/// reject_duplicate_keys(b"id: sink\npath: ./sink\n").unwrap();
+/// ```
+pub fn reject_duplicate_keys(buf: &[u8]) -> eyre::Result<()> {
+    serde_yaml::from_slice::<serde_yaml::Value>(buf)?;
+    Ok(())
 }
 
 /// Async counterpart of [`DescriptorExt::blocking_read`]: read a descriptor
@@ -583,26 +628,97 @@ pub fn source_is_url(source: &str) -> bool {
 /// trusted dataflow files, whereas confined resolution is for untrusted `hub:`
 /// nodes.
 pub fn resolve_path(source: &str, working_dir: &Path) -> Result<PathBuf> {
-    let path = Path::new(&source);
-    let path = if path.extension().is_none() {
-        path.with_extension(EXE_EXTENSION)
-    } else {
-        path.to_owned()
-    };
+    let path = with_exe_extension(source);
 
-    // Search path within current working directory.
+    // Search path within current working directory. A folder that cannot be
+    // spawned must not shadow the uv/`$PATH` lookup (see `is_spawnable`).
     let joined = working_dir.join(&path);
-    if joined.exists() {
+    if is_spawnable(&joined) {
         absolutize_preserving_symlinks(&joined)
     // Otherwise resolve against the `uv`-managed environment first (when `uv`
     // is available), then fall back to the system `$PATH`.
     } else if which::which("uv").is_ok() {
-        resolve_path_via_uv(&path)
+        or_on_system_path(resolve_path_via_uv(&path), &path)
     } else if let Ok(abs_path) = which::which(&path) {
         Ok(abs_path)
     } else {
         bail!("Could not find source path {}", path.display())
     }
+}
+
+/// Whether a node path found on disk can be spawned.
+///
+/// A folder named like the executable (often a Python package's source, next
+/// to the console script that `pip install -e` puts on `$PATH`) cannot be, so
+/// it must not count as found. The exception is a folder with a
+/// `__main__.py`: under `--uv` it is spawned as `uv run <folder>`, which runs
+/// that file.
+fn is_spawnable(path: &Path) -> bool {
+    path.is_file() || path.join("__main__.py").is_file()
+}
+
+/// `source` with the platform's executable extension when it has none.
+fn with_exe_extension(source: &str) -> PathBuf {
+    let path = Path::new(source);
+    if path.extension().is_none() {
+        path.with_extension(EXE_EXTENSION)
+    } else {
+        path.to_owned()
+    }
+}
+
+/// [`resolve_path`] for a node's `path`. A node with a `path_fallback` (module
+/// expansion sets it to the name a bare module node `path:` was written as,
+/// #3826) runs the file at `path` if there is one, so a file next to the
+/// module wins, and else the fallback, looked up like a top-level `path`. A
+/// folder at `path` (often a Python package's source, named like its console
+/// script) is not a file, so the fallback is used. `path` itself is not looked
+/// up in uv or on `$PATH` then, where a relative `modules/tool` would be found
+/// from the current directory instead.
+pub fn resolve_node_path(
+    path: &str,
+    fallback: Option<&str>,
+    working_dir: &Path,
+) -> Result<PathBuf> {
+    let Some(fallback) = fallback else {
+        return resolve_path(path, working_dir);
+    };
+    let local = working_dir.join(with_exe_extension(path));
+    if local.is_file() {
+        return absolutize_preserving_symlinks(&local);
+    }
+    resolve_path(fallback, working_dir).wrap_err_with(|| {
+        format!("Could not find source path {path}, nor its `path_fallback` `{fallback}`")
+    })
+}
+
+/// Returns `descriptor` as nodes and the CLI receive it (`NodeConfig`,
+/// `DataflowInfo`): without `path_fallback`, which they never read, and which
+/// a node or CLI built with an older dora rejects as an unknown field.
+pub fn without_path_fallback(descriptor: &Descriptor) -> Descriptor {
+    let mut descriptor = descriptor.clone();
+    for node in &mut descriptor.nodes {
+        node.path_fallback = None;
+    }
+    descriptor
+}
+
+/// Fall back to the ambient `$PATH` when the `uv` lookup failed. If the binary
+/// is not on `$PATH` either, the error names both searches, with the `uv`
+/// failure as its cause.
+///
+/// `uv run` fails for reasons unrelated to the binary (a project whose
+/// dependencies do not resolve, no network, no `which` binary on the host),
+/// and none of those should hide a binary that `$PATH` provides.
+fn or_on_system_path(uv_result: Result<PathBuf>, path: &Path) -> Result<PathBuf> {
+    uv_result.or_else(|uv_err| {
+        which::which(path).map_err(|_| {
+            uv_err.wrap_err(format!(
+                "Could not find source path {} in the uv environment or on $PATH",
+                path.display()
+            ))
+        })
+    })
 }
 
 /// Resolve a hub node's entrypoint under **confined** rules (spec §11): the
@@ -635,7 +751,7 @@ pub fn resolve_path_confined(
 
     // a file within the node's working dir (e.g. target/release/<bin>)
     let candidate = working_dir.join(&path);
-    if candidate.exists() {
+    if is_spawnable(&candidate) {
         return confine(&candidate, working_dir);
     }
 
@@ -1402,6 +1518,199 @@ nodes:
         );
     }
 
+    /// A folder named like the executable is not the executable: on Unix
+    /// (`EXE_EXTENSION` is empty) the source folder `talker` of a package
+    /// whose console script is `talker` used to resolve to the folder, and
+    /// spawn then failed with EACCES instead of finding the script.
+    #[test]
+    fn resolve_path_skips_a_directory_with_the_executable_name() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let name = format!(
+            "dora-dir-not-exe-regression{}",
+            std::env::consts::EXE_SUFFIX
+        );
+        std::fs::create_dir(tmp.path().join(&name)).unwrap();
+
+        let result = resolve_path(&name, tmp.path());
+        assert!(
+            result.is_err(),
+            "a directory must not resolve (nothing on uv/$PATH matches this \
+             name either), got {result:?}"
+        );
+    }
+
+    /// A folder with a `__main__.py` is still a node path: under `--uv` it is
+    /// spawned as `uv run <folder>`, which runs that file.
+    #[test]
+    fn resolve_path_keeps_a_directory_with_a_main_py() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let name = format!("dora-main-py-dir{}", std::env::consts::EXE_SUFFIX);
+        let dir = tmp.path().join(&name);
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("__main__.py"), "").unwrap();
+
+        let resolved = resolve_path(&name, tmp.path()).unwrap();
+        assert_eq!(resolved, absolutize_preserving_symlinks(&dir).unwrap());
+    }
+
+    /// `path_fallback` is internal, so a dataflow file must not set it, with
+    /// or without modules. Only reading a file checks this: a descriptor that
+    /// expansion already filled in (`dora build`'s session) keeps it.
+    #[test]
+    fn a_dataflow_file_cannot_set_path_fallback() {
+        for yaml in [
+            "nodes:\n  - id: x\n    path: tool\n    path_fallback: tool\n",
+            "nodes:\n  - id: m\n    module: m.yml\n  - id: x\n    path: ./x\n    path_fallback: x\n",
+        ] {
+            let err = Descriptor::parse(yaml.as_bytes().to_vec()).unwrap_err();
+            assert_eq!(
+                format!("{err:#}"),
+                "node `x` sets `path_fallback`, which is internal \
+                 (module expansion sets it); remove it",
+                "{yaml}"
+            );
+        }
+        Descriptor::parse(b"nodes:\n  - id: x\n    path: tool\n".to_vec()).unwrap();
+    }
+
+    /// A repeated key in a map-valued field (`inputs`, `env`) must be an
+    /// error. The typed deserializer would keep only the last entry, so a
+    /// copy-pasted input line silently dropped the first subscription.
+    #[test]
+    fn a_dataflow_file_cannot_repeat_a_map_key() {
+        for (yaml, key) in [
+            (
+                "nodes:\n  - id: x\n    path: tool\n    inputs:\n      image: cam/img\n      image: dora/timer/millis/20\n",
+                "image",
+            ),
+            (
+                "nodes:\n  - id: x\n    path: tool\n    env:\n      A: \"1\"\n      A: \"2\"\n",
+                "A",
+            ),
+        ] {
+            let err = Descriptor::parse(yaml.as_bytes().to_vec()).unwrap_err();
+            let msg = format!("{err:#}");
+            assert!(
+                msg.contains(&format!("duplicate entry with key \"{key}\"")),
+                "{yaml}: {msg}"
+            );
+        }
+        let ok = Descriptor::parse(
+            b"nodes:\n  - id: x\n    path: tool\n    inputs:\n      a: dora/timer/millis/20\n      b: dora/timer/millis/30\n"
+                .to_vec(),
+        )
+        .unwrap();
+        assert_eq!(ok.nodes[0].inputs.len(), 2);
+    }
+
+    #[test]
+    fn path_fallbacks_survive_persistence_and_resolution() {
+        let mut descriptor: Descriptor = serde_yaml::from_str(
+            "nodes:\n  - id: module.worker\n    path: modules/worker\n    args: --keep\n",
+        )
+        .unwrap();
+        let fallbacks = BTreeMap::from([("module.worker".parse().unwrap(), "worker".into())]);
+        descriptor.nodes[0].path_fallback = Some("worker".into());
+        let persisted = serde_json::to_vec(&descriptor).unwrap();
+        let restored: Descriptor = serde_json::from_slice(&persisted).unwrap();
+        assert_eq!(restored.path_fallbacks(), fallbacks);
+        let nodes = restored.resolve_aliases_and_set_defaults().unwrap();
+        let CoreNodeKind::Custom(node) = &nodes[&NodeId::from("module.worker".to_owned())].kind
+        else {
+            panic!("expected a custom node");
+        };
+        assert_eq!(node.path_fallback.as_deref(), Some("worker"));
+        assert_eq!(node.args.as_deref(), Some("--keep"));
+    }
+
+    #[test]
+    fn without_path_fallback_clears_it_on_every_node_only() {
+        let nodes =
+            "nodes:\n  - id: a\n    path: modules/a\n  - id: b\n    path: sub/b\n    args: --x\n";
+        let with: Descriptor = serde_yaml::from_str(
+            &nodes
+                .replace(
+                    "path: modules/a\n",
+                    "path: modules/a\n    path_fallback: a\n",
+                )
+                .replace("path: sub/b\n", "path: sub/b\n    path_fallback: b\n"),
+        )
+        .unwrap();
+        assert!(with.nodes.iter().all(|node| node.path_fallback.is_some()));
+        let without: Descriptor = serde_yaml::from_str(nodes).unwrap();
+
+        assert_eq!(
+            serde_yaml::to_value(without_path_fallback(&with)).unwrap(),
+            serde_yaml::to_value(&without).unwrap()
+        );
+    }
+
+    /// #3826: inside a module in a subdirectory, a bare `path:` names either a
+    /// file next to the module or, like a top-level `path:`, something found
+    /// from the working directory, uv or `$PATH`. Expansion still points
+    /// `path` at the module directory; the name as written is the fallback
+    /// when no file is there.
+    #[test]
+    fn a_bare_module_node_path_falls_back_to_a_top_level_lookup() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dir = tmp.path();
+        std::fs::create_dir_all(dir.join("modules")).unwrap();
+        std::fs::write(
+            dir.join("modules/m.yml"),
+            "module:\n  name: m\nnodes:\n  - id: worker\n    path: worker-3826\n",
+        )
+        .unwrap();
+        let desc: Descriptor =
+            serde_yaml::from_str("nodes:\n  - id: m\n    module: modules/m.yml\n").unwrap();
+        // `resolve_path` appends `.exe` to an extensionless name on Windows.
+        let file = format!("worker-3826{}", std::env::consts::EXE_SUFFIX);
+
+        let missing = desc.check(dir).expect_err("no file anywhere");
+        let missing = format!("{missing:?}");
+        assert!(
+            missing.contains("nor its `path_fallback` `worker-3826`"),
+            "{missing}"
+        );
+
+        // Only the top-level lookup finds it: the node runs this file.
+        std::fs::write(dir.join(&file), "").unwrap();
+        desc.check(dir).unwrap();
+        let expanded = desc.expand(dir).unwrap();
+        let path = expanded.nodes[0].path.clone().unwrap();
+        let fallback = expanded.nodes[0].path_fallback.as_deref();
+        assert_eq!(Path::new(&path), Path::new("modules").join("worker-3826"));
+        assert_eq!(fallback, Some("worker-3826"));
+        assert_eq!(
+            resolve_node_path(&path, fallback, dir).unwrap(),
+            dir.join(&file)
+        );
+
+        // A file next to the module still wins, as on main.
+        std::fs::write(dir.join("modules").join(&file), "").unwrap();
+        assert_eq!(
+            resolve_node_path(&path, fallback, dir).unwrap(),
+            dir.join("modules").join(&file)
+        );
+    }
+
+    /// A Python package shipped with a module often has a source folder named
+    /// like its console script (`modules/my-node/`). A folder can't be run, so
+    /// it must not stop the fallback lookup.
+    #[test]
+    fn a_folder_next_to_the_module_does_not_block_the_fallback() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dir = tmp.path();
+        let file = format!("my-node{}", std::env::consts::EXE_SUFFIX);
+        std::fs::create_dir_all(dir.join("modules").join(&file)).unwrap();
+        std::fs::write(dir.join(&file), "").unwrap();
+
+        let path = Path::new("modules").join("my-node");
+        assert_eq!(
+            resolve_node_path(path.to_str().unwrap(), Some("my-node"), dir).unwrap(),
+            dir.join(&file)
+        );
+    }
+
     #[test]
     fn resolve_path_confined_has_no_path_fallback() {
         let tmp = tempfile::tempdir().expect("tempdir");
@@ -1429,6 +1738,40 @@ nodes:
         let resolved =
             resolve_path_confined(exe, tmp.path().join("empty").as_path(), Some(&env_dir));
         assert!(resolved.is_ok(), "{resolved:?}");
+    }
+
+    /// Like [`resolve_path`], a folder named like the entrypoint (often the
+    /// package source next to its console script) cannot be spawned, so it
+    /// must fail resolution with the "could not find" error instead of
+    /// resolving and failing at spawn with `Permission denied`.
+    #[test]
+    fn resolve_path_confined_skips_a_directory_with_the_entrypoint_name() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let name = format!("talker{}", std::env::consts::EXE_SUFFIX);
+        std::fs::create_dir(tmp.path().join(&name)).unwrap();
+        let env_dir = tmp.path().join("env");
+        std::fs::create_dir_all(env_dir.join(if cfg!(windows) { "Scripts" } else { "bin" }))
+            .unwrap();
+
+        let err = resolve_path_confined(&name, tmp.path(), Some(&env_dir)).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("could not find"),
+            "unexpected error: {err:#}"
+        );
+    }
+
+    /// A folder with a `__main__.py` still resolves, as it does for
+    /// [`resolve_path`]: under `--uv` it is spawned as `uv run <folder>`.
+    #[test]
+    fn resolve_path_confined_keeps_a_directory_with_a_main_py() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let name = format!("talker{}", std::env::consts::EXE_SUFFIX);
+        let dir = tmp.path().join(&name);
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("__main__.py"), "").unwrap();
+
+        let resolved = resolve_path_confined(&name, tmp.path(), None).unwrap();
+        assert_eq!(resolved, dir.canonicalize().unwrap());
     }
 
     #[cfg(unix)]
@@ -1474,6 +1817,21 @@ nodes:
             result.is_err(),
             "expected Err from `uv run which` for a missing binary, got {result:?}"
         );
+    }
+
+    /// A failed `uv` lookup must not hide a binary that is on `$PATH`: with
+    /// `uv` installed, `resolve_path` used to return the `uv` error as-is.
+    #[test]
+    #[cfg(unix)]
+    fn failed_uv_lookup_falls_back_to_system_path() {
+        let resolved = or_on_system_path(Err(eyre::eyre!("uv failed")), Path::new("sh"))
+            .expect("`sh` is on $PATH");
+        assert!(resolved.is_absolute(), "{}", resolved.display());
+
+        let missing = Path::new("dora_nonexistent_binary_2016_regression");
+        let err = or_on_system_path(Err(eyre::eyre!("uv failed")), missing).unwrap_err();
+        assert!(err.to_string().contains("or on $PATH"), "{err:?}");
+        assert_eq!(err.root_cause().to_string(), "uv failed");
     }
 
     #[test]
@@ -1525,9 +1883,8 @@ nodes:
     /// Every `CustomNode` field name, taken from its JSON schema.
     ///
     /// A field marked `#[schemars(skip)]` would never appear in `properties`
-    /// and would slip past the carried-through tests below. `Node::deploy` is
-    /// exactly such a field, and the classify test compensates with a
-    /// hardcoded insert — do the same here if `CustomNode` ever gains one.
+    /// and would slip past the carried-through tests below; if `CustomNode` ever
+    /// gains one, add it here by hand.
     fn custom_node_field_names() -> BTreeSet<String> {
         let schema = schemars::schema_for!(dora_message::descriptor::CustomNode);
         let schema = serde_json::to_value(schema).expect("schema should serialize");
@@ -1623,14 +1980,14 @@ nodes:
     }
 
     /// A `path:` node: every shared key and the standard-only `path_sha256` /
-    /// `build` arrive. `source` resolves to `Local`, which is already the
+    /// `path_fallback` / `build` arrive. `source` resolves to `Local`, which is already the
     /// default, and `envs` is set only by the ROS2-bridge arm — the two tests
     /// below cover those.
     #[test]
     fn every_custom_node_field_is_carried_through() {
         let yaml = format!(
             "nodes:\n  - id: full\n    path: ./full-node\n    path_sha256: abc123\n    \
-             build: cargo build{SHARED_CUSTOM_NODE_KEYS}"
+             path_fallback: full-node\n    build: cargo build{SHARED_CUSTOM_NODE_KEYS}"
         );
         let custom = resolve_and_check_carried_through(&yaml, &["source", "envs"]);
         assert!(
@@ -1648,7 +2005,7 @@ nodes:
     fn git_source_is_carried_through() {
         let yaml = format!(
             "nodes:\n  - id: full\n    path: node\n    path_sha256: abc123\n    \
-             build: cargo build\n    git: https://github.com/example/node.git\n    \
+             path_fallback: full-node\n    build: cargo build\n    git: https://github.com/example/node.git\n    \
              branch: main{SHARED_CUSTOM_NODE_KEYS}"
         );
         let custom = resolve_and_check_carried_through(&yaml, &["source", "envs"]);
@@ -1666,8 +2023,8 @@ nodes:
 
     /// The ROS2-bridge arm: `path` is the bridge binary, `envs` carries the
     /// bridge config the binary reads at startup, and every shared key still
-    /// arrives. `path_sha256` and `build` are rejected on a `ros2:` node by
-    /// classification, so they must stay unset.
+    /// arrives. `path_sha256`, `path_fallback` and `build` are rejected on a
+    /// `ros2:` node by classification, so they must stay unset.
     #[test]
     fn ros2_bridge_node_is_carried_through() {
         let yaml = format!(
@@ -1677,7 +2034,14 @@ nodes:
         );
         let custom = resolve_and_check_carried_through(
             &yaml,
-            &["path", "source", "path_sha256", "build", "envs"],
+            &[
+                "path",
+                "source",
+                "path_sha256",
+                "path_fallback",
+                "build",
+                "envs",
+            ],
         );
         assert_eq!(custom.path, "dora-ros2-bridge-node");
         assert!(
@@ -1686,6 +2050,7 @@ nodes:
             custom.source
         );
         assert!(custom.path_sha256.is_none(), "{:?}", custom.path_sha256);
+        assert!(custom.path_fallback.is_none(), "{:?}", custom.path_fallback);
         assert!(custom.build.is_none(), "{:?}", custom.build);
         let envs = custom
             .envs
@@ -1758,12 +2123,6 @@ nodes:
           tick: dora/timer/millis/100
         outputs:
           - bbox
-      - id: track
-        python: track.py
-        inputs:
-          bbox: camera.front/detect/bbox
-        outputs:
-          - tracks
 "#;
         let desc: Descriptor = serde_yaml::from_str(yaml).expect("parse");
         let resolved = desc.resolve_aliases_and_set_defaults().expect("resolve");

@@ -323,7 +323,7 @@
 //!
 //! ```toml
 //! [dependencies]
-//! bashkit = { version = "0.22.0", features = ["git"] }
+//! bashkit = { version = "0.23.0", features = ["git"] }
 //! ```
 //!
 //! ```rust,ignore
@@ -354,7 +354,7 @@
 //!
 //! ```toml
 //! [dependencies]
-//! bashkit = { version = "0.22.0", features = ["python"] }
+//! bashkit = { version = "0.23.0", features = ["python"] }
 //! ```
 //!
 //! ```rust,ignore
@@ -666,29 +666,29 @@ fn env_opt_in_enabled(env: &HashMap<String, String>, key: &str) -> bool {
 
 // Keep streaming callback cleanup cancellation-safe: Python bindings expose this
 // future to cancellable asyncio tasks, so cleanup must run from Drop.
-struct OutputCallbackGuard {
-    interpreter: *mut Interpreter,
+// Borrowing `&mut Bash` directly avoids aliasing raw pointers across `.await`.
+struct OutputCallbackGuard<'a> {
+    bash: &'a mut Bash,
+    installed: bool,
 }
 
-// SAFETY: the guard only clears the callback through the unique Bash execution
-// borrow that created it; moving the future between executor threads does not
-// create shared access to the interpreter.
-unsafe impl Send for OutputCallbackGuard {}
-
-impl OutputCallbackGuard {
-    fn install(interpreter: &mut Interpreter, callback: OutputCallback) -> Self {
-        interpreter.set_output_callback(callback);
-        Self { interpreter }
+impl<'a> OutputCallbackGuard<'a> {
+    fn install(bash: &'a mut Bash, callback: Option<OutputCallback>) -> Self {
+        let installed = if let Some(cb) = callback {
+            bash.interpreter.set_output_callback(cb);
+            true
+        } else {
+            false
+        };
+        Self { bash, installed }
     }
 }
 
-impl Drop for OutputCallbackGuard {
+impl Drop for OutputCallbackGuard<'_> {
     fn drop(&mut self) {
-        // SAFETY: the guard is created from `&mut self.interpreter` inside a
-        // Bash execution future. That future keeps exclusive access to the same
-        // Bash until it is completed or dropped, so clearing this field here does
-        // not race with another mutable interpreter access.
-        unsafe { (*self.interpreter).clear_output_callback() };
+        if self.installed {
+            self.bash.interpreter.clear_output_callback();
+        }
     }
 }
 
@@ -1072,13 +1072,17 @@ impl Bash {
         let execution_scope = execution_capability::ExecutionScope::new();
         extensions.bind(execution_scope);
         // Install the streaming callback for the duration of this execution, if
-        // any. The guard holds a raw pointer (not a borrow), so the mutable
-        // interpreter borrow is released before `exec_impl` runs and the
-        // callback is cleared on drop after the await completes.
-        let _stream_guard =
-            output_callback.map(|cb| OutputCallbackGuard::install(&mut self.interpreter, cb));
-        let extensions_guard = self.interpreter.scoped_execution_extensions(extensions);
-        let mut result = self.exec_impl(script, invocation, execution_timeout).await;
+        // any. Driving execution through `stream_guard.bash` keeps exclusive
+        // `&mut Bash` provenance intact while clearing the callback on drop.
+        let stream_guard = OutputCallbackGuard::install(self, output_callback);
+        let extensions_guard = stream_guard
+            .bash
+            .interpreter
+            .scoped_execution_extensions(extensions);
+        let mut result = stream_guard
+            .bash
+            .exec_impl(script, invocation, execution_timeout)
+            .await;
         let cleanup = extensions_guard.finish();
         if let Ok(exec_result) = &mut result {
             exec_result.capability_cleanup = cleanup;
@@ -1086,7 +1090,8 @@ impl Bash {
         // THREAT[TM-DOS-020]: trap-nesting exhaustion skips the nested
         // handler without disturbing the interrupted command, but resource
         // exhaustion still fails the execution, like command fuel.
-        if let Some(depth_error) = self
+        if let Some(depth_error) = stream_guard
+            .bash
             .interpreter
             .take_trap_depth_error()
             .filter(|_| result.is_ok())
@@ -1233,9 +1238,14 @@ impl Bash {
         // runtime can pre-empt a runaway parser.
         #[cfg(not(target_family = "wasm"))]
         let ast = if input_len <= SPAWN_BLOCKING_THRESHOLD {
-            let parser = Parser::with_limits(script, max_ast_depth, max_parser_operations)
-                .with_execution_budget(self.interpreter.execution_budget().clone())
-                .with_options(parse_options.clone());
+            let parser = Parser::with_limits_and_timeout(
+                script,
+                max_ast_depth,
+                max_parser_operations,
+                Some(parser_timeout),
+            )
+            .with_execution_budget(self.interpreter.execution_budget().clone())
+            .with_options(parse_options.clone());
             match recover_partial_parse(parser.parse_recovering(), &syntax_who, script) {
                 Ok(ast) => {
                     #[cfg(feature = "logging")]
@@ -1244,7 +1254,10 @@ impl Bash {
                 }
                 Err(e) => {
                     #[cfg(feature = "logging")]
-                    tracing::warn!(target: "bashkit::parser", error = %e, "Parse error (inline)");
+                    {
+                        let error = logging::format_error_for_log(&e.to_string(), &self.log_config);
+                        tracing::warn!(target: "bashkit::parser", error = %error, "Parse error (inline)");
+                    }
                     return Err(e);
                 }
             }
@@ -1274,7 +1287,13 @@ impl Bash {
                         }
                         Err(_e) => {
                             #[cfg(feature = "logging")]
-                            tracing::warn!(target: "bashkit::parser", error = %_e, "Parse error");
+                            {
+                                let error = logging::format_error_for_log(
+                                    &_e.to_string(),
+                                    &self.log_config,
+                                );
+                                tracing::warn!(target: "bashkit::parser", error = %error, "Parse error");
+                            }
                         }
                     }
                     result?

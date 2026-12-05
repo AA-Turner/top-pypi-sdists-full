@@ -2,7 +2,6 @@ use numpy::PyReadonlyArray1;
 use performance_metrics_core::{
     __private::{
         DEFAULT_BLOCK_SIZE as RS_DEFAULT_BLOCK_SIZE,
-        DEFAULT_LOCAL_OUTPUT_DIR as RS_DEFAULT_LOCAL_OUTPUT_DIR,
         DEFAULT_REQUEST_LOG_BATCH_SIZE as RS_DEFAULT_REQUEST_LOG_BATCH_SIZE,
         DEFAULT_REQUEST_LOG_QUEUE_CAPACITY as RS_DEFAULT_REQUEST_LOG_QUEUE_CAPACITY,
         DistributionMetricHandle as RsDistributionMetricHandle, FileFormat as RsFileFormat,
@@ -427,8 +426,6 @@ impl PyRequestMetricsFactory {
         request_log_hash_salt = None,
         request_log_batch_size = RS_DEFAULT_REQUEST_LOG_BATCH_SIZE,
         request_log_queue_capacity = RS_DEFAULT_REQUEST_LOG_QUEUE_CAPACITY,
-        local_file = true,
-        request_log_output_dir = RS_DEFAULT_LOCAL_OUTPUT_DIR.to_string(),
         s3 = false,
         s3_bucket = None,
         s3_region = "us-east-1".to_string(),
@@ -453,8 +450,6 @@ impl PyRequestMetricsFactory {
         request_log_hash_salt: Option<String>,
         request_log_batch_size: usize,
         request_log_queue_capacity: usize,
-        local_file: bool,
-        request_log_output_dir: String,
         s3: bool,
         s3_bucket: Option<String>,
         s3_region: String,
@@ -524,8 +519,6 @@ impl PyRequestMetricsFactory {
             request_log_enabled,
             request_log_batch_size,
             request_log_queue_capacity,
-            local_file,
-            request_log_output_dir,
             s3,
             s3_bucket,
             s3_region,
@@ -546,8 +539,6 @@ impl PyRequestMetricsFactory {
         request_log_enabled,
         request_log_batch_size = RS_DEFAULT_REQUEST_LOG_BATCH_SIZE,
         request_log_queue_capacity = RS_DEFAULT_REQUEST_LOG_QUEUE_CAPACITY,
-        local_file = true,
-        request_log_output_dir = RS_DEFAULT_LOCAL_OUTPUT_DIR.to_string(),
         s3 = false,
         s3_bucket = None,
         s3_region = "us-east-1".to_string(),
@@ -564,8 +555,6 @@ impl PyRequestMetricsFactory {
         request_log_enabled: bool,
         request_log_batch_size: usize,
         request_log_queue_capacity: usize,
-        local_file: bool,
-        request_log_output_dir: String,
         s3: bool,
         s3_bucket: Option<String>,
         s3_region: String,
@@ -576,8 +565,6 @@ impl PyRequestMetricsFactory {
         file_format: String,
         s3_proxy_url: Option<String>,
     ) -> PyResult<()> {
-        let local_output_dir = local_file.then(|| std::path::PathBuf::from(request_log_output_dir));
-
         let file_format = match file_format.as_str() {
             "json" => RsFileFormat::Json,
             "parquet" => RsFileFormat::Parquet,
@@ -609,7 +596,6 @@ impl PyRequestMetricsFactory {
             request_log_enabled,
             request_log_batch_size,
             request_log_queue_capacity,
-            local_output_dir,
             s3_config,
             file_format,
             ..Default::default()

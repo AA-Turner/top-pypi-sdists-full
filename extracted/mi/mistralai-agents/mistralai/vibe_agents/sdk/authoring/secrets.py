@@ -68,6 +68,17 @@ class MistralSecret(BaseModel):
 type SecretOrigin = MistralSecret
 
 
+def workspace_secret_name(origin: MistralSecret) -> str | None:
+    """The name of the workspace secret that ``origin`` references, or None when it references none."""
+
+    if origin.ref is None or not origin.ref.startswith(_WORKSPACE_REFERENCE_PREFIX):
+        return None
+    return origin.ref.removeprefix(_WORKSPACE_REFERENCE_PREFIX)
+
+
+_WORKSPACE_REFERENCE_PREFIX = "secret:workspace:"
+
+
 __all__ = [
     "MistralSecret",
     "SecretOrigin",

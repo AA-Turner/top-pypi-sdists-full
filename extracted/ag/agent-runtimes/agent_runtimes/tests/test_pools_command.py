@@ -1,13 +1,15 @@
 # Copyright (c) 2025-2026 Datalayer, Inc.
 # Distributed under the terms of the Modified BSD License.
 
-"""`pools ls`: the pools, then the runtimes assigned from them, the agents kept always on first."""
+"""`pools ls`: the pools, then the runtimes assigned from them, the always-on agents first."""
+
+from typing import Any
 
 from rich.console import Console
 
 from agent_runtimes.commands.pools import assigned_table, warnings_of
 
-ROWS = [
+ROWS: list[dict[str, Any]] = [
     {
         "runtime_uid": "01ondemand",
         "given_name": "a-notebook",

@@ -1599,7 +1599,7 @@ class ScrapflyApi(ScheduleClientMixin):
     def get_crawl_contents(
         self,
         uuid: str,
-        format: Literal['html', 'clean_html', 'markdown', 'json', 'text', 'extracted_data', 'page_metadata'] = 'html'
+        format: Literal['html', 'clean_html', 'markdown', 'axtree', 'json', 'text', 'extracted_data', 'page_metadata'] = 'html'
     ) -> Steps[Dict[str, Any]]:
         """
         Get crawl contents in a specific format
@@ -1608,7 +1608,7 @@ class ScrapflyApi(ScheduleClientMixin):
         in your crawl configuration (via content_formats parameter).
 
         :param uuid: Crawler job UUID
-        :param format: Content format - 'html', 'clean_html', 'markdown', 'json', 'text',
+        :param format: Content format - 'html', 'clean_html', 'markdown', 'axtree', 'json', 'text',
                       'extracted_data', 'page_metadata'
         :return: Dictionary with format {"contents": {url: content, ...}, "links": {...}}
 
@@ -2287,6 +2287,30 @@ class ScrapflyApi(ScheduleClientMixin):
         response = yield Call(
             method='GET',
             url=self.cloud_browser_api_host + '/run/' + run_id + '/playback',
+            params={'key': self.key},
+            verify=self.verify,
+            timeout=(self.connect_timeout, self.default_read_timeout),
+            headers={
+                'user-agent': self.ua
+            },
+        )
+
+        response.raise_for_status()
+
+        return response.json()
+
+    @operation
+    def cloud_browser_run_info(self, run_id: str) -> Steps[Dict]:
+        """
+        Get the information of a Cloud Browser run: its state, its time and bandwidth, and the API credits it costs.
+        A running run answers its cost so far.
+        :param run_id: The unique run identifier
+        :return: dict with run_id, state ("running" or "finished"), start_time, end_time, runtime_ms, bandwidth_up,
+            bandwidth_down, proxy_pool, session_id, success, error_code, api_credits
+        """
+        response = yield Call(
+            method='GET',
+            url=self.cloud_browser_api_host + '/run/' + run_id + '/info',
             params={'key': self.key},
             verify=self.verify,
             timeout=(self.connect_timeout, self.default_read_timeout),

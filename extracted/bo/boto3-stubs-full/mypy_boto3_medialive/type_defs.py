@@ -32,7 +32,9 @@ from .literals import (
     AacSpecType,
     AacVbrQualityType,
     AbWatermarkerIdLengthType,
+    AbWatermarkingFrequencyModeType,
     AbWatermarkingProfileType,
+    AbWatermarkingVmaskPresetType,
     Ac3AttenuationControlType,
     Ac3BitstreamModeType,
     Ac3CodingModeType,
@@ -377,6 +379,7 @@ else:
 __all__ = (
     "AacSettingsTypeDef",
     "AbWatermarkingCustomProfileTypeDef",
+    "AbWatermarkingVmaskProfileTypeDef",
     "Ac3SettingsTypeDef",
     "AcceptInputDeviceTransferRequestTypeDef",
     "AccountConfigurationTypeDef",
@@ -1110,6 +1113,19 @@ class AbWatermarkingCustomProfileTypeDef(TypedDict):
     EmbeddingFrequency: float
     SceneCut: float
     TargetPsnr: float
+    FrequencyMode: NotRequired[AbWatermarkingFrequencyModeType]
+    InitialOffset: NotRequired[int]
+
+
+class AbWatermarkingVmaskProfileTypeDef(TypedDict):
+    EmbeddingFrequency: float
+    Preset: AbWatermarkingVmaskPresetType
+    SceneCut: float
+    FrequencyMode: NotRequired[AbWatermarkingFrequencyModeType]
+    InitialOffset: NotRequired[int]
+    PsnrHf: NotRequired[float]
+    PsnrLf: NotRequired[float]
+    Strength: NotRequired[float]
 
 
 class Ac3SettingsTypeDef(TypedDict):
@@ -2943,6 +2959,7 @@ class CmafIngestAbWatermarkerIrdetoSettingsOutputTypeDef(TypedDict):
     License: NotRequired[str]
     PolyPeriod: NotRequired[int]
     WatermarkIdLength: NotRequired[AbWatermarkerIdLengthType]
+    VmaskProfile: NotRequired[AbWatermarkingVmaskProfileTypeDef]
 
 
 class CmafIngestAbWatermarkerIrdetoSettingsTypeDef(TypedDict):
@@ -2954,6 +2971,7 @@ class CmafIngestAbWatermarkerIrdetoSettingsTypeDef(TypedDict):
     License: NotRequired[str]
     PolyPeriod: NotRequired[int]
     WatermarkIdLength: NotRequired[AbWatermarkerIdLengthType]
+    VmaskProfile: NotRequired[AbWatermarkingVmaskProfileTypeDef]
 
 
 class MediaPackageAdditionalDestinationsTypeDef(TypedDict):
@@ -2969,6 +2987,7 @@ class MediaPackageV2AbWatermarkerIrdetoSettingsOutputTypeDef(TypedDict):
     License: NotRequired[str]
     PolyPeriod: NotRequired[int]
     WatermarkIdLength: NotRequired[AbWatermarkerIdLengthType]
+    VmaskProfile: NotRequired[AbWatermarkingVmaskProfileTypeDef]
 
 
 class MediaPackageV2AbWatermarkerIrdetoSettingsTypeDef(TypedDict):
@@ -2980,6 +2999,7 @@ class MediaPackageV2AbWatermarkerIrdetoSettingsTypeDef(TypedDict):
     License: NotRequired[str]
     PolyPeriod: NotRequired[int]
     WatermarkIdLength: NotRequired[AbWatermarkerIdLengthType]
+    VmaskProfile: NotRequired[AbWatermarkingVmaskProfileTypeDef]
 
 
 class MsSmoothGroupSettingsTypeDef(TypedDict):
@@ -3196,6 +3216,7 @@ class H265ColorSpaceSettingsOutputTypeDef(TypedDict):
     Rec601Settings: NotRequired[dict[str, Any]]
     Rec709Settings: NotRequired[dict[str, Any]]
     Hlg2020Settings: NotRequired[dict[str, Any]]
+    DolbyVision84Settings: NotRequired[dict[str, Any]]
 
 
 class H265ColorSpaceSettingsTypeDef(TypedDict):
@@ -3205,6 +3226,7 @@ class H265ColorSpaceSettingsTypeDef(TypedDict):
     Rec601Settings: NotRequired[Mapping[str, Any]]
     Rec709Settings: NotRequired[Mapping[str, Any]]
     Hlg2020Settings: NotRequired[Mapping[str, Any]]
+    DolbyVision84Settings: NotRequired[Mapping[str, Any]]
 
 
 class VideoSelectorColorSpaceSettingsTypeDef(TypedDict):

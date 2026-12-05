@@ -51,11 +51,11 @@ pub(crate) mod survey_snapshot;
 pub(crate) mod twins;
 pub(crate) mod workflow_registry;
 pub(crate) use workflow_registry::WorkflowId;
-#[cfg(feature = "ledger-distributed")]
-pub(crate) mod worker;
 
 use crate::output::Format;
-use workflow_registry::{ChecklistPolicy, FeatureEvidencePolicy, HeadMeasurementPolicy};
+use workflow_registry::{
+    BlockingPolicy, ChecklistPolicy, FeatureEvidencePolicy, HeadMeasurementPolicy,
+};
 
 impl Serialize for WorkflowId {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -99,6 +99,12 @@ pub(crate) trait LedgerKind:
     }
 
     fn group(self) -> Self::Group;
+
+    /// Whether a finding of this kind may stop a recorded run and `xpd audit --strict-clean`.
+    /// The workflow registry decides it for every kind, so no kind answers for itself.
+    fn blocks(self) -> bool {
+        Self::WORKFLOW.blocks(&self.name())
+    }
 
     /// The line that the text prints above the kinds of `group`.
     fn heading(group: Self::Group) -> &'static str;
@@ -315,16 +321,16 @@ pub(crate) struct AuditFinding {
 #[derive(Debug, Default)]
 pub(crate) struct AuditSurvey {
     pub(crate) findings: Vec<AuditFinding>,
+    /// The findings of kinds that do not block, which no run or audit counts.
+    pub(crate) advice: Vec<AuditFinding>,
     pub(crate) checklist_items: usize,
 }
 
 impl AuditSurvey {
     /// Extracts stable finding IDs, kind names, places, evidence, and checklist count.
     pub(crate) fn from_output<K: LedgerKind, R>(output: SurveyOutput<K, R>) -> Self {
-        Self {
-            findings: output
-                .findings
-                .into_iter()
+        let compact = |entries: Vec<LedgerEntry<K>>| -> Vec<AuditFinding> {
+            (entries.into_iter())
                 .map(|entry| {
                     let place = entry
                         .finding
@@ -338,7 +344,11 @@ impl AuditSurvey {
                         evidence: entry.finding.evidence,
                     }
                 })
-                .collect(),
+                .collect()
+        };
+        Self {
+            findings: compact(output.findings),
+            advice: compact(output.advice),
             checklist_items: output.checklist.len(),
         }
     }
@@ -349,6 +359,8 @@ impl AuditSurvey {
 pub(crate) struct SurveyOutput<K, R> {
     pub(crate) read: R,
     pub(crate) findings: Vec<LedgerEntry<K>>,
+    /// The findings of kinds that do not block, which no run or audit counts.
+    pub(crate) advice: Vec<LedgerEntry<K>>,
     pub(crate) checklist: Vec<ChecklistEntry>,
 }
 
@@ -365,6 +377,26 @@ fn checklist_files(owners: ChecklistOwners) -> BTreeMap<String, String> {
         .into_iter()
         .map(|(id, owner)| (id, owner.file))
         .collect()
+}
+
+impl<K: LedgerKind, R> SurveyOutput<K, R> {
+    /// Sorts what a survey found by the blocking rule of its workflow: the kinds that may stop
+    /// a run stay findings and the rest become advice. A workflow that blocks on proven kinds
+    /// only asks no checklist question, because no oracle can prove an answer wrong.
+    pub(crate) fn new(read: R, found: Vec<LedgerEntry<K>>, checklist: Vec<ChecklistEntry>) -> Self {
+        let (findings, advice) = (found.into_iter()).partition(|entry| entry.finding.kind.blocks());
+        let spec = K::WORKFLOW.spec();
+        let checklist = match (spec.blocking, spec.checklist) {
+            (BlockingPolicy::ProvenKinds, ChecklistPolicy::ModuleQuestions) => Vec::new(),
+            _ => checklist,
+        };
+        Self {
+            read,
+            findings,
+            advice,
+            checklist,
+        }
+    }
 }
 
 impl<K, R> SurveyOutput<K, R> {
@@ -722,6 +754,7 @@ impl<K: LedgerKind> Select<K> {
         let mut ledger = Ledger::new(
             output.read,
             output.findings,
+            output.advice,
             output.checklist,
             packages,
             before,
@@ -927,6 +960,11 @@ pub(crate) struct Ledger<K: LedgerKind, R> {
     pub(crate) total: usize,
     /// The strongest findings of each kind, up to the limit.
     findings: Vec<LedgerEntry<K>>,
+    /// The findings of kinds that do not block, up to the limit. No run or audit counts them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    advice: Vec<LedgerEntry<K>>,
+    /// Number of advice findings before limiting.
+    advice_total: usize,
     /// With `--since`: the findings of the commit that are gone today, up to the limit.
     #[serde(skip_serializing_if = "Option::is_none")]
     fixed: Option<Vec<LedgerEntry<K>>>,
@@ -953,6 +991,7 @@ impl<K: LedgerKind, R> Ledger<K, R> {
     fn new(
         read: R,
         mut findings: Vec<LedgerEntry<K>>,
+        advice: Vec<LedgerEntry<K>>,
         checklist: Vec<ChecklistEntry>,
         packages: Option<packages::WorkflowPackages>,
         since: Option<(String, Vec<LedgerEntry<K>>)>,
@@ -995,6 +1034,8 @@ impl<K: LedgerKind, R> Ledger<K, R> {
             shown,
             total,
             findings,
+            advice_total: advice.len(),
+            advice: listed.of(advice),
             fixed: fixed.map(|fixed| listed.of(fixed)),
             checklist,
             packages,
@@ -1070,6 +1111,16 @@ impl<K: LedgerKind, R> Ledger<K, R> {
                         kind.kind.name()
                     );
                 }
+            }
+        }
+        if self.advice_total > 0 {
+            let _ = writeln!(
+                text,
+                "\nAdvice, which no run or audit counts: {}",
+                self.advice_total
+            );
+            for entry in &self.advice {
+                let _ = writeln!(text, "  {}  {}", entry.finding.kind.name(), entry.text());
             }
         }
         if let (Some(fixed), Some(commit)) = (&self.fixed, &self.since) {
@@ -1241,9 +1292,16 @@ pub(crate) fn at_commit<T>(
     survey(&then, files, resolved).map(Some)
 }
 
-/// A language whose files hold code. A data or markup file repeats its structure by nature, so
-/// its copies and its changes say nothing about the design.
-fn code(path: &Path) -> Option<SupportLang> {
+/// A language whose files hold code. A data, markup, or Python type-stub (`.pyi`) file repeats
+/// its structure by nature and carries no runtime code, so its copies and changes say nothing
+/// about the design.
+pub(super) fn code(path: &Path) -> Option<SupportLang> {
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("pyi"))
+    {
+        return None;
+    }
     SupportLang::from_path(path).filter(|language| {
         !matches!(
             language,

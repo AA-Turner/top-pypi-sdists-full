@@ -2,10 +2,23 @@
 //! evaluation text and typed Arrow planes never pass through an ingestion ZIP.
 use super::*;
 
+#[cfg(test)]
 pub(super) fn ingest_source<'a>(
     admission: SourceAdmission<'a>,
     options: &XlsxRecalculateOptions,
     clock: &mut PhaseClock,
+) -> Result<Ingested<'a>, IoError> {
+    ingest_source_with(admission, options, clock, WBResolver::default())
+}
+
+/// [`ingest_source`] into an engine whose resolver is `resolver` (with the
+/// source's cached external values added): a workbook passes its own, so
+/// functions registered on it afterwards reach the engine.
+pub(super) fn ingest_source_with<'a>(
+    admission: SourceAdmission<'a>,
+    options: &XlsxRecalculateOptions,
+    clock: &mut PhaseClock,
+    resolver: WBResolver,
 ) -> Result<Ingested<'a>, IoError> {
     let SourceAdmission {
         mut archive,
@@ -26,9 +39,25 @@ pub(super) fn ingest_source<'a>(
     // operations. Only evaluation text is transformed; no ingestion-view XML
     // or ZIP is created and the authoritative package stays intact.
     let has_tables = plans.iter().any(|p| !p.tables.is_empty());
-    // Legacy implicit intersection for formulas Excel calculated (listed in
-    // the calc chain) and shared families; see `legacy_intersection`.
-    let calc_chain = if legacy_intersection::needs_calc_chain(&plans, options)? {
+    // Legacy implicit intersection:
+    // - Under `Workbook` profile when the package declares `XLDAPR` dynamic-array
+    //   metadata (`xl/metadata.xml`), dynamic-array formulas carry `cm`, so every
+    //   ordinary non-array, non-`cm` formula uses Excel-compatible legacy implicit
+    //   intersection even without `xl/calcChain.xml`.
+    // - Under `LegacyFormulaEvidence::Always`, likewise for every package: a
+    //   workbook from a writer that keeps neither a calc chain nor dynamic-array
+    //   metadata is read as Excel reads such a file.
+    // - Otherwise, preserve the calc-chain / shared-family evidence rule so
+    //   unadorned agent/openpyxl workbooks without `XLDAPR` metadata keep dynamic
+    //   spilling.
+    let lower_all_ordinary = options.legacy_formulas == crate::LegacyFormulaEvidence::Always
+        || (options.profile == crate::XlsxRecalculateProfile::Workbook
+            && metadata
+                .as_ref()
+                .is_some_and(dynamic_metadata::DynamicMetadata::has_xldapr));
+    let calc_chain = if !lower_all_ordinary
+        && legacy_intersection::needs_calc_chain(&plans, options)?
+    {
         let calc_chain_part = package::calc_chain_part(&mut archive, options);
         legacy_intersection::calc_chain(&mut archive, calc_chain_part.as_deref(), &sheets, options)?
     } else {
@@ -39,6 +68,17 @@ pub(super) fn ingest_source<'a>(
         .flat_map(|p| &p.tables)
         .map(|t| t.name.to_lowercase())
         .collect();
+    let workbook = package::read_part(
+        &mut archive,
+        "xl/workbook.xml",
+        options.limits.max_worksheet_bytes,
+    )?;
+    let mut names = names::CalculationNames::new(
+        &workbook,
+        &sheets,
+        options.cancel.clone(),
+        names::NameImportPolicy::STRICT_REFERENCED,
+    );
     let mut evaluation_texts = Vec::with_capacity(plans.len());
     for (index, (sheet, plan)) in sheets.iter().zip(&plans).enumerate() {
         let mut transforms = Vec::new();
@@ -46,6 +86,7 @@ pub(super) fn ingest_source<'a>(
             index,
             plan,
             &calc_chain,
+            lower_all_ordinary,
             &table_names,
             external.as_ref().map(|e| &e.range_names),
             options,
@@ -60,6 +101,26 @@ pub(super) fn ingest_source<'a>(
                 options,
             )?);
         }
+        if options.profile == crate::XlsxRecalculateProfile::Workbook {
+            let errors = transforms::source_errors::lowered_texts(
+                plan,
+                |name| {
+                    external.is_some()
+                        || names.has_calculation_name(name, index)
+                        || table_names
+                            .iter()
+                            .any(|table| table == &name.to_lowercase())
+                },
+                options,
+            )?;
+            // A proven scalar error takes precedence over implicit intersection.
+            transforms.retain(|edit| {
+                errors
+                    .binary_search_by_key(&edit.span.start, |error| error.span.start)
+                    .is_err()
+            });
+            transforms.extend(errors);
+        }
         evaluation_texts.push(formulas::EvaluationTexts::new(transforms)?);
     }
     inert_sheets::validate_projection_names(&mut archive, &sheets, options)?;
@@ -67,31 +128,9 @@ pub(super) fn ingest_source<'a>(
     if let Some(error) = native_metadata_error {
         return Err(error);
     }
-    let workbook = package::read_part(
-        &mut archive,
-        "xl/workbook.xml",
-        options.limits.max_worksheet_bytes,
-    )?;
-    let mut names = names::CalculationNames::new(
-        &workbook,
-        &sheets,
-        options.cancel.clone(),
-        names::NameImportPolicy::STRICT_REFERENCED,
-    );
     checkpoint(&options.cancel)?;
     let mut config = options.eval_config.clone();
     config.date_system = date_system;
-    // Unverified source state must not spend a workbook's iteration budget
-    // before deciding to defer. Runtime/error mode identifies live cycles in
-    // one request while leaving acyclic workbooks fully calculable.
-    if options.calculation.as_ref().is_some_and(|policy| {
-        policy.iteration_initial_state == crate::SourceIterationInitialState::RequireVerified
-    }) && matches!(
-        config.cycle.policy,
-        formualizer_eval::engine::CyclePolicy::Iterate { .. }
-    ) {
-        config.cycle.policy = formualizer_eval::engine::CyclePolicy::Error;
-    }
     let refuse_parse_failures = config.formula_parse_policy == FormulaParsePolicy::Strict;
     if refuse_parse_failures {
         config.formula_parse_policy = FormulaParsePolicy::CoerceToError;
@@ -121,9 +160,10 @@ pub(super) fn ingest_source<'a>(
         }
         None => (None, 0, None),
     };
-    let resolver = external_values
-        .clone()
-        .map_or_else(WBResolver::default, WBResolver::with_external_values);
+    let resolver = match external_values.clone() {
+        Some(values) => resolver.with_external_values(values),
+        None => resolver,
+    };
     let mut engine: Engine<WBResolver> = Engine::new(resolver, config);
     engine.configure_operation_diagnostics(
         formualizer_eval::operation_diagnostics::OperationDiagnosticOptions {
@@ -184,8 +224,52 @@ pub(super) fn ingest_source<'a>(
     );
     checkpoint(&options.cancel)?;
     ingested?;
+    for (sheet, plan) in sheets.iter().zip(&plans) {
+        crate::xlsx::data_table::install_members(
+            &mut engine,
+            &sheet.name,
+            plan.cells
+                .iter()
+                .filter_map(|cell| cell.data_table().cloned()),
+            &options.cancel,
+        )?;
+    }
+    // Hydrate explicit `<row hidden="1"|"true">` / `ht="0"` row visibility
+    // into the engine so `SUBTOTAL(101..111)` and hidden-row `AGGREGATE`
+    // evaluate accurately without refusing manually hidden rows.
+    for (sheet, plan) in sheets.iter().zip(&plans) {
+        for &row in &plan.hidden_rows {
+            checkpoint(&options.cancel)?;
+            engine
+                .set_row_hidden(
+                    &sheet.name,
+                    row,
+                    true,
+                    formualizer_eval::engine::RowVisibilitySource::Manual,
+                )
+                .map_err(ingest_error)?;
+        }
+    }
     clock.lap("stream into engine");
     refuse_parse_failure(&engine, refuse_parse_failures)?;
+    if options.calculation.as_ref().is_some_and(|policy| {
+        policy.iteration_initial_state == crate::SourceIterationInitialState::RequireVerified
+    }) && matches!(
+        engine.config.cycle.policy,
+        formualizer_eval::engine::CyclePolicy::Iterate { .. }
+    ) {
+        for (sheet, plan) in sheets.iter().zip(&plans) {
+            checkpoint(&options.cancel)?;
+            engine.seed_source_iteration(
+                &sheet.name,
+                plan.cells.iter().filter_map(|cell| {
+                    let value = cell.value.as_ref()?.number;
+                    (matches!(cell.kind.as_deref(), None | Some("n")) && value.is_finite())
+                        .then_some((cell.row, cell.col, value))
+                }),
+            );
+        }
+    }
     for (sheet, plan) in sheets.iter().zip(&plans) {
         for table in &plan.tables {
             if table.header {
@@ -258,14 +342,16 @@ pub(super) fn ingest_source<'a>(
     }
     clock.lap("post-ingest checks (headers, visibility, anchors)");
     Ok(Ingested {
-        archive,
-        sheets,
-        plans,
+        source: IngestedSource {
+            archive,
+            sheets,
+            plans,
+            metadata,
+            refuse_parse_failures,
+            external_links_used,
+            external_first_read,
+        },
         engine,
-        metadata,
-        refuse_parse_failures,
-        external_links_used,
-        external_first_read,
     })
 }
 
@@ -352,6 +438,7 @@ fn stream(
             );
         }
         checkpoint(&options.cancel)?;
+        names.register(engine).map_err(IoError::XlsxRead)?;
         if !batches.replay.is_empty() {
             batches.install_replay(engine).map_err(IoError::XlsxRead)?;
         }
@@ -360,7 +447,6 @@ fn stream(
             batches.install_direct(engine).map_err(IoError::XlsxRead)?;
         }
         checkpoint(&options.cancel)?;
-        names.register(engine).map_err(IoError::XlsxRead)?;
         checkpoint(&options.cancel)?;
         Ok(())
     })();

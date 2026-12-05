@@ -47,6 +47,7 @@ ACTIVATION_QUANTIZATION_MODES = {"nvfp4", "mxfp8"}
 
 # Constants
 MODEL_REMAPPING = {
+    "modernvbertr2_granite_naflex_qformer": "granite_embedding_vision",
     "llava_onevision2": "mage_vl",
     "muse_spark_open": "muse_spark",
     "nemotron_h_puzzle": "nemotron_h",
@@ -232,10 +233,11 @@ def get_model_type(config: dict) -> Optional[str]:
         model_type = "nemotron_parse_v3_5"
     elif "BoundaryExtractor" in architectures:
         model_type = "gliner2_5"
-    elif model_type == "deepseek_vl_v2" and (
-        "DeepseekOCRForCausalLM" in architectures
-        or "UnlimitedSVGForCausalLM" in architectures
+    elif model_type in {"deepseek_vl_v2", "deepseekocr"} and (
+        "UnlimitedSVGForCausalLM" in architectures
     ):
+        model_type = "unlimited_svg"
+    elif model_type == "deepseek_vl_v2" and ("DeepseekOCRForCausalLM" in architectures):
         model_type = "deepseekocr"
     elif model_type == "qwen3_5" and (
         "Qwen3_5ForSequenceClassification" in architectures

@@ -5,19 +5,20 @@ use crate::{
 };
 
 use dora_message::{
-    config::{Input, InputMapping, UserInputMapping, parse_byte_count},
+    config::{Input, InputMapping, LogSubscriptionFilter, UserInputMapping, parse_byte_count},
     descriptor::{CoreNodeKind, DYNAMIC_SOURCE, OperatorSource, ResolvedNode, SHELL_SOURCE},
     id::{DataId, NodeId, OperatorId},
+    versions_compatible,
 };
 use eyre::{Context, bail, eyre};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
-    process::Command,
+    process::{Command, Stdio},
 };
 use tracing::info;
 
-use super::{Descriptor, DescriptorExt, resolve_path};
+use super::{Descriptor, DescriptorExt, resolve_node_path};
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Validate input/output wiring without checking path existence.
@@ -70,6 +71,35 @@ pub fn check_dataflow_static(dataflow: &Descriptor) -> eyre::Result<()> {
     check_dataflow_static_resolved(dataflow, &nodes)
 }
 
+/// Check every local `shared-library:` operator path against the runtime's
+/// file-name rules (no `lib` prefix, no extension; see
+/// [`adjust_shared_library_path`]).
+///
+/// The rules need no filesystem access, so this runs in the static pass —
+/// before any build, and also for operators whose `build:` command will
+/// produce the file later. Without it a misnamed path validated, the build
+/// ran, and the node only failed at spawn.
+fn check_shared_library_names(nodes: &BTreeMap<NodeId, ResolvedNode>) -> eyre::Result<()> {
+    for node in nodes.values() {
+        let CoreNodeKind::Runtime(runtime) = &node.kind else {
+            continue;
+        };
+        for operator in &runtime.operators {
+            if let OperatorSource::SharedLibrary(path) = &operator.config.source
+                && !source_is_url(path)
+            {
+                adjust_shared_library_path(Path::new(path)).wrap_err_with(|| {
+                    format!(
+                        "invalid shared-library path for operator `{}/{}`",
+                        node.id, operator.id
+                    )
+                })?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Validate all ROS2 bridge configs on the *unresolved* descriptor.
 ///
 /// Run before [`Descriptor::resolve_aliases_and_set_defaults`] so a ROS2
@@ -105,6 +135,8 @@ fn check_dataflow_static_resolved(
 
     // check that all inputs mappings point to an existing output
     check_wiring_resolved(nodes)?;
+
+    check_shared_library_names(nodes)?;
 
     // Check that nodes can resolve `send_stdout_as`, `send_logs_as`, `min_log_level`
     for node in nodes.values() {
@@ -146,9 +178,10 @@ pub fn check_dataflow(dataflow: &Descriptor, working_dir: &Path) -> eyre::Result
                         } else if custom.build.is_some() {
                             info!("skipping path check for node with build command");
                         } else {
-                            resolve_path(source, working_dir).wrap_err_with(|| {
-                                format!("Could not find source path `{source}`")
-                            })?;
+                            resolve_node_path(source, custom.path_fallback.as_deref(), working_dir)
+                                .wrap_err_with(|| {
+                                    format!("Could not find source path `{source}`")
+                                })?;
                         };
                     }
                 },
@@ -156,8 +189,8 @@ pub fn check_dataflow(dataflow: &Descriptor, working_dir: &Path) -> eyre::Result
                     info!("skipping check for node with git source");
                 }
             },
-            descriptor::CoreNodeKind::Runtime(node) => {
-                for operator_definition in &node.operators {
+            descriptor::CoreNodeKind::Runtime(runtime) => {
+                for operator_definition in &runtime.operators {
                     match &operator_definition.config.source {
                         OperatorSource::SharedLibrary(path) => {
                             if source_is_url(path) {
@@ -165,6 +198,8 @@ pub fn check_dataflow(dataflow: &Descriptor, working_dir: &Path) -> eyre::Result
                             } else if operator_definition.config.build.is_some() {
                                 info!("skipping path check for operator with build command");
                             } else {
+                                // The file-name rules were already checked by the
+                                // static pass above.
                                 let path = adjust_shared_library_path(Path::new(&path))?;
                                 if !working_dir.join(&path).exists() {
                                     bail!("no shared library at `{}`", path.display());
@@ -227,6 +262,28 @@ pub fn check_node_timing(node: &ResolvedNode) -> eyre::Result<()> {
         bail!(
             "dynamic node `{}` cannot specify `startup_timeout` (dynamic nodes connect out-of-band and are not managed by the startup watchdog)",
             node.id
+        );
+    }
+    Ok(())
+}
+
+/// A runtime node must hold exactly one operator: the operator runtime
+/// (`dora_runtime_api::main`, shared by the shared-library and Python
+/// backends) refuses to start with zero or several. Without this check such a
+/// descriptor passes validation and only fails when the runtime process
+/// starts.
+///
+/// Like [`check_operator_ids`], descriptor resolution runs this for every
+/// node, so `dora start`, `dora node add/replace` and recovery are covered.
+pub fn check_runtime_operator_count(node: &ResolvedNode) -> eyre::Result<()> {
+    if let descriptor::CoreNodeKind::Runtime(runtime) = &node.kind
+        && runtime.operators.len() != 1
+    {
+        bail!(
+            "runtime node `{}` has {} operators, but a runtime node runs exactly one \
+             operator; split them into one node per operator",
+            node.id,
+            runtime.operators.len()
         );
     }
     Ok(())
@@ -336,6 +393,37 @@ fn check_seconds_field(
                  (must be a finite, {requirement} number of seconds smaller than {})",
                 std::time::Duration::MAX.as_secs_f64()
             );
+        }
+    }
+    Ok(())
+}
+
+/// Reject a runtime operator id that cannot prefix a `DataId`.
+///
+/// The daemon and the operator runtime expose each operator input/output as
+/// the `DataId` `{operator_id}/{id}`, built with `DataId::from`, which panics
+/// on an invalid id. `OperatorId` itself accepts any string (its `FromStr` is
+/// infallible), so an id such as `my op` or `""` would otherwise pass
+/// validation and crash the daemon when it spawns the node. The id must also
+/// be a single path segment, or the `{operator_id}/{id}` split is ambiguous.
+///
+/// Descriptor resolution (`resolve_aliases_and_set_defaults`) runs this for
+/// every node, so every coordinator path is covered. The daemon also calls it
+/// on the nodes it is asked to spawn, so an older coordinator cannot crash it.
+pub fn check_operator_ids(node: &ResolvedNode) -> eyre::Result<()> {
+    let CoreNodeKind::Runtime(runtime) = &node.kind else {
+        return Ok(());
+    };
+    for operator in &runtime.operators {
+        let id: &str = operator.id.as_ref();
+        if id.contains('/') {
+            bail!(
+                "node `{}`: invalid operator id `{id}`: must not contain `/`",
+                node.id
+            );
+        }
+        if let Err(err) = id.parse::<DataId>() {
+            bail!("node `{}`: invalid operator id `{id}`: {err}", node.id);
         }
     }
     Ok(())
@@ -551,6 +639,30 @@ fn check_input(
     input_id_str: &str,
 ) -> Result<(), eyre::ErrReport> {
     match &input.mapping {
+        // The daemon matches a log filter's node id exactly. A filter naming
+        // a module node can never match: expansion replaced that node with
+        // its prefixed `<module>.<inner>` nodes. Any other unknown id may
+        // still be a node added later with `dora node add`, so only warn.
+        InputMapping::Logs(LogSubscriptionFilter {
+            node_filter: Some(node),
+            ..
+        }) if !nodes.contains_key(node) => {
+            let module_prefix = format!("{node}.");
+            if let Some(inner) = nodes
+                .keys()
+                .find(|id| id.as_ref().starts_with(&module_prefix))
+            {
+                bail!(
+                    "log filter on input `{input_id_str}` names `{node}`, which is not a node \
+                     but the prefix of node `{inner}`; a module's nodes are named \
+                     `<module>.<inner-node>`, so name one of them instead"
+                );
+            }
+            tracing::warn!(
+                "log filter on input `{input_id_str}` names node `{node}`, which is not in \
+                 the dataflow; it delivers nothing unless a node with that id is added later"
+            );
+        }
         InputMapping::Timer { interval: _ } | InputMapping::Logs(_) => {}
         InputMapping::User(UserInputMapping { source, output }) => {
             // `nodes` is keyed by each node's own id (see
@@ -611,28 +723,49 @@ fn check_input(
 }
 
 fn check_python_runtime() -> eyre::Result<()> {
-    // Check if python dora-rs is installed and match cli version
-    let reinstall_command =
-        format!("Please reinstall it with: `pip install dora-rs=={VERSION} --force`");
     let mut command = Command::new(get_python_path().context("Could not get python binary")?);
-    command.args([
-        "-c",
-        &format!(
-            "
-import dora;
-assert dora.__version__=='{VERSION}',  'Python dora-rs should be {VERSION}, but current version is %s. {reinstall_command}' % (dora.__version__)
-        "
-        ),
-    ]);
-    let mut result = command
-        .spawn()
-        .wrap_err("Could not spawn python dora-rs command.")?;
-    let status = result
-        .wait()
-        .wrap_err("Could not get exit status when checking python dora-rs")?;
+    command
+        .args(["-c", "import dora; print(dora.__version__)"])
+        // Only the version is captured, so that import errors stay visible.
+        .stderr(Stdio::inherit());
+    let output = command
+        .output()
+        .wrap_err("Could not run python dora-rs command.")?;
 
-    if !status.success() {
-        bail!("Something went wrong with Python dora-rs. {reinstall_command}")
+    if !output.status.success() {
+        bail!(
+            "Something went wrong with Python dora-rs. {}",
+            python_reinstall_hint()
+        )
+    }
+
+    check_python_dora_version(&String::from_utf8_lossy(&output.stdout))
+}
+
+fn python_reinstall_hint() -> String {
+    format!("Please reinstall it with: `pip install dora-rs=={VERSION} --force`")
+}
+
+/// Check the installed Python `dora-rs` version, as printed on the last line of
+/// `stdout`, with the same rule as the version handshakes. An exact match would
+/// reject wheels that the daemon accepts, e.g. a stable wheel with a release
+/// candidate CLI.
+fn check_python_dora_version(stdout: &str) -> eyre::Result<()> {
+    // Importing a package can print to stdout, so only the last line counts.
+    let installed = stdout.trim().lines().last().unwrap_or_default().trim();
+    let installed = semver::Version::parse(installed).wrap_err_with(|| {
+        format!(
+            "Could not read the Python dora-rs version from `{installed}`. {}",
+            python_reinstall_hint()
+        )
+    })?;
+    let own = semver::Version::parse(VERSION).wrap_err("invalid dora version")?;
+
+    if !versions_compatible(&own, &installed).map_err(|error| eyre!(error))? {
+        bail!(
+            "Python dora-rs {installed} is not compatible with dora {VERSION}. {}",
+            python_reinstall_hint()
+        )
     }
 
     Ok(())
@@ -1475,6 +1608,73 @@ operators:
         .unwrap()
     }
 
+    #[test]
+    fn runtime_node_with_several_operators_is_rejected() {
+        let descriptor: Descriptor = serde_yaml::from_str(
+            r#"
+nodes:
+  - id: runtime-node
+    operators:
+      - id: op1
+        shared-library: op1
+      - id: op2
+        shared-library: op2
+"#,
+        )
+        .unwrap();
+        let err = check_dataflow_static(&descriptor).unwrap_err().to_string();
+        assert!(
+            err.contains("runtime-node") && err.contains("2 operators"),
+            "error should name the node and the operator count, got: {err}"
+        );
+    }
+
+    #[test]
+    fn runtime_node_with_no_operators_is_rejected() {
+        let descriptor: Descriptor = serde_yaml::from_str(
+            r#"
+nodes:
+  - id: runtime-node
+    operators: []
+"#,
+        )
+        .unwrap();
+        let err = check_dataflow_static(&descriptor).unwrap_err().to_string();
+        assert!(
+            err.contains("runtime-node") && err.contains("0 operators"),
+            "error should name the node and the operator count, got: {err}"
+        );
+    }
+
+    /// `dora start`, `dora node add/replace` and recovery resolve the
+    /// descriptor without running `check_dataflow_static`, so the count must
+    /// be enforced by resolution itself.
+    #[test]
+    fn resolution_rejects_a_runtime_node_with_several_operators() {
+        let descriptor: Descriptor = serde_yaml::from_str(
+            r#"
+nodes:
+  - id: runtime-node
+    operators:
+      - id: op1
+        shared-library: op1
+      - id: op2
+        shared-library: op2
+"#,
+        )
+        .unwrap();
+        let err = descriptor
+            .resolve_aliases_and_set_defaults()
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("2 operators"), "got: {err}");
+    }
+
+    #[test]
+    fn runtime_node_with_one_operator_passes_the_operator_count_check() {
+        check_runtime_operator_count(&runtime_node()).unwrap();
+    }
+
     fn custom_node() -> dora_message::descriptor::CustomNode {
         dora_message::descriptor::CustomNode::new("node".to_string())
     }
@@ -1514,6 +1714,48 @@ operators:
             err.contains("startup_timeout") && err.contains("non-negative"),
             "error should name the field and the constraint, got: {err}"
         );
+    }
+
+    /// The daemon and the runtime join each operator id with its input and
+    /// output ids into `DataId`s (`{operator}/{id}`), and `DataId::from`
+    /// panics on an invalid one. An operator id that is not itself a valid,
+    /// slash-free `DataId` must therefore be rejected up front, not crash the
+    /// daemon at spawn.
+    #[test]
+    fn invalid_operator_id_is_rejected() {
+        for (form, id) in [
+            ("operators", "my op"),
+            ("operators", "a/b"),
+            ("operators", "\"\""),
+            ("operator", "my op"),
+        ] {
+            let yaml = if form == "operators" {
+                format!(
+                    "nodes:\n  - id: rt\n    operators:\n      - id: {id}\n        \
+                     python: op.py\n        outputs:\n          - out\n"
+                )
+            } else {
+                format!(
+                    "nodes:\n  - id: rt\n    operator:\n      id: {id}\n      \
+                     python: op.py\n      outputs:\n        - out\n"
+                )
+            };
+            let descriptor: Descriptor = serde_yaml::from_str(&yaml).unwrap();
+            let err = check_dataflow_static(&descriptor)
+                .expect_err(&format!("operator id {id:?} ({form}) must be rejected"))
+                .to_string();
+            assert!(
+                err.contains("invalid operator id"),
+                "error should name the operator id problem, got: {err}"
+            );
+        }
+
+        let ok: Descriptor = serde_yaml::from_str(
+            "nodes:\n  - id: rt\n    operators:\n      - id: my-op.v2\n        \
+             python: op.py\n        outputs:\n          - out\n",
+        )
+        .unwrap();
+        check_dataflow_static(&ok).unwrap();
     }
 
     #[test]
@@ -1880,6 +2122,57 @@ nodes:
       - id: op1
         wasm: does/not/exist.wasm
         build: cargo build
+        outputs:
+          - out
+",
+        );
+        check_dataflow(&dataflow, Path::new("/nonexistent-dora-validate-test")).unwrap();
+    }
+
+    // The shared-library naming rules are checked without touching the
+    // filesystem, so a `build:` command must not exempt a path the runtime will
+    // refuse at spawn (`lib` prefix or a file extension).
+    #[test]
+    fn shared_library_with_build_command_still_checks_file_name() {
+        for bad in ["target/debug/libop", "target/debug/op.so"] {
+            let dataflow = parse_dataflow(&format!(
+                "\
+nodes:
+  - id: runtime-node
+    operators:
+      - id: op1
+        shared-library: {bad}
+        build: cargo build -p op
+        outputs:
+          - out
+"
+            ));
+            // `dora validate` runs only the static pass; `dora build`/`start`
+            // run the full check. Both must refuse the name.
+            for err in [
+                check_dataflow_static(&dataflow).unwrap_err(),
+                check_dataflow(&dataflow, Path::new("/nonexistent-dora-validate-test"))
+                    .unwrap_err(),
+            ] {
+                let msg = format!("{err:#}");
+                assert!(
+                    msg.contains("runtime-node/op1") && msg.contains("Shared library file name"),
+                    "`{bad}` should be rejected with the naming rule, got: {msg}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn shared_library_with_build_command_skips_missing_file_check() {
+        let dataflow = parse_dataflow(
+            "\
+nodes:
+  - id: runtime-node
+    operators:
+      - id: op1
+        shared-library: target/debug/op
+        build: cargo build -p op
         outputs:
           - out
 ",
@@ -3010,6 +3303,8 @@ nodes:
             "examples/ros2-bridge/yaml-bridge-action/dataflow.yml",
             "examples/ros2-bridge/yaml-bridge-action/dataflow-zenoh.yml",
             "examples/ros2-bridge/yaml-bridge-action-server/dataflow.yml",
+            "examples/ros2-bridge/yaml-bridge-action-server/dataflow-zenoh.yml",
+            "examples/ros2-bridge/yaml-bridge-action-server/dataflow-accept.yml",
         ];
         for relative in examples {
             let Some(yaml) = repo_fixture(relative) else {
@@ -3094,6 +3389,33 @@ nodes:
         assert!(
             err.to_string().contains("nonexistent"),
             "expected error about missing node, got: {err}"
+        );
+    }
+
+    #[test]
+    fn wiring_log_filter_rejects_a_module_but_allows_a_later_node() {
+        // `nav.worker` is what a module node `nav` expands to.
+        let yaml = r#"
+nodes:
+  - id: nav.worker
+    path: worker.py
+  - id: sink
+    path: sink.py
+    inputs:
+      ok: dora/logs/info/nav.worker
+      all: dora/logs/info
+      later: dora/logs/info/plugin
+"#;
+        let descriptor: Descriptor = serde_yaml::from_str(yaml).unwrap();
+        // A node that may still be added with `dora node add` is only warned about.
+        check_wiring(&descriptor).unwrap();
+
+        let descriptor: Descriptor =
+            serde_yaml::from_str(&format!("{yaml}      module: dora/logs/info/nav\n")).unwrap();
+        let err = check_wiring(&descriptor).unwrap_err().to_string();
+        assert!(
+            err.contains("`sink/module`") && err.contains("prefix of node `nav.worker`"),
+            "got: {err}"
         );
     }
 
@@ -3563,6 +3885,54 @@ nodes:
         // The upper bound is unchanged.
         assert_eq!(node(100).max_rotated_files().unwrap(), Some(100));
         assert!(node(101).max_rotated_files().is_err());
+    }
+}
+
+#[cfg(test)]
+mod python_version_tests {
+    use super::{VERSION, check_python_dora_version};
+
+    fn own() -> semver::Version {
+        semver::Version::parse(VERSION).unwrap()
+    }
+
+    #[test]
+    fn accepts_the_wheels_that_the_handshake_accepts() {
+        let own = own();
+        let stable = format!("{}.{}.{}", own.major, own.minor, own.patch);
+        for wheel in [
+            VERSION.to_string(),
+            stable.clone(),
+            format!("{stable}-rc.99"),
+            format!("{}.0.0", own.major),
+            format!("{}.{}.0", own.major, own.minor + 1),
+        ] {
+            check_python_dora_version(&format!("{wheel}\n"))
+                .unwrap_or_else(|error| panic!("{wheel} must be accepted: {error}"));
+        }
+    }
+
+    #[test]
+    fn rejects_another_major_version() {
+        for wheel in ["0.4.1".to_string(), format!("{}.0.0", own().major + 1)] {
+            let error = check_python_dora_version(&wheel).unwrap_err().to_string();
+            assert!(error.contains("is not compatible"), "{error}");
+            assert!(error.contains("pip install dora-rs=="), "{error}");
+        }
+    }
+
+    #[test]
+    fn reads_the_last_line_of_the_output() {
+        let output = format!("printed while importing\r\n{VERSION}\r\n");
+        check_python_dora_version(&output).unwrap();
+    }
+
+    #[test]
+    fn rejects_output_without_a_version() {
+        for output in ["", "unknown"] {
+            let error = format!("{:#}", check_python_dora_version(output).unwrap_err());
+            assert!(error.contains("Could not read"), "{error}");
+        }
     }
 }
 

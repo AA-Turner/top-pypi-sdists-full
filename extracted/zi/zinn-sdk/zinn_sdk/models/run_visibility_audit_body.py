@@ -24,21 +24,22 @@ class RunVisibilityAuditBody:
             market they sell in, checked daily. `backlinks` — the live link profile and what has been gained and lost since
             the last reading. `keyword_research` — which search phrases are worth targeting, how many people search them
             each month, how hard the first page is to break into, and what advertisers pay for a click; each idea in
-            `summary.ideas` also carries `competition` (0-100), `intent` (the vendor's main search intent, or null) and
-            `monthly_searches` (12 months, oldest first; empty on a run stored before 2026-11-28); an idea the related-
-            searches add-on found (P5-058, `related` on `runVisibilityAudit`) also carries `source: related`. `competitors`
-            — which sites compete with this domain in the organic results, how much they overlap, and the phrases they win
-            that this domain does not. `domain_score` — what a domain is measurably worth in search: its organic traffic,
-            how many phrases it ranks for, and what that traffic would cost to buy as advertising. `link_watch` — the
-            individual links the customer watches, each page opened by our own fetcher and checked for the link still being
-            there, still followed and still carrying its anchor. Part of Backlink Monitoring, never sold on its own, and
-            never charged: no vendor is called. `brand_mentions` — which public web pages mention the phrases the customer
-            listens for (a brand, a product, a person), in what tone, and how that count moves; each phrase is checked on
-            its own schedule. `local_rank` — where a business sits on Google Maps, in the local 3-pack on the results page
-            and in the organic results, for chosen keywords searched from chosen towns; each keyword in each town is one
-            check of the plan's monthly allowance, never a credit charge. `brand_serp` — brand page 1: what Google's first
-            page shows for the customer's brand and up to four variants, each new result read for tone, with an alert on a
-            NEW negative one; sold only per check from Zinn® credits (`funding: credits`).
+            `summary.ideas` also carries `difficulty_type` (easy 0-39, medium 40-69, hard 70+; null without a score;
+            DAY-0506), `competition` (0-100), `intent` (the vendor's main search intent, or null) and `monthly_searches` (12
+            months, oldest first; empty on a run stored before 2026-11-28); an idea the related-searches add-on found
+            (P5-058, `related` on `runVisibilityAudit`) also carries `source: related`. `competitors` — which sites compete
+            with this domain in the organic results, how much they overlap, and the phrases they win that this domain does
+            not. `domain_score` — what a domain is measurably worth in search: its organic traffic, how many phrases it
+            ranks for, and what that traffic would cost to buy as advertising. `link_watch` — the individual links the
+            customer watches, each page opened by our own fetcher and checked for the link still being there, still followed
+            and still carrying its anchor. Part of Backlink Monitoring, never sold on its own, and never charged: no vendor
+            is called. `brand_mentions` — which public web pages mention the phrases the customer listens for (a brand, a
+            product, a person), in what tone, and how that count moves; each phrase is checked on its own schedule.
+            `local_rank` — where a business sits on Google Maps, in the local 3-pack on the results page and in the organic
+            results, for chosen keywords searched from chosen towns; each keyword in each town is one check of the plan's
+            monthly allowance, never a credit charge. `brand_serp` — brand page 1: what Google's first page shows for the
+            customer's brand and up to four variants, each new result read for tone, with an alert on a NEW negative one;
+            sold only per check from Zinn® credits (`funding: credits`).
         page_url (str | Unset): Keyword research only — one page of the watched site to research instead of the whole
             site, e.g. `https://example.com/pricing/`. Blank means the whole site.
         seed (str | Unset): Keyword research only — suggestions around one phrase, e.g. `blue widgets`. Blank means the
@@ -50,10 +51,11 @@ class RunVisibilityAuditBody:
         competitor (str | Unset): `competitors` and `backlinks` only — one rival domain. On `competitors` the run also
             stores the KEYWORD gap, the audit summary's `gap`: the phrases the rival ranks for and this site does not, from
             one exact comparison of both domains' complete rankings (`exact: true`, `total`, and per phrase `keyword`,
-            `position`, `search_volume`, `keyword_difficulty`, `cpc_minor`, `traffic`, `intent`, `url`; see
-            `SeoResearchInput.competitor`). On `backlinks` it stores the LINK gap, the summary's `link_gap`: the domains
-            linking to the rival and not to this site (`total`, and per domain `domain`, `rank`, `backlinks`, `spam_score`,
-            `first_seen`). `compared: false` means the comparison could not be made and NO gap is reported.
+            `position`, `search_volume`, `keyword_difficulty`, `keyword_difficulty_type` (easy, medium or hard),
+            `cpc_minor`, `traffic`, `intent`, `url`; see `SeoResearchInput.competitor`). On `backlinks` it stores the LINK
+            gap, the summary's `link_gap`: the domains linking to the rival and not to this site (`total`, and per domain
+            `domain`, `rank`, `backlinks`, `spam_score`, `first_seen`). `compared: false` means the comparison could not be
+            made and NO gap is reported.
         rivals (str | Unset): `ai_visibility` only (P5-055) — up to nine rival domains, comma separated. The run also
             reads the AI SHARE OF VOICE from the vendor's archive of ChatGPT and Google AI Overview answers (United States,
             English), stored as the summary's `share_of_voice`: `compared`, `rivals`, `domains` (target first; per domain

@@ -22,6 +22,9 @@ class UptimeAllowance:
         pack_size (int): Monitors one purchased pack adds.
         check_interval_seconds (int | Unset): How often this organisation's monitors are checked — 60 with any pack, 300
             without. A property of the ORG, not of a monitor.
+        fast_checks_available (bool | Unset): True while the organisation holds a live 50 or 200 monitor pack (owner
+            answer A227), so a monitor's `fast_checks` switch takes effect at no extra cost.
+        fast_check_interval_seconds (int | Unset): The cadence a switched-on monitor gets on a 50 or 200 pack (30).
     """
 
     limit: int
@@ -30,6 +33,8 @@ class UptimeAllowance:
     free_included: int
     pack_size: int
     check_interval_seconds: int | Unset = UNSET
+    fast_checks_available: bool | Unset = UNSET
+    fast_check_interval_seconds: int | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -45,6 +50,10 @@ class UptimeAllowance:
 
         check_interval_seconds = self.check_interval_seconds
 
+        fast_checks_available = self.fast_checks_available
+
+        fast_check_interval_seconds = self.fast_check_interval_seconds
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -58,6 +67,10 @@ class UptimeAllowance:
         )
         if check_interval_seconds is not UNSET:
             field_dict["check_interval_seconds"] = check_interval_seconds
+        if fast_checks_available is not UNSET:
+            field_dict["fast_checks_available"] = fast_checks_available
+        if fast_check_interval_seconds is not UNSET:
+            field_dict["fast_check_interval_seconds"] = fast_check_interval_seconds
 
         return field_dict
 
@@ -76,6 +89,10 @@ class UptimeAllowance:
 
         check_interval_seconds = d.pop("check_interval_seconds", UNSET)
 
+        fast_checks_available = d.pop("fast_checks_available", UNSET)
+
+        fast_check_interval_seconds = d.pop("fast_check_interval_seconds", UNSET)
+
         uptime_allowance = cls(
             limit=limit,
             used=used,
@@ -83,6 +100,8 @@ class UptimeAllowance:
             free_included=free_included,
             pack_size=pack_size,
             check_interval_seconds=check_interval_seconds,
+            fast_checks_available=fast_checks_available,
+            fast_check_interval_seconds=fast_check_interval_seconds,
         )
 
         uptime_allowance.additional_properties = d

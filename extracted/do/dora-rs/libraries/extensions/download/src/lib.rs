@@ -1,9 +1,10 @@
 //! **Internal to dora — not a public API.**
 //!
 //! This crate is published to crates.io only because cargo requires every
-//! dependency of a published crate to be published; `dora-node-api` and
-//! `dora-cli` depend on it. It is not covered by dora's 1.0 stability
-//! guarantee and may change in any release, including a patch.
+//! dependency of a published crate to be published; `dora-cli`,
+//! `dora-daemon` and `dora-runtime-shared-lib` depend on it. It is not covered
+//! by dora's 1.0 stability guarantee and may change in any release, including
+//! a patch.
 //!
 //! Depend on it directly at your own risk. See the "Stability scope at 1.0"
 //! section of `docs/api-rust.md`.
@@ -46,8 +47,33 @@ fn build_client(
     reqwest::Client::builder()
         .connect_timeout(connect_timeout)
         .read_timeout(read_timeout)
+        .redirect(redirect_policy())
         .build()
         .wrap_err("failed to build HTTP client")
+}
+
+/// reqwest's default redirect policy (at most 10 hops), except that a chain
+/// which has been on `https` may not continue over plain `http`.
+///
+/// reqwest follows such a downgrade by default. What this crate downloads is
+/// code, often without a `sha256` pin, so the cleartext leg could swap it. A
+/// plain `http://` URL the user gave is still accepted as is.
+fn redirect_policy() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if is_scheme_downgrade(attempt.previous(), attempt.url()) {
+            let to = redact_url(attempt.url().as_str());
+            attempt.error(format!("refusing to follow a redirect from https to {to}"))
+        } else {
+            reqwest::redirect::Policy::default().redirect(attempt)
+        }
+    })
+}
+
+/// Whether following a redirect to `next` would leave `https` after an
+/// earlier hop of the chain (`previous`, starting with the requested URL)
+/// used it.
+fn is_scheme_downgrade(previous: &[reqwest::Url], next: &reqwest::Url) -> bool {
+    next.scheme() != "https" && previous.iter().any(|url| url.scheme() == "https")
 }
 
 /// Extract the `filename` parameter from a `Content-Disposition` header value.
@@ -176,8 +202,9 @@ fn filename_from_url(url: &reqwest::Url) -> Option<String> {
 /// reject Windows reserved device names. Returns `None` when nothing usable
 /// survives — e.g. `".."` or `"."` (which `Path::file_name` maps to `None`),
 /// a name over 255 bytes / containing a NUL, a name that is only dots and
-/// spaces, or a reserved device name such as `NUL`. (A trailing slash such as
-/// `"dir/"` keeps its last component: `Path::file_name` returns `"dir"`.)
+/// spaces, a dotfile name such as `.bashrc`, or a reserved device name such
+/// as `NUL`. (A trailing slash such as `"dir/"` keeps its last component:
+/// `Path::file_name` returns `"dir"`.)
 ///
 /// The `Content-Disposition` header is attacker-influenced, so the returned
 /// name is a name a hostile server could pick. The two hardening steps below
@@ -201,6 +228,14 @@ fn sanitize_filename(name: &str) -> Option<String> {
     if sanitized.is_empty() {
         return None;
     }
+    // The CLI downloads a dataflow URL into the current directory, often
+    // `$HOME`, and the file is renamed over any existing one and made
+    // executable. Neither source is trusted — the header is the server's, and
+    // so is the final URL after a redirect — so refuse a dotfile name: a
+    // hostile server must not be able to replace `~/.bashrc` or `~/.profile`.
+    if sanitized.starts_with('.') {
+        return None;
+    }
     // `tokio::fs::File::create(dir/NUL)` opens the *null device* on Windows
     // rather than a file: the write and `sync_all` both "succeed" and the
     // caller goes on to spawn/`dlopen` something with no content. Reject the
@@ -212,7 +247,8 @@ fn sanitize_filename(name: &str) -> Option<String> {
 }
 
 /// Whether `name` is a Windows reserved device name (`CON`, `PRN`, `AUX`,
-/// `NUL`, `COM0`–`COM9`, `LPT0`–`LPT9`), compared case-insensitively and
+/// `NUL`, `COM0`–`COM9`, `LPT0`–`LPT9`, and the superscript-digit forms
+/// `COM¹`–`COM³` / `LPT¹`–`LPT³`), compared case-insensitively and
 /// ignoring any extension — `NUL`, `NUL.bin`, and `NUL.tar.gz` are all
 /// reserved. Windows also ignores trailing spaces in the device stem, so
 /// `NUL .txt` is matched too.
@@ -223,10 +259,19 @@ fn is_windows_reserved_name(name: &str) -> bool {
     if matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
         return true;
     }
-    // `COM0`–`COM9` and `LPT0`–`LPT9`.
+    // `COM0`–`COM9` and `LPT0`–`LPT9`. Windows also reserves the ISO 8859-1
+    // superscript digits `¹²³` in that position, and a name can carry them now
+    // that a raw UTF-8 `Content-Disposition` header is honored.
+    let Some(rest) = upper
+        .strip_prefix("COM")
+        .or_else(|| upper.strip_prefix("LPT"))
+    else {
+        return false;
+    };
+    let mut chars = rest.chars();
     matches!(
-        upper.strip_prefix("COM").or_else(|| upper.strip_prefix("LPT")),
-        Some(rest) if rest.len() == 1 && rest.as_bytes()[0].is_ascii_digit()
+        (chars.next(), chars.next()),
+        (Some('0'..='9' | '¹' | '²' | '³'), None)
     )
 }
 
@@ -246,10 +291,16 @@ fn resolve_filename(content_disposition: Option<&str>, url: &reqwest::Url) -> Op
 }
 
 fn get_filename(response: &reqwest::Response) -> Option<String> {
+    // `HeaderValue::to_str` accepts visible ASCII only, so a server that sends
+    // the name as raw UTF-8 (`filename="modèle.bin"`, common in practice even
+    // though RFC 6266 wants `filename*=` for it) would have its header dropped
+    // and the download named after the URL instead — `download?id=42` becomes
+    // `download`, losing the extension the runtime relies on. Decode the bytes
+    // as UTF-8; the result still goes through `sanitize_filename`.
     let content_disposition = response
         .headers()
         .get("content-disposition")
-        .and_then(|value| value.to_str().ok());
+        .and_then(|value| std::str::from_utf8(value.as_bytes()).ok());
     resolve_filename(content_disposition, response.url())
 }
 
@@ -276,6 +327,34 @@ where
     download_with(&client, url, target_dir, expected_sha256).await
 }
 
+/// `url` without the parts that conventionally carry credentials, for logs
+/// and error messages.
+///
+/// A source URL may authenticate in-band: `https://user:TOKEN@host/op.so`, or
+/// a presigned object-store URL whose query (`?X-Amz-Signature=...`) is the
+/// credential. Those messages reach the daemon and node logs and the log
+/// pipeline, so drop the userinfo, the query (replaced by `?<redacted>` so the
+/// reader can still tell there was one), and the fragment. The path is kept,
+/// since it is what tells the reader which artifact failed; a token embedded
+/// in a path segment is not recognized. A string that doesn't parse as a URL
+/// is not echoed back at all.
+fn redact_url(url: &str) -> String {
+    let Ok(mut url) = reqwest::Url::parse(url) else {
+        return "<invalid URL>".to_owned();
+    };
+    // Both fail only for a URL that cannot carry userinfo in the first place.
+    let _ = url.set_username("");
+    let _ = url.set_password(None);
+    let had_query = url.query().is_some();
+    url.set_query(None);
+    url.set_fragment(None);
+    let mut shown = String::from(url);
+    if had_query {
+        shown.push_str("?<redacted>");
+    }
+    shown
+}
+
 /// Download `url` into `target_dir` using an already-built `client`, so the
 /// timeout behavior can be exercised in tests with a short read timeout.
 async fn download_with<T>(
@@ -287,6 +366,11 @@ async fn download_with<T>(
 where
     T: reqwest::IntoUrl + std::fmt::Display + Copy,
 {
+    // Every message below names the URL through this redacted copy, and each
+    // `reqwest::Error` drops its own copy (`without_url`), which would
+    // otherwise print the full URL, credentials included, in the error chain.
+    let shown_url = redact_url(&url.to_string());
+
     tokio::fs::create_dir_all(&target_dir)
         .await
         .wrap_err("failed to create parent folder")?;
@@ -295,13 +379,15 @@ where
         .get(url)
         .send()
         .await
-        .wrap_err_with(|| format!("failed to request operator from `{url}`"))?;
+        .map_err(reqwest::Error::without_url)
+        .wrap_err_with(|| format!("failed to request operator from `{shown_url}`"))?;
 
     // Reject 4xx/5xx before reading the body: otherwise the error page is
     // written out as if it were the requested artifact.
     let response = response
         .error_for_status()
-        .wrap_err_with(|| format!("server returned an error status for `{url}`"))?;
+        .map_err(reqwest::Error::without_url)
+        .wrap_err_with(|| format!("server returned an error status for `{shown_url}`"))?;
 
     let filename = get_filename(&response).context("Could not find a filename")?;
     let path = target_dir.join(&filename);
@@ -327,16 +413,21 @@ where
         std::process::id(),
         COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
+    // The guard removes the temp file on every exit except a successful
+    // rename, including the future being dropped mid-download (task aborted,
+    // runtime shut down on Ctrl-C). The file is created synchronously so the
+    // guard cannot race tokio's blocking-pool `File::create`.
+    let file = std::fs::File::create(&tmp_path).wrap_err("failed to create target file")?;
+    let mut tmp_guard = RemoveOnDrop(Some(tmp_path.clone()));
     let mut hasher = Sha256::new();
     let mut response = response;
     let stream_to_tmp = async {
-        let mut file = tokio::fs::File::create(&tmp_path)
-            .await
-            .wrap_err("failed to create target file")?;
+        let mut file = tokio::fs::File::from_std(file);
         while let Some(chunk) = response
             .chunk()
             .await
-            .wrap_err_with(|| format!("failed to download from `{url}`"))?
+            .map_err(reqwest::Error::without_url)
+            .wrap_err_with(|| format!("failed to download from `{shown_url}`"))?
         {
             hasher.update(&chunk);
             file.write_all(&chunk)
@@ -346,10 +437,7 @@ where
         file.sync_all().await.wrap_err("failed to `sync_all`")?;
         Ok::<(), eyre::ErrReport>(())
     };
-    if let Err(err) = stream_to_tmp.await {
-        let _ = tokio::fs::remove_file(&tmp_path).await;
-        return Err(err);
-    }
+    stream_to_tmp.await?;
 
     // Verify integrity if a digest was provided.
     // Without a digest, the download is vulnerable to MITM or CDN compromise
@@ -363,12 +451,13 @@ where
         // `actual_hash` is lowercase hex; a digest from an index/lockfile may be
         // uppercase, so compare case-insensitively rather than rejecting it.
         if !expected.eq_ignore_ascii_case(&actual_hash) {
-            let _ = tokio::fs::remove_file(&tmp_path).await;
-            eyre::bail!("SHA-256 mismatch for `{url}`: expected {expected}, got {actual_hash}");
+            eyre::bail!(
+                "SHA-256 mismatch for `{shown_url}`: expected {expected}, got {actual_hash}"
+            );
         }
     } else {
         tracing::warn!(
-            url = %url,
+            url = %shown_url,
             sha256 = %actual_hash,
             "downloading without integrity verification — \
              consider adding sha256 to the source definition"
@@ -376,19 +465,30 @@ where
     }
 
     #[cfg(unix)]
-    if let Err(err) =
-        tokio::fs::set_permissions(&tmp_path, std::fs::Permissions::from_mode(0o700)).await
-    {
-        let _ = tokio::fs::remove_file(&tmp_path).await;
-        return Err(err).wrap_err("failed to make downloaded file executable");
-    }
+    tokio::fs::set_permissions(&tmp_path, std::fs::Permissions::from_mode(0o700))
+        .await
+        .wrap_err("failed to make downloaded file executable")?;
 
-    if let Err(err) = tokio::fs::rename(&tmp_path, &path).await {
-        let _ = tokio::fs::remove_file(&tmp_path).await;
-        return Err(err).wrap_err("failed to move downloaded file into place");
-    }
+    tokio::fs::rename(&tmp_path, &path)
+        .await
+        .wrap_err("failed to move downloaded file into place")?;
+    // Renamed into place: nothing left to clean up.
+    tmp_guard.0 = None;
 
     Ok(path.to_path_buf())
+}
+
+/// Deletes the file at the held path when dropped, unless the path was taken
+/// out first. A synchronous `remove_file` is used because `Drop` cannot await;
+/// it is a single unlink, and failure (already gone) is ignored.
+struct RemoveOnDrop(Option<PathBuf>);
+
+impl Drop for RemoveOnDrop {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -692,6 +792,9 @@ mod tests {
             "NUL.",
             "nul ",
             "NUL .txt",
+            "COM\u{b9}",
+            "com\u{b2}.bin",
+            "LPT\u{b3}",
         ] {
             assert_eq!(
                 sanitize_filename(name),
@@ -700,7 +803,16 @@ mod tests {
             );
         }
         // Names that merely start like a device but are not one stay valid.
-        for name in ["NULls", "console.log", "COM10", "LPT", "com.bin"] {
+        for name in [
+            "NULls",
+            "console.log",
+            "COM10",
+            "LPT",
+            "com.bin",
+            // Only `¹²³` are reserved; other superscripts and a digit pair are not.
+            "COM\u{2074}",
+            "COM1\u{b9}",
+        ] {
             assert_eq!(
                 sanitize_filename(name),
                 Some(name.to_string()),
@@ -722,6 +834,209 @@ mod tests {
         // A name that is nothing but dots/spaces trims to empty and is rejected.
         assert_eq!(sanitize_filename("..."), None);
         assert_eq!(sanitize_filename("   "), None);
+    }
+
+    #[test]
+    fn sanitize_rejects_dotfile_names() {
+        for name in [".bashrc", ".profile", "../.ssh/.config", ".hidden.bin"] {
+            assert_eq!(
+                sanitize_filename(name),
+                None,
+                "dotfile name {name:?} must be rejected"
+            );
+        }
+        // A dot elsewhere in the name is fine.
+        assert_eq!(
+            sanitize_filename("flow.v1.yml"),
+            Some("flow.v1.yml".to_string())
+        );
+    }
+
+    #[test]
+    fn resolve_falls_back_to_url_when_header_names_a_dotfile() {
+        assert_eq!(
+            resolve(
+                Some("attachment; filename=\".bashrc\""),
+                "https://example.com/flow.yml"
+            ),
+            Some("flow.yml".to_string())
+        );
+        // A redirect is followed before the URL is read, so a dotfile URL
+        // segment is server-controlled too.
+        assert_eq!(resolve(None, "https://example.com/.bashrc"), None);
+    }
+
+    // --- Content-Disposition over HTTP ---
+
+    /// Answer one request on a loopback port with the raw `response` bytes,
+    /// and return the port's address.
+    async fn serve(response: impl Into<Vec<u8>>) -> std::net::SocketAddr {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let response = response.into();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = socket.read(&mut buf).await;
+            socket.write_all(&response).await.unwrap();
+            socket.flush().await.unwrap();
+        });
+        addr
+    }
+
+    /// Serve one response with `headers` and a short body on a loopback port,
+    /// and return the URL to fetch.
+    async fn serve_once(headers: &'static [u8], path: &str) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = socket.read(&mut buf).await;
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n")
+                .await
+                .unwrap();
+            socket.write_all(headers).await.unwrap();
+            socket.write_all(b"\r\nok").await.unwrap();
+            socket.flush().await.unwrap();
+        });
+        format!("http://{addr}{path}")
+    }
+
+    #[tokio::test]
+    async fn utf8_content_disposition_filename_is_used() {
+        let url = serve_once(
+            "Content-Disposition: attachment; filename=\"mod\u{e8}le.bin\"\r\n".as_bytes(),
+            "/download?id=42",
+        )
+        .await;
+        let target_dir =
+            std::env::temp_dir().join(format!("dora-download-utf8-{}", std::process::id()));
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+        let result = super::download_with(&client, url.as_str(), &target_dir, None).await;
+        let _ = std::fs::remove_dir_all(&target_dir);
+        let path = result.unwrap();
+        assert_eq!(
+            path.file_name().and_then(|n| n.to_str()),
+            Some("mod\u{e8}le.bin"),
+            "a raw UTF-8 Content-Disposition filename must not fall back to the URL name"
+        );
+    }
+
+    // --- Redirect policy ---
+
+    #[test]
+    fn redirect_from_https_to_http_is_a_downgrade() {
+        use super::is_scheme_downgrade;
+        let url = |s: &str| reqwest::Url::parse(s).unwrap();
+        let https = url("https://example.com/op.so");
+        let http = url("http://cdn.example.com/op.so");
+
+        assert!(is_scheme_downgrade(std::slice::from_ref(&https), &http));
+        // Once any hop was https, a later http hop is still a downgrade.
+        assert!(is_scheme_downgrade(
+            &[url("http://example.com/a"), https.clone()],
+            &http
+        ));
+        // Staying on https, upgrading, or never leaving http is fine.
+        assert!(!is_scheme_downgrade(std::slice::from_ref(&https), &https));
+        assert!(!is_scheme_downgrade(std::slice::from_ref(&http), &https));
+        assert!(!is_scheme_downgrade(std::slice::from_ref(&http), &http));
+    }
+
+    /// The redirect policy still follows a redirect that stays on plain http,
+    /// so the downgrade check does not break ordinary redirects.
+    #[tokio::test]
+    async fn redirect_policy_follows_a_same_scheme_redirect() {
+        let target = serve_once(b"", "/flow.yml").await;
+        let addr = serve(format!(
+            "HTTP/1.1 302 Found\r\nLocation: {target}\r\nContent-Length: 0\r\n\r\n"
+        ))
+        .await;
+
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(super::redirect_policy())
+            .build()
+            .unwrap();
+        let response = client
+            .get(format!("http://{addr}/start"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::OK);
+        assert!(response.url().path().ends_with("/flow.yml"));
+    }
+
+    // --- URL redaction ---
+
+    #[test]
+    fn redact_url_drops_userinfo_query_and_fragment() {
+        use super::redact_url;
+        assert_eq!(
+            redact_url("https://user:TOKEN@example.com/op.so"),
+            "https://example.com/op.so"
+        );
+        assert_eq!(
+            redact_url("https://TOKEN@example.com/op.so"),
+            "https://example.com/op.so"
+        );
+        assert_eq!(
+            redact_url("https://bucket.s3.example.com/m.bin?X-Amz-Signature=abc#frag"),
+            "https://bucket.s3.example.com/m.bin?<redacted>"
+        );
+        // A URL without credentials is shown as is.
+        assert_eq!(
+            redact_url("http://127.0.0.1:8080/flow.yml"),
+            "http://127.0.0.1:8080/flow.yml"
+        );
+        // Garbage is not echoed back: it could be a credential pasted by mistake.
+        assert_eq!(redact_url("not a url SECRET"), "<invalid URL>");
+    }
+
+    /// An error status and a digest mismatch both name the URL; neither may
+    /// carry its credentials, including through the wrapped `reqwest::Error`.
+    #[tokio::test]
+    async fn download_errors_do_not_leak_url_credentials() {
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let target_dir =
+            std::env::temp_dir().join(format!("dora-download-redact-{}", std::process::id()));
+
+        let addr = serve(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n").await;
+        let url = format!("http://user:PASSWORD@{addr}/op.so?sig=QUERYSECRET");
+        let status_err = super::download_with(&client, url.as_str(), &target_dir, None)
+            .await
+            .unwrap_err();
+
+        let addr = serve(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").await;
+        let url = format!("http://user:PASSWORD@{addr}/op.so?sig=QUERYSECRET");
+        let digest_err =
+            super::download_with(&client, url.as_str(), &target_dir, Some(&"0".repeat(64)))
+                .await
+                .unwrap_err();
+        let _ = std::fs::remove_dir_all(&target_dir);
+
+        for (what, err) in [("status", status_err), ("digest", digest_err)] {
+            let shown = format!("{err:?}");
+            assert!(
+                shown.contains("/op.so?<redacted>"),
+                "{what} error must still name the redacted URL; got: {shown}"
+            );
+            for secret in ["PASSWORD", "QUERYSECRET"] {
+                assert!(
+                    !shown.contains(secret),
+                    "{what} error leaks `{secret}`: {shown}"
+                );
+            }
+        }
     }
 
     // --- read timeout (stalled body) ---
@@ -796,6 +1111,95 @@ mod tests {
         assert!(
             leftovers.is_empty(),
             "stalled download left files behind: {leftovers:?}"
+        );
+
+        server.abort();
+        let _ = tokio::fs::remove_dir_all(&target_dir).await;
+    }
+
+    /// A download whose future is dropped part-way (a spawn task aborted, the
+    /// runtime shut down on Ctrl-C) must not leave its
+    /// `.dora-download-*.partial` behind.
+    #[tokio::test]
+    async fn cancelled_download_removes_its_partial_file() {
+        use std::time::Duration;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        // Headers plus a few body bytes, then a stall: the client has created
+        // the temp file and is waiting for more of the body.
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (body_sent_tx, body_sent_rx) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = socket.read(&mut buf).await;
+            socket
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\n\
+                      Content-Length: 1048576\r\n\
+                      \r\n\
+                      partial",
+                )
+                .await
+                .unwrap();
+            socket.flush().await.unwrap();
+            let _ = body_sent_tx.send(());
+            std::future::pending::<()>().await;
+        });
+
+        let target_dir = std::env::temp_dir().join(format!(
+            "dora-download-cancel-{}-{}",
+            std::process::id(),
+            addr.port()
+        ));
+        // No read timeout: only dropping the future can end this download.
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let url = format!("http://{addr}/model.bin");
+
+        // Boxed rather than `tokio::pin!`ed so `drop` below drops the future
+        // itself, not just a pinned reference to it.
+        let mut download = Box::pin(super::download_with(
+            &client,
+            url.as_str(),
+            &target_dir,
+            None,
+        ));
+        let partials = |dir: &std::path::Path| -> Vec<String> {
+            std::fs::read_dir(dir)
+                .map(|entries| {
+                    entries
+                        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        // Drive the download until the server has sent the first body bytes
+        // and the client has created its temp file (polled, not a fixed
+        // sleep, so a slow runner cannot make this flaky).
+        tokio::select! {
+            result = &mut download => panic!("download finished early: {result:?}"),
+            _ = async {
+                body_sent_rx.await.unwrap();
+                while partials(&target_dir).is_empty() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            } => {}
+        }
+        assert_eq!(
+            partials(&target_dir).len(),
+            1,
+            "expected exactly the in-progress temp file before cancelling"
+        );
+
+        // Cancel by dropping the in-flight future.
+        drop(download);
+
+        assert!(
+            partials(&target_dir).is_empty(),
+            "a cancelled download left files behind: {:?}",
+            partials(&target_dir)
         );
 
         server.abort();

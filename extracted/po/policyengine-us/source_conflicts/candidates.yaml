@@ -2714,6 +2714,37 @@ candidates:
   state: unreviewed
   note: PE-US applies the floor to the prior year's guideline, rounded to cents, with the statute's strict "less
     than" (dc_liheap_eligible.py).
+- id: us-dc:paid-leave-employer-contribution-rate
+  program: paid-family-leave
+  years:
+    from: 2024
+    type: calendar
+  question: Which employer rate applies from July 1, 2024, when D.C. Code § 32-541.03(a) sets 0.75% and 7 DCMR § 3404.10(b) retains a 0.62% ceiling?
+  sources:
+  - kind: statute
+    citation: D.C. Code § 32-541.03(a)
+    url: https://code.dccouncil.gov/us/dc/council/code/sections/32-541.03#(a)
+  - kind: statute
+    citation: D.C. Act 25-499 § 12
+    url: https://code.dccouncil.gov/us/dc/council/acts/25-499#§12
+  - kind: regulation
+    citation: 7 DCMR § 3404.10(b), adopted rule R0052399 effective January 27, 2023, page 2
+    url: https://www.dcregs.dc.gov/Common/DCMR/SectionList.aspx?SectionNumber=7-3404
+  - kind: guidance
+    citation: DOES Employer Information, Historical PFL Tax Rate Information
+    url: https://dcpaidfamilyleave.dc.gov/employer-information/
+  readings:
+    statute: The employer contributes 0.75% of covered wages from July 1, 2024. DOES applies that rate.
+    other: The regulation sets the rate at the lesser of 0.62% and the special rate under the former statutory rate-setting mechanism.
+  example: On $100,000 of covered wages in 2025, the statute and DOES give $750. The regulatory ceiling gives at most $620.
+  pe_us:
+    follows: statute
+    code:
+    - policyengine_us/parameters/gov/states/dc/tax/payroll/paid_leave/employer_rate.yaml
+    prs:
+    - https://github.com/PolicyEngine/policyengine-us/pull/10675
+  state: open
+  note: Project lead ruling pending. The statutory text is captured in source_conflicts/sources/us-dc/32-541.03-a.txt.
 - id: us-dc:schedule-h-claimable-unclaimed-claimant
   program: property-tax-credit
   years:
@@ -2816,6 +2847,54 @@ candidates:
   note: 'PE-US follows the statute: a filer whose federal AGI equals the limit keeps the subtraction, and the limit''s
     comment reads the statute as barring only AGI "greater than" the limit (de_529_plan_subtraction.py, de_529_plan_subtraction_joint.py,
     plan_529/agi_limit.yaml). Verify instruction coverage from 2022 onward.'
+- id: us-de:personal-credit-claimable-filer
+  program: income-tax
+  years:
+    from: 2021
+    to: 2025
+    type: tax
+  question: Does Delaware deny the filer's own personal credit when another taxpayer can claim the filer or when that
+    taxpayer lists the filer as a dependent?
+  sources:
+  - kind: statute
+    citation: 30 Del. C. § 1110(b)(1)
+    url: https://delcode.delaware.gov/title30/c011/sc02/index.html#1110
+  - kind: statute
+    citation: 26 U.S.C. § 151(d)(2) and (d)(5)(B)
+    url: https://www.govinfo.gov/content/pkg/USCODE-2024-title26/pdf/USCODE-2024-title26-subtitleA-chap1-subchapB-partV-sec151.pdf
+  - kind: instructions
+    citation: Delaware 2021 PIT-RES instructions, Line 26a
+    url: https://revenuefiles.delaware.gov/2021/PIT-RES_TY21_2021-01_Instructions.pdf#page=8
+  - kind: instructions
+    citation: Delaware 2022 PIT-RES instructions, Line 26a
+    url: https://revenuefiles.delaware.gov/2022/PIT-RES_TY22_2022-02_Instructions.pdf#page=8
+  - kind: instructions
+    citation: Delaware 2023 PIT-RES instructions, Line 26a
+    url: https://revenuefiles.delaware.gov/2023/PIT-RES_TY23_2023-01_Instructions.pdf#page=8
+  - kind: instructions
+    citation: Delaware 2024 PIT-RES instructions, Line 27a
+    url: https://revenuefiles.delaware.gov/2024/PIT_2024_Forms/PIT_Instructions/PIT-RES_TY24_2024-01_Instructions.pdf#page=8
+  - kind: instructions
+    citation: Delaware 2025 PIT-RES instructions, Line 27a
+    url: https://revenuefiles.delaware.gov/2025/PITForms_Instructions/Instructions/PIT-RES_Instructions_2025-01.pdf#page=8
+  readings:
+    statute: Apply the federal personal exemption eligibility test and deny the filer's own personal credit when another
+      taxpayer can claim the filer.
+    other: Apply the instructions' listing test and deny the filer's own personal credit when another taxpayer lists the
+      filer.
+  pe_us:
+    follows: statute
+    code:
+    - policyengine_us/variables/gov/states/de/tax/income/credits/personal/de_personal_credit_potential.py
+    - policyengine_us/variables/gov/states/de/tax/income/credits/personal/de_personal_credit_indv.py
+    - policyengine_us/reforms/state_dependent_exemptions/repeal_state_dependent_exemptions.py
+    prs:
+    - https://github.com/PolicyEngine/policyengine-us/pull/11289
+  state: unreviewed
+  note: The instructions expressly address a filer listed on another return. Applying the listing test to an unlisted
+    filer implies that they can take the credit. The baseline and the contributed repeal use federal eligibility. The
+    years give the instruction editions checked, 2021 to 2025; the statute's entitlement test has no end year. Captures
+    of § 1110(b)(1) and the 2025 Line 27a note are in source_conflicts/sources/us-de/.
 - id: us-de:eitc-combined-separate-spouse-routing
   program: income-tax
   years:
@@ -17178,6 +17257,55 @@ candidates:
     prs:
     - https://github.com/PolicyEngine/policyengine-us/pull/10186
   state: ruled
+- id: us:2021-non-itemizer-charity-cash-ceiling
+  program: income-tax
+  years:
+    from: 2021
+    to: 2021
+    type: tax
+  question: Does the 2021 federal non-itemizer charitable deduction apply a contribution-base ceiling?
+  sources:
+  - kind: statute
+    citation: 26 U.S.C. 170(b)(1)(G) and (p), and the temporary-limits note for CARES Act section 2205
+    url: https://www.govinfo.gov/content/pkg/USCODE-2024-title26/html/USCODE-2024-title26-subtitleA-chap1-subchapB-partVI-sec170.htm
+  - kind: instructions
+    citation: 2021 Instructions for Form 1040, line 12b, PDF page 32
+    url: https://www.irs.gov/pub/irs-prior/i1040gi--2021.pdf#page=32
+  readings:
+    statute: Section 170(p) retains the cash contribution-base ceiling and excludes carryovers. The 2021 temporary election for qualified cash gifts permits a ceiling of 100 percent of the contribution base.
+    other: The line 12b instructions direct non-itemizers to enter qualifying cash gifts subject to the dollar cap and omit the contribution-base ceiling.
+  example: A single non-itemizer with a zero contribution base and a qualifying $300 cash gift deducts zero under the statute. The instructions' calculation gives $300.
+  pe_us:
+    follows: statute
+    code:
+    - policyengine_us/variables/gov/irs/income/taxable_income/deductions/itemizing/charitable_deduction_for_non_itemizers.py
+    prs:
+    - https://github.com/PolicyEngine/policyengine-us/pull/11313
+  state: ruled
+- id: us:non-itemizer-charity-cash-ceiling
+  program: income-tax
+  years:
+    from: 2026
+    type: tax
+  question: Does the federal non-itemizer deduction for cash gifts also apply the cash contribution ceiling?
+  sources:
+  - kind: statute
+    citation: Pub. L. 119-21, sections 70424 and 70425, 139 Stat. 235–237
+    url: https://www.govinfo.gov/content/pkg/PLAW-119publ21/pdf/PLAW-119publ21.pdf#page=165
+  - kind: instructions
+    citation: Draft 2026 Instructions for Form 1040, line 12f, PDF page 38
+    url: https://www.irs.gov/pub/irs-dft/i1040gi--dft.pdf#page=38
+  readings:
+    statute: Section 170(p) limits qualifying cash gifts to the lesser of the dollar cap and the section 170(b)(1)(G)(i) ceiling. It excludes the itemized floor and carryover rules.
+    other: The draft line 12f instructions direct filers to enter their total qualifying cash gifts subject to the dollar cap and omit the contribution-base limit.
+  example: A single non-itemizer with a $1,000 contribution base and a $1,000 qualifying cash gift deducts $600 under the statute. The draft instructions' calculation gives $1,000.
+  pe_us:
+    follows: statute
+    code:
+    - policyengine_us/variables/gov/irs/income/taxable_income/deductions/itemizing/charitable_deduction_for_non_itemizers.py
+    prs:
+    - https://github.com/PolicyEngine/policyengine-us/pull/11313
+  state: ruled
 - id: us:claim-of-right-same-class-aggregation
   program: income-tax
   years:
@@ -18955,9 +19083,8 @@ candidates:
   program: snap
   years:
     from: 2015
-    to: 2023
     type: program
-    note: PolicyEngine applies the pre-FRA age threshold from January 2015 through August 2023.
+    note: PolicyEngine applies the pre-FRA age threshold from January 2015 through August 2023, and again from October 2030 where the pre-HR1 branch applies after the FRA sunset.
   question: Before FRA, does the statutory over-50 exception start at completed age 51 or follow the CFR's 50-or-older boundary?
   sources:
   - kind: statute
@@ -18978,19 +19105,27 @@ candidates:
   - kind: regulation
     citation: 7 CFR 273.24(c)(1), 2017 edition
     url: https://www.govinfo.gov/content/pkg/CFR-2017-title7-vol4/pdf/CFR-2017-title7-vol4-sec273-24.pdf
+  - kind: statute
+    citation: Public Law 118-5 section 311(b)(2), 137 Stat. 37
+    url: https://www.congress.gov/118/plaws/publ5/PLAW-118publ5.pdf#page=29
+  - kind: regulation
+    citation: 7 CFR 273.24(c)(10), 89 FR 102362, effective January 16, 2025
+    url: https://www.govinfo.gov/content/pkg/FR-2024-12-17/pdf/2024-29072.pdf#page=21
   readings:
     statute: Read age in completed years. The over-50 exception starts at age 51, consistent with the same section's over-15 work requirement starting at 16. A fractional age from 50 inclusive to 51 exclusive remains completed age 50.
-    other: The CFR exempts people age 50 or older, making the 50th birthday sufficient.
+    other: The CFR exempts people age 50 or older, making the 50th birthday sufficient. 7 CFR 273.24(c)(10) restates that age limit for the reversion on October 1, 2030.
   example: A pre-FRA person aged 50 or 50.99 with no other exemption is not age-exempt under the adopted statutory reading, while the CFR reading exempts that person. At age 51 both readings exempt the person. Veteran or homeless status alone supplies no pre-FRA exemption.
   pe_us:
     follows: statute
     code:
     - policyengine_us/parameters/gov/usda/snap/work_requirements/abawd/age_threshold/pre_fra_common_exempted.yaml
+    - policyengine_us/parameters/gov/usda/snap/work_requirements/abawd/fra_exemptions_apply.yaml
     - policyengine_us/variables/gov/usda/snap/eligibility/work_requirements/is_snap_abawd_exempt.py
     prs:
     - https://github.com/PolicyEngine/policyengine-us/pull/10858
+    - https://github.com/PolicyEngine/policyengine-us/pull/11697
   state: ruled
-  note: PolicyEngine reads age in completed years from January 2015 through August 2023. We found the same age wording in the cited provisions in the 2015, 2016 and 2017 editions. People under 18 or aged 51 and older qualify by age. People aged at least 50 and under 51 do not qualify by age. Veteran, homeless or former-foster status alone supplies no pre-FRA exemption. USDA OIG favored consistent treatment of the two age clauses in finding 2. FNS defended its existing CFR interpretation and agreed to review it. PolicyEngine follows the statute for this pre-FRA ruling.
+  note: PolicyEngine reads age in completed years from January 2015 through August 2023. We found the same age wording in the cited provisions in the 2015, 2016 and 2017 editions. People under 18 or aged 51 and older qualify by age. People aged at least 50 and under 51 do not qualify by age. Veteran, homeless or former-foster status alone supplies no pre-FRA exemption. USDA OIG favored consistent treatment of the two age clauses in finding 2. FNS defended its existing CFR interpretation and agreed to review it. PolicyEngine follows the statute for this pre-FRA ruling. The FRA changes cease to have effect on October 1, 2030 (P.L. 118-5 section 311(b)(2)), so a counterfactual without HR1 returns to the same pre-FRA reading from October 2030.
 - id: us:snap-abawd-upper-age-wording
   program: snap
   years:

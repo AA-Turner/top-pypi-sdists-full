@@ -61,6 +61,17 @@ JIT_FLAG_SPECS: dict[str, FlagSpec] = {
         "phase, sets 1. The memory budget still applies either way.",
         _parse_float,
     ),
+    "bake_decode_cells": _spec(
+        "TKV_BAKE_DECODE_CELLS",
+        "",
+        "str",
+        "A bake of the every-boot core: the single-token decode cells to build besides each "
+        'family\'s device-derived static default, as JSON {"<codec vector width>": {"full"|"swa": '
+        "[[tile_tokens, min_blocks, hpw], ...]}} (tkv.runtime.autotune.bake_decode_cells, from "
+        "published split tables). Set, the other race arms are left to the boot whose sweep "
+        "times them; empty = every arm the sweep can time (the full served set).",
+        _parse_str_stripped,
+    ),
     "bake_reservation_dir": _spec(
         "TKV_BAKE_RESERVATION_DIR",
         "",
@@ -163,11 +174,13 @@ JIT_FLAG_SPECS: dict[str, FlagSpec] = {
         "its preprocessed translation units (tkv/kernels/_jit_pp.py) and copy "
         "a build of the same preprocessed text if the share has one, instead "
         "of compiling. Pays off for an edit inside #if branches only some "
-        "variants compile. Measured on three real decode edits it saved "
-        "nothing: decode variants are chosen by templates, and every TU's "
-        "preprocessed text holds every template body. So it is opt-in. Acts "
-        "only with TKV_KERNEL_SHARE_DIR; costs a few seconds of preprocessing "
-        "per content-key miss. 1 = on.",
+        "variants compile (a feature selected by a -D define); an edit to a "
+        "template body every TU holds still compiles. A device-only module "
+        "(tkv/kernels/_devmod.py) preprocesses only when it is about to "
+        "compile, so a plan or another shard's module never pays it. The "
+        "share-filling builders turn it on (served-kernel-compile.yml, "
+        "run_tkv_kernel_artifact_bake.sh). Acts only with "
+        "TKV_KERNEL_SHARE_DIR; costs one preprocessing per compile. 1 = on.",
         _parse_bool,
     ),
     "kernel_share_pp_backfill": _spec(

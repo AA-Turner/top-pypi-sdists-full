@@ -103,8 +103,13 @@ def sync_detailed(
 
      Switch between renewing **automatically** and paying **by hand** (by hand KEEPS the plan: each
     renewal is invoiced ahead with a pay link and no stored card or PayPal agreement is charged; account
-    credit still settles it), and choose the method an automatic renewal uses: `card`, `paypal` or
-    `crypto`.
+    credit still settles it), and choose the method an automatic renewal uses: `card` or `paypal`.
+
+    P6c-026: `crypto` is a preference INSIDE paying by hand, never an automatic charge. `method: crypto`
+    is always stored as `by_hand` whatever `mode` is sent (an older client posting `auto` + `crypto`
+    gets by hand): each renewal is invoiced ahead and the invoice e-mail carries a crypto payment link
+    that opens the order's pay step on crypto. Moving the plan to `auto` with `card` or `paypal` ends
+    the crypto preference.
 
     ⛔⛔ The old provider is cancelled **first** (a PayPal agreement is cancelled at PayPal before the
     plan is unbound; a crypto auto-renew plan is stopped), the paid-until date is kept and **nothing is
@@ -153,8 +158,13 @@ def sync(
 
      Switch between renewing **automatically** and paying **by hand** (by hand KEEPS the plan: each
     renewal is invoiced ahead with a pay link and no stored card or PayPal agreement is charged; account
-    credit still settles it), and choose the method an automatic renewal uses: `card`, `paypal` or
-    `crypto`.
+    credit still settles it), and choose the method an automatic renewal uses: `card` or `paypal`.
+
+    P6c-026: `crypto` is a preference INSIDE paying by hand, never an automatic charge. `method: crypto`
+    is always stored as `by_hand` whatever `mode` is sent (an older client posting `auto` + `crypto`
+    gets by hand): each renewal is invoiced ahead and the invoice e-mail carries a crypto payment link
+    that opens the order's pay step on crypto. Moving the plan to `auto` with `card` or `paypal` ends
+    the crypto preference.
 
     ⛔⛔ The old provider is cancelled **first** (a PayPal agreement is cancelled at PayPal before the
     plan is unbound; a crypto auto-renew plan is stopped), the paid-until date is kept and **nothing is
@@ -198,8 +208,13 @@ async def asyncio_detailed(
 
      Switch between renewing **automatically** and paying **by hand** (by hand KEEPS the plan: each
     renewal is invoiced ahead with a pay link and no stored card or PayPal agreement is charged; account
-    credit still settles it), and choose the method an automatic renewal uses: `card`, `paypal` or
-    `crypto`.
+    credit still settles it), and choose the method an automatic renewal uses: `card` or `paypal`.
+
+    P6c-026: `crypto` is a preference INSIDE paying by hand, never an automatic charge. `method: crypto`
+    is always stored as `by_hand` whatever `mode` is sent (an older client posting `auto` + `crypto`
+    gets by hand): each renewal is invoiced ahead and the invoice e-mail carries a crypto payment link
+    that opens the order's pay step on crypto. Moving the plan to `auto` with `card` or `paypal` ends
+    the crypto preference.
 
     ⛔⛔ The old provider is cancelled **first** (a PayPal agreement is cancelled at PayPal before the
     plan is unbound; a crypto auto-renew plan is stopped), the paid-until date is kept and **nothing is
@@ -246,8 +261,13 @@ async def asyncio(
 
      Switch between renewing **automatically** and paying **by hand** (by hand KEEPS the plan: each
     renewal is invoiced ahead with a pay link and no stored card or PayPal agreement is charged; account
-    credit still settles it), and choose the method an automatic renewal uses: `card`, `paypal` or
-    `crypto`.
+    credit still settles it), and choose the method an automatic renewal uses: `card` or `paypal`.
+
+    P6c-026: `crypto` is a preference INSIDE paying by hand, never an automatic charge. `method: crypto`
+    is always stored as `by_hand` whatever `mode` is sent (an older client posting `auto` + `crypto`
+    gets by hand): each renewal is invoiced ahead and the invoice e-mail carries a crypto payment link
+    that opens the order's pay step on crypto. Moving the plan to `auto` with `card` or `paypal` ends
+    the crypto preference.
 
     ⛔⛔ The old provider is cancelled **first** (a PayPal agreement is cancelled at PayPal before the
     plan is unbound; a crypto auto-renew plan is stopped), the paid-until date is kept and **nothing is

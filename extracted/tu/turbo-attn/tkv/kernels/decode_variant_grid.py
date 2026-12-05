@@ -38,12 +38,14 @@ def decode_pick_axes(
         accept_invariant_pins,
     )
 
+    core = core_cells(vec_size, "swa" if int(sliding_window) > 0 else "full")
     if int(sliding_window) > 0:
-        axes = (
-            swa_compile_axes()
-            if gqa_ratio is None
-            else swa_compile_axes(int(gqa_ratio), int(vec_size))
-        )
+        if core is not None:
+            axes = core
+        elif gqa_ratio is None:
+            axes = swa_compile_axes()
+        else:
+            axes = swa_compile_axes(int(gqa_ratio), int(vec_size))
         picks = {(int(tt), int(mb), int(h)) for tt, mb, h in axes}
         picks.add((int(DEFAULT_TILE_TOKENS), LEGACY_MIN_BLOCKS_PER_SM, 1))
         pins = accept_invariant_pins()
@@ -56,7 +58,9 @@ def decode_pick_axes(
                 for _tt, mb, _h in list(picks)
             }
         return tuple(sorted(picks))
-    if gqa_ratio is None:
+    if core is not None:
+        picks = {(int(tt), int(mb), int(h)) for tt, mb, h in core}
+    elif gqa_ratio is None:
         picks = {(int(tt), int(mb), int(h)) for tt, mb, h in untuned_ladder_cells()}
     else:
         picks = {
@@ -75,6 +79,20 @@ def decode_pick_axes(
         # warp.
         picks |= {(int(pins.tile_tokens), mb, h) for _tt, mb, h in list(picks)}
     return tuple(sorted(picks))
+
+
+def core_cells(vec_size: int, rng: str) -> list[list[int]] | None:
+    """A core bake's tuned cells for this head width and range (``TKV_BAKE_DECODE_CELLS``), or
+    ``None`` outside one: the bake then builds every arm the sweep can time. Inside one, the
+    caller adds each family's static default, so a width no table names still gets its default."""
+    import json
+
+    from tkv.config import tkv_flags
+
+    raw = tkv_flags().bake_decode_cells
+    if not raw:
+        return None
+    return list(json.loads(raw).get(str(int(vec_size)), {}).get(rng, []))
 
 
 def _untuned_fallback_cells(vec_size: int) -> set[tuple[int, int, int]]:
@@ -113,7 +131,6 @@ def single_token_decode_variants(
     vq_mode_k: bool = False,
     vq_mode_v: bool = False,
     include_swa: bool = False,
-    lse_variants: tuple[bool, ...] = (False,),
     aging_variants: tuple[bool, ...] = (False,),
     ring: bool = False,
     softcap: float = 0.0,
@@ -141,48 +158,45 @@ def single_token_decode_variants(
     sh, rc, pf = resolve_decode_variant_flags(vec_size)
     out: list[dict[str, Any]] = []
     for rg in ring_builds(ring):
-        for lse in lse_variants:
-            for ag in aging_variants:
-                for tt, mb, hpw in decode_pick_axes(
-                    vec_size,
-                    gqa_ratio=gqa_ratio,
-                    emit_aging_scores=bool(ag),
-                    fuse_q_rot=bool(fuse_q_rot),
-                ):
-                    out.append(
-                        {
-                            **common,
-                            "range_policy": _RANGE_FULL,
-                            "emit_aging_scores": bool(ag),
-                            "emit_lse": bool(lse),
-                            "tile_tokens": int(tt),
-                            "min_blocks_per_sm": int(mb),
-                            "hpw": int(hpw),
-                            "smem_half": int(sh),
-                            "reduce_nchunk": int(rc),
-                            "prefetch": int(pf),
-                            "ring": int(rg),
-                        }
-                    )
-            if not include_swa:
-                continue
-            swa_sh, swa_rc, swa_pf = swa_decode_variant_flags()
-            for tt, mb, hpw in decode_pick_axes(vec_size, sliding_window=1, gqa_ratio=gqa_ratio):
+        for ag in aging_variants:
+            for tt, mb, hpw in decode_pick_axes(
+                vec_size,
+                gqa_ratio=gqa_ratio,
+                emit_aging_scores=bool(ag),
+                fuse_q_rot=bool(fuse_q_rot),
+            ):
                 out.append(
                     {
                         **common,
-                        "range_policy": _RANGE_SWA,
-                        "emit_aging_scores": False,
-                        "emit_lse": bool(lse),
+                        "range_policy": _RANGE_FULL,
+                        "emit_aging_scores": bool(ag),
                         "tile_tokens": int(tt),
                         "min_blocks_per_sm": int(mb),
                         "hpw": int(hpw),
-                        "smem_half": int(swa_sh),
-                        "reduce_nchunk": int(swa_rc),
-                        "prefetch": int(swa_pf),
+                        "smem_half": int(sh),
+                        "reduce_nchunk": int(rc),
+                        "prefetch": int(pf),
                         "ring": int(rg),
                     }
                 )
+        if not include_swa:
+            continue
+        swa_sh, swa_rc, swa_pf = swa_decode_variant_flags()
+        for tt, mb, hpw in decode_pick_axes(vec_size, sliding_window=1, gqa_ratio=gqa_ratio):
+            out.append(
+                {
+                    **common,
+                    "range_policy": _RANGE_SWA,
+                    "emit_aging_scores": False,
+                    "tile_tokens": int(tt),
+                    "min_blocks_per_sm": int(mb),
+                    "hpw": int(hpw),
+                    "smem_half": int(swa_sh),
+                    "reduce_nchunk": int(swa_rc),
+                    "prefetch": int(swa_pf),
+                    "ring": int(rg),
+                }
+            )
     if relbias:
         # The per-distance form is a build of its own (relbias=2): a deployment warms both forms.
         out += [{**v, "relbias": 2} for v in out]
@@ -205,7 +219,6 @@ def single_token_decode_names(
                 v_bw,
                 range_policy=v["range_policy"],
                 emit_aging_scores=v["emit_aging_scores"],
-                emit_lse=v["emit_lse"],
                 fuse_q_rot=v["fuse_q_rot"],
                 fuse_oscar_q=v["fuse_oscar_q"],
                 fuse_oscar_out=v["fuse_oscar_out"],

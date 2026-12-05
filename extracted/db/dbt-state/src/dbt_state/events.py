@@ -2,34 +2,20 @@ from __future__ import annotations
 
 import typing as t
 
-try:
-    from dbt.adapters.events import types
-    from dbt_common.events.base_types import EventMsg as EventMsg
-    from dbt_common.events.event_manager import IEventManager
-    from dbt_common.events.functions import fire_event as dbt_fire_event
-    from dbt_common.events.types import Formatting as Formatting
-except ImportError:
-    from dbt.events import types
-    from dbt.events.base_types import EventMsg as EventMsg  # type: ignore[import-untyped]
-    from dbt.events.eventmgr import IEventManager  # type: ignore[import-untyped]
-    from dbt.events.functions import fire_event as dbt_fire_event  # type: ignore[import-untyped]
-
-    Formatting = None  # type: ignore[assignment]
+from dbt.adapters.events import types
+from dbt_common.events.base_types import EventMsg as EventMsg
+from dbt_common.events.event_manager import IEventManager
+from dbt_common.events.functions import fire_event as dbt_fire_event
+from dbt_common.events.types import Formatting as Formatting
 
 ADAPTER_NAME = "State"
 CALLBACKS_BY_ID: t.Dict[str, t.Callable[[EventMsg], None]] = {}
 
 
 def _get_event_manager() -> IEventManager:
-    try:
-        from dbt_common.events.event_manager_client import get_event_manager
+    from dbt_common.events.event_manager_client import get_event_manager
 
-        return get_event_manager()
-    except ImportError:
-        # dbt 1.7
-        from dbt.events.functions import EVENT_MANAGER  # ty: ignore[unresolved-import]
-
-        return EVENT_MANAGER
+    return get_event_manager()
 
 
 class AdapterErrorDowngrader:
@@ -133,8 +119,7 @@ def fire_debug_event(base_msg: str, *args: t.Any) -> None:
 
 
 def fire_formatting(msg: str = "") -> None:
-    if Formatting is not None:
-        dbt_fire_event(Formatting(msg))  # ty: ignore[invalid-argument-type]
+    dbt_fire_event(Formatting(msg))  # ty: ignore[invalid-argument-type]
 
 
 def fire_event(level: str, base_msg: str, *args: t.Any) -> None:
@@ -167,5 +152,4 @@ def register_callback(id: str, callback: t.Callable[[EventMsg], None]) -> None:
 
     CALLBACKS_BY_ID[id] = callback
 
-    # note: EventManager.add_callback() does not exist in dbt 1.7
-    manager.callbacks.append(callback)
+    manager.add_callback(callback)

@@ -453,8 +453,6 @@ class TargetNamespace:
         Fetch a Target.com product by URL and get title, price, brand, rating,
         description, and images in one normalized response.
 
-        Price: $0.00085 per request.
-
         Example:
             res = client.target.product(url="https://www.target.com/p/mr-coffee-12c-programmable-drip-coffee-maker-stainless-steel-finish/-/A-91863920")
         """
@@ -475,8 +473,6 @@ class TargetNamespace:
         first or by helpfulness or rating: rating, title, text, date, reviewer, and
         verified-purchase badge.
 
-        Price: $0.00085 per request.
-
         Example:
             res = client.target.reviews(url="https://www.target.com/p/mr-coffee-12c-programmable-drip-coffee-maker-stainless-steel-finish/-/A-91863920")
         """
@@ -496,8 +492,6 @@ class TargetNamespace:
         Search Target.com by keyword with optional sort, price-range, and page
         filters and get title, price, rating, and brand for each product in one
         normalized response.
-
-        Price: $0.00085 per request.
 
         Example:
             res = client.target.search(query="coffee maker")
@@ -525,8 +519,6 @@ class AsyncTargetNamespace:
         Fetch a Target.com product by URL and get title, price, brand, rating,
         description, and images in one normalized response.
 
-        Price: $0.00085 per request.
-
         Example:
             res = client.target.product(url="https://www.target.com/p/mr-coffee-12c-programmable-drip-coffee-maker-stainless-steel-finish/-/A-91863920")
         """
@@ -547,8 +539,6 @@ class AsyncTargetNamespace:
         first or by helpfulness or rating: rating, title, text, date, reviewer, and
         verified-purchase badge.
 
-        Price: $0.00085 per request.
-
         Example:
             res = client.target.reviews(url="https://www.target.com/p/mr-coffee-12c-programmable-drip-coffee-maker-stainless-steel-finish/-/A-91863920")
         """
@@ -568,8 +558,6 @@ class AsyncTargetNamespace:
         Search Target.com by keyword with optional sort, price-range, and page
         filters and get title, price, rating, and brand for each product in one
         normalized response.
-
-        Price: $0.00085 per request.
 
         Example:
             res = client.target.search(query="coffee maker")

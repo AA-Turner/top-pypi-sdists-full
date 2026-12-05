@@ -358,6 +358,7 @@ class Specs(APIResource):
     sort: str | None | Omit = omit,
     order: Literal["asc", "desc"] | Omit = omit,
     search: str | None | Omit = omit,
+    include_build_error: bool | Omit = omit,
     extra_headers: Headers | None = None,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
@@ -366,6 +367,8 @@ class Specs(APIResource):
     """List the caller's organization-scoped spec runtimes.
 
     Args:
+      include_build_error: Look up safe failure summaries for failed Modal builds on this page.
+
       extra_headers: Send extra headers
 
       extra_query: Add additional query parameters to the request
@@ -385,6 +388,7 @@ class Specs(APIResource):
             "sort": sort,
             "order": order,
             "search": search,
+            "include_build_error": include_build_error,
           }
         ),
         extra_headers=extra_headers,

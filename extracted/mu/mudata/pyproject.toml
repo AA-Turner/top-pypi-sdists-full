@@ -6,7 +6,7 @@ requires = [ "hatch-vcs", "hatchling" ]
 name = "mudata"
 description = "Multimodal data"
 readme = "README.md"
-license = { file = "LICENSE" }
+license = "BSD-3-Clause"
 maintainers = [
   { name = "Danila Bredikhin", email = "danila@stanford.edu" },
   { name = "Ilia Kats", email = "i.kats@dkfz-heidelberg.de" },
@@ -23,37 +23,37 @@ classifiers = [
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
   "Topic :: Scientific/Engineering :: Bio-Informatics",
+  "Typing :: Typed",
 ]
 dynamic = [ "version" ]
 dependencies = [
   "anndata>=0.11",
   "h5py",
+  "legacy-api-wrap",
   "numpy",
+  "packaging>=24.2",
   "pandas>=1.4",
   "scipy",
-  "scverse-misc[settings]>=0.1.1",
+  "scverse-misc[settings]>=0.1.5",
   # for debug logging (referenced from the issue template)
   "session-info2",
 ]
 optional-dependencies.io = [ "fsspec", "zarr" ]
 # https://docs.pypi.org/project_metadata/#project-urls
-urls.Documentation = "https://mudata.readthedocs.io/"
+urls.Documentation = "https://mudata.scverse.org/"
 urls.Homepage = "https://muon.scverse.org"
 urls.Source = "https://github.com/scverse/mudata"
+entry-points."anndata.acc".mudata = "mudata.acc:A"
 
 [dependency-groups]
-dev = [
-  "mudata[io]",
-  "prek",
-  "twine>=4.0.2",
-]
+dev = [ "mudata[io]", "prek", "twine>=4.0.2" ]
 test = [
   "coverage>=7.10",
   "fast-array-utils>=1.2.3", # for anndata.tests.helpers
   "jsonschema",
   "mudata[io]",
-  "packaging",
   "pytest",
   "referencing"
 ]
@@ -63,28 +63,40 @@ doc = [
   "ipykernel",
   "ipython",
   "mudata[io]",
-  "myst-nb>=1.1",
   "pandas",
+  "scverse-doc[full]>=0.4",
   "scverse-misc[sphinx]>=0.1.1",
   "sphinx>=8.1",
   "sphinx-autodoc-typehints",
-  "sphinx-book-theme>=1",
-  "sphinx-copybutton",
-  "sphinx-design",
-  "sphinxcontrib-bibtex>=1",
-  "sphinxcontrib-katex",
-  "sphinxext-opengraph"
+  "sphinxcontrib-bibtex>=1"
+]
+typecheck = [
+  "anndata @ git+https://github.com/scverse/anndata@main",
+  "cupy-stubs",
+  "mypy",
+  "pandas-stubs",
+  "scipy-stubs",
+  "types-jsonschema"
 ]
 
 [tool.hatch]
 version.source = "vcs"
 build.hooks.vcs.version-file = "src/mudata/_version.py"
+build.targets.sdist.exclude = [ "/docs", "/tests" ]
 envs.default.installer = "uv"
 envs.default.dependency-groups = [ "dev" ]
 envs.docs.scripts.build = "sphinx-build -M html docs docs/_build {args}"
 envs.docs.scripts.clean = "git clean -fdX -- {args:docs}"
 envs.docs.scripts.open = "python -m webbrowser -t docs/_build/html/index.html"
 envs.docs.dependency-groups = [ "doc" ]
+envs.hatch-check-code.dependencies = [ "prek" ]
+envs.hatch-check-code.scripts.lint-check = "echo 'try `hatch check code --fix`'; false"
+envs.hatch-check-code.scripts.lint-fix = "prek run -a --no-group=format --no-group=typecheck"
+envs.hatch-check-fmt.dependencies = [ "prek" ]
+envs.hatch-check-fmt.scripts.format-check = "echo 'try `hatch check fmt --fix`'; false"
+envs.hatch-check-fmt.scripts.format-fix = "prek run -a --group=format --no-group=typecheck"
+envs.hatch-check-types.scripts.check = [ "mypy" ]
+envs.hatch-check-types.dependency-groups = [ "typecheck", "test" ]
 envs.hatch-test.matrix = [
   # Test the lowest and highest supported Python versions with normal deps
   { deps = [ "stable" ], python = [ "3.12", "3.14" ] },
@@ -103,8 +115,8 @@ line-length = 120
 src = [ "src" ]
 extend-include = [ "*.ipynb" ]
 format.skip-magic-trailing-comma = true
-format.exclude = [ "*.ipynb" ]
 format.docstring-code-format = true
+format.exclude = [ "*.ipynb" ]
 lint.select = [
   "B",      # flake8-bugbear
   "BLE",    # flake8-blind-except
@@ -140,6 +152,22 @@ lint.per-file-ignores."docs/notebooks/*" = [ "D", "F403", "F405" ]
 lint.per-file-ignores."tests/*" = [ "D" ]
 lint.pydocstyle.convention = "numpy"
 
+[tool.mypy]
+files = [ "src", "tests" ]
+warn_redundant_casts = true
+
+# Dependencies without a py.typed marker whose source mypy can follow.
+[[tool.mypy.overrides]]
+module = [
+  "h5py.*",
+]
+follow_untyped_imports = true
+
+# Dependencies that ship no type information (absent or `Incomplete` annotations).
+[[tool.mypy.overrides]]
+module = [ "fsspec.*" ]
+ignore_missing_imports = true
+
 [tool.pytest]
 addopts = [
   "--import-mode=importlib", # allow using test files with same name
@@ -157,11 +185,11 @@ strict = true
 testpaths = [ "tests" ]
 
 [tool.coverage]
+run.source = [ "mudata" ]
 run.omit = [
   "**/test_*.py",
 ]
 run.patch = [ "subprocess" ]
-run.source = [ "mudata" ]
 
 [tool.cruft]
 skip = [

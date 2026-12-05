@@ -643,6 +643,12 @@ class MarketHoursState(IntEnum):
     POST_MARKET = 3
     """The market is open, but after normal trading hours (3)"""
 
+    OVERNIGHT = 4
+    """
+    The market is open in its overnight session, which is extended market hours
+    and belongs to the trade date of the regular trading hours that follow it (4)
+    """
+
 
 class MarketHoursSegment(System.Object):
     """Represents the state of an exchange during a specified time range"""
@@ -3086,7 +3092,7 @@ class MarketHoursDatabase(QuantConnect.Securities.BaseSecurityDatabase[QuantConn
     @staticmethod
     def from_file(path: str) -> QuantConnect.Securities.MarketHoursDatabase:
         """
-        Reads the specified file as a market hours database instance
+        Reads the specified file as a market hours database instance, in any of its format versions
         
         :param path: The market hours database file path
         :returns: A new instance of the MarketHoursDatabase class.

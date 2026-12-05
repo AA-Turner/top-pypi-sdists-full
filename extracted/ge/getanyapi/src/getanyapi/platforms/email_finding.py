@@ -709,8 +709,6 @@ class EmailFindingNamespace:
         Find a professional email from a person's name and company domain or company
         name.
 
-        Price: $0.0312 per request.
-
         Example:
             res = client.email_finding.dropleads(companyDomain="apollo.io", firstName="Tim", lastName="Zheng")
         """
@@ -730,8 +728,6 @@ class EmailFindingNamespace:
         Count how many contacts a company domain has, split by personal and generic
         mailboxes and broken down by department and seniority. Scope a domain
         cheaply before paying per contact.
-
-        Price: $0.001 per request.
 
         Example:
             res = client.email_finding.hunter_count(domain="stripe.com")
@@ -753,8 +749,6 @@ class EmailFindingNamespace:
         filtered by job title, seniority or department. Priced per returned contact,
         so limit is the cost control.
 
-        Price: $0.025 per request.
-
         Example:
             res = client.email_finding.hunter_domain(domain="stripe.com", limit=2, type_="personal")
         """
@@ -774,8 +768,6 @@ class EmailFindingNamespace:
         Find a professional email from a person and company through the durable
         Request lifecycle.
 
-        Price: $0.0168 per request.
-
         Example:
             res = client.email_finding.icypeas(domainOrCompany="apollo.io", firstname="Tim", lastname="Zheng")
         """
@@ -792,11 +784,9 @@ class EmailFindingNamespace:
     ) -> RunResult[EmailFindingQuickenrichData]:
         """Email Finding - QuickEnrich
 
-        Find a work email from a LinkedIn profile, or from a company domain plus a
-        name. Coverage is strongest for small and local businesses and thin for
-        large technology employers.
-
-        Price: $0.0072 per request.
+        Find a person's work email from their name and company domain, or from a
+        LinkedIn profile URL. Coverage is strongest for small and local businesses
+        and thin for large technology employers.
 
         Example:
             res = client.email_finding.quickenrich(companyDomain="southmemphisfence.com", firstName="Warren", lastName="Price")
@@ -817,8 +807,6 @@ class EmailFindingNamespace:
         Find a person's work email at a company domain from their name, with
         ZeroBounce's confidence in the guess.
 
-        Price: $0.6552 per request.
-
         Example:
             res = client.email_finding.zerobounce(domain="hubspot.com", firstName="Dharmesh", lastName="Shah")
         """
@@ -838,8 +826,6 @@ class EmailFindingNamespace:
         Read the email address format a company domain uses, with every alternative
         format ZeroBounce has seen and how confident it is in each. Use it to build
         addresses for a whole account at once.
-
-        Price: $0.6552 per request.
 
         Example:
             res = client.email_finding.zerobounce_domain(domain="hubspot.com")
@@ -867,8 +853,6 @@ class AsyncEmailFindingNamespace:
         Find a professional email from a person's name and company domain or company
         name.
 
-        Price: $0.0312 per request.
-
         Example:
             res = client.email_finding.dropleads(companyDomain="apollo.io", firstName="Tim", lastName="Zheng")
         """
@@ -888,8 +872,6 @@ class AsyncEmailFindingNamespace:
         Count how many contacts a company domain has, split by personal and generic
         mailboxes and broken down by department and seniority. Scope a domain
         cheaply before paying per contact.
-
-        Price: $0.001 per request.
 
         Example:
             res = client.email_finding.hunter_count(domain="stripe.com")
@@ -911,8 +893,6 @@ class AsyncEmailFindingNamespace:
         filtered by job title, seniority or department. Priced per returned contact,
         so limit is the cost control.
 
-        Price: $0.025 per request.
-
         Example:
             res = client.email_finding.hunter_domain(domain="stripe.com", limit=2, type_="personal")
         """
@@ -932,8 +912,6 @@ class AsyncEmailFindingNamespace:
         Find a professional email from a person and company through the durable
         Request lifecycle.
 
-        Price: $0.0168 per request.
-
         Example:
             res = client.email_finding.icypeas(domainOrCompany="apollo.io", firstname="Tim", lastname="Zheng")
         """
@@ -950,11 +928,9 @@ class AsyncEmailFindingNamespace:
     ) -> RunResult[EmailFindingQuickenrichData]:
         """Email Finding - QuickEnrich
 
-        Find a work email from a LinkedIn profile, or from a company domain plus a
-        name. Coverage is strongest for small and local businesses and thin for
-        large technology employers.
-
-        Price: $0.0072 per request.
+        Find a person's work email from their name and company domain, or from a
+        LinkedIn profile URL. Coverage is strongest for small and local businesses
+        and thin for large technology employers.
 
         Example:
             res = client.email_finding.quickenrich(companyDomain="southmemphisfence.com", firstName="Warren", lastName="Price")
@@ -975,8 +951,6 @@ class AsyncEmailFindingNamespace:
         Find a person's work email at a company domain from their name, with
         ZeroBounce's confidence in the guess.
 
-        Price: $0.6552 per request.
-
         Example:
             res = client.email_finding.zerobounce(domain="hubspot.com", firstName="Dharmesh", lastName="Shah")
         """
@@ -996,8 +970,6 @@ class AsyncEmailFindingNamespace:
         Read the email address format a company domain uses, with every alternative
         format ZeroBounce has seen and how confident it is in each. Use it to build
         addresses for a whole account at once.
-
-        Price: $0.6552 per request.
 
         Example:
             res = client.email_finding.zerobounce_domain(domain="hubspot.com")

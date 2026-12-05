@@ -155,6 +155,8 @@ from sqlbuild.compiler.compile.types import FunctionLanguage
 from sqlbuild.diagnostics.main.log_sql import log_sql
 from sqlbuild.spec.contracts.constants import DEFAULT_SEED_CSV_SETTINGS
 
+_LOGGER: logging.Logger = logging.getLogger("sqlbuild.adapter.databricks")
+
 
 class DatabricksAdapter(
     MicrobatchMixin,
@@ -1236,7 +1238,7 @@ class DatabricksAdapter(
     def _execute(self, *, connection: _DatabricksConnection, sql: str) -> Any:
         """Execute a SQL statement against a Databricks connection."""
 
-        log_sql(logger=logging.getLogger("sqlbuild.adapter.databricks"), sql=sql)
+        log_sql(logger=_LOGGER, sql=sql)
         return connection.execute(sql)
 
     def query(self, *, connection: Any, sql: str, limit: int | None) -> QueryResult:
@@ -1593,6 +1595,11 @@ class DatabricksAdapter(
         """Databricks does not require aliases for derived table factors."""
 
         return False
+
+    def render_seed_column_type(self, column_type: str) -> str:
+        """Seed columns load as their declared type."""
+
+        return column_type
 
     def render_set_difference_operator(self) -> str:
         return "EXCEPT"

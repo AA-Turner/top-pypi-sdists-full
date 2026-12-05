@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: music_assistant_client
-Version: 1.8.1
+Version: 1.9.0
 Summary: Music Assistant Client
 Author-email: The Music Assistant Authors <music_assistant@users.noreply.github.com>
 License: Apache-2.0
@@ -15,7 +15,7 @@ Requires-Python: >=3.13
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: aiohttp>=3.8.6
-Requires-Dist: music_assistant_models==1.1.242
+Requires-Dist: music_assistant_models==1.1.257
 Requires-Dist: orjson>=3.9
 Provides-Extra: test
 Requires-Dist: codespell==2.4.3; extra == "test"
@@ -27,7 +27,7 @@ Requires-Dist: pytest==9.2.0; extra == "test"
 Requires-Dist: pytest-asyncio==1.5.0; extra == "test"
 Requires-Dist: pytest-cov==7.1.0; extra == "test"
 Requires-Dist: tomli==2.5.0; extra == "test"
-Requires-Dist: ruff==0.17.5; extra == "test"
+Requires-Dist: ruff==0.17.6; extra == "test"
 Dynamic: license-file
 
 # Music Assistant Client
@@ -160,6 +160,7 @@ The client provides several controllers for interacting with different aspects o
 - **`client.players`** - Player control and information
 - **`client.player_queues`** - Queue management for players
 - **`client.config`** - Server configuration management
+- **`client.statistics`** - Listening statistics (play history, top items, plays over time, etc.)
 
 ## Example Usage
 

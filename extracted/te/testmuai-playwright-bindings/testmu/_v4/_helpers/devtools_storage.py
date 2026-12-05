@@ -53,6 +53,7 @@ def devtools_storage_query(
     """Execute LLM-generated code against storage store. Shares pool."""
     data = dict(storage_store._data) if hasattr(storage_store, '_data') else storage_store.all()
     try:
+        _net._ensure_worker()
         future = _net._executor.submit(_run_storage_worker, code, data)
         tag, val = future.result(timeout=timeout_sec)
     except concurrent.futures.TimeoutError:

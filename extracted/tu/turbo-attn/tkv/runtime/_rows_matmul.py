@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import math
+
 import torch
 import triton
 import triton.language as tl
@@ -59,8 +61,19 @@ def _rows_mm_kernel(
     )
 
 
-def rows_matmul(x: torch.Tensor, w: torch.Tensor) -> torch.Tensor:
-    "Multiply rows of `x` by a shared or per-head matrix `w`."
+def _destination(out: torch.Tensor | None, shape: tuple[int, ...], x: torch.Tensor) -> torch.Tensor:
+    "The buffer the product lands in: the caller's `out` viewed at the kernel's flat shape, else a new one."
+    if out is None:
+        return torch.empty(*shape, dtype=x.dtype, device=x.device)
+    if out.dtype != x.dtype or out.numel() != math.prod(shape) or not out.is_contiguous():
+        raise ValueError(
+            f"rows_matmul: out {tuple(out.shape)} {out.dtype} cannot hold {shape} {x.dtype}"
+        )
+    return out.view(*shape)
+
+
+def rows_matmul(x: torch.Tensor, w: torch.Tensor, out: torch.Tensor | None = None) -> torch.Tensor:
+    "Multiply rows of `x` by a shared or per-head matrix `w`, into `out` when given (contiguous, the result's shape)."
     if x.dtype != w.dtype:
         raise TypeError(f"rows_matmul: x is {x.dtype} but w is {w.dtype}")
     w = w.contiguous()
@@ -72,7 +85,7 @@ def rows_matmul(x: torch.Tensor, w: torch.Tensor) -> torch.Tensor:
         n = w.shape[1]
         flat = x.reshape(-1, k)
         rows, heads = flat.shape[0], 1
-        out = torch.empty(rows, n, dtype=x.dtype, device=x.device)
+        out = _destination(out, (rows, n), x)
         sx_m, sx_h, sw_h, so_m, so_h = k, 0, 0, n, 0
         result_shape = (*x.shape[:-1], n)
     elif w.dim() == 3:
@@ -82,7 +95,7 @@ def rows_matmul(x: torch.Tensor, w: torch.Tensor) -> torch.Tensor:
             )
         n = w.shape[2]
         rows, heads = x.shape[0], x.shape[1]
-        out = torch.empty(rows, heads, n, dtype=x.dtype, device=x.device)
+        out = _destination(out, (rows, heads, n), x)
         sx_m, sx_h, sw_h, so_m, so_h = heads * k, k, k * n, heads * n, n
         flat = x
         result_shape = (rows, heads, n)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
 import enum
 import functools
 import inspect
@@ -109,13 +110,23 @@ from bitfab.replay import replay as _run_replay
 from bitfab.replay_branch import DbBranchOptions, ReplayBranch
 from bitfab.replay_interrupt import ReplayInterrupt
 from bitfab.sandbox import (
+    POSTGRES_SANDBOX_NAME,
     SANDBOX_FIXTURE_PREFIX,
     SANDBOX_SESSION_KEY,
     Sandbox,
+    SandboxSession,
+    SandboxStartCtx,
     is_live_sandbox,
+    is_sandbox_off,
+    seeding_session,
 )
-from bitfab.sandbox_modes import SandboxModeSetting
-from bitfab.sandbox_stores import SandboxStoresClient
+from bitfab.sandbox_modes import (
+    SANDBOX_RECORDING_CONTEXT_KEY,
+    SandboxModeSetting,
+    SandboxSetting,
+    resolve_client_sandboxes,
+)
+from bitfab.sandbox_stores import SandboxStoresClient, write_sandbox_stores
 from bitfab.selective_replay import SelectiveReplayOptions, json_fingerprint
 from bitfab.serialize import (
     exceeds_readable_budget,
@@ -150,6 +161,7 @@ from bitfab.warn_once import warn_once
 
 if TYPE_CHECKING:
     from bitfab.langgraph_integration import BitfabLangGraphIntegration
+    from bitfab.livekit_agents import BitfabLiveKitIntegration
 
 # Cap on the human-readable input/output JSON size sent to the server.
 # Mirrors _MAX_SERIALIZED_BYTES in serialize.py, which is the whole-span budget:
@@ -198,6 +210,7 @@ def _integration_names_from_env(name: str, known: frozenset[str]) -> set[str]:
 
 def resolve_integrations(
     integrations: Mapping[str, bool | str] | None,
+    recorded_by_sandboxes: Collection[str] = (),
 ) -> tuple[frozenset[str], frozenset[str]]:
     known = KNOWN_INTEGRATIONS
     in_code = dict(integrations or {})
@@ -220,6 +233,8 @@ def resolve_integrations(
     disabled: set[str] = set()
     off_by_default: set[str] = set()
     for name in known:
+        if name in recorded_by_sandboxes:
+            continue
         if name in in_code:
             if not in_code[name]:
                 disabled.add(name)
@@ -1301,7 +1316,7 @@ def postgres_sandbox_url(*, env_key: str = "DATABASE_URL") -> str | None:
     """The connection string your database client should use right now.
 
     Inside a replay item with the Postgres sandbox on
-    (``sandbox_modes={"postgres": True}`` or ``db_branch``), this is the
+    (``sandboxes={"postgres": True}`` or ``db_branch``), this is the
     sandbox: a copy of your database as it stood when the original trace ran.
     Everywhere else, in production and in a replay without the sandbox, it is
     the environment variable named by ``env_key``::
@@ -1433,6 +1448,48 @@ class CapturedSpan(TypedDict):
     endedAt: str | None
 
 
+def _seed_sandboxes(sandboxes: Sequence[Sandbox] | None) -> list[Sandbox]:
+    chosen = [sandbox for sandbox in sandboxes or [] if not is_sandbox_off(sandbox)]
+    names = [sandbox.name for sandbox in chosen]
+    if POSTGRES_SANDBOX_NAME in names:
+        raise ValueError(
+            "seed_trace cannot run the postgres sandbox: it answers queries "
+            "against the database branch a replay leases, and seeding leases none."
+        )
+    repeated = sorted({name for name in names if names.count(name) > 1})
+    if repeated:
+        raise ValueError(
+            f"sandboxes has more than one sandbox named {', '.join(repeated)}."
+        )
+    return chosen
+
+
+def _no_recorded_spans(_name: Any) -> list[Any]:
+    return []
+
+
+def _seed_sandbox_session(
+    client: Any, sandboxes: list[Sandbox], started_at: str
+) -> SandboxSession:
+    def make_start_ctx(sandbox: Sandbox) -> SandboxStartCtx:
+        return SandboxStartCtx(
+            name=sandbox.name,
+            original_trace_id=None,
+            trace_started_at=started_at,
+            attempt=0,
+            recorded_state=None,
+            load_recorded_spans=_no_recorded_spans,
+        )
+
+    return SandboxSession(
+        sandboxes=sandboxes,
+        client=client,
+        make_start_ctx=make_start_ctx,
+        trace_started_at=started_at,
+        keep_start_states=True,
+    )
+
+
 _SEED_INSIDE_RUNNING_LOOP = (
     "seed_trace('{key}', ...) was called from inside a running event loop. It "
     "runs the function to completion on its own loop, so call it from "
@@ -1469,6 +1526,7 @@ class Bitfab:
         integrations: Mapping[str, bool | str] | None = None,
         enabled: bool | None = None,
         include_packages: Collection[str] | None = None,
+        sandboxes: Mapping[str, SandboxSetting] | None = None,
     ):
         """Initialize the Bitfab client.
 
@@ -1559,6 +1617,32 @@ class Bitfab:
                 code is recorded, not the packages it depends on. Raises
                 ValueError for a Bitfab package and TypeError for a single
                 string.
+            sandboxes: The sandbox mode each outside service replays in, keyed
+                by service (``"gmail"``, ``"github"``, ``"slack"``,
+                ``"linear"``, ``"postgres"``). Setting a mode also turns that
+                service's recording on and records only what the mode needs
+                on the original run: ``{"gmail": "recorded"}`` records every
+                Gmail call with Google's reply, while
+                ``{"gmail": "read-real-write-fake"}`` records each call
+                without its content plus the accounts the run used (address
+                and which credential, never a token). Each value is a mode
+                name; ``True`` for the mode the service runs in when left out
+                (Gmail ``"recorded"``, GitHub and Slack
+                ``"read-real-write-fake"``, Linear ``"test-read-whole-object"``,
+                Postgres ``"neon-branch"``); ``False`` to turn its sandbox off
+                and record nothing for it; a built sandbox such as
+                ``slack_sandbox(token=...)``; or ``{"mode": ..., "record":
+                "every-mode"}`` to record what every mode of the service
+                needs, so a replay can pick any of them. Every replay runs
+                each service in this mode unless its own ``sandboxes`` names
+                the service. Each trace notes the modes its recording
+                supports, and a replay item asking for another mode fails
+                before it runs. None (default) or a service left out: read
+                ``BITFAB_SANDBOXES`` (``gmail=recorded,slack=read-real-write-fake``)
+                for it, and otherwise record only what ``integrations`` turns
+                on and replay in the built-in default. Raises ValueError for
+                an unknown service or mode, and when ``integrations`` turns a
+                service off that this sets a mode for.
         """
         if enabled is not None:
             warn_once(
@@ -1578,10 +1662,17 @@ class Bitfab:
         self._capture_enabled_in_code = capture_enabled
         self._capture_enabled_from_env: bool | None = None
         self._strict = strict
+        client_sandboxes = resolve_client_sandboxes(
+            sandboxes,
+            [name for name, on in (integrations or {}).items() if on is False],
+        )
+        self._sandboxes = client_sandboxes.replay
+        self._sandbox_recording_needs = client_sandboxes.recording_needs()
+        self._sandbox_recording_note = client_sandboxes.note()
         (
             self._disabled_integrations,
             self._integrations_off_by_default,
-        ) = resolve_integrations(integrations)
+        ) = resolve_integrations(integrations, client_sandboxes.recording)
         self._integration_modes = resolve_integration_modes(integrations)
         self._patched_integrations = (
             provider_calls.INTEGRATION_NAMES - self._disabled_integrations
@@ -2105,6 +2196,62 @@ class Bitfab:
             get_active_span_context=_active_span_context,
         )
 
+    def get_retell_integration(
+        self,
+        trace_function_key: str,
+        *,
+        retell_client: Any = None,
+        mock_tools_on_replay: bool | list[str] | tuple[str, ...] = True,
+    ):
+        """Get experimental recording and per-turn replay for Retell.ai voice agents.
+
+        Retell runs a Retell LLM or conversation flow agent on its own
+        servers, so a call is recorded once it ends:
+        ``integration.record_call(call)`` records each agent turn as one
+        replayable trace under this key, with the conversation before the
+        turn kept on its root. ``integration.run_turn(agent_version=...)``
+        returns the function to replay, which produces one recorded turn again
+        through Retell's playground completion. This API may change before it
+        is stable.
+
+        Example::
+
+            from retell import Retell
+
+            retell = Retell(api_key=os.environ["RETELL_API_KEY"])
+            integration = client.get_retell_integration(
+                "retell-turn", retell_client=retell
+            )
+            integration.record_call(retell.call.retrieve(call_id))
+
+            client.replay(
+                "retell-turn",
+                integration.run_turn(agent_version=12),
+                code_change="skip",
+            )
+
+        Args:
+            trace_function_key: Groups traces under this key in Bitfab
+            retell_client: The ``retell.Retell`` or ``retell.AsyncRetell``
+                client replay calls. Omitted, one is built from
+                ``RETELL_API_KEY`` on first replay (``pip install
+                'bitfab-py[retell]'``). Recording never calls Retell.
+            mock_tools_on_replay: ``True`` answers every tool call on replay
+                with its recorded result without reaching the real tool,
+                ``False`` lets them all reach the real tool, and a list or
+                tuple of tool names mocks only those tools. A mocked tool call
+                with no recorded result fails the replay item.
+        """
+        from bitfab.retell import BitfabRetellIntegration
+
+        self._prepare_framework_integration()
+        return BitfabRetellIntegration(
+            client=self,
+            trace_function_key=trace_function_key,
+            retell_client=retell_client,
+            mock_tools_on_replay=mock_tools_on_replay,
+        )
+
     def get_langgraph_callback_handler(self, trace_function_key: str):
         """Get a LangGraph/LangChain callback handler for tracing.
 
@@ -2216,6 +2363,48 @@ class Bitfab:
             mock_tools_on_replay=mock_tools_on_replay,
         )
 
+    def get_livekit_integration(
+        self,
+        trace_function_key: str,
+        *,
+        mock_tools_on_replay: bool | list[str] | tuple[str, ...] = True,
+    ) -> BitfabLiveKitIntegration:
+        """Get experimental tracing and per-turn replay for LiveKit Agents.
+
+        ``integration.instrument(session)`` traces an ``AgentSession``: each
+        user turn records one replayable trace under this key, with the
+        agent's LLM calls and tool calls beneath it and the conversation
+        before the turn kept on its root. ``integration.run_turn(build_session=...,
+        build_agent=...)`` is the replay registry entry point that runs one
+        recorded turn again through your own session and agent. Requires
+        ``livekit-agents`` 1.6.10 or later (``pip install 'bitfab-py[livekit]'``).
+        This API may change before it is stable.
+
+        Args:
+            trace_function_key: Groups traces under this key in Bitfab
+            mock_tools_on_replay: ``True`` returns every tool call's recorded
+                result on replay without running the tool, ``False`` runs them
+                all live, and a list or tuple of tool names mocks only those
+                tools
+
+        Raises:
+            ImportError: If ``livekit-agents`` is not installed
+        """
+        try:
+            from bitfab.livekit_agents import BitfabLiveKitIntegration
+        except ImportError as err:
+            raise ImportError(
+                "The LiveKit Agents integration requires livekit-agents 1.6.10 or "
+                "later. Install it with: pip install 'bitfab-py[livekit]'"
+            ) from err
+
+        self._prepare_framework_integration()
+        return BitfabLiveKitIntegration(
+            client=self,
+            trace_function_key=trace_function_key,
+            mock_tools_on_replay=mock_tools_on_replay,
+        )
+
     def get_deep_agents_integration(
         self,
         trace_function_key: str,
@@ -2301,6 +2490,7 @@ class Bitfab:
         metadata: Mapping[str, Any] | None = None,
         session_id: str | None = None,
         name: str | None = None,
+        sandboxes: Sequence[Sandbox] | None = None,
     ) -> str:
         """Run ``fn`` once and record the execution as an original trace.
 
@@ -2334,10 +2524,26 @@ class Bitfab:
                 on. Put the case's own label here (a ticket id, a dataset row
                 name) so the seeded trace is findable by it. Defaults to the
                 trace function key.
+            sandboxes: Sandboxes that answer the run's calls to their service
+                instead of the real one, as they do in a replay: the Gmail,
+                Slack, GitHub and Linear sandboxes, and sandboxes of your own.
+                The postgres sandbox is refused, since it needs the database
+                branch only a replay leases. Each sandbox starts from its ``start``, given a
+                ``SandboxStartCtx`` whose ``trace_started_at`` is when this
+                run started, and its starting state (taken even when the run
+                never calls it) is saved as the trace's sandbox store, so
+                every replay of the trace with that sandbox on starts from
+                the same state. Writes the run makes stay in the sandbox and
+                are not saved. ``sandbox_active`` is true for these sandboxes
+                inside the run. A call the sandbox refuses raises after the
+                trace is recorded, even when ``fn`` caught it. ``None``
+                (default) runs with no sandbox, and calls reach the real
+                services.
 
         Returns:
             The trace ID, usable with ``replay(trace_ids=[...])``.
         """
+        chosen = _seed_sandboxes(sandboxes)
         target, _, _ = _resolve_replay_fn(self, fn, trace_function_key)
         call_args = tuple(args)
         call_kwargs = dict(kwargs or {})
@@ -2348,7 +2554,6 @@ class Bitfab:
             raise RuntimeError(_SEED_INSIDE_RUNNING_LOOP.format(key=trace_function_key))
 
         trace_id = str(uuid.uuid4())
-        # No dbSnapshotRef: a seeded trace carries no database pin.
         trace_state: TraceState = {
             "traceId": trace_id,
             "traceFunctionKey": trace_function_key,
@@ -2364,7 +2569,15 @@ class Bitfab:
             record_caller_trace_metadata(trace_id, metadata)
         _active_trace_states[trace_id] = trace_state
 
-        token = _seed_context.set({"trace_id": trace_id})
+        seed_ctx: dict[str, Any] = {"trace_id": trace_id}
+        sandbox_session = None
+        if chosen:
+            service_hooks.install_for_sandboxes(chosen)
+            sandbox_session = _seed_sandbox_session(
+                self, chosen, trace_state["startedAt"]
+            )
+            seed_ctx[SANDBOX_SESSION_KEY] = sandbox_session
+        token = _seed_context.set(seed_ctx)
         try:
             result = target(*call_args, **call_kwargs)
             if inspect.isawaitable(result):
@@ -2380,6 +2593,10 @@ class Bitfab:
             unrecorded = _active_trace_states.pop(trace_id, None)
             flush_traces(timeout=30.0)
             retire_trace_metadata(trace_id)
+            if sandbox_session is not None and unrecorded is None:
+                write_sandbox_stores(
+                    self.http_client, trace_id, sandbox_session.start_states()
+                )
         if unrecorded is not None:
             raise RuntimeError(
                 f"seed_trace recorded nothing for '{trace_function_key}': the call "
@@ -2387,6 +2604,9 @@ class Bitfab:
                 "(BITFAB_API_KEY or api_key=), and that fn is a regular or async "
                 "function rather than a generator."
             )
+        failure = sandbox_session.failure() if sandbox_session else None
+        if failure is not None:
+            raise failure
         return trace_id
 
     def reseed_trace(
@@ -2532,7 +2752,7 @@ class Bitfab:
         judge_assertions: bool | None = None,
         mock: MockStrategy = "marked",
         mock_override: Union[MockOverrideInput, list[MockOverrideInput]] | None = None,
-        sandboxes: list[Sandbox] | None = None,
+        sandboxes: list[Sandbox] | Mapping[str, SandboxSetting] | None = None,
         sandbox_modes: Mapping[str, SandboxModeSetting] | None = None,
         experimental_selective_replay: SelectiveReplayOptions | None = None,
         adapt_inputs: Callable[
@@ -2722,21 +2942,22 @@ class Bitfab:
                 each item, keeping state for the length of the item so a write
                 followed by a read sees the write (see :class:`Sandbox`). A
                 sandbox that matches a call answers it before any mock override
-                or ``mock`` strategy. Built-in sandboxes (the Gmail and
-                GitHub sandboxes) are always on; passing one with the same name replaces it.
-            sandbox_modes: The mode of each built-in sandbox, keyed by
-                service (``"gmail"``, ``"github"``). ``True`` runs the
-                service's default mode, ``False`` turns its sandbox off, and a
-                string names a mode: ``{"gmail": "read-real-write-fake"}``
-                reads the real mailbox and keeps writes in the sandbox (see
-                :func:`~bitfab.gmail_sandbox`), and ``{"gmail": "recorded"}``
-                answers from the original trace's recorded mail. Gmail's
-                default mode is ``"read-real-write-fake"``; a service left out
-                keeps the mode it runs in without this option (Gmail:
-                ``"recorded"``). A sandbox set here cannot also be passed in
-                ``sandboxes``. ``{"postgres": True}`` turns on the Postgres
-                sandbox: each item runs against its own copy of your database
-                as it stood when the original trace ran.
+                or ``mock`` strategy. Either a dict keyed by service
+                (``"gmail"``, ``"github"``, ``"slack"``, ``"linear"``,
+                ``"postgres"``), taking the values ``Bitfab(sandboxes=...)``
+                takes (a mode name, ``True``, ``False``, a built sandbox, or
+                ``{"mode": ...}``), or a list of sandboxes, which is how a
+                sandbox of your own is passed. A service named here runs as
+                set here for this replay; one left out runs in the client's
+                ``sandboxes`` mode, then in its built-in default (the Gmail,
+                GitHub and Linear sandboxes are on by default). A list entry
+                with a built-in sandbox's name replaces it. A replay item
+                whose original trace recorded the service for other modes
+                only fails before it runs, naming the mode to use instead.
+            sandbox_modes: Deprecated alias for the dict form of
+                ``sandboxes``; warns once. ``True`` for Gmail now runs
+                ``"recorded"``. A service set here cannot also be set in
+                ``sandboxes``.
             experimental_selective_replay: Opt-in must_run manifest. The
                 server protects required subtrees and ancestors, combining them
                 with each trace's assertions and recorded
@@ -2748,7 +2969,7 @@ class Bitfab:
                 traces were captured. Receives ``(args, kwargs, AdaptContext)``
                 and returns the ``(args, kwargs)`` passed to ``fn``.
             db_branch: Deprecated. Use the Postgres sandbox:
-                ``sandbox_modes={"postgres": True}``, or
+                ``sandboxes={"postgres": True}``, or
                 ``sandboxes=[postgres_sandbox(min_cu=..., max_cu=...,
                 warmup_sql=...)]`` to size and warm it. ``True`` and a
                 :class:`DbBranchOptions` mapping still turn it on the same
@@ -3182,6 +3403,19 @@ class Bitfab:
                 }
                 if owns_trace_function_key:
                     new_context["ownsTraceFunctionKey"] = True
+                if (
+                    is_root_span
+                    and replay_ctx is None
+                    and seed_ctx is None
+                    and self._sandbox_recording_note
+                ):
+                    new_context["contexts"] = [
+                        {
+                            SANDBOX_RECORDING_CONTEXT_KEY: copy.deepcopy(
+                                self._sandbox_recording_note
+                            )
+                        }
+                    ]
                 if surface is not None:
                     new_context["surface"] = surface
                 if variant_chain:
@@ -3368,6 +3602,8 @@ class Bitfab:
                 live: bool = False,
             ) -> tuple[Any, ...] | None:
                 session = (replay_ctx or {}).get(SANDBOX_SESSION_KEY)
+                if session is None and not live:
+                    session = seeding_session()
                 if session is None or is_root_span:
                     return None
                 node = SpanNodeMeta(
@@ -3836,6 +4072,8 @@ class Bitfab:
                         self.http_client.trace_completion.abort(
                             base_params["trace_id"], base_params["span_id"]
                         )
+                        raise
+                    if seeding_session() is not None:
                         raise
                     warn_once(
                         f"mock-replay:{trace_function_key}",
@@ -4944,6 +5182,7 @@ class Bitfab:
         error: str | None,
         started_at: str,
         ended_at: str,
+        nearest_captured_ancestor_span_id: str | None = None,
         function_id: str | None = None,
         function_file: str | None = None,
         function_line: int | None = None,
@@ -4980,6 +5219,7 @@ class Bitfab:
                 instrumentation="trace",
                 variant=variant,
                 declared_node=declared_node,
+                nearest_captured_ancestor_span_id=nearest_captured_ancestor_span_id,
                 contexts=contexts,
                 prompt=prompt,
                 metadata=metadata,
@@ -6939,6 +7179,40 @@ class BitfabFunction:
         """
         return self._client.get_langgraph_integration(
             self._trace_function_key,
+            mock_tools_on_replay=mock_tools_on_replay,
+        )
+
+    def get_livekit_integration(
+        self,
+        *,
+        mock_tools_on_replay: bool | list[str] | tuple[str, ...] = True,
+    ) -> BitfabLiveKitIntegration:
+        """Get the experimental LiveKit Agents integration bound to this key.
+
+        Equivalent to ``Bitfab.get_livekit_integration(key)``; see that method
+        for what it records and replays. This API may change before it is
+        stable.
+        """
+        return self._client.get_livekit_integration(
+            self._trace_function_key,
+            mock_tools_on_replay=mock_tools_on_replay,
+        )
+
+    def get_retell_integration(
+        self,
+        *,
+        retell_client: Any = None,
+        mock_tools_on_replay: bool | list[str] | tuple[str, ...] = True,
+    ):
+        """Get the experimental Retell.ai integration bound to this key.
+
+        Equivalent to ``Bitfab.get_retell_integration(key)``; see that method
+        for what it records and replays. This API may change before it is
+        stable.
+        """
+        return self._client.get_retell_integration(
+            self._trace_function_key,
+            retell_client=retell_client,
             mock_tools_on_replay=mock_tools_on_replay,
         )
 

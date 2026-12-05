@@ -16,11 +16,11 @@ from hugr.envelope import (
     read_envelope,
     read_envelope_str,
 )
-from hugr.hugr.base import Hugr
 from hugr.ops import FuncDecl, FuncDefn, Op
 
 if TYPE_CHECKING:
     from hugr.ext import Extension, ExtensionRegistry
+    from hugr.hugr.base import Hugr
     from hugr.hugr.node_port import Node
 
 __all__ = [
@@ -36,15 +36,20 @@ __all__ = [
 
 
 def link_packages(*packages: bytes) -> bytes:
-    """Link all packages, returning a new package containing the extensions of all
-    packages, as well as a single module created from linking the modules from all
-    packages.
+    """Link serialized packages into a new package.
+
+    Combines their extensions and links their modules into a single module.
 
     Args:
         *packages: The packages to link, serialized as bytes.
 
     Returns:
-        A new package containing the modules and extensions of all packages.
+        The linked package, serialized as envelope bytes.
+
+    Raises:
+        ValueError: If an input envelope cannot be loaded.
+        hugr._hugr.linking.HugrLinkingError: If the modules cannot be linked,
+            including when more than one module has a non-module entrypoint.
     """
     pkg = list(packages)
     return link_packages_binding(pkg)
@@ -113,6 +118,9 @@ class Package:
     ):
         """Deserialize a hugr model to a Package object.
 
+        Known types and operations are resolved while constructing the modules.
+        Bundled definitions and transitive dependencies are resolved afterward.
+
         Args:
             package: The hugr model representing a Package.
             extensions: If not None, the extensions to include in the package.
@@ -120,35 +128,50 @@ class Package:
                 operations and types. Defaults to the standard extensions, plus any
                 extensions included in the package.
         """
-        from hugr.ext import ExtensionRegistry
+        from hugr.ext import ExtensionRegistry, ExtensionResolutionResult
+        from hugr.model.load import ModelImport
+        from hugr.std import _std_extensions
 
         if extensions is None:
             extensions = []
         registry = ExtensionRegistry.from_extensions(extensions)
         if resolve_from is not None:
             registry.extend(resolve_from)
+        registry.extend(_std_extensions())
 
-        pkg = Package([Hugr.from_model(hugr) for hugr in package.modules], extensions)
+        result = ExtensionResolutionResult(
+            used_extensions=ExtensionRegistry.from_extensions(extensions)
+        )
+        modules = []
+        for module in package.modules:
+            loader = ModelImport(module, registry=registry)
+            modules.append(loader.import_module())
+            module_result = loader.resolver.result()
+            result.extend(module_result)
 
-        # Resolve extensions in the modules and inside the bundled extension
-        # definitions.
+        # Resolve dependencies inside bundled and used extension definitions.
         #
         # TODO: Remove the None compatibility path once encoded HUGRs without
         # extension version information are no longer supported.
         # <http://github.com/Quantinuum/hugr/issues/3086>
         #
-        # If model import leaves a custom op/type version as None, this registry
-        # pass selects the latest registered extension version. That is only a
+        # If a custom op/type version is None, import selects the latest
+        # registered extension version. That is only a
         # compatibility path for old model encodings that omitted extension
         # versions.
-        pkg.resolve_extensions(registry)
+        result._extend_with_transitive_ops(registry)
 
-        return pkg
+        return Package(modules, extensions)
 
     def to_bytes(self, config: EnvelopeConfig | None = None) -> bytes:
         """Serialize the package to a HUGR envelope byte string.
 
         Some envelope formats can be encoded into a string. See :meth:`to_str`.
+
+        Args:
+            config: The envelope configuration. Defaults to
+                ``EnvelopeConfig.BINARY``, using the binary model format with
+                extensions and zstd compression.
         """
         config = config or EnvelopeConfig.BINARY
         return _make_envelope(self, config)
@@ -158,6 +181,11 @@ class Package:
 
         Not all envelope formats can be encoded into a string.
         See :meth:`to_bytes` for a more general method.
+
+        Args:
+            config: The envelope configuration. Defaults to
+                ``EnvelopeConfig.TEXT``, using uncompressed S-expressions with
+                extensions.
         """
         config = config or EnvelopeConfig.TEXT
         return _make_envelope_str(self, config)
@@ -230,15 +258,17 @@ class Package:
         return self
 
     def link(self, *other: Package):
-        """Link this package with other packages, returning a new package containing the
-        extensions of all packages, as well as a single module created from linking the
-        modules from all packages.
+        """Link this package with other packages, returning a new package.
+
+        Combines their extensions and links their modules into a single module.
+        If the inputs contain no modules, the output has none.
 
         Args:
             *other: Other packages to link with.
 
         Returns:
-            A new package containing the modules and extensions of all packages.
+            A new package containing the combined extensions and at most one
+            linked module.
         """
         return Package.from_bytes(
             link_packages(*[pkg.to_bytes() for pkg in (self, *other)])

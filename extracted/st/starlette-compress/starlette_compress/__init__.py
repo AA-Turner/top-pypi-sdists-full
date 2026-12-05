@@ -64,7 +64,7 @@ def _normalize_content_types(name: str, values: Iterable[str]) -> frozenset[str]
     return frozenset(normalized)
 
 
-__version__ = '3.0.0'
+__version__ = '3.0.1'
 
 
 class CompressMiddleware:
@@ -118,7 +118,7 @@ class CompressMiddleware:
             gzip_level: Gzip compression level (0-9). Checked when enabled.
             remove_accept_encoding: Remove request ``Accept-Encoding`` after reading it.
             content_types: Iterable of compressible media-type strings
-                (case-insensitive). Defaults to :data:`DEFAULT_CONTENT_TYPES`.
+                (case-insensitive). Defaults to ``DEFAULT_CONTENT_TYPES``.
             streaming_content_types: Iterable of media-type strings that commit
                 early, bypass ``minimum_size``, and flush each continuing body
                 message. Any type explicitly passed here is also included in

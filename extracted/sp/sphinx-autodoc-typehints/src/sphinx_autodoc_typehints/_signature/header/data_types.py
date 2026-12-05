@@ -12,6 +12,7 @@ from sphinx_autodoc_typehints._objects import (  # simplint: ignore[private-impo
     object_at,
     prefix_of,
     property_getter,
+    unwrapped,
 )
 from sphinx_autodoc_typehints._private_imports import (  # simplint: ignore[private-import-path]  # init cycle
     parse_annotation,
@@ -29,6 +30,7 @@ from sphinx_autodoc_typehints._types import (  # simplint: ignore[private-import
 )
 
 from ..._documented import (  # simplint: ignore[private-import-path]  # root API stays unchanged
+    as_written,
     render_scope,
 )
 from ..._render import (  # simplint: ignore[private-import-path]  # root API stays unchanged
@@ -125,7 +127,7 @@ def _hint(app: Sphinx, module: str, fullname: str, objtype: str) -> Hint | Writt
             hint = (
                 _MISSING
                 if (getter := property_getter(member)) is None
-                else _resolved_hints(app, getter, name).get("return", _MISSING)
+                else _resolved_hints(app, unwrapped(getter) or getter, name).get("return", _MISSING)
             )
         else:
             # the document being read is a new object each time, so neither an earlier document nor build matches
@@ -138,8 +140,12 @@ def _hint(app: Sphinx, module: str, fullname: str, objtype: str) -> Hint | Writt
                 hints = resolved[key] = _resolved_hints(app, owner, name)
             hint = hints.get(attribute, _MISSING)
     # a member inherited from a generic base reads the arguments the documenting class gives its type parameters
-    if not (arguments := bound_type_args(owner, attribute)) or hint is _MISSING or isinstance(hint, WrittenTypeAlias):
+    if not (arguments := bound_type_args(owner, attribute)) or hint is _MISSING:
         return hint
+    # a getter's return written as a module-level name, such as a legacy `T = TypeVar("T")`, keeps that name only while
+    # the binding leaves the type it stands for unchanged
+    if isinstance(hint, WrittenTypeAlias):
+        return as_written(specialize(hint.value, arguments), hint)
     return specialize(hint, arguments)
 
 

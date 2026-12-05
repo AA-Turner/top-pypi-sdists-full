@@ -34,9 +34,11 @@ from os import PathLike
 from typing import cast
 
 import trianglesolver
+from typing_extensions import deprecated
 
 from build123d.build_common import BaseObject, flatten_sequence
 from build123d.build_enums import Align, FontStyle, Mode, TextAlign
+from build123d.build_sheet import BuildSheet
 from build123d.build_sketch import BuildSketch
 from build123d.geometry import (
     TOLERANCE,
@@ -67,14 +69,14 @@ class BaseSketchObject(Sketch, BaseObject):
     Base class for all BuildSketch objects
 
     Args:
-        face (Face): face to create
+        obj (Face): face to create
         rotation (float, optional): angle to rotate object. Defaults to 0
         align (Align | tuple[Align, Align], optional): align MIN, CENTER, or MAX of object.
             Defaults to None
         mode (Mode, optional): combination mode. Defaults to Mode.ADD
     """
 
-    _applies_to = [BuildSketch._tag]
+    _applies_to = [BuildSketch._tag, BuildSheet._tag]
 
     def __init__(
         self,
@@ -111,7 +113,7 @@ class Circle(BaseSketchObject):
         mode (Mode, optional): combination mode. Defaults to Mode.ADD
     """
 
-    _applies_to = [BuildSketch._tag]
+    _applies_to = [BuildSketch._tag, BuildSheet._tag]
 
     def __init__(
         self,
@@ -147,7 +149,7 @@ class Ellipse(BaseSketchObject):
         mode (Mode, optional): combination mode. Defaults to Mode.ADD
     """
 
-    _applies_to = [BuildSketch._tag]
+    _applies_to = [BuildSketch._tag, BuildSheet._tag]
 
     def __init__(
         self,
@@ -184,7 +186,7 @@ class Polygon(BaseSketchObject):
         mode (Mode, optional): combination mode. Defaults to Mode.ADD
     """
 
-    _applies_to = [BuildSketch._tag]
+    _applies_to = [BuildSketch._tag, BuildSheet._tag]
 
     def __init__(
         self,
@@ -208,16 +210,22 @@ class Rectangle(BaseSketchObject):
 
     Create a rectangle defined by width and height.
 
+    The names follow the 2D drawing convention: ``width`` is the size along the
+    X axis and ``height`` the size along the Y axis of the sketch plane. Note
+    that this differs from :class:`~objects_part.Box`, where ``height`` is the Z
+    size: ``Rectangle(width=w, height=h)`` extruded by ``d`` matches
+    ``Box(length=w, width=h, height=d)``.
+
     Args:
-        width (float): rectangle width
-        height (float): rectangle height
+        width (float): rectangle width, the size along the X axis
+        height (float): rectangle height, the size along the Y axis
         rotation (float, optional): angle to rotate object. Defaults to 0
         align (Align | tuple[Align, Align], optional): align MIN, CENTER, or MAX of object.
             Defaults to (Align.CENTER, Align.CENTER)
         mode (Mode, optional): combination mode. Defaults to Mode.ADD
     """
 
-    _applies_to = [BuildSketch._tag]
+    _applies_to = [BuildSketch._tag, BuildSheet._tag]
 
     def __init__(
         self,
@@ -251,7 +259,7 @@ class RectangleRounded(BaseSketchObject):
         mode (Mode, optional): combination mode. Defaults to Mode.ADD
     """
 
-    _applies_to = [BuildSketch._tag]
+    _applies_to = [BuildSketch._tag, BuildSheet._tag]
 
     def __init__(
         self,
@@ -292,7 +300,7 @@ class RegularPolygon(BaseSketchObject):
         mode (Mode, optional): combination mode. Defaults to Mode.ADD
     """
 
-    _applies_to = [BuildSketch._tag]
+    _applies_to = [BuildSketch._tag, BuildSheet._tag]
 
     def __init__(
         self,
@@ -344,10 +352,47 @@ class RegularPolygon(BaseSketchObject):
         super().__init__(face, rotation=0, align=None, mode=mode)
 
 
-class SlotArc(BaseSketchObject):
+class SlotCurve(BaseSketchObject):
+    """Sketch Object: Slot Curve
+
+    Create a slot defined by its center line and height. The center line may
+    be any Edge or Wire: an arc, a straight line, a spline, a polyline, etc.
+
+    Args:
+        curve (Edge | Wire): center line of slot
+        height (float): diameter of end arcs
+        rotation (float, optional): angle to rotate object. Defaults to 0
+        mode (Mode, optional): combination mode. Defaults to Mode.ADD
+    """
+
+    _applies_to = [BuildSketch._tag, BuildSheet._tag]
+
+    def __init__(
+        self,
+        curve: Edge | Wire,
+        height: float,
+        rotation: float = 0,
+        mode: Mode = Mode.ADD,
+    ):
+
+        self.curve = curve
+        self.slot_height = height
+
+        curve = curve if isinstance(curve, Wire) else Wire([curve])
+        face = Face(curve.offset_2d(height / 2))
+        super().__init__(face, rotation, None, mode)
+
+
+@deprecated("SlotArc is deprecated; use SlotCurve instead.")
+class SlotArc(SlotCurve):
     """Sketch Object: Slot Arc
 
-    Create a slot defined by a line and height. May be an arc, stright line, spline, etc.
+    .. deprecated::
+        Use :class:`~objects_sketch.SlotCurve` instead; the center line was
+        never limited to an arc.
+
+    Create a slot defined by a line and height. May be an arc, straight line,
+    spline, etc.
 
     Args:
         arc (Edge | Wire): center line of slot
@@ -356,8 +401,6 @@ class SlotArc(BaseSketchObject):
         mode (Mode, optional): combination mode. Defaults to Mode.ADD
     """
 
-    _applies_to = [BuildSketch._tag]
-
     def __init__(
         self,
         arc: Edge | Wire,
@@ -365,13 +408,8 @@ class SlotArc(BaseSketchObject):
         rotation: float = 0,
         mode: Mode = Mode.ADD,
     ):
-
         self.arc = arc
-        self.slot_height = height
-
-        arc = arc if isinstance(arc, Wire) else Wire([arc])
-        face = Face(arc.offset_2d(height / 2))
-        super().__init__(face, rotation, None, mode)
+        super().__init__(arc, height, rotation, mode)
 
 
 class SlotCenterPoint(BaseSketchObject):
@@ -388,7 +426,7 @@ class SlotCenterPoint(BaseSketchObject):
         mode (Mode, optional): combination mode. Defaults to Mode.ADD
     """
 
-    _applies_to = [BuildSketch._tag]
+    _applies_to = [BuildSketch._tag, BuildSheet._tag]
 
     def __init__(
         self,
@@ -435,7 +473,7 @@ class SlotCenterToCenter(BaseSketchObject):
         mode (Mode, optional): combination mode. Defaults to Mode.ADD
     """
 
-    _applies_to = [BuildSketch._tag]
+    _applies_to = [BuildSketch._tag, BuildSheet._tag]
 
     def __init__(
         self,
@@ -481,7 +519,7 @@ class SlotOverall(BaseSketchObject):
         mode (Mode, optional): combination mode. Defaults to Mode.ADD
     """
 
-    _applies_to = [BuildSketch._tag]
+    _applies_to = [BuildSketch._tag, BuildSheet._tag]
 
     def __init__(
         self,
@@ -518,7 +556,7 @@ class Superellipse(BaseSketchObject):
     """Sketch Object: Superellipse
 
     Create an superellipse ("squircle") defined by width, height, and order.
-    
+
     Args:
         width (float): superellipse width
         height (float): superellipse height
@@ -532,7 +570,7 @@ class Superellipse(BaseSketchObject):
         mode (Mode, optional): combination mode. Defaults to Mode.ADD
     """
 
-    _applies_to = [BuildSketch._tag]
+    _applies_to = [BuildSketch._tag, BuildSheet._tag]
 
     def __init__(
         self,
@@ -623,7 +661,7 @@ class Text(BaseSketchObject):
         mode (Mode, optional): combination mode. Defaults to Mode.ADD
     """
 
-    _applies_to = [BuildSketch._tag]
+    _applies_to = [BuildSketch._tag, BuildSheet._tag]
 
     # Text is exceptionally flexible as per user requests
     # pylint: disable=too-many-arguments
@@ -705,7 +743,7 @@ class Trapezoid(BaseSketchObject):
         ValueError: Give angles result in an invalid trapezoid
     """
 
-    _applies_to = [BuildSketch._tag]
+    _applies_to = [BuildSketch._tag, BuildSheet._tag]
 
     def __init__(
         self,
@@ -788,7 +826,7 @@ class Triangle(BaseSketchObject):
         ValueError: One length and two other values were not provided
     """
 
-    _applies_to = [BuildSketch._tag]
+    _applies_to = [BuildSketch._tag, BuildSheet._tag]
 
     # Using standard mathematical terms for the interior angles
     # pylint: disable=invalid-name

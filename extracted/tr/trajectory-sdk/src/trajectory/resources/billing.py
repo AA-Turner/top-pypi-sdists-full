@@ -27,6 +27,8 @@ class Billing(APIResource):
     limit: int | Omit = omit,
     sort: Literal["cents", "launch_at"] | Omit = omit,
     order: Literal["asc", "desc"] | Omit = omit,
+    agent_id: str | None | Omit = omit,
+    bench_id: str | None | Omit = omit,
     extra_headers: Headers | None = None,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
@@ -35,9 +37,15 @@ class Billing(APIResource):
     """List this organization's cached run costs in USD cents over the last 30 calendar days.
     Includes training, inference, grading, and sandbox costs; older runs show only costs
     incurred within that window. Free organizations show usage at list price, not charges.
+    When both filters are set, a run must match both. Runs missing a requested ID, including
+    permanently deleted runs, are excluded from filtered results.
 
     Args:
       limit: Runs per page, from 1 to 50.
+
+      agent_id: Only include runs with this agent ID.
+
+      bench_id: Only include runs with this spec (benchmark) ID.
 
       extra_headers: Send extra headers
 
@@ -57,6 +65,8 @@ class Billing(APIResource):
             "limit": limit,
             "sort": sort,
             "order": order,
+            "agent_id": agent_id,
+            "bench_id": bench_id,
           }
         ),
         extra_headers=extra_headers,

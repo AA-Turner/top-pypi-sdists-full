@@ -124,6 +124,11 @@ def sync_detailed(
     3 minutes after the failure, and (`refusal.sites.retryNotInGoodStanding`) when the account is not in
     good standing - exactly when `Site.install.retry.enabled` is `false`.
 
+    **Choose the application (PROVFIX r2).** A PHP application site created with no application
+    (`Site.install.application.required`) fails the same way on every build, so a retry without
+    `application` is a `422` (`refusal.sites.retryNeedsApplication`) and the site does not move; with
+    `application` it is written and the build restarts.
+
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
@@ -189,6 +194,11 @@ def sync(
     3 minutes after the failure, and (`refusal.sites.retryNotInGoodStanding`) when the account is not in
     good standing - exactly when `Site.install.retry.enabled` is `false`.
 
+    **Choose the application (PROVFIX r2).** A PHP application site created with no application
+    (`Site.install.application.required`) fails the same way on every build, so a retry without
+    `application` is a `422` (`refusal.sites.retryNeedsApplication`) and the site does not move; with
+    `application` it is written and the build restarts.
+
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
@@ -248,6 +258,11 @@ async def asyncio_detailed(
     `refusal: in_flight`). A `failed` site is refused with `422` (`refusal.sites.retryCoolingDown`) for
     3 minutes after the failure, and (`refusal.sites.retryNotInGoodStanding`) when the account is not in
     good standing - exactly when `Site.install.retry.enabled` is `false`.
+
+    **Choose the application (PROVFIX r2).** A PHP application site created with no application
+    (`Site.install.application.required`) fails the same way on every build, so a retry without
+    `application` is a `422` (`refusal.sites.retryNeedsApplication`) and the site does not move; with
+    `application` it is written and the build restarts.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -311,6 +326,11 @@ async def asyncio(
     `refusal: in_flight`). A `failed` site is refused with `422` (`refusal.sites.retryCoolingDown`) for
     3 minutes after the failure, and (`refusal.sites.retryNotInGoodStanding`) when the account is not in
     good standing - exactly when `Site.install.retry.enabled` is `false`.
+
+    **Choose the application (PROVFIX r2).** A PHP application site created with no application
+    (`Site.install.application.required`) fails the same way on every build, so a retry without
+    `application` is a `422` (`refusal.sites.retryNeedsApplication`) and the site does not move; with
+    `application` it is written and the build restarts.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

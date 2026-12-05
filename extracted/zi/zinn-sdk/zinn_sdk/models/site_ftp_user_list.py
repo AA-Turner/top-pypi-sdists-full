@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 from attrs import define as _attrs_define
 
 from ..models.site_ftp_user_list_credential import SiteFtpUserListCredential
+from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.site_ftp_user import SiteFtpUser
@@ -41,6 +42,9 @@ class SiteFtpUserList:
             can_create (bool): `permitted`, **and** the effective ceiling has room. This is the flag behind *"you have used
                 all of them"*. Two fields rather than one because those are different sentences, and a single flag makes the
                 screen say the wrong one.
+            keys_max (int | None | Unset): How many keys the SFTP login may hold: the plan's `sftp_keys_max` entitlement
+                (`sftp_keys_max_trial` on a trial). The card offers "Add another key" while the login holds fewer. Null where
+                keys are not managed here. Example: 5.
     """
 
     data: list[SiteFtpUser]
@@ -50,6 +54,7 @@ class SiteFtpUserList:
     limit: VendorAllowance
     permitted: bool
     can_create: bool
+    keys_max: int | None | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         data = []
@@ -70,6 +75,12 @@ class SiteFtpUserList:
 
         can_create = self.can_create
 
+        keys_max: int | None | Unset
+        if isinstance(self.keys_max, Unset):
+            keys_max = UNSET
+        else:
+            keys_max = self.keys_max
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -83,6 +94,8 @@ class SiteFtpUserList:
                 "can_create": can_create,
             }
         )
+        if keys_max is not UNSET:
+            field_dict["keys_max"] = keys_max
 
         return field_dict
 
@@ -116,6 +129,15 @@ class SiteFtpUserList:
 
         can_create = d.pop("can_create")
 
+        def _parse_keys_max(data: object) -> int | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(int | None | Unset, data)
+
+        keys_max = _parse_keys_max(d.pop("keys_max", UNSET))
+
         site_ftp_user_list = cls(
             data=data,
             credential=credential,
@@ -124,6 +146,7 @@ class SiteFtpUserList:
             limit=limit,
             permitted=permitted,
             can_create=can_create,
+            keys_max=keys_max,
         )
 
         return site_ftp_user_list

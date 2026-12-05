@@ -14,8 +14,8 @@ class SubscriptionAutoRenewRequest:
     whether somebody is charged again must be a 422, never an assumed "on".
 
         Attributes:
-            auto_renew (bool): `true` to charge again at `current_period_end`; `false` to run to the end of the paid period
-                and then expire.
+            auto_renew (bool): `true` to charge the payment method automatically at `current_period_end`; `false` to keep
+                the plan and be invoiced each period instead (nothing stored is charged).
     """
 
     auto_renew: bool

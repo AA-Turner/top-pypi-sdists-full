@@ -9,7 +9,9 @@ class SiteOwnDomainDiagnosisProblem(StrEnum):
     PROPAGATING = "propagating"
     RECORD_MISSING = "record_missing"
     SSL_PENDING = "ssl_pending"
+    SSL_STUCK = "ssl_stuck"
     VALUE_0 = ""
+    WWW_ELSEWHERE = "www_elsewhere"
     ZONE_EXPIRED = "zone_expired"
 
     def __str__(self) -> str:

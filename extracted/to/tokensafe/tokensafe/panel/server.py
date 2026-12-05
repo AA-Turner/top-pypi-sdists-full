@@ -10,10 +10,13 @@ from __future__ import annotations
 
 import hmac
 import json
+import errno
 import mimetypes
 import os
 import secrets
+import subprocess
 import sys
+import threading
 import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -24,6 +27,47 @@ from . import actions, data, discovery, jobs
 MAX_BODY = 64 * 1024
 ASSETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
 _EXTRA_TYPES = {".woff2": "font/woff2", ".svg": "image/svg+xml", ".json": "application/json"}
+_TEXT_ASSET_EXTS = {".html", ".css", ".js", ".txt", ".json", ".svg"}
+
+class PortInUseError(OSError):
+    """Raised when the requested panel port is already bound by another listener."""
+
+    def __init__(self, port: int, pid: Optional[int] = None, cause: Optional[OSError] = None) -> None:
+        self.port = int(port)
+        self.pid = pid
+        msg = f"port {self.port} is in use (pid {pid})" if pid else f"port {self.port} is in use"
+        super().__init__(errno.EADDRINUSE, msg)
+        if cause is not None:
+            self.__cause__ = cause
+
+    def __str__(self) -> str:
+        # `OSError.__str__` prefixes "[Errno 48]"; the panel prints this line to a person.
+        return str(self.args[1]) if len(self.args) > 1 else super().__str__()
+
+def _find_port_owner_pid(port: int) -> Optional[int]:
+    try:
+        from . import live_state, state_path, _pid_of
+        state = live_state(state_path())
+        if state and int(state.get("port") or 0) == int(port):
+            pid = _pid_of(state)
+            if pid > 0:
+                return pid
+    except Exception:
+        pass
+    if os.name != "posix":
+        return None
+    try:
+        proc = subprocess.run(
+            ["lsof", "-nP", f"-iTCP:{int(port)}", "-sTCP:LISTEN", "-t"],
+            capture_output=True, text=True, timeout=1.5,
+        )
+        for line in (proc.stdout or "").splitlines():
+            line = line.strip()
+            if line.isdigit():
+                return int(line)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return None
 
 
 def _load_assets() -> Dict[str, Tuple[bytes, str]]:
@@ -53,12 +97,22 @@ def _load_assets() -> Dict[str, Tuple[bytes, str]]:
     return assets
 
 
+def _asset_paths_for(assets: Dict[str, Tuple[bytes, str]]) -> Dict[str, str]:
+    paths: Dict[str, str] = {}
+    for key in assets:
+        ext = os.path.splitext(key)[1].lower()
+        if ext not in _TEXT_ASSET_EXTS:
+            continue
+        candidate = os.path.join(ASSETS_DIR, *key.split("/"))
+        if os.path.isfile(candidate):
+            paths[key] = candidate
+    return paths
+
 def _read_asset(path: str) -> Tuple[bytes, str]:
     ext = os.path.splitext(path)[1].lower()
     ctype = _EXTRA_TYPES.get(ext) or mimetypes.guess_type(path)[0] or "application/octet-stream"
     with open(path, "rb") as handle:
         return handle.read(), ctype
-
 
 class PanelHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
@@ -71,6 +125,33 @@ class PanelHTTPServer(ThreadingHTTPServer):
         self.assets = assets
         self.verbose = verbose
         self.started_at = time.time()
+        self._asset_lock = threading.Lock()
+        self._asset_paths = _asset_paths_for(assets)
+        self._asset_stats: Dict[str, Tuple[int, int]] = {}
+        for key, path in self._asset_paths.items():
+            try:
+                st = os.stat(path)
+                self._asset_stats[key] = (st.st_mtime_ns, st.st_size)
+            except OSError:
+                pass
+
+    def get_asset(self, key: str) -> Optional[Tuple[bytes, str]]:
+        with self._asset_lock:
+            entry = self.assets.get(key)
+            if not entry:
+                return None
+            disk_path = self._asset_paths.get(key)
+            if disk_path:
+                try:
+                    st = os.stat(disk_path)
+                    sig = (st.st_mtime_ns, st.st_size)
+                    if self._asset_stats.get(key) != sig:
+                        entry = _read_asset(disk_path)
+                        self.assets[key] = entry
+                        self._asset_stats[key] = sig
+                except OSError:
+                    pass
+            return entry
 
 
 class PanelHandler(BaseHTTPRequestHandler):
@@ -92,6 +173,22 @@ class PanelHandler(BaseHTTPRequestHandler):
         host, port = self._server.server_address[:2]
         hosts = {str(host), "127.0.0.1", "localhost", "[::1]"}
         return [f"http://{name}:{port}" for name in hosts]
+
+    def _valid_host(self) -> bool:
+        """Reject DNS-rebinding Host headers (anything other than loopback/bound host)."""
+        raw_host = (self.headers.get("Host") or "").strip().lower()
+        if not raw_host:
+            return True
+        host, port = self._server.server_address[:2]
+        allowed_hosts = {str(host).lower(), "127.0.0.1", "localhost", "[::1]", "::1"}
+        allowed = set()
+        for h in allowed_hosts:
+            allowed.add(h)
+            allowed.add(f"{h}:{port}")
+        if raw_host not in allowed:
+            self._error(403, "host header refused")
+            return False
+        return True
 
     def _common_headers(self) -> None:
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -126,7 +223,7 @@ class PanelHandler(BaseHTTPRequestHandler):
         self._write(body)
 
     def _send_index(self) -> None:
-        entry = self._server.assets.get("index.html")
+        entry = self._server.get_asset("index.html")
         if not entry:
             self._send_json(500, {"error": "panel assets are missing from the installation"})
             return
@@ -188,6 +285,8 @@ class PanelHandler(BaseHTTPRequestHandler):
     # -------------------------------------------------------------------- GET
 
     def do_GET(self) -> None:  # noqa: N802
+        if not self._valid_host():
+            return
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
         query = urllib.parse.parse_qs(parsed.query)
@@ -199,9 +298,13 @@ class PanelHandler(BaseHTTPRequestHandler):
         if path == "/favicon.ico":
             self._send_bytes(204, b"", "image/x-icon")
             return
+        if path == "/healthz":
+            # Unauthenticated on purpose: a desktop shell needs liveness, not data.
+            self._send_json(200, {"ok": True, "kind": "tokensafe-panel", "pid": os.getpid()})
+            return
         if parts and parts[0] == "assets":
             key = "/".join(parts[1:])
-            entry = self._server.assets.get(key)
+            entry = self._server.get_asset(key)
             if not entry:
                 self._error(404, "not found")
                 return
@@ -263,6 +366,8 @@ class PanelHandler(BaseHTTPRequestHandler):
     # -------------------------------------------------------------------- POST
 
     def do_POST(self) -> None:  # noqa: N802
+        if not self._valid_host():
+            return
         parsed = urllib.parse.urlsplit(self.path)
         parts = [part for part in parsed.path.split("/") if part]
         if not parts or parts[0] != "api":
@@ -339,6 +444,8 @@ class PanelHandler(BaseHTTPRequestHandler):
     # --------------------------------------------------------------------- PUT
 
     def do_PUT(self) -> None:  # noqa: N802
+        if not self._valid_host():
+            return
         parsed = urllib.parse.urlsplit(self.path)
         parts = [part for part in parsed.path.split("/") if part]
         if not parts or parts[0] != "api":
@@ -385,6 +492,8 @@ class PanelHandler(BaseHTTPRequestHandler):
     # ------------------------------------------------------------------ DELETE
 
     def do_DELETE(self) -> None:  # noqa: N802
+        if not self._valid_host():
+            return
         parsed = urllib.parse.urlsplit(self.path)
         parts = [part for part in parsed.path.split("/") if part]
         if len(parts) != 3 or parts[0] != "api" or parts[1] != "projects":
@@ -411,20 +520,25 @@ class PanelHandler(BaseHTTPRequestHandler):
         return project
 
 
-def create_server(host: str, port: int, verbose: bool = False) -> Tuple[PanelHTTPServer, int]:
+def create_server(host: str, port: int, verbose: bool = False, *,
+                  port_fallback: bool = False) -> Tuple[PanelHTTPServer, int]:
     assets = _load_assets()
     last_error: Optional[OSError] = None
-    candidates = [int(port)]
-    if int(port) == 0:
+    requested = int(port)
+    if requested == 0:
         candidates = [0]
+    elif port_fallback:
+        candidates = [requested] + [requested + offset for offset in range(1, 21)]
     else:
-        candidates += [int(port) + offset for offset in range(1, 21)]
+        candidates = [requested]
     for candidate in candidates:
         try:
             server = PanelHTTPServer((host, candidate), PanelHandler,
                                      token=secrets.token_urlsafe(24), assets=assets, verbose=verbose)
             return server, int(server.server_address[1])
         except OSError as exc:
+            if not port_fallback and requested != 0 and exc.errno in (errno.EADDRINUSE, 10048):
+                raise PortInUseError(requested, _find_port_owner_pid(requested), exc) from exc
             last_error = exc
             continue
     raise last_error or OSError("no free port for the panel")

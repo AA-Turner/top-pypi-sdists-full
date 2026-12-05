@@ -13,20 +13,12 @@ from datetime import datetime
 
 import agate
 from dbt.adapters.base import BaseRelation
+from dbt.adapters.contracts.relation import RelationType
 from dbt.adapters.sql import SQLAdapter
 from query_cache_common.utils import normalize_stage_reference
 from sqlglot import exp, parse_one
 from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
 from sqlglot.optimizer.qualify_columns import quote_identifiers
-
-from dbt_state.utils import set_invocation_context
-
-try:
-    from dbt.adapters.contracts.relation import RelationType
-except ImportError:
-    # dbt 1.7
-    from dbt.adapters.base.relation import RelationType
-
 
 from dbt_state import events
 from dbt_state.adapters.common import (
@@ -37,7 +29,7 @@ from dbt_state.adapters.common import (
     map_future_payload,
 )
 from dbt_state.errors import AdapterExtensionError
-from dbt_state.utils import find_table_functions, find_tables
+from dbt_state.utils import find_table_functions, find_tables, set_invocation_context
 
 if t.TYPE_CHECKING:
     from dbt.contracts.graph.manifest import SourceDefinition

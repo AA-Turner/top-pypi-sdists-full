@@ -63,18 +63,6 @@ pub fn binary_numeric_args<'a, 'b>(
     Ok((a_num, b_num))
 }
 
-fn calc_from_literal<'b>(
-    v: LiteralValue,
-    date_system: crate::engine::DateSystem,
-) -> crate::traits::CalcValue<'b> {
-    match v {
-        LiteralValue::Array(rows) => crate::traits::CalcValue::Range(
-            crate::engine::range_view::RangeView::from_owned_rows(rows, date_system),
-        ),
-        other => crate::traits::CalcValue::Scalar(other),
-    }
-}
-
 /* ─────────────────── generated-array allocation guard ───────────────────
  *
  * Builtins that materialize a whole array result as `Vec<Vec<LiteralValue>>`
@@ -131,6 +119,74 @@ pub(crate) fn materialized_shape_too_large(
     }
 }
 
+/// Evaluate and materialize an output in row-major order, within the
+/// workbook's array and cancellation limits.
+pub(crate) fn generate_array<'b>(
+    (rows, cols): (usize, usize),
+    ctx: &dyn crate::traits::FunctionContext<'b>,
+    mut value: impl FnMut(usize, usize) -> Result<LiteralValue, ExcelError>,
+) -> Result<crate::traits::CalcValue<'b>, ExcelError> {
+    if rows == 0 || cols == 0 {
+        return Err(ExcelError::new(formualizer_common::ExcelErrorKind::Calc)
+            .with_message("Empty arrays are not supported"));
+    }
+    if let Some(error) = materialized_shape_too_large((rows, cols), ctx.materialized_array_cells())
+    {
+        return Err(error);
+    }
+    let token = ctx.cancellation_token();
+    let is_cancelled = || token.as_ref().is_some_and(|token| token.is_cancelled());
+    let mut poll = CancelPoll::new(&is_cancelled);
+    if rows == 1 && cols == 1 {
+        poll.advance(1)?;
+        return value(0, 0).map(crate::traits::CalcValue::Scalar);
+    }
+    // The cell budget does not bound text: one generated cell may hold 32,767
+    // characters (`MAKEARRAY(4096,4096,LAMBDA(r,c,REPT("x",32767)))`).
+    let mut text =
+        crate::engine::resource_ledger::ArrayTextMeter::new(ctx.materialized_array_text_bytes());
+    let mut output = Vec::with_capacity(rows);
+    for r in 0..rows {
+        let mut row = Vec::with_capacity(cols);
+        for c in 0..cols {
+            poll.advance(1)?;
+            let element = value(r, c)?;
+            text.charge(&element)?;
+            row.push(element);
+        }
+        output.push(row);
+    }
+    crate::engine::range_view::RangeView::try_from_owned_rows(output, ctx.date_system(), token)
+        .map(crate::traits::CalcValue::Range)
+}
+
+/// Extract a single cell without materializing a multi-cell range.
+pub(crate) fn single_value(value: crate::traits::CalcValue<'_>) -> Option<LiteralValue> {
+    use crate::traits::CalcValue;
+    match value {
+        CalcValue::Range(range) if range.dims() == (1, 1) => Some(range.get_cell(0, 0)),
+        CalcValue::Range(_) | CalcValue::Callable(_) => None,
+        CalcValue::Scalar(LiteralValue::Array(mut rows))
+            if rows.len() == 1 && rows[0].len() == 1 =>
+        {
+            rows.pop()?.pop()
+        }
+        CalcValue::Scalar(LiteralValue::Array(_)) => None,
+        CalcValue::Scalar(value) | CalcValue::AnnotatedScalar(value, _) => Some(value),
+    }
+}
+
+pub(crate) fn positive_array_dimension(
+    arg: &crate::traits::ArgumentHandle<'_, '_>,
+) -> Result<i64, ExcelError> {
+    let value = single_value(arg.value()?).ok_or_else(ExcelError::new_value)?;
+    let number = coerce_num(&value)?;
+    if !number.is_finite() || number < 1.0 {
+        return Err(ExcelError::new_value().with_message("Array dimensions must be positive"));
+    }
+    Ok(number as i64)
+}
+
 /// Number of visited cells between cancellation polls in eager array walks.
 pub(crate) const CANCEL_POLL_CELLS: usize = 4096;
 
@@ -169,6 +225,69 @@ impl<'p> CancelPoll<'p> {
     }
 }
 
+/// The stop check for a builtin's own loop: a walk by `get_cell`, a day or
+/// period stepper, a grouping pass. It charges the request's work budget and
+/// polls the cancel token, the deadline included, on the first step and then
+/// every [`CANCEL_POLL_CELLS`] steps, so a loop whose length is set by the
+/// formula's inputs stops within one stride of any of the three.
+pub(crate) struct WorkPoll {
+    token: Option<crate::engine::CancelToken>,
+    pending: u64,
+    polled: bool,
+    /// Units [`Self::tick_and_poll`] has not charged yet.
+    deferred: u64,
+}
+
+impl WorkPoll {
+    pub(crate) fn new(token: Option<crate::engine::CancelToken>) -> Self {
+        Self {
+            token,
+            pending: 0,
+            polled: false,
+            deferred: 0,
+        }
+    }
+
+    /// Records one step (about one cell read).
+    #[inline]
+    pub(crate) fn tick(&mut self) -> Result<(), ExcelError> {
+        self.advance(1)
+    }
+
+    /// Records `steps` of work done since the last call.
+    #[inline]
+    pub(crate) fn advance(&mut self, steps: u64) -> Result<(), ExcelError> {
+        self.pending = self.pending.saturating_add(steps);
+        if self.polled && self.pending < CANCEL_POLL_CELLS as u64 {
+            return Ok(());
+        }
+        self.poll()
+    }
+
+    /// Records one step and polls now, whatever the stride: before a step of
+    /// unbounded cost, such as one call of a function per array element.
+    /// Cancellation and the deadline are checked on every step; without a
+    /// work budget the units are charged in batches (see
+    /// [`checkpoint_deferred`](crate::engine::cancel::checkpoint_deferred)).
+    #[inline]
+    pub(crate) fn tick_and_poll(&mut self) -> Result<(), ExcelError> {
+        crate::engine::cancel::checkpoint_deferred(self.token.as_ref(), &mut self.deferred)
+    }
+
+    #[inline]
+    fn poll(&mut self) -> Result<(), ExcelError> {
+        self.polled = true;
+        let units = std::mem::take(&mut self.pending);
+        crate::engine::cancel::checkpoint(self.token.as_ref(), units)
+    }
+}
+
+impl Drop for WorkPoll {
+    fn drop(&mut self) {
+        crate::engine::cancel::flush_deferred_work(self.token.as_ref(), self.deferred);
+    }
+}
+
 /// A 2D argument for elementwise builtins: a view, an owned array, or a
 /// scalar that broadcasts over any shape. Out-of-bounds reads are `Empty`.
 pub(crate) enum Grid<'b> {
@@ -197,279 +316,6 @@ impl<'b> Grid<'b> {
             Grid::Scalar(v) => v.clone(),
         }
     }
-}
-
-pub fn unary_numeric_elementwise<'a, 'b, F>(
-    args: &'a [crate::traits::ArgumentHandle<'a, 'b>],
-    ctx: &dyn crate::traits::FunctionContext<'b>,
-    mut f: F,
-) -> Result<crate::traits::CalcValue<'b>, ExcelError>
-where
-    F: FnMut(f64) -> Result<LiteralValue, ExcelError>,
-{
-    if args.len() != 1 {
-        return Err(ExcelError::new_value()
-            .with_message(format!("Expected 1 argument, got {}", args.len())));
-    }
-
-    let shape = if let Ok(rv) = args[0].range_view() {
-        rv.dims()
-    } else if let Ok(cv) = args[0].value() {
-        match cv.into_literal() {
-            LiteralValue::Array(arr) => (arr.len(), arr.first().map(|r| r.len()).unwrap_or(0)),
-            _ => (1, 1),
-        }
-    } else {
-        (1, 1)
-    };
-
-    if shape != (1, 1) {
-        if let Some(error) = crate::engine::resource_ledger::materialized_cells_exceed(
-            shape.0,
-            shape.1,
-            ctx.materialized_array_cells(),
-        ) {
-            return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(error)));
-        }
-        let mut out: Vec<Vec<LiteralValue>> = Vec::with_capacity(shape.0);
-        if let Ok(view) = args[0].range_view() {
-            if view.has_uniform_tail() {
-                let locale = ctx.locale();
-                let mut eval_cell = |cell: LiteralValue| -> Result<LiteralValue, ExcelError> {
-                    let num_opt = match &cell {
-                        LiteralValue::Error(e) => return Err(e.clone()),
-                        other => {
-                            crate::coercion::to_number_lenient_with_locale(other, &locale).ok()
-                        }
-                    };
-                    match num_opt {
-                        Some(n) => f(n),
-                        None => Ok(LiteralValue::Error(
-                            ExcelError::new_value()
-                                .with_message("Element is not coercible to number"),
-                        )),
-                    }
-                };
-                let active = view.active_dims();
-                let out_view = crate::engine::range_view::build_tailed_range_view(
-                    shape,
-                    active,
-                    ctx.date_system(),
-                    ctx.cancellation_token(),
-                    ctx.materialized_array_cells(),
-                    |pos| {
-                        let cell = match pos {
-                            crate::engine::range_view::TailPos::Core(r, c) => view.get_cell(r, c),
-                            crate::engine::range_view::TailPos::Right(r) => view.right_tail_cell(r),
-                            crate::engine::range_view::TailPos::Bottom(c) => {
-                                view.bottom_tail_cell(c)
-                            }
-                            crate::engine::range_view::TailPos::Corner => view.corner_tail_cell(),
-                        };
-                        eval_cell(cell)
-                    },
-                )?;
-                return Ok(crate::traits::CalcValue::Range(out_view));
-            }
-            view.for_each_row(&mut |row| {
-                let mut out_row: Vec<LiteralValue> = Vec::with_capacity(row.len());
-                for cell in row.iter() {
-                    let num_opt = match cell {
-                        LiteralValue::Error(e) => return Err(e.clone()),
-                        other => {
-                            crate::coercion::to_number_lenient_with_locale(other, &ctx.locale())
-                                .ok()
-                        }
-                    };
-                    match num_opt {
-                        Some(n) => out_row.push(f(n)?),
-                        None => out_row.push(LiteralValue::Error(
-                            ExcelError::new_value()
-                                .with_message("Element is not coercible to number"),
-                        )),
-                    }
-                }
-                out.push(out_row);
-                Ok(())
-            })?;
-        } else {
-            let v = args[0].value()?.into_literal();
-            let LiteralValue::Array(arr) = v else {
-                // Defensive: if shape says array but value isn't, treat as scalar.
-                let x = unary_numeric_arg(args)?;
-                return Ok(calc_from_literal(f(x)?, ctx.date_system()));
-            };
-
-            for row in arr {
-                let mut out_row: Vec<LiteralValue> = Vec::with_capacity(row.len());
-                for cell in row {
-                    let num_opt = match &cell {
-                        LiteralValue::Error(e) => return Err(e.clone()),
-                        other => {
-                            crate::coercion::to_number_lenient_with_locale(other, &ctx.locale())
-                                .ok()
-                        }
-                    };
-                    match num_opt {
-                        Some(n) => out_row.push(f(n)?),
-                        None => out_row.push(LiteralValue::Error(
-                            ExcelError::new_value()
-                                .with_message("Element is not coercible to number"),
-                        )),
-                    }
-                }
-                out.push(out_row);
-            }
-        }
-
-        return Ok(calc_from_literal(
-            LiteralValue::Array(out),
-            ctx.date_system(),
-        ));
-    }
-
-    let x = unary_numeric_arg(args)?;
-    Ok(calc_from_literal(f(x)?, ctx.date_system()))
-}
-
-pub fn binary_numeric_elementwise<'a, 'b, F>(
-    args: &'a [crate::traits::ArgumentHandle<'a, 'b>],
-    ctx: &dyn crate::traits::FunctionContext<'b>,
-    mut f: F,
-) -> Result<crate::traits::CalcValue<'b>, ExcelError>
-where
-    F: FnMut(f64, f64) -> Result<LiteralValue, ExcelError>,
-{
-    if args.len() != 2 {
-        return Err(ExcelError::new_value()
-            .with_message(format!("Expected 2 arguments, got {}", args.len())));
-    }
-
-    use crate::broadcast::{broadcast_shape, project_index};
-
-    fn to_grid<'a, 'b>(ah: &crate::traits::ArgumentHandle<'a, 'b>) -> Result<Grid<'b>, ExcelError> {
-        if let Ok(rv) = ah.range_view() {
-            return Ok(Grid::Range(rv));
-        }
-        let v = ah.value()?.into_literal();
-        Ok(match v {
-            LiteralValue::Array(arr) => Grid::Array(arr),
-            other => Grid::Scalar(other),
-        })
-    }
-
-    let g0 = to_grid(&args[0])?;
-    let g1 = to_grid(&args[1])?;
-    let s0 = g0.shape();
-    let s1 = g1.shape();
-    let target = broadcast_shape(&[s0, s1])?;
-
-    if target != (1, 1) {
-        if let Some(error) = crate::engine::resource_ledger::materialized_cells_exceed(
-            target.0,
-            target.1,
-            ctx.materialized_array_cells(),
-        ) {
-            return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(error)));
-        }
-        let has_tail = matches!(&g0, Grid::Range(rv) if rv.has_uniform_tail())
-            || matches!(&g1, Grid::Range(rv) if rv.has_uniform_tail());
-        if has_tail {
-            let op0 = match g0 {
-                Grid::Range(rv) => crate::engine::range_view::TailedOperand::Range(rv),
-                Grid::Array(arr) => crate::engine::range_view::TailedOperand::Array(arr),
-                Grid::Scalar(v) => crate::engine::range_view::TailedOperand::Scalar(v),
-            };
-            let op1 = match g1 {
-                Grid::Range(rv) => crate::engine::range_view::TailedOperand::Range(rv),
-                Grid::Array(arr) => crate::engine::range_view::TailedOperand::Array(arr),
-                Grid::Scalar(v) => crate::engine::range_view::TailedOperand::Scalar(v),
-            };
-            let active = crate::engine::range_view::combined_active_dims(target, &[&op0, &op1]);
-            let locale = ctx.locale();
-            let mut eval_pair = |lv0: LiteralValue,
-                                 lv1: LiteralValue|
-             -> Result<LiteralValue, ExcelError> {
-                let n0 = match &lv0 {
-                    LiteralValue::Error(e) => return Err(e.clone()),
-                    other => crate::coercion::to_number_lenient_with_locale(other, &locale).ok(),
-                };
-                let n1 = match &lv1 {
-                    LiteralValue::Error(e) => return Err(e.clone()),
-                    other => crate::coercion::to_number_lenient_with_locale(other, &locale).ok(),
-                };
-                match (n0, n1) {
-                    (Some(a), Some(b)) => f(a, b),
-                    _ => Ok(LiteralValue::Error(
-                        ExcelError::new_value()
-                            .with_message("Elements are not coercible to numbers"),
-                    )),
-                }
-            };
-            let out_view = crate::engine::range_view::build_tailed_range_view(
-                target,
-                active,
-                ctx.date_system(),
-                ctx.cancellation_token(),
-                ctx.materialized_array_cells(),
-                |pos| match pos {
-                    crate::engine::range_view::TailPos::Core(r, c) => {
-                        eval_pair(op0.get_core(r, c), op1.get_core(r, c))
-                    }
-                    crate::engine::range_view::TailPos::Right(r) => {
-                        eval_pair(op0.get_right_tail(r), op1.get_right_tail(r))
-                    }
-                    crate::engine::range_view::TailPos::Bottom(c) => {
-                        eval_pair(op0.get_bottom_tail(c), op1.get_bottom_tail(c))
-                    }
-                    crate::engine::range_view::TailPos::Corner => {
-                        eval_pair(op0.get_corner_tail(), op1.get_corner_tail())
-                    }
-                },
-            )?;
-            return Ok(crate::traits::CalcValue::Range(out_view));
-        }
-        let mut out: Vec<Vec<LiteralValue>> = Vec::with_capacity(target.0);
-        for r in 0..target.0 {
-            let mut out_row = Vec::with_capacity(target.1);
-            for c in 0..target.1 {
-                let (r0, c0) = project_index((r, c), s0);
-                let (r1, c1) = project_index((r, c), s1);
-                let lv0 = g0.get(r0, c0);
-                let lv1 = g1.get(r1, c1);
-
-                let n0 = match &lv0 {
-                    LiteralValue::Error(e) => return Err(e.clone()),
-                    other => {
-                        crate::coercion::to_number_lenient_with_locale(other, &ctx.locale()).ok()
-                    }
-                };
-                let n1 = match &lv1 {
-                    LiteralValue::Error(e) => return Err(e.clone()),
-                    other => {
-                        crate::coercion::to_number_lenient_with_locale(other, &ctx.locale()).ok()
-                    }
-                };
-
-                let out_cell = match (n0, n1) {
-                    (Some(a), Some(b)) => f(a, b)?,
-                    _ => LiteralValue::Error(
-                        ExcelError::new_value()
-                            .with_message("Elements are not coercible to numbers"),
-                    ),
-                };
-                out_row.push(out_cell);
-            }
-            out.push(out_row);
-        }
-        return Ok(calc_from_literal(
-            LiteralValue::Array(out),
-            ctx.date_system(),
-        ));
-    }
-
-    let (a, b) = binary_numeric_args(args)?;
-    Ok(calc_from_literal(f(a, b)?, ctx.date_system()))
 }
 
 /// Forward-looking: clamp numeric result to Excel-friendly finite values.
@@ -550,10 +396,18 @@ pub(crate) fn criteria_match_for(
         // Not the complement of `Eq`: Excel's `<>10/26/1999` still counts the
         // text cell `10/26/1999`, because only `=n` reads date text (#576).
         P::Ne(t) => !values_equal_invariant(t, v),
-        P::Gt(n) => criteria_number(v).is_some_and(|x| x > *n),
-        P::Ge(n) => criteria_number(v).is_some_and(|x| x >= *n),
-        P::Lt(n) => criteria_number(v).is_some_and(|x| x < *n),
-        P::Le(n) => criteria_number(v).is_some_and(|x| x <= *n),
+        P::Gt(n) => {
+            criteria_number(v).is_some_and(|x| crate::numeric_cmp::cmp_f64_excel_15(x, *n).is_gt())
+        }
+        P::Ge(n) => {
+            criteria_number(v).is_some_and(|x| crate::numeric_cmp::cmp_f64_excel_15(x, *n).is_ge())
+        }
+        P::Lt(n) => {
+            criteria_number(v).is_some_and(|x| crate::numeric_cmp::cmp_f64_excel_15(x, *n).is_lt())
+        }
+        P::Le(n) => {
+            criteria_number(v).is_some_and(|x| crate::numeric_cmp::cmp_f64_excel_15(x, *n).is_le())
+        }
         P::TextLike {
             pattern,
             case_insensitive,
@@ -626,7 +480,8 @@ fn number_equals_date_text(target: &LiteralValue, v: &LiteralValue, system: Date
     let Some(n) = n else {
         return false;
     };
-    criteria_date_text_serial(cell, system).is_some_and(|y| (n - y).abs() < 1e-12)
+    criteria_date_text_serial(cell, system)
+        .is_some_and(|y| crate::numeric_cmp::cmp_f64_excel_15(n, y).is_eq())
 }
 
 /// The serial in `system` of a date or date-time value; `None` for anything
@@ -651,15 +506,19 @@ fn criteria_number(v: &LiteralValue) -> Option<f64> {
 /// for any other cell.
 fn text_compare(v: &LiteralValue, operand: &str) -> Option<std::cmp::Ordering> {
     match v {
-        LiteralValue::Text(t) => Some(t.to_lowercase().cmp(&operand.to_lowercase())),
+        LiteralValue::Text(t) => Some(crate::text_collation::compare(t, operand)),
         _ => None,
     }
 }
 
 fn values_equal_invariant(a: &LiteralValue, b: &LiteralValue) -> bool {
     match (a, b) {
-        (LiteralValue::Number(x), LiteralValue::Number(y)) => (x - y).abs() < 1e-12,
-        (LiteralValue::Int(x), LiteralValue::Int(y)) => x == y,
+        (LiteralValue::Number(x), LiteralValue::Number(y)) => {
+            crate::numeric_cmp::cmp_f64_excel_15(*x, *y).is_eq()
+        }
+        (LiteralValue::Int(x), LiteralValue::Int(y)) => {
+            crate::numeric_cmp::cmp_f64_excel_15(*x as f64, *y as f64).is_eq()
+        }
         (LiteralValue::Boolean(x), LiteralValue::Boolean(y)) => x == y,
         (LiteralValue::Text(x), LiteralValue::Text(y)) => text_equal(x, y),
         // Treat blank and empty text as equal (Excel semantics)
@@ -674,14 +533,14 @@ fn values_equal_invariant(a: &LiteralValue, b: &LiteralValue) -> bool {
         (x, y) if criteria_number(x).is_some() && criteria_number(y).is_some() => {
             criteria_number(x)
                 .zip(criteria_number(y))
-                .is_some_and(|(sx, sy)| (sx - sy).abs() < 1e-12)
+                .is_some_and(|(sx, sy)| crate::numeric_cmp::cmp_f64_excel_15(sx, sy).is_eq())
         }
         // A number equals numeric text (Excel's criteria coerce text), but never a
         // blank cell, a boolean or an error.
         (LiteralValue::Number(_) | LiteralValue::Int(_), LiteralValue::Text(_)) => {
             criteria_number(a)
                 .zip(value_to_number(b).ok())
-                .is_some_and(|(x, y)| (x - y).abs() < 1e-12)
+                .is_some_and(|(x, y)| crate::numeric_cmp::cmp_f64_excel_15(x, y).is_eq())
         }
         (LiteralValue::Text(_), LiteralValue::Number(_) | LiteralValue::Int(_)) => {
             values_equal_invariant(b, a)
@@ -745,7 +604,9 @@ impl EqualityCounts {
 
     pub(crate) fn add(&mut self, cell: &LiteralValue) {
         match cell {
-            LiteralValue::Number(n) => self.numbers.push(*n),
+            LiteralValue::Number(n) => {
+                self.numbers.push(crate::numeric_cmp::canonicalize_zero(*n));
+            }
             LiteralValue::Int(i) => self.numbers.push(*i as f64),
             LiteralValue::Boolean(true) => self.trues += 1,
             LiteralValue::Boolean(false) => self.falses += 1,
@@ -753,16 +614,19 @@ impl EqualityCounts {
             LiteralValue::Text(t) => {
                 *self.text.entry(text_equality_key(t)).or_default() += 1;
                 if let Some(n) = criteria_numeric_text(t) {
-                    self.numeric_text.push(n);
+                    self.numeric_text
+                        .push(crate::numeric_cmp::canonicalize_zero(n));
                 } else if let Some(serial) = criteria_date_text_serial(t, self.date_system) {
-                    self.date_text.push(serial);
+                    self.date_text
+                        .push(crate::numeric_cmp::canonicalize_zero(serial));
                 }
             }
             other => {
                 if let Some(serial) =
                     date_value_serial(other, self.date_system).or_else(|| criteria_number(other))
                 {
-                    self.serials.push(serial);
+                    self.serials
+                        .push(crate::numeric_cmp::canonicalize_zero(serial));
                 }
             }
         }
@@ -784,16 +648,12 @@ impl EqualityCounts {
 
     /// The cells equal to `pred`; `None` when `answers` is false.
     pub(crate) fn count(&self, pred: &crate::args::CriteriaPredicate) -> Option<u64> {
-        // The tolerance of `values_equal_invariant`, on a sorted lane.
-        fn within(sorted: &[f64], n: f64) -> u64 {
-            let start = sorted.partition_point(|x| x - n <= -1e-12);
-            let end = sorted.partition_point(|x| x - n < 1e-12);
-            (end - start) as u64
-        }
-        // The numeric lane's comparison: Arrow's total order on a sorted lane.
-        fn exactly(sorted: &[f64], n: f64) -> u64 {
-            let start = sorted.partition_point(|x| x.total_cmp(&n).is_lt());
-            let end = sorted.partition_point(|x| x.total_cmp(&n).is_le());
+        // Excel 15-significant-digit equality on a sorted, zero-canonicalized lane.
+        fn equal_15(sorted: &[f64], n: f64) -> u64 {
+            let start =
+                sorted.partition_point(|&x| crate::numeric_cmp::cmp_f64_excel_15(x, n).is_lt());
+            let end =
+                sorted.partition_point(|&x| crate::numeric_cmp::cmp_f64_excel_15(x, n).is_le());
             (end - start) as u64
         }
         let crate::args::CriteriaPredicate::Eq(target) = pred else {
@@ -801,19 +661,19 @@ impl EqualityCounts {
         };
         match target {
             LiteralValue::Number(n) => Some(
-                exactly(&self.numbers, *n)
-                    + within(&self.serials, *n)
-                    + within(&self.numeric_text, *n)
-                    + within(&self.date_text, *n),
+                equal_15(&self.numbers, *n)
+                    + equal_15(&self.serials, *n)
+                    + equal_15(&self.numeric_text, *n)
+                    + equal_15(&self.date_text, *n),
             ),
             LiteralValue::Boolean(true) => Some(self.trues),
             LiteralValue::Boolean(false) => Some(self.falses),
             LiteralValue::Text(t) => {
                 let same_text = self.text.get(&text_equality_key(t)).copied().unwrap_or(0);
                 let blanks = if t.is_empty() { self.blanks } else { 0 };
-                let numbers = value_to_number(target).map_or(0, |n| within(&self.numbers, n));
+                let numbers = value_to_number(target).map_or(0, |n| equal_15(&self.numbers, n));
                 let dates =
-                    criteria_numeric_text_target(t).map_or(0, |n| within(&self.date_text, n));
+                    criteria_numeric_text_target(t).map_or(0, |n| equal_15(&self.date_text, n));
                 Some(same_text + blanks + numbers + dates)
             }
             _ => None,
@@ -821,20 +681,21 @@ impl EqualityCounts {
     }
 }
 
-/// Two texts are equal for a text criterion exactly when their keys are. The
-/// criteria mask (`compute_criteria_mask`) lowercases both sides and compares
-/// them with Arrow `ilike`; for non-ASCII text that is a regex, which matches
-/// character by character under Unicode simple case folding, so `ος` equals `οσ`
-/// and `k` equals the Kelvin sign. The key lowercases the same way, then puts
-/// each character as the least member of its folding class, so `criteria_match`
-/// and `EqualityCounts` compare as the mask does.
+/// Text equality criteria fold sharp S to SS as well as ignoring case.
 pub(crate) fn text_equality_key(text: &str) -> String {
-    let lowered = text.to_lowercase();
-    // An ASCII letter's class starts at its capital: `S` before `s` and `ſ`.
-    if lowered.is_ascii() {
-        return lowered.to_ascii_uppercase();
+    let folded = simple_case_key(text);
+    if folded.contains(['ß', 'ẞ']) {
+        folded.replace(['ß', 'ẞ'], "SS")
+    } else {
+        folded
     }
-    lowered.chars().map(fold_char).collect()
+}
+
+fn simple_case_key(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_uppercase();
+    }
+    text.to_lowercase().chars().map(fold_char).collect()
 }
 
 /// A lowered character's key: the least member of its simple folding class.
@@ -851,24 +712,11 @@ fn fold_char(ch: char) -> char {
     }
 }
 
-/// Text equality for criteria: equal keys, as the mask compares. Two ASCII
-/// texts compare as Arrow's ASCII `ilike` does; any other pair compares its
-/// lowered characters, folding only those that differ, so `k` still equals
-/// the Kelvin sign and `s` the long s. Keys map character to character, so
-/// this is `text_equality_key(a) == text_equality_key(b)` without building them.
 fn text_equal(a: &str, b: &str) -> bool {
     if a.is_ascii() && b.is_ascii() {
         return a.eq_ignore_ascii_case(b);
     }
-    let (a, b) = (a.to_lowercase(), b.to_lowercase());
-    let (mut a, mut b) = (a.chars(), b.chars());
-    loop {
-        match (a.next(), b.next()) {
-            (None, None) => return true,
-            (Some(x), Some(y)) if x == y || fold_char(x) == fold_char(y) => {}
-            _ => return false,
-        }
-    }
+    text_equality_key(a) == text_equality_key(b)
 }
 
 /// Wildcard criteria match text cells only: Excel never matches a number,
@@ -886,7 +734,7 @@ fn text_like_match(pattern: &str, case_insensitive: bool, v: &LiteralValue) -> b
         (pattern.to_ascii_lowercase(), s.to_ascii_lowercase())
     } else {
         // Keys map character to character, and `*`, `?` and `~` to themselves.
-        (text_equality_key(pattern), text_equality_key(s))
+        (simple_case_key(pattern), simple_case_key(s))
     };
 
     // Fast-path for anchored patterns without '?' or escape sequences

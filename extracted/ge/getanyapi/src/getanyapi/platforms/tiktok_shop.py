@@ -710,8 +710,6 @@ class TiktokShopNamespace:
         List the TikTok Shop category tree for a market: top-level categories with
         ids, slugs, and images, each with its child categories.
 
-        Price: $0.0012 per request.
-
         Example:
             res = client.tiktok_shop.categories(region="US")
         """
@@ -732,8 +730,6 @@ class TiktokShopNamespace:
         count, brand collaborations, follower age/gender/location demographics,
         category GMV split, and video versus live engagement.
 
-        Price: $0.006 per request plus $0 per result (maximum $0.006).
-
         Example:
             res = client.tiktok_shop.creator(handle="golinutrition")
         """
@@ -752,8 +748,6 @@ class TiktokShopNamespace:
 
         Fetch TikTok Shop product details (title, price, sales, seller, and ratings)
         from a product URL.
-
-        Price: $0.00095 per request.
 
         Example:
             res = client.tiktok_shop.product(url="https://www.tiktok.com/shop/pdp/goli-ashwagandha-gummies-with-vitamin-d-ksm-66-vegan-non-gmo/1729587769570529799")
@@ -774,8 +768,6 @@ class TiktokShopNamespace:
         Fetch customer reviews for a TikTok Shop product by URL (rating, text,
         reviewer, country, and verified-purchase flag).
 
-        Price: $0.00095 per request.
-
         Example:
             res = client.tiktok_shop.product_reviews(url="https://www.tiktok.com/shop/pdp/cat-nail-clipper-by-potaroma-adjustable-sizes-built-in-file-safe-for-kittens-cats/1731578642912612516")
         """
@@ -794,8 +786,6 @@ class TiktokShopNamespace:
 
         Search TikTok Shop products by keyword across 15 countries: price, sales,
         rating, and seller info per product, in one normalized response.
-
-        Price: $0.00095 per request.
 
         Example:
             res = client.tiktok_shop.search(limit=3, query="phone case")
@@ -816,8 +806,6 @@ class TiktokShopNamespace:
         Get TikTok Shop search autocomplete terms for a keyword: the long-tail
         queries shoppers actually type, for keyword and demand research.
 
-        Price: $0.00094 per request.
-
         Example:
             res = client.tiktok_shop.search_suggestions(country="US", query="ashwagandha gummies")
         """
@@ -836,8 +824,6 @@ class TiktokShopNamespace:
 
         List every product of a TikTok Shop store by URL (title, price, sales, and
         rating per product plus shop-level stats) with cursor pagination.
-
-        Price: $0.0012 per request.
 
         Example:
             res = client.tiktok_shop.shop_products(url="https://www.tiktok.com/shop/store/goli-nutrition/7495794203056835079")
@@ -880,8 +866,6 @@ class TiktokShopNamespace:
 
         List the TikTok Shop products a creator showcases (title, price, rating, and
         sales per product).
-
-        Price: $0.0012 per request.
 
         Example:
             res = client.tiktok_shop.user_showcase(handle="mrtiktokreviews")
@@ -932,8 +916,6 @@ class AsyncTiktokShopNamespace:
         List the TikTok Shop category tree for a market: top-level categories with
         ids, slugs, and images, each with its child categories.
 
-        Price: $0.0012 per request.
-
         Example:
             res = client.tiktok_shop.categories(region="US")
         """
@@ -954,8 +936,6 @@ class AsyncTiktokShopNamespace:
         count, brand collaborations, follower age/gender/location demographics,
         category GMV split, and video versus live engagement.
 
-        Price: $0.006 per request plus $0 per result (maximum $0.006).
-
         Example:
             res = client.tiktok_shop.creator(handle="golinutrition")
         """
@@ -974,8 +954,6 @@ class AsyncTiktokShopNamespace:
 
         Fetch TikTok Shop product details (title, price, sales, seller, and ratings)
         from a product URL.
-
-        Price: $0.00095 per request.
 
         Example:
             res = client.tiktok_shop.product(url="https://www.tiktok.com/shop/pdp/goli-ashwagandha-gummies-with-vitamin-d-ksm-66-vegan-non-gmo/1729587769570529799")
@@ -996,8 +974,6 @@ class AsyncTiktokShopNamespace:
         Fetch customer reviews for a TikTok Shop product by URL (rating, text,
         reviewer, country, and verified-purchase flag).
 
-        Price: $0.00095 per request.
-
         Example:
             res = client.tiktok_shop.product_reviews(url="https://www.tiktok.com/shop/pdp/cat-nail-clipper-by-potaroma-adjustable-sizes-built-in-file-safe-for-kittens-cats/1731578642912612516")
         """
@@ -1016,8 +992,6 @@ class AsyncTiktokShopNamespace:
 
         Search TikTok Shop products by keyword across 15 countries: price, sales,
         rating, and seller info per product, in one normalized response.
-
-        Price: $0.00095 per request.
 
         Example:
             res = client.tiktok_shop.search(limit=3, query="phone case")
@@ -1038,8 +1012,6 @@ class AsyncTiktokShopNamespace:
         Get TikTok Shop search autocomplete terms for a keyword: the long-tail
         queries shoppers actually type, for keyword and demand research.
 
-        Price: $0.00094 per request.
-
         Example:
             res = client.tiktok_shop.search_suggestions(country="US", query="ashwagandha gummies")
         """
@@ -1058,8 +1030,6 @@ class AsyncTiktokShopNamespace:
 
         List every product of a TikTok Shop store by URL (title, price, sales, and
         rating per product plus shop-level stats) with cursor pagination.
-
-        Price: $0.0012 per request.
 
         Example:
             res = client.tiktok_shop.shop_products(url="https://www.tiktok.com/shop/store/goli-nutrition/7495794203056835079")
@@ -1102,8 +1072,6 @@ class AsyncTiktokShopNamespace:
 
         List the TikTok Shop products a creator showcases (title, price, rating, and
         sales per product).
-
-        Price: $0.0012 per request.
 
         Example:
             res = client.tiktok_shop.user_showcase(handle="mrtiktokreviews")

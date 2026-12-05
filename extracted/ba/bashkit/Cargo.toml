@@ -7,7 +7,7 @@ resolver = "2"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.22.0"
+version = "0.23.0"
 edition = "2024"
 license = "MIT"
 authors = ["Mykhailo Chalyi <mike@chaliy.name>", "Everruns"]
@@ -21,8 +21,9 @@ categories = ["command-line-utilities", "parser-implementations"]
 # Important decision: pinned exactly. Precompiled `.cwasm` artifacts only load
 # into the identical wasmtime version. Runtime build: no Cranelift, Pulley
 # interpreter only; Cranelift is added as a build-dependency by the artifact
-# crate. Wasmtime 49 supports Rust 1.96. Wasmtime 50 requires Rust 1.97.
-wasmtime = { version = "=49.0.6", default-features = false, features = ["runtime", "std", "pulley", "async"] }
+# crate. THREAT[TM-PY-CPY-013]: use the patched 48 line without raising
+# the Rust 1.96 consumer floor (Wasmtime 50 requires Rust 1.97).
+wasmtime = { version = "=48.0.11", default-features = false, features = ["runtime", "std", "pulley", "async"] }
 # Async runtime
 # Base features are WASM-compatible; crates needing more (rt-multi-thread, fs, net, process)
 # add them in their own Cargo.toml or via [target.'cfg(...)'.dependencies].
@@ -179,7 +180,7 @@ pyo3 = { version = "0.30", features = ["extension-module", "generate-import-lib"
 pyo3-async-runtimes = { version = "0.30", features = ["tokio-runtime"] }
 
 # JavaScript/Node.js bindings (NAPI-RS)
-napi = { version = "3.8.6", default-features = false, features = ["napi6", "compat-mode", "tokio_rt"] }
+napi = { version = "3.8.6", default-features = false, features = ["napi8", "compat-mode", "tokio_rt"] }
 napi-derive = "3.5.5"
 napi-build = "2"
 

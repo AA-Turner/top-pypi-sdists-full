@@ -1602,39 +1602,31 @@ struct PipelineStageScope {
 
 // A suspended final stage can be cancelled before exit_pipeline_stage runs.
 // Its subshell snapshot must still roll back, including session-owned leases.
-struct PipelineStageGuard {
-    interpreter: *mut Interpreter,
+// Holding `&mut Interpreter` directly avoids aliasing raw pointers across `.await`.
+struct PipelineStageGuard<'a> {
+    interpreter: &'a mut Interpreter,
     scope: Option<PipelineStageScope>,
 }
 
-// SAFETY: the guard never leaves the future borrowing this interpreter. The
-// interpreter is Send, and its borrowed address stays stable until guard drop.
-unsafe impl Send for PipelineStageGuard {}
-
-impl PipelineStageGuard {
-    fn new(interpreter: &mut Interpreter, scope: PipelineStageScope) -> Self {
+impl<'a> PipelineStageGuard<'a> {
+    fn new(interpreter: &'a mut Interpreter, scope: PipelineStageScope) -> Self {
         Self {
             interpreter,
             scope: Some(scope),
         }
     }
 
-    fn complete(
-        mut self,
-        interpreter: &mut Interpreter,
-        result: Result<ExecResult>,
-    ) -> Result<ExecResult> {
-        debug_assert_eq!(self.interpreter, interpreter as *mut Interpreter);
-        interpreter.exit_pipeline_stage(self.scope.take().expect("active pipeline scope"), result)
+    fn complete(mut self, result: Result<ExecResult>) -> Result<ExecResult> {
+        let scope = self.scope.take().expect("active pipeline scope");
+        self.interpreter.exit_pipeline_stage(scope, result)
     }
 }
 
-impl Drop for PipelineStageGuard {
+impl Drop for PipelineStageGuard<'_> {
     fn drop(&mut self) {
         if let Some(scope) = self.scope.take() {
-            // SAFETY: awaited command futures (which borrow the interpreter)
-            // drop before this guard. No borrow remains during restoration.
-            let _ = unsafe { &mut *self.interpreter }
+            let _ = self
+                .interpreter
                 .exit_pipeline_stage(scope, Ok(ExecResult::default()));
         }
     }
@@ -2040,6 +2032,8 @@ pub struct Interpreter {
     /// The next `expand_operand` call tilde-expands a leading `~`
     /// (consumed by it).
     operand_tilde: bool,
+    /// Recursion depth of `expand_operand` (`${a:-${b:-...}}`).
+    operand_expand_depth: usize,
     /// The `${...}` being expanded is unquoted, so a `${x:-~}` operand
     /// tilde-expands.
     operand_outer_unquoted: bool,
@@ -2659,6 +2653,7 @@ impl Interpreter {
             loop_depth: 0,
             tilde_user: Arc::from(username_val.as_str()),
             operand_tilde: false,
+            operand_expand_depth: 0,
             operand_outer_unquoted: false,
             operand_replacement: false,
             return_depth: 0,
@@ -2798,7 +2793,7 @@ impl Interpreter {
             memory_budget: self.memory_budget.clone(),
             memory_limit_error: None,
             trace: crate::trace::TraceCollector::new(self.trace.mode()),
-            counters: self.counters.clone(),
+            counters: self.counters.fork_shared(),
             execution_budget: self.execution_budget.clone(),
             jobs: self.jobs.fork(),
             current_line: self.current_line,
@@ -2829,7 +2824,10 @@ impl Interpreter {
             getopts_char_idx: self.getopts_char_idx,
             last_bg_pid: self.last_bg_pid.clone(),
             output_callback: None,
-            execution_extensions: Arc::clone(&self.execution_extensions),
+            // THREAT[TM-ISO-030]: Snapshot the originating execution's extensions
+            // into a private slot so a forked background job or coproc stays bound
+            // to its own ExecutionScope and cannot read a later exec()'s capabilities.
+            execution_extensions: Arc::new(StdMutex::new(self.current_execution_extensions())),
             output_emit_count: 0,
             output_stream_stdout_bytes: 0,
             output_stream_stderr_bytes: 0,
@@ -2886,6 +2884,7 @@ impl Interpreter {
             loop_depth: self.loop_depth,
             tilde_user: self.tilde_user.clone(),
             operand_tilde: false,
+            operand_expand_depth: 0,
             operand_outer_unquoted: false,
             operand_replacement: false,
             return_depth: self.return_depth,
@@ -3200,6 +3199,9 @@ impl Interpreter {
         self.condition_sequence_depth = 0;
         self.loop_depth = 0;
         self.return_depth = 0;
+        self.reentry_depth = 0;
+        self.source_depth = 0;
+        self.operand_expand_depth = 0;
         self.close_proc_sub_fds();
         self.clear_pending_fd_redirect_state();
         // Top-level timeouts drop the interpreter future at await points, so
@@ -3216,6 +3218,10 @@ impl Interpreter {
         self.getopts_char_idx = 0;
         self.pipeline_stdin = None;
         self.clear_pipeline_streams();
+        // THREAT[TM-ISO-030]: Cancelled or timed-out executions must not leave
+        // background jobs or coprocs alive to be polled by a subsequent exec().
+        self.close_coprocs();
+        self.jobs.lock().clear();
         self.regex_cache = RuntimeRegexCache::default();
         self.bash_source_stack.clear();
         self.arrays_mut().remove("BASH_SOURCE");
@@ -3225,6 +3231,8 @@ impl Interpreter {
     pub(crate) fn clear_cancelled_execution_state(&mut self) {
         self.reconcile_cancelled_execution_state(0, 0, 0, None);
         self.clear_pipeline_streams();
+        self.close_coprocs();
+        self.jobs.lock().clear();
     }
 
     fn clear_pipeline_streams(&mut self) {
@@ -3880,7 +3888,7 @@ impl Interpreter {
 
     /// Merge session-level counters from a snapshot without lowering live usage.
     pub fn restore_session_counters(&mut self, session_commands: u64, session_exec_calls: u64) {
-        self.counters.session_commands = self.counters.session_commands.max(session_commands);
+        self.counters.raise_session_commands(session_commands);
         self.counters.session_exec_calls = self.counters.session_exec_calls.max(session_exec_calls);
     }
 
@@ -4044,7 +4052,14 @@ impl Interpreter {
         // not represent host-level exec() invocations.
 
         let result = {
+            struct ClearJobsOnDrop(SharedJobTable);
+            impl Drop for ClearJobsOnDrop {
+                fn drop(&mut self) {
+                    self.0.lock().clear();
+                }
+            }
             let jobs = Arc::clone(&self.jobs);
+            let _clear_jobs = ClearJobsOnDrop(Arc::clone(&jobs));
             let mut result =
                 jobs::with_jobs(&jobs, self.execute_script_body(script, true, true)).await;
             // Script boundary: background jobs are scoped to a single exec()
@@ -4053,6 +4068,7 @@ impl Interpreter {
             // lose the shell's ends, as when a script exits.
             self.close_coprocs();
             jobs.finish_all().await;
+            self.counters.sync_from_shared();
             let emission = async {
                 let (out, err) = jobs.lock().take_finished_output(&self.execution_budget)?;
                 // Jobs can finish after the final command boundary.
@@ -7397,14 +7413,17 @@ impl Interpreter {
                         let guard = PipelineStageGuard::new(self, scope);
                         let result = match command {
                             Command::Simple(simple) => {
-                                self.execute_simple_command(simple, stdin).await
+                                guard
+                                    .interpreter
+                                    .execute_simple_command(simple, stdin)
+                                    .await
                             }
                             _ => {
-                                self.err_trap_skip_stage = count > 1;
-                                self.execute_command(command).await
+                                guard.interpreter.err_trap_skip_stage = count > 1;
+                                guard.interpreter.execute_command(command).await
                             }
                         };
-                        guard.complete(self, result)
+                        guard.complete(result)
                     }
                     Err(e) => Err(e),
                 };
@@ -7487,6 +7506,7 @@ impl Interpreter {
                 .execute_streaming_stages(commands, stdin, lastpipe)
                 .await;
             self.counters.pop_subshell();
+            self.counters.sync_from_shared();
             stages
         })
     }
@@ -7754,13 +7774,18 @@ impl Interpreter {
                 let (scope, stdin) = self.enter_pipeline_stage(last, None, !lastpipe)?;
                 let guard = PipelineStageGuard::new(self, scope);
                 let result = match last {
-                    Command::Simple(simple) => self.execute_simple_command(simple, stdin).await,
+                    Command::Simple(simple) => {
+                        guard
+                            .interpreter
+                            .execute_simple_command(simple, stdin)
+                            .await
+                    }
                     _ => {
-                        self.err_trap_skip_stage = true;
-                        self.execute_command(last).await
+                        guard.interpreter.err_trap_skip_stage = true;
+                        guard.interpreter.execute_command(last).await
                     }
                 };
-                guard.complete(self, result)
+                guard.complete(result)
             });
             // Readers first (last stage, then upstream), so each blocks on
             // its pipe before the writer feeding it runs.
@@ -8239,7 +8264,7 @@ impl Interpreter {
             }
             // A command of assignments only leaves `$_` empty (bash).
             if !has_command && !assignments.is_empty() {
-                self.insert_variable_checked("_".to_string(), String::new());
+                self.set_underscore_best_effort(String::new());
             }
             Ok(stderr)
         })
@@ -9020,9 +9045,9 @@ impl Interpreter {
                 } else {
                     last.clone()
                 };
-                self.insert_variable_checked("_".to_string(), last);
+                self.set_underscore_best_effort(last);
             } else {
-                self.insert_variable_checked("_".to_string(), name.to_string());
+                self.set_underscore_best_effort(name.to_string());
             }
 
             // `return` outside a function or a sourced script is a usage
@@ -12108,17 +12133,27 @@ impl Interpreter {
             // variables at all; internal option markers stay.
             self.vars_mut().retain(|name, _| is_internal_variable(name));
             self.env_mut().clear();
+            self.memory_budget.variable_count = 0;
+            self.memory_budget.variable_bytes = 0;
         }
         for name in unset {
             self.env_mut().remove(&name);
-            self.vars_mut().remove(&name);
+            self.unset_variable(&name);
         }
+        // THREAT[TM-DOS-059]: `env NAME=VAL cmd` must enforce memory_limits on
+        // both exported env and shell variables instead of bypassing budgets.
         for (name, value) in set {
             if is_internal_variable(&name) {
                 continue;
             }
-            self.env_mut().insert(name.clone(), value.clone());
-            self.vars_mut().insert(name, value);
+            self.insert_env_checked(name.clone(), value.clone());
+            self.insert_variable_checked(name, value);
+            if let Some(err) = self.memory_limit_error.take() {
+                self.pipeline_stdin = saved_stdin;
+                self.restore_subshell_state(snapshot);
+                self.env = saved_env;
+                return Err(crate::error::Error::ResourceLimit(err));
+            }
         }
         let mut result = Ok(None);
         if let Some(dir) = chdir {
@@ -13475,6 +13510,57 @@ impl Interpreter {
         }
         self.vars_mut().insert(key, value);
         true
+    }
+
+    /// Update `$_` (last argument of previous command) within `memory_limits`
+    /// without setting `memory_limit_error`.
+    ///
+    /// Decision: `$_` is shell-maintained convenience state written before every
+    /// command. Failing the command when retained variables are already near
+    /// `max_total_variable_bytes` would permanently brick recovery commands like
+    /// `echo` or `unset <big_var>`. When the new value does not fit, clear `$_`
+    /// to release any bytes it held and continue executing.
+    fn set_underscore_best_effort(&mut self, value: String) {
+        let key = "_";
+        let is_new = !self.scoped.variables.contains_key(key);
+        let (old_key_len, old_value_len) = if is_new {
+            (0, 0)
+        } else {
+            (
+                key.len(),
+                self.scoped.variables.get(key).map_or(0, String::len),
+            )
+        };
+        if self
+            .memory_budget
+            .check_variable_insert(
+                key.len(),
+                value.len(),
+                is_new,
+                old_key_len,
+                old_value_len,
+                &self.memory_limits,
+            )
+            .is_ok()
+        {
+            self.memory_budget.record_variable_insert(
+                key.len(),
+                value.len(),
+                is_new,
+                old_key_len,
+                old_value_len,
+            );
+            self.vars_mut().insert(key.to_string(), value);
+        } else if !is_new && old_value_len > 0 {
+            self.memory_budget.record_variable_insert(
+                key.len(),
+                0,
+                false,
+                old_key_len,
+                old_value_len,
+            );
+            self.vars_mut().insert(key.to_string(), String::new());
+        }
     }
 
     /// Index of the frame `local` declares into: the innermost frame, when it
@@ -18115,5 +18201,40 @@ cat /tmp/test_fd_exec_public.txt"#,
         interp.restore_shell_state(&clean_state);
 
         assert_eq!(interp.getopts_char_idx, 0);
+    }
+
+    #[test]
+    fn test_fork_for_job_snapshots_execution_extensions() {
+        #[derive(Debug, PartialEq, Eq)]
+        struct Tag(&'static str);
+
+        let interp = Interpreter::new(Arc::new(InMemoryFs::new()));
+        let mut ext1 = crate::ExecutionExtensions::new().with(Tag("call-1"));
+        ext1.bind(crate::execution_capability::ExecutionScope::new());
+        let guard1 = interp.scoped_execution_extensions(ext1);
+        let child = interp.fork_for_job();
+        drop(guard1);
+
+        let mut ext2 = crate::ExecutionExtensions::new().with(Tag("call-2"));
+        ext2.bind(crate::execution_capability::ExecutionScope::new());
+        let _guard2 = interp.scoped_execution_extensions(ext2);
+
+        // Parent sees call-2; forked child stays bound to call-1's revoked scope.
+        let parent_tag = interp
+            .current_execution_extensions()
+            .get::<Tag>()
+            .expect("parent tag")
+            .try_with(|t| t.0);
+        assert_eq!(parent_tag, Ok("call-2"));
+
+        let child_tag = child
+            .current_execution_extensions()
+            .get::<Tag>()
+            .expect("child tag")
+            .try_with(|t| t.0);
+        assert_eq!(
+            child_tag,
+            Err(crate::execution_capability::ExecutionCapabilityError::Revoked)
+        );
     }
 }

@@ -28,6 +28,7 @@ from cayu._operator_credentials import (
     OPERATOR_PASSWORD_VARIABLE,
     OPERATOR_USERNAME_VARIABLE,
 )
+from cayu.cli._process_logging import configure_process_logging
 from cayu.cli._project_evals import load_project_eval_targets
 from cayu.cli._targets import TargetResolutionError, load_target
 from cayu.cli.project import (
@@ -583,9 +584,12 @@ def _include_data_moves(server: Any, root: Path, api_path: str, *, auth: Any) ->
         return
     from cayu.server.auth import server_auth_dependency
     from cayu.server.data_moves import DATA_MOVES_PATH, data_move_router
+    from cayu.server.project_routes import claim_cayu_routes
 
     dependency = None if auth is None else server_auth_dependency(auth)
+    before = tuple(server.routes)
     server.include_router(data_move_router(moves, auth=dependency), prefix=api_path)
+    claim_cayu_routes(server, before=before)
     print(f"Data moves: {api_path}{DATA_MOVES_PATH} ({', '.join(sorted(moves))})")
 
 
@@ -725,6 +729,8 @@ def run_serve(args: argparse.Namespace) -> int:
     exit_code = 0
     try:
         project, settings = _resolve_serve_project(args)
+        # Before the project is imported, so what it logs while starting is kept.
+        configure_process_logging()
         if args.identity_proxy:
             # Before --reload spawns, so every worker keeps the same login.
             _ensure_operator_login()

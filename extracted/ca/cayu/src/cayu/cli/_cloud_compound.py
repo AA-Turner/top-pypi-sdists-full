@@ -3,8 +3,10 @@
 Each command calls Cayu Cloud's Compound routes (`/v1/compound/...`) with the `cayu cloud
 login` (or a selected context's API key) and prints one JSON document. A mission is started on
 one of the Agent's Releases, waits for a person to approve its plan before it spends anything,
-asks questions a person answers, and proposes changes a person approves or rejects. Writes take
-`--idempotency-key` (`_cloud_writes`).
+asks questions a person answers, and proposes changes a person approves or rejects, and
+`changes pull` records a kept change on a branch of a local git checkout
+(`_cloud_compound_pull`). Writes
+take `--idempotency-key` (`_cloud_writes`).
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ from urllib.parse import quote
 
 from cayu.cli._cloud_api import CloudApiClient, CloudApiError
 from cayu.cli._cloud_compass_findings import DIMENSIONS
+from cayu.cli._cloud_compound_pull import pull_change
 from cayu.cli._cloud_writes import (
     add_idempotency_key_argument,
     add_message_arguments,
@@ -33,6 +36,10 @@ WATCH_DEFAULT_POLL_SECONDS = 15.0
 WATCH_DEFAULT_WAIT_SECONDS = 6 * 60 * 60.0
 # A hosted mission's statuses once it has ended for good.
 _HOSTED_ENDED = frozenset({"completed", "failed", "stopped"})
+# Root turns failed in a row after which `watch` takes the mission as needing a person: as
+# many as the CLI rides out brief API outages for, and as many as Compound's default watchdog
+# lets fail with one error before it restarts the root.
+ROOT_FAILURES_NEED_A_PERSON = 5
 # The commands that change a mission, which belongs to one Organization.
 MISSION_WRITES = ("approve-plan", "steer", "pause", "resume", "stop")
 
@@ -167,7 +174,10 @@ def add_compound_parser(
     actions.add_parser(
         "status",
         help="One mission.",
-        description="One mission: Cloud's record of it and Compound's status.",
+        description=(
+            "One mission: Cloud's record of it and Compound's status. A mission whose root "
+            "turns are failing (hosted.root_failure) is also named on standard error."
+        ),
     ).add_argument("mission_id")
 
     watch = actions.add_parser(
@@ -175,8 +185,10 @@ def add_compound_parser(
         help="Wait until a mission completes or waits on a person.",
         description=(
             "Wait on a mission until it ends, or with --until waiting (the default) until it "
-            "waits on a person: an open request, an unreviewed change, or a pause. Prints the "
-            "mission as it is then."
+            "waits on a person: an open request, an unreviewed change, a pause, or a root "
+            f"whose last {ROOT_FAILURES_NEED_A_PERSON} turns failed. Says on standard error "
+            "when the root starts failing and when it works again. Prints the mission as it "
+            "is then."
         ),
     )
     watch.add_argument("mission_id")
@@ -253,7 +265,8 @@ def add_compound_parser(
         help="The changes the mission kept, and their review.",
         description=(
             "The changes the mission kept. Approving one makes a candidate Release of it that "
-            "`cayu cloud deployment promote` can promote; rejecting one says why."
+            "`cayu cloud deployment promote` can promote; rejecting one says why; pulling "
+            "one records it as a commit on a new branch of your git checkout."
         ),
     )
     change_actions = changes.add_subparsers(dest="changes_command", required=True)
@@ -278,6 +291,29 @@ def add_compound_parser(
     change_reject.add_argument("mission_id")
     change_reject.add_argument("change_id")
     change_reject.add_argument("--reason", required=True)
+    change_pull = change_actions.add_parser(
+        "pull",
+        help="Record a kept change as a commit on a new branch of your git checkout.",
+        description=(
+            "Apply a kept change to the commit checked out in the git checkout of the project "
+            "`cayu cloud deploy` uploads, and record it as one commit on a new branch. Only "
+            "git objects and that branch are written: the working tree, the index and the "
+            "current branch stay as they are. Review the branch before checking it out, "
+            "merging or pushing it. It doesn't push, deploy or change anything in Cayu Cloud."
+        ),
+    )
+    change_pull.add_argument("mission_id")
+    change_pull.add_argument("change_id")
+    change_pull.add_argument(
+        "--path",
+        type=Path,
+        default=Path("."),
+        help="The project directory, as `cayu cloud deploy` takes it (default .).",
+    )
+    change_pull.add_argument(
+        "--branch",
+        help="The new branch (default compound/ and the change id's first 12 characters).",
+    )
 
 
 def compound_command(
@@ -332,7 +368,11 @@ def compound_command(
         return _answer(action, client.request("GET", "/v1/compound/missions", query=query))
     mission = _mission(arguments.mission_id)
     if action == "status":
-        return _answer(action, client.request("GET", mission))
+        detail = client.request("GET", mission)
+        failure = root_failure(detail)
+        if failure is not None:
+            print(_root_failure_line(arguments.mission_id, failure), file=sys.stderr)
+        return _answer(action, detail)
     if action == "watch":
         validate_wait(arguments.poll_seconds, arguments.wait_seconds)
         return _answer(
@@ -381,6 +421,17 @@ def compound_command(
     change = f"{mission}/changes/{quote(arguments.change_id, safe='')}"
     if arguments.changes_command == "show":
         return _answer(operation, client.request("GET", change))
+    if arguments.changes_command == "pull":
+        return _answer(
+            operation,
+            pull_change(
+                client,
+                mission_id=arguments.mission_id,
+                change_id=arguments.change_id,
+                path=arguments.path,
+                branch=arguments.branch,
+            ),
+        )
     if arguments.changes_command == "approve":
         approval: dict[str, object] = {}
         if arguments.expires_in_seconds is not None:
@@ -402,8 +453,28 @@ def watch_satisfied(detail: dict[str, Any], until: str) -> bool:
         return False
     waiting = detail.get("waiting_on_person")
     counts = waiting.values() if isinstance(waiting, dict) else ()
-    return status == "paused" or any(
-        isinstance(value, int) and not isinstance(value, bool) and value > 0 for value in counts
+    return (
+        status == "paused"
+        or root_failing_too_long(detail)
+        or any(_count(value) > 0 for value in counts)
+    )
+
+
+def root_failure(detail: dict[str, Any]) -> dict[str, Any] | None:
+    """Why the mission's root turns are failing (`hosted.root_failure`), or None while they
+    succeed."""
+
+    failure = _object(detail.get("hosted")).get("root_failure")
+    return cast("dict[str, Any]", failure) if isinstance(failure, dict) else None
+
+
+def root_failing_too_long(detail: dict[str, Any]) -> bool:
+    """Whether the mission's root has failed `ROOT_FAILURES_NEED_A_PERSON` turns in a row."""
+
+    failure = root_failure(detail)
+    return (
+        failure is not None
+        and _count(failure.get("consecutive_failures")) >= ROOT_FAILURES_NEED_A_PERSON
     )
 
 
@@ -422,6 +493,7 @@ def _watch(
     failures = 0
     polls = 0
     said: str | None = None
+    root_failing = False
     while True:
         try:
             # A wait for a starting Compound ends with the watch's own.
@@ -434,8 +506,34 @@ def _watch(
         else:
             failures = 0
             polls += 1
+            failure = root_failure(detail)
+            if failure is not None and not root_failing:
+                print(_root_failure_line(arguments.mission_id, failure), file=sys.stderr)
+            # Compound clears root_failure when a turn succeeds, and for a mission that
+            # stopped running, whose status line says so instead.
+            elif failure is None and root_failing and _statuses(detail)[1] == "running":
+                print(
+                    f"cayu cloud: mission {terminal_safe(arguments.mission_id)}'s root "
+                    "works again: its last turn succeeded.",
+                    file=sys.stderr,
+                )
+            root_failing = failure is not None
             if watch_satisfied(detail, arguments.until):
-                return {"mission": detail, "polls": polls, "until": arguments.until}
+                # Whether the root failing this long is (among) what the mission waits on.
+                needs_person = arguments.until == "waiting" and root_failing_too_long(detail)
+                if needs_person:
+                    print(
+                        f"cayu cloud: mission {terminal_safe(arguments.mission_id)}'s root has "
+                        f"failed {ROOT_FAILURES_NEED_A_PERSON} or more turns in a row; it needs "
+                        "a person.",
+                        file=sys.stderr,
+                    )
+                return {
+                    "mission": detail,
+                    "polls": polls,
+                    "root_failing": needs_person,
+                    "until": arguments.until,
+                }
             status = _status_line(detail)
             if status != said:
                 print(
@@ -453,6 +551,34 @@ def _watch(
                 f"{arguments.wait_seconds:g} seconds; run watch again to keep waiting.",
             )
         _sleep(min(arguments.poll_seconds, remaining))
+
+
+def _root_failure_line(mission_id: str, failure: dict[str, Any]) -> str:
+    """One line saying the root's turns are failing, from Compound's `root_failure`."""
+
+    count = _count(failure.get("consecutive_failures"))
+    turns = "its last turn" if count == 1 else f"{count} turns in a row" if count else "turns"
+    line = f"cayu cloud: mission {terminal_safe(mission_id)}'s root is failing: {turns} failed"
+    failed_at = failure.get("failed_at")
+    if isinstance(failed_at, str):
+        line += f", the last at {terminal_safe(failed_at)}"
+    next_attempt_at = failure.get("next_attempt_at")
+    if isinstance(next_attempt_at, str):
+        line += f"; it tries again at {terminal_safe(next_attempt_at)}"
+    reason = failure.get("provider_protocol_reason")
+    stage = failure.get("provider_protocol_stage")
+    if isinstance(reason, str):
+        where = f" at stage {terminal_safe(stage)}" if isinstance(stage, str) else ""
+        line += f"; provider protocol error {terminal_safe(reason)}{where}"
+    line += "."
+    error = failure.get("error")
+    if isinstance(error, str) and error:
+        line += f" Last error: {terminal_safe(error)}"
+    return line
+
+
+def _count(value: object) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
 def _status_line(detail: dict[str, Any]) -> str:

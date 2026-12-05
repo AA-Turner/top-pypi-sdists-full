@@ -615,7 +615,7 @@ from text2spoken.core.tokens import Token, digit_script, fold_digits, is_bounded
 from text2spoken.core.units import cldr_data, joined_table, unit_reading, unit_table
 from text2spoken.errors import DeclinedReading
 from text2spoken.lang import _pt_electronic
-from text2spoken.params import FrozenMap, Form, GrammaticalGender, freeze
+from text2spoken.params import FrozenMap, Form, GrammaticalGender, READING_OPTIONS, freeze
 
 MASCULINE, FEMININE = GrammaticalGender.MASCULINE, GrammaticalGender.FEMININE
 MONTHS = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro",
@@ -1530,7 +1530,7 @@ class Clock(TimeClock):
 
     def find(self, text: str, tokens: Sequence[Token], request: Request) -> Iterator[Span]:
         own = [*self._ranges(text, tokens, request), *self._marked(text, request)]
-        words = context_words(tokens)
+        words = context_words(tokens, request.memo)
         day_ends = []
         for match in re.finditer("24:00", text):
             start, end = match.span()
@@ -1550,7 +1550,7 @@ class Clock(TimeClock):
     @staticmethod
     def _contracted(text: str, tokens: Sequence[Token], spans: list[Span], request: Request) -> list[Span]:
         contractions = request.data["time_contractions"]
-        words = context_words(tokens)
+        words = context_words(tokens, request.memo)
         out: list[Span] = []
         books = request.data["bible_books"]
         for span in spans:
@@ -1703,7 +1703,7 @@ class Clock(TimeClock):
         data = request.data
         time = "([0-9][0-9]?)(?:h([0-9][0-9])?|:([0-9][0-9]))"
         marks = "|".join(map(re.escape, data["range_marks"]))
-        words = context_words(tokens)
+        words = context_words(tokens, request.memo)
         time_words = frozenset(word.lower() for word in data["time_words"])
         pair = re.compile(f"{time}(?:{marks}){time}")
         for chain in re.finditer(f"{time}(?:(?:{marks}){time})+", text):
@@ -2001,7 +2001,7 @@ class PointDecimal(CoreDecimal):
 
     def find(self, text: str, tokens: Sequence[Token], request: Request) -> Iterator[Span]:
         points = _point_starts(text, request)
-        words = context_words(tokens)
+        words = context_words(tokens, request.memo)
         names = _unit_names(request.variety.tag, unit_table(request), joined_table(request))
         for span in super().find(text, tokens, request):
             if span.start + len(span.fields["prefix"]) not in points:
@@ -2323,7 +2323,7 @@ class Roman:
         function_words = frozenset(data["function_words"])
         numeral_words = frozenset(data["roman_words"])
         links = frozenset(link.lower() for link in data["list_links"])
-        words = context_words(tokens)
+        words = context_words(tokens, request.memo)
         breaks = clause_breaks(text)
         clauses = capital_clauses(text, request)
         members: dict[int, str] = {}
@@ -2455,8 +2455,6 @@ class Abbreviation(CoreAbbreviation):
 
 LANGUAGE = LanguageSpec(
     code="pt",
-    serves=(),
-    cldr_aliases=(),
     varieties=VARIETIES,
     data=DATA,
     recognizers=(SHARED["lexicon"], SHARED["electronic"], Telephone(declines=True), SHARED["color"], DateNamed(),
@@ -2480,9 +2478,6 @@ LANGUAGE = LanguageSpec(
     attach=drop_affixes,  # the one suffix, the `h` of `14:30h`, is a word of the time reading
     genders=frozenset({MASCULINE, FEMININE}),
     default_gender=MASCULINE,
-    animacies=frozenset(),
-    noun_classes=frozenset(),
-    numeral_systems=frozenset(),
     context_words=True,
     options={
         "date_order": frozenset({"DMY", "MDY", "YMD"}),
@@ -2493,5 +2488,5 @@ LANGUAGE = LanguageSpec(
         "default_gender": frozenset({"masculine", "feminine"}),
         "phone_regions": frozenset(PHONE_PLANS),
     },
-    not_applicable=frozenset({"register"}),
+    not_applicable=frozenset({"register"}) | frozenset(READING_OPTIONS),
 )

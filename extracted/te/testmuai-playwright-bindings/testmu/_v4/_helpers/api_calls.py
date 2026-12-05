@@ -112,6 +112,31 @@ __result__ = __extract__()
         return ("err", traceback.format_exc())
 
 
+_ready_executor = None
+
+
+def _noop() -> None:
+    return None
+
+
+def _ensure_worker(timeout_sec: float = 30.0) -> None:
+    """Start the worker before a query is timed.
+
+    The pool spawns its worker on the first submit. On Windows that start-up
+    (new process + importing testmu) can take longer than the query timeout,
+    so the first query of a run failed with "Execution timeout" (TE-37026).
+    """
+    global _ready_executor
+    if _ready_executor is _executor:
+        return
+    try:
+        _executor.submit(_noop).result(timeout=timeout_sec)
+    except Exception as exc:
+        _replace_executor()
+        raise RuntimeError(f"Sandbox worker failed to start: {exc!r}") from exc
+    _ready_executor = _executor
+
+
 def _api_calls_query(
     code: str,
     entries: list,
@@ -124,6 +149,7 @@ def _api_calls_query(
     generated test code calls.
     """
     try:
+        _ensure_worker()
         future = _executor.submit(_run_in_worker, code, list(entries))
         tag, val = future.result(timeout=timeout_sec)
     except concurrent.futures.TimeoutError:

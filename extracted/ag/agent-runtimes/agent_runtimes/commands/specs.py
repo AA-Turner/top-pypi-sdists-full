@@ -22,7 +22,7 @@ Its lifecycle, from `agent_runtimes.commands.agentspecs`: ``validate``,
 
 - ``agent agentspecs get-default`` shows your default agentspec: the one ``agent``,
   ``agent serve`` and ``agents`` start when none is named, and says when it
-  is the shipped one (``chat-agent``). ``agent agentspecs set-default <id>`` sets it,
+  is the shipped one (``assistant``). ``agent agentspecs set-default <id>`` sets it,
   checked against the catalogue. It is kept in ``~/.datalayer/agent.json``
   as ``{"default_agentspec": "<id>"}``.
 """
@@ -235,7 +235,7 @@ def specs_search(
 @app.command(name="get-default", help="Print your default agentspec and its details.")
 def agentspecs_get_default() -> None:
     """Print your default agentspec: what `agent`, `agent serve` and `agents`
-    start when no agentspec is named (the shipped one, chat-agent, until you
+    start when no agentspec is named (the shipped one, assistant, until you
     set another with `set-default`).
     """
     from agent_runtimes.agent.launch import default_agentspec, default_agentspec_is_set
@@ -250,7 +250,9 @@ def agentspecs_get_default() -> None:
             err=True,
         )
         raise typer.Exit(1)
-    console.print(f"[bold]{getattr(spec, 'emoji', '') or ''} {spec.name}[/bold] ({spec.id}), {whose}")
+    console.print(
+        f"[bold]{getattr(spec, 'emoji', '') or ''} {spec.name}[/bold] ({spec.id}), {whose}"
+    )
     for label, value in (
         ("Version", getattr(spec, "version", "")),
         ("Description", getattr(spec, "description", "")),
@@ -278,7 +280,9 @@ def _ids(items: Any) -> List[str]:
 
 @app.command(name="set-default", help="Set your default agentspec, by its id.")
 def agentspecs_set_default(
-    spec_id: str = typer.Argument(..., help="The agentspec to make your default, by its id."),
+    spec_id: str = typer.Argument(
+        ..., help="The agentspec to make your default, by its id."
+    ),
 ) -> None:
     """Set your default agentspec: what `agent`, `agent serve` and `agents`
     start when no agentspec is named. Refused in a sentence when the catalogue

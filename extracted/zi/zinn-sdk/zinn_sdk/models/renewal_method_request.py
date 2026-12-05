@@ -18,7 +18,9 @@ class RenewalMethodRequest:
     """
     Attributes:
         mode (RenewalMethodRequestMode): Renew automatically, or pay each renewal by hand and keep the plan.
-        method (RenewalMethodRequestMethod | Unset): Required when `mode` is `auto`; ignored when `by_hand`.
+        method (RenewalMethodRequestMethod | Unset): Required when `mode` is `auto` (`card` or `paypal`). `crypto` is
+            accepted with either mode and always stored by hand (a crypto link with each renewal invoice); other methods are
+            ignored when `by_hand`.
         change_account (bool | Unset): With `method` `paypal`, cancel the current agreement and approve a new PayPal
             account. Default: False.
         email (str | Unset): With `method` `crypto`, where the renewal links are e-mailed (defaults to the billing

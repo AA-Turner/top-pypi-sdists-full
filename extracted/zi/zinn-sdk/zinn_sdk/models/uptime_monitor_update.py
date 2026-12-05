@@ -17,6 +17,8 @@ class UptimeMonitorUpdate:
 
     Attributes:
         enabled (bool | Unset): Pause or resume. Pausing closes any open incident.
+        fast_checks (bool | Unset): Turn 30-second checks on or off for this monitor (A227). Stored either way; it takes
+            effect only while the organisation holds a live 50 or 200 pack.
         name (str | Unset):
         check_from (None | str | Unset): ISO 3166-1 alpha-2 country the second-opinion check runs from, for a site that
             answers only visitors in one country. Empty or null checks from any of our locations. ⛔ A country we cannot
@@ -25,12 +27,15 @@ class UptimeMonitorUpdate:
     """
 
     enabled: bool | Unset = UNSET
+    fast_checks: bool | Unset = UNSET
     name: str | Unset = UNSET
     check_from: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         enabled = self.enabled
+
+        fast_checks = self.fast_checks
 
         name = self.name
 
@@ -45,6 +50,8 @@ class UptimeMonitorUpdate:
         field_dict.update({})
         if enabled is not UNSET:
             field_dict["enabled"] = enabled
+        if fast_checks is not UNSET:
+            field_dict["fast_checks"] = fast_checks
         if name is not UNSET:
             field_dict["name"] = name
         if check_from is not UNSET:
@@ -56,6 +63,8 @@ class UptimeMonitorUpdate:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
         enabled = d.pop("enabled", UNSET)
+
+        fast_checks = d.pop("fast_checks", UNSET)
 
         name = d.pop("name", UNSET)
 
@@ -70,6 +79,7 @@ class UptimeMonitorUpdate:
 
         uptime_monitor_update = cls(
             enabled=enabled,
+            fast_checks=fast_checks,
             name=name,
             check_from=check_from,
         )

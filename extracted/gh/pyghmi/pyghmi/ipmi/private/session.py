@@ -1357,10 +1357,14 @@ class Session(object):
             # this should be in specific context, no need to check port
             # since recvfrom result was already routed to this object
             # specifically
-            if pkt[1] in self.bmc_handlers:
-                self._handle_ipmi_packet(pkt[0], sockaddr=pkt[1], qent=pkt)
-            elif pkt[2] in self.bmc_handlers:
-                self.sessionless_data(pkt[0], pkt[1])
+            try:
+                if pkt[1] in self.bmc_handlers:
+                    self._handle_ipmi_packet(pkt[0], sockaddr=pkt[1], qent=pkt)
+                elif pkt[2] in self.bmc_handlers:
+                    self.sessionless_data(pkt[0], pkt[1])
+            except Exception:
+                # avoid being tripped up by messed up packets
+                continue
 
     def _handle_ipmi_packet(self, data, sockaddr=None, qent=None):
         if self.sockaddr is None and sockaddr is not None:

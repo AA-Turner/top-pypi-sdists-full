@@ -10,7 +10,7 @@ from asdf.extension import Extension, ManifestExtension
 
 from .converters.coordinates.angle import AngleConverter, LatitudeConverter, LongitudeConverter
 from .converters.coordinates.earth_location import EarthLocationConverter
-from .converters.coordinates.frame import FrameConverter, LegacyICRSConverter
+from .converters.coordinates.frame import FrameConverter
 from .converters.coordinates.representation import RepresentationConverter
 from .converters.coordinates.sky_coord import SkyCoordConverter
 from .converters.coordinates.spectral_coord import SpectralCoordConverter
@@ -493,7 +493,7 @@ COORDINATES_CONVERTERS = [
         "astropy.coordinates.builtin_frames.gcrs.GCRS",
     ),
     FrameConverter(
-        "tag:astropy.org:astropy/coordinates/frames/icrs-1.1.0",
+        "tag:astropy.org:astropy/coordinates/frames/icrs-*",
         "astropy.coordinates.builtin_frames.icrs.ICRS",
     ),
     FrameConverter(
@@ -512,7 +512,6 @@ COORDINATES_CONVERTERS = [
         "tag:astropy.org:astropy/coordinates/frames/tete-*",
         "astropy.coordinates.builtin_frames.equatorial.TETE",
     ),
-    LegacyICRSConverter(),
     AngleConverter(),
     LatitudeConverter(),
     LongitudeConverter(),
@@ -537,15 +536,11 @@ ASTROPY_CONVERTERS = [
 
 
 _COORDINATES_MANIFEST_URIS = [
+    "asdf://asdf-format.org/astronomy/coordinates/manifests/coordinates-1.3.0",
     "asdf://asdf-format.org/astronomy/coordinates/manifests/coordinates-1.2.0",
     "asdf://asdf-format.org/astronomy/coordinates/manifests/coordinates-1.1.0",
     "asdf://asdf-format.org/astronomy/coordinates/manifests/coordinates-1.0.0",
 ]
-
-
-_asdf_coordinates_schemas_version = importlib.metadata.version("asdf-coordinates-schemas")
-if _asdf_coordinates_schemas_version >= "0.5.0":
-    _COORDINATES_MANIFEST_URIS.insert(0, "asdf://asdf-format.org/astronomy/coordinates/manifests/coordinates-1.3.0")
 
 
 COORDINATES_EXTENSIONS = [
@@ -617,6 +612,8 @@ UNIT_EXTENSIONS = [ManifestExtension.from_uri(u, converters=_UNIT_CONVERTERS) fo
 # up to asdf 1.5.0 many tags supported by asdf-astropy
 # were defined in core manifests
 CORE_MANIFEST_URIS = [
+    "asdf://asdf-format.org/astronomy/manifests/astronomy-1.2.0",
+    "asdf://asdf-format.org/astronomy/manifests/astronomy-1.1.0",
     "asdf://asdf-format.org/astronomy/manifests/astronomy-1.0.0",
     "asdf://asdf-format.org/core/manifests/core-1.5.0",
     "asdf://asdf-format.org/core/manifests/core-1.4.0",
@@ -625,12 +622,6 @@ CORE_MANIFEST_URIS = [
     "asdf://asdf-format.org/core/manifests/core-1.1.0",
     "asdf://asdf-format.org/core/manifests/core-1.0.0",
 ]
-
-_asdf_standard_version = importlib.metadata.version("asdf-standard")
-if _asdf_standard_version > "1.2.0":
-    CORE_MANIFEST_URIS.insert(0, "asdf://asdf-format.org/astronomy/manifests/astronomy-1.1.0")
-if _asdf_standard_version > "1.3.0":
-    CORE_MANIFEST_URIS.insert(0, "asdf://asdf-format.org/astronomy/manifests/astronomy-1.2.0")
 
 CORE_EXTENSIONS = [ManifestExtension.from_uri(u, converters=CORE_CONVERTERS) for u in CORE_MANIFEST_URIS]
 

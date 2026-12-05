@@ -120,6 +120,37 @@ class KafkaSource(StreamSource, SinkIntegrationProtocol, BaseModel, frozen=True)
     If not provided, the default credentials chain will be used.
     """
 
+    consumer_group: Optional[str] = None
+    """
+    Name of a Kafka consumer group shared by every native stream resolver that
+    reads a `KafkaSource` with this `consumer_group`. By default
+    (`consumer_group=None`), each stream resolver has its own consumer group.
+
+    Chalk builds the Kafka group id as
+    `{group_id_prefix}/native_shared/{environment}/{consumer_group}`.
+
+    Each message is delivered to every resolver in the group whose
+    `message_header_filters` match it; a resolver without filters receives every
+    message. Overlapping filters are allowed, since delivery fans out rather than
+    routing each message to a single resolver.
+
+    Resolvers in the group share its position: pausing, seeking, or resetting the
+    offsets of any one of them applies to all of them. A resolver that needs its
+    own position should read a separate `KafkaSource` without `consumer_group`
+    (or with a different `consumer_group`).
+
+    Setting `consumer_group` starts a new consumer group. Offsets are not carried
+    over from the per-resolver groups; the new group starts from the earliest
+    retained offset, so expect a one-time replay of the topic.
+
+    One consumer connects to one cluster and topic with one set of settings, so
+    every `KafkaSource` that uses a `consumer_group` must be configured
+    identically, and every resolver reading them must use the same
+    `resource_group`. Resolvers in different resource groups run on different
+    pods, which would join the same consumer group and split its partitions
+    between them.
+    """
+
     def __init__(
         self,
         *,
@@ -140,8 +171,15 @@ class KafkaSource(StreamSource, SinkIntegrationProtocol, BaseModel, frozen=True)
         msk_iam_auth: Optional[bool] = None,
         aws_region: Optional[str] = None,
         aws_role_arn: Optional[str] = None,
+        consumer_group: Optional[str] = None,
         integration_variable_override: Optional[Mapping[str, str]] = None,
     ):
+        if consumer_group is not None and not consumer_group.strip():
+            raise ValueError("KafkaSource consumer_group must be a non-empty string, or None.")
+        # " orders" and "orders" would otherwise be separate consumer groups.
+        if consumer_group is not None and consumer_group != consumer_group.strip():
+            raise ValueError("KafkaSource consumer_group must not have leading or trailing whitespace.")
+
         # Load MSK IAM auth settings first to determine effective security settings
         effective_msk_iam_auth = (
             msk_iam_auth
@@ -229,11 +267,16 @@ class KafkaSource(StreamSource, SinkIntegrationProtocol, BaseModel, frozen=True)
             or load_integration_variable(
                 name=_KAFKA_AWS_ROLE_ARN_NAME, integration_name=name, override=integration_variable_override
             ),
+            consumer_group=consumer_group,
         )
         self.registry.append(self)
 
     def config_to_json(self) -> Any:
-        return self.json()
+        # Engines that predate `consumer_group` reject unknown option keys when they
+        # rebuild the source, so the key is only emitted when it is set.
+        if self.consumer_group is not None:
+            return self.json()  # pyright: ignore[reportDeprecated]
+        return self.json(exclude={"consumer_group"})  # pyright: ignore[reportDeprecated]
 
     @property
     def streaming_type(self) -> str:

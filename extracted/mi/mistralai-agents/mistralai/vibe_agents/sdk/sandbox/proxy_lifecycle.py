@@ -7,7 +7,11 @@ import time
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Literal, Protocol, TypeVar
 
+# Also a cancelled activity, which a Temporal Workflow sees as an ActivityError, not an asyncio.CancelledError.
+from temporalio.exceptions import is_cancelled_exception
+
 from mistralai.vibe.harness.runtime.model import RuntimeModel
+from mistralai.vibe.harness.runtime.sandbox import WorkflowSandboxCommandPreparationError
 
 SANDBOX_PROXY_RENEWAL_MARGIN_SECONDS = 5 * 60
 
@@ -43,12 +47,20 @@ class SandboxProxyInitialSetupError(SandboxProxyLifecycleError):
         )
 
 
-class SandboxProxyRenewalError(SandboxProxyLifecycleError):
-    def __init__(self) -> None:
+class SandboxProxyRenewalError(SandboxProxyLifecycleError, WorkflowSandboxCommandPreparationError):
+    """Renewing the proxy's credentials before a command failed: the command did not run.
+
+    The sandbox and its proxy are still there, so the Workflow sandbox host fails only the
+    operation that needed it. The next command renews again, unless the bootstrap service
+    ``refused`` the credentials for good: asking again gets the same answer.
+    """
+
+    def __init__(self, *, refused: bool = False) -> None:
         super().__init__(
             stage="renewal",
-            message="Sandbox Proxy credential renewal failed",
+            message="Sandbox Proxy refused the credentials" if refused else "Sandbox Proxy credential renewal failed",
         )
+        self.retryable = not refused
 
 
 class SandboxProxyLifecycle:
@@ -60,16 +72,17 @@ class SandboxProxyLifecycle:
         effects: Sequence[SandboxProxyEffects],
         delete: Callable[[], Awaitable[None]],
         now: Callable[[], int] | None = None,
-        is_cancellation: Callable[[BaseException], bool] | None = None,
         preserve_error: Callable[[BaseException], bool] | None = None,
+        is_refusal: Callable[[BaseException], bool] | None = None,
     ) -> None:
         if not effects:
             raise ValueError("Sandbox Proxy lifecycle requires at least one integration")
         self._effects = tuple(effects)
         self._delete = delete
         self._now = now or (lambda: int(time.time()))
-        self._is_cancellation = is_cancellation or (lambda error: isinstance(error, asyncio.CancelledError))
         self._preserve_error = preserve_error or (lambda _error: False)
+        # A renewal the proxy refused for good: the command fails without telling the model to retry.
+        self._is_refusal = is_refusal or (lambda _error: False)
         self._lock = asyncio.Lock()
         self._setup_complete = False
         self._expiration_times: list[int | None] = [None] * len(self._effects)
@@ -87,10 +100,10 @@ class SandboxProxyLifecycle:
                     self._expiration_times[index] = await effects.setup()
             except BaseException as error:
                 self._reset()
-                await _best_effort_delete(self._delete, is_cancellation=self._is_cancellation)
+                await _best_effort_delete(self._delete)
                 if isinstance(error, SandboxProxyLifecycleError) or self._preserve_error(error):
                     raise
-                if self._is_cancellation(error) or not isinstance(error, Exception):
+                if is_cancelled_exception(error) or not isinstance(error, Exception):
                     raise
                 raise SandboxProxyInitialSetupError() from None
             self._setup_complete = True
@@ -107,9 +120,9 @@ class SandboxProxyLifecycle:
                 except BaseException as error:
                     if isinstance(error, SandboxProxyLifecycleError) or self._preserve_error(error):
                         raise
-                    if self._is_cancellation(error) or not isinstance(error, Exception):
+                    if is_cancelled_exception(error) or not isinstance(error, Exception):
                         raise
-                    raise SandboxProxyRenewalError() from None
+                    raise SandboxProxyRenewalError(refused=self._is_refusal(error)) from None
 
     async def execute(self, operation: Callable[[], Awaitable[_T]]) -> _T:
         await self.before_execute()
@@ -123,13 +136,9 @@ class SandboxProxyLifecycle:
         return expires_at is None or expires_at - self._now() <= SANDBOX_PROXY_RENEWAL_MARGIN_SECONDS
 
 
-async def _best_effort_delete(
-    delete: Callable[[], Awaitable[None]],
-    *,
-    is_cancellation: Callable[[BaseException], bool],
-) -> None:
+async def _best_effort_delete(delete: Callable[[], Awaitable[None]]) -> None:
     try:
         await delete()
     except BaseException as error:
-        if is_cancellation(error) or not isinstance(error, Exception):
+        if is_cancelled_exception(error) or not isinstance(error, Exception):
             raise

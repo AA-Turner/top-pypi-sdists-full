@@ -1,28 +1,29 @@
 """Studio GenAI tracing wiring for harness workers.
 
 ``configure_studio_genai_tracing`` is the core shared by both hosts: it configures
-the isolated Observability SDK provider and installs the GenAI observers that feed
+the isolated Observability SDK provider and installs the GenAI sink that feeds
 it. The host injects the pieces that differ as already-built OpenTelemetry types:
 the span exporter (and optional processors), the redaction transformers, and the
-``HarnessTurnObservability`` that owns identity binding and the observer.
+``HarnessTurnObservability`` that owns identity binding and the sink.
 
 ``configure_managed_studio_tracing`` is the managed-worker entrypoint: it exports
 to the public ``/telemetry`` ingest with a service-account bearer and binds no
 per-turn identity scope.
 """
 
-from collections.abc import Sequence
+import threading
+from collections.abc import Callable, Sequence
 from enum import StrEnum
 from typing import TYPE_CHECKING, override
 
-import structlog
 from opentelemetry.sdk._logs.export import LogRecordExporter, LogRecordExportResult
 from opentelemetry.sdk.metrics.export import MetricExporter, MetricExportResult
 from opentelemetry.sdk.trace import SpanProcessor
 from opentelemetry.sdk.trace.export import SpanExporter
 from opentelemetry.sdk.trace.sampling import ALWAYS_ON
 
-from mistralai.vibe.harness.runtime.hosts.workflows import register_workflow_activity_genai_observer
+from mistralai.vibe.harness.runtime.hosts.workflows import add_workflow_activity_sink
+from mistralai.vibe.harness.runtime.logging import get_logger
 from mistralai.vibe_agents import __version__
 from mistralai.vibe_agents.sdk.app.config import (
     MANAGED_AGENT_SERVICE_NAME,
@@ -32,9 +33,10 @@ from mistralai.vibe_agents.sdk.app.config import (
 )
 from mistralai.vibe_agents.sdk.app.worker.observability import (
     HarnessTurnObservability,
-    ObserverOnlyTurnObservability,
+    SinkOnlyTurnObservability,
     register_harness_turn_observability,
 )
+from mistralai.vibe_agents.sdk.content_encryption import worker_content_key
 from mistralai.workflows.core.config.config import config as workflow_config
 from mistralai.workflows.core.tracing.exporters import (
     build_otlp_log_exporter,
@@ -45,8 +47,9 @@ from mistralai.workflows.protocol.v1.workflow import DeploymentLocation, Locatio
 
 if TYPE_CHECKING:
     from mistralai.observability.otel import ObservabilityConfig, OperationDataTransformer
+    from mistralai.observability.otel.sdk import ObservabilitySDK
 
-logger = structlog.get_logger(__name__)
+logger = get_logger(__name__)
 
 RUN_MODE_ATTRIBUTE = "mistral.agents.run_mode"
 DEPLOYMENT_LOCATION_ATTRIBUTE = "mistral.agents.deployment_location"
@@ -60,6 +63,11 @@ class StudioRunMode(StrEnum):
 # Whether this module owns the process-global Studio provider. Set when we configure it; checked on
 # shutdown so we never tear down a provider the embedding application configured on its own.
 _provider_configured_here = False
+# Removes the activity sink the last configure installed, so a new configure replaces it.
+_remove_activity_sink: Callable[[], None] | None = None
+# OTLP HTTP exporters wait out their 10 s timeout on an endpoint that does not answer, and ignore the flush
+# timeout. This caps the wait on the Studio provider at worker exit.
+_SHUTDOWN_TIMEOUT_SECONDS = 3.0
 
 
 class _DropMetricExporter(MetricExporter):
@@ -100,13 +108,14 @@ def configure_studio_genai_tracing(
     metric_exporter: MetricExporter | None = None,
     log_exporter: LogRecordExporter | None = None,
 ) -> None:
-    """Configure the isolated Studio provider and install the GenAI observers.
+    """Configure the isolated Studio provider and install the GenAI sink.
 
     The provider is never made global: operational spans stay on the ``init_otel``
     global provider while this one carries only GenAI operations. ``metric_exporter``
     and ``log_exporter`` default to drops, so a host exports only the signals it
     passes. The installed ``turn_observability`` owns identity binding and supplies
-    the workflow-side observer; a ``None`` observer installs nothing.
+    the workflow-side sink, which also receives the completion activities' model
+    events; a ``None`` sink installs nothing.
     """
     from mistralai.observability.otel import observability
 
@@ -119,10 +128,13 @@ def configure_studio_genai_tracing(
         log_exporter=log_exporter or _DropLogExporter(),
     )
     register_harness_turn_observability(turn_observability)
-    observer = turn_observability.session_genai_observer()
-    if observer is not None:
-        register_workflow_activity_genai_observer(observer)
-    global _provider_configured_here
+    global _provider_configured_here, _remove_activity_sink
+    # Replace the last configure's sink, so each model span is exported once.
+    if _remove_activity_sink is not None:
+        _remove_activity_sink()
+        _remove_activity_sink = None
+    if (sink := turn_observability.session_sink()) is not None:
+        _remove_activity_sink = add_workflow_activity_sink(sink)
     _provider_configured_here = True
 
 
@@ -132,16 +144,43 @@ def shutdown_studio_genai_tracing() -> None:
     The provider disables OTel's atexit auto-flush, so without this call buffered
     spans are dropped. A no-op unless this module configured the provider, so the
     unconditional worker-exit call never tears down one the embedding app owns.
+    Waits at most ``_SHUTDOWN_TIMEOUT_SECONDS``; what is not exported by then is dropped.
     """
-    global _provider_configured_here
+    global _provider_configured_here, _remove_activity_sink
     if not _provider_configured_here:
         return
     _provider_configured_here = False
+    if _remove_activity_sink is not None:
+        _remove_activity_sink()
+        _remove_activity_sink = None
 
     # Reaching here means configure_studio_genai_tracing ran, so the extra imported fine.
     from mistralai.observability.otel import observability
+    from mistralai.observability.otel.sdk import require_configured
 
-    observability.shutdown()
+    # Shut the SDK down in a daemon thread and stop waiting at the deadline. The global is cleared here, not in
+    # that thread, so a thread still exporting cannot clear an SDK configured after this call.
+    sdk = require_configured()
+    shutdown = threading.Thread(target=sdk.shutdown, name="studio-otel-shutdown", daemon=True)
+    shutdown.start()
+    shutdown.join(_SHUTDOWN_TIMEOUT_SECONDS)
+    if shutdown.is_alive():
+        logger.warning(
+            "Studio traces not exported before worker stop; pending traces dropped",
+            timeout_s=_SHUTDOWN_TIMEOUT_SECONDS,
+        )
+    if _configured_sdk() is sdk:
+        # The SDK is already marked shut down, so this only clears the global.
+        observability.shutdown()
+
+
+def _configured_sdk() -> "ObservabilitySDK | None":
+    from mistralai.observability.otel.sdk import require_configured
+
+    try:
+        return require_configured()
+    except RuntimeError:  # Nothing configured.
+        return None
 
 
 def _deployment_location() -> LocationType:
@@ -186,9 +225,12 @@ def configure_managed_studio_tracing(
             logger.warning("Studio tracing disabled: no traces endpoint resolved or traces export disabled")
             return False
 
-        from mistralai.vibe.harness.runtime.genai_telemetry_observer import GenAITelemetryObserver
+        from mistralai.vibe.harness.runtime.genai_telemetry_sink import GenAITelemetrySink
 
-        observer = GenAITelemetryObserver(include_content=settings.studio_tracing_include_content)
+        # A worker of encrypted Sessions sends Mistral no content: spans without it, and no logs.
+        encrypts = worker_content_key() is not None
+        include_content = settings.studio_tracing_include_content and not encrypts
+        sink = GenAITelemetrySink(include_content=include_content, include_error_text=not encrypts)
         configure_studio_genai_tracing(
             observability_config=ObservabilityConfig(
                 service_name=MANAGED_AGENT_SERVICE_NAME,
@@ -202,10 +244,10 @@ def configure_managed_studio_tracing(
                 sampler=ALWAYS_ON,
             ),
             span_exporter=span_exporter,
-            turn_observability=ObserverOnlyTurnObservability(observer),
+            turn_observability=SinkOnlyTurnObservability(sink),
             operation_data_transformers=_resolve_redaction(settings, redaction),
             # No metric exporter: the Studio telemetry platform does not fully support metrics yet.
-            log_exporter=build_otlp_log_exporter(otlp_exports.log, otlp_exports.token_provider),
+            log_exporter=None if encrypts else build_otlp_log_exporter(otlp_exports.log, otlp_exports.token_provider),
         )
     except Exception:
         logger.warning("Studio tracing disabled: setup failed; worker continues without it", exc_info=True)
@@ -214,7 +256,7 @@ def configure_managed_studio_tracing(
     logger.info(
         "Studio tracing configured for managed worker",
         redaction="custom" if redaction is not None else settings.studio_tracing_redaction.value,
-        include_content=settings.studio_tracing_include_content,
+        include_content=include_content,
     )
     return True
 

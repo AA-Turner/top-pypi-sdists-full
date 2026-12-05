@@ -64,22 +64,26 @@ class _MLACodecMixin:
                 f"{tuple(k_pe.shape[:-1])} must share leading dims."
             )
 
-        # Quantize the NoPE block via the K-side codec (arbitrary choice;
-        # shared-KV means K=V for MLA so we pick K).
-        nope_packed, nope_norms = self._compress(
+        nope_packed, nope_norms = self._compress_shared_latent(kv_c_normed)
+        # RoPE tail: bf16 passthrough.
+        rope_tail_bf16 = k_pe.to(torch.bfloat16).contiguous()
+        return nope_packed, nope_norms, rope_tail_bf16
+
+    def _compress_shared_latent(
+        self, kv_c_normed: torch.Tensor, *, out_norms: torch.Tensor | None = None
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Quantize the shared MLA latent using the K-side codec."""
+        return self._compress(
             kv_c_normed,
             self.k_R_fwd,
             self.k_centroids,
             self.k_boundaries,
             self._k_bw,
             None,
-            None,
+            out_norms,
             per_channel_scale=self.k_per_channel_scale,
             norm_correct=self.k_norm_correction,
         )
-        # RoPE tail: bf16 passthrough.
-        rope_tail_bf16 = k_pe.to(torch.bfloat16).contiguous()
-        return nope_packed, nope_norms, rope_tail_bf16
 
     def decompress_shared_kv(
         self,

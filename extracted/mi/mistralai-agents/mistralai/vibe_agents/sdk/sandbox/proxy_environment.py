@@ -5,17 +5,31 @@ A sandbox driver runs `bootstrap_command` in an activity, then passes each later
 bootstrap command, so they never enter Workflow history.
 """
 
+import re
 import shlex
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from typing import Literal
 
 from .bootstrap import SandboxBootstrapResult
+from .proxy_env_file import (
+    MISTRAL_API_PROXY_ENV_FILE,
+    PROXY_RUNTIME_DIR,
+    WORKSPACE_PROXY_ENV_FILE,
+    write_env_file_command,
+)
 from .proxy_integrations import MistralApiProxyConfig, SandboxProxyIntegration, SecretInjectionProxyConfig
 
-# The producer contract defined by sandbox_proxy_protocol.bootstrap.secret_injection.SECRET_INJECTION_ENV_FILE.
-WORKSPACE_PROXY_ENV_FILE = "/tmp/sandbox-proxy/secret-injection.env"  # noqa: S108
-# The producer contract defined by sandbox_proxy_protocol.bootstrap.mistral_api.MISTRAL_API_ENV_FILE.
-MISTRAL_API_PROXY_ENV_FILE = "/tmp/sandbox-proxy/mistral-api.env"  # noqa: S108
+# The producer contract defined by sandbox_proxy_protocol.bootstrap._common.CA_BUNDLE_PATH.
+PROXY_CA_BUNDLE_FILE = f"{PROXY_RUNTIME_DIR}/sandbox-proxy-ca-bundle.crt"
+# What a Sandbox Proxy token in a command's output becomes.
+PROXY_TOKEN_MASK = "********"  # noqa: S105 - the mask, not a secret
+# A Sandbox Proxy token, as sandbox_proxy_protocol.tokens.SandboxProxyTokenSigner signs every one: its payload is
+# base64url JSON whose sorted keys start with "exp", then come a dot and the 43 characters of its HMAC-SHA256. URL
+# quoting leaves it unchanged, so it is also found inside an authenticated proxy URL. No boundary around it: a command
+# can print it against other text. Its payload stops at the next "eyJleHAiO", which keeps the search linear on a long
+# run of them: it runs on the worker's event loop, on output the sandbox chooses.
+PROXY_TOKEN_PATTERN = r"eyJleHAiO(?:(?!eyJleHAiO)[\w-])+\.[\w-]{43}"  # noqa: S105 - the shape of a secret, not one
+_PROXY_TOKEN = re.compile(PROXY_TOKEN_PATTERN, re.ASCII)
 
 
 def bootstrap_command(
@@ -26,6 +40,11 @@ def bootstrap_command(
     """The command that sets up or renews ``integration`` in the sandbox, and the environment it runs with."""
 
     command = bootstrap.setup_command if operation == "setup" else bootstrap.renewal_command
+    if operation == "renewal" and isinstance(integration, SecretInjectionProxyConfig):
+        # A renewal can follow a setup that ran without secret injection and installed no proxy CA. Only then does it
+        # run the setup: rewriting a CA in place races the commands that read it.
+        bundle = shlex.quote(PROXY_CA_BUNDLE_FILE)
+        command = f"if [ -s {bundle} ]; then\n{command}\nelse\n{bootstrap.setup_command}\nfi"
     if isinstance(integration, MistralApiProxyConfig):
         # A Sandbox Proxy that predates the provider-written file leaves the runtime environment to the
         # consumer, so the SDK writes the same file too. set -e keeps a failed provider command from
@@ -46,30 +65,16 @@ def with_proxy_environment(integrations: Sequence[SandboxProxyIntegration], comm
     return f"{sources}{command}"
 
 
-def write_env_file_command(path: str, names: Iterable[str]) -> str:
-    """A shell command that writes the named variables of its own environment to ``path``.
+def mask_proxy_tokens(output: str) -> str:
+    """``output``, a sandbox command's, with each Sandbox Proxy token in it masked.
 
-    The values reach the sandbox only through the environment of the command, never through its
-    text, and the file is replaced in one step so that a concurrent command never reads half of it.
+    The sandbox keeps these tokens in its environment and files, where any command can print them, and Sandbox
+    Proxy accepts one from any address until it expires. A driver masks a command's output in the activity that
+    runs it, so no token the command prints as is reaches Workflow history, the Session's history or the model. A
+    copy the command encodes is not found.
     """
 
-    return f"""set -eu
-_proxy_env_file={shlex.quote(path)}
-_proxy_env_tmp="$_proxy_env_file.$$"
-mkdir -p "$(dirname "$_proxy_env_file")"
-SANDBOX_PROXY_ENV_FILE="$_proxy_env_tmp" python3 - <<'__SANDBOX_PROXY_ENV__'
-import os
-import pathlib
-import shlex
-
-path = pathlib.Path(os.environ["SANDBOX_PROXY_ENV_FILE"])
-names = {tuple(names)!r}
-os.umask(0o077)
-path.write_text("".join(f"export {{name}}={{shlex.quote(os.environ[name])}}\\n" for name in names), encoding="utf-8")
-path.chmod(0o600)
-__SANDBOX_PROXY_ENV__
-mv -f "$_proxy_env_tmp" "$_proxy_env_file"
-"""
+    return _PROXY_TOKEN.sub(PROXY_TOKEN_MASK, output)
 
 
 def _env_file(integration: SandboxProxyIntegration) -> str | None:
@@ -81,9 +86,9 @@ def _env_file(integration: SandboxProxyIntegration) -> str | None:
 
 
 __all__ = [
-    "MISTRAL_API_PROXY_ENV_FILE",
-    "WORKSPACE_PROXY_ENV_FILE",
+    "PROXY_TOKEN_MASK",
+    "PROXY_TOKEN_PATTERN",
     "bootstrap_command",
+    "mask_proxy_tokens",
     "with_proxy_environment",
-    "write_env_file_command",
 ]

@@ -8,6 +8,7 @@ flat request fields and raw / streaming response wrappers.
 
 from __future__ import annotations
 
+import builtins
 from functools import cached_property
 from typing import Literal
 
@@ -168,7 +169,7 @@ class ConnectedAccountsResource(SyncAPIResource):
         self,
         *,
         toolkit_slugs: SequenceNotStr[str] | None | Omit = omit,
-        statuses: list[
+        statuses: builtins.list[
             Literal["INITIALIZING", "INITIATED", "ACTIVE", "FAILED", "EXPIRED", "INACTIVE", "REVOKED"]
         ]
         | None
@@ -629,7 +630,7 @@ class AsyncConnectedAccountsResource(AsyncAPIResource):
         self,
         *,
         toolkit_slugs: SequenceNotStr[str] | None | Omit = omit,
-        statuses: list[
+        statuses: builtins.list[
             Literal["INITIALIZING", "INITIATED", "ACTIVE", "FAILED", "EXPIRED", "INACTIVE", "REVOKED"]
         ]
         | None
@@ -1086,7 +1087,7 @@ class ConnectedAccountsResourceWithRawResponse:
         self,
         *,
         toolkit_slugs: SequenceNotStr[str] | None | Omit = omit,
-        statuses: list[
+        statuses: builtins.list[
             Literal["INITIALIZING", "INITIATED", "ACTIVE", "FAILED", "EXPIRED", "INACTIVE", "REVOKED"]
         ]
         | None
@@ -1543,7 +1544,7 @@ class AsyncConnectedAccountsResourceWithRawResponse:
         self,
         *,
         toolkit_slugs: SequenceNotStr[str] | None | Omit = omit,
-        statuses: list[
+        statuses: builtins.list[
             Literal["INITIALIZING", "INITIATED", "ACTIVE", "FAILED", "EXPIRED", "INACTIVE", "REVOKED"]
         ]
         | None
@@ -2006,7 +2007,7 @@ class ConnectedAccountsResourceWithStreamingResponse:
         self,
         *,
         toolkit_slugs: SequenceNotStr[str] | None | Omit = omit,
-        statuses: list[
+        statuses: builtins.list[
             Literal["INITIALIZING", "INITIATED", "ACTIVE", "FAILED", "EXPIRED", "INACTIVE", "REVOKED"]
         ]
         | None
@@ -2490,7 +2491,7 @@ class AsyncConnectedAccountsResourceWithStreamingResponse:
         self,
         *,
         toolkit_slugs: SequenceNotStr[str] | None | Omit = omit,
-        statuses: list[
+        statuses: builtins.list[
             Literal["INITIALIZING", "INITIATED", "ACTIVE", "FAILED", "EXPIRED", "INACTIVE", "REVOKED"]
         ]
         | None

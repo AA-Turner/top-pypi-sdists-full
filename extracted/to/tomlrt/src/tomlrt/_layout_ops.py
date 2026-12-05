@@ -26,12 +26,13 @@ import contextlib
 import copy
 import itertools
 import operator
+from collections import deque
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 from tomlrt import _array, _container
 from tomlrt._kind import _Kind
-from tomlrt._list_ops import delete_runs, index_runs, replacement_indices
+from tomlrt._list_ops import delete_runs, index_runs, replace_range, replacement_indices
 from tomlrt._scalar import SCALAR_TYPES
 from tomlrt._slots import (
     AoTEntry,
@@ -40,9 +41,11 @@ from tomlrt._slots import (
     ensure_terminator,
     retarget_slot_newlines,
     stitch_run,
+    synthetic_header,
 )
 from tomlrt._trivia import (
     leading_has_blank_line,
+    separator_end,
     split_line,
     strip_trailing_ws,
     trailing_ws,
@@ -58,7 +61,9 @@ from tomlrt._values import (
 from tomlrt._view import _View, is_inline_value
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Iterable, Iterator, Sequence
+    from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
+
+    from _typeshed import SupportsRichComparison
 
     from tomlrt._array import AoT, Array
     from tomlrt._container import Container, Document, Table, TomlInput
@@ -225,8 +230,6 @@ def binding_refs(parent: Container, key: str) -> Iterator[Slot]:
     direct = parent._bindings.get(key)  # noqa: SLF001
     if direct is not None:
         yield direct
-        return
-    if parent._layout_root is None:  # noqa: SLF001
         return
     value = dict.get(parent, key)
     if _container._is_section(value):  # noqa: SLF001
@@ -451,40 +454,6 @@ def _extend_header_bindings_to_root(
     for s in slots:
         if isinstance(s, StructuralHeaderSlot):
             _file_header_binding_chain(parent, s)
-
-
-def _file_synthetic_header_and_kv(
-    c: Container,
-    *,
-    header_slot: StructuralHeaderSlot,
-    key: str,
-    value: Value,
-    doc: Document,
-    owner: AoTEntry | None,
-) -> KVSlot:
-    """Common tail of the two header-synthesis paths.
-
-    Files ``c``'s own-header ref, inserts ``key = value`` directly
-    after ``header_slot``, files the KV ref, and updates
-    ``c._header`` / ``c._body_tail``.
-
-    Anchoring and ancestor binding-ref filing stay explicit in callers;
-    both are highly position-sensitive and not safe to share.
-    """
-    record_slot(c, header_slot)
-    c._header = header_slot  # noqa: SLF001
-
-    new_kv = _new_kv_slot(
-        host_path=c._path,  # noqa: SLF001
-        key=(key,),
-        value=value,
-        doc=doc,
-        owner=owner,
-        leading="",
-    )
-    insert_after(header_slot, new_kv, doc)
-    record_slot(c, new_kv)
-    return new_kv
 
 
 def ensure_implicit_chain(
@@ -777,12 +746,7 @@ def _replace_primary_in_place(
 def _new_owned_section_header(
     c: Container, *, leading: str, doc: Document
 ) -> StructuralHeaderSlot:
-    return _new_section_header(
-        c._path,  # noqa: SLF001
-        leading=leading,
-        doc=doc,
-        owner_aot_entry=c._owner_aot_entry,  # noqa: SLF001
-    )
+    return synthetic_header(c._path, leading, doc._newline, c._owner_aot_entry)  # noqa: SLF001
 
 
 def _transfer_stale_owner(
@@ -957,9 +921,7 @@ def delete_key(c: Container, key: str, *, materialise_empty: bool = False) -> No
     delete_keys(c, (key,), materialise_empty=materialise_empty)
 
 
-def delete_keys(
-    c: Container, keys: Sequence[str], *, materialise_empty: bool = False
-) -> None:
+def delete_keys(c: Container, keys: Sequence[str], *, materialise_empty: bool) -> None:
     """Delete one child binding or all bindings without pruning empty ancestors.
 
     Structural views retain their layout in private orphan documents.
@@ -1343,14 +1305,18 @@ def _synthesise_header_then_insert_kv(
     assert parent is not None
     _file_header_binding_chain(parent, header_slot)
 
-    _file_synthetic_header_and_kv(
-        c,
-        header_slot=header_slot,
-        key=key,
+    record_slot(c, header_slot)
+    c._header = header_slot  # noqa: SLF001
+    new_kv = _new_kv_slot(
+        host_path=c._path,  # noqa: SLF001
+        key=(key,),
         value=value,
         doc=doc,
         owner=owner,
+        leading="",
     )
+    insert_after(header_slot, new_kv, doc)
+    record_slot(c, new_kv)
     return PromotedHeader(header_slot, displaced)
 
 
@@ -1401,31 +1367,6 @@ def _recompute_body_tail(c: Container, *, below: Slot | None = None) -> Slot | N
 # ---------------------------------------------------------------------------
 # Structural attach — section / AoT synthesis
 # ---------------------------------------------------------------------------
-
-
-def _new_section_header(
-    path: tuple[str, ...],
-    *,
-    leading: str,
-    doc: Document,
-    entry: AoTEntry | None = None,
-    owner_aot_entry: AoTEntry | None = None,
-) -> StructuralHeaderSlot:
-    header = StructuralHeaderSlot(
-        leading,
-        owner_aot_entry,
-        doc._newline,  # noqa: SLF001
-        make_keyparts(path),
-        (".",) * (len(path) - 1),
-        path,
-        "",
-        "",
-        entry,
-        synthetic=True,
-    )
-    if entry is not None:
-        entry.bind_header(header)
-    return header
 
 
 def _belongs_to_parent_extent(
@@ -1582,15 +1523,12 @@ def _maybe_demote_synthetic_empty_header(parent: Container) -> None:
     _scrub_owned_slots_via_backptrs([header])
 
 
-def _split_leading_trivia(slot: Slot) -> tuple[str, str]:
-    """Split positional blank space from the slot's full comment block.
-
-    Comment groups and their intervening blank lines belong to the slot
-    when it is copied, moved or reordered.
-    """
-    leading = slot.leading
-    cut = leading.split("#", 1)[0].rfind("\n") + 1
-    return leading[:cut], leading[cut:]
+def _leading_at(slot: Slot, position: Slot) -> str:
+    """Keep the position's separator and the moving slot's attached comments."""
+    source, target = slot.leading, position.leading
+    if source == target:
+        return source
+    return target[: separator_end(target)] + source[separator_end(source) :]
 
 
 def _retarget_separator(slot: Slot, new_separator: str) -> None:
@@ -1599,8 +1537,7 @@ def _retarget_separator(slot: Slot, new_separator: str) -> None:
     Keep all comment groups and their indentation; only the blank
     separator before them is replaced.
     """
-    remainder = _split_leading_trivia(slot)[1] if slot.leading else ""
-    slot.leading = new_separator + remainder
+    slot.leading = new_separator + slot.leading[separator_end(slot.leading) :]
 
 
 def restore_captured_leading(slot: Slot, saved: str, *, from_kv: bool) -> None:
@@ -1721,9 +1658,9 @@ def _aot_separator(aot: AoT, doc: Document) -> str:
     """
     if len(aot) <= 1:
         return _peer_separator(None, doc)
-    last_entry = aot[-1]._owner_aot_entry  # noqa: SLF001
-    assert last_entry is not None
-    return _peer_separator(last_entry.header.leading, doc)
+    header = aot[-1]._header  # noqa: SLF001
+    assert header is not None
+    return _peer_separator(header.leading, doc)
 
 
 def _aot_header_indent(aot: AoT, index: int | None = None) -> str:
@@ -1741,14 +1678,12 @@ def add_aot_entry(
     body: Mapping[str, TomlInput] | None,
     *,
     index: int | None = None,
-    capture: _SourceCapture | None = None,
 ) -> Table:
     """Insert one entry through the shared batch preparation path."""
     insert_aot_entries(
         aot,
         ({} if body is None else body,),
         index=index,
-        capture=capture,
     )
     return aot[-1 if index is None else index]
 
@@ -1916,7 +1851,7 @@ def _promoted_header_comments(head: StructuralHeaderSlot, nl: str) -> str:
     become the extracted document's opening block instead. The trailing
     blank keeps that block from attaching itself to the first construct.
     """
-    _positional, above = _split_leading_trivia(head)
+    above = head.leading[separator_end(head.leading) :]
     # Any trailing indent belonged to the header's own line, which is gone.
     above = strip_trailing_ws(above)
     if "#" in head.eol:
@@ -1993,11 +1928,11 @@ def clone_headered_layout(
         nl=doc._newline,  # noqa: SLF001
     )
     if isinstance(source, _container.Document):
-        header = _new_section_header(
+        header = synthetic_header(
             target_path,
-            leading="",
-            doc=doc,
-            owner_aot_entry=parent._owner_aot_entry,  # noqa: SLF001
+            "",
+            doc._newline,  # noqa: SLF001
+            parent._owner_aot_entry,  # noqa: SLF001
         )
         slots.insert(0, header)
     first = slots[0]
@@ -2037,7 +1972,7 @@ def adopt_private_block(
     dest_parent: Container,
     key: str,
     value: Container | AoT,
-) -> Container | AoT:
+) -> None:
     """Rehome a detached header-bearing block under ``dest_parent[key]``.
 
     Moves and rebases the existing slot/view subtree, preserving identity
@@ -2063,7 +1998,6 @@ def adopt_private_block(
     _extend_header_bindings_to_root(dest_parent, slots)
     dict.__setitem__(dest_parent, key, value)
     _maybe_demote_synthetic_empty_header(dest_parent)
-    return value
 
 
 def _move_private_subtree(
@@ -2151,7 +2085,7 @@ def adopt_private_implicit(
     dest_parent: Container,
     key: str,
     value: Container,
-) -> Container:
+) -> None:
     """Rehome a header-less (dotted) private-orphan section in place.
 
     The orphan has no header of its own — its content lives in dotted KVs
@@ -2192,12 +2126,9 @@ def adopt_private_implicit(
         for anc in chain:
             record_slot(anc, s)
     dict.__setitem__(dest_parent, key, value)
-    return value
 
 
-def clone_implicit_section(
-    dest_parent: Container, key: str, source: Container
-) -> Container:
+def clone_implicit_section(dest_parent: Container, key: str, source: Container) -> None:
     """Clone an implicit section's physical run, preserving its dotted shape."""
     doc = dest_parent._attached_doc  # noqa: SLF001
     host = _nearest_header_host(dest_parent)
@@ -2210,9 +2141,6 @@ def clone_implicit_section(
     )
     slots = _splice_implicit_run(dest_parent, host, slots)
     _build_cloned_views(host, slots)
-    result = dict.__getitem__(dest_parent, key)
-    assert isinstance(result, _container.Container)
-    return result
 
 
 def _spells_own_key(slot: Slot, depth: int) -> bool:
@@ -2365,11 +2293,9 @@ def _clone_entry_slots(
                 cloned_head = c
             elif s.entry is not None:
                 c.entry = AoTEntry()
-            if c.entry is not None:
-                if s.entry is not None:
-                    assert s.entry not in nested_entry_map
-                    nested_entry_map[s.entry] = c.entry
-                c.entry.bind_header(c)
+            if c.entry is not None and s.entry is not None:
+                assert s.entry not in nested_entry_map
+                nested_entry_map[s.entry] = c.entry
         # An AoT header introduces its own owner before any of its body slots.
         src_owner = s.owner_aot_entry
         c.owner_aot_entry = (
@@ -2417,8 +2343,6 @@ def attach_section_at(
     the deepest component gets the explicit header. ``source`` is a validated,
     unattached `Table`, rehomed in place.
     """
-    from tomlrt._container import _is_inline_input  # noqa: PLC0415
-
     sub = tuple(sub_path)
     assert sub, "attach_section_at requires a non-empty sub_path"
     assert source._layout_root is None, "attach_section_at requires a detached source"  # noqa: SLF001
@@ -2428,12 +2352,7 @@ def attach_section_at(
 
     leading = _build_section_leading(doc)
     owner = parent._owner_aot_entry  # noqa: SLF001
-    header = _new_section_header(
-        full_path,
-        leading=leading,
-        doc=doc,
-        owner_aot_entry=owner,
-    )
+    header = synthetic_header(full_path, leading, doc._newline, owner)  # noqa: SLF001
     if preserve_header:
         header.synthetic = False
 
@@ -2473,7 +2392,7 @@ def attach_section_at(
     scalars: list[tuple[str, TomlInput]] = []
     structurals: list[tuple[str, TomlInput]] = []
     for k, v in pending:
-        if _is_inline_input(v):
+        if _container._is_inline_input(v):  # noqa: SLF001
             scalars.append((k, v))
         else:
             structurals.append((k, v))
@@ -2593,25 +2512,6 @@ def _scrub_owned_slots_via_backptrs(
             _unfile_container(slot, c)
             if slot is tail:
                 c._body_tail = _recompute_body_tail(c, below=slot)  # noqa: SLF001
-
-
-def _norm_aot_index(aot: AoT, index: int) -> int:
-    """Normalise ``index`` to non-negative; raise IndexError if out of range."""
-    n = len(aot)
-    if not -n <= index < n:
-        msg = f"AoT index {index} out of range (len {n})"
-        raise IndexError(msg)
-    return index + n if index < 0 else index
-
-
-def remove_aot_entry(aot: AoT, index: int) -> Table:
-    """Remove ``aot[index]``, unlink its slots, and return it detached.
-
-    Returns the popped entry itself, with its layout preserved in a
-    private document, mirroring ``delete_key``. Held references remain
-    usable without affecting the source document.
-    """
-    return remove_aot_entries(aot, [_norm_aot_index(aot, index)])[0]
 
 
 def remove_aot_entries(aot: AoT, indices: Iterable[int]) -> list[Table]:
@@ -2801,17 +2701,19 @@ def hosts_site(view: Container | AoT, site: Container | AoT) -> bool:
 class _PreparedEntry:
     """Captured input or cloned slots; ``body=None`` retains the table's layout."""
 
-    __slots__ = ("body", "body_indent", "owner", "table")
+    __slots__ = ("body", "body_indent", "header", "owner", "table")
 
     def __init__(
         self,
         table: Table,
         owner: AoTEntry,
+        header: StructuralHeaderSlot | None,
         body: list[Slot] | dict[str, TomlInput] | None,
         body_indent: str | None,
     ) -> None:
         self.table = table
         self.owner = owner
+        self.header = header
         self.body = body
         self.body_indent = body_indent
 
@@ -2895,7 +2797,6 @@ def _prepare_entry(
                 doc._newline,  # noqa: SLF001
             )
         header.entry = header.owner_aot_entry = owner
-        owner.bind_header(header)
     if previous is not None:
         tail = _last_body_kv(previous)
         if tail is not None:
@@ -2908,16 +2809,17 @@ def _prepare_entry(
         and body._layout_root is not None  # noqa: SLF001
         and not body._inline  # noqa: SLF001
     ):
-        _, payload = clone_aot_entry_layout(
+        source_header, payload = clone_aot_entry_layout(
             body,
             path=path,
             owner=owner,
             nl=doc._newline,  # noqa: SLF001
             keep_header=header is None,
         )
+        header = header or source_header
     else:
         payload = capture.capture_items(_mapping_items(body))
-    return _PreparedEntry(table, owner, payload, body_indent)
+    return _PreparedEntry(table, owner, header, payload, body_indent)
 
 
 def _insert_entry_header(
@@ -2938,8 +2840,7 @@ def _insert_entry_header(
     if ordinal < length:
         target: Slot | None = aot[ordinal]._header  # noqa: SLF001
         assert target is not None
-        prefix, _attached = _split_leading_trivia(target)
-        _retarget_separator(header, prefix)
+        header.leading = _leading_at(header, target)
         if ordinal == 0:
             _retarget_separator(target, _aot_separator(aot, doc))
         predecessor = target._prev  # noqa: SLF001
@@ -2966,14 +2867,14 @@ def _install_entry(
     assert parent is not None
     doc = aot._attached_doc  # noqa: SLF001
     path = aot._path  # noqa: SLF001
-    header = owner._header  # noqa: SLF001
+    header = prepared.header
     if header is None:
-        header = _new_section_header(
+        header = synthetic_header(
             path,
-            leading=_aot_header_indent(aot, index),
-            doc=doc,
-            entry=owner,
-            owner_aot_entry=owner,
+            _aot_header_indent(aot, index),
+            doc._newline,  # noqa: SLF001
+            owner,
+            opens_entry=True,
         )
     slots: list[Slot] = []
     if prepared.body is None:
@@ -3023,7 +2924,8 @@ def _populate_prepared_entry(prepared: _PreparedEntry, capture: _SourceCapture) 
                     tail.leading = strip_trailing_ws(tail.leading) + body_indent
                     body_indent = None
     elif prepared.body is not None:
-        header = prepared.owner.header
+        header = table._header  # noqa: SLF001
+        assert header is not None
         doc = table._attached_doc  # noqa: SLF001
         _splice_block_after(prepared.body, header, doc)
         _build_cloned_views(table, prepared.body)
@@ -3047,15 +2949,10 @@ def _replace_entry_header(previous: Table, header: StructuralHeaderSlot) -> None
 
 
 def assign_aot_entries(
-    aot: AoT, index: int | slice, bodies: Sequence[Mapping[str, TomlInput]]
+    aot: AoT, indices: range, bodies: Sequence[Mapping[str, TomlInput]]
 ) -> None:
     """Capture sources, replace changed pairs, then remove or insert excess entries."""
-    if isinstance(index, slice):
-        start, stop, step = index.indices(len(aot))
-        indices = range(start, stop, step)
-    else:
-        start = _norm_aot_index(aot, index)
-        indices = range(start, start + 1)
+    start = indices.start
     changed = replacement_indices(aot, indices, bodies)
     if not changed and len(bodies) == len(indices):
         return
@@ -3099,10 +2996,7 @@ def assign_aot_entries(
         selected[offset] = entry.table
     if departing:
         _orphan_aot_entries(aot, departing)
-    if isinstance(index, slice):
-        list.__setitem__(aot, index, selected)
-    else:
-        list.__setitem__(aot, start, selected[0])
+    replace_range(aot, indices, selected)
     if departing and not aot:
         _materialise_empty_aot(aot)
     with _container._sources_kept_intact(aot._layout_root, departing):  # noqa: SLF001
@@ -3137,13 +3031,10 @@ def renormalise_aot_order(aot: AoT, new_logical_order: Sequence[Table]) -> None:
     region_successor = physical_blocks[-1][-1]._next  # noqa: SLF001
     movable_slots = _slots_between(doc, region_predecessor, region_successor)
     owned = {slot for block in physical_blocks for slot in block}
-    entry_placements = dict(
-        zip(
-            (block[0] for block in physical_blocks),
-            _peer_placements(physical_blocks, output_blocks),
-            strict=True,
-        )
-    )
+    entry_placements = {
+        position[0]: (block, _leading_at(block[0], position[0]))
+        for position, block in zip(physical_blocks, output_blocks, strict=True)
+    }
     placements: list[tuple[list[Slot], str]] = []
     foreign_run: list[Slot] = []
     for slot in movable_slots:
@@ -3175,51 +3066,6 @@ def _slots_between(
         out.append(cur)
         cur = cur._next  # noqa: SLF001
     return out
-
-
-class _ReorderUnit:
-    """One independently sortable slot block and its leading-trivia state."""
-
-    __slots__ = (
-        "key_rank",
-        "mixed",
-        "prefix",
-        "remainder",
-        "slots",
-        "structural",
-    )
-
-    def __init__(
-        self,
-        slots: list[Slot],
-        key_rank: int,
-        structural: bool,  # noqa: FBT001
-        mixed: bool,  # noqa: FBT001
-        prefix: str,
-        remainder: str,
-    ) -> None:
-        self.slots = slots
-        self.key_rank = key_rank
-        self.structural = structural
-        self.mixed = mixed
-        self.prefix = prefix
-        self.remainder = remainder
-
-
-def _peer_placements(
-    physical_blocks: list[list[Slot]], output_blocks: list[list[Slot]]
-) -> list[tuple[list[Slot], str]]:
-    """Pair peer blocks with positional prefixes and attached remainders."""
-    prefixes: list[str] = []
-    remainder_by_head: dict[Slot, str] = {}
-    for block in physical_blocks:
-        prefix, remainder = _split_leading_trivia(block[0])
-        prefixes.append(prefix)
-        remainder_by_head[block[0]] = remainder
-    return [
-        (block, prefixes[position] + remainder_by_head[block[0]])
-        for position, block in enumerate(output_blocks)
-    ]
 
 
 def _splice_blocks_in_order(
@@ -3363,15 +3209,21 @@ def _owned_child_key(slot: Slot, depth: int) -> str | None:
     return path[depth] if len(path) > depth else None
 
 
-def reorder_container(c: Container, new_key_order: list[str]) -> None:
-    """Reorder ``c``'s direct children to ``new_key_order``.
+def sort_container(
+    c: Container,
+    current: list[str],
+    *,
+    key: Callable[[str], SupportsRichComparison] | None = None,
+    reverse: bool = False,
+) -> list[str]:
+    """Sort and reorder ``c``'s direct children in one slot pass.
 
-    ``new_key_order`` is trusted to be a permutation of
-    ``dict.keys(c)``. A pure leaf or structural key moves as one block;
-    a mixed key splits into leaf and structural units so every mixed
-    leaf stays ahead of every section header after sorting. Positional
-    separators stay within their unit kind; attached comments travel
-    with their unit.
+    A pure leaf or structural key moves as one block; a mixed key splits
+    into leaf and structural units so every mixed leaf stays ahead of
+    every section header after sorting. Keys are sorted within three
+    groups — pure leaves, mixed, then pure sections — so leaf content
+    cannot move past a header. Positional separators stay within their
+    unit kind; attached comments travel with their unit.
 
     Non-contiguous keys (e.g. ``[a]; [other]; [a.sub]``, where ``a`` has
     two runs at root) are gathered together. Interleaved foreign KVs
@@ -3406,22 +3258,32 @@ def reorder_container(c: Container, new_key_order: list[str]) -> None:
     ):
         header_slot = header
 
-    ordered_slots = owned_slots(c)
-
-    key_blocks: dict[str, list[Slot]] = {k: [] for k in new_key_order}
-    child_keys_in_phys_order: list[str] = []
+    leaves: dict[str, list[Slot]] = {}
+    sections: dict[str, list[Slot]] = {}
+    keys = set(current)
     movable_slots: list[Slot] = []
+    for slot in owned_slots(c):
+        if slot is not header_slot:
+            name = _owned_child_key(slot, c_plen)
+            if name is None or name not in keys:
+                continue
+            groups = leaves if _spells_own_key(slot, c_plen + 1) else sections
+            groups.setdefault(name, []).append(slot)
+        movable_slots.append(slot)
 
-    for cur in ordered_slots:
-        is_header = cur is header_slot
-        bind_key = None if is_header else _owned_child_key(cur, c_plen)
-        if is_header:
-            movable_slots.append(cur)
-        elif bind_key is not None and bind_key in key_blocks:
-            if not key_blocks[bind_key]:
-                child_keys_in_phys_order.append(bind_key)
-            key_blocks[bind_key].append(cur)
-            movable_slots.append(cur)
+    pure_leaves: list[str] = []
+    mixed_keys: list[str] = []
+    pure_sections: list[str] = []
+    for k in current:
+        if k not in leaves:
+            pure_sections.append(k)
+        elif k in sections:
+            mixed_keys.append(k)
+        else:
+            pure_leaves.append(k)
+    for group in (pure_leaves, mixed_keys, pure_sections):
+        group.sort(key=key, reverse=reverse)
+    new_key_order = pure_leaves + mixed_keys + pure_sections
 
     # `Container.sort` only calls in with at least two keys, each
     # contributing a slot.
@@ -3448,54 +3310,28 @@ def reorder_container(c: Container, new_key_order: list[str]) -> None:
             front_foreign.append(scan)
         scan = scan._next  # noqa: SLF001
     if front_foreign:
-        head_structural, head_remainder = _split_leading_trivia(earliest_owned)
-        earliest_owned.leading = head_remainder
-        front_foreign[0].leading = head_structural + front_foreign[0].leading
-
-    key_rank = {key: rank for rank, key in enumerate(new_key_order)}
-    units: list[_ReorderUnit] = []
-    for key in child_keys_in_phys_order:
-        leaves, structural = split_subtree_slots(key_blocks[key], c_plen + 1)
-        mixed = bool(leaves and structural)
-        for slots, is_structural in ((leaves, False), (structural, True)):
-            if not slots:
-                continue
-            prefix, remainder = _split_leading_trivia(slots[0])
-            units.append(
-                _ReorderUnit(
-                    slots,
-                    key_rank[key],
-                    is_structural,
-                    mixed,
-                    prefix,
-                    remainder,
-                )
-            )
-
-    header_prefix = ""
-    header_remainder = ""
-    if header_slot is not None:
-        header_prefix, header_remainder = _split_leading_trivia(header_slot)
-        if header_slot is not earliest_owned:
-            first_unit = min(units, key=lambda unit: unit.slots[0]._order)  # noqa: SLF001
-            header_prefix, first_unit.prefix = first_unit.prefix, header_prefix
-
-    prefixes_by_kind: dict[tuple[bool, bool], list[str]] = {}
-    for unit in sorted(units, key=lambda item: item.slots[0]._order):  # noqa: SLF001
-        prefixes_by_kind.setdefault((unit.structural, unit.mixed), []).append(
-            unit.prefix
-        )
-    prefix_iterators = {
-        kind: iter(prefixes) for kind, prefixes in prefixes_by_kind.items()
-    }
-    output_units = sorted(units, key=lambda unit: (unit.structural, unit.key_rank))
+        leading = earliest_owned.leading
+        cut = separator_end(leading)
+        earliest_owned.leading = leading[cut:]
+        front_foreign[0].leading = leading[:cut] + front_foreign[0].leading
 
     placements: list[tuple[list[Slot], str]] = []
     if header_slot is not None:
-        placements.append(([header_slot], header_prefix + header_remainder))
-    for unit in output_units:
-        prefix = next(prefix_iterators[(unit.structural, unit.mixed)])
-        placements.append((unit.slots, prefix + unit.remainder))
+        placements.append(([header_slot], _leading_at(header_slot, earliest_owned)))
+        if header_slot is not earliest_owned:
+            earliest_owned.leading = _leading_at(earliest_owned, header_slot)
+    for groups, other in ((leaves, sections), (sections, leaves)):
+        # Dict insertion order is physical order within this partition.
+        # Mixed keys exchange separators only with other mixed keys.
+        pure: deque[Slot] = deque()
+        mixed: deque[Slot] = deque()
+        for name, block in groups.items():
+            (mixed if name in other else pure).append(block[0])
+        for name in new_key_order:
+            if name in groups:
+                block = groups[name]
+                position = (mixed if name in other else pure).popleft()
+                placements.append((block, _leading_at(block[0], position)))
 
     anchor_prev = front_foreign[-1] if front_foreign else region_predecessor
     first_slot = placements[0][0][0]
@@ -3515,6 +3351,7 @@ def reorder_container(c: Container, new_key_order: list[str]) -> None:
                 assert anchor_prev is not None
 
     _splice_blocks_in_order(doc, movable_slots, placements, anchor_prev=anchor_prev)
+    return new_key_order
 
 
 __all__ = [
@@ -3526,9 +3363,8 @@ __all__ = [
     "attach_section_at",
     "delete_key",
     "hosts_site",
-    "remove_aot_entry",
     "renormalise_aot_order",
-    "reorder_container",
     "reposition_install",
+    "sort_container",
     "stable_snapshot",
 ]

@@ -18,6 +18,17 @@ def message_command_id(session_id: str, idempotency_key: str) -> str:
     return str(uuid5(UUID(session_id), f"message/send:{idempotency_key}"))
 
 
+def instructions_command_id(session_id: str, idempotency_key: str) -> str:
+    """Name the instructions change an idempotency key sends, upsert or delete alike.
+
+    Its own namespace keeps it apart from every message id of the Session. One namespace for both
+    changes, as the Session Runtime keys them: a key reused for another change replays the first.
+    """
+
+    # Frozen, as message_command_id is.
+    return str(uuid5(UUID(session_id), f"instructions:{idempotency_key}"))
+
+
 def sdk_command_id(kind: Literal["turn", "steer", "interrupt", "cancel"], value: str) -> UUID:
     """Name the command an SDK Turn or Session command sends, from its key or expected Turn.
 
@@ -30,4 +41,4 @@ def sdk_command_id(kind: Literal["turn", "steer", "interrupt", "cancel"], value:
     return uuid5(_SDK_COMMAND_ID_NAMESPACE, f"{kind}:{value}")
 
 
-__all__ = ["message_command_id", "sdk_command_id"]
+__all__ = ["instructions_command_id", "message_command_id", "sdk_command_id"]

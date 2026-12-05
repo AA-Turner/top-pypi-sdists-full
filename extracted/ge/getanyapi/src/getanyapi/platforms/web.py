@@ -333,8 +333,6 @@ class WebNamespace:
         into LLMs and search indexes. Pages that failed or were skipped are listed
         separately and never billed.
 
-        Price: $0 per request plus $0.00125 per result (maximum $0.0125).
-
         Example:
             res = client.web.crawl(limit=3, url="https://example.com")
         """
@@ -351,8 +349,6 @@ class WebNamespace:
         Map an entire website into a clean list of its URLs (with titles and
         descriptions) in a single call.
 
-        Price: $0.001 per request.
-
         Example:
             res = client.web.map(search="domain", url="https://www.iana.org")
         """
@@ -366,10 +362,8 @@ class WebNamespace:
     ) -> RunResult[WebScrapeData]:
         """Web Scrape
 
-        Scrape any web page and get its content back as clean Markdown (or HTML, or
-        raw HTML) plus title and metadata.
-
-        Price: $0.00063 per request.
+        Scrape any URL into clean Markdown: a web page's content as LLM-ready
+        Markdown or HTML, with title and metadata.
 
         Example:
             res = client.web.scrape(formats=["markdown", "html"], onlyMainContent=False, url="https://example.com")
@@ -388,8 +382,6 @@ class WebNamespace:
         """Website Screenshot
 
         Capture a real-browser screenshot of any web page URL.
-
-        Price: $0.0013 per request.
 
         Example:
             res = client.web.screenshot(url="https://example.com")
@@ -417,8 +409,6 @@ class AsyncWebNamespace:
         into LLMs and search indexes. Pages that failed or were skipped are listed
         separately and never billed.
 
-        Price: $0 per request plus $0.00125 per result (maximum $0.0125).
-
         Example:
             res = client.web.crawl(limit=3, url="https://example.com")
         """
@@ -435,8 +425,6 @@ class AsyncWebNamespace:
         Map an entire website into a clean list of its URLs (with titles and
         descriptions) in a single call.
 
-        Price: $0.001 per request.
-
         Example:
             res = client.web.map(search="domain", url="https://www.iana.org")
         """
@@ -450,10 +438,8 @@ class AsyncWebNamespace:
     ) -> RunResult[WebScrapeData]:
         """Web Scrape
 
-        Scrape any web page and get its content back as clean Markdown (or HTML, or
-        raw HTML) plus title and metadata.
-
-        Price: $0.00063 per request.
+        Scrape any URL into clean Markdown: a web page's content as LLM-ready
+        Markdown or HTML, with title and metadata.
 
         Example:
             res = client.web.scrape(formats=["markdown", "html"], onlyMainContent=False, url="https://example.com")
@@ -472,8 +458,6 @@ class AsyncWebNamespace:
         """Website Screenshot
 
         Capture a real-browser screenshot of any web page URL.
-
-        Price: $0.0013 per request.
 
         Example:
             res = client.web.screenshot(url="https://example.com")

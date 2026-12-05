@@ -19,17 +19,18 @@ A class may mark its forms as ordinal or as naming the parts of a fraction
 """
 import hashlib
 import json
+import unicodedata
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from functools import cache, cached_property
 from pathlib import Path
 
 from numtag.mention import Scale
-from numtag.tokenize import COMPOUND_MARK, Script, Token, fold
+from numtag.tokenize import COMPOUND_MARK, SUFFIX_MARK, Script, Token, fold
 
 _HERE = Path(__file__).parent
 
-FORMAT_VERSION = 19
+FORMAT_VERSION = 23
 # A version 1 file stays valid; only a version 2 file or newer may hold a
 # ``writer`` block, only a version 3 file or newer the keys of V3_SETTINGS and
 # V3_ENTRY_KEYS, only a version 4 file or newer the writer keys of _v4_keys,
@@ -45,8 +46,11 @@ FORMAT_VERSION = 19
 # fraction key ``scale_words``, only a version 16 file the plural category
 # keys of a decimal case and the key ``zero`` of its whole word, only a
 # version 18 file the plural key ``equals`` and an empty ``zero`` whole word,
-# and only a version 19 file the key ``variants`` in a case of a form.
-READABLE_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19)
+# only a version 19 file the key ``variants`` in a case of a form, only a
+# version 20 file the key ``names`` in a variant of a form, only a version
+# 21 file the keys of V21_SETTINGS and V21_WORDS, only a version 22 file the
+# keys of V22_SETTINGS, and only a version 23 file the keys of V23_WORDS.
+READABLE_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23)
 WRITER_VERSION = 2
 V3_VERSION = 3
 V4_VERSION = 4
@@ -65,6 +69,10 @@ V16_VERSION = 16
 V17_VERSION = 17
 V18_VERSION = 18
 V19_VERSION = 19
+V20_VERSION = 20
+V21_VERSION = 21
+V22_VERSION = 22
+V23_VERSION = 23
 # The verdicts of a context cue.
 CUE_VERDICTS = ("number", "word", "homograph")
 # The cue classes that need no word list.
@@ -405,6 +413,12 @@ class Lexicon:
     # A compound number word splits only into words with a role inside a
     # cardinal or an ordinal, and the joiners ("petin|dvajset" is no split).
     compound_parts_by_role: bool = False
+    # The suffixes that make a denominator of a cardinal in one word (es "avos" in "treintaidosavos"), and the
+    # letters that stand for the joiner inside that word ("i" for "y").
+    denominator_suffixes: frozenset[str] = frozenset()
+    denominator_suffix_joiner: str = ""
+    # zh "三分之一": a particle between the denominator before it and the numerator after it.
+    denominator_first_particles: tuple[str, ...] = ()
     # "дюжина яиц": a singular collective or fraction noun alone counts one.
     bare_noun_counts_one: bool = False
     # "две целых пять десятых": after a decimal marker, a fraction whose
@@ -429,6 +443,7 @@ class Lexicon:
     # et un" is 101, "deux cent et un" is two numbers, and "cent et un
     # million" is 100 and a million.
     joiner_after_hundred_one: bool = False
+    half_unit_hyphen: bool = False
     # A percent phrase names the percent sign with no number before it too:
     # "tanto por ciento" holds no 100.
     percent_phrase_is_no_number: bool = False
@@ -567,6 +582,10 @@ class Lexicon:
         return frozenset(self.readings) | self.joiners | self.and_a_half
 
     @cached_property
+    def half_words(self) -> frozenset[str]:
+        return frozenset(w for w, entries in self.readings.items() if any(e.role == "half" for e in entries))
+
+    @cached_property
     def fraction_words(self) -> frozenset[str]:
         """Every word that a fraction needs at least one of. A parts-of or
         per-hundred fraction closes with a ``fraction_part`` word, so its
@@ -574,6 +593,14 @@ class Lexicon:
         return frozenset(w for w, entries in self.readings.items()
                          if any(e.role in ("denominator", "denominator_prefix") for e in entries)) \
             | self.denominator_particles | self.part_nouns | self.fraction_over | self.fraction_part
+
+    @cached_property
+    def unaccented_number_words(self) -> dict[str, str]:
+        """The number word of each form with or with no acute accent: a cardinal inside a word with a
+        denominator suffix may lose its accent ("veintidosavos")."""
+        words = sorted(self.number_words)
+        bare = {unicodedata.normalize("NFC", unicodedata.normalize("NFD", w).replace("\u0301", "")): w for w in words}
+        return bare | {w: w for w in words}
 
     @cached_property
     def compound_parts(self) -> frozenset[str]:
@@ -654,6 +681,7 @@ DEFAULT_SETTINGS = {
     "half_of_scale": False,
     "clock_half": False,
     "compound_parts_by_role": False,
+    "denominator_suffix_joiner": "",
     "bare_noun_counts_one": False,
     "decimal_fractions": False,
     "joiner_after_decimal_marker": Joiner.NEVER.value,
@@ -663,6 +691,7 @@ DEFAULT_SETTINGS = {
     "joiner_thousand_one_only": False,
     "joiner_thousand_hundreds": False,
     "joiner_after_hundred_one": False,
+    "half_unit_hyphen": False,
     "percent_phrase_is_no_number": False,
     "article_after_noun": False,
     "fraction_after_scale": False,
@@ -692,6 +721,8 @@ DEFAULT_WORDS = {
     "noun_after_count": [],
     "number_noun": [],
     "decimal_unit_word": [],
+    "denominator_suffix": [],
+    "denominator_first_particle": [],
     "number_name": [],
     "percent_before": [],
     "digit_suffix_mark": [],
@@ -736,7 +767,7 @@ WRITER_KEYS = frozenset(("source", "rulesets", "forms", "decimal", "scientific",
 RULESET_KEYS = frozenset(("source", "rules"))
 RULE_KEYS = frozenset(("value", "radix", "text", "round", "source"))
 FORM_KEYS = frozenset(("variants", "gender", "case", "minimum", "maximum", "scale"))
-VARIANT_KEYS = frozenset(("ruleset", "reason", "source"))
+VARIANT_KEYS = frozenset(("ruleset", "reason", "source", "names"))
 DECIMAL_CASE_KEYS = frozenset(("numerator", "one", "other", "whole"))
 DECIMAL_KEYS = frozenset(("word", "variant_word", "places", "read", "variant_read", "by_case", "source"))
 SCIENTIFIC_KEYS = frozenset(("times", "source"))
@@ -789,6 +820,7 @@ ENTRY_KEYS = {
 V3_SETTINGS = frozenset(("roman_ordinal_suffix", "group_mark_forms"))
 # Keys that only a version 5 file holds.
 V5_SETTINGS = frozenset(("joiner_after_hundred_one",))
+V22_SETTINGS = frozenset(("half_unit_hyphen",))
 # Keys that only a version 8 file holds.
 V8_SETTINGS = frozenset(("word_spaces", "joiner_marks_gap", "last_place_abbreviated"))
 V8_WORDS = frozenset(("unspaced_word",))
@@ -801,6 +833,9 @@ V11_WORDS = frozenset(("words",))
 # Keys that only a version 12 file holds.
 V12_WORDS = frozenset(("cued_number",))
 V17_WORDS = frozenset(("decimal_unit_word",))
+V21_WORDS = frozenset(("denominator_suffix",))
+V21_SETTINGS = frozenset(("denominator_suffix_joiner",))
+V23_WORDS = frozenset(("denominator_first_particle",))
 # The keys of a scale entry that only version 13 reads.
 V13_SCALE_KEYS = frozenset(("weak_alone",))
 # The word lists whose item holds cues.
@@ -834,6 +869,8 @@ def _check(lang: str, data: dict) -> None:
                     "variants" in by for form in data["writer"]["forms"].values()
                     for by in form.get("case", {}).values() if isinstance(by, dict)):
                 raise ValueError(f"{lang}: the key 'variants' in a case of a form needs format_version {V19_VERSION}")
+            if data["format_version"] < V20_VERSION and any("names" in variant for variant in _variants(data["writer"])):
+                raise ValueError(f"{lang}: the key 'names' in a variant of a form needs format_version {V20_VERSION}")
             if data["format_version"] < V16_VERSION and (keys := _v16_keys(data["writer"]["decimal"])):
                 raise ValueError(f"{lang}: the decimal key {', '.join(map(repr, keys))} needs format_version {V16_VERSION}")
             if data["format_version"] < V18_VERSION and (keys := _v18_keys(data["writer"])):
@@ -871,11 +908,15 @@ def _check(lang: str, data: dict) -> None:
     _needs(lang, data, "settings", data.get("settings", {}), V8_SETTINGS, V8_VERSION)
     _needs(lang, data, "words", data.get("words", {}), V8_WORDS, V8_VERSION)
     _needs(lang, data, "settings", data.get("settings", {}), V9_SETTINGS, V9_VERSION)
+    _needs(lang, data, "settings", data.get("settings", {}), V22_SETTINGS, V22_VERSION)
     _needs(lang, data, "words", data.get("words", {}), V10_WORDS, V10_VERSION)
     for cue in data.get("words", {}).get("unspaced_cued_word", {}).get("context", ()):
         _needs(lang, data, "a cue of 'unspaced_cued_word'", cue, V11_WORDS, V11_VERSION)
     _needs(lang, data, "words", data.get("words", {}), V12_WORDS, V12_VERSION)
     _needs(lang, data, "words", data.get("words", {}), V17_WORDS, V17_VERSION)
+    _needs(lang, data, "words", data.get("words", {}), V21_WORDS, V21_VERSION)
+    _needs(lang, data, "settings", data.get("settings", {}), V21_SETTINGS, V21_VERSION)
+    _needs(lang, data, "words", data.get("words", {}), V23_WORDS, V23_VERSION)
 
 
 def _check_cue(lang: str, where: str, cue: dict, verdicts, keys=CUE_KEYS) -> None:
@@ -889,6 +930,19 @@ def _needs(lang: str, data: dict, where: str, found, new_keys, version: int) -> 
     """Refuse a key of ``version`` in a file of an older version."""
     if data["format_version"] < version and (keys := sorted(set(found) & set(new_keys))):
         raise ValueError(f"{lang}: the key {', '.join(map(repr, keys))} in {where} needs format_version {version}")
+
+
+def _variants(writer: dict) -> list[dict]:
+    """Every variant of every form of a writer block, in the sub-forms of a scale too."""
+    found = []
+    for form in writer["forms"].values():
+        for spec in (form, *form.get("scale", {}).values()):
+            found += spec["variants"]
+            for by_gender in spec.get("gender", {}).values():
+                found += by_gender
+            for by_case in spec.get("case", {}).values():
+                found += [v for part in (by_case.values() if isinstance(by_case, dict) else [by_case]) for v in part]
+    return found
 
 
 def _v18_keys(writer: dict) -> list[str]:
@@ -948,6 +1002,10 @@ def _check_writer(lang: str, writer: dict) -> None:
         for variants in lists:
             for variant in variants:
                 _refuse(lang, f"a variant of form {name!r}", variant, VARIANT_KEYS)
+                names = variant.get("names")
+                if names is not None and not (isinstance(names, list) and names and all(
+                        isinstance(word, str) and word.isascii() and word.isalpha() and word.islower() for word in names)):
+                    raise ValueError(f"{lang}: form {name!r}: 'names' is a non-empty list of lower-case words")
                 if variant["ruleset"] not in writer["rulesets"]:
                     raise ValueError(f"{lang}: form {name!r} names the unknown rule set {variant['ruleset']!r}")
     _refuse(lang, "decimal", writer["decimal"], DECIMAL_KEYS)
@@ -984,8 +1042,11 @@ def _read(lang: str) -> dict:
     if "extends" not in data:
         return data
     base = _read(data["extends"])
-    entries = {(e["word"], e["role"]): e for e in base.get("entries", [])}
-    entries.update({(e["word"], e["role"]): e for e in data.get("entries", [])})
+    # the singular and the plural of a part word are two entries: "ein Drittel", "zwei Drittel"
+    def key(e: dict) -> tuple:
+        return e["word"], e["role"], e.get("plural", False)
+    entries = {key(e): e for e in base.get("entries", [])}
+    entries.update({key(e): e for e in data.get("entries", [])})
     merged = {"format_version": max(data["format_version"], base["format_version"]),
               "settings": {**base["settings"], **data.get("settings", {})},
               "words": {**base["words"], **data.get("words", {})},
@@ -1204,7 +1265,11 @@ def load(lang: str, scale: Scale | None = None) -> Lexicon:
         percent_phrases=tuple(tuple(fold(w) for w in p.split()) for p in words["percent_phrase"]),
         articles=frozenset(words["article_one"]),
         of_words=frozenset(words["of"]),
-        denominator_particles=frozenset(words["denominator_particle"]),
+        denominator_particles=frozenset(words["denominator_particle"])
+        | {SUFFIX_MARK + suffix for suffix in words["denominator_suffix"]},
+        denominator_suffixes=frozenset(words["denominator_suffix"]),
+        denominator_suffix_joiner=settings["denominator_suffix_joiner"],
+        denominator_first_particles=tuple(fold(w) for w in words["denominator_first_particle"]),
         fraction_of_words=frozenset(words["fraction_of"]),
         class_nouns=frozenset(words["class_noun"]),
         half_units=frozenset(words["half_unit"]),
@@ -1257,6 +1322,7 @@ def load(lang: str, scale: Scale | None = None) -> Lexicon:
         joiner_thousand_one_only=settings["joiner_thousand_one_only"],
         joiner_thousand_hundreds=settings["joiner_thousand_hundreds"],
         joiner_after_hundred_one=settings["joiner_after_hundred_one"],
+        half_unit_hyphen=settings["half_unit_hyphen"],
         percent_phrase_is_no_number=settings["percent_phrase_is_no_number"],
         phrases=frozenset(tuple(w.split("-")) for w in readings if "-" in w),
         count_of=frozenset(words["count_of"]),

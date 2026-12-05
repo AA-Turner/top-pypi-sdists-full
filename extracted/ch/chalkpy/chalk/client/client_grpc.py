@@ -182,6 +182,7 @@ from chalk.client.client_headers import (
     CHALK_DEPLOYMENT_TYPE_HEADER_LOWERCASE,
     CHALK_ENV_ID_HEADER_LOWERCASE,
     CHALK_GRPC_TRACE_ID_HEADER,
+    CHALK_QUERY_NAME_HEADER_LOWERCASE,
 )
 from chalk.client.client_impl import _validate_context_dict  # pyright: ignore[reportPrivateUsage]
 from chalk.client.exc import ChalkCustomException
@@ -416,6 +417,46 @@ def _merge_headers(
     for h in extra_headers:
         all_headers.append(h)
     return tuple(all_headers)
+
+
+def _with_query_name_header(
+    headers: None | Sequence[tuple[str, str | bytes]] | Mapping[str, str | bytes],
+    query_name: str | None,
+    client_headers: Sequence[tuple[str, str]] | None,
+) -> tuple[tuple[str, str | bytes], ...]:
+    """Add the `x-chalk-query-name` header that the gateway routes named queries on.
+
+    The query name already travels in the request body, but the gateway can only match
+    on headers, so without this `query_routing_overrides` never applies to gRPC calls.
+
+    The header is left out when:
+    - the caller set it, per call or client-wide (`additional_headers`). The interceptor
+      merges per-call metadata over client-wide metadata, so adding it here would
+      replace the caller's value.
+    - the name is not printable ASCII. gRPC rejects such metadata values outright,
+      while the request body still carries the name.
+    """
+    canonical = _canonicalize_headers(headers)
+    if query_name is None or not all(" " <= c <= "~" for c in query_name):
+        return canonical
+    if any(k == CHALK_QUERY_NAME_HEADER_LOWERCASE for k, _ in canonical):
+        return canonical
+    if any(k.lower() == CHALK_QUERY_NAME_HEADER_LOWERCASE for k, _ in client_headers or ()):
+        return canonical
+    return canonical + ((CHALK_QUERY_NAME_HEADER_LOWERCASE, query_name),)
+
+
+def _shared_query_name(query_names: Sequence[str | None]) -> str | None:
+    """The one query name every sub-query of a multi-query agrees on, if there is one.
+
+    A request carries a single `x-chalk-query-name` header, so a batch that mixes names
+    (or mixes named and unnamed queries) is sent without one and served by the default
+    resource group, as before.
+    """
+    distinct = set(query_names)
+    if len(distinct) != 1:
+        return None
+    return next(iter(distinct))
 
 
 def _canonicalize_headers(
@@ -1278,6 +1319,7 @@ class ChalkGRPCClient:
         self._environment = token_config.activeEnvironment
         self._branch = branch
         self._api_server = token_config.apiServer
+        self._additional_headers = additional_headers
 
         self._stub_refresher = StubRefresher(
             token_config=token_config,
@@ -1604,7 +1646,7 @@ class ChalkGRPCClient:
 
             if branch:
                 headers = _merge_headers(headers, {CHALK_BRANCH_ID_HEADER: branch})
-            metadata = _canonicalize_headers(headers)
+            metadata = _with_query_name_header(headers, query_name, self._additional_headers)
             return self._stub_refresher.call_query_stub(
                 lambda x: x.OnlineQueryBulk(
                     request,
@@ -1738,7 +1780,7 @@ class ChalkGRPCClient:
             lambda x: x.OnlineQueryBulk.with_call(
                 request,
                 timeout=request_timeout,
-                metadata=_canonicalize_headers(headers),
+                metadata=_with_query_name_header(headers, query_name, self._additional_headers),
             ),
             self._engine_target(branch),
         )
@@ -1847,6 +1889,7 @@ class ChalkGRPCClient:
     ) -> BulkOnlineQueryResponse:
         """Execute a series of independent requests in parallel."""
         requests: List[GenericSingleQuery] = []
+        resolved_query_names: List[str | None] = []
         for query in queries:
             # NOTE: This assumed every request is a 'bulk' request.
             if value_metrics_tag_by_features is not None:
@@ -1856,6 +1899,7 @@ class ChalkGRPCClient:
             resolved_query_name, resolved_query_name_version = resolve_multi_query_query_name(
                 query, query_name, query_name_version
             )
+            resolved_query_names.append(resolved_query_name)
             request = self._make_query_bulk_request(
                 input=query.input,
                 output=query.output,
@@ -1885,7 +1929,9 @@ class ChalkGRPCClient:
                     queries=requests,
                 ),
                 timeout=request_timeout,
-                metadata=_canonicalize_headers(headers),
+                metadata=_with_query_name_header(
+                    headers, _shared_query_name(resolved_query_names), self._additional_headers
+                ),
             ),
             self._engine_target(branch),
         )

@@ -2,12 +2,12 @@ use crate::{log_subscriber::LogSubscriber, topic_subscriber::TopicSubscriber};
 use dora_coordinator_store::{CoordinatorStore, DataflowRecord, DataflowStatus};
 use dora_core::config::NodeId;
 use dora_message::{
-    BuildId, SessionId,
+    BuildId, DataflowId, SessionId,
     common::DaemonId,
     coordinator_to_cli::{ControlRequestReply, LogMessage},
     coordinator_to_daemon::{StateCatchUpEntry, StateCatchUpOperation},
     daemon_to_coordinator::{FaultToleranceSnapshot, NodeMetrics},
-    descriptor::{Descriptor, ResolvedNode},
+    descriptor::{Deploy, Descriptor, ResolvedNode},
 };
 use eyre::eyre;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -43,6 +43,17 @@ pub(crate) struct LaunchContext {
     pub write_events_to: Option<PathBuf>,
 }
 
+/// The [`LaunchContext`] of each dataflow that lost every daemon and was
+/// removed from `running_dataflows` by an orphan reclaim.
+///
+/// The persisted record does not carry it, so without this the entry that
+/// `reestablish_running_dataflow` rebuilds on reconnect would get
+/// [`LaunchContext::unknown`], and a later `dora restart` would relaunch with
+/// no build, a fresh session and no working directory. Kept in memory only:
+/// a coordinator restart still loses it. Entries whose dataflow is no longer
+/// `Recovering` are dropped by the recovery-timeout sweep.
+pub(crate) type ReclaimedLaunches = HashMap<DataflowId, LaunchContext>;
+
 impl LaunchContext {
     /// For a dataflow whose launch context was not kept (one recovered from
     /// the store): a fresh session with no build, run in the daemon's own
@@ -57,17 +68,55 @@ impl LaunchContext {
     }
 }
 
+/// `DaemonId` (as its `Display` string) -> the daemon's WS peer address.
+///
+/// Shared with the WS server, so a `ResolveMachine` reply can carry the target
+/// daemon's direct-TCP data listener address.
+pub(crate) type DaemonPeerAddrs = Arc<std::sync::RwLock<HashMap<String, SocketAddr>>>;
+
 #[derive(Default)]
 pub(crate) struct DaemonConnections {
     daemons: BTreeMap<DaemonId, DaemonConnection>,
+    /// Kept in step with `daemons` by `add`, `remove` and `drain`, so an entry
+    /// cannot outlive its connection: a daemon that comes back registers under
+    /// a fresh `DaemonId`, so a stale entry would never be overwritten or read
+    /// again — one leaked entry per daemon restart.
+    peer_addrs: DaemonPeerAddrs,
 }
 
 impl DaemonConnections {
+    pub(crate) fn with_peer_addrs(peer_addrs: DaemonPeerAddrs) -> Self {
+        Self {
+            daemons: BTreeMap::new(),
+            peer_addrs,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn peer_addrs(&self) -> DaemonPeerAddrs {
+        self.peer_addrs.clone()
+    }
+
+    fn peer_addrs_mut(&self) -> std::sync::RwLockWriteGuard<'_, HashMap<String, SocketAddr>> {
+        self.peer_addrs.write().unwrap_or_else(|e| e.into_inner())
+    }
+
     pub(crate) fn add(&mut self, daemon_id: DaemonId, connection: DaemonConnection) {
+        {
+            let mut peer_addrs = self.peer_addrs_mut();
+            match connection.peer_addr {
+                Some(addr) => peer_addrs.insert(daemon_id.to_string(), addr),
+                None => peer_addrs.remove(&daemon_id.to_string()),
+            };
+        }
         let previous = self.daemons.insert(daemon_id.clone(), connection);
         if previous.is_some() {
             tracing::info!("closing previous connection `{daemon_id}` on new register");
         }
+    }
+
+    pub(crate) fn get(&self, id: &DaemonId) -> Option<&DaemonConnection> {
+        self.daemons.get(id)
     }
 
     pub(crate) fn get_mut(&mut self, id: &DaemonId) -> Option<&mut DaemonConnection> {
@@ -87,6 +136,7 @@ impl DaemonConnections {
     }
 
     pub(crate) fn drain(&mut self) -> impl Iterator<Item = (DaemonId, DaemonConnection)> {
+        self.peer_addrs_mut().clear();
         std::mem::take(&mut self.daemons).into_iter()
     }
 
@@ -99,6 +149,7 @@ impl DaemonConnections {
     }
 
     pub(crate) fn remove(&mut self, daemon_id: &DaemonId) -> Option<DaemonConnection> {
+        self.peer_addrs_mut().remove(&daemon_id.to_string());
         self.daemons.remove(daemon_id)
     }
 
@@ -174,6 +225,97 @@ impl DaemonConnections {
             if all_match { Some(id) } else { None }
         })
     }
+
+    /// Whether a daemon on the same machine as `daemon` is connected and its
+    /// status report has been reconciled. A re-registering daemon gets a new
+    /// `DaemonId`, so named daemons are matched by machine id and an unnamed
+    /// one by any unnamed daemon. Registration alone is not enough: the
+    /// daemon's running nodes only enter `node_to_daemon` with its separate
+    /// `StatusReport`, so before that a still-running producer would look
+    /// exited.
+    pub(crate) fn has_reported_daemon_on_machine_of(&self, daemon: &DaemonId) -> bool {
+        self.daemons.iter().any(|(id, conn)| {
+            conn.status_reported
+                && match daemon.machine_id() {
+                    Some(machine) => id.matches_machine_id(machine),
+                    None => id.machine_id().is_none(),
+                }
+        })
+    }
+
+    /// Pick the daemon that should run a node added to a running dataflow
+    /// (`dora node add`), honouring the node's `deploy` placement the same way
+    /// the static spawn path does (machine > labels > unnamed), but only among
+    /// `dataflow_daemons`, the daemons that already run the dataflow.
+    ///
+    /// A declared machine or label set that no daemon of the dataflow matches
+    /// is an error rather than a silent fallback, so the node never runs on a
+    /// host it did not ask for (#3672). Without a placement, the daemon that
+    /// hosts the node's upstream producers is preferred, then an unnamed
+    /// daemon like in the static path, then any daemon of the dataflow.
+    ///
+    /// `producer_daemons` are the daemons hosting the nodes whose outputs the
+    /// new node subscribes to. `AddNode` only wires inputs on the daemon it is
+    /// sent to, so a node placed anywhere else would never receive them; that
+    /// is rejected until cross-daemon dynamic topology is supported.
+    pub(crate) fn resolve_add_node_daemon(
+        &self,
+        dataflow_daemons: &BTreeSet<DaemonId>,
+        producer_daemons: &BTreeSet<DaemonId>,
+        deploy: Option<&Deploy>,
+    ) -> eyre::Result<DaemonId> {
+        let chosen = match deploy {
+            Some(Deploy {
+                machine: Some(machine),
+                ..
+            }) => dataflow_daemons
+                .iter()
+                .find(|id| id.matches_machine_id(machine))
+                .cloned()
+                .ok_or_else(|| {
+                    eyre!("no daemon of this dataflow matches machine id `{machine}`")
+                })?,
+            Some(d) if !d.labels.is_empty() => {
+                let matches_labels = |id: &&DaemonId| {
+                    self.daemons.get(*id).is_some_and(|conn| {
+                        d.labels.iter().all(|(k, v)| conn.labels.get(k) == Some(v))
+                    })
+                };
+                // Of several matching daemons, take the producers' one so
+                // the co-location check below doesn't reject a request
+                // that a matching daemon can satisfy.
+                dataflow_daemons
+                    .iter()
+                    .filter(|id| producer_daemons.contains(*id))
+                    .chain(dataflow_daemons.iter())
+                    .find(matches_labels)
+                    .cloned()
+                    .ok_or_else(|| {
+                        eyre!("no daemon of this dataflow matches labels {:?}", d.labels)
+                    })?
+            }
+            _ => producer_daemons
+                .iter()
+                .filter(|id| producer_daemons.len() == 1 && dataflow_daemons.contains(*id))
+                .chain(
+                    dataflow_daemons
+                        .iter()
+                        .filter(|id| id.machine_id().is_none()),
+                )
+                .chain(dataflow_daemons.iter())
+                .next()
+                .cloned()
+                .ok_or_else(|| eyre!("no daemons registered for this dataflow"))?,
+        };
+        if producer_daemons.iter().any(|producer| *producer != chosen) {
+            eyre::bail!(
+                "the node would run on daemon `{chosen}`, but its inputs come from \
+                 daemon(s) {producer_daemons:?}; adding a node on a different daemon \
+                 than its upstream producers is not supported yet"
+            );
+        }
+        Ok(chosen)
+    }
 }
 
 #[derive(Clone)]
@@ -185,8 +327,15 @@ pub(crate) struct DaemonConnection {
     /// registration). Lets other daemons reach this daemon's direct-TCP
     /// memory-pool data listener.
     pub(crate) peer_addr: Option<std::net::SocketAddr>,
+    /// The coordinator's own address on this daemon's WS connection. A
+    /// `peer_addr` equal to it means the daemon runs on the coordinator's
+    /// host even though it did not connect over loopback.
+    pub(crate) coordinator_local_addr: Option<std::net::SocketAddr>,
     pub(crate) last_heartbeat: Instant,
     pub(crate) labels: BTreeMap<String, String>,
+    /// Whether this connection's `StatusReport` has been reconciled, i.e.
+    /// the nodes it runs are in the dataflows' `node_to_daemon`.
+    pub(crate) status_reported: bool,
     /// Latest fault tolerance stats from this daemon (updated on each heartbeat).
     pub(crate) ft_stats: Option<FaultToleranceSnapshot>,
     /// Whether this daemon can build/spawn hub-sourced git nodes (`subdir` /
@@ -213,6 +362,92 @@ pub(crate) struct DaemonConnection {
     /// backpressure; a persistent one escalates to a disconnect (see
     /// `MAX_CONSECUTIVE_HEARTBEAT_SEND_TIMEOUTS`).
     pub(crate) consecutive_heartbeat_send_timeouts: u32,
+    /// Orders param writes queued to this daemon (#3683). `dora param
+    /// set`/`delete` holds it from persisting the change to queuing its
+    /// forward, and a persisted-param replay holds it from reading one param
+    /// from the store to queuing it. The daemon applies commands in the
+    /// order they are queued, so a replay can never land a value on the
+    /// daemon after a newer one from a `set`, nor bring back a deleted param.
+    ///
+    /// Held only until the message is queued, never while waiting for the
+    /// reply (see [`Self::send_request`]). The event loop takes it for every
+    /// `set`/`delete`, so this keeps a `set` from also waiting out the
+    /// replies to a concurrent replay. Per connection, so writes to different
+    /// daemons never wait on each other.
+    pub(crate) param_write_lock: Arc<Mutex<()>>,
+}
+
+/// A request queued to a daemon by [`DaemonConnection::send_request`] whose
+/// reply has not been awaited yet.
+pub(crate) struct PendingDaemonReply {
+    id: Uuid,
+    reply_rx: oneshot::Receiver<String>,
+    pending_replies: Arc<Mutex<HashMap<Uuid, oneshot::Sender<String>>>>,
+}
+
+impl PendingDaemonReply {
+    /// Wait for the daemon's reply, for at most `TCP_READ_TIMEOUT`.
+    pub(crate) async fn wait(mut self) -> eyre::Result<Vec<u8>> {
+        match tokio::time::timeout(
+            dora_message::TCP_READ_TIMEOUT,
+            std::future::poll_fn(|cx| self.poll_reply(cx)),
+        )
+        .await
+        {
+            Ok(result) => result,
+            Err(_) => {
+                self.forget().await;
+                Err(eyre!("timeout waiting for daemon WS reply"))
+            }
+        }
+    }
+
+    /// Poll for the daemon's reply, with no timeout. Must not be called again
+    /// once it has returned `Ready`.
+    pub(crate) fn poll_reply(
+        &mut self,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<eyre::Result<Vec<u8>>> {
+        std::pin::Pin::new(&mut self.reply_rx)
+            .poll(cx)
+            .map(|received| decode_daemon_reply(received.ok()))
+    }
+
+    /// The daemon's reply if the WS layer has already delivered it (or
+    /// dropped its channel), without waiting. Must not be called once a poll
+    /// or an earlier call has returned the reply.
+    pub(crate) fn try_reply(&mut self) -> Option<eyre::Result<Vec<u8>>> {
+        match self.reply_rx.try_recv() {
+            Err(oneshot::error::TryRecvError::Empty) => None,
+            received => Some(decode_daemon_reply(received.ok())),
+        }
+    }
+
+    /// Stop expecting the reply: drop its entry from the connection's pending
+    /// replies, so it does not keep holding one of the slots.
+    pub(crate) async fn forget(&self) {
+        self.pending_replies.lock().await.remove(&self.id);
+    }
+}
+
+/// What the WS layer delivered for a request, as its result. `None` means the
+/// reply channel was dropped.
+fn decode_daemon_reply(received: Option<String>) -> eyre::Result<Vec<u8>> {
+    let response_json = received.ok_or_else(|| eyre!("daemon WS reply channel dropped"))?;
+
+    // A WS-level failure on the daemon side arrives as a `{"ws_error": ...}`
+    // envelope (see `handle_daemon_response` in `ws_daemon.rs`). It matches
+    // no `DaemonCoordinatorReply` variant, so returning it verbatim would
+    // make every caller fail with an opaque "failed to deserialize ... reply"
+    // and drop the daemon's real error text (it would survive only in a log
+    // line). Surface it as an `Err` carrying that text instead.
+    if let Ok(WsErrorEnvelope { ws_error }) =
+        serde_json::from_str::<WsErrorEnvelope>(&response_json)
+    {
+        return Err(eyre!("daemon returned error: {ws_error}"));
+    }
+
+    Ok(response_json.into_bytes())
 }
 
 /// The envelope `handle_daemon_response` (see `ws_daemon.rs`) produces when a
@@ -234,8 +469,10 @@ impl DaemonConnection {
             sender,
             pending_replies,
             peer_addr: None,
+            coordinator_local_addr: None,
             last_heartbeat: Instant::now(),
             labels,
+            status_reported: false,
             ft_stats: None,
             // set from the register request at the real registration site;
             // conservative default keeps non-registration constructors safe
@@ -243,6 +480,7 @@ impl DaemonConnection {
             connection_id: Uuid::new_v4(),
             zenoh_listen_endpoint: None,
             consecutive_heartbeat_send_timeouts: 0,
+            param_write_lock: Default::default(),
         }
     }
 
@@ -258,6 +496,13 @@ impl DaemonConnection {
     /// `message` is already-serialized JSON, so it is embedded into the envelope
     /// verbatim rather than re-parsed into a `serde_json::Value` first.
     pub(crate) async fn send_and_receive(&self, message: &[u8]) -> eyre::Result<Vec<u8>> {
+        self.send_request(message).await?.wait().await
+    }
+
+    /// Queue a request to the daemon, returning once it is queued. Its reply
+    /// is awaited separately through the returned [`PendingDaemonReply`], so
+    /// a caller can release a lock that orders its sends before waiting.
+    pub(crate) async fn send_request(&self, message: &[u8]) -> eyre::Result<PendingDaemonReply> {
         let id = Uuid::new_v4();
         let params_str =
             std::str::from_utf8(message).map_err(|e| eyre!("outgoing message not UTF-8: {e}"))?;
@@ -279,34 +524,17 @@ impl DaemonConnection {
             // The send failed, so no reply will ever arrive for `id`. Remove the
             // pending entry we just inserted; otherwise it lingers in the map
             // until the connection is dropped, needlessly consuming one of the
-            // `MAX_PENDING_REPLIES` slots. Mirrors the cleanup in the timeout
-            // arm below.
+            // `MAX_PENDING_REPLIES` slots. Mirrors the cleanup on timeout in
+            // `PendingDaemonReply::wait`.
             self.pending_replies.lock().await.remove(&id);
             return Err(eyre!("WS daemon send channel closed"));
         }
 
-        let response_json =
-            match tokio::time::timeout(dora_message::TCP_READ_TIMEOUT, reply_rx).await {
-                Ok(result) => result.map_err(|_| eyre!("daemon WS reply channel dropped"))?,
-                Err(_) => {
-                    self.pending_replies.lock().await.remove(&id);
-                    return Err(eyre!("timeout waiting for daemon WS reply"));
-                }
-            };
-
-        // A WS-level failure on the daemon side arrives as a `{"ws_error": ...}`
-        // envelope (see `handle_daemon_response` in `ws_daemon.rs`). It matches
-        // no `DaemonCoordinatorReply` variant, so returning it verbatim would
-        // make every caller fail with an opaque "failed to deserialize ... reply"
-        // and drop the daemon's real error text (it would survive only in a log
-        // line). Surface it as an `Err` carrying that text instead.
-        if let Ok(WsErrorEnvelope { ws_error }) =
-            serde_json::from_str::<WsErrorEnvelope>(&response_json)
-        {
-            return Err(eyre!("daemon returned error: {ws_error}"));
-        }
-
-        Ok(response_json.into_bytes())
+        Ok(PendingDaemonReply {
+            id,
+            reply_rx,
+            pending_replies: self.pending_replies.clone(),
+        })
     }
 
     /// Send a message to the daemon without waiting for a reply (fire-and-forget).
@@ -373,6 +601,15 @@ pub(crate) struct RunningDataflow {
     pub(crate) nodes: BTreeMap<NodeId, ResolvedNode>,
     /// Maps each node to the daemon it's running on
     pub(crate) node_to_daemon: BTreeMap<NodeId, DaemonId>,
+    /// The daemon the store last recorded for each node that a dataflow
+    /// rebuilt after a coordinator restart or reclaim
+    /// ([`RunningDataflow::recovered`]) has not seen reported yet. Only
+    /// nodes running on a reconnected daemon enter `node_to_daemon`, so
+    /// without this a re-persist would drop the placement of producers on
+    /// daemons still away, and `dora node add` could no longer tell those
+    /// from exited ones (#3672). Empty for a dataflow spawned by this
+    /// coordinator.
+    pub(crate) persisted_placement: BTreeMap<NodeId, String>,
     /// Latest metrics for each node (from daemons)
     pub(crate) node_metrics: BTreeMap<NodeId, NodeMetrics>,
     /// Nodes the daemon has reported as finalized via `DaemonEvent::NodeStopped`.
@@ -384,6 +621,17 @@ pub(crate) struct RunningDataflow {
     /// Cleared by the grace-period sweep (for Stopped) or by `AddNode`
     /// (when the same node id is added back to the dataflow).
     pub(crate) node_finalized: BTreeSet<NodeId>,
+    /// Nodes that have exited (cleanly or not), for as long as the dataflow
+    /// runs. Unlike `node_finalized`, the grace-period sweep does not clear
+    /// this: `dora node add` must keep ignoring an exited producer when
+    /// placing a node, since it sends nothing more (#3672). Cleared when the
+    /// node id is added, replaced or restarted again.
+    pub(crate) exited_nodes: BTreeSet<NodeId>,
+    /// When each daemon that has left `daemons` (it disconnected, or the
+    /// coordinator restarted without it) was last seen. `dora node add`
+    /// waits for such a daemon only for a bounded time before treating the
+    /// producers it ran as gone (#3672).
+    pub(crate) departed_daemons: BTreeMap<DaemonId, Instant>,
     /// When a node entered `NodeStatus::Stopped` (clean teardown only).
     /// Drives the auto-expire sweep: after the grace window the row is
     /// dropped from `node_metrics`/`node_finalized` so `dora node list`
@@ -391,7 +639,11 @@ pub(crate) struct RunningDataflow {
     /// stay visible until the dataflow itself is stopped so `dora doctor`
     /// keeps reporting the crash.
     pub(crate) node_stopped_at: BTreeMap<NodeId, Instant>,
-    pub(crate) network_metrics: Option<dora_message::daemon_to_coordinator::NetworkMetrics>,
+    /// Each daemon's cross-daemon Zenoh counters for this dataflow, as last
+    /// pushed with its `NodeMetrics`. Keyed by daemon so one daemon's push
+    /// does not overwrite another's.
+    pub(crate) network_metrics:
+        BTreeMap<DaemonId, dora_message::daemon_to_coordinator::NetworkMetrics>,
 
     pub(crate) spawn_result: CachedResult,
     pub(crate) stop_reply_senders: Vec<oneshot::Sender<eyre::Result<ControlRequestReply>>>,
@@ -417,9 +669,6 @@ pub(crate) struct RunningDataflow {
 
     /// Per-daemon timestamp of last auto-recovery attempt (for backoff).
     pub(crate) last_recovery_attempt: BTreeMap<DaemonId, Instant>,
-    /// Per-daemon timestamp of last full fallback param replay attempt
-    /// (for state catch-up backoff on pruned logs).
-    pub(crate) last_replay_attempt: BTreeMap<DaemonId, Instant>,
 
     /// Whether UV was used for this dataflow (needed for restart).
     pub(crate) uv: bool,
@@ -499,8 +748,35 @@ pub(crate) fn truncate_str(s: &str, max_bytes: usize) -> &str {
 const MAX_STATE_LOG_ENTRIES: usize = 10_000;
 
 impl RunningDataflow {
-    /// Append a state mutation to the replication log.
-    pub(crate) fn append_state_log(&mut self, operation: StateCatchUpOperation) {
+    /// Whether every placed node is on one and the same machine. The start
+    /// barrier of such a dataflow is local to its daemon, which never reports
+    /// it, so `ready_barrier_released` stays `false` for the life of the
+    /// dataflow.
+    ///
+    /// Compares machine ids, not daemon ids: a daemon that reconnects after a
+    /// coordinator restart or an orphan reclaim gets a new id, while
+    /// `persisted_placement` keeps the old one for nodes it did not report
+    /// (for example ones that already exited). Nodes are placed by machine,
+    /// so a dataflow never spans two daemons of one machine, and daemons
+    /// without a machine id share the `None` slot the same way. With no
+    /// placement known at all (a record from before `node_to_daemon` was
+    /// persisted), or a placement that does not parse, it answers `false`.
+    pub(crate) fn single_daemon(&self) -> bool {
+        let mut machines = BTreeSet::new();
+        for daemon in self.node_to_daemon.values() {
+            machines.insert(daemon.machine_id().map(str::to_owned));
+        }
+        for daemon in self.persisted_placement.values() {
+            let Some(daemon) = DaemonId::from_display_str(daemon) else {
+                return false;
+            };
+            machines.insert(daemon.machine_id().map(str::to_owned));
+        }
+        machines.len() == 1
+    }
+
+    /// Append a state mutation to the replication log, returning its sequence.
+    pub(crate) fn append_state_log(&mut self, operation: StateCatchUpOperation) -> u64 {
         self.state_log_sequence += 1;
         self.state_log.push(StateCatchUpEntry {
             sequence: self.state_log_sequence,
@@ -515,6 +791,15 @@ impl RunningDataflow {
             );
             self.state_log.drain(..drain_count);
         }
+        self.state_log_sequence
+    }
+
+    /// Record that `daemon` has applied every state log entry so far, then
+    /// prune the log.
+    pub(crate) fn mark_daemon_caught_up(&mut self, daemon: &DaemonId) {
+        self.daemon_ack_sequence
+            .insert(daemon.clone(), self.state_log_sequence);
+        self.prune_state_log();
     }
 
     /// Prune log entries that all daemons have acknowledged.
@@ -535,6 +820,41 @@ impl RunningDataflow {
             .min()
             .unwrap_or(0);
         self.state_log.retain(|entry| entry.sequence > min_ack);
+    }
+
+    /// Record that `owner` applied log entry `sequence`, then prune the log.
+    ///
+    /// Every live daemon that now has nothing left to apply advances its ack
+    /// to `sequence`: `owner` if entry `sequence` is all it was missing, any
+    /// other daemon if none of the entries after its ack target its nodes
+    /// (the rule `state_log_delta_for_daemon` and the reconnect catch-up use).
+    /// A daemon still missing an entry, such as one whose forward failed or
+    /// whose catch-up is in flight, keeps its ack and gets it on catch-up.
+    ///
+    /// Without this the acks only moved on a daemon reconnect, so a healthy
+    /// cluster kept every `dora param set` in the log up to the hard cap and
+    /// replayed the whole history on the next reconnect.
+    pub(crate) fn ack_applied_state_log_entry(&mut self, sequence: u64, owner: &DaemonId) {
+        let caught_up: Vec<DaemonId> = self
+            .daemons
+            .iter()
+            .filter(|daemon| {
+                let ack = self.daemon_ack_sequence.get(*daemon).copied().unwrap_or(0);
+                ack < sequence
+                    && self
+                        .state_log_delta_for_daemon(ack, daemon)
+                        .is_some_and(|missed| {
+                            missed.is_empty()
+                                || (*daemon == owner
+                                    && missed.iter().all(|entry| entry.sequence == sequence))
+                        })
+            })
+            .cloned()
+            .collect();
+        for daemon in caught_up {
+            self.daemon_ack_sequence.insert(daemon, sequence);
+        }
+        self.prune_state_log();
     }
 
     /// Return the entries a daemon has missed since `last_ack`.
@@ -632,12 +952,29 @@ impl RunningDataflow {
                 .map(|n| NodeId::from(n.clone()))
                 .collect(),
             ready_barrier_released: record.ready_barrier_released,
+            persisted_placement: record
+                .node_to_daemon
+                .iter()
+                .map(|(node, daemon)| (NodeId::from(node.clone()), daemon.clone()))
+                .filter(|(node, _)| !reported_nodes.contains(node))
+                .collect(),
             nodes,
             node_to_daemon,
             node_metrics: BTreeMap::new(),
             node_finalized: BTreeSet::new(),
+            exited_nodes: BTreeSet::new(),
+            // The daemons the store places unreported nodes on were last
+            // seen before this restart or reclaim; start their bounded wait
+            // now.
+            departed_daemons: record
+                .node_to_daemon
+                .iter()
+                .filter(|(node, _)| !reported_nodes.contains(&NodeId::from((*node).clone())))
+                .filter_map(|(_, daemon)| DaemonId::from_display_str(daemon))
+                .map(|daemon| (daemon, Instant::now()))
+                .collect(),
             node_stopped_at: BTreeMap::new(),
-            network_metrics: None,
+            network_metrics: BTreeMap::new(),
             spawn_result: CachedResult::Cached {
                 result: Box::new(Ok(ControlRequestReply::DataflowSpawned {
                     uuid: record.uuid,
@@ -652,12 +989,35 @@ impl RunningDataflow {
             created_at: record.created_at,
             store_generation: record.generation,
             last_recovery_attempt: BTreeMap::new(),
-            last_replay_attempt: BTreeMap::new(),
             uv: record.uv,
             launch: LaunchContext::unknown(),
             state_log_sequence: 0,
             state_log: Vec::new(),
             daemon_ack_sequence: daemons.iter().map(|d| (d.clone(), 0)).collect(),
+        }
+    }
+
+    /// Re-persist this dataflow after a runtime topology change
+    /// (`dora node add/remove/replace`), keeping the stored status.
+    ///
+    /// A coordinator restarted on a persistent store rebuilds the dataflow's
+    /// nodes from the stored descriptor, so a change that never reaches the
+    /// store is lost (an added node) or undone (a removed one) by a restart.
+    pub(crate) fn persist_topology_change(&mut self, store: &dyn CoordinatorStore) {
+        let status = match store.get_dataflow(&self.uuid) {
+            Ok(Some(record)) => record.status,
+            // Nothing stored to keep in step.
+            Ok(None) => return,
+            Err(e) => {
+                tracing::warn!(dataflow = %self.uuid, "failed to read dataflow record: {e}");
+                return;
+            }
+        };
+        if let Err(e) = self
+            .make_record(status)
+            .and_then(|r| store.put_dataflow(&r))
+        {
+            tracing::warn!(dataflow = %self.uuid, "failed to persist node topology change: {e}");
         }
     }
 
@@ -681,9 +1041,17 @@ impl RunningDataflow {
             status,
             daemon_ids: self.daemons.iter().cloned().collect(),
             node_to_daemon: self
-                .node_to_daemon
+                .persisted_placement
                 .iter()
-                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .filter(|(node, _)| {
+                    self.nodes.contains_key(*node) && !self.node_to_daemon.contains_key(*node)
+                })
+                .map(|(node, daemon)| (node.to_string(), daemon.clone()))
+                .chain(
+                    self.node_to_daemon
+                        .iter()
+                        .map(|(k, v)| (k.to_string(), v.to_string())),
+                )
                 .collect(),
             uv: self.uv,
             ready_barrier_released: self.ready_barrier_released,
@@ -786,13 +1154,30 @@ impl CachedResult {
 pub(crate) struct ArchivedDataflow {
     pub(crate) name: Option<String>,
     pub(crate) nodes: BTreeMap<NodeId, ResolvedNode>,
+    /// The daemon each node ran on, so `dora logs` on a finished dataflow
+    /// reaches the daemon that holds the log file even when the node's
+    /// placement came from `deploy.labels` or `dora node add` rather than
+    /// `deploy.machine`.
+    pub(crate) node_to_daemon: BTreeMap<NodeId, DaemonId>,
+    /// Why the dataflow failed to start, if it did, as the spawn waiters were
+    /// told. A `WaitForSpawn` that arrives after the failed dataflow was
+    /// archived answers with this.
+    pub(crate) spawn_error: Option<String>,
 }
 
 impl From<&RunningDataflow> for ArchivedDataflow {
     fn from(dataflow: &RunningDataflow) -> ArchivedDataflow {
+        let spawn_error = match &dataflow.spawn_result {
+            CachedResult::Cached { result } => {
+                result.as_ref().as_ref().err().map(|e| format!("{e:?}"))
+            }
+            CachedResult::Pending { .. } => None,
+        };
         ArchivedDataflow {
             name: dataflow.name.clone(),
             nodes: dataflow.nodes.clone(),
+            node_to_daemon: dataflow.node_to_daemon.clone(),
+            spawn_error,
         }
     }
 }

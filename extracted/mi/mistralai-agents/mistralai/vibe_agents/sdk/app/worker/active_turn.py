@@ -24,6 +24,8 @@ def command_content(command: wire.MessageCommand) -> list[core_protocol.ContentB
                 core_protocol.ResourceLinkContentBlock(
                     uri=part.uri,
                     name=part.name or "resource",
+                    # The name the client sent, if any, is the title a person reads; "resource" is not.
+                    title=part.name,
                     mime_type=part.mime_type,
                     # Products put their own keys on links; Harness content carries only what it models.
                     annotations=None

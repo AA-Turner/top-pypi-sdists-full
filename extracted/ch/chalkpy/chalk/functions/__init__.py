@@ -3,8 +3,9 @@ from __future__ import annotations
 import datetime as dt
 import inspect
 import json
+import re
 from enum import Enum
-from typing import Any, Callable, Literal, Mapping, Optional, Sequence, TypeVar, Union
+from typing import Any, Callable, Literal, Mapping, Optional, Sequence, TypedDict, TypeVar, Union
 
 import pyarrow as pa
 
@@ -2009,6 +2010,145 @@ def bedrock_embed(
         aws_role_arn_override=aws_role_arn_override,
         aws_region_override=aws_region_override,
         aws_profile_name_override=aws_profile_name_override,
+    )
+
+
+_AWS_REGION_RE = re.compile(r"[a-z0-9-]+")
+_GCP_KMS_KEY_RE = re.compile(
+    r"projects/[^/?#\s]+/locations/[^/?#\s]+/keyRings/[^/?#\s]+/cryptoKeys/[^/?#\s]+(/cryptoKeyVersions/[^/?#\s]+)?"
+)
+
+
+class _KmsKwargs(TypedDict):
+    key_id: str | None
+    encryption_context: str | None
+    aws_region_override: str | None
+
+
+def _kms_kwargs(
+    key_id: str | None,
+    encryption_context: Mapping[str, str] | None,
+    aws_region_override: str | None,
+) -> _KmsKwargs:
+    if key_id is not None and not isinstance(key_id, str):  # pyright: ignore[reportUnnecessaryIsInstance]
+        raise TypeError(f"F.kms_decrypt(): key_id must be a string or None, got {type(key_id)}")
+    if key_id == "":
+        raise ValueError("F.kms_decrypt(): key_id cannot be empty")
+    if encryption_context is not None:
+        if not isinstance(encryption_context, Mapping):  # pyright: ignore[reportUnnecessaryIsInstance]
+            raise TypeError(
+                f"F.kms_decrypt(): encryption_context must be a mapping of str to str, got {type(encryption_context)}"
+            )
+        for k, v in encryption_context.items():
+            if not isinstance(k, str) or not isinstance(v, str):  # pyright: ignore[reportUnnecessaryIsInstance]
+                raise TypeError(
+                    f"F.kms_decrypt(): encryption_context must be a mapping of str to str, got key {k!r} with value {v!r}"
+                )
+        if key_id is not None and key_id.startswith("projects/"):
+            raise ValueError("F.kms_decrypt(): encryption_context is only supported for AWS KMS keys")
+    if key_id is not None and key_id.startswith("projects/") and not _GCP_KMS_KEY_RE.fullmatch(key_id):
+        raise ValueError(
+            f"F.kms_decrypt(): a Google Cloud KMS key_id must look like projects/<p>/locations/<l>/keyRings/<r>/cryptoKeys/<k>, got {key_id!r}"
+        )
+    if aws_region_override is not None and not _AWS_REGION_RE.fullmatch(aws_region_override):
+        raise ValueError(f"F.kms_decrypt(): aws_region_override is not a valid AWS region: {aws_region_override!r}")
+    # Canonical JSON so the plan is stable regardless of dict order.
+    encryption_context_json = (
+        json.dumps(dict(encryption_context), sort_keys=True, separators=(",", ":")) if encryption_context else None
+    )
+    return {
+        "key_id": key_id,
+        "encryption_context": encryption_context_json,
+        "aws_region_override": aws_region_override,
+    }
+
+
+def kms_decrypt(
+    ciphertext: Underscore | Any,
+    *,
+    key_id: str | None = None,
+    encryption_context: Mapping[str, str] | None = None,
+    aws_region_override: str | None = None,
+):
+    """
+    Decrypts ``ciphertext`` with a cloud KMS key and returns the plaintext as ``bytes``.
+
+    The call is authenticated as the identity the engine runs under (its service account or IAM
+    role), which must be allowed to decrypt with the key. KMS is called once per row, so for
+    high-volume features prefer :func:`kms_envelope_decrypt`.
+
+    The provider is chosen from ``key_id``: a ``projects/.../cryptoKeys/...`` resource name selects
+    Google Cloud KMS (where ``key_id`` is required); anything else, or no ``key_id``, selects AWS
+    KMS (AWS symmetric ciphertexts embed their key).
+
+    Parameters
+    ----------
+    ciphertext
+        A ``bytes`` feature holding the ciphertext blob, or a ``str`` feature holding its standard
+        base64 encoding.
+    key_id
+        The KMS key to decrypt with.
+    encryption_context
+        AWS only: the encryption context the ciphertext was encrypted with.
+    aws_region_override
+        AWS only: the region of the key. Defaults to the engine's ``AWS_REGION``.
+
+    Examples
+    --------
+    >>> import chalk.functions as F
+    >>> from chalk.features import _, features
+    >>> @features
+    ... class Account:
+    ...    id: str
+    ...    encrypted_ssn: bytes
+    ...    ssn: bytes = F.kms_decrypt(
+    ...        _.encrypted_ssn,
+    ...        key_id="arn:aws:kms:us-east-1:123456789012:key/11111111-2222-3333-4444-555555555555",
+    ...    )
+    """
+    return UnderscoreFunction("kms_decrypt", ciphertext, **_kms_kwargs(key_id, encryption_context, aws_region_override))
+
+
+def kms_envelope_decrypt(
+    ciphertext: Underscore | Any,
+    data_key_ciphertext: Underscore | Any,
+    *,
+    key_id: str | None = None,
+    encryption_context: Mapping[str, str] | None = None,
+    aws_region_override: str | None = None,
+):
+    """
+    Decrypts an envelope-encrypted value and returns the plaintext as ``bytes``.
+
+    Each row carries a ``ciphertext`` and the ``data_key_ciphertext`` it was encrypted with: a data
+    key wrapped by a cloud KMS key. The engine unwraps each distinct data key through KMS once
+    (cached in memory for an hour by default) and decrypts the row locally with AES-ECB/PKCS7, the
+    scheme a JVM ``Cipher.getInstance("AES")`` produces. KMS traffic scales with the number of data
+    keys, not rows.
+
+    Both inputs are ``bytes`` features holding the raw blobs, or both are ``str`` features holding
+    their standard base64 encodings. The keyword arguments describe the KMS key that wraps the
+    data keys and behave as in :func:`kms_decrypt`. Use :func:`bytes_to_string` for text values.
+
+    Examples
+    --------
+    >>> import chalk.functions as F
+    >>> from chalk.features import _, features
+    >>> @features
+    ... class Account:
+    ...    id: str
+    ...    encrypted_ssn: bytes
+    ...    encrypted_data_key: bytes
+    ...    ssn: str = F.bytes_to_string(
+    ...        F.kms_envelope_decrypt(_.encrypted_ssn, _.encrypted_data_key),
+    ...        "utf-8",
+    ...    )
+    """
+    return UnderscoreFunction(
+        "kms_envelope_decrypt",
+        ciphertext,
+        data_key_ciphertext,
+        **_kms_kwargs(key_id, encryption_context, aws_region_override),
     )
 
 
@@ -9202,6 +9342,8 @@ __all__ = (
     "json_parse",
     "json_format",
     "json_stringify",
+    "kms_decrypt",
+    "kms_envelope_decrypt",
     "last_day_of_month",
     "least",
     "length",

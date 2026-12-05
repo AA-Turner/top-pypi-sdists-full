@@ -42,6 +42,7 @@ import OCP.TopAbs as ta
 import requests
 from anytree import PreOrderIter
 from OCP.APIHeaderSection import APIHeaderSection_MakeHeader
+from OCP.BinTools import BinTools, BinTools_FormatVersion
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
 from OCP.BRepTools import BRepTools
 from OCP.IFSelect import IFSelect_ReturnStatus
@@ -57,11 +58,14 @@ from OCP.TCollection import (
     TCollection_ExtendedString,
     TCollection_HAsciiString,
 )
-from OCP.collections import IndexedDataMap_TCollection_AsciiString_TCollection_AsciiString
+from OCP.collections import (
+    IndexedDataMap_TCollection_AsciiString_TCollection_AsciiString,
+)
 from OCP.TDataStd import TDataStd_Name
 from OCP.TDF import TDF_Label
 from OCP.TDocStd import TDocStd_Document
 from OCP.TopExp import TopExp_Explorer
+from OCP.TopTools import TopTools_FormatVersion
 from OCP.XCAFApp import XCAFApp_Application
 from OCP.XCAFDoc import XCAFDoc_ColorType, XCAFDoc_DocumentTool, XCAFDoc_ShapeTool
 from OCP.XSControl import XSControl_WorkSession
@@ -100,15 +104,14 @@ def _create_xde(
     Returns:
         TDocStd_Document: XDE document
     """
-    # Create the XCAF document
+    # Create and initialize the XCAF document. It is built directly, as the
+    # importers build theirs, and never opened in the XCAF application:
+    # InitDocument is all the writers need, and a document that was never
+    # opened leaves nothing behind to close (#1522). NewDocument would open a
+    # document in the application and hand it back, which leaks one open
+    # document per export unless every exporter closes it afterwards.
     doc = TDocStd_Document(TCollection_ExtendedString("XmlOcaf"))
-
-    # Initialize the XCAF application
-    application = XCAFApp_Application.GetApplication_s()
-
-    # Create and initialize a new document
-    application.NewDocument(TCollection_ExtendedString("MDTV-XCAF"), doc)
-    application.InitDocument(doc)
+    XCAFApp_Application.GetApplication_s().InitDocument(doc)
 
     XCAFDoc_DocumentTool.SetLengthUnit_s(doc, 1 / UNITS_PER_METER[unit])
 
@@ -123,6 +126,24 @@ def _create_xde(
 
     # Create a label map to find the appropriate label for all shapes
     label_map: dict[Shape, TDF_Label] = {}
+
+    # Effective display name of each node: an unlabeled node inherits the name
+    # of its nearest labeled ancestor so user defined names replace the
+    # auto-generated ones (e.g. "SOLID") at every level of the assembly. That
+    # label and every node inheriting it are numbered from 0, so every
+    # product in the file has a name of its own
+    name_map: dict[Shape | None, str] = {}
+    numbered: dict[str, int] = {}
+
+    # the labeled nodes whose names unlabeled descendants will inherit
+    shared: set[Shape] = set()
+    if auto_naming:
+        source: dict[Shape | None, Shape | None] = {}
+        for node in PreOrderIter(to_export):
+            above = source.get(getattr(node, "parent", None))
+            source[node] = node if node.label else above
+            if not node.label and above is not None:
+                shared.add(above)
 
     def resolve_component_parent_label(label: TDF_Label) -> TDF_Label:
         """Return a label suitable for assembly operations.
@@ -142,12 +163,13 @@ def _create_xde(
                 return referred
         return label
 
-    def set_name_and_color(node: Shape, node_label: TDF_Label) -> None:
+    def set_name_and_color(node: Shape, node_label: TDF_Label, name: str) -> None:
         """Assign label/color metadata for one XDE node label.
 
         Behavior:
-        - Sets `TDataStd_Name` on the instance label and, when applicable,
-          also on the referred shape label so STEP PRODUCT names persist.
+        - Sets `TDataStd_Name` to `name` on the instance label and, when
+          applicable, also on the referred shape label so STEP PRODUCT names
+          persist.
         - Sets generic color on the instance label and referred label.
         - For leaf `Compound` wrappers (`Part`, `Sketch`, `Curve`), propagates
           color to relevant sub-shapes (solid/face/edge) using appropriate
@@ -156,8 +178,8 @@ def _create_xde(
         if node_label.IsNull():
             return
 
-        if node.label:
-            TDataStd_Name.Set_s(node_label, TCollection_ExtendedString(node.label))
+        if name:
+            TDataStd_Name.Set_s(node_label, TCollection_ExtendedString(name, True))
             if XCAFDoc_ShapeTool.IsReference_s(node_label):
                 referred = TDF_Label()
                 if (
@@ -165,7 +187,7 @@ def _create_xde(
                     and not referred.IsNull()
                 ):
                     TDataStd_Name.Set_s(
-                        referred, TCollection_ExtendedString(node.label)
+                        referred, TCollection_ExtendedString(name, True)
                     )
 
         if node.color is not None:
@@ -208,10 +230,11 @@ def _create_xde(
     # Single preorder pass: parent labels are created before children, so we can
     # build label_map and assign metadata without a second traversal.
     for node in PreOrderIter(to_export):
-        if node.wrapped is None:
+        if node.is_empty:
             continue
 
-        parent = getattr(node, "parent", None)
+        # Don't set parent if node is the one getting exported.
+        parent = None if node is to_export else getattr(node, "parent", None)
         if parent is None:
             node_label = shape_tool.AddShape(node.wrapped, False)
         else:
@@ -225,8 +248,15 @@ def _create_xde(
             continue
 
         label_map[node] = node_label
-        if node.label or node.color is not None:
-            set_name_and_color(node, node_label)
+        inherited = name_map.get(parent, "")
+        name_map[node] = node.label or inherited
+        node_name = node.label
+        if auto_naming and (node in shared or (not node_name and inherited)):
+            index = numbered.get(name_map[node], 0)
+            node_name = f"{name_map[node]}-{index}"
+            numbered[name_map[node]] = index + 1
+        if node_name or node.color is not None:
+            set_name_and_color(node, node_label, node_name)
 
     shape_tool.UpdateAssemblies()
 
@@ -235,24 +265,61 @@ def _create_xde(
     return doc
 
 
+def _nothing_to_export(shape: Shape) -> None:
+    """An empty shape has nothing to write; say so instead of writing a bad file"""
+    if shape.is_empty:
+        raise ValueError(
+            f"There is nothing to export: the {type(shape).__name__} is empty"
+        )
+
+
 def export_brep(
     to_export: Shape,
     file_path: PathLike | str | bytes | BytesIO | BinaryIO,
+    binary: bool = False,
+    version: int | None = None,
+    triangulation: bool = True,
 ) -> bool:
     """Export this shape to a BREP file
+
+    Older OCCT versions can't read newer BREP format versions; ``version=1`` with
+    ``triangulation=False`` writes a file that any OCCT version can read.
 
     Args:
         to_export (Shape): object or assembly
         file_path: Union[PathLike, str, bytes, BytesIO]: brep file path or memory buffer
+        binary (bool, optional): write the binary BREP format instead of text.
+            Defaults to False.
+        version (int, optional): BREP format version, 1 to 3 for text and 1 to 4
+            for binary. Defaults to None, the latest version.
+        triangulation (bool, optional): include the shape's triangulation.
+            Defaults to True.
+
+    Raises:
+        ValueError: unsupported format version
 
     Returns:
         bool: write status
     """
+    _nothing_to_export(to_export)
     if isinstance(file_path, (PathLike | str | bytes)):
         file_path = fsdecode(file_path)
     else:
         file_path = cast(BytesIO, file_path)
-    return_value = BRepTools.Write_s(to_export.wrapped, file_path)
+
+    writer, versions = (
+        (BinTools, BinTools_FormatVersion)
+        if binary
+        else (BRepTools, TopTools_FormatVersion)
+    )
+    suffix = "CURRENT" if version is None else f"VERSION_{version}"
+    format_version = versions.__members__.get(f"{versions.__name__}_{suffix}")
+    if format_version is None:
+        kind = "binary" if binary else "text"
+        raise ValueError(f"Unsupported {kind} BREP version {version}")
+    return_value = writer.Write_s(
+        to_export.wrapped, file_path, triangulation, False, format_version
+    )
 
     return True if return_value is None else return_value
 
@@ -298,6 +365,7 @@ def export_gltf(
     Returns:
         bool: write status
     """
+    _nothing_to_export(to_export)
 
     # Map from OCCT's right-handed +Z up coordinate system to glTF's right-handed +Y
     # up coordinate system
@@ -308,7 +376,7 @@ def export_gltf(
     # Tessellate the object(s)
     node: Shape
     for node in PreOrderIter(to_export):
-        if node.wrapped is not None:
+        if not node.is_empty:
             node.mesh(linear_deflection, angular_deflection)
 
     # Create the XCAF document
@@ -374,7 +442,10 @@ def export_step(
 
     Export a build123d Shape or assembly with color and label attributes.
     Note that if the color of a node in an assembly isn't set, it will be
-    assigned the color of its nearest ancestor.
+    assigned the color of its nearest ancestor. Likewise, a node without a
+    label is exported under the name of its nearest labeled ancestor, and
+    that label and every node inheriting it are numbered from 0 - "box-0",
+    "box-1" - so that every product in the file has a name of its own.
 
     Args:
         to_export (Shape): object or assembly
@@ -391,6 +462,7 @@ def export_step(
     Returns:
         bool: success
     """
+    _nothing_to_export(to_export)
 
     # Create the XCAF document
     doc = _create_xde(to_export, unit, auto_naming=True)
@@ -476,6 +548,7 @@ def export_stl(
     Raises:
         FileNotFoundError: The destination directory does not exist.
     """
+    _nothing_to_export(to_export)
     output_path = Path(fsdecode(file_path))
     if not output_path.parent.is_dir():
         raise FileNotFoundError(output_path.parent)
@@ -531,6 +604,7 @@ def export_obj(
     Returns:
         bool: success
     """
+    _nothing_to_export(to_export)
     if include_uvs:
         vertices, triangles, normals, uvs = to_export.tessellate_with_uvs(
             linear_deflection,

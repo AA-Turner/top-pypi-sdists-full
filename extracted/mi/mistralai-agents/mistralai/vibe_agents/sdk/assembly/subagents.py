@@ -131,6 +131,7 @@ def _compile_subagent(
             for index, hook in enumerate(layer.hooks)
             for compiled in assemble._compile_hook(index, hook, scope=path)
         ]
+    owner = f"Subagent {'/'.join(path)!r}"
     mcps = layer.mcps
     if harness is not None and (tools is not None or mcps is not None):
         mcp_sources.refuse_tool_namespaces(
@@ -142,11 +143,11 @@ def _compile_subagent(
     elif inherited is not None and inherited.mcps:
         resolved_mcps = assemble._resolve_mcp_model_access(inherited.mcps, programmatic=programmatic)
     if resolved_mcps is not None:
-        mcp_sources.check_mcp_sources(resolved_mcps, programmatic=programmatic, owner=f"Subagent {'/'.join(path)!r}")
+        mcp_sources.check_mcp_sources(resolved_mcps, programmatic=programmatic, owner=owner)
         values["mcps"] = resolved_mcps
     if layer.connectors is not None:
         values["connectors"] = assemble._build_connector_configuration(
-            tuple(layer.connectors), layer.connector_discovery
+            tuple(layer.connectors), layer.connector_discovery, owner=owner
         )
     if layer.skills is not None:
         values["skill_sources"] = sandbox_skills.skill_sources(layer.skills)

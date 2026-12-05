@@ -474,6 +474,26 @@ def _unwrap_array_point(result: dict):
     return max(0, min(int(gx), width - 1)), max(0, min(int(gy), height - 1))
 
 
+async def _fetch_coordinates(session, url: str, payload: dict, timeout: float, log_tag: str):
+    """One answer from /vision/coordinates. A 500 is asked once more.
+
+    Returns (status, result); result is None when status is not 200.
+    """
+    async def post():
+        async with session.post(
+            url, json=payload, timeout=aiohttp.ClientTimeout(total=timeout)
+        ) as resp:
+            if resp.status != 200:
+                return resp.status, None
+            return 200, await resp.json()
+
+    status, result = await post()
+    if status == 500:
+        _log.info("    [%s] vision/coordinates returned 500, sending again", log_tag)
+        status, result = await post()
+    return status, result
+
+
 async def _post_vision_coordinates(session, url: str, payload: dict, log_tag: str):
     """POST /vision/coordinates, re-asking up to _VISION_ARRAY_RETRIES times
     while the answer is an array x/y; a last array answer is unwrapped.
@@ -482,12 +502,9 @@ async def _post_vision_coordinates(session, url: str, payload: dict, log_tag: st
     """
     for attempt in range(_VISION_ARRAY_RETRIES + 1):
         timeout = 30 if attempt == 0 else _VISION_ARRAY_RETRY_TIMEOUT
-        async with session.post(
-            url, json=payload, timeout=aiohttp.ClientTimeout(total=timeout)
-        ) as resp:
-            if resp.status != 200:
-                return resp.status, None
-            result = await resp.json()
+        status, result = await _fetch_coordinates(session, url, payload, timeout, log_tag)
+        if status != 200:
+            return status, None
         if not result.get("found", False) or not (
             isinstance(result.get("x"), list) or isinstance(result.get("y"), list)
         ):

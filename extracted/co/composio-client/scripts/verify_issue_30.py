@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 import time
 from typing import Any
+from unittest.mock import patch
 
 import httpx
 from pydantic import TypeAdapter
@@ -156,13 +157,9 @@ def main() -> int:
     divergent["items"] = [json.loads(json.dumps(item)) for _ in range(100)]
 
     memoized = _time_divergent(divergent)
-    cached_adapter = _base_client._adapter
-    # The pre-memoization baseline: one adapter built per call.
-    _base_client._adapter = lambda type_: TypeAdapter(type_)
-    try:
+    # The pre-memoization baseline builds one adapter per call.
+    with patch.object(_base_client, "_adapter", TypeAdapter):
         uncached = _time_divergent(divergent)
-    finally:
-        _base_client._adapter = cached_adapter
 
     print(
         f"INFO  20 x 100-item divergent list: {memoized * 1000:.0f} ms memoized, "

@@ -415,6 +415,9 @@ class OptimizationTracker:
         # has got, so a watcher sees mid-run what the record says once the run settles.
         self.candidates_accepted: int = 0
         self.candidates_rejected: int = 0
+        # The merge verdicts the two tallies above include.
+        self.merges_accepted: int = 0
+        self.merges_rejected: int = 0
         self.minibatch_index: int | None = None
         self.iterations_scored: int = 0
         self._last_scored: int = -1
@@ -922,6 +925,8 @@ class OptimizationTracker:
             "minibatch_index": self.minibatch_index or 0,
             "candidates_accepted": self.candidates_accepted,
             "candidates_rejected": self.candidates_rejected,
+            "merges_accepted": self.merges_accepted,
+            "merges_rejected": self.merges_rejected,
             "eta_seconds": self._eta_seconds(),
         }
         if self.best_score is not None:

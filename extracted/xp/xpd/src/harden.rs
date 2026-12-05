@@ -38,15 +38,12 @@ pub(crate) enum Group {
 )]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum Kind {
-    SwallowedException,
-    ImportFallback,
     DualKeyFallback,
     FallbackOnException,
     RuleIssue,
     SleepOrRetry,
     DisabledTest,
     FlakyTest,
-    PrivateTestAssertion,
 }
 
 impl ledger::LedgerKind for Kind {
@@ -62,15 +59,11 @@ impl ledger::LedgerKind for Kind {
 
     fn group(self) -> Group {
         match self {
-            Self::SwallowedException
-            | Self::ImportFallback
-            | Self::DualKeyFallback
-            | Self::FallbackOnException
-            | Self::RuleIssue => Group::SilentFailure,
-            Self::SleepOrRetry => Group::WaitsAndRetries,
-            Self::DisabledTest | Self::FlakyTest | Self::PrivateTestAssertion => {
-                Group::UnreliableTests
+            Self::DualKeyFallback | Self::FallbackOnException | Self::RuleIssue => {
+                Group::SilentFailure
             }
+            Self::SleepOrRetry => Group::WaitsAndRetries,
+            Self::DisabledTest | Self::FlakyTest => Group::UnreliableTests,
         }
     }
 
@@ -86,7 +79,6 @@ impl ledger::LedgerKind for Kind {
 impl Kind {
     fn of_rule(rule: &str, severity: Severity) -> Option<Self> {
         match rule {
-            "python/import-fallback" => Some(Self::ImportFallback),
             "python/dual-key-fallback" => Some(Self::DualKeyFallback),
             "python/fallback-on-exception" => Some(Self::FallbackOnException),
             "python/test-skip" => Some(Self::DisabledTest),
@@ -94,7 +86,8 @@ impl Kind {
             | "python/test-rerun"
             | "python/test-suppressed-health-check"
             | "python/mock-import" => Some(Self::FlakyTest),
-            "python/pass-through-function"
+            "python/import-fallback"
+            | "python/pass-through-function"
             | "python/vague-module-name"
             | "python/symbol-alias"
             | "python/getattr-shim"
@@ -281,7 +274,7 @@ pub(crate) fn survey_file_parsed(
                     format!("{named}\n{rule}\n{message}"),
                     format!("`{rule}`: {message}"),
                 ),
-                Kind::ImportFallback | Kind::DualKeyFallback | Kind::FallbackOnException => {
+                Kind::DualKeyFallback | Kind::FallbackOnException => {
                     let code = text.lines().nth(line - 1).unwrap_or_default().trim();
                     (
                         format!("{named}\n{rule}\n{code}"),

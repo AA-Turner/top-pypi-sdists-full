@@ -29,6 +29,25 @@ import pyghmi.ipmi.private.constants as constants
 import pyghmi.ipmi.private.session as ipmisession
 
 
+# Supported cipher suite configurations
+# Maps (auth_algo, integrity_algo) -> (hashlib_func, hash_truncate_len)
+# Per IPMI spec Tables 13-17, 13-18, 13-19
+#
+# Cipher suite 3:  HMAC-SHA1 / HMAC-SHA1-96 / AES-CBC-128
+# Cipher suite 8:  HMAC-MD5 / HMAC-MD5-128 / AES-CBC-128
+# Cipher suite 17: HMAC-SHA256 / HMAC-SHA256-128 / AES-CBC-128
+CIPHER_SUITE_MAP = {
+    (1, 1): (hashlib.sha1, 12),    # Cipher suite 3
+    (2, 2): (hashlib.md5, 16),     # Cipher suite 8
+    (3, 4): (hashlib.sha256, 16),  # Cipher suite 17
+}
+
+# Default cipher suite 3 for backward compatibility
+DEFAULT_AUTH_ALGO = 1       # HMAC-SHA1
+DEFAULT_INTEGRITY_ALGO = 1  # HMAC-SHA1-96
+DEFAULT_CONF_ALGO = 1       # AES-CBC-128
+
+
 class ServerSession(ipmisession.Session):
     def __new__(cls, authdata, kg, clientaddr, netsocket, request, uuid,
                 bmc):
@@ -42,19 +61,46 @@ class ServerSession(ipmisession.Session):
         clienttag = request[0]
         # role = request[1]
         self.clientsessionid = request[4:8]
-        # TODO(jbjohnso): intelligently handle integrity/auth/conf
-        # for now, forcibly do cipher suite 3
         self.managedsessionid = os.urandom(4)
-        # table 13-17, 1 for now (hmac-sha1), 3 should also be supported
-        # table 13-18, integrity, 1 for now is hmac-sha1-96, 4 is sha256
-        # confidentiality: 1 is aes-cbc-128, the only one
+
+        # Parse client's requested algorithms from Open Session Request
+        # Per IPMI spec, the request payload after the header contains:
+        # Bytes 8-15:  Auth payload [type=0, 0, 0, len=8, algo, 0, 0, 0]
+        # Bytes 16-23: Integrity payload [type=1, 0, 0, len=8, algo, 0, 0, 0]
+        # Bytes 24-31: Conf payload [type=2, 0, 0, len=8, algo, 0, 0, 0]
+        # The algorithm byte is at offset 4 within each 8-byte payload
+        client_auth = request[12] if len(request) > 12 else DEFAULT_AUTH_ALGO
+        client_integrity = request[20] if len(request) > 20 else \
+            DEFAULT_INTEGRITY_ALGO
+        client_conf = request[28] if len(request) > 28 else DEFAULT_CONF_ALGO
+
+        # Check if we support this cipher suite combination
+        cipher_key = (client_auth, client_integrity)
+        if cipher_key in CIPHER_SUITE_MAP and client_conf == 1:
+            # Accepted - configure session for this cipher suite
+            self.auth_algo = client_auth
+            self.integrity_algo = client_integrity
+            self.conf_algo = client_conf
+            self.currhashlib, self.currhashlen = CIPHER_SUITE_MAP[cipher_key]
+            status_code = 0  # Success
+        else:
+            # Unsupported cipher suite combination
+            # Return RMCP+ status code 0x11: No Cipher suite match
+            status_code = 0x11
+            # Set defaults for response structure (session will fail)
+            self.auth_algo = DEFAULT_AUTH_ALGO
+            self.integrity_algo = DEFAULT_INTEGRITY_ALGO
+            self.conf_algo = DEFAULT_CONF_ALGO
+            self.currhashlib = hashlib.sha1
+            self.currhashlen = 12
+
         self.privlevel = 4
-        response = (bytearray([clienttag, 0, self.privlevel, 0])
+        response = (bytearray([clienttag, status_code, self.privlevel, 0])
                     + self.clientsessionid + self.managedsessionid
                     + bytearray([
-                        0, 0, 0, 8, 1, 0, 0, 0,  # auth
-                        1, 0, 0, 8, 1, 0, 0, 0,  # integrity
-                        2, 0, 0, 8, 1, 0, 0, 0,  # privacy
+                        0, 0, 0, 8, self.auth_algo, 0, 0, 0,       # auth
+                        1, 0, 0, 8, self.integrity_algo, 0, 0, 0,  # integrity
+                        2, 0, 0, 8, self.conf_algo, 0, 0, 0,       # privacy
                     ]))
         return response
 
@@ -62,8 +108,13 @@ class ServerSession(ipmisession.Session):
                  bmc):
         # begin conversation per RMCP+ open session request
         self.uuid = uuid
+        # Default to cipher suite 3 (SHA1) - will be overridden by
+        # create_open_session_response() based on client's request
         self.currhashlib = hashlib.sha1
         self.currhashlen = 12
+        self.auth_algo = DEFAULT_AUTH_ALGO
+        self.integrity_algo = DEFAULT_INTEGRITY_ALGO
+        self.conf_algo = DEFAULT_CONF_ALGO
         self.rqaddr = constants.IPMI_BMC_ADDRESS
         self.authdata = authdata
         self.servermode = True
@@ -82,6 +133,14 @@ class ServerSession(ipmisession.Session):
         self.sockaddr = clientaddr
         self.pendingpayloads = collections.deque([])
         self.pktqueue = collections.deque([])
+        # RAKP state, filled in by _got_rakp1/_got_rakp3.  Present from the
+        # start so a packet arriving out of order is dropped rather than
+        # raising AttributeError out of the BMC's event loop.
+        self.Rm = None
+        self.Rc = None
+        self.kuid = None
+        self.username = None
+        self.k1 = None
         if clientaddr not in ipmisession.Session.bmc_handlers:
             ipmisession.Session.bmc_handlers[clientaddr] = {bmc.port: self}
         else:
@@ -99,6 +158,8 @@ class ServerSession(ipmisession.Session):
                           retry=False)
 
     def _got_rakp1(self, data):
+        if len(data) < 28:
+            return
         clienttag = data[0]
         self.Rm = data[8:24]
         self.rolem = data[24]
@@ -108,7 +169,11 @@ class ServerSession(ipmisession.Session):
             # ignore null username for now
             return
         self.username = bytes(data[28:])
-        password = self.authdata.get(self.username.decode('utf-8'))
+        try:
+            username = self.username.decode('utf-8')
+        except UnicodeDecodeError:
+            return  # cannot be a configured user
+        password = self.authdata.get(username)
         if password is None:
             # don't think about invalid usernames for now
             return
@@ -123,7 +188,7 @@ class ServerSession(ipmisession.Session):
         if self.kg is None:
             self.kg = self.kuid
         authcode = hmac.new(
-            self.kuid, bytes(hmacdata), hashlib.sha1).digest()
+            self.kuid, bytes(hmacdata), self.currhashlib).digest()
         # regretably, ipmi mandates the server send out an hmac first
         # akin to a leak of /etc/shadow, not too worrisome if the secret
         # is complex, but terrible for most likely passwords selected by
@@ -142,19 +207,21 @@ class ServerSession(ipmisession.Session):
         # respond correctly a TODO(jjohnson2), since Kg being used
         # yet incorrect is a scenario why rakp3 could be bad
         # even if rakp2 was good
+        if self.Rc is None or self.Rm is None or self.kuid is None or len(data) < 8:
+            return  # no RAKP1/RAKP2 exchange to complete
         RmRc = self.Rm + self.Rc
         self.sik = hmac.new(self.kg,
                             bytes(RmRc)
                             + struct.pack("2B", self.rolem, len(self.username))
-                            + self.username, hashlib.sha1).digest()
-        self.k1 = hmac.new(self.sik, b'\x01' * 20, hashlib.sha1).digest()
-        self.k2 = hmac.new(self.sik, b'\x02' * 20, hashlib.sha1).digest()
+                            + self.username, self.currhashlib).digest()
+        self.k1 = hmac.new(self.sik, b'\x01' * 20, self.currhashlib).digest()
+        self.k2 = hmac.new(self.sik, b'\x02' * 20, self.currhashlib).digest()
         self.aeskey = self.k2[0:16]
         hmacdata = (self.Rc + self.clientsessionid
                     + struct.pack("2B", self.rolem, len(self.username))
                     + self.username)
-        expectedauthcode = hmac.new(self.kuid, bytes(hmacdata), hashlib.sha1
-                                    ).digest()
+        expectedauthcode = hmac.new(
+            self.kuid, bytes(hmacdata), self.currhashlib).digest()
         authcode = struct.pack("%dB" % len(data[8:]), *data[8:])
         if expectedauthcode != authcode:
             # TODO(jjohnson2): RMCP error back at invalid rakp3
@@ -165,6 +232,7 @@ class ServerSession(ipmisession.Session):
             return
         self.localsid = struct.unpack('<I', self.managedsessionid)[0]
         self.ipmicallback = self.handle_client_request
+        self.bmc.pending_sessions.pop(self.sockaddr, None)  # authenticated
         self._send_rakp4(clienttag, 0)
 
     def handle_client_request(self, request):
@@ -192,12 +260,19 @@ class ServerSession(ipmisession.Session):
             [tagvalue, statuscode, 0, 0]) + self.clientsessionid
         hmacdata = self.Rm + self.managedsessionid + self.uuiddata
         hmacdata = struct.pack('%dB' % len(hmacdata), *hmacdata)
-        authdata = hmac.new(self.sik, hmacdata, hashlib.sha1).digest()[:12]
+        authdata = hmac.new(self.sik, hmacdata,
+                            self.currhashlib).digest()[:self.currhashlen]
         payload += authdata
         self.send_payload(payload, constants.payload_types['rakp4'],
                           retry=False)
         self.confalgo = 'aes'
-        self.integrityalgo = 'sha1'
+        # Set integrity algorithm name based on negotiated cipher suite
+        if self.integrity_algo == 1:
+            self.integrityalgo = 'sha1'
+        elif self.integrity_algo == 2:
+            self.integrityalgo = 'md5'
+        else:
+            self.integrityalgo = 'sha256'
         self.sequencenumber = 1
         self.sessionid = struct.unpack(
             '<I', struct.pack('4B', *self.clientsessionid))[0]
@@ -257,6 +332,11 @@ class IpmiServer(object):
         self.mfgid = 0
         self.prodid = 0
         self.pktqueue = collections.deque([])
+        # Sessions that have not completed RAKP, oldest first.  Bounded so
+        # that unauthenticated Open Session Requests cannot grow memory
+        # without limit (each one used to be kept forever).
+        self.pending_sessions = collections.OrderedDict()
+        self.max_pending_sessions = 64
         if bmcuuid is None:
             self.uuid = uuid.uuid4()
         else:
@@ -293,28 +373,73 @@ class IpmiServer(object):
     def process_pktqueue(self):
         while self.pktqueue:
             pkt = self.pktqueue.popleft()
-            self.sessionless_data(pkt[0], pkt[1])
+            try:
+                self.sessionless_data(pkt[0], pkt[1])
+            except Exception:
+                pass  # malformed unauthenticated packet: drop it
 
     def send_cipher_suites(self, myaddr, mylun, clientaddr, clientlun,
                            clientseq, data, sockaddr):
-        # the last two bytes is length of message, fixed at 14 for now
-        # the rest is boilerplate ipmi, follow along in ipmi spec
-        # 'example ipmi over lan' if desired
+        # Advertise supported cipher suites per IPMI Table 22-17
+        # Format: 0xC0 (standard suite), suite_id, auth|0x40, integ|0x40,
+        # conf|0x80. We support cipher suites 3, 8, and 17.
+        #
+        # Cipher suite record format (per IPMI spec):
+        # - Start of record: 0xC0 for standard cipher suite
+        # - Cipher Suite ID
+        # - Authentication algorithm (0x40 bit for standard algorithms)
+        # - Integrity algorithm (0x40 bit for standard algorithms)
+        # - Confidentiality algorithm (0x80 bit for standard algorithms)
+        cipher_data = bytearray([
+            0x00,  # List index (channel number, 0 for this channel)
+            0x01,  # Reserved
+            # Cipher suite 3: HMAC-SHA1 / HMAC-SHA1-96 / AES-CBC-128
+            0xc0, 0x03, 0x01, 0x41, 0x81,
+            # Cipher suite 8: HMAC-MD5 / HMAC-MD5-128 / AES-CBC-128
+            0xc0, 0x08, 0x02, 0x42, 0x81,
+            # Cipher suite 17: HMAC-SHA256 / HMAC-SHA256-128 / AES-CBC-128
+            0xc0, 0x11, 0x03, 0x44, 0x81,
+        ])
+
+        # Calculate total message length
+        # rq header (3) + cipher_data + checksum (1)
+        msg_len = 3 + len(cipher_data) + 1
         header = bytearray(
             b'\x06\x00\xff\x07\x06\x00\x00\x00\x00'
-            b'\x00\x00\x00\x00\x00\x0e\x00')
+            b'\x00\x00\x00\x00\x00')
+        header.append(msg_len & 0xff)
+        header.append((msg_len >> 8) & 0xff)
+
         # now the generic inner ipmi packet, per figure-13-4,
         # ipmi lan message formats
         ipmihdr = bytearray([clientaddr, clientlun | (7 << 2)])
         hdrsum = ipmisession._checksum(*ipmihdr)
         ipmihdr.append(hdrsum)
         rq = bytearray([myaddr, mylun | clientseq << 2, 0x54])
-        # for now, hard code a cipher suite 3 only response
-        rq.extend(bytearray(b'\x00\x01\xc0\x03\x01\x41\x81'))
+        rq.extend(cipher_data)
         hdrsum = ipmisession._checksum(*rq)
         rq.append(hdrsum)
         pkt = header + ipmihdr + rq
         ipmisession._io_sendto(self.serversocket, pkt, sockaddr)
+
+    def _drop_excessive_pending_sessions(self, keep, sockaddr):
+        while len(self.pending_sessions) > keep:
+            addr = None
+            sess = None
+            for curraddr in self.pending_sessions:
+                # prioritize penalizing the IP that may be swamping the service
+                if curraddr[0] == sockaddr[0]:
+                    addr = curraddr
+                    break
+            if addr:
+                sess = self.pending_sessions.pop(addr)
+            else:  # peers are hopelessly diverse, penalize oldest
+                addr, sess = self.pending_sessions.popitem(last=False)
+            handlers = ipmisession.Session.bmc_handlers.get(addr, {})
+            if handlers.get(self.port) is sess:
+                handlers.pop(self.port, None)
+                if not handlers:
+                    ipmisession.Session.bmc_handlers.pop(addr, None)
 
     def sessionless_data(self, data, sockaddr):
         """Examines unsolocited packet and decides appropriate action.
@@ -335,9 +460,10 @@ class IpmiServer(object):
             if payloadtype not in (0, 16):
                 return
             if payloadtype == 16:  # new session to handle conversation
-                ServerSession(self.authdata, self.kg, sockaddr,
-                              self.serversocket, data[16:], self.uuid,
-                              bmc=self)
+                self._drop_excessive_pending_sessions(self.max_pending_sessions - 1, sockaddr)
+                self.pending_sessions[sockaddr] = ServerSession(
+                    self.authdata, self.kg, sockaddr, self.serversocket,
+                    data[16:], self.uuid, bmc=self)
                 return
             # ditch two byte, because ipmi2 header is two
             # bytes longer than ipmi1 (payload type added, payload length 2).
@@ -347,6 +473,8 @@ class IpmiServer(object):
         mylun = netfnlun & 0b11
         if netfn == 6:  # application request
             if data[19] == 0x38:  # cmd = get channel auth capabilities
+                if len(data) < 22:  # removing the IPMI payload type risks being too short for a get channel auth payload
+                    return
                 verchannel, level = struct.unpack('2B', bytes(data[20:22]))
                 version = verchannel & 0b10000000
                 if version != 0b10000000:

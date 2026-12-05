@@ -5,6 +5,7 @@ import logging
 import shutil
 import sys
 import json
+import time
 from typing import IO, TYPE_CHECKING, Any
 
 from termcolor import colored
@@ -52,6 +53,52 @@ from tracebloc.utils.constants import (
 # or when the backend is under load. 5 minutes gives comfortable
 # headroom while still catching a genuinely hung server.
 _UPLOAD_MODEL_TIMEOUT_SECONDS = 300
+
+#: The one status that says the backend never saw the request: 503 means no upstream
+#: was available, so nothing was forwarded. ``check-model/`` is re-sent on it, twice,
+#: after these waits. 502 and 504 are not here: a proxy can answer them after it forwarded
+#: the upload (its read timeout expired while the functional test ran, or the upstream
+#: died mid-request), so a re-send could store the model twice.
+_GATEWAY_STATUSES = frozenset({503})
+_GATEWAY_RETRY_WAITS = (2.0, 5.0)
+
+# Indirection so tests can run the waits without sleeping.
+_sleep = time.sleep
+
+
+def _is_bare_gateway_error(response: Any) -> bool:
+    """A 503 whose body is empty or the gateway's own HTML page.
+
+    The gateway had no upstream to forward to, so the request never reached the
+    backend and re-sending cannot persist the model twice. Any application body (JSON, or
+    any text that is not an HTML page) means the backend answered: not retried.
+    """
+    if response.status_code not in _GATEWAY_STATUSES:
+        return False
+    body = (response.content or b"").lstrip()
+    return not body or body[:512].lower().startswith((b"<html", b"<!doctype html"))
+
+
+def _post_check_model(
+    client: TraceblocClient, files: dict[str, Any], values: dict[str, Any]
+) -> Any:
+    """POST ``check-model/``; re-send it on a bare gateway 503, rewinding every file."""
+    waits = iter(_GATEWAY_RETRY_WAITS)
+    while True:
+        response = client.post(
+            "check-model/",
+            files=files,
+            data=values,
+            raise_on_error=False,
+            timeout=_UPLOAD_MODEL_TIMEOUT_SECONDS,
+        )
+        wait = next(waits, None)
+        if wait is None or not _is_bare_gateway_error(response):
+            return response
+        _sleep(wait)
+        for handle in files.values():
+            handle.seek(0)
+
 
 #: What the upload request can raise: a file that will not open, the weights
 #: check, the parts upload, the platform's error, an answer that is not the
@@ -273,13 +320,7 @@ class Model(WeightsCheckMixin, WeightsAveragingMixin, LossConfigMixin):
                 files["upload_tokenizer"] = tokenizer_file
             # call check-model API to do functional test. The client
             # handles URL resolution, auth header, and raise_on_error.
-            r = self._client.post(
-                "check-model/",
-                files=files,
-                data=values,
-                raise_on_error=False,
-                timeout=_UPLOAD_MODEL_TIMEOUT_SECONDS,
-            )
+            r = _post_check_model(self._client, files, values)
             if r.status_code == 202:
                 body_unicode = r.content.decode("utf-8")
                 content = json.loads(body_unicode)

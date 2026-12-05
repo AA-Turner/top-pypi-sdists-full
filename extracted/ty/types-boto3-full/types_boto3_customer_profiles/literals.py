@@ -57,6 +57,7 @@ __all__ = (
     "LayoutTypeType",
     "ListDomainLayoutsPaginatorName",
     "ListDomainObjectTypesPaginatorName",
+    "ListDomainReplicaDefinitionsPaginatorName",
     "ListEventStreamsPaginatorName",
     "ListEventTriggersPaginatorName",
     "ListIntentTypesPaginatorName",
@@ -236,6 +237,7 @@ JobScheduleDayOfTheWeekType = Literal[
 LayoutTypeType = Literal["PROFILE_EXPLORER"]
 ListDomainLayoutsPaginatorName = Literal["list_domain_layouts"]
 ListDomainObjectTypesPaginatorName = Literal["list_domain_object_types"]
+ListDomainReplicaDefinitionsPaginatorName = Literal["list_domain_replica_definitions"]
 ListEventStreamsPaginatorName = Literal["list_event_streams"]
 ListEventTriggersPaginatorName = Literal["list_event_triggers"]
 ListIntentTypesPaginatorName = Literal["list_intent_types"]
@@ -776,6 +778,7 @@ ServiceName = Literal[
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
     "partnercentral-marketing",
@@ -926,6 +929,7 @@ PaginatorName = Literal[
     "get_similar_profiles",
     "list_domain_layouts",
     "list_domain_object_types",
+    "list_domain_replica_definitions",
     "list_event_streams",
     "list_event_triggers",
     "list_intent_types",

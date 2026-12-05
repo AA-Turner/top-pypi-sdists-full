@@ -44,6 +44,7 @@ from .literals import (
     OfferSetStateStringType,
     OfferSortByType,
     OfferStateStringType,
+    OfferTargetAgreementIntentStringType,
     OfferTargetingStringType,
     OwnershipTypeType,
     RecommendationSeverityType,
@@ -61,9 +62,9 @@ from .literals import (
 )
 
 if sys.version_info >= (3, 12):
-    from typing import Literal, NotRequired, TypedDict
+    from typing import NotRequired, TypedDict
 else:
-    from typing_extensions import Literal, NotRequired, TypedDict
+    from typing_extensions import NotRequired, TypedDict
 
 __all__ = (
     "AMISecurityFiltersTypeDef",
@@ -492,7 +493,7 @@ class OfferSummaryTypeDef(TypedDict):
     Targeting: NotRequired[list[OfferTargetingStringType]]
     OfferSetId: NotRequired[str]
     TargetAgreementId: NotRequired[str]
-    TargetAgreementIntent: NotRequired[Literal["Renew"]]
+    TargetAgreementIntent: NotRequired[OfferTargetAgreementIntentStringType]
     CreatedBySource: NotRequired[OfferCreatedBySourceStringType]
 
 class ResaleAuthorizationSummaryTypeDef(TypedDict):
@@ -648,7 +649,7 @@ class OfferTargetAgreementIdFilterTypeDef(TypedDict):
     ValueList: NotRequired[Sequence[str]]
 
 class OfferTargetAgreementIntentFilterTypeDef(TypedDict):
-    ValueList: NotRequired[Sequence[Literal["Renew"]]]
+    ValueList: NotRequired[Sequence[OfferTargetAgreementIntentStringType]]
 
 class OfferTargetingFilterTypeDef(TypedDict):
     ValueList: NotRequired[Sequence[OfferTargetingStringType]]

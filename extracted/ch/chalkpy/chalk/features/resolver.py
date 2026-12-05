@@ -4137,6 +4137,7 @@ def _validate_timestamp(
 def _validate_unique_pubsub_source(
     source: StreamSource,
     fqn: str,
+    registry_name: str,
     error_builder: ResolverErrorBuilder | FunctionCallErrorBuilder,
     lsp_range: RangeGQL | ast.AST | None,
     message_header_filters: list[tuple[str, bytes]] | None = None,
@@ -4149,7 +4150,8 @@ def _validate_unique_pubsub_source(
     existing_on_source = [
         r
         for r in RESOLVER_REGISTRY.get_stream_resolvers()
-        if r.source.streaming_type == "pubsub" and r.source.name == source.name
+        # The resolver with the same registry name is the one being replaced (notebook or override).
+        if r.source.streaming_type == "pubsub" and r.source.name == source.name and r.name != registry_name
     ]
     if not existing_on_source:
         return
@@ -4205,6 +4207,94 @@ def _validate_unique_pubsub_source(
                 range=lsp_range,
                 raise_error=ValueError,
             )
+
+
+def _environments_overlap(a: Environments | None, b: Environments | None) -> bool:
+    """Whether two resolver `environment` settings share an environment. None means every environment."""
+    if a is None or b is None:
+        return True
+    return not set(ensure_tuple(a)).isdisjoint(ensure_tuple(b))
+
+
+def _validate_kafka_consumer_group(
+    source: StreamSource,
+    fqn: str,
+    registry_name: str,
+    resource_group: str | None,
+    environment: Environments | None,
+    error_builder: ResolverErrorBuilder | FunctionCallErrorBuilder,
+    source_range: RangeGQL | ast.AST | None,
+    resource_group_range: RangeGQL | ast.AST | None,
+) -> None:
+    """Resolvers whose KafkaSource sets the same `consumer_group` run through one Kafka consumer.
+    That consumer connects to one cluster and topic with one set of settings, so every source in
+    the group must have identical configuration. The resolvers must also share a resource group:
+    resolvers in different resource groups run on different pods, which would join the same
+    consumer group and split its partitions, so each pod would drop the messages meant for the
+    other pod's resolvers. Header filters may overlap, since delivery fans out.
+
+    The engine's group id includes the environment, so resolvers with disjoint `environment`
+    sets never share a consumer and are not compared. An existing resolver with the same
+    registry name is the one this resolver replaces (notebook or override) and is skipped."""
+    if not isinstance(source, KafkaSource) or source.consumer_group is None:
+        return
+    group = source.consumer_group
+    config = source.config_to_dict()
+    config_conflicts: list[str] = []
+    differing: set[str] = set()
+    resource_group_conflicts: list[StreamResolver] = []
+    for existing in RESOLVER_REGISTRY.get_stream_resolvers():
+        existing_source = existing.source
+        if not isinstance(existing_source, KafkaSource) or existing_source.consumer_group != group:
+            continue
+        if existing.name == registry_name or not _environments_overlap(environment, existing.environment):
+            continue
+        existing_config = existing_source.config_to_dict()
+        # Only field names are reported: values may be secrets (e.g. sasl_password).
+        existing_differing = {
+            k for k in config.keys() | existing_config.keys() if config.get(k) != existing_config.get(k)
+        }
+        if existing_differing:
+            config_conflicts.append(existing.fqn)
+            differing |= existing_differing
+        if existing.resource_group != resource_group:
+            resource_group_conflicts.append(existing)
+
+    # One diagnostic per code, listing every conflicting resolver, so the LSP shows a single error.
+    if config_conflicts:
+        error_builder.add_diagnostic(
+            message=(
+                f"Stream resolver '{fqn}' and stream resolver(s) {', '.join(repr(f) for f in sorted(config_conflicts))} "
+                f"read KafkaSources with consumer_group={group!r}, but the sources differ in: "
+                f"{', '.join(sorted(differing))}. "
+                "A consumer group runs one Kafka consumer, which connects to one cluster and topic "
+                "with one set of settings, so every KafkaSource sharing a consumer_group must be "
+                "configured identically. Use the same KafkaSource, or a different consumer_group."
+            ),
+            code="119",
+            label="conflicting KafkaSource configuration in consumer_group",
+            range=source_range,
+            raise_error=ValueError,
+        )
+    if resource_group_conflicts:
+        others = ", ".join(
+            f"'{r.fqn}' (resource_group={r.resource_group!r})"
+            for r in sorted(resource_group_conflicts, key=lambda r: r.fqn)
+        )
+        error_builder.add_diagnostic(
+            message=(
+                f"Stream resolver '{fqn}' (resource_group={resource_group!r}) and stream resolver(s) "
+                f"{others} read KafkaSources with consumer_group={group!r}. Resolvers sharing a "
+                "consumer_group must all use the same resource_group: resolvers in different resource "
+                "groups run in different pods, which would join the same consumer group and split its "
+                "partitions, so each pod would drop the messages meant for the other pod's resolvers. "
+                "Use the same resource_group, or a different consumer_group per resource group."
+            ),
+            code="118",
+            label="consumer_group shared across resource groups",
+            range=resource_group_range,
+            raise_error=ValueError,
+        )
 
 
 def parse_and_register_stream_resolver(
@@ -4319,11 +4409,24 @@ def parse_and_register_stream_resolver(
     # The @stream decorator does not support message_header_filters or sharing a PubSub
     # source across multiple resolvers. Each @stream resolver must have its own source.
     # Use make_stream_resolver with distinct message_header_filters to share a subscription.
+    registry_name = get_resolver_fqn(function=fn, name=name).split(".")[-1]
     _validate_unique_pubsub_source(
         source=source,
         fqn=fqn,
+        registry_name=registry_name,
         error_builder=error_builder,
         lsp_range=error_builder.function_decorator(),
+    )
+    # `@stream` resolvers have no resource_group, so they run in the default group.
+    _validate_kafka_consumer_group(
+        source=source,
+        fqn=fqn,
+        registry_name=registry_name,
+        resource_group=None,
+        environment=environment,
+        error_builder=error_builder,
+        source_range=error_builder.function_decorator(),
+        resource_group_range=error_builder.function_decorator(),
     )
 
     resolver = StreamResolver(
@@ -4646,9 +4749,21 @@ def make_stream_resolver(
     _validate_unique_pubsub_source(
         source=source,
         fqn=name,
+        registry_name=name,
         error_builder=error_builder,
         lsp_range=error_builder.function_arg_range_by_name("source"),
         message_header_filters=message_header_filters,
+    )
+    _validate_kafka_consumer_group(
+        source=source,
+        fqn=name,
+        registry_name=name,
+        resource_group=resource_group,
+        environment=environment,
+        error_builder=error_builder,
+        source_range=error_builder.function_arg_range_by_name("source"),
+        resource_group_range=error_builder.function_arg_range_by_name("resource_group")
+        or error_builder.function_arg_range_by_name("source"),
     )
 
     # Resolve `excluded_aggregations` (FeatureWrapper|str) to a tuple of FQN strings.

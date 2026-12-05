@@ -33,153 +33,114 @@ use std::{
 use tokio::{fs::File, io::AsyncReadExt, sync::oneshot::Sender};
 use tracing::error;
 
-pub(crate) fn deliver_param_update_strict(
+/// The coordinator persisted this change before forwarding it. Keep its latest
+/// value even when the live channel cannot accept the corresponding event.
+fn record_param_change(
+    dataflow: &mut RunningDataflow,
+    node_id: &NodeId,
+    key: String,
+    value: Option<&serde_json::Value>,
+) -> eyre::Result<NodeEvent> {
+    if let Some(value) = value {
+        let value_json = serde_json::to_vec(value)
+            .map_err(|e| eyre!("failed to serialize param value for node `{node_id}`: {e}"))?;
+        if let Some(params) = dataflow.runtime_params.get_mut(node_id) {
+            params.insert(key.clone(), Arc::from(value_json.as_slice()));
+        }
+        Ok(NodeEvent::ParamUpdate { key, value_json })
+    } else {
+        if let Some(params) = dataflow.runtime_params.get_mut(node_id) {
+            params.remove(&key);
+        }
+        Ok(NodeEvent::ParamDeleted { key })
+    }
+}
+
+fn deliver_param_event(
     dataflow: &RunningDataflow,
+    node_id: &NodeId,
+    event: NodeEvent,
+    clock: &HLC,
+) -> eyre::Result<()> {
+    let channel = dataflow
+        .subscribe_channels
+        .get(node_id)
+        .ok_or_else(|| eyre!("node `{node_id}` not connected"))?;
+    match send_with_timestamp(channel, event, clock) {
+        Ok(true) => {
+            dataflow.inc_pending(node_id);
+            Ok(())
+        }
+        Ok(false) => Err(eyre!("node `{node_id}` channel full")),
+        Err(_) => Err(eyre!("node `{node_id}` channel closed")),
+    }
+}
+
+pub(crate) fn deliver_param_update_strict(
+    dataflow: &mut RunningDataflow,
     node_id: &NodeId,
     key: String,
     value: serde_json::Value,
     clock: &HLC,
 ) -> eyre::Result<()> {
-    let channel = dataflow
-        .subscribe_channels
-        .get(node_id)
-        .ok_or_else(|| eyre!("node `{node_id}` not connected"))?;
-    let value_json = serde_json::to_vec(&value)
-        .map_err(|e| eyre!("failed to serialize param value for node `{node_id}`: {e}"))?;
-    match send_with_timestamp(channel, NodeEvent::ParamUpdate { key, value_json }, clock) {
-        Ok(true) => {
-            dataflow.inc_pending(node_id);
-            Ok(())
-        }
-        Ok(false) => Err(eyre!("node `{node_id}` channel full")),
-        Err(_) => Err(eyre!("node `{node_id}` channel closed")),
-    }
+    let event = record_param_change(dataflow, node_id, key, Some(&value))?;
+    deliver_param_event(dataflow, node_id, event, clock)
 }
 
 pub(crate) fn deliver_param_delete_strict(
-    dataflow: &RunningDataflow,
+    dataflow: &mut RunningDataflow,
     node_id: &NodeId,
     key: String,
     clock: &HLC,
 ) -> eyre::Result<()> {
-    let channel = dataflow
-        .subscribe_channels
-        .get(node_id)
-        .ok_or_else(|| eyre!("node `{node_id}` not connected"))?;
-    match send_with_timestamp(channel, NodeEvent::ParamDeleted { key }, clock) {
-        Ok(true) => {
-            dataflow.inc_pending(node_id);
-            Ok(())
-        }
-        Ok(false) => Err(eyre!("node `{node_id}` channel full")),
-        Err(_) => Err(eyre!("node `{node_id}` channel closed")),
-    }
+    let event = record_param_change(dataflow, node_id, key, None)?;
+    deliver_param_event(dataflow, node_id, event, clock)
 }
 
 pub(crate) fn apply_state_catch_up_entries(
-    dataflow: &RunningDataflow,
+    dataflow: &mut RunningDataflow,
     entries: &[StateCatchUpEntry],
     clock: &HLC,
 ) -> u64 {
     let mut applied_through = 0;
-
+    let mut forwarding = true;
     for entry in entries {
-        let delivered = match &entry.operation {
+        let (node_id, key, value) = match &entry.operation {
             StateCatchUpOperation::SetParam {
                 node_id,
                 key,
                 value,
-            } => {
-                let Some(channel) = dataflow.subscribe_channels.get(node_id) else {
-                    tracing::warn!(
-                        "catch-up: node `{node_id}` not connected; stopping replay at seq {}",
-                        entry.sequence
-                    );
-                    break;
-                };
-                let value_json = match serde_json::to_vec(value) {
-                    Ok(bytes) => bytes,
-                    Err(err) => {
-                        tracing::warn!(
-                            "catch-up: failed to serialize param value for node `{node_id}` at seq {}: {err}",
-                            entry.sequence
-                        );
-                        break;
-                    }
-                };
-                match send_with_timestamp(
-                    channel,
-                    NodeEvent::ParamUpdate {
-                        key: key.clone(),
-                        value_json,
-                    },
-                    clock,
-                ) {
-                    Ok(true) => {
-                        dataflow.inc_pending(node_id);
-                        true
-                    }
-                    Ok(false) => {
-                        tracing::warn!(
-                            "catch-up: node `{node_id}` channel full; stopping replay at seq {}",
-                            entry.sequence
-                        );
-                        false
-                    }
-                    Err(_) => {
-                        tracing::warn!(
-                            "catch-up: node `{node_id}` channel closed; stopping replay at seq {}",
-                            entry.sequence
-                        );
-                        false
-                    }
-                }
-            }
-            StateCatchUpOperation::DeleteParam { node_id, key } => {
-                let Some(channel) = dataflow.subscribe_channels.get(node_id) else {
-                    tracing::warn!(
-                        "catch-up: node `{node_id}` not connected; stopping replay at seq {}",
-                        entry.sequence
-                    );
-                    break;
-                };
-                match send_with_timestamp(
-                    channel,
-                    NodeEvent::ParamDeleted { key: key.clone() },
-                    clock,
-                ) {
-                    Ok(true) => {
-                        dataflow.inc_pending(node_id);
-                        true
-                    }
-                    Ok(false) => {
-                        tracing::warn!(
-                            "catch-up: node `{node_id}` channel full; stopping replay at seq {}",
-                            entry.sequence
-                        );
-                        false
-                    }
-                    Err(_) => {
-                        tracing::warn!(
-                            "catch-up: node `{node_id}` channel closed; stopping replay at seq {}",
-                            entry.sequence
-                        );
-                        false
-                    }
-                }
-            }
+            } => (node_id, key, Some(value)),
+            StateCatchUpOperation::DeleteParam { node_id, key } => (node_id, key, None),
         };
-
-        if !delivered {
-            break;
+        let event = record_param_change(dataflow, node_id, key.clone(), value);
+        // Keep the whole persisted packet for future subscribers, but only
+        // deliver and acknowledge the successful prefix on current streams.
+        if forwarding {
+            match event.and_then(|event| deliver_param_event(dataflow, node_id, event, clock)) {
+                Ok(()) => applied_through = entry.sequence,
+                Err(err) => {
+                    tracing::warn!(
+                        "catch-up: stopping live replay at seq {}: {err}",
+                        entry.sequence
+                    );
+                    forwarding = false;
+                }
+            }
         }
-        applied_through = entry.sequence;
     }
-
     applied_through
 }
 
 impl Daemon {
+    /// Forget a node's own log directory: a node spawned by `AddNode` or
+    /// `ReplaceNode` logs under the dataflow's base working dir.
+    fn reset_node_log_dir(&mut self, dataflow_id: &dora_message::DataflowId, node_id: &NodeId) {
+        if let Some(dirs) = self.node_log_dirs.get_mut(dataflow_id) {
+            dirs.remove(node_id);
+        }
+    }
+
     pub(crate) async fn handle_coordinator_event(
         &mut self,
         event: DaemonCoordinatorEvent,
@@ -291,6 +252,7 @@ impl Daemon {
                             self.pool.abort_subscriber(&dataflow_id);
                             self.running.remove(&dataflow_id);
                             self.working_dir.remove(&dataflow_id);
+                            self.node_log_dirs.remove(&dataflow_id);
                         }
                         (Err(format!("{err:?}")), None)
                     }
@@ -388,17 +350,22 @@ impl Daemon {
                 node_id,
                 tail,
             } => {
-                match self.working_dir.get(&dataflow_id) {
-                    Some(working_dir) => {
-                        let working_dir = working_dir.clone();
+                let log_dir = self
+                    .node_log_dirs
+                    .get(&dataflow_id)
+                    .and_then(|dirs| dirs.get(&node_id))
+                    .or_else(|| self.working_dir.get(&dataflow_id))
+                    .cloned();
+                match log_dir {
+                    Some(log_dir) => {
                         tokio::spawn(async move {
                             let logs = async {
                                 let mut file =
-                                    File::open(log::log_path(&working_dir, &dataflow_id, &node_id))
+                                    File::open(log::log_path(&log_dir, &dataflow_id, &node_id))
                                         .await
                                         .wrap_err(format!(
                                             "Could not open log file: {:#?}",
-                                            log::log_path(&working_dir, &dataflow_id, &node_id)
+                                            log::log_path(&log_dir, &dataflow_id, &node_id)
                                         ))?;
 
                                 let mut contents = match tail {
@@ -497,7 +464,7 @@ impl Daemon {
                 key,
                 value,
             } => {
-                let result = match self.running.get(&dataflow_id) {
+                let result = match self.running.get_mut(&dataflow_id) {
                     Some(dataflow) => {
                         deliver_param_update_strict(dataflow, &node_id, key, value, &self.clock)
                     }
@@ -516,7 +483,7 @@ impl Daemon {
                 node_id,
                 key,
             } => {
-                let result = match self.running.get(&dataflow_id) {
+                let result = match self.running.get_mut(&dataflow_id) {
                     Some(dataflow) => {
                         deliver_param_delete_strict(dataflow, &node_id, key, &self.clock)
                     }
@@ -537,11 +504,22 @@ impl Daemon {
             } => {
                 let finish_when = {
                     let mut logger = self.logger.for_dataflow(dataflow_id);
+                    // The coordinator stops the daemons one after another, so
+                    // a dataflow can finish here before its stop arrives: a
+                    // node stopped on an earlier daemon closes the inputs of
+                    // the nodes here (#3888). Its finish report is still held
+                    // then, and the stop is already done.
+                    let already_finished =
+                        self.pending_finished_dataflows.contains_key(&dataflow_id)
+                            || self
+                                .unconfirmed_finished_dataflows
+                                .contains_key(&dataflow_id);
                     let dataflow = self
                         .running
                         .get_mut(&dataflow_id)
                         .wrap_err_with(|| format!("no running dataflow with ID `{dataflow_id}`"));
                     let (reply, future) = match dataflow {
+                        Err(_) if already_finished => (Ok(()), None),
                         Ok(dataflow) => {
                             let future = dataflow.stop_all(
                                 &mut self.coordinator_sender,
@@ -621,6 +599,13 @@ impl Daemon {
                     // a bad value would panic `Duration::from_secs_f64`, so an
                     // older coordinator cannot crash this daemon.
                     dora_core::descriptor::validate::check_node_timing(&node)?;
+                    dora_core::descriptor::validate::check_operator_ids(&node)?;
+                    if node.kind.dynamic() {
+                        self.check_dynamic_node_listener(&node_id)?;
+                    }
+                    let planned_zenoh_endpoints = Arc::new(
+                        crate::running_dataflow::planned_zenoh_endpoints(self.running.values()),
+                    );
                     let dataflow = self
                         .running
                         .get_mut(&dataflow_id)
@@ -681,9 +666,11 @@ impl Daemon {
                         shutdown: dataflow.listener_shutdown_rx.clone(),
                         zenoh_connect_endpoint: self.zenoh_listen_endpoint.clone(),
                         zenoh_peering: dataflow.zenoh_peering.clone(),
+                        planned_zenoh_endpoints: planned_zenoh_endpoints.clone(),
                         disable_multicast: self.disable_multicast,
                         bind_nodes_to_parent: self.bind_nodes_to_parent,
                         machine_id: self.machine_id.clone(),
+                        env_options: self.env_options.clone(),
                     };
                     let mut logger = self
                         .logger
@@ -719,10 +706,16 @@ impl Daemon {
                         .wrap_err("failed to spawn node")?;
 
                     // --- Spawn succeeded — now apply state mutations ---
+                    self.reset_node_log_dir(&dataflow_id, &node_id);
                     let dataflow = self
                         .running
                         .get_mut(&dataflow_id)
                         .ok_or_else(|| eyre!("dataflow disappeared during spawn"))?;
+
+                    // A re-added id may still hold the `dora/logs` entries of
+                    // an earlier incarnation that exited without `RemoveNode`
+                    // (they are kept across a crash for its restart).
+                    dataflow.unsubscribe_node_from_logs(&node_id);
 
                     // Register inputs (open_inputs, mappings, timers, deadlines)
                     for (input_id, input) in &inputs {
@@ -795,6 +788,7 @@ impl Daemon {
                     // entry is registered.
                     running_node.mark_registered();
                     dataflow.running_nodes.insert(node_id.clone(), running_node);
+                    dataflow.runtime_params.entry(node_id.clone()).or_default();
 
                     // Update the daemon's stored descriptor so
                     // descriptor-based lookups (e.g. AllInputsClosed
@@ -888,9 +882,7 @@ impl Daemon {
                     // Cancels the timer task of any interval left with no
                     // subscribers (#2585); see the method for details.
                     dataflow.unsubscribe_node_from_timers(&node_id);
-                    dataflow
-                        .log_subscribers
-                        .retain(|sub| sub.node_id != node_id);
+                    dataflow.unsubscribe_node_from_logs(&node_id);
 
                     // Clean up remaining state for this node.
                     if dataflow
@@ -902,6 +894,7 @@ impl Daemon {
                     }
                     dataflow.open_inputs.remove(&node_id);
                     dataflow.data_inputs.remove(&node_id);
+                    dataflow.runtime_params.remove(&node_id);
                     dataflow.subscribe_channels.remove(&node_id);
                     dataflow.pending_messages.remove(&node_id);
                     dataflow.drain_signals.remove(&node_id);
@@ -1021,6 +1014,13 @@ impl Daemon {
                 let result: eyre::Result<()> = async {
                     // See the matching check in `AddNode`.
                     dora_core::descriptor::validate::check_node_timing(&node)?;
+                    dora_core::descriptor::validate::check_operator_ids(&node)?;
+                    if node.kind.dynamic() {
+                        self.check_dynamic_node_listener(&node_id)?;
+                    }
+                    let planned_zenoh_endpoints = Arc::new(
+                        crate::running_dataflow::planned_zenoh_endpoints(self.running.values()),
+                    );
                     let dataflow = self
                         .running
                         .get_mut(&dataflow_id)
@@ -1203,9 +1203,11 @@ impl Daemon {
                         shutdown: dataflow.listener_shutdown_rx.clone(),
                         zenoh_connect_endpoint: self.zenoh_listen_endpoint.clone(),
                         zenoh_peering: dataflow.zenoh_peering.clone(),
+                        planned_zenoh_endpoints: planned_zenoh_endpoints.clone(),
                         disable_multicast: self.disable_multicast,
                         bind_nodes_to_parent: self.bind_nodes_to_parent,
                         machine_id: self.machine_id.clone(),
+                        env_options: self.env_options.clone(),
                     };
                     let mut logger = self
                         .logger
@@ -1239,6 +1241,7 @@ impl Daemon {
                         .wrap_err("failed to spawn replacement node")?;
 
                     // --- commit: swap entries and stop the outgoing one ------
+                    self.reset_node_log_dir(&dataflow_id, &node_id);
                     let dataflow = self
                         .running
                         .get_mut(&dataflow_id)
@@ -1393,8 +1396,21 @@ impl Daemon {
                 // explicit `AddMappingResult` so the coordinator can pattern-
                 // match the outcome (same class as #1682's AddNodeResult).
                 let result = if let Some(dataflow) = self.running.get_mut(&dataflow_id) {
-                    dataflow.add_mapping(source_node, source_output, target_node, target_input);
-                    Ok(())
+                    dataflow
+                        .check_add_mapping(
+                            &source_node,
+                            &source_output,
+                            &target_node,
+                            &target_input,
+                        )
+                        .map(|()| {
+                            dataflow.add_mapping(
+                                source_node,
+                                source_output,
+                                target_node,
+                                target_input,
+                            );
+                        })
                 } else {
                     Err(format!("no running dataflow with ID `{dataflow_id}`"))
                 };
@@ -1446,10 +1462,7 @@ impl Daemon {
                 let result = if let Some(dataflow) = self.running.get_mut(&dataflow_id) {
                     for (node_id, data_id) in outputs {
                         dataflow
-                            .debug_topic_watchers
-                            .entry(OutputId(node_id, data_id))
-                            .or_default()
-                            .insert(subscription_id);
+                            .add_debug_topic_watcher(OutputId(node_id, data_id), subscription_id);
                     }
                     Ok(())
                 } else {
@@ -1465,15 +1478,7 @@ impl Daemon {
                 subscription_id,
             } => {
                 let result = if let Some(dataflow) = self.running.get_mut(&dataflow_id) {
-                    // Scan watchers rather than maintain an inverse map. Unsubscribe
-                    // is rare; scan is bounded by the count of outputs with active
-                    // subscribers. retain() drops empty entries in one pass.
-                    dataflow
-                        .debug_topic_watchers
-                        .retain(|_output_id, watchers| {
-                            watchers.remove(&subscription_id);
-                            !watchers.is_empty()
-                        });
+                    dataflow.remove_debug_topic_subscription(subscription_id);
                     Ok(())
                 } else {
                     Err(format!("no running dataflow with ID `{dataflow_id}`"))
@@ -1493,7 +1498,7 @@ impl Daemon {
                     "state catch-up: applying {} entry(ies) (up to seq {max_seq})",
                     entries.len(),
                 );
-                let applied_through = match self.running.get(&dataflow_id) {
+                let applied_through = match self.running.get_mut(&dataflow_id) {
                     Some(dataflow) => apply_state_catch_up_entries(dataflow, &entries, &self.clock),
                     None => {
                         tracing::warn!(

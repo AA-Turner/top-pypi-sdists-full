@@ -94,7 +94,9 @@ class FakeChunkedResponseBody:
 
         return chunk
 
-    def readline(self):
+    def readline(self, size=-1):
+        # urllib3 >= 2.8 passes a maximum line length; chunk-size lines
+        # produced by _encode are always far shorter, so it can be ignored.
         return self.read_chunk(whole=True)
 
     def read(self, amt=-1):
@@ -163,6 +165,8 @@ class Urllib3Interceptor(BaseInterceptor):
             preload_content=False,
             reason=http_reasons.get(res._status),
             original_response=FakeResponse(method, headers),
+            version=11,
+            version_string="HTTP/1.1",
         )
 
     def _patch(self, path):

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import collections
+import random
 import sys
 import time
 import uuid
@@ -46,6 +47,8 @@ _logger = get_logger(__name__)
 
 _MAX_ERRORS_TO_DISPLAY = 10
 _SHARD_COUNT_REFRESH_INTERVAL_SECONDS = 2.0
+# First attempt where 0.5 * 1.5^(n-1) exceeds the 5s cap; bounding it also prevents float overflow.
+_POLL_BACKOFF_CAP_ATTEMPT = 7
 _TTableRow = Tuple[str, str]
 _FailureRenderKey = tuple[int | None, bool, str | None, tuple[tuple[str, str, str | None, str | None], ...]]
 
@@ -429,6 +432,8 @@ class ProgressService:
                 timeout = timedelta(seconds=timeout)
             must_receive_next_report_by = datetime.now() + timeout
 
+        wait_between_polls = wait_exponential_jitter(initial=0.5, exp_base=1.5, max_seconds=5, jitter=0)
+        poll_count = 0
         while datetime.now() < must_receive_next_report_by and datetime.now() < completion_deadline:
             if self._is_operation_finished():
                 self.refresh_num_shards(force=True)
@@ -436,7 +441,16 @@ class ProgressService:
 
             self.refresh_num_shards()
 
-            time.sleep(0.5)
+            poll_count += 1
+            now = datetime.now()
+            sleep_seconds = min(
+                # Apply jitter after the helper; helper jitter caps at exactly 5s and makes clients poll in lockstep.
+                wait_between_polls(min(poll_count, _POLL_BACKOFF_CAP_ATTEMPT)) + random.uniform(0, 0.25),
+                (must_receive_next_report_by - now).total_seconds(),
+                (completion_deadline - now).total_seconds(),
+            )
+            if sleep_seconds > 0:
+                time.sleep(sleep_seconds)
 
             batch_report = retry_call(
                 lambda: self.client.get_batch_report(self.operation_id, self._environment_id, self._shard_id),
@@ -450,6 +464,15 @@ class ProgressService:
                     must_receive_next_report_by = datetime.now() + timeout
                 self._operation_kind = batch_report.operation_kind
                 yield batch_report
+        # The operation may have finished while the last sleep ran into the deadline.
+        try:
+            is_operation_finished = self._is_operation_finished()
+        except Exception as exc:
+            _logger.debug("Unable to confirm offline query completion at deadline: %s", exc)
+            is_operation_finished = False
+        if is_operation_finished:
+            self.refresh_num_shards(force=True)
+            return
         if datetime.now() >= completion_deadline:
             raise TimeoutError(
                 f"Timed out waiting ({completion_timeout}) for completion of operation with id '{self.operation_id}' (chalkpy=={chalk.__version__})"

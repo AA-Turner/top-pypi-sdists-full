@@ -45,6 +45,7 @@
 //     exact. A scalar Lloyd side (5-8 bit) is an fp32 table scaled by a
 //     power of two into fp16 hi + mid + lo (33 bits), staged as two tiles
 //     (hi, mid) and then lo into the first, reusing the landed codes.
+//     An fp16-exact table (exact_table_one_term) stages its hi term alone.
 //   * K's norm multiplies the finished dot once (the one rounding of the
 //     scalar dequant, moved after an error-free sum), with the powers of two
 //     that scaled the table and Q.
@@ -326,6 +327,22 @@ __device__ __forceinline__ void split3_h(float x0, float x1, uint32_t& h, uint32
     split3<__half>(x0, x1, h, m, l);
 }
 
+// Whether every entry of a scalar table times `tsc` (the power of two the
+// bodies scale it by) is an fp16 value: its mid and lo terms are then zero,
+// so its hi term alone stages the entry exactly and the mid and lo passes add
+// nothing. An fp16-exact table qualifies; an fp32 table generally does not.
+// Every lane of the calling warp gets the same answer.
+__device__ __forceinline__ bool exact_table_one_term(const float* tab, int n, float tsc)
+{
+    const int lane = threadIdx.x & 31;
+    bool ok = true;
+    for (int i = lane; i < n; i += 32) {
+        const float x = tab[i] * tsc;
+        ok = ok && __half2float(__float2half_rn(x)) == x;
+    }
+    return __all_sync(kFull, ok);
+}
+
 }  // namespace tq_mma
 
 // Where one row's inputs and outputs live: Q at q_row_off + r * q_stride_row
@@ -432,6 +449,7 @@ __device__ __forceinline__ void tq_mma_wide_cta(
     __shared__ float s_m[kG][kU][kHeads];
     __shared__ float s_d[kG][kU][kHeads];
     __shared__ float s_tscale[2];
+    __shared__ bool s_tone[2];
 
     auto o_at = [&](int r, int h) { return io.o_off + r * io.o_stride_row + h * io.o_stride_head; };
     auto lse_at = [&](int r, int h) {
@@ -518,10 +536,12 @@ __device__ __forceinline__ void tq_mma_wide_cta(
                 for (int i = tx; i < n; i += 32) mx = fmaxf(mx, fabsf(tab[i]));
                 #pragma unroll
                 for (int o = 16; o > 0; o >>= 1) mx = fmaxf(mx, __shfl_xor_sync(kFull, mx, o));
+                float up = 1.0f, down = 1.0f;
+                if (mx > 0.0f) pow2_bracket(mx, up, down);
+                const bool one = exact_table_one_term(tab, n, down * 32768.0f);
                 if (tx == 0) {
-                    float up = 1.0f, down = 1.0f;
-                    if (mx > 0.0f) pow2_bracket(mx, up, down);
                     s_tscale[w] = down * 32768.0f;
+                    s_tone[w] = one;
                 }
             }
             __syncthreads();
@@ -530,6 +550,12 @@ __device__ __forceinline__ void tq_mma_wide_cta(
     float k_tscale = 1.0f, v_tscale = 1.0f;
     if constexpr (!kVqK) k_tscale = s_tscale[0];
     if constexpr (!kVqV) v_tscale = s_tscale[1];
+    // A scalar side whose scaled table is fp16-exact (exact_table_one_term)
+    // stages its hi term alone: its mid and lo are zeros, so their passes are
+    // skipped. Uniform over the CTA.
+    bool k_one = false, v_one = false;
+    if constexpr (!kVqK) k_one = s_tone[0];
+    if constexpr (!kVqV) v_one = s_tone[1];
 
     uint8_t* sbase = smem_raw + (grp * kDW + sl) * kRegion;
     T* tile = reinterpret_cast<T*>(sbase);
@@ -669,7 +695,9 @@ __device__ __forceinline__ void tq_mma_wide_cta(
             }
             if constexpr (kTerm == 0) {
                 *reinterpret_cast<uint2*>(tile + r * kStride + 4 * tx) = hi;
-                if constexpr (!VQ) *reinterpret_cast<uint2*>(tile2 + r * kStride + 4 * tx) = mid;
+                if constexpr (!VQ)
+                    if (!(kIsV ? v_one : k_one))
+                        *reinterpret_cast<uint2*>(tile2 + r * kStride + 4 * tx) = mid;
             } else {
                 *reinterpret_cast<uint2*>(tile + r * kStride + 4 * tx) = lo;
             }
@@ -732,7 +760,7 @@ __device__ __forceinline__ void tq_mma_wide_cta(
                     auto frag = [&](int i) { return qf[j][i]; };
                     if (live[j]) score_tree_q<kS, kQTerms, T>(k_tile, kStride, frag, sum[j], err[j]);
                 }
-                if constexpr (!kVqK) {
+                if constexpr (!kVqK) if (!k_one) {
                     float s2[kRpw][4], e2[kRpw][4];
                     #pragma unroll
                     for (int j = 0; j < kRpw; ++j) {
@@ -880,9 +908,14 @@ __device__ __forceinline__ void tq_mma_wide_cta(
                     slice_sync();
                 }
                 #pragma unroll
-                for (int j = 0; j < kRpw; ++j)
-                    if (live[j]) accumulate_pv3<kS, T, !kVqV>(v_tile, tile2, kStride, pf[j], up[j], true, o[j]);
-                if constexpr (!kVqV) {
+                for (int j = 0; j < kRpw; ++j) {
+                    if (!live[j]) continue;
+                    if (v_one)
+                        accumulate_pv3<kS, T, false>(v_tile, tile2, kStride, pf[j], up[j], true, o[j]);
+                    else
+                        accumulate_pv3<kS, T, !kVqV>(v_tile, tile2, kStride, pf[j], up[j], true, o[j]);
+                }
+                if constexpr (!kVqV) if (!v_one) {
                     slice_sync();
                     stage(VSide{}, Term2{}, t0, st);
                     slice_sync();

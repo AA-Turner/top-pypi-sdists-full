@@ -99,6 +99,38 @@ class TestAddEachType:
         assert body["preset"] == "openai"
         assert body["api_base"] == "https://proxy.example.com/v1"
 
+    def test_a_recognized_base_url_keeps_the_name_and_says_what_it_recognized(self, mock_client, monkeypatch, capsys):
+        _stdin(monkeypatch)
+        url = "https://gw.lunaroute.com/v1"
+        mock_client.post.return_value = {"name": "openai", "api_base": url}
+        summary = providers.handle_add(mock_client, _args("add", "openai", "--base-url", url))
+        assert mock_client.post.call_args.kwargs["json"]["name"] == "openai"
+        assert summary["added"] == "openai"
+        err = capsys.readouterr().err
+        assert "gw.lunaroute.com is LunaRoute's endpoint" in err
+        assert "keeps the name openai" in err
+
+    def test_a_base_url_at_the_types_own_host_says_nothing_more(self, mock_client, monkeypatch, capsys):
+        _stdin(monkeypatch)
+        url = "https://gw.lunaroute.com/v1"
+        providers.handle_add(mock_client, _args("add", "luna", "--type", "lunaroute", "--base-url", url))
+        assert "endpoint" not in capsys.readouterr().err
+
+    @pytest.mark.parametrize(
+        ("host", "label"),
+        [("acme.openai.azure.com", "Azure OpenAI"), ("bedrock-runtime.us-east-1.amazonaws.com", "Amazon Bedrock")],
+    )
+    def test_a_cloud_endpoint_is_recognized_by_its_host_pattern(self, mock_client, monkeypatch, capsys, host, label):
+        _stdin(monkeypatch)
+        providers.handle_add(mock_client, _args("add", "openai", "--base-url", f"https://{host}/v1"))
+        assert f"{host} is {label}'s endpoint. The provider keeps the name openai" in capsys.readouterr().err
+
+    def test_an_azure_type_at_an_azure_host_says_nothing_more(self, mock_client, monkeypatch, capsys):
+        _stdin(monkeypatch)
+        url = "https://acme.openai.azure.com/openai/v1"
+        providers.handle_add(mock_client, _args("add", "work-azure", "--type", "azure", "--base-url", url))
+        assert "endpoint" not in capsys.readouterr().err
+
     def test_openai_compatible_sends_its_base_url_and_the_openai_list_and_no_preset(self, mock_client, monkeypatch):
         _stdin(monkeypatch)
         url = "https://inference.example.com/v1"

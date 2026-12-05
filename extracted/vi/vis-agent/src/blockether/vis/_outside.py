@@ -46,7 +46,7 @@ from typing import (
 from blockether.vis import _contracts
 from blockether.vis._wire import _SignalWire
 
-from ._shell_windows import _LOG_PAGE_CAP_BYTES, _read_log
+from ._shell_windows import _LOG_PAGE_CAP_BYTES, _read_log, _read_log_window
 
 if TYPE_CHECKING:
     from blockether.vis._host_protocol import Host
@@ -181,23 +181,13 @@ def python_runtime() -> dict[str, JSONValue]:
     }
 
 
-def setting_declaration(spec: Mapping[str, JSONValue]) -> dict[str, JSONValue]:
-    """Use the package's own JSON Schemas for outside-host declarations."""
-    from ._contracts import definition, problems, validate
+def setting_declarations(
+    specs: Sequence[Mapping[str, object]],
+) -> list[dict[str, object]]:
+    """Validate declarations with the package schemas."""
+    from ._declare import _local_setting_declaration
 
-    spec = dict(spec)
-    spec.setdefault(
-        "scopes",
-        definition("toggle", "contribution")["properties"]["scopes"]["default"],
-    )
-    found = problems("toggle", "contribution", spec)
-    if found:
-        name = spec.get("id")
-        label = (
-            f"Invalid setting {name}" if isinstance(name, str) else "Invalid setting"
-        )
-        raise ValueError(f"{label}: {' '.join(found)}")
-    return validate("toggle", "contribution", spec)
+    return [_local_setting_declaration(spec) for spec in specs]
 
 
 def setting(id: str, default: _T) -> _T:
@@ -506,22 +496,8 @@ def list_attachments() -> str:
         return json.dumps(_ARTIFACTS)
 
 
-# The engine quotes a name as Clojure `pr-str` does: each other character stays.
-_QUOTED = str.maketrans(
-    {
-        '"': '\\"',
-        "\\": "\\\\",
-        "\n": "\\n",
-        "\t": "\\t",
-        "\r": "\\r",
-        "\f": "\\f",
-        "\b": "\\b",
-    }
-)
-
-
-def _quoted(text: object) -> str:
-    return '"' + str(text).translate(_QUOTED) + '"'
+def _quoted(text: str) -> str:
+    return json.dumps(text).replace("/", r"\/")
 
 
 def _artifact(caller: str, target: str, version: int | None) -> _Artifact:
@@ -1156,7 +1132,12 @@ def shell_task(
         lines = _whole(_shell_option(opts, "lines", "n", "tail"), "lines")
         limit = _not_negative(_shell_option(opts, "limit", "bytes"), "limit")
         raw = run.log()
-        out, start, end = _read_log(raw, offset, limit, lines)
+        if "max_pages" in opts:
+            out, start, end = _read_log_window(
+                raw, offset, limit, lines, opts["max_pages"]
+            )
+        else:
+            out, start, end = _read_log(raw, offset, limit, lines)
         return _result(
             run, "logs", out=out, offset=start, next_offset=end, is_eof=end >= len(raw)
         )
@@ -1583,7 +1564,7 @@ _LIVE_HANDLE_OPS = (
     "validations",
     "close",
     "watch",
-    "watch-result",
+    "watch_result",
     "unwatch",
 )
 
@@ -1869,7 +1850,7 @@ def live(
     view_id = str(envelope.get("view_id") or "")
     held = _held_live(view_id)
     with held["condition"]:
-        if op in {"watch", "watch-result", "unwatch"}:
+        if op in {"watch", "watch_result", "unwatch"}:
             return json.dumps(held["watches"].call(envelope))
         answer = _live_handle(held, envelope, op, view_id)
         if op in {"patch", "close"}:
@@ -1960,7 +1941,7 @@ _IMPLEMENTATIONS = {
     "python_dependency_sync": python_dependency_sync,
     "python_runtime": python_runtime,
     "workspace_files": workspace_files,
-    "setting_declaration": setting_declaration,
+    "setting_declarations": setting_declarations,
     "setting": setting,
     "setting_root": workspace_root,
     "state_get": state_get,

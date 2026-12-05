@@ -31,6 +31,24 @@ class AuthenticationError(TraceblocError):
     """Raised when login fails or a token is rejected by the API."""
 
 
+class TwoFactorRequiredError(AuthenticationError):
+    """Raised when sign-in needs a two-factor code and no code was given or
+    could be asked for. ``detail`` is the platform's own explanation."""
+
+    def __init__(self, message: str, detail: str | None = None):
+        self.detail = detail
+        super().__init__(message)
+
+
+class TwoFactorLockedError(AuthenticationError):
+    """Raised when too many two-factor codes were tried and sign-in is paused.
+    ``retry_after`` is the seconds until a code is taken again, when known."""
+
+    def __init__(self, message: str, retry_after: int | None = None):
+        self.retry_after = retry_after
+        super().__init__(message)
+
+
 class APIError(TraceblocError):
     """Raised on a non-2xx response from the tracebloc HTTP API.
 

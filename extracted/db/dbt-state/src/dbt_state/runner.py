@@ -21,41 +21,25 @@ from dbt.contracts.results import RunResult, RunStatus
 from dbt.events.types import LogTestResult as DbtLogTestResult
 from dbt.events.types import green, red, yellow
 from dbt.node_types import RunHookType
-
-from dbt_state.auth.sso import Org
-from dbt_state.errors import (
-    AuthenticationError,
-    RecoverableAuthenticationError,
-    UnsupportedClientVersionError,
-)
-
-try:
-    from dbt_common.events.format import format_fancy_output_line
-except ImportError:
-    from dbt.events.format import format_fancy_output_line  # type: ignore
-
-try:
-    from dbt_common.exceptions import DbtRuntimeError
-except ImportError:
-    # dbt 1.7
-    from dbt.exceptions import DbtRuntimeError
-
-try:
-    from dbt.task.run import MicrobatchBatchRunner
-except ImportError:
-    # dbt < 1.9 has no microbatch batch runner
-    MicrobatchBatchRunner = None  # type: ignore[assignment,misc]
-
+from dbt.task.run import MicrobatchBatchRunner
+from dbt_common.events.format import format_fancy_output_line
+from dbt_common.exceptions import DbtRuntimeError
 from query_cache_common.constants import NO_OP_STATUS
 
 from dbt_state import events
 from dbt_state.adapters import ADAPTER_EXTENSION_MAPPING
 from dbt_state.auth import sso_auth
+from dbt_state.auth.sso import Org
 from dbt_state.config import DBT_RUN_CACHE_PATH, RunCacheConfig
 from dbt_state.dispatcher import (
     AsyncTelemetryDispatcher,
     NoOpTelemetryDispatcher,
     TelemetryDispatcher,
+)
+from dbt_state.errors import (
+    AuthenticationError,
+    RecoverableAuthenticationError,
+    UnsupportedClientVersionError,
 )
 from dbt_state.grpc.client import QueryCacheGrpcClient
 from dbt_state.run_cache import NoRunResult, RunCache
@@ -67,7 +51,6 @@ from dbt_state.system_info import (
     get_system_user_id,
 )
 from dbt_state.utils import (
-    DBT_VERSION,
     format_time_saved,
     is_ci_environment,
     is_non_interactive_environment,
@@ -156,7 +139,7 @@ class RunnerOverride:
 
         # Microbatch batch runners share the model unique ID, but the State decision belongs
         # to the outer model result rather than each internal batch result.
-        if MicrobatchBatchRunner is not None and isinstance(runner, MicrobatchBatchRunner):
+        if isinstance(runner, MicrobatchBatchRunner):
             return result
 
         if self._run_cache is not None:
@@ -289,19 +272,7 @@ class RunnerOverride:
                 continue
             defer_rel = run_cache.get_defer_relation(node)
             if defer_rel is not None:
-                attrs_to_replace: t.Dict[str, t.Any] = dict(defer_relation=defer_rel)
-                if DBT_VERSION < (1, 8, 0) and self._should_defer(node, task.config, adapter):
-                    # In dbt 1.7.* the manifest node is replaced in place, while in later versions
-                    # setting defer_relation on the node is sufficient
-                    attrs_to_replace.update(
-                        dict(
-                            database=defer_rel.database,
-                            schema=defer_rel.schema,
-                            alias=defer_rel.alias,
-                            deferred=True,
-                        )
-                    )
-                manifest.nodes[unique_id] = replace(node, **attrs_to_replace)
+                manifest.nodes[unique_id] = replace(node, defer_relation=defer_rel)
                 any_deferred = True
 
         if any_deferred:
@@ -315,7 +286,7 @@ class RunnerOverride:
         # microbatch_execute_override, which makes a single per-model cache decision.
         # Individual batches must never make their own cache calls, so bypass straight
         # to the original execute.
-        if MicrobatchBatchRunner is not None and isinstance(runner, MicrobatchBatchRunner):
+        if isinstance(runner, MicrobatchBatchRunner):
             return self._original_execute(runner, node, manifest)
 
         return self._execute_with_cache(
@@ -750,16 +721,6 @@ class RunnerOverride:
                     except Exception:
                         self._org_info = None
         return self._run_cache
-
-    def _should_defer(self, node: ManifestNode, config: RuntimeConfig, adapter: SQLAdapter) -> bool:
-        # Check whetehr the original relation already exists and the user did not opt into favoring the state
-        return self._favor_state(config) or not adapter.get_relation(
-            node.database, node.schema, node.identifier
-        )
-
-    @staticmethod
-    def _favor_state(config: RuntimeConfig) -> bool:
-        return getattr(config.args, "favor_state", False)
 
     @staticmethod
     def _resolve_microbatch_window(

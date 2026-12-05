@@ -144,6 +144,65 @@ mod runtime_type_check_tests {
 /// value (overridable via `DORA_ZERO_COPY_THRESHOLD`).
 pub const ZERO_COPY_THRESHOLD: usize = 4096;
 
+/// Upper bound for a `DORA_ZERO_COPY_THRESHOLD` override.
+///
+/// Every payload below the threshold is published with an express heap `put`,
+/// which has to fit a single zenoh batch: `batch_size` is a `u16`, so a batch
+/// is at most 64 KiB, and a larger express message is fragmented and silently
+/// dropped (dora-rs/dora#2366). A threshold above this bound would send
+/// mid-size payloads down that lossy path instead of SHM or the daemon, so the
+/// override is clamped here. The remaining room in the batch is left for the
+/// metadata attachment and the transport headers. The bound assumes zenoh's
+/// default (and largest) batch size; a `ZENOH_CONFIG_PATH` that lowers
+/// `batch_size` lowers the safe threshold with it.
+const MAX_ZERO_COPY_THRESHOLD: usize = 32 * 1024;
+
+/// Parse a `DORA_ZERO_COPY_THRESHOLD` override, falling back to
+/// [`ZERO_COPY_THRESHOLD`] when it is absent or invalid and clamping it to
+/// [`MAX_ZERO_COPY_THRESHOLD`].
+fn parse_zero_copy_threshold(raw: Option<&str>) -> usize {
+    let Some(raw) = raw else {
+        return ZERO_COPY_THRESHOLD;
+    };
+    match raw.trim().parse::<usize>() {
+        Ok(value) if value > MAX_ZERO_COPY_THRESHOLD => {
+            tracing::warn!(
+                "DORA_ZERO_COPY_THRESHOLD={value} exceeds the {MAX_ZERO_COPY_THRESHOLD}-byte \
+                 maximum (larger heap-published payloads would not fit one zenoh batch \
+                 and be dropped); using {MAX_ZERO_COPY_THRESHOLD}"
+            );
+            MAX_ZERO_COPY_THRESHOLD
+        }
+        Ok(value) => value,
+        Err(err) => {
+            tracing::warn!(
+                "invalid DORA_ZERO_COPY_THRESHOLD={raw:?} ({err}); \
+                 using default {ZERO_COPY_THRESHOLD}"
+            );
+            ZERO_COPY_THRESHOLD
+        }
+    }
+}
+
+/// Parse a `DORA_NODE_SHM_POOL_SIZE` override with the same grammar as the
+/// per-node `shared_memory_pool_size` YAML key (`134217728`, `128MB`, ...).
+///
+/// Returns `None` when the variable is absent or invalid, so the built-in
+/// default applies; an invalid value is logged rather than dropped silently,
+/// since the variable exists to raise the pool for large payloads.
+fn parse_shm_pool_size(raw: Option<&str>) -> Option<usize> {
+    let raw = raw?;
+    match raw.parse::<dora_message::config::ByteSize>() {
+        Ok(size) => Some(size.as_bytes()),
+        Err(err) => {
+            tracing::warn!(
+                "invalid DORA_NODE_SHM_POOL_SIZE={raw:?} ({err}); using the default pool size"
+            );
+            None
+        }
+    }
+}
+
 /// How many large outbound sends are traced hop-by-hop
 /// (dora-rs/dora#2742 diagnostic; see [`DoraNode::send_output_sample`]).
 ///
@@ -790,6 +849,9 @@ pub struct DoraNode {
     dataflow_descriptor: serde_yaml::Result<Descriptor>,
     warned_unknown_output: BTreeSet<DataId>,
     interactive: bool,
+    /// Outputs an `interactive` node closed via `close_outputs`. Such a node
+    /// has no static output declaration to remove them from.
+    closed_interactive_outputs: BTreeSet<DataId>,
     restart_count: u32,
 
     /// Runtime type checking state. `None` when off (zero overhead).
@@ -964,9 +1026,16 @@ impl DoraNode {
 
     /// Dynamic initialization function for nodes that are sometimes used as dynamic nodes.
     ///
-    /// This function first tries initializing the traditional way through
-    /// [`init_from_env`][Self::init_from_env]. If this fails, it falls back to
+    /// If the `DORA_NODE_CONFIG` environment variable is set (the node was
+    /// spawned by a dora daemon), this initializes through
+    /// [`init_from_env`][Self::init_from_env] and ignores `node_id`. Otherwise
+    /// it connects as a dynamic node through
     /// [`init_from_node_id`][Self::init_from_node_id].
+    ///
+    /// The choice is made only on whether the variable is present: if
+    /// `init_from_env` fails (for example on a malformed `DORA_NODE_CONFIG` or
+    /// an unreachable daemon), that error is returned as is, with no fallback
+    /// to `init_from_node_id`.
     pub fn init_flexible(node_id: NodeId) -> NodeResult<(Self, EventStream)> {
         if std::env::var("DORA_NODE_CONFIG").is_ok() {
             info!(
@@ -1027,9 +1096,11 @@ impl DoraNode {
     /// We see that both the `stdout` output of the node and also the output messages that it sends
     /// are printed to the terminal. Then we get another prompt for the next input.
     ///
-    /// If you want to send an input with data, you can either send it as text (for string data)
-    /// or as a JSON object (for struct, string, or array data). Other data types are not supported
-    /// currently.
+    /// If you want to send an input with data, enter it in one of these forms:
+    ///
+    /// - plain text (for string data) or JSON (for struct, string, or array data);
+    /// - `FILE:<path.arrow>` to send the single column of the first batch of an Arrow IPC file;
+    /// - `HEX:<hexbytes>` to send raw bytes as a `UInt8` array (e.g. `HEX:deadbeef`).
     ///
     /// Empty input IDs are interpreted as stop instructions:
     ///
@@ -1238,9 +1309,7 @@ impl DoraNode {
             .shared_memory_pool_size
             .map(|bs| bs.as_bytes())
             .or_else(|| {
-                std::env::var("DORA_NODE_SHM_POOL_SIZE")
-                    .ok()
-                    .and_then(|s| s.parse::<usize>().ok())
+                parse_shm_pool_size(std::env::var("DORA_NODE_SHM_POOL_SIZE").ok().as_deref())
             })
             // 8 MB default — kept deliberately small so the pool fits a
             // constrained `/dev/shm` (Docker/Kubernetes commonly cap it at
@@ -1255,10 +1324,8 @@ impl DoraNode {
             // `shared_memory_pool_size` / `DORA_NODE_SHM_POOL_SIZE`) to keep more
             // large outputs zero-copy.
             .unwrap_or(8 * 1024 * 1024);
-        let zenoh_zero_copy_threshold = std::env::var("DORA_ZERO_COPY_THRESHOLD")
-            .ok()
-            .and_then(|s| s.parse::<usize>().ok())
-            .unwrap_or(ZERO_COPY_THRESHOLD);
+        let zenoh_zero_copy_threshold =
+            parse_zero_copy_threshold(std::env::var("DORA_ZERO_COPY_THRESHOLD").ok().as_deref());
         let (zenoh_session, zenoh_shm_provider, owned_runtime) = if !is_standard_mode {
             (None, None, None)
         } else {
@@ -1409,6 +1476,14 @@ impl DoraNode {
             }
         };
 
+        // Publishers are all declared by now, so the allocator can carry
+        // their readiness flags for the operator threads it is handed to.
+        let direct_outputs = Arc::new(
+            zenoh_publishers
+                .iter()
+                .map(|(id, output)| (id.clone(), output.ready.clone()))
+                .collect(),
+        );
         let node = Self {
             id: node_id,
             dataflow_id,
@@ -1423,10 +1498,12 @@ impl DoraNode {
             sample_allocator: SampleAllocator {
                 shm_provider: zenoh_shm_provider,
                 zero_copy_threshold: zenoh_zero_copy_threshold,
+                direct_outputs: Some(direct_outputs),
             },
             large_send_diag_count: 0,
             dataflow_descriptor: serde_yaml::from_value(dataflow_descriptor),
             warned_unknown_output: BTreeSet::new(),
+            closed_interactive_outputs: BTreeSet::new(),
             interactive: false,
             restart_count,
             runtime_type_checks,
@@ -1469,12 +1546,18 @@ impl DoraNode {
     /// Check whether `output_id` is declared as an output of this node.
     ///
     /// Returns `true` if the output is declared (or this node is `interactive`,
-    /// which has no static output declaration); `false` and emits a one-time
+    /// which has no static output declaration, and has not closed it); `false`
+    /// and emits a one-time
     /// warning if the output is unknown. Public so callers building higher-level
     /// send helpers (e.g. the Python `send_output_raw` zero-copy path) can
     /// validate before allocating a buffer.
     pub fn validate_output(&mut self, output_id: &DataId) -> bool {
-        if !self.node_config.outputs.contains(output_id) && !self.interactive {
+        let declared = if self.interactive {
+            !self.closed_interactive_outputs.contains(output_id)
+        } else {
+            self.node_config.outputs.contains(output_id)
+        };
+        if !declared {
             if !self.warned_unknown_output.contains(output_id) {
                 warn!("Ignoring output `{output_id}` not in node's output list.");
                 self.warned_unknown_output.insert(output_id.clone());
@@ -1532,7 +1615,9 @@ impl DoraNode {
         // it — avoids rebuilding the layout + IPC headers for the length query.
         let prepared = ipc_encode::PreparedUint8Ipc::new(data_len)
             .map_err(|e| NodeError::Output(format!("Arrow IPC encode: {e}")))?;
-        let mut sample = self.allocate_data_sample(prepared.byte_len())?;
+        let mut sample = self
+            .sample_allocator
+            .allocate_for_path(prepared.byte_len(), self.output_direct_ready(&output_id))?;
         let offset = prepared
             .encode_header_into(&mut sample)
             .map_err(|e| NodeError::Output(format!("Arrow IPC encode: {e}")))?;
@@ -1553,8 +1638,11 @@ impl DoraNode {
     /// …) and dora moves it into shared memory for an efficient, near-zero-copy
     /// transfer to downstream nodes.
     ///
-    /// Uses shared memory for efficient data transfer if suitable. This method
-    /// might copy the message once to move it to shared memory.
+    /// Payloads of at least [`ZERO_COPY_THRESHOLD`] bytes on an output that
+    /// publishes directly to its consumers are encoded into shared memory.
+    /// An output pinned to the daemon path (e.g. a `backpressure` or
+    /// cross-machine consumer) is encoded into a heap buffer instead, since
+    /// that path sends a heap buffer without a further copy.
     ///
     /// Ignores the output if the given `output_id` is not specified as node output in the dataflow
     /// configuration file.
@@ -1592,7 +1680,9 @@ impl DoraNode {
         let arrow_array = dora_arrow_convert::internal::array_ref(&data).to_data();
         self.check_output_type(&output_id, arrow_array.data_type(), &parameters)?;
 
-        let encoded = self.sample_allocator.encode_arrow_data(&arrow_array)?;
+        let encoded = self
+            .sample_allocator
+            .encode_arrow_data_for_path(&arrow_array, self.output_direct_ready(&output_id))?;
         self.send_encoded_unchecked(output_id, parameters, encoded.sample)
     }
 
@@ -1785,7 +1875,7 @@ impl DoraNode {
             }
         }
 
-        let metadata = Metadata::from_parameters(self.clock.new_timestamp(), parameters);
+        let mut metadata = Metadata::from_parameters(self.clock.new_timestamp(), parameters);
 
         let finalized = sample.map(|sample| sample.finalize());
 
@@ -1840,7 +1930,7 @@ impl DoraNode {
                          (dora-rs/dora#2742 diagnostic)"
                     );
                 }
-                match self.zenoh_publish(&output_id, &metadata, finalized, diag) {
+                match self.zenoh_publish(&output_id, &mut metadata, finalized, diag) {
                     Ok(PublishOutcome::Published) => Delivery::Zenoh,
                     Ok(PublishOutcome::NotPublished(sample)) => {
                         Delivery::Daemon(Some(sample.into_data_message()))
@@ -1926,19 +2016,26 @@ impl DoraNode {
     /// Returns [`NodeError::Output`] if any id is not a declared output of this node. Unlike
     /// [`send_output`](Self::send_output), which silently ignores unknown outputs, this validates
     /// the whole batch *before* closing any output, so on error none of them are closed.
+    /// A node in interactive or testing mode has no output declaration, so it accepts any id,
+    /// as its `send_output*` methods do.
     pub fn close_outputs(&mut self, outputs_ids: Vec<DataId>) -> NodeResult<()> {
-        // Validate the whole batch before mutating any local state. Removing
-        // outputs eagerly would leave the node's local output set out of sync
-        // with the daemon if a later id is unknown: the early ones would be
-        // gone locally, yet `report_closed_outputs` is skipped on error so the
-        // daemon never learns about them.
-        for output_id in &outputs_ids {
-            if !self.node_config.outputs.contains(output_id) {
-                return Err(NodeError::Output(format!("unknown output {output_id}")));
+        if self.interactive {
+            self.closed_interactive_outputs
+                .extend(outputs_ids.iter().cloned());
+        } else {
+            // Validate the whole batch before mutating any local state. Removing
+            // outputs eagerly would leave the node's local output set out of sync
+            // with the daemon if a later id is unknown: the early ones would be
+            // gone locally, yet `report_closed_outputs` is skipped on error so the
+            // daemon never learns about them.
+            for output_id in &outputs_ids {
+                if !self.node_config.outputs.contains(output_id) {
+                    return Err(NodeError::Output(format!("unknown output {output_id}")));
+                }
             }
-        }
-        for output_id in &outputs_ids {
-            self.node_config.outputs.remove(output_id);
+            for output_id in &outputs_ids {
+                self.node_config.outputs.remove(output_id);
+            }
         }
 
         self.control_channel
@@ -1976,7 +2073,7 @@ impl DoraNode {
     fn zenoh_publish(
         &mut self,
         output_id: &DataId,
-        metadata: &Metadata,
+        metadata: &mut Metadata,
         finalized: FinalizedSample,
         diag: bool,
     ) -> eyre::Result<PublishOutcome> {
@@ -2008,7 +2105,9 @@ impl DoraNode {
         // on the paths that actually attach the full metadata. Returns `None`
         // (after logging) on an encode failure so the caller can fall back to
         // the daemon path.
-        let encode_metadata = || match dora_message::encode(metadata) {
+        // Takes the metadata as an argument (rather than capturing it) so the
+        // schema-once path below can borrow it mutably in between.
+        let encode_metadata = |metadata: &Metadata| match dora_message::encode(metadata) {
             Ok(bytes) => Some(bytes),
             Err(e) => {
                 tracing::warn!(output = %output_id, "failed to serialize metadata ({e}); falling back to daemon path");
@@ -2032,7 +2131,7 @@ impl DoraNode {
             // the deliberate, accepted trade-off for the zero-copy large-output
             // path, not an oversight.
             FinalizedSample::Shm(sbuf) => {
-                let Some(metadata_bytes) = encode_metadata() else {
+                let Some(metadata_bytes) = encode_metadata(metadata) else {
                     return Ok(PublishOutcome::NotPublished(FinalizedSample::Shm(sbuf)));
                 };
                 if diag {
@@ -2043,7 +2142,9 @@ impl DoraNode {
                 }
                 publisher
                     .put(sbuf)
-                    .attachment(&metadata_bytes[..])
+                    // Move the encoded metadata in: `ZBytes::from(&[u8])`
+                    // copies, `ZBytes::from(Vec<u8>)` takes ownership.
+                    .attachment(metadata_bytes)
                     .wait()
                     .map_err(|e| eyre::eyre!("zenoh SHM publish failed: {e}"))?;
                 Ok(PublishOutcome::Published)
@@ -2088,7 +2189,7 @@ impl DoraNode {
                             // over-allocated. Fall through to the reliable
                             // daemon path instead of risking that panic.
                             if sbuf.as_mut().len() == avec.len() {
-                                let Some(metadata_bytes) = encode_metadata() else {
+                                let Some(metadata_bytes) = encode_metadata(metadata) else {
                                     return Ok(PublishOutcome::NotPublished(FinalizedSample::Vec(
                                         avec,
                                     )));
@@ -2100,11 +2201,7 @@ impl DoraNode {
                                          copied SHM buffer (dora-rs/dora#2742 diagnostic)"
                                     );
                                 }
-                                return match publisher
-                                    .put(sbuf)
-                                    .attachment(&metadata_bytes[..])
-                                    .wait()
-                                {
+                                return match publisher.put(sbuf).attachment(metadata_bytes).wait() {
                                     Ok(()) => Ok(PublishOutcome::Published),
                                     Err(e) => {
                                         tracing::warn!(
@@ -2177,9 +2274,6 @@ impl DoraNode {
                 // schema change at a segment boundary is just the one-time
                 // re-prime window any schema-once output has, not the per-message
                 // alternation that makes service/action lossy.
-                //
-                // `schema_once` is bound here, not inside the match, so its
-                // attachment bytes outlive the `put` below.
                 let schema_once = if schema_once_eligible(
                     avec.len(),
                     self.sample_allocator.zero_copy_threshold,
@@ -2193,7 +2287,7 @@ impl DoraNode {
                         &self.id,
                         output_id,
                         &avec,
-                        metadata,
+                        &mut *metadata,
                     )
                 } else {
                     None
@@ -2208,22 +2302,20 @@ impl DoraNode {
                 // pairing is chosen by `select_zenoh_put` (unit-tested pure
                 // decision) — mispairing here silently drops messages at the
                 // receiver (dora-rs/dora#2366).
-                let choice = select_zenoh_put(
-                    schema_once.as_deref(),
-                    arrow_utils::ipc_encode::batch_slice(&avec),
-                );
-                let fallback_meta;
-                let (payload, attachment): (&[u8], &[u8]) = match choice {
+                let choice =
+                    select_zenoh_put(schema_once, arrow_utils::ipc_encode::batch_slice(&avec));
+                // Both attachments are encoded per message, so move them in:
+                // a borrowed `&[u8]` would make zenoh copy them again.
+                let (payload, attachment): (&[u8], zenoh::bytes::ZBytes) = match choice {
                     ZenohPutChoice::SchemaOnce {
                         payload,
                         attachment,
-                    } => (payload, attachment),
+                    } => (payload, attachment.into()),
                     ZenohPutChoice::FullStream => {
-                        let Some(bytes) = encode_metadata() else {
+                        let Some(bytes) = encode_metadata(metadata) else {
                             return Ok(PublishOutcome::NotPublished(FinalizedSample::Vec(avec)));
                         };
-                        fallback_meta = bytes;
-                        (&avec[..], &fallback_meta[..])
+                        (&avec[..], bytes.into())
                     }
                 };
                 match publisher.put(payload).attachment(attachment).wait() {
@@ -2271,7 +2363,8 @@ impl DoraNode {
     /// Outputs whose raw payload is at least this many bytes are published via
     /// zenoh shared memory (zero-copy for local subscribers); smaller outputs
     /// are published via zenoh with a heap-buffered put. Configured via the
-    /// `DORA_ZERO_COPY_THRESHOLD` env var, defaulting to
+    /// `DORA_ZERO_COPY_THRESHOLD` env var (at most 32 KiB, so a heap-published
+    /// payload still fits one zenoh batch), defaulting to
     /// [`ZERO_COPY_THRESHOLD`].
     pub fn zero_copy_threshold(&self) -> usize {
         self.sample_allocator.zero_copy_threshold
@@ -2565,6 +2658,12 @@ impl DoraNode {
     /// The runtime hands one to each operator thread so the operator can encode
     /// its payload into a dora-owned [`DataSample`] itself — see
     /// [`SampleAllocator`] for why that matters (dora-rs/dora#2742).
+    ///
+    /// The handle knows which outputs take the direct-zenoh path, so
+    /// [`SampleAllocator::encode_arrow_for_output`] gives an output pinned to
+    /// the daemon path a heap buffer instead of a shared-memory one. It holds
+    /// the outputs' readiness flags themselves, not a copy of their values;
+    /// the set of outputs is fixed once `init` has declared every publisher.
     pub fn sample_allocator(&self) -> SampleAllocator {
         self.sample_allocator.clone()
     }
@@ -2956,6 +3055,11 @@ impl EncodedSample {
 pub struct SampleAllocator {
     shm_provider: Option<Arc<zenoh::shm::ShmProvider<zenoh::shm::PosixShmProviderBackend>>>,
     zero_copy_threshold: usize,
+    /// The node's direct-zenoh outputs and their readiness flags (see
+    /// [`DirectOutput::ready`]), when this allocator came from
+    /// [`DoraNode::sample_allocator`]. `None` means the delivery path is
+    /// unknown and every output is assumed direct.
+    direct_outputs: Option<Arc<HashMap<DataId, Arc<AtomicBool>>>>,
 }
 
 impl SampleAllocator {
@@ -2969,7 +3073,35 @@ impl SampleAllocator {
     /// heap-allocated, 128-byte-aligned buffer; the SHM provider is
     /// page-aligned, so dedicating a full page to a small message is pure waste.
     pub fn allocate(&self, data_len: usize) -> NodeResult<DataSample> {
-        if data_len >= self.zero_copy_threshold
+        self.allocate_for_path(data_len, true)
+    }
+
+    /// [`allocate`](Self::allocate) for a sample whose delivery path is
+    /// already known: `direct` is whether it will be published straight to
+    /// zenoh ([`DoraNode::output_direct_ready`]).
+    ///
+    /// An SHM buffer only pays off on the direct path, where it is moved into
+    /// zenoh's `put`. An output pinned to the daemon path (a `backpressure` or
+    /// cross-machine consumer, or a handshake frozen at init) copies every
+    /// sample out into a `DataMessage::Vec` anyway, so an SHM buffer would only
+    /// add that copy and take pool space from the direct outputs; it gets a
+    /// heap buffer, which the daemon path sends without a copy.
+    pub(crate) fn allocate_for_path(
+        &self,
+        data_len: usize,
+        direct: bool,
+    ) -> NodeResult<DataSample> {
+        Ok(self
+            .try_allocate_shm(data_len, direct)
+            .unwrap_or_else(|| AVec::__from_elem(128, 0, data_len).into()))
+    }
+
+    /// The shared-memory half of [`allocate_for_path`](Self::allocate_for_path):
+    /// an SHM sample of `data_len` bytes when that path would use one, `None`
+    /// when the sample belongs on the heap.
+    fn try_allocate_shm(&self, data_len: usize, direct: bool) -> Option<DataSample> {
+        if direct
+            && data_len >= self.zero_copy_threshold
             && let Some(provider) = &self.shm_provider
         {
             use zenoh::Wait;
@@ -2992,7 +3124,7 @@ impl SampleAllocator {
                     // back to heap rather than expose or publish an oversized
                     // slice (`DataSample` has no length cap of its own).
                     if sbuf.as_ref().len() == data_len {
-                        return Ok(DataSample {
+                        return Some(DataSample {
                             storage: SampleStorage::Shm(sbuf),
                         });
                     }
@@ -3008,8 +3140,7 @@ impl SampleAllocator {
             }
         }
 
-        let avec: AVec<u8, ConstAlign<128>> = AVec::__from_elem(128, 0, data_len);
-        Ok(avec.into())
+        None
     }
 
     /// Encodes `array` as a complete Arrow IPC stream into a freshly allocated
@@ -3044,13 +3175,55 @@ impl SampleAllocator {
         self.encode_arrow_data(&dora_arrow_convert::internal::array_ref(array).to_data())
     }
 
+    /// [`encode_arrow`](Self::encode_arrow) for a sample that will be sent on
+    /// `output_id`, allocated for that output's delivery path (see
+    /// [`allocate_for_path`](Self::allocate_for_path)): an output pinned to
+    /// the daemon path gets a heap buffer, which it sends without the extra
+    /// copy out of shared memory. Pass the id the sample is sent under, as
+    /// given to [`DoraNode::send_output_encoded`].
+    ///
+    /// On an allocator that does not come from [`DoraNode::sample_allocator`]
+    /// this is the same as [`encode_arrow`](Self::encode_arrow).
+    pub fn encode_arrow_for_output(
+        &self,
+        output_id: &DataId,
+        array: &DoraArray,
+    ) -> NodeResult<EncodedSample> {
+        self.encode_arrow_data_for_path(
+            &dora_arrow_convert::internal::array_ref(array).to_data(),
+            self.output_is_direct(output_id),
+        )
+    }
+
+    /// Whether a sample for `output_id` is published straight to zenoh — the
+    /// allocator-side mirror of [`DoraNode::output_direct_ready`]. Unknown
+    /// when the allocator was not built from a node, so assume direct there.
+    fn output_is_direct(&self, output_id: &DataId) -> bool {
+        match &self.direct_outputs {
+            Some(outputs) => outputs
+                .get(output_id)
+                .is_some_and(|ready| ready.load(Ordering::Relaxed)),
+            None => true,
+        }
+    }
+
     /// Same, for dora-internal callers that already hold an [`ArrayData`].
     pub(crate) fn encode_arrow_data(&self, array: &ArrayData) -> NodeResult<EncodedSample> {
+        self.encode_arrow_data_for_path(array, true)
+    }
+
+    /// [`encode_arrow_data`](Self::encode_arrow_data) into a sample allocated
+    /// for a known delivery path — see [`allocate_for_path`](Self::allocate_for_path).
+    pub(crate) fn encode_arrow_data_for_path(
+        &self,
+        array: &ArrayData,
+        direct: bool,
+    ) -> NodeResult<EncodedSample> {
         let sample = match ipc_encode::PreparedIpc::from_data(array) {
             Some(prepared) => {
                 // Prepare once: size the sample from the prepared layout, then
                 // encode into it — avoids rebuilding the layout + IPC headers.
-                let mut sample = self.allocate(prepared.byte_len())?;
+                let mut sample = self.allocate_for_path(prepared.byte_len(), direct)?;
                 prepared
                     .encode_into(&mut sample)
                     .map_err(|e| NodeError::Output(format!("Arrow IPC encode: {e}")))?;
@@ -3058,10 +3231,15 @@ impl SampleAllocator {
             }
             None => {
                 let bytes = ipc_encode::encode_ipc_to_vec_data(array)
-                    .map_err(|e| NodeError::Output(format!("Arrow IPC encode: {e}")))?;
-                let mut sample = self.allocate(bytes.len())?;
-                sample.copy_from_slice(&bytes);
-                sample
+                    .map_err(|e| NodeError::Output(format!("Arrow IPC encode: {e:#}")))?;
+                match self.try_allocate_shm(bytes.len(), direct) {
+                    Some(mut sample) => {
+                        sample.copy_from_slice(&bytes);
+                        sample
+                    }
+                    // One copy, without zero-filling the buffer first.
+                    None => AVec::from_slice(128, &bytes).into(),
+                }
             }
         };
         Ok(EncodedSample {
@@ -3089,6 +3267,7 @@ impl SampleAllocator {
         Self {
             shm_provider: None,
             zero_copy_threshold: ZERO_COPY_THRESHOLD,
+            direct_outputs: None,
         }
     }
 }
@@ -3201,12 +3380,8 @@ impl FinalizedSample {
     fn into_data_message(self) -> DataMessage {
         match self {
             FinalizedSample::Vec(v) => DataMessage::Vec(v),
-            FinalizedSample::Shm(sbuf) => {
-                let bytes = sbuf.as_ref();
-                let mut avec: AVec<u8, ConstAlign<128>> = AVec::__from_elem(128, 0, bytes.len());
-                avec.copy_from_slice(bytes);
-                DataMessage::Vec(avec)
-            }
+            // One copy, without zero-filling the buffer first.
+            FinalizedSample::Shm(sbuf) => DataMessage::Vec(AVec::from_slice(128, sbuf.as_ref())),
         }
     }
 }
@@ -3241,6 +3416,9 @@ pub(crate) const SCHEMA_ONCE_REFRESH_INTERVAL: Duration = Duration::from_secs(5)
 struct SchemaOnceState {
     /// Hash of the schema confirmed published on the `@schema` subtopic.
     published_hash: u64,
+    /// The schema block `published_hash` was computed from, so a message with
+    /// the same block reuses the hash instead of hashing it again.
+    published_schema: Box<[u8]>,
     /// When the last full self-describing stream was sent on the data topic.
     last_full_stream: Instant,
 }
@@ -3301,12 +3479,15 @@ fn publish_schema_once(
     node_id: &NodeId,
     output_id: &DataId,
     full_stream: &[u8],
-    base_metadata: &Metadata,
+    metadata: &mut Metadata,
 ) -> Option<Vec<u8>> {
-    let (hash, schema_bytes) = arrow_utils::ipc_encode::schema_block_and_hash(full_stream)?;
+    let state = schema_state.get(output_id);
+    let known = state.map(|state| (state.published_hash, &*state.published_schema));
+    let (hash, schema_bytes) =
+        dora_core::schema_once::schema_block_and_hash_reusing(full_stream, known)?;
 
     let now = Instant::now();
-    let decision = schema_once_decision(schema_state.get(output_id), hash, now);
+    let decision = schema_once_decision(state, hash, now);
     tracing::debug!(output = %output_id, decision = ?decision, "schema-once decision");
 
     match decision {
@@ -3325,6 +3506,7 @@ fn publish_schema_once(
                             output_id.clone(),
                             SchemaOnceState {
                                 published_hash: hash,
+                                published_schema: schema_bytes.into(),
                                 last_full_stream: now,
                             },
                         );
@@ -3346,12 +3528,20 @@ fn publish_schema_once(
         SchemaOnceDecision::SendSchemaLessBatch => {
             tracing::debug!(output = %output_id, hash, "sending schema-less batch with SCHEMA_HASH");
             // Every batch carries the schema hash so the receiver can match it
-            // to the primed decoder (and detect a schema change).
-            let mut metadata = base_metadata.clone();
-            metadata
+            // to the primed decoder (and detect a schema change). Tag the
+            // caller's metadata in place for the encode and untag it after,
+            // instead of deep-cloning the whole parameter map per message on
+            // this, the highest-rate path: the caller still reports the same
+            // metadata to the daemon, which must not see the internal key.
+            // `send_output_sample_unchecked` strips any user-supplied
+            // `SCHEMA_HASH` up front, so there is no previous value to restore.
+            let previous = metadata
                 .parameters
                 .insert(SCHEMA_HASH.to_string(), Parameter::Integer(hash as i64));
-            dora_message::encode(&metadata).ok()
+            debug_assert!(previous.is_none(), "caller must strip SCHEMA_HASH");
+            let encoded = dora_message::encode(&*metadata).ok();
+            metadata.parameters.remove(SCHEMA_HASH);
+            encoded
         }
     }
 }
@@ -3431,9 +3621,12 @@ enum ZenohPutChoice<'a> {
     /// schema-tagged `attachment` from [`publish_schema_once`]. No metadata is
     /// re-encoded — the receiver primes its decoder from the `@schema` subtopic
     /// and matches this batch by the schema hash carried in the attachment.
+    ///
+    /// The attachment is owned so it moves into zenoh's `ZBytes` without a
+    /// copy.
     SchemaOnce {
         payload: &'a [u8],
-        attachment: &'a [u8],
+        attachment: Vec<u8>,
     },
     /// Fallback: send the whole IPC payload as a self-describing stream, with
     /// the caller-encoded [`Metadata`] blob as the attachment, so the message
@@ -3449,10 +3642,7 @@ enum ZenohPutChoice<'a> {
 /// schema-tagged blob for this message) and a schema-less `batch_slice` could
 /// be taken. If either is absent the message must go out as a full
 /// self-describing stream so it decodes standalone at the receiver.
-fn select_zenoh_put<'a>(
-    schema_att: Option<&'a [u8]>,
-    batch_slice: Option<&'a [u8]>,
-) -> ZenohPutChoice<'a> {
+fn select_zenoh_put(schema_att: Option<Vec<u8>>, batch_slice: Option<&[u8]>) -> ZenohPutChoice<'_> {
     match (schema_att, batch_slice) {
         (Some(attachment), Some(payload)) => ZenohPutChoice::SchemaOnce {
             payload,
@@ -3545,10 +3735,12 @@ pub fn init_tracing(
     #[cfg(feature = "metrics")]
     if let Ok(endpoint) = std::env::var("DORA_OTLP_ENDPOINT") {
         let id = format!("{dataflow_id}/{node_id}");
+        // the bare node id, as the node's tracing uses for its service name
+        let service_name = node_id.to_string();
         let monitor_task = async move {
             use dora_metrics::run_metrics_monitor;
 
-            if let Err(e) = run_metrics_monitor(id.clone(), &endpoint)
+            if let Err(e) = run_metrics_monitor(&service_name, id, &endpoint)
                 .await
                 .wrap_err("metrics monitor exited unexpectedly")
             {
@@ -3694,6 +3886,38 @@ mod tests {
         IntegrationTestInput, TestingInput, TestingOptions, TestingOutput,
         integration_testing_format::{IncomingEvent, TimedIncomingEvent},
     };
+
+    #[test]
+    fn shm_pool_size_override_accepts_the_yaml_grammar() {
+        assert_eq!(parse_shm_pool_size(None), None);
+        assert_eq!(parse_shm_pool_size(Some("4096")), Some(4096));
+        assert_eq!(parse_shm_pool_size(Some(" 134217728 ")), Some(128 << 20));
+        assert_eq!(parse_shm_pool_size(Some("128MB")), Some(128 << 20));
+        assert_eq!(parse_shm_pool_size(Some("64 KB")), Some(64 << 10));
+        assert_eq!(parse_shm_pool_size(Some("junk")), None);
+        assert_eq!(parse_shm_pool_size(Some("-1MB")), None);
+    }
+
+    #[test]
+    fn zero_copy_threshold_override_is_parsed_and_clamped() {
+        assert_eq!(parse_zero_copy_threshold(None), ZERO_COPY_THRESHOLD);
+        assert_eq!(parse_zero_copy_threshold(Some(" 8192 ")), 8192);
+        assert_eq!(parse_zero_copy_threshold(Some("0")), 0);
+        assert_eq!(
+            parse_zero_copy_threshold(Some("not-a-number")),
+            ZERO_COPY_THRESHOLD
+        );
+        assert_eq!(
+            parse_zero_copy_threshold(Some(&MAX_ZERO_COPY_THRESHOLD.to_string())),
+            MAX_ZERO_COPY_THRESHOLD
+        );
+        // A threshold above one zenoh batch would send mid-size payloads
+        // through the fragmenting express heap put, where they are dropped.
+        assert_eq!(
+            parse_zero_copy_threshold(Some("1048576")),
+            MAX_ZERO_COPY_THRESHOLD
+        );
+    }
 
     fn required_acker(node: &str, input: &str) -> dora_message::daemon_to_node::RequiredAcker {
         dora_message::daemon_to_node::RequiredAcker {
@@ -4189,6 +4413,37 @@ mod tests {
         assert_eq!(outputs[0]["id"], "out");
     }
 
+    /// A testing/interactive node has no static output declaration, so every
+    /// `send_output*` accepts any id. `close_outputs` must accept them too —
+    /// otherwise a node that closes an output early works under a daemon but
+    /// fails in `init_testing` with "unknown output" — and a closed output
+    /// must then be ignored, as it is for a daemon-run node.
+    #[test]
+    fn interactive_node_can_close_outputs() {
+        let (mut node, events, mut rx) = test_node();
+        assert!(node.interactive);
+        let out: DataId = "out".into();
+
+        node.send_output_sample(out.clone(), Default::default(), None)
+            .unwrap();
+        node.close_outputs(vec![out.clone()])
+            .expect("an interactive node must be able to close any output");
+        node.send_output_sample(out.clone(), Default::default(), None)
+            .unwrap();
+        node.send_output_sample("other".into(), Default::default(), None)
+            .unwrap();
+
+        drop(node);
+        drop(events);
+        let outputs = drain_outputs(&mut rx);
+        let ids: Vec<_> = outputs.iter().map(|o| o["id"].clone()).collect();
+        assert_eq!(
+            ids,
+            ["out", "other"],
+            "the send after closing `out` must be dropped"
+        );
+    }
+
     /// `close_outputs` must be atomic: if any id in the batch is unknown, the
     /// call fails *without* removing the valid ids from the local output set.
     /// Otherwise the daemon (never notified, because `report_closed_outputs` is
@@ -4197,6 +4452,8 @@ mod tests {
     #[test]
     fn close_outputs_is_atomic_on_unknown_id() {
         let (mut node, events, _rx) = test_node();
+        // Enforce a real output declaration (the testing node is interactive).
+        node.interactive = false;
         let valid: DataId = "valid".into();
         node.node_config.outputs.insert(valid.clone());
 
@@ -4414,6 +4671,7 @@ mod tests {
         let later = start + SCHEMA_ONCE_REFRESH_INTERVAL;
         let state = SchemaOnceState {
             published_hash: 7,
+            published_schema: Box::default(),
             last_full_stream: start,
         };
 
@@ -4446,9 +4704,85 @@ mod tests {
         ));
     }
 
+    /// A message whose schema block is byte-identical to the published one
+    /// reuses the recorded hash instead of hashing the block again; a changed
+    /// schema is still hashed and re-published.
+    #[test]
+    fn publish_schema_once_reuses_hash_of_unchanged_schema_block() {
+        use zenoh::Wait;
+
+        // Local-only session: no scouting, no listener, no peer.
+        let mut config = zenoh::Config::default();
+        config
+            .insert_json5("scouting/multicast/enabled", "false")
+            .unwrap();
+        config.insert_json5("listen/endpoints", "[]").unwrap();
+        let session = zenoh::open(config).wait().unwrap();
+
+        let mut publishers = HashMap::new();
+        let mut state = HashMap::new();
+        let dataflow_id = DataflowId::new_v4();
+        let node_id = NodeId::from("node".to_string());
+        let output_id = DataId::from("out".to_string());
+        let mut metadata = Metadata::new(uhlc::HLC::default().new_timestamp());
+        metadata
+            .parameters
+            .insert("frame".to_string(), Parameter::Integer(3));
+        let original = metadata.clone();
+        let encode = |array: arrow::array::ArrayRef| {
+            arrow_utils::encode_arrow_ipc_data(&array.to_data()).unwrap()
+        };
+        let floats = encode(Arc::new(arrow::array::Float32Array::from(vec![1.0; 64])));
+        let bytes = encode(Arc::new(arrow::array::UInt8Array::from(vec![7; 64])));
+        let mut publish = |stream: &[u8], state: &mut HashMap<DataId, SchemaOnceState>| {
+            publish_schema_once(
+                &mut publishers,
+                state,
+                &session,
+                dataflow_id,
+                &node_id,
+                &output_id,
+                stream,
+                &mut metadata,
+            )
+        };
+
+        // First message: the schema is hashed and published.
+        assert!(publish(&floats, &mut state).is_none());
+        let (floats_hash, _) = arrow_utils::ipc_encode::schema_block_and_hash(&floats).unwrap();
+        assert_eq!(state[&output_id].published_hash, floats_hash);
+
+        // Swap the recorded hash for a marker value. The next schema-less batch
+        // can only carry the marker if the hash came from the state rather
+        // than from hashing the (unchanged) block again.
+        let marker = floats_hash ^ 1;
+        state.get_mut(&output_id).unwrap().published_hash = marker;
+        let attachment = publish(&floats, &mut state).expect("schema-less batch");
+        let sent: Metadata = dora_message::decode(&attachment).unwrap();
+        assert_eq!(
+            sent.parameters.get(SCHEMA_HASH),
+            Some(&Parameter::Integer(marker as i64))
+        );
+        assert_eq!(
+            sent.parameters.get("frame"),
+            Some(&Parameter::Integer(3)),
+            "the attachment carries the caller's parameters"
+        );
+
+        // A different schema is hashed and published again.
+        assert!(publish(&bytes, &mut state).is_none());
+        let (bytes_hash, _) = arrow_utils::ipc_encode::schema_block_and_hash(&bytes).unwrap();
+        assert_eq!(state[&output_id].published_hash, bytes_hash);
+
+        // The schema hash is tagged onto the caller's metadata only for the
+        // encode: the caller reports the same metadata to the daemon next, so
+        // it must come back without the internal key.
+        assert_eq!(metadata, original);
+    }
+
     #[test]
     fn select_zenoh_put_takes_fast_path_only_when_primed_and_sliceable() {
-        let schema_att: &[u8] = b"schema-tagged-attachment";
+        let schema_att = b"schema-tagged-attachment".to_vec();
         let batch: &[u8] = b"schema-less-batch";
 
         // Primed (schema attachment present) AND a batch slice could be taken →
@@ -4456,10 +4790,10 @@ mod tests {
         // the attachment; pinning this pairing guards against the silent-drop
         // swap of dora-rs/dora#2366.
         assert_eq!(
-            select_zenoh_put(Some(schema_att), Some(batch)),
+            select_zenoh_put(Some(schema_att.clone()), Some(batch)),
             ZenohPutChoice::SchemaOnce {
                 payload: batch,
-                attachment: schema_att,
+                attachment: schema_att.clone(),
             }
         );
 
@@ -4715,6 +5049,121 @@ mod operator_boundary_tests {
             .expect("the sample must be a well-formed Arrow IPC stream");
 
         assert_eq!(decoded, array);
+    }
+
+    /// A type the hand-rolled fast path doesn't cover (a dictionary array)
+    /// goes through the official IPC writer and is copied into the heap
+    /// sample as is, on both delivery paths.
+    #[test]
+    fn fallback_encoded_sample_holds_the_writer_output() {
+        use arrow::array::{Array, DictionaryArray};
+        use arrow::datatypes::Int32Type;
+
+        let dict: DictionaryArray<Int32Type> = vec!["a", "b", "a", "c"].into_iter().collect();
+        let data = dict.to_data();
+        assert!(
+            ipc_encode::PreparedIpc::from_data(&data).is_none(),
+            "dictionaries must take the fallback path for this test"
+        );
+        let expected = ipc_encode::encode_ipc_to_vec_data(&data).unwrap();
+
+        let allocator = SampleAllocator::heap();
+        for direct in [true, false] {
+            let encoded = allocator.encode_arrow_data_for_path(&data, direct).unwrap();
+            assert!(matches!(encoded.sample.storage, SampleStorage::Heap(_)));
+            assert_eq!(&*encoded.sample, expected.as_slice(), "direct={direct}");
+            let decoded = crate::arrow_utils::decode_arrow_ipc(&encoded.sample).unwrap();
+            let decoded = dora_arrow_convert::internal::array_ref(&decoded).to_data();
+            assert_eq!(decoded, data, "direct={direct}");
+        }
+    }
+
+    /// A sample bound for the daemon path must come from the heap even when an
+    /// SHM provider exists: that path copies an SHM sample out into a
+    /// `DataMessage::Vec` (the heap one moves without a copy), and the SHM
+    /// buffer would take pool space from the direct-path outputs. The direct
+    /// path keeps SHM for payloads at or above the threshold.
+    #[test]
+    fn daemon_path_samples_skip_shared_memory() {
+        use zenoh::Wait;
+        use zenoh::shm::{AllocAlignment, MemoryLayout, ShmProviderBuilder};
+
+        let layout = MemoryLayout::new(
+            1 << 20,
+            AllocAlignment::new(crate::arrow_utils::ARROW_BUFFER_ALIGNMENT_EXPONENT).unwrap(),
+        )
+        .unwrap();
+        let Ok(provider) = ShmProviderBuilder::default_backend(layout).wait() else {
+            eprintln!("skipping: no zenoh SHM provider on this host");
+            return;
+        };
+        let allocator = SampleAllocator {
+            shm_provider: Some(Arc::new(provider)),
+            zero_copy_threshold: ZERO_COPY_THRESHOLD,
+            direct_outputs: None,
+        };
+        let is_shm = |sample: &DataSample| matches!(sample.storage, SampleStorage::Shm(_));
+        let len = ZERO_COPY_THRESHOLD * 2;
+
+        assert!(is_shm(&allocator.allocate_for_path(len, true).unwrap()));
+        assert!(!is_shm(&allocator.allocate_for_path(len, false).unwrap()));
+        assert!(is_shm(&allocator.allocate(len).unwrap()));
+
+        let (array, _released) = foreign_owned_array(len);
+        let direct = allocator.encode_arrow_data_for_path(&array, true).unwrap();
+        let daemon = allocator.encode_arrow_data_for_path(&array, false).unwrap();
+        assert!(is_shm(&direct.sample));
+        assert!(!is_shm(&daemon.sample));
+        assert_eq!(direct.as_bytes(), daemon.as_bytes());
+
+        // The daemon-path copy of an SHM sample is byte-identical.
+        let DataMessage::Vec(copied) = direct.sample.finalize().into_data_message();
+        assert_eq!(&copied[..], daemon.as_bytes());
+
+        // Per-output encoding puts the storage where the path choice (see
+        // `only_a_ready_direct_output_is_encoded_for_the_direct_path`) says.
+        let node_allocator = SampleAllocator {
+            direct_outputs: Some(Arc::new(HashMap::from([
+                (
+                    DataId::from("op/direct".to_owned()),
+                    Arc::new(AtomicBool::new(true)),
+                ),
+                (
+                    DataId::from("op/frozen".to_owned()),
+                    Arc::new(AtomicBool::new(false)),
+                ),
+            ]))),
+            ..allocator.clone()
+        };
+        let payload = vec![7u8; len].into_arrow();
+        let encode = |id: &str| {
+            node_allocator
+                .encode_arrow_for_output(&DataId::from(id.to_owned()), &payload)
+                .unwrap()
+        };
+        let direct = encode("op/direct");
+        assert!(is_shm(&direct.sample));
+        let frozen = encode("op/frozen");
+        assert!(!is_shm(&frozen.sample));
+        assert_eq!(frozen.as_bytes(), direct.as_bytes());
+    }
+
+    /// The path choice itself needs no SHM provider, so it is checked on every
+    /// host, unlike the storage it leads to above.
+    #[test]
+    fn only_a_ready_direct_output_is_encoded_for_the_direct_path() {
+        let id = |s: &str| DataId::from(s.to_owned());
+        let allocator = SampleAllocator {
+            direct_outputs: Some(Arc::new(HashMap::from([
+                (id("op/direct"), Arc::new(AtomicBool::new(true))),
+                (id("op/frozen"), Arc::new(AtomicBool::new(false))),
+            ]))),
+            ..SampleAllocator::heap()
+        };
+        assert!(allocator.output_is_direct(&id("op/direct")));
+        assert!(!allocator.output_is_direct(&id("op/frozen")));
+        assert!(!allocator.output_is_direct(&id("op/pinned")));
+        assert!(SampleAllocator::heap().output_is_direct(&id("op/pinned")));
     }
 
     /// The allocator is handed to operator threads, so it has to cross thread

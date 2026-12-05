@@ -10,6 +10,7 @@ from hugr.std.collections.list import List, ListVal
 from hugr.std.collections.static_array import StaticArray, StaticArrayVal
 from hugr.std.float import FLOAT_T
 from hugr.std.int import INT_T, _int_tv
+from hugr.std.prelude import PRELUDE_EXTENSION
 from hugr.tys import (
     Alias,
     Bool,
@@ -182,6 +183,14 @@ def test_render_qualified_extension_name() -> None:
     )
 
 
+def test_qubit_render_qualified_extension_name() -> None:
+    assert Qubit.render(qualified_name=True) == "prelude.qubit"
+    assert (
+        Qubit.render(extension_version=True, qualified_name=True)
+        == f"prelude.qubit@{PRELUDE_EXTENSION.version}"
+    )
+
+
 def test_render_nested_extension_versions() -> None:
     inner = Opaque(
         "Inner",
@@ -228,6 +237,17 @@ def test_list():
     l_val = ListVal([val.TRUE, val.FALSE], Bool)
     assert l_val.v == [val.TRUE, val.FALSE]
     assert l_val.ty == List(Bool)
+
+
+@pytest.mark.parametrize("contents", [[], [val.TRUE, val.FALSE]])
+def test_list_serialization(contents):
+    # Rust's ListValue tuple struct expects [values, element_type].
+    serialized = ListVal(contents, Bool).to_value()
+    assert serialized.name == "ListValue"
+    assert serialized.val == [
+        [v._to_serial_root() for v in contents],
+        Bool._to_serial_root(),
+    ]
 
 
 def test_array():

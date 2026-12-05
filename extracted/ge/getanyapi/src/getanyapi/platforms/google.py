@@ -1124,8 +1124,6 @@ class GoogleNamespace:
         Mode composes the answer at search time, so repeat calls on one prompt can
         differ in wording and in which sources are cited.
 
-        Price: $0.002 per request.
-
         Example:
             res = client.google.ai_mode(prompt="What is AnyAPI at getanyapi.com, and what does it offer?")
         """
@@ -1146,8 +1144,6 @@ class GoogleNamespace:
         scrape, with every source Google listed. Google regenerates the overview per
         search, so the same prompt can return different wording and a different
         source list.
-
-        Price: $0.0015 per request.
 
         Example:
             res = client.google.ai_overview(prompt="How does photosynthesis work?")
@@ -1171,8 +1167,6 @@ class GoogleNamespace:
         that is what you receive. For the complete expanded overview with every
         source Google listed, use google.ai_overview.
 
-        Price: $0.0007 per request.
-
         Example:
             res = client.google.ai_overview_preview(prompt="How does photosynthesis work?")
         """
@@ -1191,8 +1185,6 @@ class GoogleNamespace:
 
         Get Google search autocomplete suggestions for a partial query (keyword
         ideas).
-
-        Price: $0.00085 per request.
 
         Example:
             res = client.google.autocomplete(query="best coff")
@@ -1213,8 +1205,6 @@ class GoogleNamespace:
         Run a Google Images search and get structured results: image URLs,
         dimensions, titles, and source pages.
 
-        Price: $0.00085 per request.
-
         Example:
             res = client.google.images(gl="us", hl="en", limit=5, query="golden retriever")
         """
@@ -1233,8 +1223,6 @@ class GoogleNamespace:
         apply links on every board that carries it, the posting details Google shows
         (posted, pay, job type, benefits), and the employer's ratings on review
         sites such as Glassdoor and Indeed when Google shows them.
-
-        Price: $0.00085 per request.
 
         Example:
             res = client.google.job(listingToken="gcb1.eyJ2IjoxLCJvcCI6Imdvb2dsZV9qb2JzX2xpc3RpbmciLCJzY29wZSI6InctN2lTM2lzV09LSUhqZTMwaVR5NkEiLCJxIjoicmVnaXN0ZXJlZCBudXJzZSIsImZjIjoiRXN3QkNvd0JRVXBwVkRSMFRGVnBlamxoVFdaQ2FVZHpiMWh4Y0cxVE1TMDBlV2c1UWxWSFZpMWpjelpYVmtOaFpUSjBXbmRQT0ZCQ01VWXlURFl5TWs0NFgyOVFTM1pEVjFSaU5VRkZhR1JzYTBGTU1IUnRPR0Z2V1ZaemFGUk5XRlJRVTFSU2JETkZSaTFOVUV4eVkwcDJTbGd0YkZWUlZXTktjMHhMYjBWdWFHWjFPRFpZUldoUFFtVnlaRk5tYlhVU0YzbHNYMU5oZEdvM1FYRmhjbWt0WjFBME9UTlJMVkZ6R2lKQlJITnlPV1pVV2pGS05XbENSMnRyUTJkelNqbGhkelpIVnkxT1RscE1NbU5CIiwiZWkiOiJ5bF9TYXRqN0FxYXJpLWdQNDkzUS1RcyIsImlkIjoiMFRHZ0p6WW1XT0drWFZCR0FBQUFBQT09IiwidmVkIjoiMmFoVUtFd2pZaUlQeGlMLVhBeFdtMVFJSEhlTXVOTDhRcDR3Q2VnUUlKUkFCIn0")
@@ -1256,8 +1244,6 @@ class GoogleNamespace:
         posting details Google shows (posted, pay, job type, benefits). Each listing
         carries a listingToken you can pass to google.job for employer ratings. Send
         nextCursor back as cursor to walk further pages.
-
-        Price: $0.00085 per request.
 
         Example:
             res = client.google.jobs(gl="us", hl="en", location="Chicago, IL", query="registered nurse")
@@ -1294,8 +1280,6 @@ class GoogleNamespace:
 
         Reverse image search: find web pages and visual matches for an image URL.
 
-        Price: $0.00085 per request.
-
         Example:
             res = client.google.lens(url="https://i.imgur.com/HBrB8p0.png")
         """
@@ -1317,8 +1301,6 @@ class GoogleNamespace:
         phone, star rating, review count, category, service area and Google profile
         link.
 
-        Price: $0.00085 per request.
-
         Example:
             res = client.google.local_services(limit=5, location="Denver, CO", query="plumber")
         """
@@ -1332,10 +1314,8 @@ class GoogleNamespace:
     ) -> RunResult[GoogleNewsData]:
         """Google News
 
-        Search Google News by keyword and get fresh articles (headlines, sources,
-        links, and publish times) as clean JSON.
-
-        Price: $0.00074 per request.
+        Search Google News by keyword and get recent news articles: headline,
+        source, link, and publish time.
 
         Example:
             res = client.google.news(gl="us", hl="en", query="openai")
@@ -1355,8 +1335,6 @@ class GoogleNamespace:
 
         Search Google Patents with title, patent number, inventor, assignee, key
         dates, and PDF link.
-
-        Price: $0.00085 per request.
 
         Example:
             res = client.google.patents(query="wireless charging")
@@ -1382,8 +1360,6 @@ class GoogleNamespace:
         per call whatever the number of links; a call usually answers in under 30
         seconds and can take about a minute.
 
-        Price: $0.0005 per request.
-
         Example:
             res = client.google.resolve_links(urls=["https://www.google.com/goto?url=CAESXAHEIkXX-k1JDF6Qm-ZU80RgctK1e1kdU0lHAgJ3GmEYXJNuaDgsSFU8mZVr16FAhiZU72RhtPVNfgRmzgSrpkhv_3XB4FyHiTxWRGeAJxe08-tV3aHUReJ4kC6m", "https://www.google.com/goto?url=CAESWwHEIkXXUR3b8PmwqSp-vpUo7COcGYqs-lcvqN4jG_We2j1tLsoCdGeHmqS3QgYaD-ZgCuRLp_DiuWLobg_oiXpEk7o6rEZVKMB7sLza0I6uWpYgj3_rJwO5POs"])
         """
@@ -1403,8 +1379,6 @@ class GoogleNamespace:
         Search Google Scholar for academic papers with title, authors, citation
         count, and PDF link.
 
-        Price: $0.00085 per request.
-
         Example:
             res = client.google.scholar(query="attention is all you need")
         """
@@ -1421,14 +1395,8 @@ class GoogleNamespace:
     ) -> RunResult[GoogleSearchData]:
         """Google Search
 
-        Run a Google web search and get the organic results (title, link, snippet,
-        position) as clean JSON. Returns about 10 results per call - Google stopped
-        honoring bulk result counts in September 2025, so a limit above 10 is
-        accepted but returns no more than a page. Send page 2, 3, ... to walk
-        further, or use google.search_100 for up to 100 ranked results in one call,
-        which is normally cheaper past roughly 20 results.
-
-        Price: $0.00044 per request.
+        Search Google and get the organic search results (SERP): title, link,
+        snippet, and position for each result, about 10 per page.
 
         Example:
             res = client.google.search(gl="us", hl="en", limit=10, query="best coffee maker")
@@ -1477,8 +1445,6 @@ class GoogleNamespace:
         so a call can take up to about five minutes - use google.search when you
         want the first page back in a second.
 
-        Price: $0.0018 per request.
-
         Example:
             res = client.google.search_100(gl="us", hl="en", query="best crm software")
         """
@@ -1502,8 +1468,6 @@ class GoogleNamespace:
         (worldwide when omitted) and the window with timeframe (the past 12 months
         when omitted); both are echoed in the response. Interest over time only, not
         related queries or regions.
-
-        Price: $0.002 per request.
 
         Example:
             res = client.google.trends(geo="US", keywords=["coffee", "tea"], timeframe="12m")
@@ -1530,8 +1494,6 @@ class GoogleNamespace:
         without enough searches are left out. Regions only, not interest over time
         or cities.
 
-        Price: $0.002 per request.
-
         Example:
             res = client.google.trends_regions(geo="US", keywords=["coffee"], timeframe="12m")
         """
@@ -1550,8 +1512,6 @@ class GoogleNamespace:
 
         Search Google for video results (YouTube and others) with title, link,
         thumbnail, and source.
-
-        Price: $0.00085 per request.
 
         Example:
             res = client.google.videos(gl="us", hl="en", query="lofi hip hop")
@@ -1580,8 +1540,6 @@ class AsyncGoogleNamespace:
         Mode composes the answer at search time, so repeat calls on one prompt can
         differ in wording and in which sources are cited.
 
-        Price: $0.002 per request.
-
         Example:
             res = client.google.ai_mode(prompt="What is AnyAPI at getanyapi.com, and what does it offer?")
         """
@@ -1602,8 +1560,6 @@ class AsyncGoogleNamespace:
         scrape, with every source Google listed. Google regenerates the overview per
         search, so the same prompt can return different wording and a different
         source list.
-
-        Price: $0.0015 per request.
 
         Example:
             res = client.google.ai_overview(prompt="How does photosynthesis work?")
@@ -1627,8 +1583,6 @@ class AsyncGoogleNamespace:
         that is what you receive. For the complete expanded overview with every
         source Google listed, use google.ai_overview.
 
-        Price: $0.0007 per request.
-
         Example:
             res = client.google.ai_overview_preview(prompt="How does photosynthesis work?")
         """
@@ -1647,8 +1601,6 @@ class AsyncGoogleNamespace:
 
         Get Google search autocomplete suggestions for a partial query (keyword
         ideas).
-
-        Price: $0.00085 per request.
 
         Example:
             res = client.google.autocomplete(query="best coff")
@@ -1669,8 +1621,6 @@ class AsyncGoogleNamespace:
         Run a Google Images search and get structured results: image URLs,
         dimensions, titles, and source pages.
 
-        Price: $0.00085 per request.
-
         Example:
             res = client.google.images(gl="us", hl="en", limit=5, query="golden retriever")
         """
@@ -1689,8 +1639,6 @@ class AsyncGoogleNamespace:
         apply links on every board that carries it, the posting details Google shows
         (posted, pay, job type, benefits), and the employer's ratings on review
         sites such as Glassdoor and Indeed when Google shows them.
-
-        Price: $0.00085 per request.
 
         Example:
             res = client.google.job(listingToken="gcb1.eyJ2IjoxLCJvcCI6Imdvb2dsZV9qb2JzX2xpc3RpbmciLCJzY29wZSI6InctN2lTM2lzV09LSUhqZTMwaVR5NkEiLCJxIjoicmVnaXN0ZXJlZCBudXJzZSIsImZjIjoiRXN3QkNvd0JRVXBwVkRSMFRGVnBlamxoVFdaQ2FVZHpiMWh4Y0cxVE1TMDBlV2c1UWxWSFZpMWpjelpYVmtOaFpUSjBXbmRQT0ZCQ01VWXlURFl5TWs0NFgyOVFTM1pEVjFSaU5VRkZhR1JzYTBGTU1IUnRPR0Z2V1ZaemFGUk5XRlJRVTFSU2JETkZSaTFOVUV4eVkwcDJTbGd0YkZWUlZXTktjMHhMYjBWdWFHWjFPRFpZUldoUFFtVnlaRk5tYlhVU0YzbHNYMU5oZEdvM1FYRmhjbWt0WjFBME9UTlJMVkZ6R2lKQlJITnlPV1pVV2pGS05XbENSMnRyUTJkelNqbGhkelpIVnkxT1RscE1NbU5CIiwiZWkiOiJ5bF9TYXRqN0FxYXJpLWdQNDkzUS1RcyIsImlkIjoiMFRHZ0p6WW1XT0drWFZCR0FBQUFBQT09IiwidmVkIjoiMmFoVUtFd2pZaUlQeGlMLVhBeFdtMVFJSEhlTXVOTDhRcDR3Q2VnUUlKUkFCIn0")
@@ -1712,8 +1660,6 @@ class AsyncGoogleNamespace:
         posting details Google shows (posted, pay, job type, benefits). Each listing
         carries a listingToken you can pass to google.job for employer ratings. Send
         nextCursor back as cursor to walk further pages.
-
-        Price: $0.00085 per request.
 
         Example:
             res = client.google.jobs(gl="us", hl="en", location="Chicago, IL", query="registered nurse")
@@ -1750,8 +1696,6 @@ class AsyncGoogleNamespace:
 
         Reverse image search: find web pages and visual matches for an image URL.
 
-        Price: $0.00085 per request.
-
         Example:
             res = client.google.lens(url="https://i.imgur.com/HBrB8p0.png")
         """
@@ -1773,8 +1717,6 @@ class AsyncGoogleNamespace:
         phone, star rating, review count, category, service area and Google profile
         link.
 
-        Price: $0.00085 per request.
-
         Example:
             res = client.google.local_services(limit=5, location="Denver, CO", query="plumber")
         """
@@ -1788,10 +1730,8 @@ class AsyncGoogleNamespace:
     ) -> RunResult[GoogleNewsData]:
         """Google News
 
-        Search Google News by keyword and get fresh articles (headlines, sources,
-        links, and publish times) as clean JSON.
-
-        Price: $0.00074 per request.
+        Search Google News by keyword and get recent news articles: headline,
+        source, link, and publish time.
 
         Example:
             res = client.google.news(gl="us", hl="en", query="openai")
@@ -1811,8 +1751,6 @@ class AsyncGoogleNamespace:
 
         Search Google Patents with title, patent number, inventor, assignee, key
         dates, and PDF link.
-
-        Price: $0.00085 per request.
 
         Example:
             res = client.google.patents(query="wireless charging")
@@ -1838,8 +1776,6 @@ class AsyncGoogleNamespace:
         per call whatever the number of links; a call usually answers in under 30
         seconds and can take about a minute.
 
-        Price: $0.0005 per request.
-
         Example:
             res = client.google.resolve_links(urls=["https://www.google.com/goto?url=CAESXAHEIkXX-k1JDF6Qm-ZU80RgctK1e1kdU0lHAgJ3GmEYXJNuaDgsSFU8mZVr16FAhiZU72RhtPVNfgRmzgSrpkhv_3XB4FyHiTxWRGeAJxe08-tV3aHUReJ4kC6m", "https://www.google.com/goto?url=CAESWwHEIkXXUR3b8PmwqSp-vpUo7COcGYqs-lcvqN4jG_We2j1tLsoCdGeHmqS3QgYaD-ZgCuRLp_DiuWLobg_oiXpEk7o6rEZVKMB7sLza0I6uWpYgj3_rJwO5POs"])
         """
@@ -1859,8 +1795,6 @@ class AsyncGoogleNamespace:
         Search Google Scholar for academic papers with title, authors, citation
         count, and PDF link.
 
-        Price: $0.00085 per request.
-
         Example:
             res = client.google.scholar(query="attention is all you need")
         """
@@ -1877,14 +1811,8 @@ class AsyncGoogleNamespace:
     ) -> RunResult[GoogleSearchData]:
         """Google Search
 
-        Run a Google web search and get the organic results (title, link, snippet,
-        position) as clean JSON. Returns about 10 results per call - Google stopped
-        honoring bulk result counts in September 2025, so a limit above 10 is
-        accepted but returns no more than a page. Send page 2, 3, ... to walk
-        further, or use google.search_100 for up to 100 ranked results in one call,
-        which is normally cheaper past roughly 20 results.
-
-        Price: $0.00044 per request.
+        Search Google and get the organic search results (SERP): title, link,
+        snippet, and position for each result, about 10 per page.
 
         Example:
             res = client.google.search(gl="us", hl="en", limit=10, query="best coffee maker")
@@ -1933,8 +1861,6 @@ class AsyncGoogleNamespace:
         so a call can take up to about five minutes - use google.search when you
         want the first page back in a second.
 
-        Price: $0.0018 per request.
-
         Example:
             res = client.google.search_100(gl="us", hl="en", query="best crm software")
         """
@@ -1958,8 +1884,6 @@ class AsyncGoogleNamespace:
         (worldwide when omitted) and the window with timeframe (the past 12 months
         when omitted); both are echoed in the response. Interest over time only, not
         related queries or regions.
-
-        Price: $0.002 per request.
 
         Example:
             res = client.google.trends(geo="US", keywords=["coffee", "tea"], timeframe="12m")
@@ -1986,8 +1910,6 @@ class AsyncGoogleNamespace:
         without enough searches are left out. Regions only, not interest over time
         or cities.
 
-        Price: $0.002 per request.
-
         Example:
             res = client.google.trends_regions(geo="US", keywords=["coffee"], timeframe="12m")
         """
@@ -2006,8 +1928,6 @@ class AsyncGoogleNamespace:
 
         Search Google for video results (YouTube and others) with title, link,
         thumbnail, and source.
-
-        Price: $0.00085 per request.
 
         Example:
             res = client.google.videos(gl="us", hl="en", query="lofi hip hop")

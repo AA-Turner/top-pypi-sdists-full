@@ -501,8 +501,6 @@ class AppstoreNamespace:
         title, developer, rating, price, version, description, screenshots, and
         more.
 
-        Price: $0.00085 per request.
-
         Example:
             res = client.appstore.app(appId="479516143", country="us")
         """
@@ -521,8 +519,6 @@ class AppstoreNamespace:
 
         Get App Store reviews for any iOS app by app ID, in any storefront country:
         ratings, titles, and review text.
-
-        Price: $0.0009 per request.
 
         Example:
             res = client.appstore.reviews(appId="389801252", country="us", limit=3)
@@ -567,8 +563,6 @@ class AppstoreNamespace:
         ID, title, developer, rating, ratings count, price, version, and more for
         each result.
 
-        Price: $0.00085 per request.
-
         Example:
             res = client.appstore.search(country="us", query="minecraft")
         """
@@ -596,8 +590,6 @@ class AsyncAppstoreNamespace:
         title, developer, rating, price, version, description, screenshots, and
         more.
 
-        Price: $0.00085 per request.
-
         Example:
             res = client.appstore.app(appId="479516143", country="us")
         """
@@ -616,8 +608,6 @@ class AsyncAppstoreNamespace:
 
         Get App Store reviews for any iOS app by app ID, in any storefront country:
         ratings, titles, and review text.
-
-        Price: $0.0009 per request.
 
         Example:
             res = client.appstore.reviews(appId="389801252", country="us", limit=3)
@@ -661,8 +651,6 @@ class AsyncAppstoreNamespace:
         Search the App Store for iOS apps by keyword, in any storefront country: app
         ID, title, developer, rating, ratings count, price, version, and more for
         each result.
-
-        Price: $0.00085 per request.
 
         Example:
             res = client.appstore.search(country="us", query="minecraft")

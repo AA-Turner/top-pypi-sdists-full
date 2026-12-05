@@ -99,14 +99,7 @@ impl BuildLockfile {
 
         // Deterministic compact digest (FNV-1a 64-bit). This is for reproducibility
         // drift detection, not cryptographic integrity.
-        const FNV_OFFSET_BASIS: u64 = 0xcbf29ce484222325;
-        const FNV_PRIME: u64 = 0x100000001b3;
-        let mut hash = FNV_OFFSET_BASIS;
-        for byte in canonical.as_bytes() {
-            hash ^= *byte as u64;
-            hash = hash.wrapping_mul(FNV_PRIME);
-        }
-        format!("{hash:016x}")
+        crate::session::fnv1a_64_hex(canonical.as_bytes())
     }
 
     pub(crate) fn ensure_descriptor_fingerprint_matches(&self, expected: &str) -> eyre::Result<()> {
@@ -163,11 +156,13 @@ impl BuildLockfile {
         Ok(())
     }
 
+    /// Look up the locked source for a plain `git:` node. Rejects entries with
+    /// hub provenance or a `subdir`: they were written while the node was a hub
+    /// node, a switch the descriptor fingerprint can't detect (#4182).
     pub fn get_source(&self, node_id: &NodeId, repo: &str) -> eyre::Result<GitSource> {
         let source = self
             .git_sources
             .get(node_id)
-            .cloned()
             .with_context(|| format!("no lockfile entry found for node `{node_id}`"))?;
         if source.repo != repo {
             eyre::bail!(
@@ -175,7 +170,14 @@ impl BuildLockfile {
                 source.repo
             );
         }
-        Ok(source)
+        if source.hub.is_some() || source.subdir.is_some() {
+            eyre::bail!(
+                "lockfile entry for node `{node_id}` was written for a hub node, \
+                 but the node is now a plain `git:` node. \
+                 regenerate with `dora build --write-lockfile`"
+            );
+        }
+        Ok(source.clone())
     }
 }
 
@@ -289,6 +291,44 @@ mod tests {
     }
 
     #[test]
+    fn get_source_rejects_hub_entry_for_plain_git_node() {
+        use dora_message::common::HubProvenance;
+
+        let repo = "https://example.com/repo";
+        let hub = Some(HubProvenance {
+            name: "dora-rs/dora-yolo".into(),
+            version: "0.5.0".into(),
+            manifest_digest: None,
+        });
+        let subdir_only = GitSource {
+            subdir: Some("node-hub/dora-yolo".into()),
+            ..source(repo, "abc123")
+        };
+        let hub_only = GitSource {
+            hub: hub.clone(),
+            ..source(repo, "abc123")
+        };
+        let hub_entry = GitSource {
+            hub,
+            ..subdir_only.clone()
+        };
+        for entry in [hub_entry, subdir_only, hub_only] {
+            let lockfile = BuildLockfile {
+                version: LOCKFILE_VERSION,
+                descriptor_fingerprint: Some("abc".into()),
+                git_sources: BTreeMap::from([("detector".parse().unwrap(), entry)]),
+                binary_sources: BTreeMap::new(),
+            };
+            let err = lockfile
+                .get_source(&"detector".parse().unwrap(), repo)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("hub node"), "{err}");
+            assert!(err.contains("--write-lockfile"), "{err}");
+        }
+    }
+
+    #[test]
     fn fingerprint_detects_source_graph_drift() {
         let mut before = BTreeMap::new();
         before.insert(
@@ -310,6 +350,17 @@ mod tests {
         let before_fp = BuildLockfile::fingerprint_descriptor_git_sources(&before);
         let after_fp = BuildLockfile::fingerprint_descriptor_git_sources(&after);
         assert_ne!(before_fp, after_fp);
+    }
+
+    /// The fingerprint is persisted in lockfiles: pin its exact value so a
+    /// change to the digest shows up as a test failure, not as spurious
+    /// "descriptor drift" in every existing lockfile.
+    #[test]
+    fn fingerprint_digest_is_stable() {
+        assert_eq!(
+            BuildLockfile::fingerprint_descriptor_git_sources(&BTreeMap::new()),
+            "3519056b2efa671e"
+        );
     }
 
     #[test]

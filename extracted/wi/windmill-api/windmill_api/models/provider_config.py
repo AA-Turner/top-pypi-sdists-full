@@ -15,7 +15,8 @@ class ProviderConfig:
 
     Attributes:
         kind (ProviderConfigKind): Supported AI provider types
-        resource (str): Resource reference in format '$res:{resource_path}' pointing to provider credentials
+        resource (str): Resource reference in format '$res:{resource_path}' pointing to provider credentials, or
+            '$ai_settings' to run on the models enabled in the workspace AI settings through the AI proxy
         model (str): Model identifier (e.g., 'gpt-4', 'claude-3-opus-20240229', 'gemini-pro')
         reasoning_effort (Union[Unset, str]): Provider-native reasoning effort token (e.g. 'low', 'high', 'none') for
             models that support extended thinking. Optional; unset leaves the provider default.

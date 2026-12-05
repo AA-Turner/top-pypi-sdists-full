@@ -245,37 +245,45 @@ def _stage_from_share(root: str, parent: str, directory: str, plan: Plan) -> tup
         logger.info("tkv kernel share MISS: %s (key %s) under %s", name, plan.key, root)
         _STAGE_REASON[directory] = "not on the share"
         return None
-    why = verify_entry(entry, name, plan.key)
-    if why is not None:
-        logger.warning(
-            "tkv kernel share: REFUSING %s at %s: %s. Building instead; this "
-            "costs one compile, never a binary built from other sources.",
-            name,
-            entry,
-            why,
-        )
-        _STAGE_REASON[directory] = f"refused: {why}"
-        return None
+    # Copied first and the copy verified: an intact copy proves the entry was
+    # intact when read, so each hit reads the share's binary once, not twice
+    # (once to verify the entry, once to copy it). Only a copy that fails is
+    # traced back to the entry, to tell a bad entry from a short read.
     tmp = tempfile.mkdtemp(prefix=f".{os.path.basename(directory)}.fetching-", dir=parent)
     try:
         binary = publish.artifact(entry, name)
-        for src in (
-            binary,
+        sidecars = (
             os.path.join(entry, name + SOURCES_SIDECAR),
             os.path.join(entry, name + BINARY_SIDECAR),
-        ):
-            shutil.copyfile(src, os.path.join(tmp, os.path.basename(src)))
-        # The copy is checked like the entry was: an NFS read cut short
-        # must not leave a truncated module in the local cache.
-        why = verify_entry(tmp, name, plan.key)
+        )
+        try:
+            if binary is None:
+                raise FileNotFoundError(entry)
+            for src in (binary, *sidecars):
+                shutil.copyfile(src, os.path.join(tmp, os.path.basename(src)))
+            why = verify_entry(tmp, name, plan.key)
+        except FileNotFoundError:
+            why = "a file of the entry is missing"
         if why is not None:
+            shutil.rmtree(tmp, ignore_errors=True)
+            bad = verify_entry(entry, name, plan.key)
+            if bad is not None:
+                logger.warning(
+                    "tkv kernel share: REFUSING %s at %s: %s. Building instead; this "
+                    "costs one compile, never a binary built from other sources.",
+                    name,
+                    entry,
+                    bad,
+                )
+                _STAGE_REASON[directory] = f"refused: {bad}"
+                return None
+            # The NFS read cut short must not leave a truncated module in the local cache.
             logger.warning(
                 "tkv kernel share: the copy of %s from %s is not intact (%s); building instead",
                 name,
                 entry,
                 why,
             )
-            shutil.rmtree(tmp, ignore_errors=True)
             _STAGE_REASON[directory] = f"copy not intact: {why}"
             return None
     except BaseException:
@@ -615,9 +623,8 @@ def _index_pp(root: str, plan: Plan, directory: str, entry_name: str) -> None:
         logger.info("tkv kernel share: could not index %s by preprocessed key", plan.module_name)
 
 
-def _plan_pp_key(root: str, plan: Plan, kwargs: dict) -> str | None:
-    "Get or compute the module's preprocessed key."
-    from tkv.kernels import _jit_pp
+def _plan_pp_key(root: str, plan: Plan, compute) -> str | None:
+    "Get the module's preprocessed key from the share's memo, or ``compute()`` it and memoise it."
     from tkv.kernels import _jit_publish as publish
 
     memo = os.path.join(
@@ -628,7 +635,7 @@ def _plan_pp_key(root: str, plan: Plan, kwargs: dict) -> str | None:
     known = _read(memo)
     if known and re.fullmatch(r"[0-9a-f]{16}", known):
         return known
-    ppk = _jit_pp.memo_pp_key(kwargs, plan.generation, plan.key)
+    ppk = compute()
     if ppk and not _read_only(root):
         try:
             parent = os.path.dirname(memo)
@@ -656,6 +663,79 @@ def _entry_key(entry_name: str) -> str:
     return entry_name.rsplit("-", 2)[1]
 
 
+def _pp_twin(root: str, plan: Plan, ppk: str) -> str | None:
+    """The share entry built from the preprocessed text ``ppk`` names, verified, or ``None``."""
+    module_name = plan.module_name
+    entry_name = _read(_pp_record(root, plan, ppk))
+    if not entry_name:
+        logger.info("tkv kernel share PP MISS: %s (pp key %s)", module_name, ppk)
+        return None
+    entry = os.path.join(root, _GEN_DIR, plan.generation, os.path.basename(entry_name))
+    why = verify_entry(entry, module_name, _entry_key(os.path.basename(entry)))
+    recorded = _read(os.path.join(entry, module_name + PP_SIDECAR))
+    if why is None and recorded is not None and recorded != ppk:
+        why = f"it records preprocessed key {recorded}, not {ppk}"
+    if why is not None:
+        logger.warning(
+            "tkv kernel share: REFUSING the preprocessed-key match %s for %s: %s. Building.",
+            entry,
+            module_name,
+            why,
+        )
+        return None
+    return entry
+
+
+def pp_copy(directory: str, module_name: str, compute, dest: str) -> bool:
+    """Copy the share's build of the same preprocessed text to ``dest`` instead of compiling it.
+
+    For a device-only module (tkv/kernels/_devmod.py) about to be compiled for ``directory``:
+    ``compute()`` returns its preprocessed key (``_jit_pp.device_pp_key``), memoised on the share
+    by content key. The key is kept for the publish either way, so the build that follows a miss
+    is indexed under it. A hit leaves a verified copy of the twin's binary at ``dest``; the caller
+    publishes it as its own build, under its own content key.
+    """
+    root = share_root()
+    if root is None or not tkv_flags().kernel_share_pp:
+        return False
+    with _LOCK:
+        plan = _PLANS.get(directory)
+    if plan is None or plan.module_name != module_name:
+        return False
+    try:
+        ppk = _plan_pp_key(root, plan, compute)
+        if not ppk:
+            return False
+        with _LOCK:
+            _PP_KEYS[directory] = ppk
+        entry = _pp_twin(root, plan, ppk)
+        if entry is None:
+            return False
+        from tkv.kernels import _jit_publish as publish
+
+        shutil.copyfile(publish.artifact(entry, module_name), dest)
+        if _sha256_file(dest) != _read(os.path.join(entry, module_name + BINARY_SIDECAR)):
+            logger.warning("tkv kernel share: the copy of %s is not intact; building", entry)
+            os.unlink(dest)
+            return False
+        if not _read_only(root):
+            with contextlib.suppress(OSError):
+                os.utime(entry, None)
+        logger.info(
+            "tkv kernel share PP HIT: %s (key %s) is the preprocessed text of %s",
+            module_name,
+            plan.key,
+            entry,
+        )
+        note_hit(module_name, plan, via=f"pp:{ppk}")
+        return True
+    except Exception as exc:  # noqa: BLE001 -- a share fault is a miss, never an outage
+        logger.warning("tkv kernel share: preprocessed lookup of %s failed (%s)", module_name, exc)
+        with contextlib.suppress(OSError):
+            os.unlink(dest)
+        return False
+
+
 def pp_fetch(directory: str, module_name: str, kwargs: dict) -> bool:
     "Fetch a build with matching preprocessed text from the share."
     root = share_root()
@@ -665,30 +745,17 @@ def pp_fetch(directory: str, module_name: str, kwargs: dict) -> bool:
         plan = _PLANS.get(directory)
     if plan is None or plan.module_name != module_name:
         return False
+    from tkv.kernels import _jit_pp
     from tkv.kernels import _jit_publish as publish
 
-    ppk = _plan_pp_key(root, plan, kwargs)
+    ppk = _plan_pp_key(root, plan, lambda: _jit_pp.memo_pp_key(kwargs, plan.generation, plan.key))
     if not ppk:
         return False
     with _LOCK:
         _PP_KEYS[directory] = ppk
     try:
-        entry_name = _read(_pp_record(root, plan, ppk))
-        if not entry_name:
-            logger.info("tkv kernel share PP MISS: %s (pp key %s)", module_name, ppk)
-            return False
-        entry = os.path.join(root, _GEN_DIR, plan.generation, os.path.basename(entry_name))
-        why = verify_entry(entry, module_name, _entry_key(os.path.basename(entry)))
-        recorded = _read(os.path.join(entry, module_name + PP_SIDECAR))
-        if why is None and recorded is not None and recorded != ppk:
-            why = f"it records preprocessed key {recorded}, not {ppk}"
-        if why is not None:
-            logger.warning(
-                "tkv kernel share: REFUSING the preprocessed-key match %s for %s: %s. Building.",
-                entry,
-                module_name,
-                why,
-            )
+        entry = _pp_twin(root, plan, ppk)
+        if entry is None:
             return False
         parent = os.path.dirname(directory.rstrip(os.sep))
         os.makedirs(parent, exist_ok=True)
@@ -750,7 +817,11 @@ def pp_backfill(directory: str, module_name: str, kwargs: dict) -> None:
         entry = _entry_dir(root, plan)
         if verify_entry(entry, module_name, plan.key) is not None:
             return
-        ppk = _plan_pp_key(root, plan, kwargs)
+        from tkv.kernels import _jit_pp
+
+        ppk = _plan_pp_key(
+            root, plan, lambda: _jit_pp.memo_pp_key(kwargs, plan.generation, plan.key)
+        )
         if not ppk:
             return
         recorded = _read(os.path.join(entry, module_name + PP_SIDECAR))

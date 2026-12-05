@@ -31,6 +31,8 @@ from PIL import Image, ImageColor, ImageDraw
 
 from ocrmypdf._concurrent import Executor
 from ocrmypdf._exec import unpaper
+from ocrmypdf._forms import refresh_appearances, warn_not_updated
+from ocrmypdf._iotarget import IOKind, IOTarget
 from ocrmypdf._jobcontext import PageContext, PdfContext
 from ocrmypdf._metadata import metadata_fixup, repair_docinfo_nuls
 from ocrmypdf._options import OcrOptions, PathOrIO, ProcessingMode, TaggedPdfMode
@@ -69,7 +71,7 @@ from ocrmypdf.pdfa import (
     get_pdf_save_settings as get_pdf_save_settings,  # re-exported
 )
 from ocrmypdf.pdfinfo import Colorspace, Encoding, FloatRect, Ink, PageInfo, PdfInfo
-from ocrmypdf.pdfinfo.info import PageResolutionProfile
+from ocrmypdf.pdfinfo.info import PageResolutionProfile, has_acroform
 from ocrmypdf.pluginspec import GhostscriptRasterDevice, OrientationConfidence
 
 try:
@@ -397,6 +399,23 @@ def validate_pdfinfo_options(context: PdfContext) -> None:
                     "(use --force-ocr or --mode force to force OCR; see also help "
                     "for --skip-text, --redo-ocr, and --mode)"
                 )
+
+
+def prepare_raster_source(context: PdfContext) -> None:
+    """Ensure that rasterized form fields show their current values.
+
+    PDFium draws fields from their values when a form asks for that, but
+    Ghostscript needs a copy of the file in which they are already drawn.
+    """
+    if context.options.rasterizer != 'ghostscript' or not context.pdfinfo.has_acroform:
+        return
+    with pikepdf.open(context.origin, conversion_mode='explicit') as pdf:
+        result = refresh_appearances(context.origin, pdf)
+        warn_not_updated(result)
+        if result.updated:
+            raster_source = context.get_path('raster_source.pdf')
+            pdf.save(raster_source)
+            context.raster_source = raster_source
 
 
 def _vector_page_dpi(pageinfo: PageInfo) -> int:
@@ -1183,12 +1202,30 @@ def convert_to_pdfa(input_pdf: Path, input_ps_stub: Path, context: PdfContext) -
         nonembedded = find_nonembedded_cid_fonts(pdf_file)
         if nonembedded:
             raise NonEmbeddedFontsError(nonembedded)
+        # Ghostscript's PDF/A conversion drops /AcroForm fields and widget
+        # annotations, leaving what their appearance streams draw. Warn rather
+        # than refuse, since PDF/A was requested explicitly. Force modes
+        # flatten the form on purpose.
+        if not options.is_force_mode and has_acroform(pdf_file):
+            log.warning(
+                "The input PDF contains an interactive form (/AcroForm). PDF/A "
+                "conversion will remove its fields, leaving a static picture "
+                "of the filled form. Use --output-type pdf to keep the "
+                "form fillable."
+            )
         # Ghostscript loses the Unicode meaning of glyph names in the simple
         # fonts it rewrites, unless it is given as /ToUnicode (issue #1297).
         added_tounicode = add_simple_font_tounicode(pdf_file)
         if added_tounicode:
             log.debug('Added /ToUnicode to %d font(s)', added_tounicode)
         modified = repair_docinfo_nuls(pdf_file) or bool(added_tounicode)
+        # Ghostscript draws fields as last saved, even if the form says that
+        # they need to be redrawn. Pages that were not rasterized keep their
+        # fields even in force modes.
+        refreshed = refresh_appearances(input_pdf, pdf_file)
+        warn_not_updated(refreshed)
+        if refreshed.updated:
+            modified = True
         # Ghostscript drops annotations without the Print flag, hyperlinks
         # included, when it converts to PDF/A. Unless Ghostscript was chosen,
         # speculative conversion has already reported hidden annotations.
@@ -1344,22 +1381,37 @@ def _ghostscript_pdfa_fallback(input_pdf: Path, context: PdfContext) -> Path | N
     return gs_out
 
 
-def _auto_keeps_regular_pdf(input_pdf: Path) -> bool:
+def _auto_keeps_regular_pdf(input_pdf: Path, context: PdfContext) -> bool:
     """Return True if 'auto' output type must not attempt PDF/A at all.
 
     Non-embedded CID fonts cannot be made PDF/A without Ghostscript font
-    substitution that corrupts CID/CJK text. Rather than risk an existing
-    text layer, 'auto' downgrades to a regular PDF (the same outcome as any
-    other case where best-effort PDF/A is not achievable).
+    substitution that corrupts CID/CJK text. An interactive form cannot be
+    made PDF/A without removing its fields, unless a force mode is flattening
+    the form on purpose. Rather than risk an existing text layer or form,
+    'auto' downgrades to a regular PDF (the same outcome as any other case
+    where best-effort PDF/A is not achievable).
+
+    Args:
+        input_pdf: The PDF that would be converted.
+        context: The PDF context, used to tell force mode from the others.
     """
     with pikepdf.open(input_pdf, conversion_mode='explicit') as pdf_file:
         nonembedded = find_nonembedded_cid_fonts(pdf_file)
+        interactive_form = not context.options.is_force_mode and has_acroform(pdf_file)
     if nonembedded:
         log.info(
             "Auto mode: input has non-embedded CID fonts (%s) that cannot be "
             "converted to PDF/A without corrupting the text; outputting a "
             "regular PDF. Use --output-type pdf to select this explicitly.",
             ', '.join(sorted(nonembedded)),
+        )
+        return True
+    if interactive_form:
+        log.info(
+            "Auto mode: input has an interactive form (/AcroForm) that PDF/A "
+            "conversion would remove; outputting a regular PDF. Use "
+            "--output-type pdf to keep the fields, or --force-ocr to flatten "
+            "the form on purpose.",
         )
         return True
     return False
@@ -1475,7 +1527,8 @@ def finish_output_pdf(
     - for 'auto', Ghostscript is best-effort, and a regular PDF is output if
       it is unavailable, fails, or is ruled out by ``--pdfa-backend internal``.
       Inputs with non-embedded CID fonts are output as regular PDF without
-      attempting PDF/A.
+      attempting PDF/A. Inputs with an interactive form are too, unless a
+      force mode is flattening the form.
 
     For 'auto', the output type achieved, 'pdfa' or 'pdf', is recorded as
     ``_actual_output_type`` in the options' ``extra_attrs``.
@@ -1512,7 +1565,7 @@ def finish_output_pdf(
             pdf, context, executor, pdfa_output_type, optimize_filename
         )
 
-    if auto and _auto_keeps_regular_pdf(input_pdf):
+    if auto and _auto_keeps_regular_pdf(input_pdf, context):
         return finish(None)
 
     speculative = try_speculative_pdfa(input_pdf, context)
@@ -1725,16 +1778,18 @@ def _replace_existing_file(input_stream: BinaryIO, output_file: Path) -> bool:
     return False
 
 
-def copy_final(input_file: Path, output_file: PathOrIO) -> None:
+def copy_final(input_file: Path, output_file: IOTarget | PathOrIO) -> None:
     """Copy the final temporary file to the output destination.
 
     Args:
         input_file: The intermediate input file to copy.
-        output_file: The output file to copy to.
+        output_file: Where to copy it: an :class:`IOTarget`, or an output
+            option value, where ``'-'`` means standard output.
     """
-    log.debug('%s -> %s', input_file, output_file)
+    destination = IOTarget.destination(output_file)
+    log.debug('%s -> %s', input_file, destination)
     with input_file.open('rb') as input_stream:
-        if output_file == '-':
+        if destination.kind is IOKind.STDOUT:
             fd = get_protected_stdout_fd()
             if fd is not None:
                 # Stdout protection is active: write to the preserved real
@@ -1747,8 +1802,8 @@ def copy_final(input_file: Path, output_file: PathOrIO) -> None:
                 # No protection installed (e.g. plain API use): legacy behavior.
                 copyfileobj(input_stream, sys.stdout.buffer)  # type: ignore[misc]
                 sys.stdout.flush()
-        elif hasattr(output_file, 'writable'):
-            output_stream = cast(BinaryIO, output_file)
+        elif destination.is_stream:
+            output_stream = cast(BinaryIO, destination.stream)
             copyfileobj(input_stream, output_stream)  # type: ignore[misc]
             with suppress(AttributeError):
                 output_stream.flush()
@@ -1756,9 +1811,8 @@ def copy_final(input_file: Path, output_file: PathOrIO) -> None:
             # At this point we overwrite the output_file specified by the user
             # use copyfileobj because then we use open() to create the file and
             # get the appropriate umask, ownership, etc.
-            # The `hasattr` check above already ruled out stream-like objects.
-            assert isinstance(output_file, str | bytes | os.PathLike)
-            output_path = Path(os.fsdecode(output_file))
+            assert destination.path is not None
+            output_path = destination.path
             if _replace_existing_file(input_stream, output_path):
                 return
             with output_path.open('w+b') as output_stream:

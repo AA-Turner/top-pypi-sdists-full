@@ -368,6 +368,9 @@ class OrderDirection(IntEnum):
         """
         ...
 
+    def to_csv(self) -> str:
+        ...
+
 
 class GroupOrderManager(System.Object):
     """Manager of a group of orders"""

@@ -32,7 +32,8 @@ from a2a.server.agent_execution.agent_executor import AgentExecutor
 from a2a.server.agent_execution.context import RequestContext
 from a2a.server.context import ServerCallContext
 from a2a.server.events.event_queue import EventQueue
-from a2a.server.request_handlers import DefaultRequestHandler
+from a2a.server.request_handlers import DefaultRequestHandler, validate_request_params
+from a2a.server.request_handlers.request_handler import validate
 from a2a.server.routes import create_agent_card_routes, create_jsonrpc_routes
 from a2a.server.tasks.inmemory_task_store import InMemoryTaskStore
 from google.protobuf.json_format import MessageToDict, ParseDict
@@ -49,6 +50,8 @@ from adcp.server.helpers import ResponseEnhancer, _apply_response_enhancer
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from a2a.server.agent_execution.active_task import ActiveTask
+    from a2a.server.events.event_queue import Event
     from a2a.server.request_handlers import RequestHandler
     from a2a.server.tasks.push_notification_config_store import (
         PushNotificationConfigStore,
@@ -60,7 +63,7 @@ if TYPE_CHECKING:
     from adcp.server.auth import BearerTokenAuth
     from adcp.server.serve import ContextFactory, SkillMiddleware
 
-from collections.abc import Awaitable, Callable  # noqa: E402
+from collections.abc import AsyncGenerator, Awaitable, Callable  # noqa: E402
 
 from adcp.validation.client_hooks import (  # noqa: E402
     SERVER_DEFAULT_VALIDATION,
@@ -158,9 +161,334 @@ def _get_decisioning_adcp_error_types() -> tuple[type[BaseException], ...]:
 
 _A2A_REQUEST_CONTEXT: ContextVar[Any | None] = ContextVar("adcp_a2a_request_context", default=None)
 _A2A_PARSED_REQUEST_SCOPE_KEY = "adcp.a2a_parsed_request"
+#: The AdCP operation the signature gate resolved from the raw body
+#: (security.mdx "Operation resolution over A2A", rule 3). The executor
+#: refuses to dispatch anything else.
+_A2A_RESOLVED_OPERATION_SCOPE_KEY = "adcp.a2a_resolved_operation"
+
+# ---------------------------------------------------------------------------
+# Operation resolution over A2A (AdCP 3.3 security.mdx, hardening at MUST)
+# ---------------------------------------------------------------------------
+
+A2A_MESSAGE_METHODS = frozenset(
+    {"message/send", "message/stream", "SendMessage", "SendStreamingMessage"}
+)
+"""JSON-RPC methods that carry an AdCP invocation (A2A 0.3 and 1.0 names).
+
+Matched by exact, case-sensitive equality: ``sendmessage`` is not one of them.
+"""
+
+# HTTP+JSON binding paths that carry a message (``POST …/message:send``).
+_A2A_HTTP_JSON_MESSAGE_SUFFIXES = ("/message:send", "/message:stream")
+
+# Member names the resolver reads at each level. An object carrying a case
+# variant of one of these (``Skill``, ``Parts``) is rejected, because some
+# decoders match member names case-insensitively and would read the variant.
+_ENVELOPE_MEMBERS = frozenset({"jsonrpc", "id", "method", "params"})
+_PARAMS_MEMBERS = frozenset({"message", "configuration", "metadata", "tenant"})
+_MESSAGE_MEMBERS = frozenset(
+    {
+        "kind",
+        "messageId",
+        "role",
+        "parts",
+        "metadata",
+        "extensions",
+        "referenceTaskIds",
+        "taskId",
+        "contextId",
+    }
+)
+_PART_MEMBERS = frozenset(
+    {"kind", "text", "data", "raw", "url", "file", "filename", "mediaType", "metadata"}
+)
+_DATA_MEMBERS = frozenset({"skill", "input", "parameters"})
 #: AdCP A2A profile (``a2a-profile-extension.mdx``). A request activates it by
 #: naming this URI in the ``A2A-Extensions`` service parameter.
 _ADCP_A2A_PROFILE_URI = "https://adcontextprotocol.org/extensions/adcp/v3"
+# A2A 1.0 Part content is a oneof of ``text``/``data``/``raw``/``url``; A2A 0.3
+# Parts carry ``text``/``data``/``file``. ``raw``/``url``/``file`` are FileParts.
+_PART_CONTENT_MEMBERS = ("text", "data", "raw", "url", "file")
+_FILE_PART_MEMBERS = frozenset({"raw", "url", "file"})
+
+
+class A2AOperationResolutionError(ValueError):
+    """An A2A request does not resolve to exactly one AdCP operation.
+
+    The signature gate answers this with ``request_body_malformed``. ``reason``
+    is a coarse, fixed string; no body bytes or member names are carried, so a
+    rejected request cannot push attacker-chosen bytes into logs.
+    """
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def _reject_case_variants(obj: dict[str, Any], recognized: frozenset[str]) -> None:
+    folded = {name.casefold(): name for name in recognized}
+    for key in obj:
+        if key not in recognized and key.casefold() in folded:
+            raise A2AOperationResolutionError("case_variant_member")
+
+
+def _resolve_message_skill(container: Any) -> str:
+    """Resolve the invocation ``skill`` from ``{"message": {...}, ...}``."""
+    if not isinstance(container, dict):
+        raise A2AOperationResolutionError("params_not_object")
+    _reject_case_variants(container, _PARAMS_MEMBERS)
+    message = container.get("message")
+    if not isinstance(message, dict):
+        raise A2AOperationResolutionError("message_not_object")
+    _reject_case_variants(message, _MESSAGE_MEMBERS)
+    parts = message.get("parts")
+    if not isinstance(parts, list):
+        raise A2AOperationResolutionError("parts_not_array")
+
+    invocation: Any = None
+    data_parts = 0
+    for part in parts:
+        if not isinstance(part, dict):
+            raise A2AOperationResolutionError("part_not_object")
+        _reject_case_variants(part, _PART_MEMBERS)
+        content = [name for name in _PART_CONTENT_MEMBERS if name in part]
+        if len(content) != 1:
+            raise A2AOperationResolutionError("part_content_count")
+        member = content[0]
+        if member in _FILE_PART_MEMBERS:
+            raise A2AOperationResolutionError("file_part")
+        if "kind" in part and part["kind"] != member:
+            raise A2AOperationResolutionError("part_kind_mismatch")
+        if member == "data":
+            data_parts += 1
+            invocation = part["data"]
+    if data_parts != 1:
+        raise A2AOperationResolutionError("data_part_count")
+    if not isinstance(invocation, dict):
+        raise A2AOperationResolutionError("data_not_object")
+    _reject_case_variants(invocation, _DATA_MEMBERS)
+    skill = invocation.get("skill")
+    if not isinstance(skill, str) or not skill:
+        raise A2AOperationResolutionError("skill_missing")
+    return skill
+
+
+def is_a2a_http_json_message_path(path: str) -> bool:
+    """True for the A2A HTTP+JSON message paths (``…/message:send`` / ``:stream``)."""
+    return path.endswith(_A2A_HTTP_JSON_MESSAGE_SUFFIXES)
+
+
+def resolve_a2a_operation(
+    payload: Any, *, http_json: bool = False
+) -> tuple[str | None, str | None]:
+    """Resolve the AdCP operation of a strictly parsed A2A request body.
+
+    Implements security.mdx "Operation resolution over A2A" including the
+    clauses that are MUST from AdCP 3.3. ``payload`` must come from a parser
+    that rejects duplicate object keys after string decoding
+    (:func:`adcp.signing._strict_json.parse_strict_json`); this function
+    checks shape only.
+
+    Returns ``(method, operation)``. ``method`` is the JSON-RPC method
+    (``None`` on the HTTP+JSON binding). ``operation`` is the ``skill`` of the
+    Message's sole DataPart for a message-carrying method or path, and
+    ``None`` for any other method (``tasks/cancel``, ``GetTask``, a variant
+    spelling such as ``sendmessage``), which matches only
+    ``protocol_methods_*``.
+
+    Raises :class:`A2AOperationResolutionError` when the request does not
+    resolve to exactly one operation: a batch or any other non-object body, a
+    missing or non-string ``method``, a case variant of a recognized member,
+    a Part with zero or several content members, a FilePart, a ``kind`` that
+    disagrees with the Part's content, zero or several DataParts, non-object
+    ``data``, or a missing, non-string, or empty ``skill``.
+    """
+    if isinstance(payload, list):
+        # This verifier does not accept JSON-RPC batches, so it rejects them.
+        raise A2AOperationResolutionError("batch")
+    if not isinstance(payload, dict):
+        raise A2AOperationResolutionError("body_not_object")
+    if http_json:
+        return None, _resolve_message_skill(payload)
+    _reject_case_variants(payload, _ENVELOPE_MEMBERS)
+    method = payload.get("method")
+    if not isinstance(method, str):
+        raise A2AOperationResolutionError("method_missing")
+    if method not in A2A_MESSAGE_METHODS:
+        return method, None
+    return method, _resolve_message_skill(payload.get("params"))
+
+
+# ---------------------------------------------------------------------------
+# Task-continuation binding
+# ---------------------------------------------------------------------------
+
+#: ``Task.metadata`` member recording the operation a task was created for and
+#: a digest of the principal that created it. A ``message.taskId`` request is
+#: refused before handler entry unless both match.
+_TASK_BINDING_METADATA_KEY = "adcp_task_binding"
+
+
+def _principal_key(call_context: ServerCallContext | None) -> str | None:
+    """Stable, non-reversible key for the authenticated caller, or ``None``.
+
+    An unauthenticated caller has no principal to bind, so a task it creates
+    cannot be continued at all.
+    """
+    import hashlib
+
+    user = getattr(call_context, "user", None)
+    if user is None or not getattr(user, "is_authenticated", False):
+        return None
+    name = getattr(user, "user_name", "") or ""
+    if not name:
+        return None
+    tenant = getattr(call_context, "tenant", "") or ""
+    digest = hashlib.sha256(f"{tenant}\x00{name}".encode()).hexdigest()
+    return f"sha256:{digest}"
+
+
+def _task_binding_metadata(
+    operation: str | None, call_context: ServerCallContext | None
+) -> dict[str, Any]:
+    binding: dict[str, Any] = {}
+    if operation:
+        binding["operation"] = operation
+    principal = _principal_key(call_context)
+    if principal is not None:
+        binding["principal"] = principal
+    return {_TASK_BINDING_METADATA_KEY: binding}
+
+
+def _task_binding(task: pb.Task) -> tuple[str | None, str | None]:
+    """``(operation, principal)`` recorded on ``task``; ``None`` where absent."""
+    if not task.HasField("metadata"):
+        return None, None
+    metadata: Any = MessageToDict(task.metadata)
+    binding = metadata.get(_TASK_BINDING_METADATA_KEY) if isinstance(metadata, dict) else None
+    if not isinstance(binding, dict):
+        return None, None
+    operation = binding.get("operation")
+    principal = binding.get("principal")
+    return (
+        operation if isinstance(operation, str) and operation else None,
+        principal if isinstance(principal, str) and principal else None,
+    )
+
+
+def _continuation_rejected() -> Exception:
+    from a2a.utils.errors import InvalidParamsError
+
+    # Raised before the active task is touched, so the original task's
+    # persisted state and result are left exactly as they were.
+    message = "Task continuation does not match the task's operation or principal"
+    return InvalidParamsError(
+        message=message,
+        data={
+            "adcp_error": {
+                "code": "INVALID_REQUEST",
+                "message": message,
+                "recovery": "correctable",
+            }
+        },
+    )
+
+
+class _OwnerCheckedRequestHandler(DefaultRequestHandler):
+    """Check persisted ownership before the SDK's globally indexed active tasks."""
+
+    async def _owned_active_task(self, task_id: str, context: ServerCallContext) -> ActiveTask:
+        from a2a.utils.errors import TaskNotFoundError
+
+        if await self.task_store.get(task_id, context) is None:
+            raise TaskNotFoundError
+        active: ActiveTask = await self._active_task_registry.get_or_create(
+            task_id, call_context=context, create_task_if_missing=False
+        )
+        # Check the exact object used below, after its last registry lookup.
+        # Cleanup can replace a global ID between awaits, and cancel replaces
+        # the active task's save context. Neither may transfer foreign work.
+        if not self._task_owner_matches(active, context):
+            raise TaskNotFoundError
+        return active
+
+    @staticmethod
+    def _task_owner_matches(active: ActiveTask, context: ServerCallContext) -> bool:
+        owner = active._task_manager._call_context
+        return owner.user.user_name == context.user.user_name and owner.tenant == context.tenant
+
+    async def _setup_active_task(
+        self, params: pb.SendMessageRequest, call_context: ServerCallContext
+    ) -> tuple[ActiveTask, RequestContext]:
+        from a2a.utils.errors import TaskNotFoundError
+
+        if params.message.task_id:
+            await self._check_continuation_binding(params, call_context)
+        active, request = await super()._setup_active_task(params, call_context)
+        # An existing same-ID row in the caller's partition cannot retarget
+        # the foreign active task, including its persistence/owner context.
+        if not self._task_owner_matches(active, call_context):
+            raise TaskNotFoundError
+        return active, request
+
+    async def _check_continuation_binding(
+        self, params: pb.SendMessageRequest, call_context: ServerCallContext
+    ) -> None:
+        """Task-continuation binding (AdCP 3.3 security.mdx, hardening at MUST).
+
+        A ``message.taskId`` request is refused before handler entry unless
+        its resolved operation equals the operation the task was created for
+        and the caller is the principal that created it. A task with no
+        recorded principal (created outside this executor, or by an
+        unauthenticated caller) cannot be continued. A principal mismatch is
+        answered as task-not-found; an operation mismatch as
+        ``INVALID_REQUEST``.
+        """
+        from a2a.utils.errors import TaskNotFoundError
+
+        task = await self.task_store.get(params.message.task_id, call_context)
+        if task is None:
+            raise TaskNotFoundError
+        bound_operation, bound_principal = _task_binding(task)
+        executor = self.agent_executor
+        operation = (
+            executor._continuation_operation(params, call_context)
+            if isinstance(executor, ADCPAgentExecutor)
+            else None
+        )
+        if bound_principal is None or _principal_key(call_context) != bound_principal:
+            # Answered exactly like a missing or foreign task, so a caller
+            # cannot probe for tasks it does not own.
+            logger.info("a2a task continuation rejected", extra={"reason": "principal_mismatch"})
+            raise TaskNotFoundError
+        if bound_operation is None or operation != bound_operation:
+            logger.info("a2a task continuation rejected", extra={"reason": "operation_mismatch"})
+            raise _continuation_rejected()
+
+    @validate_request_params
+    async def on_cancel_task(
+        self, params: pb.CancelTaskRequest, context: ServerCallContext
+    ) -> pb.Task | None:
+        from a2a.utils.errors import InvalidParamsError, TaskNotCancelableError
+
+        try:
+            active = await self._owned_active_task(params.id, context)
+            result = await active.cancel(context)
+        except InvalidParamsError as exc:
+            raise TaskNotCancelableError from exc
+        return result
+
+    @validate_request_params
+    @validate(
+        lambda self: self._agent_card.capabilities.streaming,
+        "Streaming is not supported by the agent",
+    )
+    async def on_subscribe_to_task(
+        self, params: pb.SubscribeToTaskRequest, context: ServerCallContext
+    ) -> AsyncGenerator[Event, None]:
+        active = await self._owned_active_task(params.id, context)
+        async for event in active.subscribe(include_initial_task=True):
+            yield event
 
 
 class _A2ARequestContextMiddleware:
@@ -237,6 +565,15 @@ class _A2ARequestContextMiddleware:
             _A2A_REQUEST_CONTEXT.reset(token)
 
 
+def _gate_resolved_operation() -> str | None:
+    """The operation the signature gate resolved for this request, if it ran."""
+    request = _A2A_REQUEST_CONTEXT.get()
+    if request is None:
+        return None
+    resolved = request.scope.get(_A2A_RESOLVED_OPERATION_SCOPE_KEY)
+    return resolved if isinstance(resolved, str) else None
+
+
 def _part_data_dict(part: pb.Part) -> dict[str, Any] | None:
     """Return the dict payload of a Part if it carries a ``data`` oneof, else None.
 
@@ -280,9 +617,9 @@ def _invocation_arguments(data: dict[str, Any]) -> dict[str, Any]:
     key is present, so a caller that does not activate the AdCP A2A profile
     (A2A 0.x clients, earlier SDKs) is dispatched exactly as before; otherwise
     the profile's ``input`` member is read. The executor refuses a
-    profile-activated request that carries both members, and logs a
-    deprecation warning for one that carries only ``parameters``
-    (:func:`_profile_invocation_violation`). The choice depends only on the
+    profile-activated request that carries ``parameters`` at all
+    (:func:`_profile_invocation_violation`), so every request it accepts under
+    the profile is dispatched from ``input``. The choice depends only on the
     invocation object, so the auth and signing middleware, which parse without
     the request headers, see the same arguments as dispatch.
     """
@@ -296,11 +633,9 @@ def _profile_invocation_violation(context: RequestContext) -> str | None:
     Under the AdCP A2A profile a Message carries exactly one DataPart whose
     object has an object ``input``. ``parameters`` "is not an alias for
     ``input``", and the agent "MUST reject the invocation rather than choose
-    among ambiguous inputs". On 9.x only ``both_members`` is refused, since
-    no compliant client sends it; every other reason is a shape 9.x has
-    always dispatched, so it is logged as deprecated and still dispatched.
-    10.x refuses them all. A request that does not activate the profile
-    returns ``None`` and keeps the legacy shapes.
+    among ambiguous inputs" — so ``parameters``, alone or beside ``input``,
+    is refused. A request that does not activate the profile returns ``None``
+    and keeps the legacy shapes.
 
     The profile is activated by the ``A2A-Extensions`` service parameter; the
     Message's own ``extensions`` list naming the URI counts too. Member names
@@ -324,7 +659,7 @@ def _profile_invocation_violation(context: RequestContext) -> str | None:
         return "data_not_object"
     fields = data[0].struct_value.fields
     if "parameters" in fields:
-        return "both_members" if "input" in fields else "parameters_member"
+        return "parameters_member"
     if "input" not in fields or fields["input"].WhichOneof("kind") != "struct_value":
         return "input_missing"
     return None
@@ -438,10 +773,8 @@ class ADCPAgentExecutor(AgentExecutor):
         Part(data={"skill": "get_products", "parameters": {...}})
 
     A request that activates the profile (``A2A-Extensions`` names
-    ``https://adcontextprotocol.org/extensions/adcp/v3``) should use ``input``.
-    One carrying both members is refused before handler entry; one carrying
-    only ``parameters`` is dispatched with a deprecation warning (adcp 10
-    refuses it).
+    ``https://adcontextprotocol.org/extensions/adcp/v3``) must use ``input``;
+    one carrying ``parameters`` is refused before handler entry.
     """
 
     def __init__(
@@ -480,17 +813,26 @@ class ADCPAgentExecutor(AgentExecutor):
         # TestControllerStore; otherwise we would advertise a skill
         # backed only by the handler's not-supported stub.
         resolved_adcp_version = _resolve_handler_adcp_version(handler, None)
-        from adcp.server.version_policy import resolve_supported_versions
+        from adcp.server.version_policy import (
+            default_adcp_version,
+            resolve_application_adcp_version,
+            resolve_supported_versions,
+        )
 
         supported_versions = resolve_supported_versions(
             supported_versions, handler=handler, adcp_version=resolved_adcp_version
         )
         self._supported_versions = supported_versions
         self._default_adcp_version = resolved_adcp_version
+        self._application_adcp_version = resolve_application_adcp_version(
+            handler, adcp_version=resolved_adcp_version, supported_versions=supported_versions
+        )
+        # Discovery describes the release the handlers run on: the pin, else
+        # the newest of ``supported_versions``, else the packaged release.
         tool_defs = get_tools_for_handler(
             handler,
             advertise_all=advertise_all,
-            adcp_version=resolved_adcp_version,
+            adcp_version=default_adcp_version(resolved_adcp_version, supported_versions),
         )
         for tool_def in tool_defs:
             name = tool_def["name"]
@@ -505,6 +847,7 @@ class ADCPAgentExecutor(AgentExecutor):
                 default_unnegotiated_adcp_version=resolved_adcp_version,
                 response_enhancer=response_enhancer,
                 supported_versions=supported_versions,
+                adcp_version=resolved_adcp_version,
             )
 
         if test_controller is not None:
@@ -525,6 +868,9 @@ class ADCPAgentExecutor(AgentExecutor):
         ``comply_test_controller`` skill. See #227.
         """
 
+        from adcp.server.test_controller import check_test_controller_store
+
+        check_test_controller_store(store)
         resolver = self._test_controller_account_resolver
         response_enhancer = self._response_enhancer
 
@@ -537,10 +883,14 @@ class ADCPAgentExecutor(AgentExecutor):
                 "comply_test_controller",
                 params,
                 self._supported_versions,
-                default=self._default_adcp_version,
+                # An omitted envelope is served as the application release,
+                # as for every other skill.
+                default=self._default_adcp_version or self._application_adcp_version,
             )
-            if context is not None and version is not None:
-                context.resolved_adcp_version = version
+            if context is not None:
+                context.application_adcp_version = self._application_adcp_version
+                if version is not None:
+                    context.resolved_adcp_version = version
             result = await _handle_test_controller(
                 store,
                 params,
@@ -571,11 +921,32 @@ class ADCPAgentExecutor(AgentExecutor):
         """Execute an ADCP skill from an incoming A2A message."""
         skill_name, params = self._parse_request(context)
 
+        resolved = _gate_resolved_operation()
+        if resolved is not None and skill_name != resolved:
+            # Rule 3 ("one source, three uses"): the dispatcher must not run
+            # an operation other than the one the signature gate matched
+            # against its lists. Reject before handler entry.
+            from adcp.decisioning.types import AdcpError
+
+            logger.info("a2a dispatch rejected", extra={"reason": "operation_mismatch"})
+            await self._send_adcp_error(
+                event_queue,
+                context,
+                AdcpError(
+                    "INVALID_REQUEST",
+                    message="Message does not resolve to the operation the gate resolved",
+                    recovery="correctable",
+                ),
+                params,
+                skill_name=resolved,
+            )
+            return
+
         violation = _profile_invocation_violation(context) if self._message_parser is None else None
-        if violation == "both_members":
-            # Activated with both members is ambiguous: refuse before handler
-            # entry. Nothing is echoed: echoing ``context`` from either member
-            # would choose between them.
+        if violation is not None:
+            # The AdCP A2A profile refuses an ambiguous or legacy-shaped
+            # activated invocation before handler entry. Nothing is echoed:
+            # echoing ``context`` from either member would choose between them.
             from adcp.decisioning.types import AdcpError
 
             logger.info("a2a dispatch rejected", extra={"reason": violation})
@@ -593,23 +964,15 @@ class ADCPAgentExecutor(AgentExecutor):
                 skill_name=skill_name or "",
             )
             return
-        if violation is not None:
-            # 9.x has always dispatched these shapes; keep doing so in a patch
-            # release. 10.x refuses them as the profile requires.
-            logger.warning(
-                "Deprecated A2A invocation (%s): a request that activates the AdCP A2A "
-                "profile must carry exactly one DataPart with an `input` object and no "
-                "`parameters` (`parameters` is not an alias for `input`). Dispatched for "
-                "compatibility; adcp 10 refuses it.",
-                violation,
-            )
 
         if skill_name is None:
             await self._send_error(event_queue, context, "No skill specified in message")
             return
 
         if skill_name not in self._tool_callers:
-            await self._send_error(event_queue, context, f"Unknown skill: {skill_name}", params)
+            await self._send_error(
+                event_queue, context, f"Unknown skill: {skill_name}", params, skill_name=skill_name
+            )
             return
 
         tool_context = self._build_tool_context(skill_name, context)
@@ -643,7 +1006,11 @@ class ADCPAgentExecutor(AgentExecutor):
         except Exception:
             logger.exception("Error executing skill %s", skill_name)
             await self._send_error(
-                event_queue, context, f"Skill execution failed: {skill_name}", params
+                event_queue,
+                context,
+                f"Skill execution failed: {skill_name}",
+                params,
+                skill_name=skill_name,
             )
 
     async def _dispatch_with_middleware(
@@ -733,16 +1100,40 @@ class ADCPAgentExecutor(AgentExecutor):
 
     async def cancel(self, context: RequestContext, event_queue: EventQueue) -> None:
         """ADCP operations are synchronous; cancellation sets state to canceled."""
-        event = _make_task(
-            context,
-            state=pb.TaskState.TASK_STATE_CANCELED,
-            message="Task canceled",
+        event = pb.TaskStatusUpdateEvent(
+            task_id=context.task_id or str(uuid4()),
+            context_id=context.context_id or str(uuid4()),
+            status=pb.TaskStatus(state=pb.TaskState.TASK_STATE_CANCELED),
         )
         await event_queue.enqueue_event(event)
 
     # ------------------------------------------------------------------
     # Message parsing
     # ------------------------------------------------------------------
+
+    def _continuation_operation(
+        self, params: pb.SendMessageRequest, call_context: ServerCallContext
+    ) -> str | None:
+        """The operation a ``message.taskId`` request would dispatch, or ``None``.
+
+        Parses with the same parser :meth:`execute` uses and caches the result
+        on the request scope, so a stateful parser still runs once. When the
+        signature gate resolved an operation the two must agree; otherwise the
+        continuation is unresolvable (``None``) and is refused.
+        """
+        context = RequestContext(call_context=call_context, request=params)
+        try:
+            skill, parsed_params = self._parse_request(context)
+        except Exception:
+            logger.info("a2a continuation parse rejected", extra={"reason": "invalid_message"})
+            return None
+        request = _A2A_REQUEST_CONTEXT.get()
+        if request is not None and skill is not None:
+            request.scope.setdefault(_A2A_PARSED_REQUEST_SCOPE_KEY, (skill, parsed_params))
+        resolved = _gate_resolved_operation()
+        if resolved is not None and skill != resolved:
+            return None
+        return skill
 
     def _parse_request(self, context: RequestContext) -> tuple[str | None, dict[str, Any]]:
         """Extract skill name and parameters from the A2A message.
@@ -872,6 +1263,7 @@ class ADCPAgentExecutor(AgentExecutor):
             state=pb.TaskState.TASK_STATE_COMPLETED,
             data=data,
             message=f"Completed {skill_name}",
+            operation=skill_name,
         )
         await event_queue.enqueue_event(task)
 
@@ -881,6 +1273,8 @@ class ADCPAgentExecutor(AgentExecutor):
         context: RequestContext,
         error_msg: str,
         params: dict[str, Any] | None = None,
+        *,
+        skill_name: str | None = None,
     ) -> None:
         """Publish a failed task for a failure with no AdCP error envelope.
 
@@ -900,6 +1294,7 @@ class ADCPAgentExecutor(AgentExecutor):
             state=pb.TaskState.TASK_STATE_FAILED,
             data=data or None,
             message=error_msg,
+            operation=skill_name,
         )
         await event_queue.enqueue_event(task)
 
@@ -938,7 +1333,11 @@ class ADCPAgentExecutor(AgentExecutor):
         # Lazy import — ``translate.py`` pulls in heavier server deps
         # (mcp.types) which the A2A module doesn't otherwise need.
         from adcp.server.helpers import inject_context
-        from adcp.server.translate import _extract_structured_fields, _payload_errors
+        from adcp.server.translate import (
+            _extract_structured_fields,
+            _mutation_outcome,
+            _payload_errors,
+        )
 
         code, message, recovery, field, suggestion, details, _errors = _extract_structured_fields(
             exc
@@ -957,6 +1356,9 @@ class ADCPAgentExecutor(AgentExecutor):
         retry_after = getattr(exc, "retry_after", None)
         if retry_after is not None:
             adcp_error["retry_after"] = retry_after
+        mutation_outcome = _mutation_outcome(exc)
+        if mutation_outcome is not None:
+            adcp_error["mutation_outcome"] = mutation_outcome
         if details:
             adcp_error["details"] = dict(details)
 
@@ -981,6 +1383,7 @@ class ADCPAgentExecutor(AgentExecutor):
             state=pb.TaskState.TASK_STATE_FAILED,
             data=data,
             message=message,
+            operation=skill_name or None,
         )
         await event_queue.enqueue_event(task)
 
@@ -1034,8 +1437,14 @@ def _make_task(
     state: int,
     data: dict[str, Any] | None = None,
     message: str | None = None,
+    operation: str | None = None,
 ) -> pb.Task:
-    """Build an a2a Task event from context and result data."""
+    """Build an a2a Task event from context and result data.
+
+    The task's metadata records ``operation`` and a digest of the creating
+    principal, which a later ``message.taskId`` continuation must match
+    (see :meth:`_OwnerCheckedRequestHandler._check_continuation_binding`).
+    """
     parts: list[pb.Part] = []
     if data is not None:
         parts.append(_make_data_part(data))
@@ -1051,12 +1460,16 @@ def _make_task(
             )
         )
 
-    return pb.Task(
+    task = pb.Task(
         id=context.task_id or str(uuid4()),
         context_id=context.context_id or str(uuid4()),
         status=pb.TaskStatus(state=state),  # type: ignore[arg-type]
         artifacts=artifacts,
     )
+    binding = _task_binding_metadata(operation, getattr(context, "call_context", None))
+    if binding[_TASK_BINDING_METADATA_KEY]:
+        ParseDict(binding, task.metadata)
+    return task
 
 
 # ------------------------------------------------------------------
@@ -1443,7 +1856,7 @@ def create_a2a_server(
             wire shapes. The default parser handles a DataPart carrying
             ``{"skill": ..., "input": ...}`` or the legacy
             ``{"skill": ..., "parameters": ...}`` plus a TextPart JSON
-            fallback, and the executor checks the AdCP A2A profile's
+            fallback, and the executor enforces the AdCP A2A profile's
             invocation shape on requests that activate it. A custom parser
             owns its wire shapes, so that check is skipped. Supply this to
             accept JSON-RPC 2.0 message bodies,
@@ -1632,7 +2045,7 @@ def create_a2a_server(
             # DefaultRequestHandler stores push_config_store verbatim and
             # treats None as "push-notif unsupported". Passing None is the
             # correct default; sellers opt in by wiring a store.
-            _rpc_handler: RequestHandler = DefaultRequestHandler(
+            _rpc_handler: RequestHandler = _OwnerCheckedRequestHandler(
                 agent_executor=executor,
                 task_store=task_store,
                 agent_card=fallback_card,
@@ -1682,7 +2095,7 @@ def create_a2a_server(
             # None as "push-notif endpoints unsupported" (UnsupportedOperationError
             # on tasks/pushNotificationConfig/*). Passing None is the correct
             # default; sellers opt in by wiring a store.
-            _rpc_handler = DefaultRequestHandler(
+            _rpc_handler = _OwnerCheckedRequestHandler(
                 agent_executor=executor,
                 task_store=task_store,
                 agent_card=agent_card,

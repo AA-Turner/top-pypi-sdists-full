@@ -2,63 +2,77 @@ name: Test
 
 on: [push, pull_request]
 
+permissions:
+  contents: read
+
 jobs:
-  build:
-    name: build (Python ${{ matrix.python-version }}, Django ${{ matrix.django-version }})
+  envs:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ['3.9', '3.10', '3.11', '3.12', '3.13', 'pypy-3.10']
-        django-version: ['4.1', '4.2', '5.0', '5.1', '5.2', 'main']
-        exclude:
-          - python-version: '3.9'
-            django-version: '5.0'
-          - python-version: '3.9'
-            django-version: '5.1'
-          - python-version: '3.9'
-            django-version: '5.2'
-          - python-version: '3.9'
-            django-version: 'main'
-          - python-version: 'pypy-3.10'
-            django-version: '4.1'
-          - python-version: 'pypy-3.10'
-            django-version: '4.2'
-          - python-version: 'pypy-3.10'
-            django-version: '5.0'
-          - python-version: 'pypy-3.10'
-            django-version: '5.1'
-          - python-version: 'pypy-3.10'
-            django-version: '5.2'
-          - python-version: 'pypy-3.10'
-            django-version: 'main'
-          - python-version: '3.12'
-            django-version: '4.1'
-          - python-version: '3.13'
-            django-version: '4.1'
-          - python-version: '3.13'
-            django-version: '4.2'
-          - python-version: '3.13'
-            django-version: '5.0'
-          - python-version: '3.13'
-            django-version: '5.1'
+    outputs:
+      matrix: ${{ steps.envs.outputs.matrix }}
 
     steps:
-    - uses: actions/checkout@v4
-    - uses: actions/setup-java@v4
+    - uses: actions/checkout@v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: List tox environments
+      id: envs
+      shell: python
+      run: |
+        import json, os, re, subprocess
+
+        envs = subprocess.check_output(
+            ["pipx", "run", "tox", "list", "--no-desc", "-d"],
+            text=True,
+        ).split()
+        include = []
+
+        for env in envs:
+            m = re.match(r"py(\d)(\d+)-", env)
+
+            if m:
+                python = f"{m[1]}.{m[2]}"
+            elif env.startswith("pypy3"):
+                python = "pypy-3.12"
+            else:
+                # The docs env uses basepython = python3.14.
+                python = "3.14"
+
+            include.append({"tox-env": env, "python-version": python})
+
+        with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+            f.write(f"matrix={json.dumps({'include': include})}\n")
+
+  build:
+    name: build (${{ matrix.tox-env }})
+    needs: envs
+    runs-on: ubuntu-24.04
+
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.envs.outputs.matrix) }}
+
+    steps:
+    - uses: actions/checkout@v7.0.1
+      with:
+        persist-credentials: false
+
+    - uses: actions/setup-java@v6.3.0
       with:
         distribution: 'temurin'
         java-version: '21'
 
     - name: Set up Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v7.1.0
       with:
         python-version: ${{ matrix.python-version }}
+        allow-prereleases: true
 
     - name: Set up Node
-      uses: actions/setup-node@v4
+      uses: actions/setup-node@v7.1.0
       with:
-        node-version: '16'
+        node-version: 26
 
     - name: Install Node dependencies
       run: npm install
@@ -68,7 +82,7 @@ jobs:
       run: echo "dir=$(pip cache dir)" >> $GITHUB_OUTPUT
 
     - name: Cache
-      uses: actions/cache@v4
+      uses: actions/cache@v6.1.0
       with:
         path: ${{ steps.pip-cache.outputs.dir }}
         key:
@@ -83,18 +97,26 @@ jobs:
 
     - name: Tox tests
       run: |
-        tox -v
+        python -m tox -v -e "$TOX_ENV"
       env:
-        DJANGO: ${{ matrix.django-version }}
+        TOX_ENV: ${{ matrix.tox-env }}
 
     - name: Upload coverage
-      uses: codecov/codecov-action@v5
+      if: always()
+      uses: codecov/codecov-action@v7.1.1
       with:
         name: Python ${{ matrix.python-version }}
+        token: ${{ secrets.CODECOV_TOKEN }}
 
-  ruff:
+  lint:
     runs-on: ubuntu-latest
+
     steps:
-    - uses: actions/checkout@v4
-    - run: pip install --user ruff==0.12.5
-    - run: ruff check . --extend-select=C4,C9,I,PLC,PLE,PLR,U --ignore=C414,I001,PLR0913,UP007,UP032 --target-version=py39
+    - uses: actions/checkout@v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Ruff
+      uses: astral-sh/ruff-action@v4.1.0
+    - name: Typos
+      uses: crate-ci/typos@v1.52.2

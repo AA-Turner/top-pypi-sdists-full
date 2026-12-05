@@ -3,7 +3,7 @@
 //! cases run through the public API in
 //! `tests/xlsx_source_recalculate_spills.rs`.
 use super::super::{
-    PhaseClock, XlsxRecalculateOptions, admit_source, apply_patches, evaluate,
+    PhaseClock, XlsxRecalculateOptions, admit_source, apply_patches, clock_instant, evaluate,
     geometry::BindingRequest, ingest_source, plan_spill_publication, publish,
     recalculate_xlsx_bytes,
 };
@@ -30,8 +30,9 @@ fn hidden_row_guard_only_reconstructs_reducer_formulas() {
         ("_XLL._XLWS._XLFN.SUBTOTAL(109,A1:A2)", 1, true),
         ("FOO.SUBTOTAL(9,A1:A2)", 1, true),
     ] {
+        // Use a collapsed outline (unprovable hidden row) to exercise the visibility guard.
         let rows = format!(
-            "<row r=\"1\"><c r=\"A1\"><v>2</v></c><c r=\"B1\"><f>{formula}</f><v>99</v></c><c r=\"C1\"><f>B1+1</f><v>99</v></c></row><row r=\"2\" hidden=\"1\"><c r=\"A2\"><v>3</v></c></row><row r=\"3\"><c r=\"A3\"><v>4</v></c></row>"
+            "<row r=\"1\"><c r=\"A1\"><v>2</v></c><c r=\"B1\"><f>{formula}</f><v>99</v></c><c r=\"C1\"><f>B1+1</f><v>99</v></c></row><row r=\"2\" outlineLevel=\"1\"><c r=\"A2\"><v>3</v></c></row><row r=\"3\" collapsed=\"1\"><c r=\"A3\"><v>4</v></c></row>"
         );
         take_inspections();
         let result =
@@ -47,8 +48,9 @@ fn hidden_row_guard_only_reconstructs_reducer_formulas() {
 
 #[test]
 fn deferred_hidden_reducers_keep_the_existing_refusal() {
-    let rows = "<row r=\"1\"><c r=\"A1\"><v>2</v></c><c r=\"B1\"><f>SUBTOTAL(9,A1:A2)</f><v>99</v></c></row><row r=\"2\" hidden=\"1\"><c r=\"A2\"><v>3</v></c></row>";
-    let bytes = pack(&package("A1:B2", rows, ""));
+    // Unprovable collapsed outline still refuses even with deferred graph building.
+    let rows = "<row r=\"1\"><c r=\"A1\"><v>2</v></c><c r=\"B1\"><f>SUBTOTAL(9,A1:A2)</f><v>99</v></c></row><row r=\"2\" outlineLevel=\"1\"><c r=\"A2\"><v>3</v></c></row><row r=\"3\" collapsed=\"1\"><c r=\"A3\"><v>4</v></c></row>";
+    let bytes = pack(&package("A1:B3", rows, ""));
     let mut options = XlsxRecalculateOptions::default();
     options.eval_config.defer_graph_building = true;
     let error = recalculate_xlsx_bytes(&bytes, options)
@@ -58,6 +60,20 @@ fn deferred_hidden_reducers_keep_the_existing_refusal() {
         error.contains("hidden row") && error.contains("B1"),
         "{error}"
     );
+
+    // Explicit `<row hidden="1">` hydrates cleanly under deferred graph building too.
+    let explicit_rows = "<row r=\"1\"><c r=\"A1\"><v>2</v></c><c r=\"B1\"><f>SUBTOTAL(109,A1:A2)</f><v>99</v></c></row><row r=\"2\" hidden=\"1\"><c r=\"A2\"><v>3</v></c></row>";
+    let explicit_bytes = pack(&package("A1:B2", explicit_rows, ""));
+    let mut options = XlsxRecalculateOptions::default();
+    options.eval_config.defer_graph_building = true;
+    let out = recalculate_xlsx_bytes(&explicit_bytes, options).unwrap();
+    let mut zip = zip::ZipArchive::new(Cursor::new(&out.bytes)).unwrap();
+    let mut sheet_xml = String::new();
+    zip.by_name(SHEET)
+        .unwrap()
+        .read_to_string(&mut sheet_xml)
+        .unwrap();
+    assert!(sheet_xml.contains("<v>2</v>"), "{sheet_xml}");
 }
 
 fn sheet_xml(bytes: &[u8]) -> String {
@@ -102,7 +118,7 @@ fn scalar_chain_is_lazy_and_audited_parts_do_not_grow_buffers() {
 }
 
 /// The parent `new-vertical` shape: an ordinary formula that spills.
-fn new_vertical() -> Parts {
+pub(super) fn new_vertical() -> Parts {
     let rows = concat!(
         "<row r=\"1\" spans=\"1:3\"><c r=\"A1\" t=\"s\"><v>0</v></c><c r=\"B1\"><v>3</v></c></row>",
         "<row r=\"2\" spans=\"1:3\"><c r=\"C2\" s=\"1\"><f>_xlfn.SEQUENCE($B$1)</f><v>99</v></c></row>",
@@ -132,7 +148,7 @@ fn new_ordinary_spill_plan_binds_the_anchor() {
     let options = XlsxRecalculateOptions::default();
     let admission = admit_source(&source, &options).unwrap();
     let mut ingested = ingest_source(admission, &options, &mut PhaseClock::from_env()).unwrap();
-    evaluate(&mut ingested.engine, &options).unwrap();
+    evaluate(&mut ingested.engine, &options, clock_instant(&options)).unwrap();
     let coerced: HashSet<_> = ingested
         .engine
         .formula_parse_diagnostics()
@@ -190,11 +206,10 @@ fn cancellation_after_evaluation_publishes_nothing() {
     let admission = admit_source(&source, &options).unwrap();
     let count = admission.formula_count;
     let mut ingested = ingest_source(admission, &options, &mut PhaseClock::from_env()).unwrap();
-    evaluate(&mut ingested.engine, &options).unwrap();
+    evaluate(&mut ingested.engine, &options, clock_instant(&options)).unwrap();
     token.cancel();
     match publish(
-        &source,
-        ingested,
+        &ingested,
         count,
         &options,
         &crate::xlsx::recalculate::availability::Coverage::default(),

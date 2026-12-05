@@ -10,6 +10,7 @@ import zarr
 from zarr.storage import MemoryStore
 
 from anndata import AnnData
+from anndata._core.xarray import Dataset2D
 from anndata.compat import DaskArray
 from anndata.experimental import read_elem_lazy, read_lazy
 from anndata.experimental.backed._io import ANNDATA_ELEMS
@@ -149,7 +150,7 @@ def test_to_memory(adata_remote: AnnData, adata_orig: AnnData):
     assert_equal(remote_to_memory, adata_orig)
 
 
-def test_access_counts_obsm_df():
+def test_access_counts_obsm_df() -> None:
     adata = AnnData(
         X=np.array(np.random.rand(100, 20)),
     )
@@ -215,14 +216,18 @@ def test_unconsolidated(mtx_format):
 
 
 @pytest.mark.zarr_io
-def test_empty_df_warns():
+def test_empty_df_warns() -> None:
     adata = AnnData(X=np.ones((10, 10)))
     adata.write_zarr(store := MemoryStore())
+    root = zarr.open(store)
+    assert isinstance(root, zarr.Group)
+    obs = read_elem_lazy(root["obs"])
+    assert isinstance(obs, Dataset2D)
     with pytest.warns(
         UserWarning,
         match=r"Renaming or reordering columns on `Dataset2D` has no effect",
     ):
-        adata.obs = read_elem_lazy(zarr.open(store)["obs"])
+        adata.obs = obs
 
 
 def test_h5_file_obj(tmp_path: Path):
@@ -241,7 +246,9 @@ def df_group() -> zarr.Group:
     store = MemoryStore()
     g = zarr.open_group(store, mode="w", zarr_format=2)
     write_elem(g, "foo", df, dataset_kwargs={"chunks": 25})
-    return zarr.open(store, mode="r")["foo"]
+    foo = zarr.open_group(store, mode="r")["foo"]
+    assert isinstance(foo, zarr.Group)
+    return foo
 
 
 @pytest.mark.parametrize(
@@ -255,6 +262,7 @@ def test_chunks_df(
     df_group: zarr.Group,
 ):
     ds = read_elem_lazy(df_group, chunks=chunks)
+    assert isinstance(ds, Dataset2D)
     for k in ds:
         if isinstance(arr := ds[k].data, DaskArray):
             assert arr.chunksize == expected_chunks

@@ -25,7 +25,8 @@ idempotent methods (``GET``, ``HEAD``, etc.). POSTs — which include
 are **not** automatically retried, because a server-side 500 on an
 upload might still have persisted the model and a retry would create
 a duplicate. POST failures bubble up as :class:`APIError`; callers can
-implement idempotent retry at their layer if they want.
+implement idempotent retry at their layer if they want. The model upload
+does so for a bare gateway 503 (``upload/model_upload.py``).
 
 **Overload (HTTP 429):** the backend sheds load with ``429`` plus
 ``Retry-After``. A rejected request was not processed, so reads
@@ -43,8 +44,7 @@ from typing import Any, Callable, Dict, Mapping, Optional, cast
 import json as _json
 import platform
 import time
-from datetime import datetime, timezone
-from email.utils import parsedate_to_datetime
+from functools import partial
 from importlib import metadata as _metadata
 
 import requests
@@ -52,7 +52,9 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from tracebloc.api.responses import extract_error_message as _extract_error_message
+from tracebloc.api.retry_after import retry_after_seconds
 from tracebloc.auth.cli_profile import account_id_or_none, cli_account_choice
+from tracebloc.auth import two_factor
 from tracebloc.config import TraceblocConfig
 from tracebloc.exceptions import APIError, AuthenticationError
 from tracebloc.utils.errors import format_exception
@@ -113,23 +115,9 @@ _sleep = time.sleep
 
 
 def _retry_after_seconds(response: requests.Response) -> float:
-    """Seconds a 429 asks us to wait: ``Retry-After`` as delay-seconds or an
-    HTTP date; a default when absent or unreadable. Never negative."""
-    raw = response.headers.get("Retry-After")
-    if isinstance(raw, str) and raw.strip():
-        raw = raw.strip()
-        try:
-            return max(0.0, float(raw))
-        except ValueError:
-            pass
-        try:
-            when = parsedate_to_datetime(raw)
-            if when.tzinfo is None:
-                when = when.replace(tzinfo=timezone.utc)
-            return max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
-        except (TypeError, ValueError):
-            pass
-    return _DEFAULT_RETRY_WAIT_SECONDS
+    """Seconds a 429 asks us to wait; a default when ``Retry-After`` is absent or unreadable."""
+    seconds = retry_after_seconds(response)
+    return _DEFAULT_RETRY_WAIT_SECONDS if seconds is None else seconds
 
 
 def _send_honouring_429(
@@ -324,6 +312,9 @@ class TraceblocClient:
         self._token_scheme = token_scheme
         # The CLI's choice belongs to the login that read it (see login()).
         self._cli_account = None
+        # Whether this token came from a sign-in that needed a two-factor code;
+        # login() sets it after this, and a 401 on the token clears it.
+        self.signed_in_with_two_factor = False
 
     def close(self) -> None:
         """Close the underlying session. Safe to call multiple times."""
@@ -421,6 +412,8 @@ class TraceblocClient:
         # A 426 refuses this SDK outright, so it raises whatever ``raise_on_error``
         # says; otherwise an opted-out caller (``start()``'s ``POST experiments/``)
         # would swallow the upgrade message into its own generic failure.
+        if response.status_code == 401:  # the token is dead: nothing to keep (User.login)
+            self.signed_in_with_two_factor = False
         if response.status_code == 426 or (raise_on_error and not response.ok):
             raise APIError(response.status_code, _error_message(response))
         return response
@@ -451,12 +444,14 @@ class TraceblocClient:
 
     # --- Domain-specific helpers ----------------------------------------------------
 
-    def login(self, username: str, password: str) -> str:
+    def login(
+        self, username: str, password: str, *, two_factor_code: two_factor.TwoFactorCode = None
+    ) -> str:
         """Authenticate and return a fresh token.
 
-        On success the token is also stored on the client (see
-        :meth:`set_token`), so subsequent calls are authenticated
-        automatically.
+        On success the token is also stored on the client (:meth:`set_token`), so
+        later calls are authenticated. With two-factor authentication on,
+        ``two_factor_code`` finishes the sign-in (:mod:`tracebloc.auth.two_factor`).
 
         Raises:
             AuthenticationError: HTTP 400, 401, or 403 — invalid credentials.
@@ -464,37 +459,40 @@ class TraceblocClient:
                 username/password with **400** plus
                 ``{"non_field_errors": [...]}``, not 401/403, so a 400 on this
                 endpoint is a credential failure rather than a generic client
-                error.
+                error. Or a ``TwoFactorRequiredError`` / ``TwoFactorLockedError``.
             APIError: Other non-2xx responses, or network failures
                 (``status_code=0``).
         """
-        response = self._post_credentials(username, password)
-        if response.status_code in (400, 401, 403):
-            raise AuthenticationError(
-                "Login credentials are not correct. Please try again."
-            )
+        credentials = {"username": username, "password": password}
+        response = self._post_unauthenticated("api-token-auth/", retry=True, data=credentials)
+        needs_code = two_factor.is_required(response)
+        if needs_code:
+            verify = partial(self._post_unauthenticated, two_factor.VERIFY_PATH, retry=False)
+            response = two_factor.complete_sign_in(response, two_factor_code, verify)
+        elif response.status_code in (400, 401, 403):
+            raise AuthenticationError("Login credentials are not correct. Please try again.")
         if not response.ok:
             raise APIError(response.status_code, _error_message(response))
 
         token, token_scheme = _login_credential(response)
         self.set_token(token, token_scheme=token_scheme)
+        self.signed_in_with_two_factor = needs_code
         self._cli_account = cli_account_choice(self._config.api_base_url, username)
         return token
 
-    def _post_credentials(self, username: str, password: str) -> requests.Response:
-        """POST the credentials, waiting out a 429; no answer is ``APIError(0, ...)``."""
-        url = self._url("api-token-auth/")
+    def _post_unauthenticated(self, path: str, *, retry: bool, **body: Any) -> requests.Response:
+        """POST a sign-in body, a 429 waited out with ``retry``; unreachable: ``APIError(0)``."""
+        url = self._url(path)
         try:
             return _send_honouring_429(
                 lambda: self._session.post(
                     url,
-                    data={"username": username, "password": password},
-                    # Not self._headers(): login must never carry a previous
-                    # session's Authorization, only who is calling.
+                    **body,
+                    # Not self._headers(): a sign-in never carries an old Authorization.
                     headers={"User-Agent": USER_AGENT},
                     timeout=self._config.timeout_seconds,
                 ),
-                retry=True,
+                retry=retry,
             )
         except requests.RequestException as error:
             raise APIError(

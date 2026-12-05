@@ -1,12 +1,12 @@
 # Copyright (c) 2025-2026 Datalayer, Inc.
 # Distributed under the terms of the Modified BSD License.
 
-# Agent Specification: Crawler Agent
+# Agent Specification: Crawler
 # Web crawling and research agent that searches the web and GitHub repositories.
 
 id: crawler
 version: 0.0.1
-name: Crawler Agent
+name: Crawler
 domain: market-analyst
 description: >
   Web crawling and research agent that searches the web and GitHub
@@ -38,6 +38,8 @@ model: "bedrock:us.anthropic.claude-sonnet-5-5"
 model_additionals:
   - "bedrock:us.anthropic.claude-sonnet-4-6"
   - "alibaba:qwen-max"
+  - "bedrock:us.amazon.ergo-1.0"
+  - "bedrock:us.anthropic.claude-haiku-5-5"
 harness: pydantic-ai
 runtime_engine: datalayer
 identity: web-bot-auth-agent
@@ -96,7 +98,7 @@ suggestions:
 
 # Welcome message shown when agent starts
 welcome_message: >
-  Hi! I'm the Crawler Agent. I can search the web using Tavily, explore
+  Hi! I'm the Crawler. I can search the web using Tavily, explore
   GitHub repositories, and help you research topics across the internet.
 
 # System prompt for the agent

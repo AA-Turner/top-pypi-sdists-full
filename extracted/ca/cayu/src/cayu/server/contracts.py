@@ -33,6 +33,7 @@ from cayu._validation import (
 )
 from cayu.approvals.actors import ResolutionActorSource
 from cayu.approvals.revisions import ApprovalArgumentsRevision, ApprovalRevision
+from cayu.approvals.tools import ApprovalContext
 from cayu.budgets.aggregates import (
     MAX_USAGE_PRICING_TIER_BOUNDARIES,
     AggregateAccuracy,
@@ -2775,6 +2776,14 @@ class ApiPendingAction(ApiBaseModel):
     options: list[str] = Field(default_factory=list)
     arguments: dict[str, Any] | None = None
     delegated_action: DelegatedActionReference | None = None
+    approval_context: ApprovalContext | None = Field(
+        default=None,
+        description=(
+            "A tool approval's declared tool effect, which policy asked, the matched taint "
+            "labels and the calls whose results added them (by event_sequence); null for "
+            "other kinds."
+        ),
+    )
     execution_deadline: ExecutionDeadlineReport | None = Field(
         default=None,
         description=(
@@ -3245,6 +3254,53 @@ class SessionTraceResponse(ApiBaseModel):
     has_more: StrictBool
     events: list[ApiEventRecord]
     spans: list[ApiTraceSpan]
+
+
+class SessionEventChainBreak(ApiBaseModel):
+    sequence: StrictInt
+    reason: Literal["changed", "unchained", "unreadable", "missing", "head"]
+
+
+class SessionEventChainResponse(ApiBaseModel):
+    """What walking one session's event chain found; see `docs/event-chain.md`."""
+
+    session_id: str
+    holds: StrictBool
+    checked: StrictInt = Field(ge=0)
+    uncovered: StrictInt = Field(ge=0)
+    start_hash: str | None
+    starts_after_sequence: StrictInt | None
+    sequence: StrictInt | None
+    chain_hash: str | None
+    fork_parent_session_id: str | None
+    fork_parent_sequence: StrictInt | None
+    broken: SessionEventChainBreak | None
+
+
+class SessionEventChainHeadResponse(ApiBaseModel):
+    """A session's chain start and its latest chained event and hash."""
+
+    session_id: str
+    sequence: StrictInt | None
+    chain_hash: str | None
+    start_hash: str
+    starts_after_sequence: StrictInt | None
+    fork_parent_session_id: str | None
+    fork_parent_sequence: StrictInt | None
+
+
+class EventChainHeadChangeView(ApiBaseModel):
+    session_id: str
+    sequence: StrictInt
+    chain_hash: str
+
+
+class EventChainHeadsResponse(ApiBaseModel):
+    """Sessions whose latest chain hash changed after a cursor, oldest change first."""
+
+    heads: list[EventChainHeadChangeView]
+    next_cursor: str
+    has_more: StrictBool
 
 
 class SessionTraceSpanEventsResponse(ApiBaseModel):

@@ -37,7 +37,7 @@ classifiers = [
     "Topic :: Scientific/Engineering :: GIS",
 ]
 
-dependencies = ["pynmeagps >= 1.1.8", "pyrtcm >= 1.2.1"]
+dependencies = ["pynmeagps >= 1.2.0", "pyrtcm >= 1.2.2"]
 
 [project.urls]
 homepage = "https://github.com/semuconsulting/pyubx2"
@@ -79,7 +79,7 @@ py_version = 311
 profile = "black"
 
 [tool.bandit]
-exclude_dirs = ["docs", "examples", "references", "tests", ".venv"]
+exclude_dirs = ["/references/configdb"]
 skips = []
 
 [tool.pylint]

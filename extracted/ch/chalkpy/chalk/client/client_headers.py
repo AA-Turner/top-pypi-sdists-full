@@ -45,3 +45,6 @@ CHALK_DEPLOYMENT_TAG_HEADER_LOWERCASE = CHALK_DEPLOYMENT_TAG_HEADER.lower()
 
 CHALK_DEPLOYMENT_TYPE_HEADER_LOWERCASE = CHALK_DEPLOYMENT_TYPE_HEADER.lower()
 """Python gRPC client internals require lowercase header keys"""
+
+CHALK_QUERY_NAME_HEADER_LOWERCASE = CHALK_QUERY_NAME_HEADER.lower()
+"""Python gRPC client internals require lowercase header keys"""

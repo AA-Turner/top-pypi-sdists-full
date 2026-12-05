@@ -38,6 +38,7 @@ from blockether.vis.errors import (
     VisTimeout,
 )
 from blockether.vis.types import Event
+from jsonschema import Draft202012Validator
 from local_http import LocalHTTPServer
 
 _HANDSHAKE = definition("gateway", "handshake")["properties"]
@@ -147,7 +148,8 @@ def compatible(method, path, body):
             "protocol": {
                 "protocol": _HANDSHAKE["protocol"]["const"],
                 "min_client": _HANDSHAKE["min_client"]["const"],
-            }
+            },
+            "session_create_client_extensions": True,
         }
     if path == "/v1/clients":
         return 201, {"client_id": "sdk-lease"}
@@ -401,6 +403,65 @@ def test_a_remote_event_stream_is_compressed_and_gives_each_event_when_written()
         assert not late
         stream = next(call for call in calls if call[1].startswith("/v1/events"))
         assert "gzip" in stream[2]["Accept-Encoding"]
+
+
+@pytest.mark.parametrize(
+    "marker, message, shown",
+    [
+        (True, "A client extension cannot declare env.", True),
+        (None, "private gateway details", False),
+        (1, "private gateway details", False),
+        (True, "the caller token is private-token", False),
+        (True, "with a control character\x1b", False),
+    ],
+)
+def test_gateway_error_only_displays_public_text(marker, message, shown):
+    from blockether.vis._backend._transport import _gateway_error
+
+    content = json.dumps(
+        {
+            "error": {
+                "type": "invalid_client_extension",
+                "is_public": marker,
+                "manifest_field": "env",
+                "message": message,
+            }
+        }
+    ).encode()
+    error = _gateway_error(400, content, token="private-token")
+    assert error.code == "invalid_client_extension"
+    assert (message in str(error)) == shown
+
+
+@pytest.mark.parametrize(
+    "code, fields, guidance",
+    [
+        (
+            "input-too-long",
+            {"input_tokens": 9, "max_input_tokens": 8},
+            "9 tokens; the per-question limit is 8. Shorten",
+        ),
+        (
+            "invalid_client_extension",
+            {"manifest_field": "env"},
+            "Invalid client extension field: env.",
+        ),
+        ("bash-cwd-not-found", {}, "Bash cwd does not exist."),
+    ],
+)
+def test_legacy_gateway_keeps_safe_guidance_but_never_displays_unmarked_text(
+    code, fields, guidance
+):
+    from blockether.vis._backend._transport import _gateway_error
+
+    error = {"type": code, "message": "private gateway details", **fields}
+    legacy = _gateway_error(400, json.dumps({"error": error}).encode())
+    assert guidance in str(legacy)
+    assert "private gateway details" not in str(legacy)
+    private = _gateway_error(
+        400, json.dumps({"error": dict(error, is_public=False)}).encode()
+    )
+    assert str(private) == f"Gateway HTTP 400 ({code})"
 
 
 def test_a_compressed_error_answer_keeps_its_type():
@@ -672,11 +733,98 @@ def test_reconnect_exhaustion_and_client_close_release_streams():
             next(other)
 
 
+@pytest.mark.parametrize("split", [False, True], ids=["whole", "split"])
+def test_sse_frame_at_the_byte_limit_is_read_with_any_chunking(split):
+    from blockether.vis._backend.gateway import _Frames
+
+    event = {
+        "schema": 1,
+        "seq": 1,
+        "session_id": "s",
+        "ts": 0,
+        "type": "session.title_updated",
+        "title": "界",
+    }
+
+    def encode():
+        data = json.dumps(
+            event, sort_keys=True, ensure_ascii=False, separators=(",", ":")
+        )
+        return f"id: 1\nevent: {event['type']}\ndata: {data}\n\n".encode()
+
+    gateway = schema("gateway")
+    cap = gateway["x-vis-sse-frame-max-bytes"]
+    event["title"] += "a" * (cap - len(encode()))
+    Draft202012Validator({**gateway, "$ref": "#/$defs/session_event"}).validate(event)
+    wire = encode()
+    assert len(wire) == cap
+
+    cuts = [0, len(wire)]
+    if split:
+        cuts[1:1] = [1, wire.index("界".encode()) + 1, cap // 2, cap - 1]
+    reader = _Frames()
+    decoded = [
+        item
+        for lo, hi in zip(cuts[:-1], cuts[1:], strict=True)
+        for item in reader.feed(wire[lo:hi])
+    ]
+    assert decoded == [(event["type"], event)]
+
+
+@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+def test_session_stream_does_not_read_past_a_throwing_consumer(is_async):
+    streams = []
+
+    def respond(method, path, body):
+        if result := compatible(method, path, body):
+            return result
+        spec = parse_qs(urlsplit(path).query)["sids"][0]
+        streams.append(spec)
+        cursor = int(spec.rsplit(":", 1)[1])
+        events = [
+            {"type": "turn.progress", "session_id": "s", "seq": n}
+            for n in range(cursor + 1, 3)
+        ]
+        return 200, b"".join(map(frame, events)), "text/event-stream"
+
+    async def exercise_async(url):
+        async with AsyncClient.gateway(url) as client, client.bind(session="s"):
+            session = await aio.Session.current()
+            async with aclosing(session.events(reconnects=1, retry_delay=0)) as events:
+                with pytest.raises(RuntimeError, match="consumer failed"):
+                    async for event in events:
+                        assert event.seq == 1
+                        raise RuntimeError("consumer failed")
+                assert events.cursor == 1
+            assert streams == ["s:0"]
+            async with aclosing(
+                session.events(cursor=events.cursor, reconnects=0)
+            ) as resumed:
+                assert (await anext(resumed)).seq == 2
+
+    with endpoint(respond) as (url, _):
+        if is_async:
+            asyncio.run(exercise_async(url))
+        else:
+            with Client.gateway(url) as client:
+                session = _session(client, "s")
+                with session.events(reconnects=1, retry_delay=0) as events:
+                    with pytest.raises(RuntimeError, match="consumer failed"):
+                        for event in events:
+                            assert event.seq == 1
+                            raise RuntimeError("consumer failed")
+                    assert events.cursor == 1
+                assert streams == ["s:0"]
+                with session.events(cursor=events.cursor, reconnects=0) as resumed:
+                    assert next(resumed).seq == 2
+    assert streams == ["s:0", "s:1"]
+
+
 def test_oversized_frame_is_refused():
     def respond(method, path, body):
         return compatible(method, path, body) or (
             200,
-            b"data: " + b"x" * 1048576,
+            b"data: " + b"x" * schema("gateway")["x-vis-sse-frame-max-bytes"],
             "text/event-stream",
         )
 
@@ -1961,7 +2109,7 @@ def _snapshot(manifest):
     head = json.dumps(manifest).encode()
     return (
         b"VISSNAP\0"
-        + (1).to_bytes(4, "big")
+        + (3).to_bytes(4, "big")
         + len(head).to_bytes(4, "big")
         + head
         + b"x"
@@ -1969,7 +2117,7 @@ def _snapshot(manifest):
 
 
 def test_session_snapshot_export_and_restore_round_trip():
-    data = _snapshot({"format_version": 1, "root_session_id": "S1"})
+    data = _snapshot({"format_version": 3, "root_session_id": "S1"})
 
     def respond(method, path, body):
         if method == "GET":
@@ -1992,7 +2140,7 @@ def test_session_snapshot_export_and_restore_round_trip():
 
 
 def test_snapshot_info_reads_the_manifest_without_a_request():
-    manifest = {"format_version": 1, "counts": {"sessions": 2}}
+    manifest = {"format_version": 3, "counts": {"sessions": 2}}
     assert Session.snapshot_manifest(_snapshot(manifest)) == manifest
     assert asyncio.run(aio.Session.snapshot_manifest(_snapshot(manifest))) == manifest
     with pytest.raises(ValueError, match="not a Vis session snapshot"):

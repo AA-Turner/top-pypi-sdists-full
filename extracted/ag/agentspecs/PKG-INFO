@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: agentspecs
-Version: 0.5.12
+Version: 0.5.20
 Project-URL: Home, https://github.com/datalayer/agentspecs
 Author-email: Datalayer <info@datalayer.io>
 License: BSD 3-Clause License
@@ -40,7 +40,7 @@ Classifier: License :: OSI Approved :: BSD License
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
 Requires-Python: >=3.10
-Requires-Dist: agent-skills
+Requires-Dist: agent-skills>=1.6.0
 Requires-Dist: code-sandboxes
 Requires-Dist: httpx>=0.24
 Requires-Dist: jsonschema>=4.18
@@ -142,7 +142,7 @@ Current YAML file counts:
 - Tools: 18
 - Frontend tools: 6
 - Env vars: 23
-- Models: 40
+- Models: 45
 - Model providers: 8
 - Memory backends: 4
 - Decisions: 1

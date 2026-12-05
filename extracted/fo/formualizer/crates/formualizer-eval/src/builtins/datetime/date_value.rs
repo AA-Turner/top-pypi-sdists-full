@@ -3,7 +3,7 @@
 use crate::args::ArgSchema;
 use crate::function::Function;
 use crate::traits::{ArgumentHandle, FunctionContext};
-use chrono::NaiveDate;
+use chrono::{NaiveDate, Timelike};
 use formualizer_common::{
     ExcelError, LiteralValue, date_to_serial_for, parse_excel_date_text, parse_excel_datetime_text,
     parse_excel_time_text, time_to_fraction,
@@ -70,7 +70,7 @@ pub struct DateValueFn;
 /// Variadic: false
 /// Signature: DATEVALUE(arg1: any@scalar)
 /// Arg schema: arg1{kinds=any,required=true,shape=scalar,by_ref=false,coercion=None,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for DateValueFn {
     fn propagate_format(
@@ -80,7 +80,7 @@ impl Function for DateValueFn {
         Some(crate::format::FormatId::DATE)
     }
 
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
 
     fn name(&self) -> &'static str {
         "DATEVALUE"
@@ -169,7 +169,7 @@ pub struct TimeValueFn;
 /// Variadic: false
 /// Signature: TIMEVALUE(arg1: any@scalar)
 /// Arg schema: arg1{kinds=any,required=true,shape=scalar,by_ref=false,coercion=None,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for TimeValueFn {
     fn propagate_format(
@@ -179,7 +179,7 @@ impl Function for TimeValueFn {
         Some(crate::format::FormatId::TIME)
     }
 
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
 
     fn name(&self) -> &'static str {
         "TIMEVALUE"
@@ -212,6 +212,20 @@ impl Function for TimeValueFn {
         };
 
         if let Some(time) = parse_excel_time_text(&time_text) {
+            // The shared parser accepts fractional seconds but drops them.
+            // Recover the validated fraction at TIMEVALUE's serial boundary.
+            let time = if let Some((_, fraction)) = time_text.split_once('.') {
+                let nanos = fraction
+                    .bytes()
+                    .take_while(u8::is_ascii_digit)
+                    .chain(std::iter::repeat(b'0'))
+                    .take(9)
+                    .fold(0, |nanos, digit| nanos * 10 + u32::from(digit - b'0'));
+                time.with_nanosecond(nanos)
+                    .ok_or_else(ExcelError::new_value)?
+            } else {
+                time
+            };
             return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Number(
                 time_to_fraction(&time),
             )));
@@ -340,6 +354,7 @@ mod tests {
             ("=DATEVALUE(\" 2003-01-01 \")", 37_622.0),
             ("=TIMEVALUE(\" 12:00 \")", 0.5),
             ("=TIMEVALUE(\"12 : 00\")", 0.5),
+            ("=TIMEVALUE(\"12:30:45.5 PM\")", 0.5213599537037037),
         ];
         for (formula, expected) in number_cases {
             assert_eq!(

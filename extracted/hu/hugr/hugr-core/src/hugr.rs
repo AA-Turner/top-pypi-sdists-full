@@ -12,7 +12,6 @@ pub mod views;
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
-use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::io;
 use std::iter;
@@ -106,10 +105,9 @@ impl Hugr {
     ///
     /// # Error
     ///
-    /// Returns [`HugrError::UnsupportedEntrypoint`] if the entrypoint operation
-    /// requires additional context to be defined. This is the case for
-    /// [`OpType::Case`], [`OpType::DataflowBlock`], and [`OpType::ExitBlock`]
-    /// since they are context-specific definitions.
+    /// Returns [`HugrError::UnsupportedEntrypoint`] unless the operation is a
+    /// [`OpType::Module`], [`OpType::FuncDefn`], [`OpType::DFG`],
+    /// [`OpType::CFG`], [`OpType::TailLoop`], or [`OpType::Conditional`].
     pub fn new_with_entrypoint(entrypoint_op: impl Into<OpType>) -> Result<Self, HugrError> {
         Self::with_capacity(entrypoint_op, 0, 0)
     }
@@ -117,16 +115,15 @@ impl Hugr {
     /// Create a new Hugr, with a given entrypoint operation and preallocated capacity.
     ///
     /// If the optype is [`OpType::Module`], the HUGR module root will match the
-    /// entrypoint node. Otherwise, the entrypoint will be a child of the a
+    /// entrypoint node. Otherwise, the entrypoint will be a descendant of a
     /// module initialized at the node hierarchy root. The specific HUGR created
     /// depends on the operation type.
     ///
     /// # Error
     ///
-    /// Returns [`HugrError::UnsupportedEntrypoint`] if the entrypoint operation
-    /// requires additional context to be defined. This is the case for
-    /// [`OpType::Case`], [`OpType::DataflowBlock`], and [`OpType::ExitBlock`]
-    /// since they are context-specific definitions.
+    /// Returns [`HugrError::UnsupportedEntrypoint`] unless the operation is a
+    /// [`OpType::Module`], [`OpType::FuncDefn`], [`OpType::DFG`],
+    /// [`OpType::CFG`], [`OpType::TailLoop`], or [`OpType::Conditional`].
     pub fn with_capacity(
         entrypoint_op: impl Into<OpType>,
         nodes: usize,
@@ -239,7 +236,7 @@ impl Hugr {
     /// Store the HUGR in an Envelope encoded in a string.
     ///
     /// Note that not all Envelopes are valid strings. In the general case,
-    /// it is recommended to use [`Hugr::store_str`] with a bytearray instead.
+    /// it is recommended to use [`Hugr::store_with_exts`] with a byte buffer instead.
     /// See [`EnvelopeFormat::ascii_printable`][crate::envelope::EnvelopeFormat::ascii_printable].
     ///
     /// The Envelope will embed the definitions of the extensions in the
@@ -439,17 +436,16 @@ impl Hugr {
     /// (since these must be the entry and exit blocks) and in each dataflow
     /// sibling graph (since these must be the input and output nodes).
     fn order_siblings_by_node_index(&mut self) {
-        let mut node_children: HashMap<Node, Vec<Node>> = HashMap::default();
-        for node in self.nodes() {
+        // Equivalent to `self.nodes()` that does not borrow the full structure, so we can mutate `self.hierarchy` while iterating.
+        let nodes = self.graph.nodes_iter().map_into();
+        for node in nodes {
             let mut children = self.children(node).collect_vec();
             if self.contains_dsg_or_csg(node) {
                 children[2..].sort();
             } else {
                 children.sort();
             }
-            node_children.insert(node, children);
-        }
-        for (node, children) in &node_children {
+
             self.hierarchy.detach_children(node.into_portgraph());
             for child in children {
                 self.hierarchy

@@ -52,6 +52,11 @@ def load_app(root: Path) -> AgentApp:
     """
 
     root = Path(root)
+    # Users try `agents serve main.py`; without this, it fails below as "No agent found in main.py".
+    if root.is_file():
+        raise errors.AgentProjectError(
+            f"{root} is a file. Pass the project folder that holds it instead: {root.absolute().parent}"
+        )
     try:
         config.reject_project_runtime_declaration(root)
     except ValueError as exc:
@@ -68,9 +73,12 @@ def load_app(root: Path) -> AgentApp:
         raise errors.AgentProjectError(str(exc)) from exc
 
     agent._require_real_model()
+    agent._require_real_tools()
     harness = agent._resolve_harness(None)
     _require_rebuildable_hooks(harness, agent.subagents)
+    _require_rebuildable_sandbox(harness)
     _require_permission_rules_matching_agent_tools(agent, harness)
+    _require_no_user_identity_with_channels(agent, harness)
     return AgentApp(
         name=agent.name,
         root=root,
@@ -81,6 +89,30 @@ def load_app(root: Path) -> AgentApp:
         skills=_local_skill_catalog(harness.skills),
         description=agent.description,
     )
+
+
+def _require_no_user_identity_with_channels(agent: AgentAppAgent, harness: AgentAppHarness) -> None:
+    """Fail when the agent acts as the session's user but declares inbounds, which an inbound's session has none of,
+    or interactive outbounds, whose cards anyone who sees them can click.
+
+    ``Agent()`` checks it too; checked again here for a copy that skips ``__init__``, such as
+    ``agent.model_copy(update=...)``.
+    """
+
+    from mistralai.vibe_agents.sdk.authoring.agent import (  # noqa: PLC0415
+        refuse_inbounds_for_user_identity,
+        refuse_interactive_outbounds_for_user_identity,
+    )
+
+    channels = agent._channels()
+    if channels is None:
+        return
+    try:
+        if channels.inbounds:
+            refuse_inbounds_for_user_identity(agent.name, harness, agent.subagents)
+        refuse_interactive_outbounds_for_user_identity(agent.name, channels.outbounds, harness, agent.subagents)
+    except SdkError as exc:
+        raise errors.AgentProjectError(str(exc)) from exc
 
 
 def _require_permission_rules_matching_agent_tools(agent: AgentAppAgent, harness: AgentAppHarness) -> None:
@@ -107,6 +139,17 @@ def _require_rebuildable_hooks(harness: AgentAppHarness, subagents: Sequence[Sub
                 *((path, layer.hooks or ()) for path, layer in authored_subagent_layers(subagents)),
             ]
         )
+    except SdkError as exc:
+        raise errors.AgentProjectError(str(exc)) from exc
+
+
+def _require_rebuildable_sandbox(harness: AgentAppHarness) -> None:
+    """Fail when a Session could not get its own instance of the agent's custom sandbox, naming it."""
+
+    from mistralai.vibe_agents.sdk.assembly.sandbox import check_custom_sandbox_rebuildable  # noqa: PLC0415
+
+    try:
+        check_custom_sandbox_rebuildable(harness.sandbox)
     except SdkError as exc:
         raise errors.AgentProjectError(str(exc)) from exc
 
@@ -139,11 +182,7 @@ def declared_subagent_policy(agent: AgentAppAgent) -> SubagentPolicy | None:
     declared = agent._to_agent_config().effective_subagent_policy()
     if declared is None:
         return None
-    return SubagentPolicy(
-        concurrent_child_turn_limit=declared.concurrent_child_turn_limit,
-        idle_message_starts=declared.idle_message_starts,
-        max_depth=declared.max_depth,
-    )
+    return SubagentPolicy.model_validate(declared, from_attributes=True)
 
 
 def _local_skill_catalog(harness_skills: Sequence[HarnessSkill]) -> list[ProjectSkill]:
@@ -154,7 +193,7 @@ def _local_skill_catalog(harness_skills: Sequence[HarnessSkill]) -> list[Project
         if not isinstance(bundle, LocalSkillBundle):
             continue
         folder = local_skill_folder(
-            [SkillSourceFile(path=file.path, content_base64=file.content_base64) for file in bundle.files]
+            [SkillSourceFile.model_validate(file, from_attributes=True) for file in bundle.files]
         )
         skills.append(ProjectSkill(name=folder.name, description=folder.description, content=folder.body))
     return skills

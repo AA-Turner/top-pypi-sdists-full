@@ -654,6 +654,7 @@ class TkvFlags:
     calibration_basis: str = ""
     rotation_accum: str = ""
     fresh_diagonal: bool = True
+    rotate_q_rows_kernel: bool = False
     vec_dequant: str = "1"
     decode_smem_half: str = "1"
     decode_reduce_nchunk: str = "4"
@@ -662,6 +663,7 @@ class TkvFlags:
     decode_mma_direct: str = "1"
     decode_mma: str = ""
     latent_mma_dev: str = ""
+    mla_decode_splits: int | None = None
     verify_mma: str = "1"
     mma_precision: str = "fast"
     verify_mma_max_k: int | None = None
@@ -694,6 +696,7 @@ class TkvFlags:
     bake_jobs: int = 0
     bake_max_workers: int = 4
     bake_cpu_share: float = 0.5
+    bake_decode_cells: str = ""
     bake_reservation_dir: str = ""
     bake_shard: str = ""
     device_cuda_home: str = ""
@@ -743,12 +746,16 @@ class TkvFlags:
     mtp_target_blocks: int = 2
     mtp_smem_half: int = -1
     mtp_row_tile: int = -1
+    verify_row_pack: str = "auto"
+    verify_stage_warps: int = -1
+    mtp_window_split_keys: int = 160
     mtp_prefill_split: int = -1
     prefill_lpt: str = "auto"
     prefill_int8: bool = True
     prefill_route_receipt: bool = False
     prefill_int8_pdown: str = "auto"
     prefill_int8_fresh_s8: bool = True
+    prefill_int8_window_build: bool = True
     prefill_int8_predec_window: int = -1  # auto: predec_scratch.predec_window_keys
     prefill_int8_jbound: str = "auto"
     prefill_int8_split: str = "auto"

@@ -39,7 +39,7 @@ STORED_NAMES: Dict[str, str] = {
     "new_content": "contenido_nuevo", "last_result": "ultimo_resultado", "base_calls": "llamadas_base",
     "correcting": "corrigiendo", "reclassifications": "reclasificaciones", "welcome_by_ai": "bienvenida_por_ia",
     "general_inquiry_applied": "consulta_general_aplicada", "general_inquiry_at": "consulta_general_at",
-    "correction": "correccion", "to_identify": "por_identificar",
+    "correction": "correccion", "to_identify": "por_identificar", "reception_deferred": "recepcion_diferida",
 }
 _FIELD_OF = {stored: field for field, stored in STORED_NAMES.items()}
 _READ_ORDER = "_mongo_read_order"

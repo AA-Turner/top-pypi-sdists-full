@@ -26,13 +26,13 @@ whose message ``send_message`` was refused is not listed: the Workflow may have 
 message of one it refused because the Session was stopping. The transport names those Turns.
 """
 
-from collections.abc import Set
+from collections.abc import Callable, Set
 
 from mistralai.vibe.harness.app_server import session as harness_session
 from mistralai.vibe_agents.sessions_client import AgentSessionResponse, ObservedControllerEventResponse
 from mistralai.vibe_agents.sessions_client.rendered_session_v1 import RenderedSessionV1, parse_session_v1_event
 
-from .event_ids import _empty_cursor, _encode_event_id
+from .event_ids import _empty_cursor, _encode_event_id, _encode_reconciled_event_id
 from .product_session import build_session_from_product
 
 # What the projection relays: a canonical event, or one this SDK has no model for, as it came.
@@ -109,6 +109,11 @@ class VibeAgentsSessionV1Projection:
                 return turn.id
         return None
 
+    @property
+    def _session_id(self) -> str:
+        # The session the transport read, not the id its stream reports: an event id is of that session.
+        return str(self.product_session.agent_session_id)
+
     def has_seen(self, sequence: str) -> bool:
         """Whether ``apply`` already took the frame at ``sequence``."""
 
@@ -155,7 +160,10 @@ class VibeAgentsSessionV1Projection:
             self._list_turn_of_user_message(payload.entry)
         if isinstance(payload, harness_session.SessionUpdatedEvent) and payload.session.status == "terminated":
             # The control plane appends one when an ended Session is renamed or archived.
-            terminated = self._terminate_live_turns(payload.session)
+            # The transport relays each Turn termination, then the event, under the frame's sequence.
+            terminated = self._terminate_live_turns(
+                payload.session, lambda index: _encode_event_id(self._session_id, sequence, subevent_index=index)
+            )
             if terminated:
                 self._pending_events = [*terminated, payload]
                 return None
@@ -165,6 +173,14 @@ class VibeAgentsSessionV1Projection:
             elif isinstance(payload, harness_session.TurnStartedEvent):
                 self._drop_unstarted_turn()
             turn = self._with_start(payload, previous_cursor)
+            if isinstance(payload, harness_session.TurnTerminatedEvent):
+                # The Turn ended at this frame: the transport relays its event under this id, so an
+                # id the worker gave is not one its readers know. A repeated termination keeps the first id.
+                known = self.turns.get(turn.id)
+                end = known.terminated_event_id if known is not None else None
+                turn = turn.model_copy(
+                    update={"terminated_event_id": end or _encode_event_id(self._session_id, sequence)}
+                )
             self.turns[turn.id] = turn
             # The stream gives the same Turn as reads do, its start position included.
             return payload.model_copy(update={"turn": turn})
@@ -184,9 +200,10 @@ class VibeAgentsSessionV1Projection:
             return turn
         start: str | None
         if isinstance(payload, harness_session.TurnStartedEvent):
-            session_id = self.product_session.agent_session_id
             start = (
-                _empty_cursor(session_id) if previous_cursor is None else _encode_event_id(session_id, previous_cursor)
+                _empty_cursor(self._session_id)
+                if previous_cursor is None
+                else _encode_event_id(self._session_id, previous_cursor)
             )
         else:
             known = self.turns.get(turn.id)
@@ -275,7 +292,7 @@ class VibeAgentsSessionV1Projection:
         if not self._closed_by(self._product_session_snapshot):
             return []
         self.rendered.session = self._product_session_snapshot
-        return self._terminate_live_turns(self._product_session_snapshot)
+        return self._terminate_live_turns(self._product_session_snapshot, self._reconciled_event_id)
 
     def state_with_product(
         self, product: AgentSessionResponse
@@ -292,7 +309,7 @@ class VibeAgentsSessionV1Projection:
         snapshot = build_session_from_product(product)
         if not self._closed_by(snapshot):
             return self.state(), []
-        turns, terminated = _close_live_turns(self.turns, snapshot)
+        turns, terminated = _close_live_turns(self.turns, snapshot, self._reconciled_event_id)
         state = self.state().model_copy(
             update={
                 "session": snapshot,
@@ -309,14 +326,26 @@ class VibeAgentsSessionV1Projection:
             return False
         return self.rendered.session is None or self.rendered.session.status != "terminated"
 
-    def _terminate_live_turns(self, session: harness_session.Session) -> list[harness_session.TurnTerminatedEvent]:
+    def _reconciled_event_id(self, index: int) -> str | None:
+        """The id the transport relays the ``index``-th Turn termination of a terminal product row under.
+
+        ``None`` before any frame: the transport relays none then.
+        """
+
+        if self.product_cursor is None:
+            return None
+        return _encode_reconciled_event_id(self._session_id, self.product_cursor, index)
+
+    def _terminate_live_turns(
+        self, session: harness_session.Session, event_id: Callable[[int], str | None]
+    ) -> list[harness_session.TurnTerminatedEvent]:
         """End every live Turn, started or not, with the termination of the ended Session.
 
         A Turn whose message the transport learned was refused is no longer listed instead.
         """
 
         self.drop_refused_turn()
-        self.turns, terminated = _close_live_turns(self.turns, session)
+        self.turns, terminated = _close_live_turns(self.turns, session, event_id)
         # It has ended: a later message must not drop it as a Turn that will never start.
         self._unstarted_turn_id = None
         return terminated
@@ -325,8 +354,12 @@ class VibeAgentsSessionV1Projection:
 def _close_live_turns(
     turns: dict[str, harness_session.TurnState],
     session: harness_session.Session,
+    event_id: Callable[[int], str | None],
 ) -> tuple[dict[str, harness_session.TurnState], list[harness_session.TurnTerminatedEvent]]:
-    """The Turns with every live one ended by the ended Session, and the terminations that adds."""
+    """The Turns with every live one ended by the ended Session, and the terminations that adds.
+
+    ``event_id(index)`` is the id the ``index``-th termination is relayed under: the Turn records it.
+    """
 
     termination = session.termination or harness_session.CancelledTermination(
         reason="Remote Session terminated without reporting the Turn",
@@ -336,7 +369,12 @@ def _close_live_turns(
     for turn_id, turn in turns.items():
         if _is_live(turn):
             closed[turn_id] = turn.model_copy(
-                update={"status": "terminated", "completed_at": session.updated_at, "termination": termination}
+                update={
+                    "status": "terminated",
+                    "completed_at": session.updated_at,
+                    "termination": termination,
+                    "terminated_event_id": event_id(len(terminated)),
+                }
             )
             terminated.append(harness_session.TurnTerminatedEvent(turn=closed[turn_id]))
     return closed, terminated

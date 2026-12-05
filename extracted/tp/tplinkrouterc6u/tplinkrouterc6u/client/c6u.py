@@ -301,6 +301,7 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         self._wan_ipv4_dynamic = True
         self._internet_status = True
         self._easymesh = True
+        self._onemesh = True
         self._perf_status = True
         self._url_firmware = 'admin/firmware?form=upgrade&operation=read'
         self._url_ipv4_reservations = 'admin/dhcps?form=reservation&operation=load'
@@ -313,6 +314,7 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         self._url_smart_network = 'admin/smart_network?form=game_accelerator&operation=loadDevice'
         self._url_easymesh_device_list = 'admin/easymesh_network?form=get_mesh_device_list_all&operation=read'
         self._url_easymesh_sclient_detail = 'admin/easymesh_network?form=mesh_sclient_detail&operation=read'
+        self._url_onemesh_topology = 'admin/onemesh_network?form=mesh_topology&operation=read'
         self._url_openvpn = 'admin/openvpn?form=config&operation=read'
         self._url_pptpd = 'admin/pptpd?form=config&operation=read'
         self._url_vpnconn_openvpn = 'admin/vpnconn?form=config&operation=list&vpntype=openvpn'
@@ -611,24 +613,79 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         return status
 
     def get_mesh_nodes(self) -> list[MeshNode]:
-        """Return the EasyMesh nodes reported by the main router.
+        """Return nodes reported by the main EasyMesh or OneMesh router.
 
-        Returns an empty list on routers that do not run EasyMesh: they answer
-        the form with an error, which latches ``_easymesh`` off so later
+        Returns an empty list on routers that do not run EasyMesh or OneMesh: they answer
+        the form with an error, which latches ``_easymesh`` / ``_onemesh`` off so later
         ``get_mesh_nodes`` / ``get_mesh_clients`` calls skip the probe.
-        ``get_status()`` does not query EasyMesh.
+        A successful empty EasyMesh list does not fall through to OneMesh.
         """
-        if not self._easymesh:
+        if not self._easymesh and not self._onemesh:
             return []
 
+        if self._easymesh:
+            try:
+                data = self.request(self._url_easymesh_device_list, 'operation=read')
+            except Exception:
+                self._easymesh = False
+            else:
+                return self._parse_easymesh_nodes(data)
+
+        if self._onemesh:
+            try:
+                data = self.request(self._url_onemesh_topology, 'operation=read')
+            except Exception:
+                self._onemesh = False
+                return []
+            return self._parse_onemesh_nodes(data) if data else []
+
+        return []
+
+    def get_mesh_clients(self) -> list[MeshApClients]:
+        """Return mesh APs with the clients reported by each.
+
+        EasyMesh uses ``mesh_sclient_detail`` per AP; OneMesh returns nodes and clients
+        in one ``mesh_topology`` payload. Returns an empty list on routers without
+        EasyMesh or OneMesh (same latches as ``get_mesh_nodes``). A successful empty
+        EasyMesh list does not fall through to OneMesh.
+        """
+        if not self._easymesh and not self._onemesh:
+            return []
+
+        if self._easymesh:
+            try:
+                easymesh_device_list = self.request(self._url_easymesh_device_list, 'operation=read')
+            except Exception:
+                self._easymesh = False
+            else:
+                return self._parse_easymesh_clients(easymesh_device_list)
+
+        if self._onemesh:
+            try:
+                data = self.request(self._url_onemesh_topology, 'operation=read')
+            except Exception:
+                self._onemesh = False
+                return []
+            return self._parse_onemesh_clients(data) if data else []
+
+        return []
+
+    @staticmethod
+    def _mesh_optional_int(value) -> int | None:
         try:
-            data = self.request(self._url_easymesh_device_list, 'operation=read')
-        except Exception:
-            self._easymesh = False
-            return []
+            if value is None or (isinstance(value, str) and not value.strip()):
+                return None
+            return int(value)
+        except (TypeError, ValueError):
+            return None
 
+    @staticmethod
+    def _mesh_item_list(value) -> list:
+        return value if isinstance(value, list) else []
+
+    def _parse_easymesh_nodes(self, data) -> list[MeshNode]:
         mesh_nodes = []
-        for item in data or []:
+        for item in self._mesh_item_list(data):
             mesh_node = MeshNode()
             mesh_node._macaddr = get_mac(item['mac']) if item.get('mac') else None
             mesh_node._ipaddr = get_ip(item['ip']) if item.get('ip') else None
@@ -642,40 +699,54 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
             mesh_node.location = item.get('location')
             mesh_node.connect_type = item.get('connect_type')
             mesh_node.mesh_type = item.get('mesh_type')
-            mesh_node.client_num = int(item['client_num']) if item.get('client_num') is not None else None
+            mesh_node.client_num = self._mesh_optional_int(item.get('client_num'))
             # The payload key is signal_strength but the value is a firmware-dependent bar
             # level (observed 1..3 on BE, up to 5 on AX), so it lands in signal_level;
             # signal_strength stays reserved for dBm. Absent on the main router, which has
             # no uplink of its own, and on older AX firmware that omits the key.
-            mesh_node.signal_level = (
-                int(item['signal_strength']) if item.get('signal_strength') is not None else None)
+            mesh_node.signal_level = self._mesh_optional_int(item.get('signal_strength'))
             support_reboot = item.get('support_reboot')
             mesh_node.support_reboot = None if support_reboot is None else bool(support_reboot)
             mesh_nodes.append(mesh_node)
-
         return mesh_nodes
 
-    def get_mesh_clients(self) -> list[MeshApClients]:
-        """Return EasyMesh APs with the clients each reports under mesh_sclient_detail.
+    def _parse_onemesh_nodes(self, data: dict) -> list[MeshNode]:
+        # Only fields also present on EasyMesh device-list rows; richer radio metrics
+        # come from get_mesh_clients().
+        mesh_nodes = []
+        main = MeshNode()
+        main._macaddr = get_mac(data['mac']) if data.get('mac') else None
+        main._ipaddr = get_ip(data['ip']) if data.get('ip') else None
+        main.name = data.get('name')
+        main.model = data.get('model')
+        main.role = 'main_router'
+        main.device_type = data.get('device_type')
+        main.mesh_type = 'onemesh'
+        main.client_num = self._mesh_optional_int(data.get('mesh_nclient_num'))
+        mesh_nodes.append(main)
 
-        Returns an empty list on routers without EasyMesh (same ``_easymesh``
-        latch as ``get_mesh_nodes``). Pollers that need ``ap_name`` / mesh
-        signal for ``get_status()`` devices should call this separately and
-        merge by MAC.
-        """
-        if not self._easymesh:
-            return []
+        for item in self._mesh_item_list(data.get('mesh_sclient_list')):
+            if not isinstance(item, dict):
+                continue
+            mesh_node = MeshNode()
+            mesh_node._macaddr = get_mac(item['mac']) if item.get('mac') else None
+            mesh_node._ipaddr = get_ip(item['ip']) if item.get('ip') else None
+            if main._macaddr is not None:
+                mesh_node._parent_macaddr = main._macaddr
+            mesh_node.name = item.get('name')
+            mesh_node.model = item.get('model')
+            mesh_node.role = 'extender'
+            mesh_node.status = item.get('status')
+            mesh_node.device_type = item.get('device_type')
+            mesh_node.mesh_type = 'onemesh'
+            mesh_node.client_num = self._mesh_optional_int(item.get('mesh_nclient_num'))
+            mesh_node.signal_level = self._mesh_optional_int(item.get('signal_strength'))
+            mesh_nodes.append(mesh_node)
+        return mesh_nodes
 
-        try:
-            easymesh_device_list = self.request(self._url_easymesh_device_list, 'operation=read')
-        except Exception:
-            self._easymesh = False
-            return []
-        if not easymesh_device_list:
-            return []
-
+    def _parse_easymesh_clients(self, easymesh_device_list) -> list[MeshApClients]:
         mesh_sclient_data: list[MeshApClients] = []
-        for ap in easymesh_device_list:
+        for ap in self._mesh_item_list(easymesh_device_list):
             ap_mac = ap.get('mac')
             if not ap_mac:
                 continue
@@ -687,7 +758,7 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
                 continue
 
             clients: list[MeshClient] = []
-            for nclient in sclient_detail.get('mesh_nclient_list') or []:
+            for nclient in self._mesh_item_list(sclient_detail.get('mesh_nclient_list')):
                 if not isinstance(nclient, dict) or not nclient.get('mac'):
                     continue
                 client = MeshClient()
@@ -697,12 +768,10 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
                 client.hostname = nclient.get('name')
                 client.connection_type = nclient.get('connection_type')
                 client.guest = nclient.get('guest')
-                if nclient.get('signal_strength') is not None:
-                    client.signal = int(nclient['signal_strength'])
-                if nclient.get('rxrate') is not None:
-                    client.rx_rate = int(nclient['rxrate'])
-                if nclient.get('txrate') is not None:
-                    client.tx_rate = int(nclient['txrate'])
+                client.device_type = nclient.get('device_type')
+                client.signal = self._mesh_optional_int(nclient.get('signal_strength'))
+                client.rx_rate = self._mesh_optional_int(nclient.get('rxrate'))
+                client.tx_rate = self._mesh_optional_int(nclient.get('txrate'))
                 if nclient.get('is_wired') is not None:
                     client.is_wired = bool(nclient['is_wired'])
                 clients.append(client)
@@ -716,6 +785,76 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
                 ap_entry._macaddr_5g = get_mac(sclient_detail['mac_5g'])
             if sclient_detail.get('mac_6g'):
                 ap_entry._macaddr_6g = get_mac(sclient_detail['mac_6g'])
+            ap_entry.link_speed_24g = self._mesh_optional_int(sclient_detail.get('link_speed_24g'))
+            ap_entry.link_speed_5g = self._mesh_optional_int(sclient_detail.get('link_speed_5g'))
+            ap_entry.link_speed_6g = self._mesh_optional_int(sclient_detail.get('link_speed_6g'))
+            ap_entry.signal_level_24g = self._mesh_optional_int(sclient_detail.get('signal_level_24g'))
+            ap_entry.signal_level_5g = self._mesh_optional_int(sclient_detail.get('signal_level_5g'))
+            ap_entry.signal_level_6g = self._mesh_optional_int(sclient_detail.get('signal_level_6g'))
+            ap_entry.signal_strength_24g = self._mesh_optional_int(
+                sclient_detail.get('signal_strength_24g'))
+            ap_entry.signal_strength_5g = self._mesh_optional_int(
+                sclient_detail.get('signal_strength_5g'))
+            ap_entry.signal_strength_6g = self._mesh_optional_int(
+                sclient_detail.get('signal_strength_6g'))
+            ap_entry.clients = clients
+            mesh_sclient_data.append(ap_entry)
+        return mesh_sclient_data
+
+    def _parse_onemesh_clients(self, data: dict) -> list[MeshApClients]:
+        mesh_sclient_data: list[MeshApClients] = []
+
+        clients: list[MeshClient] = []
+        for item in self._mesh_item_list(data.get('mesh_nclient_list')):
+            if not isinstance(item, dict) or not item.get('mac'):
+                continue
+            client = MeshClient()
+            client._macaddr = get_mac(item['mac'])
+            if item.get('ip'):
+                client._ipaddr = get_ip(item['ip'])
+            client.hostname = item.get('name')
+            # Main-node clients use wire_type; extender clients use connection_type.
+            client.connection_type = item.get('wire_type')
+            client.guest = item.get('guest')
+            client.device_type = item.get('device_type')
+            clients.append(client)
+
+        if data.get('mac'):
+            ap_entry = MeshApClients()
+            ap_entry._macaddr = get_mac(data['mac'])
+            ap_entry.name = data.get('name')
+            ap_entry.clients = clients
+            mesh_sclient_data.append(ap_entry)
+
+        for ap in self._mesh_item_list(data.get('mesh_sclient_list')):
+            if not isinstance(ap, dict) or not ap.get('mac'):
+                continue
+            clients = []
+            for nclient in self._mesh_item_list(ap.get('mesh_nclient_list')):
+                if not isinstance(nclient, dict) or not nclient.get('mac'):
+                    continue
+                client = MeshClient()
+                client._macaddr = get_mac(nclient['mac'])
+                if nclient.get('ip'):
+                    client._ipaddr = get_ip(nclient['ip'])
+                client.hostname = nclient.get('name')
+                client.connection_type = nclient.get('connection_type')
+                client.guest = nclient.get('guest')
+                client.device_type = nclient.get('device_type')
+                clients.append(client)
+
+            ap_entry = MeshApClients()
+            ap_entry.name = ap.get('name')
+            ap_entry._macaddr = get_mac(ap['mac'])
+            if ap.get('mac_24g'):
+                ap_entry._macaddr_24g = get_mac(ap['mac_24g'])
+            if ap.get('mac_5g'):
+                ap_entry._macaddr_5g = get_mac(ap['mac_5g'])
+            if ap.get('mac_6g'):
+                ap_entry._macaddr_6g = get_mac(ap['mac_6g'])
+            ap_entry.link_speed_24g = self._mesh_optional_int(ap.get('link_speed_24g'))
+            ap_entry.link_speed_5g = self._mesh_optional_int(ap.get('link_speed_5g'))
+            ap_entry.link_speed_6g = self._mesh_optional_int(ap.get('link_speed_6g'))
             ap_entry.clients = clients
             mesh_sclient_data.append(ap_entry)
 
@@ -1648,6 +1787,7 @@ class TplinkRouter(TplinkEncryption, TplinkRouterJson):
         self._url_smart_network = 'admin/smart_network?form=game_accelerator'
         self._url_easymesh_device_list = 'admin/easymesh_network?form=get_mesh_device_list_all'
         self._url_easymesh_sclient_detail = 'admin/easymesh_network?form=mesh_sclient_detail'
+        self._url_onemesh_topology = 'admin/onemesh_network?form=mesh_topology'
         self._url_openvpn = 'admin/openvpn?form=config'
         self._url_pptpd = 'admin/pptpd?form=config'
         self._url_vpnconn_openvpn = 'admin/vpnconn?form=config'

@@ -145,14 +145,16 @@ def _fallback_roots(environ=None) -> list[Path]:
     prefix = f"probe-outbox-{_uid()}"
     roots = []
     try:
-        names = sorted(os.listdir(base))
+        # Streamed, keeping only our names: a shared /tmp holds thousands of entries, and listing them
+        # all on each outbox look kept ~1.6 MB more in the Probe service for good (43k names, 2026-12-03).
+        with os.scandir(base) as entries:
+            names = sorted(entry.name for entry in entries if entry.name == prefix or entry.name.startswith(prefix + "-"))
     except OSError:
         return roots
     for name in names:
-        if name == prefix or name.startswith(prefix + "-"):
-            path = base / name
-            if trusted_dir(path):
-                roots.append(path)
+        path = base / name
+        if trusted_dir(path):
+            roots.append(path)
     return roots
 
 

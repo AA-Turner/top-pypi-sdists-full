@@ -1015,8 +1015,6 @@ class RedditNamespace:
         The cheapest Reddit user lookup; use reddit.profile for bio, trophies, and
         post and comment counts.
 
-        Price: $0.00037 per request.
-
         Example:
             res = client.reddit.avatar(username="spez")
         """
@@ -1032,8 +1030,6 @@ class RedditNamespace:
 
         Fetch a single Reddit post by URL, including its full body text, score,
         comment count, upvote ratio, and subreddit, as normalized JSON.
-
-        Price: $0.00049 per request.
 
         Example:
             res = client.reddit.post(url="https://www.reddit.com/r/IAmA/comments/z1c9z/i_am_barack_obama_president_of_the_united_states/")
@@ -1053,8 +1049,6 @@ class RedditNamespace:
 
         List the comments on a Reddit post by URL (author, body, score, timestamp,
         parent comment). Replies carry the parentId of the comment they answer.
-
-        Price: $0.00057 per request.
 
         Example:
             res = client.reddit.post_comments(url="https://www.reddit.com/r/IAmA/comments/z1c9z/i_am_barack_obama_president_of_the_united_states/")
@@ -1097,8 +1091,6 @@ class RedditNamespace:
 
         Extract the spoken transcript from a Reddit video post by URL.
 
-        Price: $0.0012 per request.
-
         Example:
             res = client.reddit.post_transcript(url="https://www.reddit.com/r/youseeingthisshit/comments/1oiu9xm/")
         """
@@ -1118,8 +1110,6 @@ class RedditNamespace:
         Fetch a Reddit user's public profile (karma split, post and comment counts,
         bio, avatar, account age) by username.
 
-        Price: $0.0008 per request.
-
         Example:
             res = client.reddit.profile(username="spez")
         """
@@ -1137,8 +1127,6 @@ class RedditNamespace:
         """Reddit Search
 
         Search Reddit posts across all subreddits by query.
-
-        Price: $0.00032 per request.
 
         Example:
             res = client.reddit.search(query="mechanical keyboard")
@@ -1182,8 +1170,6 @@ class RedditNamespace:
         Fetch a subreddit's metadata (weekly active users, description, and
         category).
 
-        Price: $0.0003 per request.
-
         Example:
             res = client.reddit.subreddit_details(subreddit="programming")
         """
@@ -1201,8 +1187,6 @@ class RedditNamespace:
         """Reddit Subreddit Posts
 
         Fetch posts from a subreddit listing (hot, new, or top).
-
-        Price: $0.00035 per request.
 
         Example:
             res = client.reddit.subreddit_posts(subreddit="programming")
@@ -1244,8 +1228,6 @@ class RedditNamespace:
         """Reddit Subreddit Search
 
         Search posts within a single subreddit by query, sort, and timeframe.
-
-        Price: $0.00032 per request.
 
         Example:
             res = client.reddit.subreddit_search(query="push ups", subreddit="Fitness")
@@ -1289,8 +1271,6 @@ class RedditNamespace:
         Get currently trending Reddit posts across all subreddits with stable cursor
         pagination.
 
-        Price: $0.0003 per request.
-
         Example:
             res = client.reddit.trending_posts()
         """
@@ -1313,8 +1293,6 @@ class RedditNamespace:
         preview, and this endpoint carries no per-comment permalink; use
         reddit.post_comments for full comment bodies and comment URLs on a given
         post.
-
-        Price: $0.0006 per request.
 
         Example:
             res = client.reddit.user_comments(username="spez")
@@ -1357,8 +1335,6 @@ class RedditNamespace:
 
         List a Reddit user's posts by username, sorted by new, top, hot, or
         controversial, with cursor pagination.
-
-        Price: $0.00038 per request.
 
         Example:
             res = client.reddit.user_posts(username="spez")
@@ -1410,8 +1386,6 @@ class AsyncRedditNamespace:
         The cheapest Reddit user lookup; use reddit.profile for bio, trophies, and
         post and comment counts.
 
-        Price: $0.00037 per request.
-
         Example:
             res = client.reddit.avatar(username="spez")
         """
@@ -1427,8 +1401,6 @@ class AsyncRedditNamespace:
 
         Fetch a single Reddit post by URL, including its full body text, score,
         comment count, upvote ratio, and subreddit, as normalized JSON.
-
-        Price: $0.00049 per request.
 
         Example:
             res = client.reddit.post(url="https://www.reddit.com/r/IAmA/comments/z1c9z/i_am_barack_obama_president_of_the_united_states/")
@@ -1448,8 +1420,6 @@ class AsyncRedditNamespace:
 
         List the comments on a Reddit post by URL (author, body, score, timestamp,
         parent comment). Replies carry the parentId of the comment they answer.
-
-        Price: $0.00057 per request.
 
         Example:
             res = client.reddit.post_comments(url="https://www.reddit.com/r/IAmA/comments/z1c9z/i_am_barack_obama_president_of_the_united_states/")
@@ -1492,8 +1462,6 @@ class AsyncRedditNamespace:
 
         Extract the spoken transcript from a Reddit video post by URL.
 
-        Price: $0.0012 per request.
-
         Example:
             res = client.reddit.post_transcript(url="https://www.reddit.com/r/youseeingthisshit/comments/1oiu9xm/")
         """
@@ -1513,8 +1481,6 @@ class AsyncRedditNamespace:
         Fetch a Reddit user's public profile (karma split, post and comment counts,
         bio, avatar, account age) by username.
 
-        Price: $0.0008 per request.
-
         Example:
             res = client.reddit.profile(username="spez")
         """
@@ -1532,8 +1498,6 @@ class AsyncRedditNamespace:
         """Reddit Search
 
         Search Reddit posts across all subreddits by query.
-
-        Price: $0.00032 per request.
 
         Example:
             res = client.reddit.search(query="mechanical keyboard")
@@ -1577,8 +1541,6 @@ class AsyncRedditNamespace:
         Fetch a subreddit's metadata (weekly active users, description, and
         category).
 
-        Price: $0.0003 per request.
-
         Example:
             res = client.reddit.subreddit_details(subreddit="programming")
         """
@@ -1596,8 +1558,6 @@ class AsyncRedditNamespace:
         """Reddit Subreddit Posts
 
         Fetch posts from a subreddit listing (hot, new, or top).
-
-        Price: $0.00035 per request.
 
         Example:
             res = client.reddit.subreddit_posts(subreddit="programming")
@@ -1639,8 +1599,6 @@ class AsyncRedditNamespace:
         """Reddit Subreddit Search
 
         Search posts within a single subreddit by query, sort, and timeframe.
-
-        Price: $0.00032 per request.
 
         Example:
             res = client.reddit.subreddit_search(query="push ups", subreddit="Fitness")
@@ -1684,8 +1642,6 @@ class AsyncRedditNamespace:
         Get currently trending Reddit posts across all subreddits with stable cursor
         pagination.
 
-        Price: $0.0003 per request.
-
         Example:
             res = client.reddit.trending_posts()
         """
@@ -1708,8 +1664,6 @@ class AsyncRedditNamespace:
         preview, and this endpoint carries no per-comment permalink; use
         reddit.post_comments for full comment bodies and comment URLs on a given
         post.
-
-        Price: $0.0006 per request.
 
         Example:
             res = client.reddit.user_comments(username="spez")
@@ -1752,8 +1706,6 @@ class AsyncRedditNamespace:
 
         List a Reddit user's posts by username, sorted by new, top, hot, or
         controversial, with cursor pagination.
-
-        Price: $0.00038 per request.
 
         Example:
             res = client.reddit.user_posts(username="spez")

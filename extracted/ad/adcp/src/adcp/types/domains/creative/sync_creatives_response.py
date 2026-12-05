@@ -8,7 +8,7 @@ from adcp.types.base import AdcpResponse
 
 from typing import Annotated, Literal, TypeAlias
 
-from adcp.types.base import WireAnyUrl, WireDatetime
+from adcp.types.base import NoExplicitNull, WireAnyUrl, WireDatetime
 from pydantic import ConfigDict, Field, StringConstraints
 
 from ..core.version_envelope import AdcpVersionEnvelope
@@ -16,11 +16,13 @@ from ..core import account as account_1
 from ..core import context as context_1
 from ..core import creative_localization_readback as creative_localization_readback_1
 from ..core import creative_revision_id as creative_revision_id_1
+from ..core import creative_staged_update as creative_staged_update_1
 from ..core import error as error_1
 from ..core import ext as ext_1
 from ..core import macro_resolution_result as macro_resolution_result_1
 from ..core.protocol_envelope import ProtocolEnvelope
 from ..enums import creative_action as creative_action_1
+from ..enums import creative_approval_status as creative_approval_status_1
 from ..enums import creative_status as creative_status_1
 from ..enums import task_status as task_status_1
 
@@ -28,46 +30,55 @@ from ..enums import task_status as task_status_1
 class Creative(AdcpVersionEnvelope):
     model_config = ConfigDict(extra='allow')
     creative_id: str
-    revision_id: creative_revision_id_1.CreativeRevisionId | None = None
-    account: account_1.Account | None = None
+    revision_id: Annotated[creative_revision_id_1.CreativeRevisionId | None, NoExplicitNull] = None
+    account: Annotated[account_1.Account | None, NoExplicitNull] = None
     action: creative_action_1.CreativeAction
-    status: creative_status_1.CreativeStatus | None = None
-    platform_id: str | None = None
-    localization: creative_localization_readback_1.CreativeLocalizationReadback | None = None
-    changes: list[str] | None = None
-    errors: list[error_1.Error] | None = None
-    warnings: list[str] | None = None
-    macro_resolution_results: list[macro_resolution_result_1.MacroResolutionResult] | None = None
-    preview_url: WireAnyUrl | None = None
-    expires_at: WireDatetime | None = None
-    assigned_to: list[str] | None = None
-    assignment_errors: dict[Annotated[str, StringConstraints(pattern='^[a-zA-Z0-9_-]+$')], str] | None = None
+    status: Annotated[creative_status_1.CreativeStatus | None, NoExplicitNull] = None
+    staged_update: Annotated[creative_staged_update_1.CreativeStagedUpdate | None, NoExplicitNull] = None
+    platform_id: Annotated[str | None, NoExplicitNull] = None
+    localization: Annotated[creative_localization_readback_1.CreativeLocalizationReadback | None, NoExplicitNull] = None
+    changes: Annotated[list[str] | None, NoExplicitNull] = None
+    errors: Annotated[list[error_1.Error] | None, NoExplicitNull] = None
+    warnings: Annotated[list[str] | None, NoExplicitNull] = None
+    macro_resolution_results: Annotated[list[macro_resolution_result_1.MacroResolutionResult] | None, NoExplicitNull] = None
+    preview_url: Annotated[WireAnyUrl | None, NoExplicitNull] = None
+    expires_at: Annotated[WireDatetime | None, NoExplicitNull] = None
+    assigned_to: Annotated[list[str] | None, NoExplicitNull] = None
+    assignment_errors: Annotated[dict[Annotated[str, StringConstraints(pattern='^[a-zA-Z0-9_-]+$')], str] | None, NoExplicitNull] = None
 
 
-class SyncCreativesResponse1(AdcpResponse, AdcpVersionEnvelope, ProtocolEnvelope):
+class Merge(AdcpVersionEnvelope):
     model_config = ConfigDict(extra='allow')
-    dry_run: bool | None = None
+    creative_id: Annotated[str, StringConstraints(min_length=1, max_length=255)]
+    package_id: Annotated[str, StringConstraints(min_length=1, max_length=255)]
+    merged_creative_id: Annotated[str, StringConstraints(min_length=1, max_length=255)]
+    approval_status: creative_approval_status_1.CreativeApprovalStatus
+
+
+class SyncCreativesResponse1(AdcpResponse, ProtocolEnvelope):
+    model_config = ConfigDict(extra='allow')
+    dry_run: Annotated[bool | None, NoExplicitNull] = None
     creatives: list[Creative]
-    sandbox: bool | None = None
-    context: context_1.ContextObject | None = None
-    ext: ext_1.ExtensionObject | None = None
+    merges: Annotated[Annotated[list[Merge], Field(max_length=100)] | None, NoExplicitNull] = None
+    sandbox: Annotated[bool | None, NoExplicitNull] = None
+    context: Annotated[context_1.ContextObject | None, NoExplicitNull] = None
+    ext: Annotated[ext_1.ExtensionObject | None, NoExplicitNull] = None
 
 
-class SyncCreativesResponse2(AdcpResponse, AdcpVersionEnvelope, ProtocolEnvelope):
+class SyncCreativesResponse2(AdcpResponse, ProtocolEnvelope):
     model_config = ConfigDict(extra='allow')
     errors: Annotated[list[error_1.Error], Field(min_length=1)]
-    context: context_1.ContextObject | None = None
-    ext: ext_1.ExtensionObject | None = None
+    context: Annotated[context_1.ContextObject | None, NoExplicitNull] = None
+    ext: Annotated[ext_1.ExtensionObject | None, NoExplicitNull] = None
 
 
-class SyncCreativesResponse3(AdcpResponse, AdcpVersionEnvelope, ProtocolEnvelope):
+class SyncCreativesResponse3(AdcpResponse, ProtocolEnvelope):
     model_config = ConfigDict(extra='allow')
     status: Literal[task_status_1.TaskStatus.submitted] = task_status_1.TaskStatus.submitted
-    task_id: str
-    message: Annotated[str, StringConstraints(max_length=2000)] | None = None
-    errors: list[error_1.Error] | None = None
-    context: context_1.ContextObject | None = None
-    ext: ext_1.ExtensionObject | None = None
+    task_id: Annotated[str, StringConstraints(min_length=1)]
+    errors: Annotated[list[error_1.Error] | None, NoExplicitNull] = None
+    context: Annotated[context_1.ContextObject | None, NoExplicitNull] = None
+    ext: Annotated[ext_1.ExtensionObject | None, NoExplicitNull] = None
 
 
 SyncCreativesResponse: TypeAlias = SyncCreativesResponse1 | SyncCreativesResponse2 | SyncCreativesResponse3
@@ -79,4 +90,5 @@ __all__ = [
     'SyncCreativesResponse2',
     'SyncCreativesResponse3',
     'Creative',
+    'Merge',
 ]

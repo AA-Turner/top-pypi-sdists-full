@@ -8,7 +8,8 @@
                 what for: `waiting`, printed after a second), then passes its fds when asked
                 (`ready`), forwards its signals (`signals.SignalForwarder`), and waits
     exit        with the command's status: re-raising the signal that ended it, so a shell
-                loop stops on Ctrl-C; or `ShimExit` (69 no service, 70 service lost, 75 updating)
+                loop stops on Ctrl-C; or `ShimExit` (69 no service, 70 service lost, 75 updating);
+                `probe exec`'s 69/70 before its program started say "Your job never started"
 
 A command the service never started (it stopped, or restarts after a `probe service stop`) is
 asked of the next service, once. A service older than this shim still runs the command (its
@@ -71,6 +72,15 @@ HALFWAY_UNINSTALL = ("an uninstall of Probe stopped halfway; run `probe repair` 
 #: The end a command that never started carries: asked of the next service once.
 NOT_STARTED = "not_started"
 NO_HOST = "no_host"
+#: Commands whose program the shim starts (`commands.PERSON_RUNS`'s twin). Every service with `cli.run`
+#: hands it the program (the launcher channel came with `cli.run`): an exit before it did is the launch's.
+LAUNCH_COMMANDS = ("exec",)
+#: The shim's exits that can come before such a program started (report f46c8bf4).
+PRELAUNCH_EXITS = (ShimExit.UNAVAILABLE, ShimExit.SERVICE_LOST)
+#: The cause said when nothing more specific is known: no service answered, or none could start the command.
+NO_ANSWER = "Probe's local service did not answer"
+#: Said after a cause that names no fix of its own.
+RELAUNCH_ADVICE = "launch it again, and if this repeats, run `probe repair`"
 
 
 #: A sandbox that may not write the drop folder: what fixes it, never a reinstall link.
@@ -88,11 +98,13 @@ SANDBOX_NO_SERVICE = (
 
 
 class ShimError(Exception):
-    """The shim could not hand the command over: what to print, and its exit status."""
+    """The shim could not hand the command over: what to print, and its exit status. `cause`: one line
+    saying why, set only when no program of the command can have started (`_say_never_started`)."""
 
-    def __init__(self, message: str, status: int = ShimExit.UNAVAILABLE) -> None:
+    def __init__(self, message: str, status: int = ShimExit.UNAVAILABLE, *, cause: str | None = None) -> None:
         super().__init__(message)
         self.status = int(status)
+        self.cause = cause
 
 
 class SandboxedError(ShimError):
@@ -116,12 +128,17 @@ def run_command(argv: list[str], version: str) -> int:
         except FencedShim:
             return _run_fenced(argv, version)
     except ShimError as exc:
+        if exc.cause is not None and exc.status in PRELAUNCH_EXITS and _is_launch(argv):
+            return _say_never_started(exc.status, exc.cause)
         print(f"probe: {exc}", file=sys.stderr)
         if isinstance(exc, SandboxedError):
             return _say_sandboxed(str(exc))
         return _say_own_exit(argv, exc.status, str(exc))
     except OSError as exc:
         # A folder it could not make (a read-only home), a socket it could not open: never a traceback.
+        # One after a program started comes as a ShimError with no cause (`_run_handed_over`).
+        if _is_launch(argv):
+            return _say_never_started(ShimExit.UNAVAILABLE, f"could not reach the Probe service ({exc})")
         print(f"probe: could not reach the Probe service ({exc}).\n{_get_hints()}", file=sys.stderr)
         return _say_own_exit(argv, ShimExit.UNAVAILABLE, f"could not reach the Probe service ({exc})")
     except KeyboardInterrupt:
@@ -138,15 +155,21 @@ def _run_handed_over_twice(argv: list[str], version: str) -> int:
             if attempt == 0:
                 _wait_for_restart(exc.service_pid)
                 continue
-            raise ShimError(str(exc)) from None
-        end, status = _run_handed_over(door, connection, command_id)
+            raise ShimError(str(exc), cause=str(exc)) from None
+        except ShimError as exc:
+            # Not handed over: nothing of it ran. Its own words are the cause (a sandbox's are said apart).
+            if exc.cause is None and not isinstance(exc, SandboxedError):
+                exc.cause = str(exc)
+            raise
+        end, status, has_launched = _run_handed_over(door, connection, command_id)
         if status is not None:
             return status
         if (end or {}).get("reason") == NOT_STARTED and attempt == 0:
             _wait_for_restart(service_pid)
             continue
-        return _finish(end, argv)
-    raise ShimError("the Probe service restarted twice before this command started")
+        return _finish(end, argv, is_unlaunched=not has_launched)
+    message = "the Probe service restarted twice before this command started"
+    raise ShimError(message, cause=message)
 
 
 def _run_fenced(argv: list[str], version: str) -> int:
@@ -306,8 +329,10 @@ def _connect(version: str, *, is_finishing_uninstall: bool = False) -> Connectio
         except OSError as exc:
             # A socket folder that is not this user's alone never heals by waiting (`require_private`).
             if outcome not in _STARTING or isinstance(exc, PermissionError) or not _can_wait(until):
-                raise ShimError(f"the Probe service is not running and did not start ({outcome}: "
-                                f"{_explain(outcome, exc)}).\n{_get_hints()}") from None
+                why = _explain(outcome, exc)
+                raise ShimError(f"the Probe service is not running and did not start ({outcome}: {why}).\n"
+                                f"{_get_hints()}",
+                                cause=why if outcome == start.Ensured.UNINSTALLING else NO_ANSWER) from None
         if until is None and not is_told:
             print(f"probe: {STILL_STARTING}", file=sys.stderr)
             is_told = True
@@ -452,11 +477,13 @@ def _call_pipelined(connection: Connection, version: str, parameters: dict) -> t
     return answers[1], answers[2]
 
 
-def _run_handed_over(door: socket.socket, connection: Connection, command_id: str) -> tuple[dict | None, int | None]:
-    """Wait for the command's turn, pass the fds, wait for its end. `(end, None)`, or
-    `(None, status)` when a program it started outlived its command or the service (H5): the
+def _run_handed_over(door: socket.socket, connection: Connection,
+                     command_id: str) -> tuple[dict | None, int | None, bool]:
+    """Wait for the command's turn, pass the fds, wait for its end. `(end, None, has_launched)`, or
+    `(None, status, True)` when a program it started outlived its command or the service (H5): the
     service stopped (an update's restart, an uninstall) and the person's program never with it
-    (vespper U-D1), so it is waited for here and its status is this shim's."""
+    (vespper U-D1), so it is waited for here and its status is this shim's. `has_launched`: the
+    command's program started. A failure once it did is a ShimError with no `cause`."""
     from probe.foundation.cli_shim.launches import ProgramLauncher
     from probe.foundation.cli_shim.signals import SignalForwarder
 
@@ -465,15 +492,23 @@ def _run_handed_over(door: socket.socket, connection: Connection, command_id: st
         with SignalForwarder(connection, command_id) as forwarder:
             first = _wait_for_turn(door, forwarder)
             if first is not None:
-                return first, None
+                return first, None, False
             launcher = ProgramLauncher(*_send_fds(door))
             end = _wait_for_end(door, launcher, forwarder)
             if launcher.program is not None and launcher.program.poll() is None:
                 forwarder.restore()
                 print("probe: the Probe service stopped or restarted while this ran; "
                       "your program keeps running, and this waits for it", file=sys.stderr)
-                return None, launcher.wait_alone()
-            return end, None
+                return None, launcher.wait_alone(), True
+            return end, None, launcher.has_launched
+    except OSError as exc:
+        if launcher is None or not launcher.has_launched:
+            raise
+        raise ShimError(f"could not reach the Probe service ({exc}).\n{_get_hints()}") from None
+    except ShimError as exc:
+        if launcher is not None and launcher.has_launched:
+            exc.cause = None
+        raise
     finally:
         door.close()
         if launcher is not None:
@@ -600,12 +635,19 @@ def _parse(line: bytes) -> dict:
     return message if isinstance(message, dict) else {}
 
 
-def _finish(end: dict | None, argv: list[str] | None = None) -> int:
+def _finish(end: dict | None, argv: list[str] | None = None, *, is_unlaunched: bool = False) -> int:
+    """The shim's status for the command's `end`. `is_unlaunched`: handed over to this shim, and no
+    program of it started (a launch command then says its job never started)."""
+    is_prelaunch = is_unlaunched and _is_launch(argv)
     if end is None or end.get("exit") is None:
         why = (end or {}).get("message") or "the Probe service stopped while running this command"
+        if is_prelaunch:
+            return _say_never_started(ShimExit.SERVICE_LOST, (end or {}).get("message") or "Probe's local service stopped")
         print(f"probe: {why}", file=sys.stderr)
         return _say_own_exit(argv, ShimExit.SERVICE_LOST, why)
     if end.get("reason") == NO_HOST:
+        if is_prelaunch:
+            return _say_never_started(ShimExit.UNAVAILABLE, NO_ANSWER)
         why = end.get("message") or "the Probe service could not start this command"
         print(f"probe: {why}\n{_get_hints()}", file=sys.stderr)
         return _say_own_exit(argv, ShimExit.UNAVAILABLE, why)
@@ -645,6 +687,22 @@ def _say_own_exit(argv: list[str] | None, status: int, message: str) -> int:
     if "--json" in own and reason is not None:
         sys.stdout.write(json.dumps({"ok": False, "reason": reason, "message": message[:500]}) + "\n")
         sys.stdout.flush()
+    return status
+
+
+def _is_launch(argv: list[str] | None) -> bool:
+    """Does `probe <argv>` start a program of its own (LAUNCH_COMMANDS)? `get_command_word` reads
+    past root options and `--` as the service's `commands.get_verb` does (`probe -- exec -- job`)."""
+    return start.get_command_word(list(argv or ())) in LAUNCH_COMMANDS
+
+
+def _say_never_started(status: int, cause: str) -> int:
+    """One plain stderr line for a launch that failed before its job started: the cause, and that
+    the job never ran (nothing on stdout: the job's own output goes there). Returns `status`."""
+    lines = cause.strip().splitlines()
+    said = lines[0].rstrip(". ") if lines else NO_ANSWER
+    advice = "" if "probe repair" in said or "uninstall" in said else f": {RELAUNCH_ADVICE}"
+    print(f"probe: {said}. Your job never started{advice}.", file=sys.stderr)
     return status
 
 

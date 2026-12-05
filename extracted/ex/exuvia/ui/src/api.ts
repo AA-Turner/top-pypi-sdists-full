@@ -420,6 +420,8 @@ export interface NodeStage {
 }
 
 export interface Project {
+  /** Its folder, and on a hub its URL: what stays when it is renamed. What this browser keeps for the project goes by it. */
+  id: string;
   name: string;
   root: string;
   params: ProjectParam[];
@@ -727,6 +729,8 @@ async function postData(post: string, node: string, part?: string): Promise<View
 export const api = {
   config: () => req<{ ai_enabled: boolean; model: string; project: string }>("GET", "/api/config"),
   project: (params?: Record<string, unknown>) => req<Project>("GET", `/api/project${paramsQuery(params)}`),
+  /** Rename the project (its display name; empty: its id). */
+  rename: (name: string) => req<Project>("PATCH", "/api/project", { name }),
   view: (name: string) => req<ViewSources>("GET", `/api/views/${name}`),
   /** Write one file of a view (`App.tsx`, `components/Chart.tsx`, `view.json`); answers the view as listed. */
   saveViewFile: (name: string, path: string, source: string) =>
@@ -1288,6 +1292,21 @@ export interface AppAddresses {
   apps: AppAddress[];
 }
 
+/** One app address as the admin page lists it (`GET /api/admin/apps`). */
+export type AdminApp = {
+  name: string;
+  /** Null on a hub without EXUVIA_APPS_DOMAIN: a name kept from when it was set. */
+  url: string | null;
+  project: string;
+  /** Null when the project is gone. */
+  project_name: string | null;
+  view: string;
+  /** The view (or its project) is gone: the address shows nothing. */
+  missing: boolean;
+  created_at: number;
+  created_by: { id: string; name: string } | null;
+};
+
 const appsUrl = (project: string, rest = "") => `/api/projects/${encodeURIComponent(project)}/apps${rest}`;
 
 /** A hub project's app addresses (exuvia/server.py `_app_routes`): its owner sets and removes them. */
@@ -1383,6 +1402,8 @@ export const adminApi = {
   settings: () => json<{ groups: { title: string; items: AdminSetting[] }[] }>(sendTo("GET", "/api/admin/settings")),
   /** What the hub keeps on disk: every project by kind, the shared folders, the disk. */
   storage: () => json<HubStorage>(sendTo("GET", "/api/admin/storage")),
+  /** Every app address on the hub, with the project and view it opens. */
+  apps: () => json<{ domain: string | null; apps: AdminApp[] }>(sendTo("GET", "/api/admin/apps")),
   /** `GET /api/hub/state`: whether runs, backfills or agent turns are in flight. */
   state: () => json<{ version: number; busy: boolean }>(sendTo("GET", "/api/hub/state")),
   /** Where the browser downloads an export of every project (`GET`, admins only). */
@@ -1415,6 +1436,9 @@ export const hubApi = {
   /** `group`: a group the caller edits, to create the project in. */
   create: async (b: { id: string; name?: string; template?: string; access?: GeneralAccess; group?: string }) =>
     (await sendTo("POST", "/api/projects", b)).json() as Promise<{ id: string; name: string; group?: GroupRef | null }>,
+  /** Rename a project: its display name (empty: its id). The id stays. */
+  rename: async (id: string, name: string) =>
+    (await sendTo("PATCH", `/api/projects/${encodeURIComponent(id)}`, { name })).json() as Promise<{ id: string; name: string }>,
   remove: async (id: string) => {
     await sendTo("DELETE", `/api/projects/${encodeURIComponent(id)}`);
   },

@@ -6,7 +6,7 @@ from typing import cast
 from mistralai.client.models.chatcompletionresponse import ChatCompletionResponse
 
 from .mistralconv import mistral_choices_to_otel_output_messages, mistral_messages_to_otel_input_messages
-from .models import ChatCompletionAdapter, EventAttributeValue, GenAiMessage
+from .models import ChatCompletionAdapter, ChatCompletionMetadata, EventAttributeValue, GenAiMessage
 
 
 class MistralChatCompletionAdapter(ChatCompletionAdapter):
@@ -76,3 +76,18 @@ class MistralChatCompletionAdapter(ChatCompletionAdapter):
     def output_tokens(self) -> int | None:
         """Return completion token usage when Mistral reports it."""
         return self._response.usage.completion_tokens
+
+    @property
+    def metadata(self) -> ChatCompletionMetadata:
+        """Return no additional request or timing observations."""
+        return ChatCompletionMetadata()
+
+    @property
+    def system_instructions(self) -> EventAttributeValue | None:
+        """Instructions are represented in the supplied input messages."""
+        return None
+
+    @property
+    def tool_definitions(self) -> EventAttributeValue | None:
+        """Tool definitions are not supplied to this response adapter."""
+        return None

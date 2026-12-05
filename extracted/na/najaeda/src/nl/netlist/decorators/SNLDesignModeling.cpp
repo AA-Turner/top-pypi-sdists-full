@@ -385,6 +385,19 @@ naja::NL::SNLDesignModeling::MemoryInterface buildDB0MemoryInterface(
               rdata->getBit(static_cast<naja::NL::NLID::Bit>(
                   port * signature.width + bit))));
     }
+    if (!signature.readConfigs.empty()) {
+      const auto& config = signature.readConfigs[port];
+      readPort.clocked = config.clocked;
+      readPort.enableActiveLow = config.enableActiveLow;
+      readPort.mode = naja::NL::SNLDesignModeling::MemoryReadPort::Mode(config.mode);
+      readPort.resetMode = convertMemoryResetMode(config.resetMode);
+      if (config.clocked) readPort.clock = config.sharedWriteClock ?
+        static_cast<naja::NL::SNLBitTerm*>(naja::NL::NLDB0::getMemoryClock(design)) :
+        design->getBusTerm(naja::NL::NLName("RCLK"))->getBit(port);
+      if (config.enabled) readPort.enables.push_back(design->getBusTerm(naja::NL::NLName("REN"))->getBit(port));
+      if (config.resetMode != naja::NL::NLDB0::MemoryResetMode::None)
+        readPort.reset = design->getBusTerm(naja::NL::NLName("RRST"))->getBit(port);
+    }
     memInterface.readPorts.push_back(std::move(readPort));
   }
 
@@ -434,6 +447,8 @@ bool isMemoryClockTerm(
   if (term == memory.clock) return true;
   for (const auto& port : memory.writePorts)
     if (port.clock == term) return true;
+  for (const auto& port : memory.readPorts)
+    if (port.clocked && port.clock == term) return true;
   return false;
 }
 
@@ -441,6 +456,8 @@ bool hasMemoryClock(const naja::NL::SNLDesignModeling::MemoryInterface& memory) 
   if (memory.clock) return true;
   for (const auto& port : memory.writePorts)
     if (port.clock) return true;
+  for (const auto& port : memory.readPorts)
+    if (port.clocked && port.clock) return true;
   return false;
 }
 
@@ -454,10 +471,11 @@ bool isMemoryClockRelatedInputTerm(
   if (memInterface.reset != nullptr && term == memInterface.reset) {
     return !clock || clock == memInterface.clock;
   }
-  // Read ports describe the combinational read surface of the memory. They do
-  // not update stored state on the clock edge, so keep them out of the
-  // clock-input relation. Write controls/data and reset are the sequential
-  // next-state dependencies.
+  for (const auto& port : memInterface.readPorts) {
+    if (!port.clocked || (clock && clock != port.clock)) continue;
+    if (containsBitTerm(port.address, term) || containsBitTerm(port.enables, term) || term == port.reset)
+      return true;
+  }
   for (const auto& writePort : memInterface.writePorts) {
     if (clock && clock != (writePort.clock ? writePort.clock : memInterface.clock)) continue;
     if (containsBitTerm(writePort.address, term) ||
@@ -477,13 +495,15 @@ bool isMemoryClockRelatedInputTerm(
 
 bool isMemoryClockRelatedOutputTerm(
     const naja::NL::SNLDesignModeling::MemoryInterface& memInterface,
-    const naja::NL::SNLBitTerm* term) {
-  if (term == nullptr) {
-    return false; // LCOV_EXCL_LINE
-  }
+    const naja::NL::SNLBitTerm* term,
+    const naja::NL::SNLBitTerm* clock = nullptr) {
+  if (term == nullptr) return false;
   for (const auto& readPort : memInterface.readPorts) {
     if (containsBitTerm(readPort.data, term)) {
-      return true; 
+      if (readPort.clocked) return !clock || clock == readPort.clock;
+      return !clock || clock == memInterface.clock ||
+        std::any_of(memInterface.writePorts.begin(), memInterface.writePorts.end(),
+          [clock](const auto& port) { return port.clock == clock; });
     }
   }
   return false;
@@ -551,8 +571,8 @@ naja::NajaCollection<naja::NL::SNLBitTerm*> getMemoryClockRelatedOutputs(
     return naja::NajaCollection<naja::NL::SNLBitTerm*>();
   }
   return getMemoryBitTerms(
-      clock->getDesign(), [memInterface](const naja::NL::SNLBitTerm* term) {
-        return isMemoryClockRelatedOutputTerm(memInterface, term);
+      clock->getDesign(), [memInterface, clock](const naja::NL::SNLBitTerm* term) {
+        return isMemoryClockRelatedOutputTerm(memInterface, term, clock);
       });
 }
 
@@ -578,8 +598,8 @@ naja::NajaCollection<naja::NL::SNLBitTerm*> getMemoryOutputRelatedClocks(
     return naja::NajaCollection<naja::NL::SNLBitTerm*>();
   }
   return getMemoryBitTerms(output->getDesign(),
-    [memInterface](const naja::NL::SNLBitTerm* clock) {
-      return isMemoryClockTerm(memInterface, clock);
+    [memInterface, output](const naja::NL::SNLBitTerm* clock) {
+      return isMemoryClockTerm(memInterface, clock) && isMemoryClockRelatedOutputTerm(memInterface, output, clock);
     });
 }
 
@@ -604,8 +624,8 @@ naja::NajaCollection<naja::NL::SNLInstTerm*> getMemoryClockRelatedOutputs(
     return naja::NajaCollection<naja::NL::SNLInstTerm*>();
   }
   return getMemoryInstTerms(
-      clock->getInstance(), [memInterface](const naja::NL::SNLBitTerm* term) {
-        return isMemoryClockRelatedOutputTerm(memInterface, term);
+      clock->getInstance(), [memInterface, clock](const naja::NL::SNLBitTerm* term) {
+        return isMemoryClockRelatedOutputTerm(memInterface, term, clock->getBitTerm());
       });
 }
 
@@ -631,8 +651,8 @@ naja::NajaCollection<naja::NL::SNLInstTerm*> getMemoryOutputRelatedClocks(
     return naja::NajaCollection<naja::NL::SNLInstTerm*>();
   }
   return getMemoryInstTerms(output->getInstance(),
-    [memInterface](const naja::NL::SNLBitTerm* clock) {
-      return isMemoryClockTerm(memInterface, clock);
+    [memInterface, output](const naja::NL::SNLBitTerm* clock) {
+      return isMemoryClockTerm(memInterface, clock) && isMemoryClockRelatedOutputTerm(memInterface, output->getBitTerm(), clock);
     });
 }
 
@@ -664,6 +684,9 @@ void validateMemoryInterfaceForDesign(
   }
 
   for (const auto& port : memInterface.readPorts) {
+    if ((port.clocked && !port.clock) || (port.clock && port.clock->getDesign() != design) ||
+        (port.reset && port.reset->getDesign() != design))
+      throw naja::NL::NLException("SNLDesignModeling::setMemoryInterface: invalid read controls");
     validateBitTerms(port.address, "read-address");
     validateBitTerms(port.data, "read-data");
     validateBitTerms(port.enables, "read-enable");
@@ -704,7 +727,9 @@ bool areConnectedInstanceBitTerms(
 bool isConnectedReadPort(
     const naja::NL::SNLInstance* instance,
     const naja::NL::SNLDesignModeling::MemoryReadPort& port) {
-  return areConnectedInstanceBitTerms(instance, port.address) &&
+  return (!port.clock || isConnectedInstanceBitTerm(instance, port.clock)) &&
+         (!port.reset || isConnectedInstanceBitTerm(instance, port.reset)) &&
+         areConnectedInstanceBitTerms(instance, port.address) &&
          areConnectedInstanceBitTerms(instance, port.data) &&
          areConnectedInstanceBitTerms(instance, port.enables);
 }
@@ -990,7 +1015,10 @@ naja::NajaDumpableProperty* getTruthTableProperty(
 }
 
 size_t getDependencyChunkCount(const naja::NL::SNLDesign* design) {
-  return TT_NCHUNKS_FROM_BITS(design->getBitTerms().size()); }
+  size_t bits = 0;
+  for (auto* term : design->getTerms()) bits += term->getWidth();
+  return TT_NCHUNKS_FROM_BITS(bits);
+}
 
 std::vector<size_t> getInputFlatPositions(const naja::NL::SNLDesign* design) {
   std::vector<size_t> inputFlatPositions;
@@ -1006,8 +1034,9 @@ std::vector<size_t> getInputFlatPositions(const naja::NL::SNLDesign* design) {
 
 std::vector<uint64_t> validateAndPadDependenciesForDesign(
     const naja::NL::SNLDesign* design,
-    const naja::NL::SNLTruthTable& truthTable) {
-  const auto depChunkCount = getDependencyChunkCount(design);
+    const naja::NL::SNLTruthTable& truthTable,
+    size_t depChunkCount,
+    const std::vector<size_t>& inputFlatPositions) {
   if (truthTable.size() == 0) {
     return std::vector<uint64_t>(depChunkCount, 0);
   }
@@ -1028,15 +1057,13 @@ std::vector<uint64_t> validateAndPadDependenciesForDesign(
   }
   // LCOV_EXCL_STOP
 
-  const auto inputFlatPositions = getInputFlatPositions(design);
   if (inputFlatPositions.empty()) {
     std::vector<uint64_t> paddedDeps(depChunkCount, 0);
     std::copy(deps.begin(), deps.end(), paddedDeps.begin());
     return paddedDeps;
   }
   for (size_t dep : decodedDeps) {
-    if (std::find(inputFlatPositions.begin(), inputFlatPositions.end(), dep) ==
-        inputFlatPositions.end()) {
+    if (!std::binary_search(inputFlatPositions.begin(), inputFlatPositions.end(), dep)) {
       std::ostringstream reason;
       reason << "Truth table dependency " << dep
              << " is not an input flat-term position in design <"
@@ -1055,6 +1082,13 @@ std::vector<uint64_t> validateAndPadDependenciesForDesign(
   std::vector<uint64_t> paddedDeps(depChunkCount, 0);
   std::copy(deps.begin(), deps.end(), paddedDeps.begin());
   return paddedDeps;
+}
+
+std::vector<uint64_t> validateAndPadDependenciesForDesign(
+    const naja::NL::SNLDesign* design,
+    const naja::NL::SNLTruthTable& truthTable) {
+  return validateAndPadDependenciesForDesign(design, truthTable,
+      getDependencyChunkCount(design), getInputFlatPositions(design));
 }
 
 void advanceTruthTableValueIndex(const naja::NL::SNLDesign* design,
@@ -1096,11 +1130,15 @@ void createTruthTableProperty(
     throw naja::NL::NLException("Design already has a Truth Table");
   }
   // LCOV_EXCL_STOP
+  // The design layout is shared by every output table. Walking all bit
+  // terminals for each lane makes construction of wide muxes quadratic.
+  const auto dependencyChunks = getDependencyChunkCount(design);
+  const auto inputs = getInputFlatPositions(design);
   std::vector<std::vector<uint64_t>> depsPerTable;
   depsPerTable.reserve(truthTables.size());
   for (const auto& truthTable : truthTables) {
     depsPerTable.push_back(
-        validateAndPadDependenciesForDesign(design, truthTable));
+        validateAndPadDependenciesForDesign(design, truthTable, dependencyChunks, inputs));
   }
   auto property = naja::NajaDumpableProperty::create(
       design, SNLDesignTruthTablePropertyName);
@@ -2232,6 +2270,9 @@ SNLDesignModeling::SNLTermRole getMemoryTermRole(
     return std::find(terms.begin(), terms.end(), term) != terms.end();
   };
   for (const auto& port : memory.readPorts) {
+    if (term == port.reset && (port.resetMode == ResetMode::SyncHigh || port.resetMode == ResetMode::SyncLow))
+      return Role::SyncReset;
+    if (term == port.reset) return Role::AsyncReset;
     if (contains(port.address)) return Role::MemoryReadAddress;
     if (contains(port.data)) return Role::MemoryReadData;
     if (contains(port.enables)) return Role::Enable;
@@ -2299,6 +2340,9 @@ SNLDesignModeling::SNLActiveLevel SNLDesignModeling::getResetActiveLevel(
   }
   if (term && hasMemoryInterface(term->getDesign())) {
     auto memory = getMemoryInterface(term->getDesign());
+    for (const auto& port : memory.readPorts) if (term == port.reset)
+      return (port.resetMode == MemoryResetMode::AsyncLow || port.resetMode == MemoryResetMode::SyncLow)
+        ? SNLActiveLevel::Low : SNLActiveLevel::High;
     if (term == memory.reset) {
       return (memory.resetMode == MemoryResetMode::AsyncLow ||
               memory.resetMode == MemoryResetMode::SyncLow)
@@ -2869,8 +2913,12 @@ size_t SNLDesignModeling::getTruthTableCount(const SNLDesign* design) {
     // A read-only memory is combinational: one table per read-data bit.
     const bool readOnlyMemory = NLDB0::isMemory(design) &&
         NLDB0::getMemorySignature(design).writePorts == 0;
-    if (NLDB0::isMemory(design) && !readOnlyMemory) {
-      return 0;
+    if (NLDB0::isMemory(design)) {
+      if (!readOnlyMemory) return 0;
+      const auto signature = NLDB0::getMemorySignature(design);
+      size_t ports = signature.readPorts;
+      for (const auto& port : signature.readConfigs) if (port.clocked) --ports;
+      return ports * signature.width;
     }
     if (readOnlyMemory ||
         NLDB0::isVectorSelect(design) || NLDB0::isVectorUpdate(design) || NLDB0::isMux2(design) || NLDB0::isTableSelect(design) ||
@@ -3270,7 +3318,14 @@ bool SNLDesignModeling::hasTruthTableFromParameter(
   // A read-only memory's contents come from its INIT instance parameter.
   if (NLDB0::isMemory(design) &&
       NLDB0::getMemorySignature(design).writePorts == 0) {
-    return true;
+    const auto signature = NLDB0::getMemorySignature(design);
+    for (const auto* term : design->getBitTerms()) {
+      if (term->getOrderID() != flatTermID) continue;
+      const auto* bit = dynamic_cast<const SNLBusTermBit*>(term);
+      if (!bit || bit->getBus() != NLDB0::getMemoryReadData(design)) return false;
+      return signature.readConfigs.empty() || !signature.readConfigs[bit->getBit() / signature.width].clocked;
+    }
+    return false;
   }
   if (auto property = getProperty(design)) {
     return property->getModeling()->getTruthTableFromParameter_(flatTermID) !=
@@ -3304,7 +3359,7 @@ bool SNLDesignModeling::isSequential(const SNLDesign* design) {
   }
   if (hasMemoryInterface(design)) {
     const auto memory = getMemoryInterface(design);
-    if (!memory.writePorts.empty() || memory.clock || memory.reset) return true;
+    if (!memory.writePorts.empty() || hasMemoryClock(memory) || memory.reset) return true;
   }
   auto property = getProperty(design);
   if (property) {
@@ -3543,6 +3598,45 @@ bool SNLDesignModeling::isInvertedInput(const SNLBitTerm* term) {
 
 bool SNLDesignModeling::isInvertedInput(const SNLInstTerm* term) {
   return term && isInvertedInput(term->getBitTerm());
+}
+
+namespace {
+// Alternating term name and pg_type strings, in name order.
+const std::string PowerGroundTermsPropertyName = "SNLPowerGroundTerms";
+} // namespace
+
+void SNLDesignModeling::setPowerGroundTerms(
+    SNLDesign* design, const PowerGroundTerms& terms) {
+  if (auto* property = dynamic_cast<naja::NajaDumpableProperty*>(
+          design->getProperty(PowerGroundTermsPropertyName))) {
+    property->destroy();
+  }
+  if (terms.empty()) return;
+  auto* property = naja::NajaDumpableProperty::create(design, PowerGroundTermsPropertyName);
+  for (const auto& [name, type] : terms) {
+    property->addStringValue(name);
+    property->addStringValue(type);
+  }
+}
+
+SNLDesignModeling::PowerGroundTerms SNLDesignModeling::getPowerGroundTerms(const SNLDesign* design) {
+  if (!design) return {};
+  auto* property = dynamic_cast<naja::NajaDumpableProperty*>(
+      design->getProperty(PowerGroundTermsPropertyName));
+  if (!property) return {};
+  const auto values = property->getValues();
+  if (values.size() % 2 != 0) return {};
+  PowerGroundTerms terms;
+  for (size_t i = 0; i < values.size(); i += 2) {
+    if (values[i].index() != naja::NajaDumpableProperty::String ||
+        values[i + 1].index() != naja::NajaDumpableProperty::String) return {};
+    terms.emplace(property->getStringValue(i), property->getStringValue(i + 1));
+  }
+  return terms;
+}
+
+bool SNLDesignModeling::isPowerGroundTerm(const SNLDesign* design, const std::string& name) {
+  return getPowerGroundTerms(design).contains(name);
 }
 
 std::optional<SNLDesignModeling::GatePolarity>

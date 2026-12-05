@@ -66,8 +66,12 @@ from bitfab.sandbox import (
 )
 from bitfab.sandbox_modes import (
     SandboxModeSetting,
+    SandboxSetting,
     postgres_sandbox_request,
+    refuse_unrecorded_modes,
+    replay_sandbox_settings,
     resolve_sandboxes,
+    sandbox_recording_of,
 )
 from bitfab.sandbox_stores import read_sandbox_store_state, write_sandbox_stores
 from bitfab.selective_replay import (
@@ -837,18 +841,19 @@ def _db_branch_enabled(db_branch: DbBranchOptions | bool | None) -> bool:
 
 def _with_postgres_sandbox(
     db_branch: DbBranchOptions | bool | None,
-    sandbox_modes: Mapping[str, SandboxModeSetting] | None,
+    service_settings: Mapping[str, SandboxModeSetting] | None,
     sandboxes: Sequence[Sandbox] | None,
+    turned_off_in: str = "sandboxes",
 ) -> DbBranchOptions | bool | None:
-    request = postgres_sandbox_request(sandboxes, sandbox_modes)
+    request = postgres_sandbox_request(sandboxes, service_settings)
     if request is None:
         return db_branch
     enabled, options = request
     if not enabled:
         if _db_branch_enabled(db_branch):
             raise ValueError(
-                "The postgres sandbox is turned off in sandboxes or "
-                "sandbox_modes and turned on by db_branch; set one of them."
+                f"The postgres sandbox is turned off in {turned_off_in} and "
+                "turned on by db_branch; set one of them."
             )
         return False
     if options and _db_branch_settings(db_branch) is not None:
@@ -859,6 +864,20 @@ def _with_postgres_sandbox(
     if options:
         return cast(DbBranchOptions, dict(options))
     return db_branch if _db_branch_enabled(db_branch) else True
+
+
+def _postgres_sandbox_option(
+    sandboxes: Sequence[Sandbox] | Mapping[str, SandboxSetting] | None,
+    sandbox_modes: Mapping[str, SandboxModeSetting] | None,
+) -> str:
+    """The option a replay's postgres sandbox setting came from, for errors."""
+    if sandbox_modes and POSTGRES_SANDBOX_NAME in sandbox_modes:
+        return "sandbox_modes"
+    if isinstance(sandboxes, Mapping):
+        found = POSTGRES_SANDBOX_NAME in sandboxes
+    else:
+        found = any(s.name == POSTGRES_SANDBOX_NAME for s in sandboxes or [])
+    return "sandboxes" if found else "Bitfab(sandboxes=...)"
 
 
 def _db_branch_settings(
@@ -1121,7 +1140,7 @@ def replay(
     judge_assertions: bool | None = None,
     mock: MockStrategy = "marked",
     mock_override: MockOverrideInput | list[MockOverrideInput] | None = None,
-    sandboxes: list[Sandbox] | None = None,
+    sandboxes: list[Sandbox] | Mapping[str, SandboxSetting] | None = None,
     sandbox_modes: Mapping[str, SandboxModeSetting] | None = None,
     experimental_selective_replay: SelectiveReplayOptions | None = None,
     adapt_inputs: (
@@ -1330,24 +1349,25 @@ def replay(
             each item, keeping state for the length of the item so a write
             followed by a read sees the write (see :class:`~bitfab.Sandbox`).
             A sandbox that matches a call answers it before any mock override
-            or ``mock`` strategy. Built-in sandboxes (the Gmail and GitHub
-            sandboxes) are always on; passing one with the same name replaces it, for example
-            to change where its starting state comes from.
-        sandbox_modes: The mode of each built-in sandbox, keyed by service
-            (``"gmail"``, ``"github"``). ``True`` runs the service's default
-            mode, ``False`` turns its sandbox off, and a string names a mode:
-            ``{"gmail": "read-real-write-fake"}`` reads the real mailbox and
-            keeps writes in the sandbox (see :func:`~bitfab.gmail_sandbox`),
-            and ``{"gmail": "recorded"}`` answers from the original trace's
-            recorded mail. Gmail's default mode is ``"read-real-write-fake"``;
-            a service left out keeps the mode it runs in without this option
-            (Gmail: ``"recorded"``). A sandbox set here cannot also be passed
-            in ``sandboxes``. ``{"postgres": True}`` turns on the Postgres
-            sandbox: each item runs against its own copy of your database as
-            it stood when the original trace ran. Read its connection
-            string inside ``fn`` with ``postgres_sandbox_url()``. To size and
-            warm the copy, pass ``postgres_sandbox(min_cu=..., max_cu=...,
-            warmup_sql=...)`` in ``sandboxes`` instead.
+            or ``mock`` strategy. Either a dict keyed by service (``"gmail"``,
+            ``"github"``, ``"slack"``, ``"linear"``, ``"postgres"``), taking
+            the values ``Bitfab(sandboxes=...)`` takes (a mode name, ``True``,
+            ``False``, a built sandbox, or ``{"mode": ...}``), or a list of
+            sandboxes, which is how a sandbox of your own is passed. A service
+            named here runs as set here for this replay; one left out runs in
+            the client's ``sandboxes`` mode, then in its built-in default (the
+            Gmail, GitHub and Linear sandboxes are on by default). A list
+            entry with a built-in sandbox's name replaces it.
+            ``{"postgres": True}`` runs each item against its own copy of your
+            database as it stood when the original trace ran; read its
+            connection string inside ``fn`` with ``postgres_sandbox_url()``,
+            and pass ``postgres_sandbox(min_cu=..., max_cu=...,
+            warmup_sql=...)`` to size and warm it. A replay item whose
+            original trace recorded the service for other modes only fails
+            before it runs, naming the mode to use instead.
+        sandbox_modes: Deprecated alias for the dict form of ``sandboxes``;
+            warns once. ``True`` for Gmail now runs ``"recorded"``. A service
+            set here cannot also be set in ``sandboxes``.
         experimental_selective_replay: Opt-in must_run manifest. The server
             protects required subtrees and ancestors, combining assertion targets
             and recorded reuse eligibility.
@@ -1366,7 +1386,7 @@ def replay(
             ``ReplayItem["input"]`` reports. Runs per item; a raising adapter is
             surfaced on that item's ``error`` rather than crashing the run.
         db_branch: Deprecated. Use the Postgres sandbox:
-            ``sandbox_modes={"postgres": True}``, or
+            ``sandboxes={"postgres": True}``, or
             ``sandboxes=[postgres_sandbox(min_cu=..., max_cu=...,
             warmup_sql=...)]`` to size and warm it. ``True`` and a
             :class:`DbBranchOptions` mapping still turn it on the same way,
@@ -1533,8 +1553,16 @@ def replay(
         *normalize_mock_overrides(mock_override),
         *client._mock_overrides,
     ]
-    resolved_sandboxes = resolve_sandboxes(sandboxes, sandbox_modes)
-    db_branch = _with_postgres_sandbox(db_branch, sandbox_modes, sandboxes)
+    listed_sandboxes, service_settings = replay_sandbox_settings(
+        getattr(client, "_sandboxes", None), sandboxes, sandbox_modes
+    )
+    resolved_sandboxes = resolve_sandboxes(listed_sandboxes, service_settings)
+    db_branch = _with_postgres_sandbox(
+        db_branch,
+        service_settings,
+        listed_sandboxes,
+        _postgres_sandbox_option(sandboxes, sandbox_modes),
+    )
     if experimental_selective_replay is not None:
         wire_options(experimental_selective_replay)
         if mock != "marked" or resolved_mock_overrides:
@@ -2393,7 +2421,7 @@ def execute_replay_item(
     trace_function_key: str | None = None,
     mock: MockStrategy = "marked",
     mock_override: MockOverrideInput | list[MockOverrideInput] | None = None,
-    sandboxes: list[Sandbox] | None = None,
+    sandboxes: list[Sandbox] | Mapping[str, SandboxSetting] | None = None,
     sandbox_modes: Mapping[str, SandboxModeSetting] | None = None,
     adapt_inputs: (
         Callable[
@@ -2416,8 +2444,11 @@ def execute_replay_item(
     fn, trace_function_key, auto_wrapped = _resolve_replay_fn(
         client, fn, trace_function_key
     )
+    listed_sandboxes, service_settings = replay_sandbox_settings(
+        getattr(client, "_sandboxes", None), sandboxes, sandbox_modes
+    )
     if db_branch is None:
-        db_branch = _with_postgres_sandbox(None, sandbox_modes, sandboxes)
+        db_branch = _with_postgres_sandbox(None, service_settings, listed_sandboxes)
     include_db_branch_lease = _db_branch_enabled(db_branch) and not dry_run
     client.http_client.track_trace_deliveries([replayed_trace_id])
     item, _had_error = asyncio.run(
@@ -2438,7 +2469,7 @@ def execute_replay_item(
             replayed_trace_id=replayed_trace_id,
             dry_run=dry_run,
             attempt=attempt,
-            sandboxes=resolve_sandboxes(sandboxes, sandbox_modes),
+            sandboxes=resolve_sandboxes(listed_sandboxes, service_settings),
         )
     )
     if not dry_run:
@@ -2993,6 +3024,7 @@ async def _process_item_async(
             replay_view=True,
         )
         item_data = _with_inline_input(_extract_span_data(span), server_item)
+        refuse_unrecorded_modes(item_data.get("sandboxRecording"), sandboxes)
 
         # Fetch the span tree whenever it's needed: the "all"/"marked" base
         # strategies read recorded outputs from it, and overrides need it both
@@ -3259,6 +3291,7 @@ def _extract_span_data(span: dict[str, Any]) -> dict[str, Any]:
         "inputSerialized": span_data.get("input_serialized"),
         "outputSerialized": span_data.get("output_serialized"),
         "integrationFixtures": extract_integration_fixtures(span_data),
+        "sandboxRecording": sandbox_recording_of(span_data.get("contexts")),
     }
 
 

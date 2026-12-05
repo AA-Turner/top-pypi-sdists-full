@@ -1,7 +1,7 @@
 from setuptools import setup, Extension
 
 NAME = 'tinybird-toolset'
-VERSION = '2.8.4'
+VERSION = '2.8.5'
 
 # Shared metadata for both the full (extension) build and the metadata-only
 # fallback below, so the two setup() calls can't drift apart.
@@ -13,7 +13,7 @@ common_kwargs = dict(
     author_email="support@tinybird.co",
     packages=["chtoolset"],
     package_dir={"": "src"},
-    python_requires=">=3.13, <3.15",
+    python_requires=">=3.14, <3.16",
     install_requires=[],
 )
 

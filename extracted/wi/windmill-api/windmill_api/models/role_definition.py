@@ -7,6 +7,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.role_definition_capabilities import RoleDefinitionCapabilities
+    from ..models.role_definition_mcp import RoleDefinitionMcp
 
 
 T = TypeVar("T", bound="RoleDefinition")
@@ -21,11 +22,14 @@ class RoleDefinition:
         label (Union[Unset, str]):
         capabilities (Union[Unset, RoleDefinitionCapabilities]): A partial RoleCapabilities; an unset key falls through
             to the layer below.
+        mcp (Union[Unset, RoleDefinitionMcp]): The most a role's members may do through MCP, whatever their token
+            grants. Unset falls through to the layer below.
     """
 
     name: str
     label: Union[Unset, str] = UNSET
     capabilities: Union[Unset, "RoleDefinitionCapabilities"] = UNSET
+    mcp: Union[Unset, "RoleDefinitionMcp"] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -34,6 +38,10 @@ class RoleDefinition:
         capabilities: Union[Unset, Dict[str, Any]] = UNSET
         if not isinstance(self.capabilities, Unset):
             capabilities = self.capabilities.to_dict()
+
+        mcp: Union[Unset, Dict[str, Any]] = UNSET
+        if not isinstance(self.mcp, Unset):
+            mcp = self.mcp.to_dict()
 
         field_dict: Dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -46,12 +54,15 @@ class RoleDefinition:
             field_dict["label"] = label
         if capabilities is not UNSET:
             field_dict["capabilities"] = capabilities
+        if mcp is not UNSET:
+            field_dict["mcp"] = mcp
 
         return field_dict
 
     @classmethod
     def from_dict(cls: Type[T], src_dict: Dict[str, Any]) -> T:
         from ..models.role_definition_capabilities import RoleDefinitionCapabilities
+        from ..models.role_definition_mcp import RoleDefinitionMcp
 
         d = src_dict.copy()
         name = d.pop("name")
@@ -65,10 +76,18 @@ class RoleDefinition:
         else:
             capabilities = RoleDefinitionCapabilities.from_dict(_capabilities)
 
+        _mcp = d.pop("mcp", UNSET)
+        mcp: Union[Unset, RoleDefinitionMcp]
+        if isinstance(_mcp, Unset):
+            mcp = UNSET
+        else:
+            mcp = RoleDefinitionMcp.from_dict(_mcp)
+
         role_definition = cls(
             name=name,
             label=label,
             capabilities=capabilities,
+            mcp=mcp,
         )
 
         role_definition.additional_properties = d

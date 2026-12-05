@@ -4,11 +4,7 @@ import typing as t
 from collections import defaultdict
 from datetime import datetime, timezone
 
-try:
-    from dbt_common.exceptions import DbtDatabaseError
-except ImportError:
-    from dbt.exceptions import DbtDatabaseError  # type: ignore
-
+from dbt_common.exceptions import DbtDatabaseError
 from sqlglot import exp
 
 from dbt_state import events

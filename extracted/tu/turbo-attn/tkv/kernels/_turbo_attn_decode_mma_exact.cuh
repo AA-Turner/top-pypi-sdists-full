@@ -14,6 +14,9 @@
 //     largest entry in [2^14, 2^15) and split into fp16 hi + mid + lo
 //     (33 bits), each term staged into the one tile in turn, so the arm
 //     costs no SMEM (and so no residency) beyond the fp16 arm's.
+//     A table whose scaled entries are all fp16 values (an fp16-exact
+//     table, exact_table_one_term) has zero mid and lo terms: its hi term
+//     alone is staged, as a vq2 side's is.
 //   * a recent-ring row is s8 values, exact in fp16; its row scale is the
 //     token's factor in place of the norm.
 //   * K's factor (norm over the table scale, or the ring scale) multiplies

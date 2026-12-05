@@ -26,11 +26,7 @@ try:
 except ImportError:
     ListTask = GenerateTask = None  # ty:ignore[invalid-assignment]
 
-try:
-    from dbt.task.run import MicrobatchBatchRunner, MicrobatchModelRunner
-except ImportError:
-    # dbt < 1.9 has no microbatch runners
-    MicrobatchModelRunner = MicrobatchBatchRunner = None  # type: ignore[assignment,misc]
+from dbt.task.run import MicrobatchModelRunner
 
 if t.TYPE_CHECKING:
     from dbt.config.runtime import RuntimeConfig
@@ -61,13 +57,11 @@ ORIGINALS: t.Dict[str, t.Callable] = {
     "CompileTask.defer_to_manifest": CompileTask.defer_to_manifest,
     "RunTask.defer_to_manifest": RunTask.defer_to_manifest,
     "RunTask.safe_run_hooks": RunTask.safe_run_hooks,
+    "MicrobatchModelRunner.execute": MicrobatchModelRunner.execute,
 }
 
 if hasattr(TestRunner, "build_test_run_result"):
     ORIGINALS["TestRunner.build_test_run_result"] = TestRunner.build_test_run_result
-
-if MicrobatchModelRunner is not None:
-    ORIGINALS["MicrobatchModelRunner.execute"] = MicrobatchModelRunner.execute
 
 if ListTask is not None:
     ORIGINALS["ListTask.run"] = ListTask.run
@@ -207,8 +201,7 @@ def set_runner_overrides() -> None:
         ListTask.run = run_override  # ty: ignore[invalid-assignment]
     if GenerateTask is not None:
         GenerateTask.run = run_override  # ty: ignore[invalid-assignment]
-    if MicrobatchModelRunner is not None:
-        MicrobatchModelRunner.execute = microbatch_execute_override  # ty: ignore[invalid-assignment]
+    MicrobatchModelRunner.execute = microbatch_execute_override  # ty: ignore[invalid-assignment]
 
     cancelled = False
 
@@ -282,8 +275,7 @@ def remove_runner_overrides() -> None:
         ListTask.run = ORIGINALS["ListTask.run"]  # ty: ignore[invalid-assignment]
     if GenerateTask is not None and "GenerateTask.run" in ORIGINALS:
         GenerateTask.run = ORIGINALS["GenerateTask.run"]  # ty: ignore[invalid-assignment]
-    if MicrobatchModelRunner is not None and "MicrobatchModelRunner.execute" in ORIGINALS:
-        MicrobatchModelRunner.execute = ORIGINALS["MicrobatchModelRunner.execute"]  # ty: ignore[invalid-assignment]
+    MicrobatchModelRunner.execute = ORIGINALS["MicrobatchModelRunner.execute"]  # ty: ignore[invalid-assignment]
 
 
 def install_state_config_support() -> None:
@@ -305,11 +297,7 @@ def install_state_config_support() -> None:
     {{ config(materialized="table", state={...}) }}
     select ..."""
 
-    try:
-        from dbt_common.contracts.config.base import BaseConfig
-    except ImportError:
-        # dbt 1.7
-        from dbt.contracts.graph.model_config import BaseConfig
+    from dbt_common.contracts.config.base import BaseConfig
 
     update_keys = BaseConfig.mergebehavior["update"]
     if "state" not in update_keys:
@@ -354,11 +342,7 @@ _LEGACY_PACKAGES: t.Tuple[str, ...] = ("run-cache", "dbt-run-cache")
 def _check_for_legacy_packages() -> None:
     import importlib.metadata
 
-    try:
-        from dbt_common.exceptions import DbtRuntimeError
-    except ImportError:
-        # dbt 1.7
-        from dbt.exceptions import DbtRuntimeError
+    from dbt_common.exceptions import DbtRuntimeError
 
     installed = []
     for name in _LEGACY_PACKAGES:

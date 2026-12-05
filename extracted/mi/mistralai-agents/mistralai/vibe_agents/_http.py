@@ -8,7 +8,7 @@ from collections.abc import Callable, Collection, Mapping
 from contextlib import AbstractAsyncContextManager
 from http import HTTPMethod
 from types import TracebackType
-from typing import Any, Self
+from typing import Any, ClassVar, Self
 
 import httpx
 
@@ -72,6 +72,67 @@ def _mistral_api_transport(*, limits: httpx.Limits | None = None) -> httpx.Async
     )
 
 
+class APIResponseError(httpx.HTTPStatusError):
+    """A Mistral API answered with an error status. The message ends with the server's reason.
+
+    ``detail`` holds the reason as the server sent it: a string, a coded object, a list of
+    field errors, or ``None`` when the body has none. The error is an ``httpx.HTTPStatusError``
+    with its ``request`` and ``response``. Each client names its API with a subclass.
+    """
+
+    api_name: ClassVar[str]
+
+    def __init__(self, error: httpx.HTTPStatusError) -> None:
+        response = error.response
+        self.detail = _response_detail(response)
+        request = error.request
+        status = f"{response.status_code} {response.reason_phrase}"
+        message = f"{self.api_name} answered {status} to {request.method} {request.url.path}"
+        if reason := _detail_message(self.detail):
+            message = f"{message}: {reason}"
+        super().__init__(message, request=request, response=response)
+
+    @classmethod
+    async def raise_for_status(cls, response: httpx.Response) -> None:
+        """Raise this error on an error status, for plain and streamed responses alike."""
+
+        try:
+            response.raise_for_status()
+        except httpx.HTTPStatusError as error:
+            # A streamed response has not read its body yet, and the detail is in it.
+            await response.aread()
+            raise cls(error) from None
+
+
+def _response_detail(response: httpx.Response) -> object:
+    """The ``detail`` of an error body, or ``None`` when the body has none."""
+
+    try:
+        body = response.json()
+    except ValueError:
+        return None
+    return body.get("detail") if isinstance(body, dict) else None
+
+
+def _detail_message(detail: object) -> str | None:
+    """The human message of a ``detail``: a string, a coded object, or a list of field errors."""
+
+    if isinstance(detail, list):
+        return "; ".join(_field_error(item) for item in detail if isinstance(item, dict)) or None
+    if isinstance(detail, dict):
+        detail = detail.get("message") or detail.get("code")
+    return str(detail) if detail else None
+
+
+def _field_error(item: dict[str, object]) -> str:
+    """One field error of a 422 ``detail``, with the field it names, never the input it echoes."""
+
+    # Without the field, "Extra inputs are not permitted" leaves the user guessing what to remove.
+    loc = item.get("loc")
+    path = [str(part) for part in loc if part != "body"] if isinstance(loc, list) else []
+    return f"{'.'.join(path)}: {item.get('msg')}" if path else str(item.get("msg"))
+
+
 class _InternalHTTPClient:
     def __init__(
         self,
@@ -80,13 +141,15 @@ class _InternalHTTPClient:
         api_key: str | None = None,
         timeout_seconds: float = 30.0,
         extra_headers: Mapping[str, str] | None = None,
+        auth: httpx.Auth | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
         http_client: httpx.AsyncClient | None = None,
         pool: Callable[[], httpx.AsyncClient | None] | None = None,
     ) -> None:
         """``api_key`` authenticates every request; the server derives the caller's identity from it.
 
-        ``extra_headers`` are sent on every request.
+        ``extra_headers`` are sent on every request. ``auth`` runs on each request attempt and stream open,
+        so a credential that rotates stays current.
 
         ``http_client`` is a connection pool to borrow instead of owning one: requests then go to
         ``base_url`` joined with their path, with the SDK's headers, and ``aclose`` leaves it open.
@@ -102,6 +165,7 @@ class _InternalHTTPClient:
             self._default_headers["Authorization"] = f"Bearer {_header_api_key(api_key)}"
         if extra_headers:
             self._default_headers.update(extra_headers)
+        self._auth = auth
         self._pool = pool
         self._base_url = base_url.rstrip("/")
         self._borrowed = http_client is not None
@@ -148,6 +212,7 @@ class _InternalHTTPClient:
             retries_codes = retries_codes or _DEFAULT_GET_RETRY_STATUS_CODES
 
         headers = self._request_headers(kwargs.pop("headers", None))
+        self._add_auth(kwargs)
         retry_statuses = retries_codes or set()
         ignored_statuses = ignore_codes or set()
         attempts = max(0, retries or 0) + 1
@@ -185,6 +250,7 @@ class _InternalHTTPClient:
         del ctx
         client = self._client()
         headers = self._request_headers(kwargs.pop("headers", None))
+        self._add_auth(kwargs)
         return client.stream(method=method.value, url=self._url(path), headers=headers, **kwargs)
 
     async def _sleep_before_retry(self, attempt: int) -> None:
@@ -206,3 +272,8 @@ class _InternalHTTPClient:
         if explicit_headers:
             headers.update(explicit_headers)
         return dict(headers)
+
+    def _add_auth(self, kwargs: dict[str, Any]) -> None:
+        # Never pass auth=None: httpx would then drop a borrowed client's own auth.
+        if self._auth is not None:
+            kwargs["auth"] = self._auth

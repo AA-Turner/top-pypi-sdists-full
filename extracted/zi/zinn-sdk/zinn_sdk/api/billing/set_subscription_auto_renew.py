@@ -91,14 +91,18 @@ def sync_detailed(
 ) -> Response[Error | Subscription]:
     """Turn a subscription's renewal on or off.
 
-     **The customer's renewal switch, and the only one there is.** With `auto_renew` **false** the
-    subscription runs to the end of the period already paid for and is then `expired` by the rebill
-    sweep — nothing is minted, no card is charged, and the entitlements lapse at the same instant the
-    period does. It is **not** an immediate cancellation: every day already bought is kept.
+     **The customer's auto-renew switch** (owner answer A022, ANS-022: *off means invoice me each
+    period*). With `auto_renew` **false** the plan is KEPT: it is still invoiced ahead every period and
+    the customer pays the invoice (account credit settles it first), but no stored card, PayPal
+    agreement or crypto plan is charged. Any PayPal agreement and NOWPayments plan is cancelled at the
+    provider FIRST; a refused PayPal cancel refuses the switch with nothing changed (`422`/`503`). The
+    response then carries `auto_renew: true` and `renew_by_hand: true`. Ending the plan at its term is
+    `POST /v1/subscriptions/{subscriptionId}/cancel`; ending it now is `POST
+    /v1/subscriptions/{subscriptionId}/close`.
 
-    With it **true** the subscription is selected by the nightly sweep at `current_period_end`, an order
-    is minted and the payment method is charged. The switch is reversible right up to that moment, which
-    is the customer's way back after turning it off.
+    With it **true** the plan renews automatically: at `current_period_end` an order is minted and the
+    payment method is charged (`renew_by_hand` becomes `false`). It is also the undo for a Cancel plan,
+    right up to the end of the paid period.
 
     For a compute server the machine follows on its own: the provider's own renewal flag is pinned to
     "hold" for the life of every machine and is never exposed, so an unrenewed contract keeps serving
@@ -151,14 +155,18 @@ def sync(
 ) -> Error | Subscription | None:
     """Turn a subscription's renewal on or off.
 
-     **The customer's renewal switch, and the only one there is.** With `auto_renew` **false** the
-    subscription runs to the end of the period already paid for and is then `expired` by the rebill
-    sweep — nothing is minted, no card is charged, and the entitlements lapse at the same instant the
-    period does. It is **not** an immediate cancellation: every day already bought is kept.
+     **The customer's auto-renew switch** (owner answer A022, ANS-022: *off means invoice me each
+    period*). With `auto_renew` **false** the plan is KEPT: it is still invoiced ahead every period and
+    the customer pays the invoice (account credit settles it first), but no stored card, PayPal
+    agreement or crypto plan is charged. Any PayPal agreement and NOWPayments plan is cancelled at the
+    provider FIRST; a refused PayPal cancel refuses the switch with nothing changed (`422`/`503`). The
+    response then carries `auto_renew: true` and `renew_by_hand: true`. Ending the plan at its term is
+    `POST /v1/subscriptions/{subscriptionId}/cancel`; ending it now is `POST
+    /v1/subscriptions/{subscriptionId}/close`.
 
-    With it **true** the subscription is selected by the nightly sweep at `current_period_end`, an order
-    is minted and the payment method is charged. The switch is reversible right up to that moment, which
-    is the customer's way back after turning it off.
+    With it **true** the plan renews automatically: at `current_period_end` an order is minted and the
+    payment method is charged (`renew_by_hand` becomes `false`). It is also the undo for a Cancel plan,
+    right up to the end of the paid period.
 
     For a compute server the machine follows on its own: the provider's own renewal flag is pinned to
     "hold" for the life of every machine and is never exposed, so an unrenewed contract keeps serving
@@ -206,14 +214,18 @@ async def asyncio_detailed(
 ) -> Response[Error | Subscription]:
     """Turn a subscription's renewal on or off.
 
-     **The customer's renewal switch, and the only one there is.** With `auto_renew` **false** the
-    subscription runs to the end of the period already paid for and is then `expired` by the rebill
-    sweep — nothing is minted, no card is charged, and the entitlements lapse at the same instant the
-    period does. It is **not** an immediate cancellation: every day already bought is kept.
+     **The customer's auto-renew switch** (owner answer A022, ANS-022: *off means invoice me each
+    period*). With `auto_renew` **false** the plan is KEPT: it is still invoiced ahead every period and
+    the customer pays the invoice (account credit settles it first), but no stored card, PayPal
+    agreement or crypto plan is charged. Any PayPal agreement and NOWPayments plan is cancelled at the
+    provider FIRST; a refused PayPal cancel refuses the switch with nothing changed (`422`/`503`). The
+    response then carries `auto_renew: true` and `renew_by_hand: true`. Ending the plan at its term is
+    `POST /v1/subscriptions/{subscriptionId}/cancel`; ending it now is `POST
+    /v1/subscriptions/{subscriptionId}/close`.
 
-    With it **true** the subscription is selected by the nightly sweep at `current_period_end`, an order
-    is minted and the payment method is charged. The switch is reversible right up to that moment, which
-    is the customer's way back after turning it off.
+    With it **true** the plan renews automatically: at `current_period_end` an order is minted and the
+    payment method is charged (`renew_by_hand` becomes `false`). It is also the undo for a Cancel plan,
+    right up to the end of the paid period.
 
     For a compute server the machine follows on its own: the provider's own renewal flag is pinned to
     "hold" for the life of every machine and is never exposed, so an unrenewed contract keeps serving
@@ -264,14 +276,18 @@ async def asyncio(
 ) -> Error | Subscription | None:
     """Turn a subscription's renewal on or off.
 
-     **The customer's renewal switch, and the only one there is.** With `auto_renew` **false** the
-    subscription runs to the end of the period already paid for and is then `expired` by the rebill
-    sweep — nothing is minted, no card is charged, and the entitlements lapse at the same instant the
-    period does. It is **not** an immediate cancellation: every day already bought is kept.
+     **The customer's auto-renew switch** (owner answer A022, ANS-022: *off means invoice me each
+    period*). With `auto_renew` **false** the plan is KEPT: it is still invoiced ahead every period and
+    the customer pays the invoice (account credit settles it first), but no stored card, PayPal
+    agreement or crypto plan is charged. Any PayPal agreement and NOWPayments plan is cancelled at the
+    provider FIRST; a refused PayPal cancel refuses the switch with nothing changed (`422`/`503`). The
+    response then carries `auto_renew: true` and `renew_by_hand: true`. Ending the plan at its term is
+    `POST /v1/subscriptions/{subscriptionId}/cancel`; ending it now is `POST
+    /v1/subscriptions/{subscriptionId}/close`.
 
-    With it **true** the subscription is selected by the nightly sweep at `current_period_end`, an order
-    is minted and the payment method is charged. The switch is reversible right up to that moment, which
-    is the customer's way back after turning it off.
+    With it **true** the plan renews automatically: at `current_period_end` an order is minted and the
+    payment method is charged (`renew_by_hand` becomes `false`). It is also the undo for a Cancel plan,
+    right up to the end of the paid period.
 
     For a compute server the machine follows on its own: the provider's own renewal flag is pinned to
     "hold" for the life of every machine and is never exposed, so an unrenewed contract keeps serving

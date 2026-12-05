@@ -457,8 +457,16 @@ class ObjectTransformer(Transformer):
         for slot_deriv in class_deriv.slot_derivations.values():
             with self._slot_error_context(slot_deriv, context):
                 tgt_attrs[str(slot_deriv.name)] = self._derive_slot(
-                    slot_deriv, context, target_type, bindings, expr_functions
+                    slot_deriv, context, target_type or class_deriv.name, bindings, expr_functions
                 )
+        if class_deriv.required_slots:
+            # A derivation looked up by source type is unique to it, and may be a fresh merged copy each call.
+            key = source_type if class_derivation is None else id(class_derivation)
+            _, counts = self.required_counts.setdefault(key, (class_deriv, [0, 0]))
+            counts[0] += 1
+            if any(tgt_attrs.get(name) in (None, []) for name in class_deriv.required_slots):
+                return None
+            counts[1] += 1
         # Remove hidden slots from output (they exist only for slot() references)
         for slot_deriv in class_deriv.slot_derivations.values():
             if slot_deriv.hide:
@@ -595,6 +603,8 @@ class ObjectTransformer(Transformer):
         """
         v = None
         source_class_slot = None
+        # A mapping result or a fill is already a target value, so the source range doesn't apply to it.
+        is_target_value = False
         if slot_derivation.value is not None:
             v = slot_derivation.value
         elif slot_derivation.unit_conversion:
@@ -645,12 +655,14 @@ class ObjectTransformer(Transformer):
                 v = self._apply_mappings(slot_derivation, v, bindings, functions=expr_functions)
                 if v is _UNMAPPED:
                     v, fill = None, slot_derivation.value_if_unmapped
+                else:
+                    is_target_value = True
 
             if slot_derivation.offset and v is not None:
                 v = self._apply_offset(v, slot_derivation, context.source_obj)
 
-            if v is None:
-                v = fill
+            if v is None and fill is not None:
+                v, is_target_value = fill, True
 
             logger.debug(
                 f"Pop slot {slot_derivation.name} => {v} using {slot_derivation.populated_from} // {context.source_obj}"
@@ -672,7 +684,8 @@ class ObjectTransformer(Transformer):
 
         if source_class_slot and v is not None and not slot_derivation.hide:
             target_range = slot_derivation.range
-            v = self._map_value_by_range(v, source_class_slot, target_range, context.source_obj)
+            if not is_target_value:
+                v = self._map_value_by_range(v, source_class_slot, target_range, context.source_obj)
             v = self._coerce_cardinality(v, slot_derivation, context.class_deriv)
             v = self._coerce_datatype(
                 v, target_range or self._target_slot_datatype(context.class_deriv.name, slot_derivation.name)
@@ -1182,7 +1195,9 @@ class ObjectTransformer(Transformer):
                 class_derivation=cls_derivation,
             )
             if nested_result is None:
-                logger.debug("Row failed the filter for nested %r; emitting no object", cls_derivation.name)
+                logger.debug(
+                    "Row failed filter_rows or required_slots for nested %r; emitting no object", cls_derivation.name
+                )
                 continue
             # An object with every slot None has no content; leave it out as None slot values are.
             # A minted id hashes that content rather than adding to it, so it doesn't count.

@@ -12,6 +12,8 @@ import os
 import re
 import shutil
 import tempfile
+import threading
+import time
 
 logger = logging.getLogger(__name__)
 
@@ -215,6 +217,55 @@ def _parse_arch_tag(tag: str) -> set[int] | None:
         return None
 
 
+#: A generation directory listing this long is reused for up to
+#: :data:`_LISTING_TTL_S` even when the directory changed. The fleet share's
+#: device generation holds ~144k modules: one NFS listing took ~2 s, a cold
+#: served-kernel-compile shard listed it on every miss, and that was most of
+#: its 3 h (2026-12-04). Only a slot of another arch set is ever looked up in
+#: a listing (the exact one is a stat), so a stale one costs at most a build
+#: that a peer published moments ago. A shorter listing is reused only while
+#: the directory's mtime is unchanged, so it always shows what is there.
+_LARGE_LISTING = 4096
+_LISTING_TTL_S = 120.0
+#: A listing taken this soon after the directory's mtime may have missed an
+#: entry made in the same clock tick (the mtime does not move again for it), so
+#: it is not trusted on an unchanged mtime (git's "racy" index rule).
+_RACY_S = 1.0
+#: ``parent -> (mtime_ns, listed at (monotonic), listed at (wall), entry count,
+#: {"<module>-<key>-": [names]})``.
+_LISTINGS: dict[str, tuple[int, float, float, int, dict[str, list[str]]]] = {}
+_LISTINGS_LOCK = threading.Lock()
+
+
+def _slot_names(parent: str, prefix: str) -> list[str]:
+    """The entries of ``parent`` named ``<prefix><arch tag>``, from an indexed listing."""
+    try:
+        mtime = os.stat(parent).st_mtime_ns
+    except OSError:
+        return []
+    # One lister per process at a time: concurrent look-ups of a cold parent
+    # wait for that listing rather than each reading the whole directory.
+    with _LISTINGS_LOCK:
+        hit = _LISTINGS.get(parent)
+        now = time.monotonic()
+        if hit is None or not (
+            (hit[0] == mtime and hit[2] - mtime / 1e9 > _RACY_S)
+            or (hit[3] >= _LARGE_LISTING and now - hit[1] < _LISTING_TTL_S)
+        ):
+            try:
+                names = os.listdir(parent)
+            except OSError:
+                names = []
+            index: dict[str, list[str]] = {}
+            for name in names:
+                head, sep, _tag = name.rpartition("-")
+                if sep:
+                    index.setdefault(head + sep, []).append(name)
+            hit = (mtime, now, time.time(), len(names), index)
+            _LISTINGS[parent] = hit
+    return list(hit[4].get(prefix, ()))
+
+
 def keyed_dir(parent: str, module_name: str, key: str, archs: tuple[int, ...] = ()) -> str:
     """Where a build of ``key`` for ``archs`` lives: a published build of the
     key whose arch set covers ``archs`` if there is one, else its own slot."""
@@ -229,13 +280,7 @@ def keyed_dir(parent: str, module_name: str, key: str, archs: tuple[int, ...] = 
     if published(exact, module_name):
         return exact
     best: tuple[tuple[int, int], str] | None = None
-    try:
-        names = os.listdir(parent)
-    except OSError:
-        names = []
-    for name in names:
-        if not name.startswith(prefix):
-            continue
+    for name in _slot_names(parent, prefix):
         have = _parse_arch_tag(name[len(prefix) :])
         path = os.path.join(parent, name)
         if have is None or not arch_set_covers(have, archs) or not published(path, module_name):

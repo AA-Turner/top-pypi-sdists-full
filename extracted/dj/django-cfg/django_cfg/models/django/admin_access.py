@@ -24,7 +24,9 @@ from functools import lru_cache
 from typing import Annotated, Any, List, Tuple, Union
 
 from pydantic import Field, field_validator
-from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+from pydantic_settings import NoDecode, SettingsConfigDict
+
+from .operator_access import OperatorAccessConfig
 
 DEFAULT_ADMIN_PATH = "admin/"
 
@@ -41,7 +43,7 @@ def parse_networks(networks: Tuple[str, ...]) -> Tuple[IPNetwork, ...]:
     return tuple(ipaddress.ip_network(n, strict=False) for n in networks)
 
 
-class AdminAccessConfig(BaseSettings):
+class AdminAccessConfig(OperatorAccessConfig):
     """Availability, location and network allowlist of the Django admin."""
 
     model_config = SettingsConfigDict(
@@ -77,6 +79,16 @@ class AdminAccessConfig(BaseSettings):
             "REMOTE_ADDR, which RealIPMiddleware sets from the proxy headers. "
             "Empty: no restriction."
         ),
+    )
+
+    require_staff_mfa: bool = Field(
+        default=False,
+        description="Require a separate session-bound second factor for Django Admin staff.",
+    )
+
+    staff_mfa_lifetime_minutes: int = Field(
+        default=30, ge=1, le=60,
+        description="Maximum lifetime of a verified Django Admin second-factor session.",
     )
 
     @field_validator("path")

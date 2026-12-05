@@ -98,6 +98,7 @@ class CommonRestClient(AsyncBaseClient):
         huawei_config: Optional[HuaweiConfig] = None,
         image_upload_config: Optional[FileUploadConfig] = None,
         message_marks: Optional[MessageMarksConfig] = None,
+        message_schema: Optional[MessageSchemaSettings] = None,
         moderation_dashboard_preferences: Optional[
             ModerationDashboardPreferences
         ] = None,
@@ -165,6 +166,7 @@ class CommonRestClient(AsyncBaseClient):
             huawei_config=huawei_config,
             image_upload_config=image_upload_config,
             message_marks=message_marks,
+            message_schema=message_schema,
             moderation_dashboard_preferences=moderation_dashboard_preferences,
             push_config=push_config,
             xiaomi_config=xiaomi_config,
@@ -403,9 +405,28 @@ class CommonRestClient(AsyncBaseClient):
 
     @telemetry.operation_name("getstream.api.common.export_users")
     async def export_users(
-        self, user_ids: List[str]
+        self,
+        user_ids: List[str],
+        direction: Optional[str] = None,
+        exclude_soft_deleted_channels: Optional[bool] = None,
+        exclude_soft_deleted_messages: Optional[bool] = None,
+        messages_from: Optional[datetime] = None,
+        messages_to: Optional[datetime] = None,
+        redact_ids: Optional[bool] = None,
+        redact_salt: Optional[str] = None,
+        channel_cids: Optional[List[str]] = None,
     ) -> StreamResponse[ExportUsersResponse]:
-        json = ExportUsersRequest(user_ids=user_ids).to_dict()
+        json = ExportUsersRequest(
+            user_ids=user_ids,
+            direction=direction,
+            exclude_soft_deleted_channels=exclude_soft_deleted_channels,
+            exclude_soft_deleted_messages=exclude_soft_deleted_messages,
+            messages_from=messages_from,
+            messages_to=messages_to,
+            redact_ids=redact_ids,
+            redact_salt=redact_salt,
+            channel_cids=channel_cids,
+        ).to_dict()
         return await self.post("/api/v2/export/users", ExportUsersResponse, json=json)
 
     @telemetry.operation_name("getstream.api.common.list_external_storage")
@@ -1359,9 +1380,14 @@ class CommonRestClient(AsyncBaseClient):
 
     @telemetry.operation_name("getstream.api.common.get_blocked_users")
     async def get_blocked_users(
-        self, user_id: Optional[str] = None
+        self,
+        user_id: Optional[str] = None,
+        limit: Optional[int] = None,
+        next: Optional[str] = None,
     ) -> StreamResponse[GetBlockedUsersResponse]:
-        query_params = build_query_param(**{"user_id": user_id})
+        query_params = build_query_param(
+            **{"user_id": user_id, "limit": limit, "next": next}
+        )
         return await self.get(
             "/api/v2/users/block", GetBlockedUsersResponse, query_params=query_params
         )

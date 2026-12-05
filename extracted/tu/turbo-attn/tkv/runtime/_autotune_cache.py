@@ -509,12 +509,14 @@ def _autotune_fingerprint(wrapper, kv_cache) -> tuple:
         fp = fp + (loader,)
     # The ring build (its own kernel) keys apart only when on: ring-free keys stay.
     from tkv.runtime._autotune_ring import ring_fingerprint_fields
+    from tkv.runtime._autotune_table_grid import table_grid_fingerprint_fields
     from tkv.runtime.decode_plan import balance_fingerprint_fields
 
     return (
         fp
         + balance_fingerprint_fields()
         + ring_fingerprint_fields(wrapper._core)
+        + table_grid_fingerprint_fields(wrapper._core)
         + score_mod_fingerprint_fields(wrapper._core, getattr(wrapper, "_impl", None))
     )
 
@@ -652,6 +654,42 @@ def _find_prior_table(fp: tuple) -> tuple[dict, dict, int] | None:
     return best[2], best[3], best[0]
 
 
+def _parse_table_document(
+    raw: dict,
+) -> dict[tuple[int, int], tuple[str, int, int, int, int]] | None:
+    """A split table's rows from its JSON document (any schema this tkv reads), or ``None``."""
+    version = int(raw.get("version", 0))
+    if version not in (
+        _AUTOTUNE_TABLE_VERSION,
+        _AUTOTUNE_TABLE_VERSION_V9,
+        _AUTOTUNE_TABLE_VERSION_V8,
+        _AUTOTUNE_TABLE_VERSION_V7,
+    ):
+        return None
+    # Row width per schema, and what each older one is missing.
+    width = {_AUTOTUNE_TABLE_VERSION_V7: 3, _AUTOTUNE_TABLE_VERSION: 5}.get(version, 4)
+    out: dict[tuple[int, int], tuple[str, int, int, int, int]] = {}
+    for k, v in raw["table"].items():
+        # Schema: key = "batch:bucket"; value = [kind, splits,
+        # tile_tokens, min_blocks_per_sm, hpw] (v10), without hpw
+        # (v8/v9), or without minBlocks either (v7). Older schema
+        # versions are rejected above.
+        if not isinstance(k, str) or ":" not in k:
+            return None
+        batch_s, bucket_s = k.split(":", 1)
+        if len(v) != width:
+            return None
+        if width == 3:
+            v = [*v, _LEGACY_MIN_BLOCKS_PER_SM]
+        if width <= 4:
+            v = [*v, _LEGACY_HPW]
+        kind, splits, tt, lbmb, hpw = v[0], int(v[1]), int(v[2]), int(v[3]), int(v[4])
+        if kind not in (_VARIANT_SPLITK, _VARIANT_SWA_SPLITK):
+            return None
+        out[(int(batch_s), int(bucket_s))] = (str(kind), splits, tt, lbmb, hpw)
+    return out
+
+
 def _load_cached_table(
     fp: tuple,
 ) -> dict[tuple[int, int], tuple[str, int, int, int, int]] | None:
@@ -665,36 +703,7 @@ def _load_cached_table(
         raw = json.loads(path.read_text())
         if raw.get("fingerprint") != list(map(str, fp)):
             return None
-        version = int(raw.get("version", 0))
-        if version not in (
-            _AUTOTUNE_TABLE_VERSION,
-            _AUTOTUNE_TABLE_VERSION_V9,
-            _AUTOTUNE_TABLE_VERSION_V8,
-            _AUTOTUNE_TABLE_VERSION_V7,
-        ):
-            return None
-        # Row width per schema, and what each older one is missing.
-        width = {_AUTOTUNE_TABLE_VERSION_V7: 3, _AUTOTUNE_TABLE_VERSION: 5}.get(version, 4)
-        out: dict[tuple[int, int], tuple[str, int, int, int, int]] = {}
-        for k, v in raw["table"].items():
-            # Schema: key = "batch:bucket"; value = [kind, splits,
-            # tile_tokens, min_blocks_per_sm, hpw] (v10), without hpw
-            # (v8/v9), or without minBlocks either (v7). Older schema
-            # versions are rejected above.
-            if not isinstance(k, str) or ":" not in k:
-                return None
-            batch_s, bucket_s = k.split(":", 1)
-            if len(v) != width:
-                return None
-            if width == 3:
-                v = [*v, _LEGACY_MIN_BLOCKS_PER_SM]
-            if width <= 4:
-                v = [*v, _LEGACY_HPW]
-            kind, splits, tt, lbmb, hpw = v[0], int(v[1]), int(v[2]), int(v[3]), int(v[4])
-            if kind not in (_VARIANT_SPLITK, _VARIANT_SWA_SPLITK):
-                return None
-            out[(int(batch_s), int(bucket_s))] = (str(kind), splits, tt, lbmb, hpw)
-        return out
+        return _parse_table_document(raw)
     except json.JSONDecodeError as e:
         # Truncated / corrupt cache — delete so the next save lands a
         # clean copy rather than re-tripping this same warning forever.

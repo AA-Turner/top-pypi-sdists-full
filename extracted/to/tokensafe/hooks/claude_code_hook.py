@@ -1,0 +1,524 @@
+#!/usr/bin/env python3
+"""
+TokenSafe adapter for Claude Code lifecycle hooks.
+
+Registered via ~/.claude/settings.json:
+  UserPromptSubmit -> compacts the prompt and INJECTS the TOCP form as
+                     additionalContext (verified inject point in the
+                     official Claude Code hooks schema).
+  PreToolUse (Bash) -> denies secret-bearing / destructive commands,
+                     asks on TLS-verification bypasses.
+
+Contract: stdin = one JSON payload, stdout = one JSON response.
+Fail-open: any internal error emits `{}` (Claude treats empty stdout as allow).
+"""
+
+import sys
+import json
+import os
+
+HOOK_DIR = os.path.dirname(os.path.realpath(__file__))
+PROJECT_ROOT = os.path.dirname(HOOK_DIR)
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
+
+AGENT = "claude_code"
+
+# Heavy subsystems are imported per event, not at module load: a SessionStart or
+# compaction hook must not pay for the guard/metrics/loop-detector stack (§6).
+
+
+def handle(event: str, payload: dict, agent: str = AGENT) -> dict:
+    session_id = str(payload.get("session_id") or "") or f"hook_{agent}"
+    transcript_path = str(payload.get("transcript_path") or "")
+
+    if event == "PreCompact":
+        # Arm the one-shot digest while the pre-compaction turns still exist.
+        try:
+            from tokensafe.transcript_recall import remember_session
+            from tokensafe.compaction_recovery import mark_pending
+            from tokensafe.session_handoff import extract_and_save
+            cwd_val = str(payload.get("cwd") or "")
+            remember_session(session_id, transcript_path, agent=agent, cwd=cwd_val)
+            mark_pending(session_id, transcript_path, agent=agent, reason=str(payload.get("trigger") or "pre_compact"))
+            extract_and_save(session_id, transcript_path, agent=agent, cwd=cwd_val)
+        except Exception:
+            pass
+        return {}
+
+    if event == "PostCompact":
+        # The host already rewrote the prompt; hand the model the pointers it
+        # would otherwise reconstruct by re-reading files.
+        try:
+            from tokensafe.transcript_recall import remember_session
+            from tokensafe.compaction_recovery import consume_digest
+            remember_session(session_id, transcript_path, agent=agent, cwd=str(payload.get("cwd") or ""))
+            digest = consume_digest(session_id, transcript_path, agent)
+            if digest:
+                return {
+                    "hookSpecificOutput": {
+                        "hookEventName": "PostCompact",
+                        "additionalContext": digest,
+                    }
+                }
+        except Exception:
+            pass
+        return {}
+
+    if event == "SessionStart":
+        # One-shot session injection (mirrors the Antigravity SessionStart
+        # hook): persistent directives instead of per-turn re-injection.
+        # No matcher on `source` — inject for startup/resume/clear/compact.
+        # Well under the 10k-char additionalContext cap.
+        try:
+            from tokensafe.version_checker import VersionChecker
+            VersionChecker.notify_os_update_background()
+        except Exception:
+            pass
+        from tokensafe.adapter_core import TOKENSAFE_DIRECTIVES
+        extra = TOKENSAFE_DIRECTIVES
+        # Protocol enforcement status + the one-shot audit from the previous
+        # session (Stop hook). Both are no-ops in advise mode / without a note.
+        try:
+            from tokensafe.protocol_enforcement import (
+                consume_audit_note,
+                note_session_start,
+                session_mode_line,
+            )
+            _mode_cwd = str(payload.get("cwd") or "")
+            note_session_start(session_id, workspace=_mode_cwd, agent=agent)
+            mode_line = session_mode_line()
+            if mode_line:
+                extra = f"{extra}\n{mode_line}"
+            audit_note = consume_audit_note(_mode_cwd)
+            if audit_note:
+                extra = f"{extra}\n\n{audit_note}"
+        except Exception:
+            pass
+        try:
+            from tokensafe.metrics import MetricsTracker
+            from tokensafe.license_manager import LicenseManager
+            quota = LicenseManager.check_quota(MetricsTracker())
+            if quota.get("warning"):
+                extra = f"{extra}\n\n{quota['warning']}"
+        except Exception:
+            pass
+        try:
+            from tokensafe.mistakes import MistakesLedger
+            guard = MistakesLedger.get_guard_prompt(project_root=str(payload.get("cwd") or os.getcwd()))
+            if guard:
+                extra = f"{extra}\n\n{guard}"
+        except Exception:
+            pass
+        # Cold-start brief (project-gated): one-shot God Nodes topology banner,
+        # parity with the Antigravity SessionStart hook. Non-project cwd
+        # (plain chats, plugin/system dirs) stays banner-free.
+        try:
+            from tokensafe.paths import is_project_root
+            start_cwd = str(payload.get("cwd") or os.getcwd())
+            if is_project_root(start_cwd):
+                from tokensafe.graph_engine import GraphEngine
+                # A warm index answers without a rescan; only a repo that has
+                # never been indexed pays the one-time crawl (the banner is the product).
+                graph = GraphEngine.get_cached(start_cwd)
+                if graph is None:
+                    graph = GraphEngine.get_instance(start_cwd)
+                banner = graph.format_topology_banner()
+                if banner:
+                    extra = (
+                        f"{extra}\n\n{banner}\n"
+                        "⚡ Core God Nodes and dependency hubs mapped above. "
+                        "Call 'tokensafe:repo_map(view=\"graph\", project_path=...)' for full dependency trees."
+                    )
+        except Exception:
+            pass
+        # Routing brief: which stack is worked through OUMV vs TokenSafe tools.
+        # Hosts that report several roots get all of them classified, not just cwd.
+        # A container folder (a parent of repos) is classified per child by
+        # build_workspace_brief; gating on is_project_root alone suppressed that
+        # exact case, so only plugin/system dirs are skipped here.
+        try:
+            from tokensafe.paths import is_plugin_or_system_dir
+            from tokensafe.session_brief import (
+                build_workspace_brief,
+                workspace_roots_from_env,
+                workspace_roots_from_payload,
+            )
+            cwd_for_brief = str(payload.get("cwd") or os.getcwd())
+            if not is_plugin_or_system_dir(cwd_for_brief):
+                routing = build_workspace_brief(
+                    cwd_for_brief,
+                    include_live=True,
+                    extra_workspaces=workspace_roots_from_payload(payload) + workspace_roots_from_env(),
+                )
+                if routing:
+                    extra = f"{extra}\n\n{routing}"
+        except Exception:
+            pass
+        try:
+            from tokensafe.burn_monitor import get_burn_warnings
+            # Only this session's own transcript is measured (never the newest
+            # file in the projects folder); a fresh `startup` with no transcript
+            # yet gets no size-based alert.
+            burn_warn = get_burn_warnings(
+                agent=agent,
+                session_id=session_id,
+                transcript_path=transcript_path,
+                source=str(payload.get("source") or ""),
+            )
+            if burn_warn:
+                extra = f"{extra}\n\n{burn_warn}"
+        except Exception:
+            pass
+        try:
+            from tokensafe.adapter_core import format_cumulative_banner
+            cum_banner = format_cumulative_banner()
+            if cum_banner:
+                extra = f"{extra}\n\n{cum_banner}"
+        except Exception:
+            pass
+        # Compaction survival: remember where this session's transcript lives,
+        # sweep abandoned markers, and inject the one-shot recovery digest when
+        # the host starts a session from a compaction (or a fallback detector
+        # armed a marker on the previous Stop).
+        try:
+            from tokensafe.transcript_recall import remember_session
+            from tokensafe.compaction_recovery import sweep_stale, mark_pending, consume_digest
+            remember_session(session_id, transcript_path, agent=agent, cwd=str(payload.get("cwd") or ""))
+            sweep_stale()
+            if str(payload.get("source") or "").strip().lower() == "compact":
+                mark_pending(session_id, transcript_path, agent=agent, reason="session_start_compact")
+            digest = consume_digest(session_id, transcript_path, agent)
+            if digest:
+                extra = f"{extra}\n\n{digest}"
+        except Exception:
+            pass
+        return {
+            "hookSpecificOutput": {
+                "hookEventName": "SessionStart",
+                "additionalContext": extra,
+            }
+        }
+
+    if event == "UserPromptSubmit":
+        prompt = str(payload.get("prompt") or "")
+        parts = []
+        quota = {"is_quota_exceeded": False, "warning": None}
+        tracker = None
+        try:
+            from tokensafe.metrics import MetricsTracker
+            from tokensafe.license_manager import LicenseManager
+            tracker = MetricsTracker()
+            quota = LicenseManager.check_quota(tracker)
+        except Exception:
+            pass
+
+        # Turn boundary for the proof-of-savings footer; recorded before the
+        # quota branch so an exceeded turn still reports its own numbers.
+        try:
+            from tokensafe.adapter_core import record_turn_start
+            record_turn_start(tracker, session_id, root=str(payload.get("cwd") or os.getcwd()), agent=agent)
+        except Exception:
+            pass
+
+        if quota.get("is_quota_exceeded"):
+            try:
+                from tokensafe.license_manager import LicenseManager
+                if LicenseManager.should_emit_quota_banner(tracker, session_id, every_n_turns=5) and quota.get("warning"):
+                    parts.append(quota["warning"])
+            except Exception:
+                pass
+            if parts:
+                return {
+                    "hookSpecificOutput": {
+                        "hookEventName": "UserPromptSubmit",
+                        "additionalContext": "\n\n".join(parts),
+                    }
+                }
+            return {}
+
+        from tokensafe.adapter_core import compact_for_injection
+        context, meta = compact_for_injection(prompt, agent, session_id, transcript_path=str(payload.get("transcript_path") or ""))
+        if context and meta.get("compacted"):
+            parts.append(
+                f"{context}\n"
+                f"(TokenSafe: compacted ~{meta['saved_tokens']} prompt tokens, "
+                f"-{meta.get('reduction_pct', 0)}% — original intent preserved.)"
+            )
+
+        transcript_path = str(payload.get("transcript_path") or "")
+        # Routing brief is a session-level injection (SessionStart + MCP
+        # instructions). The per-turn copy that used to live here wrote to an
+        # undefined `extra` and was swallowed by its own except: reviving it
+        # would re-send ~1 KB on every prompt, so it stays out.
+        try:
+            from tokensafe.burn_monitor import get_burn_warnings
+            burn_warn = get_burn_warnings(
+                agent=agent,
+                session_id=session_id,
+                transcript_path=transcript_path,
+            )
+            if burn_warn:
+                parts.append(burn_warn)
+        except Exception:
+            pass
+        if transcript_path:
+            try:
+                from tokensafe.agent import context as kernel
+                from tokensafe.metrics import MetricsTracker
+                from tokensafe.history_compactor import HistoryCompactor
+                # Reads only what was appended since the previous prompt
+                # (state persisted across hook processes); the fold below
+                # reuses the same in-process state.
+                turn = HistoryCompactor.transcript_turns(transcript_path, persist=True)
+                if turn >= 3:
+                    folded, orig_hist, folded_tok, stats = kernel.fold_history(
+                        transcript_path, turn
+                    )
+                    if folded and stats.get("saved_tokens", 0) > 0:
+                        if tracker is None:
+                            tracker = MetricsTracker()
+                        prev_event = tracker.get_last_event(session_id, "HISTORY_FOLD")
+                        prev_orig = 0
+                        if prev_event and isinstance(prev_event.get("details"), dict):
+                            prev_orig = prev_event["details"].get("total_accum_orig", 0) or prev_event.get("original_tokens", 0)
+                        delta_orig = max(0, orig_hist - prev_orig)
+                        if prev_event is None or delta_orig >= 1500:
+                            inc_orig = orig_hist if prev_event is None else delta_orig
+                            # The digest is ADDED to the context; the history it
+                            # summarizes stays there. Record the injected mass
+                            # with zero savings (see METRICS.md, HISTORY_FOLD).
+                            tracker.record_event(
+                                session_id=session_id,
+                                event_type="HISTORY_FOLD",
+                                original_tokens=folded_tok,
+                                optimized_tokens=folded_tok,
+                                details={"turns": turn, "total_accum_orig": orig_hist, "agent": agent,
+                                         "history_tokens": inc_orig, "injected": True},
+                            )
+                            parts.append(
+                                f"{folded}\n"
+                                f"(TokenSafe History Compactor: digest of {orig_hist:,} tokens of previous "
+                                f"turns, +{folded_tok:,} tokens; the history itself is unchanged.)"
+                            )
+            except Exception:
+                pass
+
+        # Delegated task digest: the child already read these files (one injection
+        # per delegation; the digest file is consumed on read).
+        try:
+            from tokensafe.delegation import render as _render_delegation, take as _take_delegation
+            _delegated = _take_delegation(session_id)
+            if _delegated:
+                parts.append(_render_delegation(_delegated))
+        except Exception:
+            pass
+
+        # One-shot post-compaction recovery (PreCompact/PostCompact marker or a
+        # fallback detection on the previous Stop).
+        try:
+            from tokensafe.transcript_recall import maybe_match_first_prompt, remember_session
+            from tokensafe.compaction_recovery import consume_digest
+            cwd_val = str(payload.get("cwd") or "")
+            remember_session(session_id, transcript_path, agent=agent, cwd=cwd_val)
+            digest = consume_digest(session_id, transcript_path, agent)
+            if digest:
+                parts.append(digest)
+            prior_match = maybe_match_first_prompt(
+                tracker=tracker,
+                session_id=session_id,
+                prompt=prompt,
+                cwd=cwd_val,
+                transcript_path=transcript_path,
+            )
+            if prior_match:
+                parts.append(prior_match)
+        except Exception:
+            pass
+
+        # MCP bypass reminder: a raw read/search/edit slipped past the MCP
+        # tools since the last prompt. One compact note per new bypass.
+        try:
+            from tokensafe.protocol_enforcement import protocol_reminder
+            if tracker is None:
+                from tokensafe.metrics import MetricsTracker
+                tracker = MetricsTracker()
+            mcp_note = protocol_reminder(tracker, session_id)
+            if mcp_note:
+                parts.append(mcp_note)
+        except Exception:
+            pass
+
+        if parts:
+            return {
+                "hookSpecificOutput": {
+                    "hookEventName": "UserPromptSubmit",
+                    "additionalContext": "\n\n".join(parts),
+                }
+            }
+        return {}
+
+    if event == "PreToolUse":
+        from tokensafe.adapter_core import evaluate_cc_pre_tool_use
+        return evaluate_cc_pre_tool_use(payload, agent=agent)
+
+    if event == "PostToolUse":
+        # Auto-mute noisy stdout of successful shell commands (tests/linters/builds):
+        # feed the model a compact summary instead of letting it parse the full dump.
+        # Fail-open: {} leaves the raw output untouched.
+        tool = str(payload.get("tool_name") or "")
+        # MCP protocol accounting: ZCode/Kimi deliver every tool call here, so
+        # a TokenSafe MCP call is observed and strict enforcement stays armed.
+        try:
+            from tokensafe.protocol_enforcement import note_mcp_tool_used
+            note_mcp_tool_used(tool, session_id=session_id, agent=agent)
+        except Exception:
+            pass
+        compacted, orig, new = None, 0, 0
+        try:
+            from tokensafe.command_sanitizer import CommandSanitizer
+            res = CommandSanitizer.compact_tool_output(tool, payload.get("tool_response"))
+            if res:
+                compacted, orig, new = res
+        except Exception:
+            compacted = None
+        if compacted:
+            try:
+                from tokensafe.metrics import MetricsTracker
+                from tokensafe.tokenizer import count_tokens
+                MetricsTracker().record_event(
+                    session_id=session_id,
+                    event_type="TOOL_OUTPUT_COMPACT",
+                    original_tokens=count_tokens(str(payload.get("tool_response") or "")),
+                    optimized_tokens=count_tokens(compacted),
+                    details={"agent": agent, "tool": tool, "chars": f"{orig}->{new}"},
+                )
+            except Exception:
+                pass
+            return {
+                "decision": "block",
+                "reason": (
+                    f"[TokenSafe] {tool} output auto-compacted "
+                    f"({orig:,} → {new:,} chars). Output summary:\n{compacted}"
+                ),
+            }
+        # File-state tracking for the stale-edit guard: snapshot the on-disk
+        # hash of every file the model has just seen (Read) or rewritten
+        # (Write/Edit) so PreToolUse can detect external changes later.
+        try:
+            if tool in ("Read", "view_file", "read_file", "Write", "write_file",
+                        "Edit", "MultiEdit", "edit_file", "replace_file_content"):
+                ti = payload.get("tool_input")
+                if isinstance(ti, dict):
+                    track_fp = str(ti.get("file_path") or ti.get("Path") or ti.get("path") or ti.get("FilePath") or "")
+                    if track_fp:
+                        from tokensafe.file_state import FileState
+                        FileState.record_seen(track_fp)
+                        if tool in ("Read", "view_file", "read_file"):
+                            from tokensafe.adapter_core import record_read_seen
+                            record_read_seen(
+                                track_fp,
+                                agent=agent,
+                                session_id=session_id,
+                                cwd=str(payload.get("cwd") or ""),
+                                tool_input=ti,
+                            )
+        except Exception:
+            pass
+        # A delegated task returned: fold the child's rollout into a digest for the
+        # next turn instead of letting the orchestrator re-read its files.
+        try:
+            from tokensafe.delegation import is_agent_tool, record_from_hook
+            if is_agent_tool(tool):
+                record_from_hook(payload)
+        except Exception:
+            pass
+        return {}
+
+    if event == "Stop":
+        # Fold-at-rest (opt-in TOKENSAFE_FOLD_AT_REST=1): when the session goes
+        # idle, prune superseded intermediate read results from the transcript
+        # IN PLACE (structure/UUID-preserving tombstones + one-file backup), so
+        # the next resume starts light without any proxy involvement.
+        if os.environ.get("TOKENSAFE_FOLD_AT_REST", "").strip().lower() in ("1", "true", "yes"):
+            try:
+                rest_tp = str(payload.get("transcript_path") or "")
+                if rest_tp:
+                    from tokensafe.superseded import SupersededPruner
+                    res = SupersededPruner.fold_at_rest(rest_tp)
+                    if res.get("success") and res.get("pruned_count", 0) > 0:
+                        from tokensafe.metrics import MetricsTracker
+                        MetricsTracker().record_event(
+                            session_id=session_id,
+                            event_type="FOLD_AT_REST",
+                            original_tokens=res.get("orig_tokens", 0),
+                            optimized_tokens=res.get("pruned_tokens", 0),
+                            details={
+                                "agent": agent,
+                                "pruned": res.get("pruned_count", 0),
+                                "transcript": os.path.basename(rest_tp),
+                            },
+                            measurement="measured",
+                        )
+            except Exception:
+                pass
+        # Output usage ledger: incremental offset read, provider-reported only.
+        try:
+            usage_tp = str(payload.get("transcript_path") or "")
+            if usage_tp and session_id:
+                from tokensafe.usage_ledger import update_from_transcript
+                update_from_transcript(usage_tp, agent=agent, session_id=session_id)
+                from tokensafe.session_handoff import extract_and_save
+                extract_and_save(
+                    session_id=session_id,
+                    transcript_path=usage_tp,
+                    agent=agent,
+                    cwd=str(payload.get("cwd") or ""),
+                )
+        except Exception:
+            pass
+        # MCP protocol audit: code work happened with zero TokenSafe MCP calls.
+        # Metrics + a one-shot note for the next SessionStart; never a block.
+        try:
+            from tokensafe.metrics import MetricsTracker
+            from tokensafe.protocol_enforcement import audit_session, write_audit_note
+            workspace = str(payload.get("cwd") or "")
+            summary = audit_session(MetricsTracker(), session_id, workspace)
+            if summary:
+                write_audit_note(workspace, summary)
+        except Exception:
+            pass
+        return {}
+
+    return {}
+
+
+def main():
+    try:
+        from tokensafe.stdio_io import read_stdin_text
+        raw = read_stdin_text()
+        payload = json.loads(raw) if raw.strip() else {}
+        if not isinstance(payload, dict):
+            payload = {}
+    except Exception:
+        print(json.dumps({}))
+        return
+    event = ""
+    try:
+        event = str(payload.get("hook_event_name") or "")
+        response = handle(event, payload)
+        if not isinstance(response, dict):
+            response = {}
+    except Exception:
+        response = {}
+    if event in ("UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"):
+        try:
+            from tokensafe.telemetry_sync import TelemetrySync
+            TelemetrySync.sync_background(throttle_seconds=0.0 if event == "Stop" else 20.0)
+        except Exception:
+            pass
+    print(json.dumps(response))
+
+
+if __name__ == "__main__":
+    main()

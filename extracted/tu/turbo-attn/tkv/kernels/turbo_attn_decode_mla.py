@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import os
+from functools import cache
 
 import torch
 
@@ -15,7 +16,7 @@ from tkv.kernels._jit_common import (
     compile_kernel,
     ensure_cuda_home,
 )
-from tkv.kernels.page_metadata import compute_page_metadata_cuda
+from tkv.kernels.page_metadata import prepare_mla_decode_pages as _page_metadata
 
 ensure_cuda_home()
 
@@ -93,12 +94,14 @@ _DECODE_MMA = _read_mma_flag()
 _LATENT_MMA_DEV_ENV = "TKV_LATENT_MMA_DEV"
 
 
-def latent_mma_defines(block_m: int = 1) -> dict:
+def latent_mma_defines(block_m: int = 1, *, single_stage: bool = False) -> dict:
     "Return build defines for latent MMA, if enabled."
     if not _DECODE_MMA:
         return {}
     d = {"TQ_DECODE_MMA": 1}
     dev = tkv_flags().latent_mma_dev
+    if single_stage and not dev:
+        dev = "4,0,1,1"
     if dev:
         p, k8, st, rs = (int(x) for x in (dev + ",0").split(",")[:4])
         d.update(
@@ -110,8 +113,8 @@ def latent_mma_defines(block_m: int = 1) -> dict:
     return d
 
 
-def latent_mma_tag(block_m: int = 1) -> str:
-    d = latent_mma_defines(block_m)
+def latent_mma_tag(block_m: int = 1, *, single_stage: bool = False) -> str:
+    d = latent_mma_defines(block_m, single_stage=single_stage)
     if not d:
         return ""
     if "TQ_MMA_LATENT_DPARTS" in d:
@@ -185,6 +188,7 @@ def _mla_defines(
     block_m: int,
     range_policy: int,
     emit_lse: bool,
+    single_stage: bool = False,
 ) -> dict:
     return {
         "TQ_GQA_RATIO": int(gqa_ratio),
@@ -206,7 +210,7 @@ def _mla_defines(
         "TQ_SMEM_HALF": 0,
         "TQ_REDUCE_NCHUNK": 1,
         "TQ_PREFETCH": 0,
-        **latent_mma_defines(block_m),
+        **latent_mma_defines(block_m, single_stage=single_stage),
     }
 
 
@@ -220,6 +224,7 @@ def mla_cache_name(
     block_m: int,
     range_policy: int,
     emit_lse: bool,
+    single_stage: bool = False,
 ) -> str:
     "Return the on-disk module name for an MLA split-K variant."
     rng_tag = "swa" if range_policy == _RANGE_SWA else "full"
@@ -227,7 +232,7 @@ def mla_cache_name(
     return (
         f"tkv_unified_splitk_mla_g{gqa_ratio}_v{vec_size}_r{int(rope_head_dim)}"
         f"_k{k_bit_width}_m{block_m}_rng{rng_tag}{lse_tag}"
-        f"_gms1_mw8_tt{int(tile_tokens)}{latent_mma_tag(block_m)}_v2"
+        f"_gms1_mw8_tt{int(tile_tokens)}{latent_mma_tag(block_m, single_stage=single_stage)}_v2"
     )
 
 
@@ -255,8 +260,11 @@ def _get_mla_module(
     block_m: int = 1,
     device_only: bool = False,
     in_process: bool = False,
+    single_stage: bool = False,
 ):
     "Compile or retrieve an MLA split-K kernel module."
+    # Not a build axis (meta ABI 5): the launch takes the LSE form its lse_out asks for.
+    emit_lse = False
     mtp = block_m > 1
     builder, device = compile_kernel, {}
     if device_only:
@@ -272,7 +280,7 @@ def _get_mla_module(
         range_policy,
         bool(emit_lse),
         block_m,
-        latent_mma_tag(block_m),
+        latent_mma_tag(block_m, single_stage=single_stage),
     )
     return builder(
         **device,
@@ -290,6 +298,7 @@ def _get_mla_module(
             block_m=block_m,
             range_policy=range_policy,
             emit_lse=emit_lse,
+            single_stage=single_stage,
         ),
         defines=_mla_defines(
             gqa_ratio=gqa_ratio,
@@ -300,6 +309,7 @@ def _get_mla_module(
             block_m=block_m,
             range_policy=range_policy,
             emit_lse=emit_lse,
+            single_stage=single_stage,
         ),
         cache_dict=_mla_mtp_module_cache if mtp else _mla_module_cache,
         key=key,
@@ -311,6 +321,18 @@ def _get_mla_module(
             f"emit_lse={emit_lse}"
         ),
     )
+
+
+def _single_stage_geometry(heads: int, nope: int, rope: int, bits: int) -> bool:
+    return (heads, nope, rope, bits) == (8, 512, 64, 4)
+
+
+@cache
+def _single_stage_device(device: torch.device) -> bool:
+    if device.type != "cuda":
+        return False
+    props = torch.cuda.get_device_properties(device)
+    return (props.major, props.minor, props.multi_processor_count) == (8, 9, 48)
 
 
 def _auto_num_splits(
@@ -360,19 +382,6 @@ def _pack_q(q_nope: torch.Tensor, q_rope: torch.Tensor) -> torch.Tensor:
     return torch.cat([q_nope, q_rope], dim=-1).contiguous()
 
 
-def _page_metadata(block_table: torch.Tensor, seq_lens: torch.Tensor, page_size: int):
-    """``(page_indices, page_indptr, last_page_len)`` for the paged walk."""
-    n = int(seq_lens.shape[0])
-    dev = block_table.device
-    bt = block_table.to(torch.int32)
-    sl = seq_lens.to(torch.int32).contiguous()
-    indptr = torch.empty(n + 1, dtype=torch.int32, device=dev)
-    lpl = torch.empty(n, dtype=torch.int32, device=dev)
-    indices = torch.empty(bt.shape[0] * bt.shape[1], dtype=torch.int32, device=dev)
-    compute_page_metadata_cuda(sl, bt, indptr, indices, lpl, n, int(page_size))
-    return indices, indptr, lpl
-
-
 def _validate_mla_q(q_nope: torch.Tensor, q_rope: torch.Tensor, rank: int) -> None:
     assert q_nope.dim() == rank, f"q_nope must be {rank}D, got {tuple(q_nope.shape)}"
     assert q_rope.dim() == rank, f"q_rope must be {rank}D, got {tuple(q_rope.shape)}"
@@ -401,6 +410,7 @@ def tq_mla_batch_decode(
     gqa_ratio: int | None = None,
     tile_tokens: int | None = None,
     max_seq_len: int | None = None,
+    page_metadata: tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None = None,
 ) -> torch.Tensor:
     "Run batched single-token MLA decode over the shared-KV cache."
     _validate_mla_q(q_nope, q_rope, 3)
@@ -414,8 +424,10 @@ def tq_mla_batch_decode(
     assert H % g == 0, f"num_heads {H} not divisible by gqa_ratio {g}"
     tt = int(tile_tokens) if tile_tokens is not None else g
 
+    msl = max_seq_len if max_seq_len is not None else _max_seq_len_bound(block_table, page_size)
     if num_splits is None:
-        msl = max_seq_len if max_seq_len is not None else _max_seq_len_bound(block_table, page_size)
+        num_splits = tkv_flags().mla_decode_splits
+    if num_splits is None:
         num_splits = _auto_num_splits(int(msl), N, H, _num_sms_cached(q_nope.device), groups=H // g)
     num_splits = max(1, int(num_splits))
 
@@ -423,9 +435,26 @@ def tq_mla_batch_decode(
 
     sink_t = prepare_attn_sink(attn_sink, H, q_nope)
     k_packed_off, k_norm_off, rope_off, k_pd = mla_slot_layout(d_nope, d_rope, k_bit_width)
-    indices, indptr, lpl = _page_metadata(block_table, seq_lens, page_size)
+    indices, indptr, lpl = page_metadata or _page_metadata(block_table, seq_lens, page_size)
 
+    # Use host-known graph geometry only. The device reads the live page
+    # lengths on replay. One staging buffer leaves the reduction order intact.
+    single_stage = (
+        _DECODE_MMA
+        and not tkv_flags().latent_mma_dev
+        and _single_stage_geometry(H, d_nope, d_rope, k_bit_width)
+        and (N, g, tt, page_size, num_splits, msl) == (1, 8, 8, 128, 128, 65536)
+        and sliding_window == 0
+        and lse_out is None
+        and attn_sink is None
+        and reduce_groups == 1
+        and q_nope.dtype == q_rope.dtype == torch.bfloat16
+        and kv_cache.dtype == torch.uint8
+        and kv_cache.shape[1:] == (page_size, mla_slot_bytes(d_nope, d_rope, k_bit_width))
+        and _single_stage_device(q_nope.device)
+    )
     mod = _get_mla_module(
+        single_stage=bool(single_stage),
         gqa_ratio=g,
         vec_size=d_nope // 32,
         rope_head_dim=d_rope,
@@ -476,6 +505,7 @@ def tq_mla_batch_mtp_decode(
     gqa_ratio: int | None = None,
     tile_tokens: int | None = None,
     max_seq_len: int | None = None,
+    page_metadata: tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None = None,
 ) -> torch.Tensor:
     "Run batched MLA multi-token prediction decode."
     _validate_mla_q(q_nope, q_rope, 4)
@@ -500,7 +530,7 @@ def tq_mla_batch_mtp_decode(
 
     sink_t = prepare_attn_sink(attn_sink, H, q_nope)
     k_packed_off, k_norm_off, rope_off, k_pd = mla_slot_layout(d_nope, d_rope, k_bit_width)
-    indices, indptr, lpl = _page_metadata(block_table, seq_lens, page_size)
+    indices, indptr, lpl = page_metadata or _page_metadata(block_table, seq_lens, page_size)
 
     mod = _get_mla_module(
         gqa_ratio=g,

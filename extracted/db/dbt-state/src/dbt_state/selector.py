@@ -11,17 +11,7 @@ from pathlib import Path
 
 from dbt.graph import UniqueId
 from dbt.graph.selector_methods import SelectorMethod, StateSelectorMethod
-
-from dbt_state.dispatcher import TelemetryDispatcher
-from dbt_state.git import GitClient
-
-try:
-    from dbt_common.exceptions import DbtRuntimeError
-except ImportError:
-    # dbt 1.7
-    from dbt.exceptions import DbtRuntimeError
-
-
+from dbt_common.exceptions import DbtRuntimeError
 from query_cache_common.models.services import (
     client_telemetry_service_models,
     selector_service_models,
@@ -29,6 +19,8 @@ from query_cache_common.models.services import (
 
 from dbt_state._typing import MODEL_OR_SNAPSHOT_OR_TEST_OR_SEED_NODE
 from dbt_state.config import RunCacheConfig
+from dbt_state.dispatcher import TelemetryDispatcher
+from dbt_state.git import GitClient
 from dbt_state.grpc.client import QueryCacheGrpcClient
 from dbt_state.node_hash_calculator import (
     ModelNodeHashCalculator,

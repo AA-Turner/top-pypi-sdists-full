@@ -1,25 +1,32 @@
 """Mistral connector adapters for local Harness Sessions."""
 
 import asyncio
+import dataclasses
 import difflib
 import json
 import random
 import re
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+import sys
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from functools import partial
 from hashlib import sha256
-from typing import Literal, Protocol
+from http.cookiejar import CookieJar, DefaultCookiePolicy
+from typing import Any, Literal, Protocol
 
-import structlog
-from pydantic import BaseModel, ConfigDict, JsonValue, TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter, ValidationError
 
 from mistralai.client import Mistral
 from mistralai.client import errors as mistral_errors
 from mistralai.client.httpclient import AsyncHttpClient
+from mistralai.client.httpclient import httpx as client_http
 from mistralai.client.types.basemodel import Unset
+from mistralai.extra.observability.telemetry import configure_telemetry
 from mistralai.vibe.harness.core import protocol as core_protocol
 from mistralai.vibe.harness.runtime.capabilities import (
+    ConnectorAllowlistSelection,
     McpHostSourceConfiguration,
     McpIntegrationMetadata,
     McpRemoteToolDefinition,
@@ -29,37 +36,53 @@ from mistralai.vibe.harness.runtime.capabilities import (
     McpToolCallResult,
     McpToolCallSucceeded,
     McpToolCatalog,
+    MistralConnectorCatalog,
     MistralConnectorConfiguration,
     MistralConnectorDescriptor,
+)
+from mistralai.vibe.harness.runtime.capabilities.identifiers import normalize_core_tool_identifier
+from mistralai.vibe.harness.runtime.capabilities.mcp_annotations import parse_mcp_tool_hints
+from mistralai.vibe.harness.runtime.capabilities.models import (
+    CapabilitySourceSnapshot,
+    McpSourceSnapshot,
+    MistralConnectorSourceSnapshot,
 )
 from mistralai.vibe.harness.runtime.capabilities.plugins import mistral_connectors as harness_connectors
 from mistralai.vibe.harness.runtime.capabilities.plugins.mcp import McpCapabilityHost
 from mistralai.vibe.harness.runtime.capabilities.plugins.mistral_connectors import (
+    ConnectorAccess,
+    ConnectorAccessOutcome,
     MistralConnectorHost,
+    MistralConnectorHostListing,
     MistralConnectorNotConnectedError,
+    MistralConnectorVerificationUnavailableError,
 )
+from mistralai.vibe.harness.runtime.completion.providers.utils import is_retryable_httpx_error
 from mistralai.vibe.harness.runtime.content import to_model_json_text
 from mistralai.vibe.harness.runtime.hosts.mcp_http import McpHttpCapabilityHost
+from mistralai.vibe.harness.runtime.hosts.workflows import sharing_model_http
+from mistralai.vibe.harness.runtime.logging import get_logger
+from mistralai.vibe.harness.runtime.session.state import RuntimeSessionState
 from mistralai.vibe_agents._http import _header_api_key
-from mistralai.vibe_agents.sdk.assembly.local_mistral import local_mistral_client
+from mistralai.vibe_agents.sdk.assembly import connector_gateway
+from mistralai.vibe_agents.sdk.assembly.local_mistral import MissingLocalMistralIdentity, local_mistral_client
 from mistralai.vibe_agents.sdk.authoring import connector_selection
 from mistralai.vibe_agents.sdk.authoring.errors import MistralConnectorNotFoundError
+from mistralai.vibe_agents.sdk.authoring.permissions import AnyPermissionPolicy, always_allows, always_denies
+from mistralai.vibe_agents.session_workflow.agent_settings import (
+    UNIFIED_SEARCH_CONNECTOR_NAME,
+    URL_PATH_SAFE_CONNECTOR_NAME,
+)
 from mistralai.workflows.client import get_mistral_client as get_workflows_mistral_client
 from mistralai.workflows.core.config.config import config as workflows_config
+from mistralai.workflows.core.dependencies import DependencyInjector, Depends
 from mistralai.workflows.plugins.mistralai.connectors import decorator as connector_decorator
+from mistralai.workflows.plugins.mistralai.connectors.run_as import RunAs
 
-# Released plugins 3.15–3.16 only ship the old name; drop once the plugin floor includes RunAs.
-try:
-    from mistralai.workflows.plugins.mistralai.connectors.run_as import RunAs
-except ImportError:
-    from mistralai.workflows.plugins.mistralai.connectors.run_as import (
-        ConnectorRunAs as RunAs,
-    )
-
-logger = structlog.get_logger(__name__)
+logger = get_logger(__name__)
 
 
-# TODO: drop for the plugin's get_mistral_client once agents_controller pins a
+# TODO: drop for the plugin's get_mistral_client once the control plane pins a
 # mistralai-workflows-plugins-mistralai release that passes executor_credentials_server_url.
 def get_workflow_mistral_client(run_as: RunAs) -> Mistral:
     """The Mistral client for connector and Registry skill calls from a Workflow worker, as the given identity.
@@ -81,13 +104,192 @@ def get_workflow_mistral_client(run_as: RunAs) -> Mistral:
     )
 
 
+@dataclass(frozen=True)
+class _SharedHttp:
+    """The HTTP clients of a Mistral client the Workflows SDK built, which the calls of a worker share, and where they
+    send. They hold the connections, and the executor-credentials hook with its tokens."""
+
+    server_url: str
+    timeout_ms: int | None
+    client: client_http.Client
+    async_client: client_http.AsyncClient
+
+
+# The shared HTTP clients of each worker's event loop, by identity mode. Only `sharing_workflow_http` adds and removes
+# a loop, and only that loop's thread changes its clients. Any other loop, such as the one a synchronous tool starts
+# with `asyncio.run` on its thread, gets clients of its own, which its caller closes.
+_SHARED_WORKFLOW_HTTP: dict[asyncio.AbstractEventLoop, dict[RunAs, _SharedHttp]] = {}
+# How many `sharing_workflow_http` blocks each of those loops is in: two workers of one process can share a loop, and
+# their blocks overlap rather than nest when the first to enter is the first to stop.
+_SHARING_BLOCKS: dict[asyncio.AbstractEventLoop, int] = {}
+
+
+@asynccontextmanager
+async def sharing_workflow_http() -> AsyncIterator[None]:
+    """Let the calls that this event loop's Activities make from the worker share their HTTP clients, until the block
+    ends, then close them. Its model calls share theirs too, from the Harness's pool (``sharing_model_http``).
+
+    A worker runs its Activities on its event loop for its whole life, and every worker enters it for its run: it is a
+    worker dependency (``_worker_shares_workflow_http``), which ``workflows.run_worker`` enters around the worker
+    whichever host calls it. Blocks on one loop, such as two workers' that one process runs, share the same clients,
+    which the last block to end closes.
+    """
+    loop = asyncio.get_running_loop()
+    shared_http = _SHARED_WORKFLOW_HTTP.setdefault(loop, {})
+    _SHARING_BLOCKS[loop] = _SHARING_BLOCKS.get(loop, 0) + 1
+    if _SHARING_BLOCKS[loop] == 1:
+        # Without this line in a worker's log, its calls open a client and new connections each.
+        logger.info("The worker's Workflows Mistral calls and model calls share their HTTP clients")
+    try:
+        async with sharing_model_http():
+            yield
+    finally:
+        _SHARING_BLOCKS[loop] -= 1
+        if not _SHARING_BLOCKS[loop]:
+            del _SHARING_BLOCKS[loop], _SHARED_WORKFLOW_HTTP[loop]
+            await _close_shared_http(list(shared_http.values()))
+
+
+async def _close_shared_http(shared_http: list[_SharedHttp]) -> None:
+    """Close every one of ``shared_http``'s clients, whichever fails: once out of the cache, nothing else would. A
+    cancelled worker stop does not stop the closing, which goes on in the background."""
+    for http in shared_http:
+        http.client.close()
+    closing = asyncio.gather(*(http.async_client.aclose() for http in shared_http), return_exceptions=True)
+    for http, outcome in zip(shared_http, await asyncio.shield(closing), strict=True):
+        if isinstance(outcome, BaseException):
+            logger.warning(
+                "Failed to close a shared Mistral HTTP client", server_url=http.server_url, error=str(outcome)
+            )
+
+
+def _worker_shares_workflow_http(_sharing: None = Depends(sharing_workflow_http)) -> None:
+    """Declares ``sharing_workflow_http`` as a dependency of every Workflows worker of this process."""
+
+
+# `workflows.run_worker` enters every dependency registered in its process around the worker's run, so any host that
+# serves an Agent, such as one that calls `workflows.run_worker` itself, shares its HTTP clients.
+# shortcut: registers through the injector, since the Workflows SDK documents a worker-lifetime dependency only when an
+# Activity declares it; use its public worker-dependency API once the Workflows SDK has one.
+DependencyInjector.get_singleton_instance().auto_resolve_dependencies(_worker_shares_workflow_http)
+
+
+def shared_workflow_mistral_client(run_as: RunAs) -> tuple[Mistral, bool]:
+    """The Mistral client for a call from a Workflow worker as ``run_as``, and whether its HTTP clients are shared.
+
+    In the worker's event loop (``sharing_workflow_http``) it is a new Mistral client, of the call's own, around the
+    HTTP clients that the loop's Activities share for ``run_as``. A change to its configuration, such as
+    ``retry_config``, stays with the call, and leaving it, with ``with`` or ``async with``, leaves the shared HTTP
+    clients open: Mistral never closes a client it was given. Never close the HTTP clients, and never change their
+    headers, cookies or hooks, which go out with every Session's calls (their cookie policy refuses only the cookies
+    that answers set).
+    Their request hook authenticates each request as the calling Activity's Workflow context says, and caches executor
+    tokens by execution, so they serve every Session's user: they share connections, not a credential.
+    Each identity mode has its own: a deployment client sends the worker's own headers with every request.
+    Anywhere else, or once the shared ones were closed, it is a client with HTTP clients of its own, which the caller
+    closes.
+    """
+    try:
+        shared_http = _SHARED_WORKFLOW_HTTP.get(asyncio.get_running_loop())
+    except RuntimeError:
+        shared_http = None
+    if shared_http is None:
+        return get_workflow_mistral_client(run_as), False
+    http = shared_http.get(run_as)
+    if http is None:
+        http = shared_http[run_as] = _share(get_workflow_mistral_client(run_as))
+    elif http.async_client.is_closed:
+        # Only `sharing_workflow_http` closes them, after it stopped sharing them. Clients that replaced them would
+        # leave the sync and token-exchange HTTP clients open, and this function cannot close async ones: build a whole
+        # client for this call.
+        logger.error(
+            "The worker's shared Mistral HTTP client was closed: each call builds a client of its own", run_as=run_as
+        )
+        return get_workflow_mistral_client(run_as), False
+    return _client_around(http), True
+
+
+def _share(client: Mistral) -> _SharedHttp:
+    """``client``'s HTTP clients, made to refuse every cookie, the async one with the shared limits."""
+    configuration = client.sdk_configuration
+    async_http, sync_http = configuration.async_client, configuration.client
+    if not isinstance(async_http, client_http.AsyncClient) or not isinstance(sync_http, client_http.Client):
+        # The Workflows SDK builds them with the HTTP library the installed mistralai uses.
+        raise TypeError(
+            f"The worker's Mistral client has HTTP clients that are not httpx's ({type(async_http).__name__}, "
+            f"{type(sync_http).__name__}): they cannot be made to refuse cookies, so the worker cannot share them"
+        )
+    for http in (async_http, sync_http):
+        # A cookie that one user's answer sets would go out with the next user's requests: keep none.
+        http.cookies = CookieJar(policy=DefaultCookiePolicy(allowed_domains=()))
+    _lift_connection_cap(async_http)
+    server_url, _variables = configuration.get_server_details()
+    return _SharedHttp(
+        server_url=server_url, timeout_ms=configuration.timeout_ms, client=sync_http, async_client=async_http
+    )
+
+
+def _client_around(http: _SharedHttp) -> Mistral:
+    """A Mistral client for one call, around the shared HTTP clients, configured as ``get_mistral_client`` configures
+    the client it builds: no API key, since the HTTP clients' hooks authenticate each request."""
+    client = Mistral(
+        api_key=None,
+        server_url=http.server_url,
+        timeout_ms=http.timeout_ms,
+        client=http.client,
+        async_client=http.async_client,
+    )
+    if workflows_config.common.otel_enabled:
+        try:
+            # The tracing hook wraps the HTTP clients' `send` once: it marks the clients it wrapped.
+            configure_telemetry(client, provider="global", redaction=False)
+        except Exception as error:
+            logger.warning("Failed to configure Mistral SDK telemetry", error=str(error))
+    return client
+
+
+# TODO: pass the limits to the Workflows SDK's get_mistral_client, and drop this, once the control plane pins a
+# mistralai-workflows release whose get_mistral_client takes limits.
+def _lift_connection_cap(http: client_http.AsyncClient) -> None:
+    """Let ``http`` open a connection for each call at once, and keep one idle for each Activity the worker runs at
+    once (``MAX_CONCURRENT_ACTIVITIES``), since a call can hold its connection for minutes. A limit the operator set
+    (``MISTRAL_WORKFLOWS_HTTP_MAX_CONNECTIONS``, ``MISTRAL_WORKFLOWS_HTTP_MAX_KEEPALIVE_CONNECTIONS``) stays.
+
+    The Workflows SDK built its transports with its own limits (100 connections, 20 idle by default), and httpx reads
+    limits only when it builds a transport: past 100 calls at once, a call would wait for a connection.
+    """
+    operator_set = workflows_config.http.model_fields_set
+    limits = {
+        name: value
+        for name, setting, value in (
+            ("_max_connections", "max_connections", sys.maxsize),
+            (
+                "_max_keepalive_connections",
+                "max_keepalive_connections",
+                workflows_config.worker.max_concurrent_activities,
+            ),
+        )
+        if setting not in operator_set
+    }
+    pools: list[Any] = [
+        pool
+        for transport in (http._transport, *http._mounts.values())
+        if hasattr(pool := getattr(transport, "_pool", None), "_max_connections")
+        and hasattr(pool, "_max_keepalive_connections")
+    ]
+    if not pools:
+        logger.warning(
+            "agents_sdk keeps the Workflows SDK's connection limits on the worker's shared Mistral client",
+            transport=type(http._transport).__name__,
+        )
+    for pool in pools:
+        for name, value in limits.items():
+            setattr(pool, name, value)
+
+
 _JSON_VALUE_ADAPTER: TypeAdapter[JsonValue] = TypeAdapter(JsonValue)
 _SOURCE_PREFIX = "agents-sdk-connector:"
 _DISCOVERED_REF = re.compile(r"(?P<digest>[0-9a-f]{16})@(?P<name>.+)", re.DOTALL)
-_MISSING_CREDENTIAL_PREFIXES = (
-    "No credentials found for connector ",
-    "No credentials found with name ",
-)
 _MCP_NOT_SUPPORTED_DETAIL = "Connector does not support MCP."
 _UNSUPPORTED_REASON = "it exposes no MCP-compatible tool interface."
 _UNAVAILABLE_REASON = "the connectors API failed for it."
@@ -105,7 +307,17 @@ _LOGGED_ERROR_MAX_CHARS = 300
 # wastes fewer calls and answers for more connectors.
 _PROBE_CONCURRENCY = 3
 _RATE_LIMITED_STATUS = 429
+# Tool listing answers 401 only when the Session user holds no usable credential for the connector:
+# the default one, or the one a slot names. The caller's own API key was already accepted by
+# resolve, so a 401 here never means the key itself is bad. The wording of the detail has changed
+# before ("No credentials found with name X" became "Credential 'X' does not exist for connector
+# 'Y'."), so the status is what classifies it.
+_MISSING_CREDENTIAL_STATUS = 401
 _NOT_FOUND_STATUS = 404
+# The connectors API client puts a connector or tool name into the request path unencoded, and the HTTP client
+# then resolves dot segments. A tool name comes from the connector's MCP server, so it could reach another route,
+# such as another connector's tools, as the Session user.
+_PATH_CHANGING_CHARACTERS = frozenset("/\\?#%")
 _RATE_LIMIT_MAX_ATTEMPTS = 6
 _RATE_LIMIT_BASE_DELAY_SECONDS = 0.5
 _RATE_LIMIT_MAX_DELAY_SECONDS = 8.0
@@ -113,7 +325,7 @@ _RATE_LIMIT_MAX_DELAY_SECONDS = 8.0
 _CONNECTORS_API_TIMEOUT_MS = 300_000
 
 
-async def _await_rate_limit(error: mistral_errors.SDKError, attempt: int) -> None:
+async def _await_rate_limit(headers: Mapping[str, str], attempt: int) -> None:
     """Wait out one rate-limited connectors API call.
 
     The server's ``Retry-After`` is a floor: retrying before it only spends an attempt on a
@@ -124,7 +336,7 @@ async def _await_rate_limit(error: mistral_errors.SDKError, attempt: int) -> Non
     """
 
     spread = random.random()  # noqa: S311 - spreading retries, not a secret
-    server_delay = _retry_after_seconds(error)
+    server_delay = _retry_after_seconds(headers)
     if server_delay is not None:
         await asyncio.sleep(server_delay * (1 + 0.5 * spread))
         return
@@ -132,8 +344,8 @@ async def _await_rate_limit(error: mistral_errors.SDKError, attempt: int) -> Non
     await asyncio.sleep(delay * (0.5 + spread))
 
 
-def _retry_after_seconds(error: mistral_errors.SDKError) -> float | None:
-    retry_after = error.headers.get("retry-after")
+def _retry_after_seconds(headers: Mapping[str, str]) -> float | None:
+    retry_after = headers.get("retry-after")
     if retry_after is None:
         return None
     try:
@@ -163,7 +375,7 @@ async def _retrying_rate_limits[T](operation: Callable[[], Awaitable[T]], *, wha
                 operation=what,
                 attempt=attempt + 1,
             )
-            await _await_rate_limit(error, attempt)
+            await _await_rate_limit(error.headers, attempt)
     raise AssertionError("unreachable: the loop either returns or raises")
 
 
@@ -186,13 +398,16 @@ class ResolvedConnector:
     """One connector as the connectors API resolved it.
 
     ``instructions`` is the API's ``system_prompt``: the instructions the connector's MCP
-    server returned at ``initialize``.
+    server returned at ``initialize``. ``display_name`` and ``icon_url`` are how a client
+    shows the connector's tool calls; the gateway answers neither.
     """
 
     id: str
     name: str
     authenticated: bool | None = None
     instructions: str | None = None
+    display_name: str | None = None
+    icon_url: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,7 +422,8 @@ class BootstrappedConnector:
     ``needs_auth`` separates the two ways a connector can be unready: the user has not
     connected it, which they can fix, or the API failed to reach it, which they cannot.
 
-    ``instructions`` is the API's ``system_prompt``, as on :class:`ResolvedConnector`.
+    ``instructions``, ``display_name`` and ``icon_url`` mean what they mean on
+    :class:`ResolvedConnector`.
     """
 
     id: str
@@ -216,6 +432,10 @@ class BootstrappedConnector:
     tools: tuple[McpRemoteToolDefinition, ...] = ()
     needs_auth: bool = False
     instructions: str | None = None
+    display_name: str | None = None
+    icon_url: str | None = None
+    # The connector template it was created from, such as ``notion`` for ``notion_1a2b``.
+    template_ref: str | None = None
 
     @property
     def unreachable(self) -> bool:
@@ -230,6 +450,40 @@ class _ConnectorSourceBinding:
     credentials_name: str | None
     # Kept with the route because the connector tool listing does not return them.
     instructions: str | None = None
+    gateway: bool = False
+    # Whether the connector's tool calls name the Session in their request `_meta`.
+    receives_session_id: bool = False
+    # Whether a call carries the Session's connectors as the corpora unified search searches.
+    carries_corpora: bool = False
+
+
+class UnifiedSearchTool(BaseModel):
+    """One tool of a connector that unified search searches, and whether calling it needs the user's approval."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: str = Field(min_length=1)
+    requires_confirmation: bool
+
+
+class UnifiedSearchConnector(BaseModel):
+    """One connector the Session mounted, as a unified search call names it to Search Studio.
+
+    ``id`` is the connector id the connectors gateway routes by. ``credentials_name`` is the named login the Session
+    listed the connector with, when its slot names one.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str = Field(min_length=1)
+    name: str = Field(min_length=1)
+    title: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    credentials_name: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    tools: tuple[UnifiedSearchTool, ...] = ()
+
+
+type SessionConnectorsReader = Callable[[], Sequence[UnifiedSearchConnector] | None]
+"""Reads the connectors a unified search call searches, from the Session; None when it cannot tell."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -316,7 +570,7 @@ def _classified_connector_error(error: mistral_errors.SDKError) -> Exception | N
         payload = _ConnectorApiError.model_validate_json(error.body)
     except ValidationError:
         return None
-    if error.status_code == 401 and payload.detail.startswith(_MISSING_CREDENTIAL_PREFIXES):
+    if error.status_code == _MISSING_CREDENTIAL_STATUS:
         return ConnectorAuthenticationRequiredError(payload.detail)
     if error.status_code == 400 and payload.detail == _MCP_NOT_SUPPORTED_DETAIL:
         return ConnectorMcpNotSupportedError(payload.detail)
@@ -398,9 +652,11 @@ def _unavailable_descriptor(authored_name: str, error: Exception) -> MistralConn
 class ConnectorApi(Protocol):
     """Typed boundary over the public Mistral connector client."""
 
-    async def bootstrap(self) -> list[BootstrappedConnector]: ...
+    async def bootstrap(self, *, builtin_connectors: Sequence[str] = ()) -> list[BootstrappedConnector]: ...
 
-    async def resolve(self, connector_id_or_name: str) -> ResolvedConnector: ...
+    async def resolve(self, connector_id_or_name: str, *, fetch_user_data: bool = False) -> ResolvedConnector: ...
+
+    async def resolve_via_gateway(self, name: str) -> ResolvedConnector: ...
 
     async def list_tools(
         self,
@@ -416,6 +672,15 @@ class ConnectorApi(Protocol):
         arguments: dict[str, JsonValue],
         *,
         credentials_name: str | None,
+    ) -> McpToolCallResult: ...
+
+    async def call_tool_via_gateway(
+        self,
+        connector_id_or_name: str,
+        tool_name: str,
+        arguments: dict[str, JsonValue],
+        *,
+        meta: dict[str, JsonValue] | None,
     ) -> McpToolCallResult: ...
 
     async def close(self) -> None: ...
@@ -435,10 +700,13 @@ class MistralConnectorApi(ConnectorApi):
         *,
         http: AsyncHttpClient | None = None,
         api_key: str | None = None,
+        shared: bool = False,
     ) -> None:
         self._client = client
         self._http = http
         self._api_key = api_key
+        # Shared HTTP clients outlive this API: `close` leaves them open.
+        self._shared = shared
 
     @classmethod
     def from_local_environment(
@@ -463,9 +731,10 @@ class MistralConnectorApi(ConnectorApi):
     ) -> "MistralConnectorApi":
         """Build a client whose request hook enforces the authored identity."""
 
-        return cls(get_workflow_mistral_client(RunAs(execution_identity)))
+        client, shared = shared_workflow_mistral_client(RunAs(execution_identity))
+        return cls(client, shared=shared)
 
-    async def bootstrap(self) -> list[BootstrappedConnector]:
+    async def bootstrap(self, *, builtin_connectors: Sequence[str] = ()) -> list[BootstrappedConnector]:
         """Ask the connectors API to resolve this identity's connectors in one call.
 
         ``/v1/connectors/bootstrap`` answers what listing the catalog and probing every
@@ -482,11 +751,25 @@ class MistralConnectorApi(ConnectorApi):
         lose the on-behalf-of identity and answer for the wrong user.
         """
 
+        params = [("supports_mcp", "true"), ("include_auth_actionable_connectors", "true")]
+        params.extend(("builtin_connectors", name) for name in builtin_connectors)
+        response = await self._send("GET", "/v1/connectors/bootstrap", params=params)
+        return _parse_bootstrap(response.json())
+
+    async def _send(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: Sequence[tuple[str, str]] = (),
+        json_body: JsonValue = None,
+        accept: str = "application/json",
+    ) -> client_http.Response:
         base_url, _ = self._client.sdk_configuration.get_server_details()
         transport = self._client.sdk_configuration.async_client
         if transport is None:
-            raise RuntimeError("The Mistral client has no async transport to bootstrap connectors with")
-        headers = {"Accept": "application/json"}
+            raise RuntimeError("The Mistral client has no async transport to call connectors with")
+        headers = {"Accept": accept}
         if self._api_key is not None:
             # Local runs authenticate with an explicit key. A Workflow client carries no key
             # here at all: its hook adds the executing identity per request.
@@ -496,20 +779,67 @@ class MistralConnectorApi(ConnectorApi):
         # catalog can outlast.
         timeout_ms = self._client.sdk_configuration.timeout_ms or _CONNECTORS_API_TIMEOUT_MS
         request = transport.build_request(
-            "GET",
-            f"{base_url}/v1/connectors/bootstrap",
-            params={"supports_mcp": "true", "include_auth_actionable_connectors": "true"},
+            method,
+            f"{base_url}{path}",
+            params=list(params),
             headers=headers,
+            json=json_body,
             timeout=timeout_ms / 1000,
         )
         response = await transport.send(request)
         response.raise_for_status()
-        return _parse_bootstrap(response.json())
+        return response
 
-    async def resolve(self, connector_id_or_name: str) -> ResolvedConnector:
+    async def _gateway_call(self, connector_id_or_name: str, method: str, params: JsonValue) -> dict[str, object]:
+        for attempt in range(_RATE_LIMIT_MAX_ATTEMPTS):
+            try:
+                response = await self._send(
+                    "POST",
+                    connector_gateway.path(connector_id_or_name),
+                    json_body=connector_gateway.request(method, params),
+                    accept=connector_gateway.ACCEPT,
+                )
+            except client_http.HTTPStatusError as error:
+                status = error.response.status_code
+                if status == _NOT_FOUND_STATUS:
+                    raise MistralConnectorNotFoundError(connector_id_or_name) from error
+                if status != _RATE_LIMITED_STATUS or attempt == _RATE_LIMIT_MAX_ATTEMPTS - 1:
+                    raise
+                await _await_rate_limit(error.response.headers, attempt)
+                continue
+            return connector_gateway.result(response.text, response.headers.get("content-type", ""))
+        raise AssertionError("unreachable: the loop either returns or raises")
+
+    async def resolve_via_gateway(self, name: str) -> ResolvedConnector:
+        initialized = await self._gateway_call(name, "initialize", connector_gateway.INITIALIZE_PARAMS)
+        return ResolvedConnector(
+            id=name,
+            name=name,
+            authenticated=True,
+            instructions=connector_gateway.instructions(initialized),
+        )
+
+    async def call_tool_via_gateway(
+        self,
+        connector_id_or_name: str,
+        tool_name: str,
+        arguments: dict[str, JsonValue],
+        *,
+        meta: dict[str, JsonValue] | None,
+    ) -> McpToolCallResult:
+        answer = await self._gateway_call(
+            connector_id_or_name, "tools/call", connector_gateway.tool_call_params(tool_name, arguments, meta=meta)
+        )
+        return connector_gateway.tool_call_result(answer)
+
+    async def resolve(self, connector_id_or_name: str, *, fetch_user_data: bool = False) -> ResolvedConnector:
+        _require_path_segment(connector_id_or_name, what="connector")
         try:
             connector = await _retrying_rate_limits(
-                lambda: self._client.beta.connectors.get_async(connector_id_or_name=connector_id_or_name),
+                lambda: self._client.beta.connectors.get_async(
+                    connector_id_or_name=connector_id_or_name,
+                    fetch_user_data=fetch_user_data,
+                ),
                 what=f"resolve {connector_id_or_name}",
             )
         except mistral_errors.SDKError as error:
@@ -524,12 +854,14 @@ class MistralConnectorApi(ConnectorApi):
         raw = getattr(connector, "raw", None)
         if getattr(connector, "is_unknown", False) is True and isinstance(raw, dict):
             connector_id, name, authenticated = raw.get("id"), raw.get("name"), raw.get("is_authenticated")
-            system_prompt = raw.get("system_prompt")
+            system_prompt, title, icon_url = raw.get("system_prompt"), raw.get("title"), raw.get("icon_url")
         else:
             connector_id = getattr(connector, "id", None)
             name = getattr(connector, "name", None)
             authenticated = getattr(connector, "is_authenticated", None)
             system_prompt = getattr(connector, "system_prompt", None)
+            title = getattr(connector, "title", None)
+            icon_url = getattr(connector, "icon_url", None)
         if not isinstance(connector_id, str) or not isinstance(name, str):
             raise ValueError(f"Mistral returned an unsupported connector for {connector_id_or_name}")
         if isinstance(authenticated, Unset) or authenticated is None:
@@ -541,6 +873,8 @@ class MistralConnectorApi(ConnectorApi):
             name=name,
             authenticated=resolved_authenticated,
             instructions=system_prompt if isinstance(system_prompt, str) else None,
+            display_name=title if isinstance(title, str) else None,
+            icon_url=icon_url if isinstance(icon_url, str) else None,
         )
 
     async def list_tools(
@@ -549,6 +883,7 @@ class MistralConnectorApi(ConnectorApi):
         *,
         credentials_name: str | None,
     ) -> list[McpRemoteToolDefinition]:
+        _require_path_segment(connector_id_or_name, what="connector")
         if credentials_name is None:
             call = partial(
                 self._client.beta.connectors.list_tools_async,
@@ -577,6 +912,11 @@ class MistralConnectorApi(ConnectorApi):
         *,
         credentials_name: str | None,
     ) -> McpToolCallResult:
+        _require_path_segment(connector_id_or_name, what="connector")
+        if not _is_path_segment(tool_name):
+            return McpToolCallFailed(
+                message=f"Connector tool {tool_name!r} cannot be called: its name would change the request path"
+            )
         if credentials_name is None:
             response = await self._client.beta.connectors.call_tool_async(
                 connector_id_or_name=connector_id_or_name,
@@ -592,7 +932,6 @@ class MistralConnectorApi(ConnectorApi):
             )
         text = _connector_response_text(response.content)
         content = [core_protocol.TextContentBlock(text=text)] if text else []
-        structured_content = _structured_content_from_text(text)
         metadata = response.metadata
         is_error = False
         if metadata is not None and not isinstance(metadata, Unset):
@@ -603,14 +942,16 @@ class MistralConnectorApi(ConnectorApi):
             return McpToolCallFailed(
                 message=text or f"Connector tool {tool_name!r} returned an error",
                 content=content,
-                structured_content=structured_content,
+                structured_content=_structured_content_from_text(text),
             )
+        # As the MCP hosts do: the text stays text, and code the model writes parses it.
         return McpToolCallSucceeded(
             content=content,
-            structured_content=structured_content,
         )
 
     async def close(self) -> None:
+        if self._shared:
+            return
         configuration = self._client.sdk_configuration
         try:
             if configuration.async_client is not None:
@@ -624,6 +965,103 @@ class MistralConnectorApi(ConnectorApi):
                     await self._http.aclose()
 
 
+def _http_status(error: BaseException) -> int | None:
+    """The HTTP status of an answer from the SDK client or a raw connectors API request."""
+
+    if isinstance(error, mistral_errors.SDKError):
+        return error.status_code
+    if isinstance(error, client_http.HTTPStatusError):
+        return error.response.status_code
+    return None
+
+
+def _verification_unavailable(error: BaseException) -> bool:
+    """A temporary failure: the transport, or a 429 or 5xx answer from the SDK client or a raw
+    connectors API request such as the catalog bootstrap."""
+
+    status = _http_status(error)
+    if status is None:
+        return is_retryable_httpx_error(error)
+    return status == 429 or 500 <= status < 600
+
+
+def _log_unverified(reason: str, name: str | None, error: BaseException | None = None) -> None:
+    logger.warning(
+        "agents_sdk_connector_verification_unavailable",
+        reason=reason,
+        connector_name=name,
+        error_type=None if error is None else type(error).__name__,
+        status_code=None if error is None else _http_status(error),
+    )
+
+
+def _sorted_credentials(
+    names: Sequence[str], resolved: Sequence[ResolvedConnector | BaseException]
+) -> tuple[list[str], list[str]]:
+    """The credentials still signed out and those that could not be checked, by name. A lookup
+    that failed for good is raised, the first in request order."""
+
+    unconnected: list[str] = []
+    unavailable: list[str] = []
+    for name, item in zip(names, resolved, strict=True):
+        if isinstance(item, BaseException):
+            if not _verification_unavailable(item):
+                raise item
+            unavailable.append(name)
+            _log_unverified("credential_lookup", name, item)
+        elif item.authenticated is not True:
+            unconnected.append(name)
+    return unconnected, unavailable
+
+
+type _McpOutcome = Literal["confirmed", "known_negative", "unreachable", "unverified"]
+"""What a probe or the catalog found. ``unreachable``: a credential connector's MCP interface failed,
+which leaves its tools unchecked beside its credential. ``unverified``: any other connector's tools,
+its only access, could not be checked: its probe hit an operational failure, the catalog lists it
+as unreachable, or a catalog outage kept it out of the slots."""
+
+
+def _access_outcomes(
+    *, mcp: Mapping[str, _McpOutcome], http: Mapping[str, ConnectorAccessOutcome]
+) -> dict[str, dict[ConnectorAccess, ConnectorAccessOutcome]]:
+    """What this host found for each access it checked: MCP tools, and HTTP credentials.
+
+    Tools behind an unreachable MCP interface were not checked, so they get no outcome.
+    """
+
+    outcomes: dict[str, dict[ConnectorAccess, ConnectorAccessOutcome]] = {}
+    for connector_id, outcome in mcp.items():
+        if outcome != "unreachable":
+            outcomes.setdefault(connector_id, {})["tools"] = outcome
+    for connector_id, credential in http.items():
+        outcomes.setdefault(connector_id, {})["credentials"] = credential
+    return outcomes
+
+
+def runtime_connector_configuration(
+    configuration: MistralConnectorConfiguration | None, credential_connector_names: Sequence[str]
+) -> MistralConnectorConfiguration:
+    """The connector policy a resource runs with: the agent's, or for credentials only, the Runtime's default."""
+
+    if configuration is not None:
+        return configuration
+    if not credential_connector_names:
+        raise RuntimeError("connector resources require Harness connector configuration")
+    return MistralConnectorConfiguration(selection=ConnectorAllowlistSelection(connector_ids=[]))
+
+
+def _signable_credentials(
+    configuration: MistralConnectorConfiguration, credential_connector_names: Sequence[str]
+) -> tuple[str, ...]:
+    """A named credential or the deployment identity is not the Session user's own, so it is never listed."""
+
+    if configuration.execution_identity != "auto":
+        return ()
+    return tuple(
+        name for name in dict.fromkeys(credential_connector_names) if name not in configuration.credential_names
+    )
+
+
 class AgentsSdkConnectorResource(McpCapabilityHost, MistralConnectorHost):
     """Bind authored connector slots to Harness connector and MCP ports."""
 
@@ -632,16 +1070,34 @@ class AgentsSdkConnectorResource(McpCapabilityHost, MistralConnectorHost):
         slots: Sequence[connector_decorator.ConnectorSlot],
         *,
         discovery: connector_selection.AllConnectors | None = None,
-        api: ConnectorApi,
+        api: ConnectorApi | None,
         http_mcp_host: McpCapabilityHost | None = None,
+        credential_connector_ids: Sequence[str] = (),
+        configuration: MistralConnectorConfiguration | None = None,
+        session_id: str | None = None,
+        session_connectors: SessionConnectorsReader | None = None,
     ) -> None:
+        self._credential_connector_ids = tuple(credential_connector_ids)
+        # Named in the request `_meta` of tool calls to Mistral's own MCP server only.
+        self._session_id = session_id
+        # The connectors a unified search call searches come from the Session, never from this resource: a deployed
+        # worker opens a fresh one per call, which knows only the user's catalog, not what the Session mounted.
+        self._session_connectors = session_connectors
+        # Each connector's template, by connector id, from a bootstrap answer this resource asked for. A connector
+        # bootstrap did not list has None, so a later search does not ask again for it.
+        self._template_refs: dict[str, str | None] = {}
         self._authored_slots = {slot.connector_name: slot for slot in slots}
         if len(self._authored_slots) != len(slots):
             raise ValueError("Connector slots must have unique connector names")
         self._discovery = discovery
-        self._api = api
+        self._catalog_unavailable = False
+        self._connector_api = api
         self._http_mcp_host = http_mcp_host or McpHttpCapabilityHost()
         self._source_bindings: dict[str, _ConnectorSourceBinding] = {}
+        # Lets routing restore a binding this instance never minted: a Session outlives the
+        # resource that listed its connectors, as when a local Session unloads while idle and
+        # reloads onto a fresh resource, and its sources come back from the journal, not a listing.
+        self._configuration = configuration
         # Without discovery the authored slots are the whole set and need no resolution.
         self._slots: dict[str, connector_decorator.ConnectorSlot] | None = (
             None if discovery is not None else dict(self._authored_slots)
@@ -649,13 +1105,19 @@ class AgentsSdkConnectorResource(McpCapabilityHost, MistralConnectorHost):
         # What bootstrap already told us about each discovered connector: whether it is
         # callable, and its tools. Keyed by connector name, filled during discovery.
         self._bootstrapped: dict[str, BootstrappedConnector] = {}
+        # Discovered connectors whose bootstrap answer went stale when a catalog refresh failed
+        # after a sign-in: they are probed directly until bootstrap answers again. The value is
+        # whether the last direct probe found the user signed in (None before the first), which
+        # is what keeps their place under ``max_connectors``.
+        self._probed_directly: dict[str, bool | None] = {}
         # Whether a listing already used bootstrap's answer. A later listing is a Turn-start
         # retry, which asks a connector bootstrap failed to reach directly: bootstrap's answer
         # for it is stale by then. Only an in-process Session gets here: a deployed worker opens
         # a fresh resource per listing, so its fresh bootstrap answer already says what changed.
         self._listed = False
-        # Tools bootstrap resolved, keyed by the source they were mounted under, so routing
-        # does not list them again per connector at Session start.
+        # Tools bootstrap resolved, keyed by the source they were mounted under. A descriptor's
+        # carried tool catalog owns this fact; this copy only serves sources that carry none
+        # (mocked connectors, gateway connectors without instructions) so they are not listed again.
         self._source_tools: dict[str, tuple[McpRemoteToolDefinition, ...]] = {}
         self._discovery_lock = asyncio.Lock()
         # Connector names listed only to suggest a fix for a misspelled authored name. Slots are
@@ -671,12 +1133,27 @@ class AgentsSdkConnectorResource(McpCapabilityHost, MistralConnectorHost):
         discovery: connector_selection.AllConnectors | None = None,
         configuration: MistralConnectorConfiguration,
         http_mcp_host: McpCapabilityHost | None = None,
+        credential_connector_names: Sequence[str] = (),
+        session_connectors: SessionConnectorsReader | None = None,
     ) -> "AgentsSdkConnectorResource":
+        credential_connector_ids = _signable_credentials(configuration, credential_connector_names)
+
+        try:
+            api = MistralConnectorApi.from_local_environment(configuration.execution_identity)
+        except MissingLocalMistralIdentity:
+            if slots or discovery is not None or not credential_connector_ids:
+                raise
+            # Implicit HTTP auth must not add a startup prerequisite to an existing sandbox.
+            api = None
+
         return cls(
             slots,
             discovery=discovery,
-            api=MistralConnectorApi.from_local_environment(configuration.execution_identity),
+            api=api,
             http_mcp_host=http_mcp_host,
+            credential_connector_ids=credential_connector_ids,
+            configuration=configuration,
+            session_connectors=session_connectors,
         )
 
     @classmethod
@@ -687,13 +1164,30 @@ class AgentsSdkConnectorResource(McpCapabilityHost, MistralConnectorHost):
         discovery: connector_selection.AllConnectors | None = None,
         configuration: MistralConnectorConfiguration,
         http_mcp_host: McpCapabilityHost | None = None,
+        credential_connector_names: Sequence[str] = (),
+        session_id: str | None,
+        session_connectors: SessionConnectorsReader | None = None,
     ) -> "AgentsSdkConnectorResource":
         return cls(
             slots,
             discovery=discovery,
             api=MistralConnectorApi.from_workflow_context(configuration.execution_identity),
             http_mcp_host=http_mcp_host,
+            credential_connector_ids=_signable_credentials(configuration, credential_connector_names),
+            configuration=configuration,
+            session_id=session_id,
+            session_connectors=session_connectors,
         )
+
+    def offers_credentials_only_connectors(self) -> bool:
+        return bool(self._credential_connector_ids)
+
+    @property
+    def _api(self) -> ConnectorApi:
+        if self._connector_api is None:
+            self._connector_api = MistralConnectorApi.from_local_environment("auto")
+
+        return self._connector_api
 
     async def _resolved_slots(self) -> dict[str, connector_decorator.ConnectorSlot]:
         """Return the connector slots this Session runs with, discovering them once.
@@ -707,25 +1201,55 @@ class AgentsSdkConnectorResource(McpCapabilityHost, MistralConnectorHost):
             return self._slots
         async with self._discovery_lock:
             if self._slots is None:
-                self._slots = await self._discover_slots()
+                try:
+                    self._slots = await self._discover_slots()
+                except Exception as error:
+                    # Only a temporary outage keeps the credentials usable; an authentication,
+                    # validation or unexpected failure still fails the Session.
+                    if not self._credential_connector_ids or not _verification_unavailable(error):
+                        raise
+                    logger.warning(
+                        "agents_sdk could not bootstrap the connector catalog", error_type=type(error).__name__
+                    )
+                    self._catalog_unavailable = True
+                    return dict(self._authored_slots)
+                self._catalog_unavailable = False
             return self._slots
 
     async def _discover_slots(self) -> dict[str, connector_decorator.ConnectorSlot]:
         discovery = self._discovery
         if discovery is None:
             return dict(self._authored_slots)
-        available = await self._api.bootstrap()
+        available = await self._api.bootstrap(builtin_connectors=self._gateway_names())
         self._bootstrapped = {connector.name: connector for connector in available}
+        self._probed_directly = {}
         # An explicitly authored connector keeps its own options, so it wins over the
         # discovered default for the same name.
         slots = dict(self._authored_slots)
-        for name in discovery.candidates([connector.name for connector in available]):
+        catalog = [connector.name for connector in available]
+        for name in discovery.candidates(catalog):
             if name in slots:
+                continue
+            if not URL_PATH_SAFE_CONNECTOR_NAME.fullmatch(name):
+                # A connector name goes into the path of the worker's calls: a name that could change the path is
+                # never mounted, whoever the worker serves.
+                logger.warning(
+                    "agents_sdk skipped a discovered connector whose name is not URL-path safe", connector_name=name
+                )
                 continue
             slots[name] = connector_decorator.connector(
                 name,
                 auto_auth=discovery.auto_auth,
                 allow_mcp_ui=discovery.allow_mcp_ui,
+            )
+        # An exclude entry that names no connector in this catalog excluded nothing: say so.
+        listed = set(catalog)
+        for excluded in dict.fromkeys(name for name in discovery.exclude if name not in listed):
+            logger.warning(
+                "agents_sdk all_connectors(exclude=...) names a connector the Session user's catalog "
+                "does not list, so it excludes nothing. Use the connector's technical name.",
+                excluded_name=excluded,
+                close_matches=_close_names(excluded, catalog),
             )
         logger.info(
             "agents_sdk discovered the Session user's connectors",
@@ -747,7 +1271,11 @@ class AgentsSdkConnectorResource(McpCapabilityHost, MistralConnectorHost):
     async def list_connectors(
         self,
         configuration: MistralConnectorConfiguration,
-    ) -> list[MistralConnectorDescriptor]:
+        *,
+        without_tool_catalogs: AbstractSet[str] = frozenset(),
+    ) -> MistralConnectorHostListing:
+        # Nothing records this listing in process; the durable worker's activity leaves those catalogs out.
+        del without_tool_catalogs
         # Slots are independent and each costs a resolve plus a capability probe, so run them
         # together: preparation then waits for the slowest connector instead of the sum of all of
         # them, and one slow slot no longer delays every slot authored after it. gather preserves
@@ -758,6 +1286,13 @@ class AgentsSdkConnectorResource(McpCapabilityHost, MistralConnectorHost):
         # MCP operations. Probing all of them at once trips that limit and starts the Session with
         # no connectors at all.
         slots = await self._resolved_slots()
+        if self._discovery is None and not self._listed and self._gateway_names():
+            try:
+                available = await self._api.bootstrap(builtin_connectors=self._gateway_names())
+            except Exception:  # noqa: BLE001 - a gateway connector is still described without bootstrap.
+                logger.debug("agents_sdk could not bootstrap the gateway connectors", exc_info=True)
+                available = []
+            self._bootstrapped = {connector.name: connector for connector in available}
         capped_out = self._capped_out(slots)
         retry = self._listed
         limit = asyncio.Semaphore(_PROBE_CONCURRENCY)
@@ -769,12 +1304,20 @@ class AgentsSdkConnectorResource(McpCapabilityHost, MistralConnectorHost):
             # asked for it by name, so it deserves the direct answer. A discovered connector
             # bootstrap failed to reach is probed too on a later listing: the Harness is retrying
             # it, and bootstrap's answer is stale by then.
-            if bootstrapped is not None and slot.connector_name not in self._authored_slots:
+            name = slot.connector_name
+            if (
+                bootstrapped is not None
+                and name not in self._probed_directly
+                and (name not in self._authored_slots or self._via_gateway(name))
+            ):
                 if not (bootstrapped.unreachable and retry):
                     return self._descriptor_from_bootstrap(slot, bootstrapped, configuration)
             async with limit:
                 try:
-                    return await self._describe_slot(slot, configuration)
+                    described = await self._describe_slot(slot, configuration)
+                    if name in self._probed_directly:
+                        self._probed_directly[name] = described.status in ("authenticated", "unavailable")
+                    return described
                 except MistralConnectorNotFoundError as error:
                     return _not_found_descriptor(error)
                 except ValidationError:
@@ -786,7 +1329,45 @@ class AgentsSdkConnectorResource(McpCapabilityHost, MistralConnectorHost):
 
         described = await asyncio.gather(*(describe(slot) for name, slot in slots.items() if name not in capped_out))
         self._listed = True
-        return [descriptor for descriptor in described if descriptor is not None]
+        mounted = [descriptor for descriptor in described if descriptor is not None]
+
+        if configuration.execution_identity != "auto":
+            listed = mounted
+        else:
+            http_connectors = await asyncio.gather(
+                *(
+                    self._describe_http_connector(name)
+                    for name in self._credential_connector_ids
+                    if name not in configuration.credential_names
+                )
+            )
+            listed = [*mounted, *http_connectors]
+        # The catalog outage holds whatever identity the Session lists under now.
+        return (
+            MistralConnectorCatalog(connectors=listed, mcp_catalog_status="unavailable")
+            if self._catalog_unavailable
+            else listed
+        )
+
+    async def _describe_http_connector(self, name: str) -> MistralConnectorDescriptor:
+        try:
+            resolved = await self._api.resolve(name, fetch_user_data=True)
+
+            if resolved.authenticated is None:
+                raise ValueError("The connector did not report its credential status")
+
+            return MistralConnectorDescriptor(
+                id=name,
+                name=resolved.name,
+                status="authenticated" if resolved.authenticated else "unauthenticated",
+                auth_only=True,
+            )
+        except MistralConnectorNotFoundError as error:
+            return _not_found_descriptor(error).model_copy(update={"auth_only": True})
+        except ValidationError:
+            raise
+        except Exception as error:
+            return _unavailable_descriptor(name, error).model_copy(update={"auth_only": True})
 
     def _descriptor_from_bootstrap(
         self,
@@ -824,23 +1405,35 @@ class AgentsSdkConnectorResource(McpCapabilityHost, MistralConnectorHost):
             name=bootstrapped.name,
             authenticated=True,
             instructions=bootstrapped.instructions,
+            display_name=bootstrapped.display_name,
+            icon_url=bootstrapped.icon_url,
         )
-        source = self._build_source(
-            slot,
-            resolved,
-            credentials_name=configuration.credential_names.get(authored_name),
-        )
+        credentials_name = configuration.credential_names.get(authored_name)
+        source = self._build_source(slot, resolved, credentials_name=credentials_name)
+        if credentials_name is not None:
+            # Bootstrap listed the tools without the slot's own credential, which may see other tools.
+            return MistralConnectorDescriptor(
+                id=authored_name, name=bootstrapped.name, status="authenticated", mcp_source=source
+            )
         self._source_tools[source.source_ref] = bootstrapped.tools
+        tool_catalog = None
+        # A catalog here would carry no instructions: without one, the Harness lists the tools through list_tools,
+        # which resolves them through the gateway.
+        needs_gateway_instructions = self._via_gateway(authored_name) and resolved.instructions is None
+        if not needs_gateway_instructions:
+            tool_catalog = McpToolCatalog(tools=list(bootstrapped.tools), instructions=resolved.instructions)
         return MistralConnectorDescriptor(
             id=authored_name,
             name=bootstrapped.name,
             status="authenticated",
             mcp_source=source,
+            tool_catalog=tool_catalog,
         )
 
     def _capped_out(self, slots: dict[str, connector_decorator.ConnectorSlot]) -> set[str]:
         """The discovered connectors ``max_connectors`` leaves out of this Session.
 
+        This cap limits MCP mounting, not declared HTTP credential authentication.
         The cap counts the connectors that are possible, not the ones that loaded: every
         discovered connector the user has signed in to, including one the API failed to reach.
         Such a connector keeps its place and gets its notice, and its tools take that same place
@@ -870,8 +1463,15 @@ class AgentsSdkConnectorResource(McpCapabilityHost, MistralConnectorHost):
             for name in slots
             if name not in self._authored_slots and name in self._bootstrapped
         }
-        # The cap is on the connectors that are possible, not the ones that loaded.
-        signed_in = [name for name, connector in discovered.items() if not connector.needs_auth]
+        # The cap is on the connectors that are possible, not the ones that loaded. A connector
+        # probed directly since bootstrap went stale counts as its last direct probe found it.
+        needs_auth = {
+            name: connector.needs_auth
+            if (signed_in_now := self._probed_directly.get(name)) is None
+            else not signed_in_now
+            for name, connector in discovered.items()
+        }
+        signed_in = [name for name in discovered if not needs_auth[name]]
         kept = set(discovery.cap(signed_in))
         capped_out = {name for name in signed_in if name not in kept}
         if capped_out:
@@ -881,7 +1481,7 @@ class AgentsSdkConnectorResource(McpCapabilityHost, MistralConnectorHost):
                 dropped=sorted(capped_out),
             )
         if len(kept) >= discovery.max_connectors:
-            capped_out |= {name for name, connector in discovered.items() if connector.needs_auth}
+            capped_out |= {name for name in discovered if needs_auth[name]}
         return capped_out
 
     async def _describe_slot(
@@ -891,7 +1491,7 @@ class AgentsSdkConnectorResource(McpCapabilityHost, MistralConnectorHost):
     ) -> MistralConnectorDescriptor:
         authored_name = slot.connector_name
         try:
-            resolved = await self._api.resolve(authored_name)
+            resolved = await self._resolve(authored_name)
         except harness_connectors.MistralConnectorNotFoundError as error:
             raise MistralConnectorNotFoundError(
                 authored_name, close_matches=await self._close_connector_names(authored_name)
@@ -917,15 +1517,18 @@ class AgentsSdkConnectorResource(McpCapabilityHost, MistralConnectorHost):
             if authenticated
             else None
         )
+        catalog = None
         if source is not None and tools is not None:
-            # The probe's answer is the tool list: serving it saves listing the tools again,
-            # which on a Turn start would run outside the time the Harness gives the probe.
+            # The probe already listed the tools. Carrying them saves a second listing at a Turn start, outside
+            # the Harness's time budget for the probe; the cache serves them when a host strips the catalog (mocks).
             self._source_tools[source.source_ref] = tuple(tools)
+            catalog = McpToolCatalog(tools=tools, instructions=resolved.instructions)
         return MistralConnectorDescriptor(
             id=authored_name,
             name=resolved.name,
             status="authenticated" if authenticated else "unauthenticated",
             mcp_source=source,
+            tool_catalog=catalog,
         )
 
     async def _close_connector_names(self, name: str) -> list[str]:
@@ -935,10 +1538,7 @@ class AgentsSdkConnectorResource(McpCapabilityHost, MistralConnectorHost):
         made it. The names only help the error message, so a failed listing gives none.
         """
 
-        known = list(self._bootstrapped) or await self._names_for_suggestions()
-        by_folded = {candidate.casefold(): candidate for candidate in known}
-        matches = difflib.get_close_matches(name.casefold(), list(by_folded), n=3, cutoff=0.6)
-        return [by_folded[match] for match in matches]
+        return _close_names(name, list(self._bootstrapped) or await self._names_for_suggestions())
 
     async def _names_for_suggestions(self) -> list[str]:
         async with self._suggestion_names_lock:
@@ -982,20 +1582,45 @@ class AgentsSdkConnectorResource(McpCapabilityHost, MistralConnectorHost):
         # are only reused when the slot adds no credential of its own, since a different
         # credential may see a different tool list.
         bootstrapped = self._bootstrapped.get(authored_name)
+        gateway = self._via_gateway(authored_name)
         if bootstrapped is not None:
             connector_id = bootstrapped.id
             instructions = bootstrapped.instructions
             if credentials_name is None:
                 self._source_tools.setdefault(source.source_ref, bootstrapped.tools)
+        elif gateway:
+            connector_id, instructions = authored_name, None
         else:
-            resolved = await self._api.resolve(authored_name)
+            resolved = await self._resolve(authored_name)
             connector_id = resolved.id
             instructions = resolved.instructions
         self._source_bindings[source.source_ref] = _ConnectorSourceBinding(
             connector_id=connector_id,
             credentials_name=credentials_name,
             instructions=instructions,
+            gateway=gateway,
+            receives_session_id=self._receives_session_id(authored_name),
+            carries_corpora=self._carries_corpora(authored_name),
         )
+
+    async def _resolve(self, name: str) -> ResolvedConnector:
+        if self._via_gateway(name):
+            return await self._api.resolve_via_gateway(name)
+        return await self._api.resolve(name)
+
+    def _via_gateway(self, name: str) -> bool:
+        return getattr(self._authored_slots.get(name), "gateway", False) is True
+
+    def _receives_session_id(self, name: str) -> bool:
+        # The gateway relays request `_meta` to the connector's server: only Mistral's own MCP
+        # server gets the Session id, never a third-party one.
+        return name == connector_gateway.MISTRAL_MCP and self._via_gateway(name)
+
+    def _carries_corpora(self, name: str) -> bool:
+        return name == UNIFIED_SEARCH_CONNECTOR_NAME and self._via_gateway(name)
+
+    def _gateway_names(self) -> list[str]:
+        return [name for name in self._authored_slots if self._via_gateway(name)]
 
     def _discovered_slot_owning(
         self,
@@ -1012,43 +1637,207 @@ class AgentsSdkConnectorResource(McpCapabilityHost, MistralConnectorHost):
             return None
         return name
 
-    async def apply_connected_connectors(self, connector_ids: list[str]) -> None:
-        slots = await self._resolved_slots()
+    async def apply_connected_connectors(self, connector_ids: list[str]) -> dict[str, dict[str, str]] | None:
+        catalog_error: Exception | None = None
+        try:
+            slots = await self._resolved_slots()
+        except Exception as error:
+            if not _verification_unavailable(error):
+                raise
+            catalog_error = error
+            slots = dict(self._authored_slots)
+        http_ids = set(self._credential_connector_ids)
+        requested_http = [name for name in connector_ids if name in http_ids]
+        # The credential lookups need nothing the tools check finds, so both wait on the network
+        # together.
+        lookups = asyncio.gather(
+            *(self._api.resolve(name, fetch_user_data=True) for name in requested_http),
+            return_exceptions=True,
+        )
+        tools = asyncio.ensure_future(self._check_tools(list(connector_ids), http_ids, slots, catalog_error))
+        try:
+            # The credentials decide first: a lookup that failed for good ends the sign-in at once.
+            unconnected_http, unavailable_http = _sorted_credentials(requested_http, await lookups)
+            slots, mcp = await tools
+        except BaseException:
+            # Failed or cancelled: neither check keeps running.
+            lookups.cancel()
+            tools.cancel()
+            await asyncio.wait([lookups])
+            await asyncio.wait([tools])
+            if not tools.cancelled():
+                tools.exception()  # Retrieved: the error raised here is the credential's.
+            raise
+        unconnected = [connector_id for connector_id, outcome in mcp.items() if outcome == "known_negative"]
+        unavailable_mcp = [connector_id for connector_id, outcome in mcp.items() if outcome == "unverified"]
+        http: dict[str, ConnectorAccessOutcome] = {
+            **dict.fromkeys(requested_http, "confirmed"),
+            **dict.fromkeys(unconnected_http, "known_negative"),
+            **dict.fromkeys(unavailable_http, "unverified"),
+        }
+        if unavailable_http or unavailable_mcp:
+            raise MistralConnectorVerificationUnavailableError(
+                [*unconnected, *unconnected_http, *unavailable_http, *unavailable_mcp],
+                [*unavailable_http, *unavailable_mcp],
+                access_outcomes=_access_outcomes(mcp=mcp, http=http),
+            ) from None
+        # A credential confirmed beside an MCP interface that could not be reached, or that a
+        # catalog outage kept out of the slots: only the credential is reported, so no tools are
+        # claimed for it.
+        unchecked = [connector_id for connector_id, outcome in mcp.items() if outcome == "unreachable"]
+        if self._catalog_unavailable:
+            unchecked += [
+                name
+                for name in requested_http
+                if name not in slots and name not in unconnected_http and name not in unchecked
+            ]
+        if unconnected or unconnected_http:
+            not_connected = list(dict.fromkeys([*unconnected, *unconnected_http]))
+            # What each of them still gave, so a confirmed access is not reported as missing,
+            # and the confirmed accesses of the others the host could not check whole.
+            outcomes = _access_outcomes(mcp=mcp, http=http)
+            raise MistralConnectorNotConnectedError(
+                not_connected,
+                access_outcomes={
+                    connector_id: outcomes[connector_id]
+                    for connector_id in dict.fromkeys([*not_connected, *unchecked])
+                    if outcomes.get(connector_id)
+                },
+            )
+        if not unchecked:
+            return None
+        outcomes = _access_outcomes(mcp=mcp, http=http)
+        return {
+            connector_id: {str(access): str(outcome) for access, outcome in outcomes[connector_id].items()}
+            for connector_id in unchecked
+        }
+
+    async def _check_tools(
+        self,
+        requested: list[str],
+        http_ids: set[str],
+        slots: dict[str, connector_decorator.ConnectorSlot],
+        catalog_error: Exception | None = None,
+    ) -> tuple[dict[str, connector_decorator.ConnectorSlot], dict[str, _McpOutcome]]:
+        """Check the MCP tools of a sign-in, on their own also beside a credential that could not be
+        checked: a sign-in that repaired them reports them. Returns the slots and each outcome."""
+
+        capped_out = self._capped_out(slots)
+        connector_ids = [
+            name for name in requested if name not in http_ids or (name in slots and name not in capped_out)
+        ]
         unknown = set(connector_ids) - slots.keys()
-        # Bootstrap answered for the whole catalog when the Session started, so a connector
-        # the user just connected is stale there either way: missing from it, or listed as
-        # not ready. Discovered descriptors are built from that answer, so refresh it.
-        stale = bool(unknown) or any(
-            not bootstrapped.is_ready
+        # Missing or unauthenticated MCP entries need a fresh bootstrap answer. An unreachable
+        # MCP interface cannot invalidate its independently verified HTTP credential.
+        stale_ids = [
+            connector_id
             for connector_id in connector_ids
             if (bootstrapped := self._bootstrapped.get(connector_id)) is not None
-        )
-        if stale and self._discovery is not None:
-            async with self._discovery_lock:
-                self._slots = await self._discover_slots()
-                slots = self._slots
-            unknown = set(connector_ids) - slots.keys()
+            and not bootstrapped.is_ready
+            and not (bootstrapped.unreachable and connector_id in http_ids)
+        ]
+        unlisted: set[str] = set()
+        if (unknown or stale_ids) and self._discovery is not None:
+            if catalog_error is None:
+                async with self._discovery_lock:
+                    try:
+                        slots = await self._discover_slots()
+                    except Exception as error:
+                        # A catalog outage must not undo a credential this sign-in just verified:
+                        # stale connectors are probed directly, and connectors it kept out of the
+                        # slots are reported unverified without a probe. Anything else still fails.
+                        if not _verification_unavailable(error):
+                            raise
+                        catalog_error = error
+                        for name in stale_ids:
+                            self._probed_directly.setdefault(name, None)
+                    else:
+                        self._slots = slots
+                        # The catalog listed again: a bootstrap outage before it is over.
+                        self._catalog_unavailable = False
+            if catalog_error is not None:
+                unlisted = unknown
+                for name in sorted(unlisted):
+                    _log_unverified("catalog_outage", name, catalog_error)
+            capped_out = self._capped_out(slots)
+            connector_ids = [
+                name for name in requested if name not in http_ids or (name in slots and name not in capped_out)
+            ]
+            unknown = set(connector_ids) - slots.keys() - unlisted
+        if catalog_error is not None and not unlisted:
+            _log_unverified("catalog_outage", None, catalog_error)
         if unknown:
             raise ValueError(f"Unknown connector ids in callback result: {sorted(unknown)}")
         # The callback answer is the app's word, and an app can be wrong: the user closed the
         # sign-in page, or it answered before sign-in finished. Check each connector the way
         # Session start did, so the model is never told tools are available when none mount.
-        connected = await asyncio.gather(*(self._is_connected(slots[connector_id]) for connector_id in connector_ids))
-        unconnected = [connector_id for connector_id, ok in zip(connector_ids, connected, strict=True) if not ok]
-        if unconnected:
-            raise MistralConnectorNotConnectedError(unconnected)
+        probed = [connector_id for connector_id in connector_ids if connector_id not in unlisted]
+        outcomes = dict(
+            zip(
+                probed,
+                await asyncio.gather(*(self._mcp_outcome(slots[connector_id]) for connector_id in probed)),
+                strict=True,
+            )
+        )
+        mcp: dict[str, _McpOutcome] = {
+            connector_id: outcomes.get(connector_id, "unverified") for connector_id in connector_ids
+        }
+        for connector_id, outcome in mcp.items():
+            if connector_id in self._probed_directly:
+                self._probed_directly[connector_id] = outcome != "known_negative"
+        return slots, mcp
 
-    async def _is_connected(self, slot: connector_decorator.ConnectorSlot) -> bool:
+    async def _mcp_outcome(self, slot: connector_decorator.ConnectorSlot) -> _McpOutcome:
+        """What the MCP probe found: tools confirmed, still signed out, not reachable, or not checked.
+
+        Only a credential connector's MCP interface may be unreachable: its credential is
+        checked on its own, so it does not fail with it. That proves nothing about its tools.
+        """
+
         name = slot.connector_name
         bootstrapped = self._bootstrapped.get(name)
-        if bootstrapped is not None and name not in self._authored_slots:
-            return bootstrapped.is_ready
-        resolved = await self._api.resolve(name)
+        if (
+            bootstrapped is not None
+            and name not in self._probed_directly
+            and (name not in self._authored_slots or self._via_gateway(name))
+        ):
+            if bootstrapped.is_ready:
+                return "confirmed"
+            if bootstrapped.unreachable:
+                if name in self._credential_connector_ids:
+                    return "unreachable"
+                _log_unverified("catalog_unreachable", name)
+                return "unverified"
+            return "known_negative"
+
+        try:
+            resolved = await self._resolve(name)
+        except Exception as error:
+            if not _verification_unavailable(error):
+                raise
+            return self._unchecked_outcome(name, error)
+
         try:
             await self._api.list_tools(resolved.id, credentials_name=slot.credentials_name)
         except ConnectorAuthenticationRequiredError:
-            return False
-        return True
+            return "known_negative"
+        except ValidationError:
+            raise
+        except Exception as error:
+            # An operational failure (network, 429, 5xx) leaves any connector's tools unchecked. A
+            # credential connector also survives an unsupported MCP interface.
+            if _verification_unavailable(error):
+                return self._unchecked_outcome(name, error)
+            if name not in self._credential_connector_ids or not isinstance(error, ConnectorMcpNotSupportedError):
+                raise
+            return "unreachable"
+        return "confirmed"
+
+    def _unchecked_outcome(self, name: str, error: Exception) -> _McpOutcome:
+        if name in self._credential_connector_ids:
+            return "unreachable"
+        _log_unverified("probe", name, error)
+        return "unverified"
 
     async def list_tools(
         self,
@@ -1056,7 +1845,11 @@ class AgentsSdkConnectorResource(McpCapabilityHost, MistralConnectorHost):
     ) -> McpToolCatalog:
         if not isinstance(source, McpHostSourceConfiguration):
             return await self._http_mcp_host.list_tools(source)
-        binding = self._source_bindings.get(source.source_ref)
+        binding = await self._source_binding(source)
+        if binding is not None and binding.gateway and binding.instructions is None:
+            resolved = await self._api.resolve_via_gateway(binding.connector_id)
+            binding = dataclasses.replace(binding, instructions=resolved.instructions)
+            self._source_bindings[source.source_ref] = binding
         instructions = binding.instructions if binding is not None else None
         # Bootstrap resolved these tools already. Serving them from that answer is what keeps
         # a Session with a dozen connectors from making a dozen more MCP calls to learn what
@@ -1075,9 +1868,24 @@ class AgentsSdkConnectorResource(McpCapabilityHost, MistralConnectorHost):
     async def call_tool(self, request: McpToolCallRequest) -> McpToolCallResult:
         if not isinstance(request.source, McpHostSourceConfiguration):
             return await self._http_mcp_host.call_tool(request)
-        binding = self._source_bindings.get(request.source.source_ref)
+        binding = await self._source_binding(request.source)
         if binding is None:
             return await self._http_mcp_host.call_tool(request)
+        if binding.gateway:
+            meta = connector_gateway.session_meta(self._session_id) if binding.receives_session_id else None
+            if binding.carries_corpora:
+                meta = await self._unified_search_meta()
+                if meta is None:
+                    return McpToolCallFailed(
+                        message="Unified search could not list the session's connectors, so it searched nothing. "
+                        "Try again."
+                    )
+            return await self._api.call_tool_via_gateway(
+                binding.connector_id,
+                request.remote_tool_name,
+                dict(request.arguments),
+                meta=meta,
+            )
         return await self._api.call_tool(
             binding.connector_id,
             request.remote_tool_name,
@@ -1085,8 +1893,51 @@ class AgentsSdkConnectorResource(McpCapabilityHost, MistralConnectorHost):
             credentials_name=binding.credentials_name,
         )
 
+    async def _unified_search_meta(self) -> dict[str, JsonValue] | None:
+        """The corpora Search Studio searches for this call: the connectors the Session mounted, with their tools.
+
+        The Session decides the set; bootstrap only adds each connector's template. None when either cannot be read:
+        an empty search would tell the model the user has none.
+        """
+
+        try:
+            mounted = self._session_connectors() if self._session_connectors is not None else None
+            if mounted is None:
+                logger.warning("agents_sdk could not read the connectors the Session mounted for unified search")
+                return None
+            template_refs = await self._connector_templates({connector.id for connector in mounted})
+        except Exception:  # noqa: BLE001 - the call fails as a tool error, which the model can retry.
+            logger.warning("agents_sdk could not list the connectors unified search searches", exc_info=True)
+            return None
+        corpora: list[JsonValue] = [
+            _unified_search_corpus(connector, template_refs.get(connector.id)) for connector in mounted
+        ]
+        return {_UNIFIED_SEARCH_CORPORA_META_KEY: corpora}
+
+    async def _connector_templates(self, connector_ids: set[str]) -> dict[str, str | None]:
+        """The template of each connector, by id, from a bootstrap answer: one this resource holds, or else one it asks
+        for. A connector created from a store template, such as ``notion_1a2b``, is known to Search Studio by it."""
+
+        known = {connector.id: connector.template_ref for connector in self._bootstrapped.values()}
+        known.update(self._template_refs)
+        missing = connector_ids - known.keys()
+        if missing:
+            answered = {connector.id: connector.template_ref for connector in await self._api.bootstrap()}
+            self._template_refs.update({**dict.fromkeys(missing), **answered})
+            known.update(self._template_refs)
+
+        return known
+
+    async def _source_binding(self, source: McpHostSourceConfiguration) -> _ConnectorSourceBinding | None:
+        binding = self._source_bindings.get(source.source_ref)
+        if binding is None and self._configuration is not None:
+            await self.restore_source_binding(source, self._configuration)
+            binding = self._source_bindings.get(source.source_ref)
+        return binding
+
     async def close(self) -> None:
-        await self._api.close()
+        if self._connector_api is not None:
+            await self._connector_api.close()
 
     def _build_source(
         self,
@@ -1105,15 +1956,23 @@ class AgentsSdkConnectorResource(McpCapabilityHost, MistralConnectorHost):
             connector_id=resolved.id,
             credentials_name=credentials_name,
             instructions=resolved.instructions,
+            gateway=self._via_gateway(authored_name),
+            receives_session_id=self._receives_session_id(authored_name),
+            carries_corpora=self._carries_corpora(authored_name),
         )
         self._source_bindings[source_ref] = binding
         return McpHostSourceConfiguration(
             id=source_ref,
             name=resolved.name,
-            namespace=f"connector_{_safe_namespace(authored_name)}",
+            namespace=connector_namespace(authored_name),
             source_ref=source_ref,
             mcp_app_connector_id=(resolved.id if slot.allow_mcp_ui else None),
-            integration=McpIntegrationMetadata(id=resolved.id, name=resolved.name),
+            integration=McpIntegrationMetadata(
+                id=resolved.id,
+                name=resolved.name,
+                display_name=resolved.display_name,
+                icon_url=resolved.icon_url,
+            ),
             model_access="direct",
         )
 
@@ -1134,6 +1993,150 @@ def is_agents_sdk_connector_source(source: McpSourceConfiguration) -> bool:
     """Return whether this adapter minted the Host-routed MCP source."""
 
     return isinstance(source, McpHostSourceConfiguration) and source.source_ref.startswith(_SOURCE_PREFIX)
+
+
+# The `_meta` key Search Studio reads a unified search call's corpora from.
+_UNIFIED_SEARCH_CORPORA_META_KEY = "mistral_unified_search_enabled_corpora"
+# The header that picks a connector's named login at the connectors gateway.
+_CREDENTIALS_NAME_HEADER = "X-Credentials-Name"
+
+
+def session_unified_search_connectors(state: RuntimeSessionState) -> tuple[UnifiedSearchConnector, ...]:
+    """The connectors a unified search call of this Session searches now: those of its active capability revision.
+
+    Its tools are judged under the permission policy the Session's Core enforces, not the agent definition's: a
+    restored Session keeps the policy it was created with.
+    """
+
+    materialization = state.capability_materializations[state.active_capability_revision]
+
+    return unified_search_connectors(materialization.source_snapshots, state.config.settings.tools.permissions)
+
+
+def may_be_unified_search_source(source: McpSourceConfiguration) -> bool:
+    """Whether ``source`` may be unified search's, by its namespace alone. A first filter that needs no Session state:
+    the Workflow copies that state only for a call that passes it, then confirms with ``is_unified_search_source``."""
+
+    return is_agents_sdk_connector_source(source) and source.namespace == _UNIFIED_SEARCH_NAMESPACE
+
+
+def is_unified_search_source(state: RuntimeSessionState, source_id: str) -> bool:
+    """Whether ``source_id`` is the source the Session mounted unified search under. False without an active
+    capability revision: the call then fails as a tool error, never in the Workflow code that asks."""
+
+    materialization = state.capability_materializations.get(state.active_capability_revision)
+    if materialization is None:
+        return False
+
+    return any(
+        _is_unified_search(descriptor)
+        and descriptor.mcp_source is not None
+        and descriptor.mcp_source.id == source_id
+        and is_agents_sdk_connector_source(descriptor.mcp_source)
+        for snapshot in materialization.source_snapshots
+        if isinstance(snapshot, MistralConnectorSourceSnapshot)
+        for descriptor in snapshot.connectors
+    )
+
+
+def unified_search_connectors(
+    sources: Sequence[CapabilitySourceSnapshot], permissions: AnyPermissionPolicy | None
+) -> tuple[UnifiedSearchConnector, ...]:
+    """The connectors a unified search call searches: those the Session's listing mounted, with the tools it listed.
+
+    A connector counts when the listing mounted MCP tools this module routes and they listed: a connector that is not
+    signed in has no MCP source, and one whose listing failed has no listed tools. Unified search itself does not
+    count. A tool ``permissions`` denies every call to is left out, and so is a connector with no tool left: Search
+    Studio would report it as needing an approval that cannot be given. A tool needs no approval only when its
+    connector marks it read-only and ``permissions`` runs every call to it without asking.
+    """
+
+    listed = {snapshot.source.id: snapshot for snapshot in sources if isinstance(snapshot, McpSourceSnapshot)}
+    mounted: list[UnifiedSearchConnector] = []
+    for snapshot in sources:
+        if not isinstance(snapshot, MistralConnectorSourceSnapshot):
+            continue
+        for descriptor in snapshot.connectors:
+            source = descriptor.mcp_source
+            if (
+                _is_unified_search(descriptor)
+                or not isinstance(source, McpHostSourceConfiguration)
+                or not is_agents_sdk_connector_source(source)
+                or source.integration is None
+                or (tools := listed.get(source.id)) is None
+            ):
+                continue
+            namespace = normalize_core_tool_identifier(source.namespace)
+            searchable: list[UnifiedSearchTool] = []
+            for tool in tools.tools:
+                tool_id = f"{namespace}.{normalize_core_tool_identifier(tool.name)}"
+                if permissions is not None and always_denies(permissions, tool_id):
+                    continue
+                searchable.append(
+                    UnifiedSearchTool(
+                        name=tool.name, requires_confirmation=_requires_confirmation(tool, tool_id, permissions)
+                    )
+                )
+            if not searchable:
+                continue
+            mounted.append(
+                UnifiedSearchConnector(
+                    id=source.integration.id,
+                    name=source.integration.name,
+                    title=source.integration.display_name,
+                    # A descriptor's id is the name of the slot that listed it, which its named login is keyed by.
+                    credentials_name=snapshot.configuration.credential_names.get(descriptor.id),
+                    tools=tuple(searchable),
+                )
+            )
+
+    return tuple(mounted)
+
+
+def _is_unified_search(descriptor: MistralConnectorDescriptor) -> bool:
+    """Whether a listed connector is unified search's own slot, by the name it was listed under."""
+
+    return descriptor.id == UNIFIED_SEARCH_CONNECTOR_NAME
+
+
+def _unified_search_corpus(connector: UnifiedSearchConnector, template_ref: str | None) -> dict[str, JsonValue]:
+    """One connector as Search Studio's corpora `_meta` describes it. The connectors gateway adds the user's
+    credentials to the calls Search Studio makes through it; a named login rides as the header that picks it."""
+
+    corpus: dict[str, JsonValue] = {
+        "id": connector.id,
+        "name": connector.name,
+        "template_ref": template_ref,
+        "title": connector.title,
+        "tools": [{"name": tool.name, "requires_confirmation": tool.requires_confirmation} for tool in connector.tools],
+    }
+    if connector.credentials_name is not None:
+        corpus["connection_config"] = {"headers": {_CREDENTIALS_NAME_HEADER: connector.credentials_name}}
+
+    return corpus
+
+
+def _requires_confirmation(
+    tool: McpRemoteToolDefinition, tool_id: str, permissions: AnyPermissionPolicy | None
+) -> bool:
+    """Whether unified search must leave this tool alone because calling it needs the user's approval: unless its
+    MCP read-only hint is true and ``permissions`` runs every call to ``tool_id``, its stable id, without asking. Any
+    other hint, or a hint that is not a boolean, keeps the approval."""
+
+    hints = parse_mcp_tool_hints((tool.model_extra or {}).get("annotations"))
+    if hints is None or hints.read_only_hint is not True:
+        return True
+
+    return permissions is not None and not always_allows(permissions, tool_id)
+
+
+def _is_path_segment(value: str) -> bool:
+    return value not in ("", ".", "..") and value.isprintable() and _PATH_CHANGING_CHARACTERS.isdisjoint(value)
+
+
+def _require_path_segment(value: str, *, what: str) -> None:
+    if not _is_path_segment(value):
+        raise ValueError(f"The {what} name {value!r} would change the connectors API request path")
 
 
 def _parse_bootstrap(payload: object) -> list[BootstrappedConnector]:
@@ -1171,7 +2174,8 @@ def _parse_bootstrap(payload: object) -> list[BootstrappedConnector]:
                     "agents_sdk skipped a bootstrap tool it could not read",
                     connector_name=name,
                 )
-        system_prompt = row.get("system_prompt")
+        system_prompt, display_name, icon_url = row.get("system_prompt"), row.get("display_name"), row.get("icon_url")
+        template_ref = row.get("template_ref")
         bootstrapped.append(
             BootstrappedConnector(
                 id=identifier,
@@ -1180,6 +2184,9 @@ def _parse_bootstrap(payload: object) -> list[BootstrappedConnector]:
                 tools=tuple(tools),
                 needs_auth=needs_auth,
                 instructions=system_prompt if isinstance(system_prompt, str) else None,
+                display_name=display_name if isinstance(display_name, str) else None,
+                icon_url=icon_url if isinstance(icon_url, str) else None,
+                template_ref=template_ref if isinstance(template_ref, str) else None,
             )
         )
     return bootstrapped
@@ -1231,17 +2238,49 @@ def _structured_content_from_text(text: str) -> JsonValue:
         return text
 
 
+def connector_namespace(connector_name: str) -> str:
+    """The namespace of a connector's tools, such as ``connector_gmail`` for the connector ``gmail``."""
+
+    return f"connector_{_safe_namespace(connector_name)}"
+
+
 def _safe_namespace(value: str) -> str:
     normalized = "".join(character if character.isalnum() else "_" for character in value)
     return normalized.strip("_") or "connector"
 
 
+# The namespace the unified search slot's source is minted under.
+_UNIFIED_SEARCH_NAMESPACE = f"connector_{_safe_namespace(UNIFIED_SEARCH_CONNECTOR_NAME)}"
+
+
+def _close_names(name: str, known: Sequence[str]) -> list[str]:
+    """The known connector names a misspelled one was likely meant to be.
+
+    Spelling is compared ignoring case, but names are case-sensitive, so every case variant of a
+    close match is suggested: ``Linera`` suggests both ``Linear`` and ``linear``.
+    """
+
+    by_folded: dict[str, list[str]] = {}
+    for candidate in known:
+        by_folded.setdefault(candidate.casefold(), []).append(candidate)
+    matches = difflib.get_close_matches(name.casefold(), list(by_folded), n=3, cutoff=0.6)
+    return [candidate for match in matches for candidate in sorted(by_folded[match])]
+
+
 __all__ = [
     "AgentsSdkConnectorResource",
     "ConnectorApi",
+    "connector_namespace",
     "ConnectorAuthenticationRequiredError",
     "ConnectorMcpNotSupportedError",
     "MistralConnectorApi",
     "ResolvedConnector",
+    "SessionConnectorsReader",
+    "UnifiedSearchConnector",
+    "UnifiedSearchTool",
     "is_agents_sdk_connector_source",
+    "is_unified_search_source",
+    "may_be_unified_search_source",
+    "session_unified_search_connectors",
+    "unified_search_connectors",
 ]

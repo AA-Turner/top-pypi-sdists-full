@@ -77,6 +77,11 @@ class GetSuspendedJobFlowResponse200JobType1:
         trigger_kind (Union[Unset, GetSuspendedJobFlowResponse200JobType1TriggerKind]): job trigger kind (schedule,
             http, websocket...)
         trigger_path (Union[Unset, str]): Path of the trigger, schedule or app that started the job, if any
+        token_prefix (Union[Unset, str]): Prefix of the token whose request started the job. Only returned by getJob, to
+            a caller with read access to the job
+        token_label (Union[Unset, str]): Label of that token, while it still exists
+        token_owner (Union[Unset, str]): Workspace username of that token's owner, while the token and the user still
+            exist
         worker (Union[Unset, str]):
         type (Union[Unset, GetSuspendedJobFlowResponse200JobType1Type]):
     """
@@ -118,6 +123,9 @@ class GetSuspendedJobFlowResponse200JobType1:
     is_retry: Union[Unset, bool] = UNSET
     trigger_kind: Union[Unset, GetSuspendedJobFlowResponse200JobType1TriggerKind] = UNSET
     trigger_path: Union[Unset, str] = UNSET
+    token_prefix: Union[Unset, str] = UNSET
+    token_label: Union[Unset, str] = UNSET
+    token_owner: Union[Unset, str] = UNSET
     worker: Union[Unset, str] = UNSET
     type: Union[Unset, GetSuspendedJobFlowResponse200JobType1Type] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -191,6 +199,9 @@ class GetSuspendedJobFlowResponse200JobType1:
             trigger_kind = self.trigger_kind.value
 
         trigger_path = self.trigger_path
+        token_prefix = self.token_prefix
+        token_label = self.token_label
+        token_owner = self.token_owner
         worker = self.worker
         type: Union[Unset, str] = UNSET
         if not isinstance(self.type, Unset):
@@ -267,6 +278,12 @@ class GetSuspendedJobFlowResponse200JobType1:
             field_dict["trigger_kind"] = trigger_kind
         if trigger_path is not UNSET:
             field_dict["trigger_path"] = trigger_path
+        if token_prefix is not UNSET:
+            field_dict["token_prefix"] = token_prefix
+        if token_label is not UNSET:
+            field_dict["token_label"] = token_label
+        if token_owner is not UNSET:
+            field_dict["token_owner"] = token_owner
         if worker is not UNSET:
             field_dict["worker"] = worker
         if type is not UNSET:
@@ -416,6 +433,12 @@ class GetSuspendedJobFlowResponse200JobType1:
 
         trigger_path = d.pop("trigger_path", UNSET)
 
+        token_prefix = d.pop("token_prefix", UNSET)
+
+        token_label = d.pop("token_label", UNSET)
+
+        token_owner = d.pop("token_owner", UNSET)
+
         worker = d.pop("worker", UNSET)
 
         _type = d.pop("type", UNSET)
@@ -463,6 +486,9 @@ class GetSuspendedJobFlowResponse200JobType1:
             is_retry=is_retry,
             trigger_kind=trigger_kind,
             trigger_path=trigger_path,
+            token_prefix=token_prefix,
+            token_label=token_label,
+            token_owner=token_owner,
             worker=worker,
             type=type,
         )

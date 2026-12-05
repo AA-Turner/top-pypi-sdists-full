@@ -1,9 +1,9 @@
 import importlib
 import json
-import logging
 import os
 import subprocess
 import sys
+import warnings
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -210,23 +210,21 @@ class TestExplicitWorkerHeaders:
 
 def test_explicit_deployment_name_warns_when_it_differs_from_environment(
     monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
 ) -> None:
     monkeypatch.setenv("DEPLOYMENT_NAME", "environment-deployment")
     explicit = WorkflowsConfig(worker=WorkerConfig(deployment_name="code-deployment"))
 
-    with caplog.at_level(logging.WARNING, logger="mistralai.workflows.core.config.config"):
+    with pytest.warns(UserWarning, match="overrides DEPLOYMENT_NAME") as captured:
         resolved = resolve_worker_config(explicit)
 
     assert resolved.worker.deployment_name == "code-deployment"
-    assert "Explicit worker deployment name overrides DEPLOYMENT_NAME" in caplog.text
-    assert "code-deployment" in caplog.text
-    assert "environment-deployment" in caplog.text
+    message = str(captured[0].message)
+    assert "code-deployment" in message
+    assert "environment-deployment" in message
 
 
 def test_deployment_name_warning_ignores_invalid_unrelated_environment(
     monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
 ) -> None:
     explicit = WorkflowsConfig(
         worker=WorkerConfig(
@@ -240,13 +238,32 @@ def test_deployment_name_warning_ignores_invalid_unrelated_environment(
     with pytest.raises(SettingsError, match="blob_storage_configs"):
         get_config_from_env()
 
-    with caplog.at_level(logging.WARNING, logger="mistralai.workflows.core.config.config"):
+    with pytest.warns(UserWarning, match="overrides DEPLOYMENT_NAME"):
         resolved = resolve_worker_config(explicit)
 
     assert resolved.worker.deployment_name == "code-deployment"
-    assert "Explicit worker deployment name overrides DEPLOYMENT_NAME" in caplog.text
-    assert "code-deployment" in caplog.text
-    assert "environment-deployment" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "environment_deployment_name",
+    ["code-deployment", None],
+    ids=["matching", "unset"],
+)
+def test_explicit_deployment_name_matching_environment_does_not_warn(
+    monkeypatch: pytest.MonkeyPatch,
+    environment_deployment_name: str | None,
+) -> None:
+    if environment_deployment_name is None:
+        monkeypatch.delenv("DEPLOYMENT_NAME", raising=False)
+    else:
+        monkeypatch.setenv("DEPLOYMENT_NAME", environment_deployment_name)
+    explicit = WorkflowsConfig(worker=WorkerConfig(deployment_name="code-deployment"))
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        resolved = resolve_worker_config(explicit)
+
+    assert resolved.worker.deployment_name == "code-deployment"
 
 
 def test_empty_explicit_config_uses_sdk_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -400,8 +417,8 @@ class TestBareEnvironmentVariables:
         ("variable", "error", "field"),
         [
             ("BLOB_STORAGE_CONFIGS", SettingsError, "blob_storage_configs"),
-            ("BLOB_STORAGE_CONFIGS__traces", ValidationError, "blob_storage_configs"),
-            ("TEMPORAL_PAYLOAD_ENCRYPTION", ValidationError, "temporal_payload_encryption"),
+            ("BLOB_STORAGE_CONFIGS__traces", ValueError, "BLOB_STORAGE_CONFIGS__TRACES"),
+            ("TEMPORAL_PAYLOAD_ENCRYPTION", ValueError, "TEMPORAL_PAYLOAD_ENCRYPTION"),
         ],
     )
     def test_non_json_value_for_other_fields_still_fails(
@@ -414,27 +431,79 @@ class TestBareEnvironmentVariables:
 
     def test_bare_encryption_names_do_not_fill_the_nested_config(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("TEMPORAL_PAYLOAD_ENCRYPTION__MODE", "full")
+        monkeypatch.setenv("TEMPORAL_PAYLOAD_ENCRYPTION__MAIN_KEY", "nested-main")
         monkeypatch.setenv("MODE", "partial")
-        monkeypatch.setenv("MAIN_KEY", "bare-main")
         monkeypatch.setenv("SECONDARY_KEY", "bare-secondary")
 
         encryption = get_config_from_env().worker.temporal_payload_encryption
 
         assert encryption is not None
         assert encryption.mode == "full"
-        assert encryption.main_key is None
         assert encryption.secondary_key is None
+
+    @pytest.mark.parametrize(
+        ("enabling", "error"),
+        [
+            ("TEMPORAL_PAYLOAD_ENCRYPTION__MODE=full", "TEMPORAL_PAYLOAD_ENCRYPTION__MAIN_KEY: Field required"),
+            (
+                "TEMPORAL_PAYLOAD_OFFLOADING__STORAGE_CONFIG__STORAGE_PROVIDER=s3",
+                "TEMPORAL_PAYLOAD_OFFLOADING__STORAGE_CONFIG__BUCKET_NAME: bucket_name is required for s3 storage",
+            ),
+            (
+                "ACTIVITY_ATTRIBUTES_OFFLOADING__STORAGE_CONFIG__STORAGE_PROVIDER=gcs",
+                "ACTIVITY_ATTRIBUTES_OFFLOADING__STORAGE_CONFIG__BUCKET_ID: bucket_id is required for gcs storage",
+            ),
+            (
+                "BLOB_STORAGE_CONFIGS__DOCS__STORAGE_PROVIDER=azure",
+                "BLOB_STORAGE_CONFIGS__DOCS__CONTAINER_NAME: container_name is required for azure storage",
+            ),
+            ("TEMPORAL_TLS=maybe", "TEMPORAL_TLS: Input should be a valid boolean"),
+        ],
+    )
+    def test_missing_nested_setting_is_named_by_its_variable(
+        self, monkeypatch: pytest.MonkeyPatch, enabling: str, error: str
+    ) -> None:
+        monkeypatch.setenv(*enabling.split("="))
+
+        with pytest.raises(ValueError) as raised:
+            get_config_from_env()
+
+        assert error in str(raised.value)
+
+    @pytest.mark.parametrize("bare_is_set", [False, True])
+    @pytest.mark.parametrize(
+        ("enabling", "bare"),
+        [
+            ("TEMPORAL_PAYLOAD_ENCRYPTION__MODE=full", "MAIN_KEY"),
+            ("TEMPORAL_PAYLOAD_OFFLOADING__STORAGE_CONFIG__STORAGE_PROVIDER=s3", "BUCKET_NAME"),
+        ],
+    )
+    def test_missing_nested_setting_mentions_a_bare_name_only_when_set(
+        self, monkeypatch: pytest.MonkeyPatch, enabling: str, bare: str, bare_is_set: bool
+    ) -> None:
+        monkeypatch.setenv(*enabling.split("="))
+        monkeypatch.delenv(bare, raising=False)
+        if bare_is_set:
+            monkeypatch.setenv(bare, "bare-value")
+
+        with pytest.raises(ValueError) as raised:
+            get_config_from_env()
+
+        assert (f"{bare} is set" in str(raised.value)) is bare_is_set
 
     @pytest.mark.parametrize(
         ("nested", "bare", "read"),
         [
             (
-                {"BLOB_STORAGE_CONFIGS__DOCS__STORAGE_PROVIDER": "s3"},
+                {
+                    "BLOB_STORAGE_CONFIGS__DOCS__STORAGE_PROVIDER": "s3",
+                    "BLOB_STORAGE_CONFIGS__DOCS__BUCKET_NAME": "docs",
+                },
                 {"BUCKET_NAME": "bare", "ENDPOINT_URL": "http://bare", "AWS_ACCESS_KEY_ID": "bare"},
                 lambda worker: worker.blob_storage_configs["docs"].model_dump(exclude_defaults=True),
             ),
             (
-                {"TEMPORAL_PAYLOAD_OFFLOADING__STORAGE_CONFIG__STORAGE_PROVIDER": "s3"},
+                {"TEMPORAL_PAYLOAD_OFFLOADING__STORAGE_CONFIG__BUCKET_NAME": "payloads"},
                 {"BUCKET_NAME": "bare", "MIN_SIZE_BYTES": "7"},
                 lambda worker: worker.temporal_payload_offloading.model_dump(exclude_defaults=True),
             ),
@@ -473,5 +542,38 @@ class TestBareEnvironmentVariables:
         monkeypatch.setenv("TEMPORAL_PAYLOAD_ENCRYPTION__MODE", "full")
         monkeypatch.setenv("TEMPORAL_PAYLOAD_ENCRYPTION__MAIN_KYE", "nested-main")
 
-        with pytest.raises(ValidationError, match="main_kye"):
+        with pytest.raises(ValueError, match="TEMPORAL_PAYLOAD_ENCRYPTION__MAIN_KYE"):
             get_config_from_env()
+
+    def test_an_invalid_config_error_quotes_no_secret(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("TEMPORAL_PAYLOAD_ENCRYPTION__MODE", "full")
+        monkeypatch.setenv("TEMPORAL_PAYLOAD_ENCRYPTION__SECONDARY_KEY", "00112233445566778899aabbccddeeffSECRETTAIL")
+        monkeypatch.setenv("TEMPORAL_PAYLOAD_OFFLOADING__STORAGE_CONFIG__STORAGE_PROVIDER", "azure")
+        monkeypatch.setenv(
+            "TEMPORAL_PAYLOAD_OFFLOADING__STORAGE_CONFIG__AZURE_CONNECTION_STRING", "AccountName=a;AccountKey=AZURETAIL"
+        )
+
+        with pytest.raises(ValueError) as raised:
+            get_config_from_env()
+
+        for text in (str(raised.value), str(raised.value.__cause__)):
+            assert "SECRETTAIL" not in text
+            assert "AZURETAIL" not in text
+
+    @pytest.mark.parametrize(
+        ("variable", "value", "message"),
+        [
+            ("EMITTED_EVENT_CATEGORIES", "WORKFLOW", "emitted_event_categories must include CUSTOM_TASK"),
+            ("MTLS_CLIENT_CERT_PATH", "/tmp/cert.pem", "must be set together"),
+        ],
+        ids=["worker", "common"],
+    )
+    def test_a_whole_model_error_is_reported_without_a_variable_name(
+        self, monkeypatch: pytest.MonkeyPatch, variable: str, value: str, message: str
+    ) -> None:
+        monkeypatch.setenv(variable, value)
+
+        with pytest.raises(ValueError, match=message) as raised:
+            get_config_from_env()
+
+        assert not isinstance(raised.value, ValidationError)

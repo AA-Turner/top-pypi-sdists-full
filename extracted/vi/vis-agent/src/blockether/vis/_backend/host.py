@@ -22,7 +22,7 @@ from collections.abc import (
 from contextlib import aclosing
 from os import PathLike
 from pathlib import PurePosixPath
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 from urllib.parse import quote, urlencode
 
 from blockether.vis import _attachments, _binding, _records, errors, hooks, secrets
@@ -31,10 +31,12 @@ from blockether.vis._backend._routes import RouteBackend
 from blockether.vis._backend._transport import Response, SessionOptions, _decode_route
 from blockether.vis._binding import Binding
 from blockether.vis._contracts import schema
-from blockether.vis._entities.view import _EventRelay, _validator_arity, _validator_list
 from blockether.vis._ops import table
 from blockether.vis._symbols import _app_hook_ref
 from blockether.vis._wire import JSONValue, to_wire
+
+if TYPE_CHECKING:
+    from blockether.vis._entities.view import _EventRelay
 
 _OPERATIONS = {
     (method.upper(), entry["path"]): spec
@@ -46,7 +48,7 @@ _OPERATIONS = {
 
 _VIEW_WATCH_DOORS = {
     "View._watch": "watch",
-    "View._watch_result": "watch-result",
+    "View._watch_result": "watch_result",
     "View._unwatch": "unwatch",
 }
 
@@ -94,6 +96,7 @@ def _field_specs(
         raise TypeError("a form needs a non-empty list of nodes")
 
     from blockether.vis import _contracts
+    from blockether.vis._entities.view import _validator_list
 
     def one(f: object, path: str) -> dict[str, object]:
         if not isinstance(f, dict):
@@ -168,8 +171,10 @@ class HostBackend(RouteBackend):
             name, definition, json.dumps(value, allow_nan=False)
         )
 
-    def setting_declaration(self, spec: dict[str, object]) -> dict[str, Any]:
-        return self.door.setting_declaration(spec)
+    def setting_declarations(
+        self, specs: list[dict[str, object]]
+    ) -> list[dict[str, Any]]:
+        return self.door.setting_declarations(specs)
 
     @staticmethod
     def _setting_default(setting: dict[str, Any], root: str) -> Any:
@@ -579,6 +584,8 @@ class HostBackend(RouteBackend):
         }
 
     def _input(self, args: Args) -> tuple[Any, ...]:
+        from blockether.vis._entities.view import _validator_arity
+
         options = dict(args["options"])
         seconds = options.pop("timeout", None)
         if seconds is not None:

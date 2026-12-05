@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import time
 from pathlib import Path
 
 import llm_runtime_metrics
@@ -44,13 +43,11 @@ def test_root_api_exports_compaction_helpers() -> None:
     assert hasattr(llm_runtime_metrics, "CompactResult")
 
 
-def test_request_metrics_factory_unified_e2e(tmp_path: Path) -> None:
+def test_request_metrics_factory_unified_e2e(s3_log) -> None:
     factory = RequestMetricsFactory(
         request_log_enabled=True,
         request_log_batch_size=1,
-        local_file=True,
-        request_log_output_dir=str(tmp_path),
-        s3=False,
+        **s3_log.options,
         request_log_hash_salt="fixed-salt",
     )
 
@@ -109,32 +106,25 @@ def test_request_metrics_factory_unified_e2e(tmp_path: Path) -> None:
     assert totals.current_inflight_first_to_fifth_token_requests == 0
     assert totals.current_inflight_first_to_fifth_token_input_tokens == 0
 
-    files = []
-    for _ in range(50):
-        files = list(tmp_path.glob("*.json"))
-        if files:
-            break
-        time.sleep(0.01)
-    assert files, "expected at least one request log JSON file"
+    (batch,) = s3_log.read_batches(1)
+    assert len(json.loads(batch)) == 1
 
 
-def test_request_metrics_factory_does_not_log_by_default(tmp_path: Path) -> None:
-    factory = RequestMetricsFactory(request_log_output_dir=str(tmp_path))
+def test_request_metrics_factory_does_not_log_by_default() -> None:
+    factory = RequestMetricsFactory()
+    assert not factory.request_log_enabled
     req = factory.new_request(list(range(16)))
     req.record_tokens([16, 17], cached_tokens=8, is_diff=True)
     req.success()
 
-    time.sleep(0.05)
-    assert not list(tmp_path.glob("*.json"))
+    assert factory.snapshot().totals().total_request_log_rows_persisted == 0
 
 
-def test_request_metrics_request_log_session_id_is_optional(tmp_path: Path) -> None:
+def test_request_metrics_request_log_session_id_is_optional(s3_log) -> None:
     factory = RequestMetricsFactory(
         request_log_enabled=True,
         request_log_batch_size=1,
-        local_file=True,
-        request_log_output_dir=str(tmp_path),
-        s3=False,
+        **s3_log.options,
         request_log_hash_salt="fixed-salt",
         model_name="test-model",
         component_name="frontend",
@@ -148,17 +138,7 @@ def test_request_metrics_request_log_session_id_is_optional(tmp_path: Path) -> N
     without_session.record_tokens([16, 17], cached_tokens=8, is_diff=True)
     without_session.success()
 
-    files = []
-    for _ in range(50):
-        files = list(tmp_path.glob("*.json"))
-        if len(files) >= 2:
-            break
-        time.sleep(0.01)
-    assert len(files) >= 2, "expected request log JSON files for both requests"
-
-    entries = []
-    for path in files:
-        entries.extend(json.loads(path.read_text()))
+    entries = [entry for batch in s3_log.read_batches(2) for entry in json.loads(batch)]
 
     with_session_entry = next(
         entry
@@ -190,21 +170,6 @@ WORKER_COLUMNS = (
 )
 
 
-def _read_json_entries(tmp_path: Path, expected: int) -> list[dict]:
-    entries: list[dict] = []
-    for _ in range(100):
-        entries = [
-            entry
-            for path in tmp_path.glob("*.json")
-            for entry in json.loads(path.read_text())
-        ]
-        if len(entries) >= expected:
-            break
-        time.sleep(0.01)
-    assert len(entries) == expected
-    return entries
-
-
 def test_hash_b10_request_id_is_a_hex_digest() -> None:
     digest = llm_runtime_metrics.hash_b10_request_id(RAW_B10_REQUEST_ID)
     assert len(digest) == 64
@@ -221,11 +186,11 @@ def test_hash_b10_request_id_matches_golden_digest() -> None:
     )
 
 
-def test_user_provided_salt_namespaces_the_request_hash_chain(tmp_path: Path) -> None:
+def test_user_provided_salt_namespaces_the_request_hash_chain(s3_log) -> None:
     factory = RequestMetricsFactory(
         request_log_enabled=True,
         request_log_hash_salt="test-secret",
-        request_log_output_dir=str(tmp_path),
+        **s3_log.options,
     )
     tokens = list(range(64))
 
@@ -248,15 +213,13 @@ def test_user_provided_salt_namespaces_the_request_hash_chain(tmp_path: Path) ->
 
 
 def test_request_log_records_hashed_b10_request_id_and_routed_workers(
-    tmp_path: Path,
+    s3_log,
 ) -> None:
     factory = RequestMetricsFactory(
         request_log_enabled=True,
         request_log_hash_salt="test-salt",
         request_log_batch_size=1,
-        local_file=True,
-        request_log_output_dir=str(tmp_path),
-        s3=False,
+        **s3_log.options,
     )
 
     succeeded = factory.new_request(list(range(1)), b10_request_id=RAW_B10_REQUEST_ID)
@@ -281,10 +244,9 @@ def test_request_log_records_hashed_b10_request_id_and_routed_workers(
     factory.new_request(list(range(4))).success()
     factory.new_request(list(range(5)), b10_request_id="").success()
 
-    entries = _read_json_entries(tmp_path, 5)
-    assert all(
-        RAW_B10_REQUEST_ID not in path.read_text() for path in tmp_path.glob("*.json")
-    )
+    batches = s3_log.read_batches(5)
+    assert all(RAW_B10_REQUEST_ID.encode() not in batch for batch in batches)
+    entries = [entry for batch in batches for entry in json.loads(batch)]
     by_input = {entry["input_tokens"]: entry for entry in entries}
     digest = llm_runtime_metrics.hash_b10_request_id(RAW_B10_REQUEST_ID)
 
@@ -305,16 +267,14 @@ def test_request_log_records_hashed_b10_request_id_and_routed_workers(
 
 def test_anonymize_parquet_defaults_drop_b10_request_id_and_densify_workers(
     tmp_path: Path,
+    s3_log,
 ) -> None:
     pq = pytest.importorskip("pyarrow.parquet")
-    records = tmp_path / "records"
     factory = RequestMetricsFactory(
         request_log_enabled=True,
         request_log_hash_salt="test-salt",
         request_log_batch_size=3,
-        local_file=True,
-        request_log_output_dir=str(records),
-        s3=False,
+        **s3_log.options,
         file_format="parquet",
     )
     for prefill, decode in [(901, 902), (905, None), (901, 902)]:
@@ -324,11 +284,9 @@ def test_anonymize_parquet_defaults_drop_b10_request_id_and_densify_workers(
         )
         req.success()
     del factory, req
-    for _ in range(100):
-        if list(records.glob("*.parquet")):
-            break
-        time.sleep(0.01)
-    (source,) = records.glob("*.parquet")
+    (batch,) = s3_log.read_batches(1)
+    source = tmp_path / "source.parquet"
+    source.write_bytes(batch)
 
     output = tmp_path / "anonymized.parquet"
     llm_runtime_metrics.anonymize_parquet(str(source), str(output))

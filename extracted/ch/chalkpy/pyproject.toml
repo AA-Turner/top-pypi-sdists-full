@@ -85,10 +85,8 @@ runtime = [
     # Dependencies needed to execute resolvers
     # adlfs floor: without it uv backtracks to adlfs 0.3.3 (unbuildable) when msal caps cryptography.
     "adlfs>=2023.12.0",
-    # duckdb ships Python 3.14 wheels only from 1.4.4; building an older one from source there
-    # runs a compiler per CPU, which exhausts the CI runners.
-    "duckdb>=0.6,<1.2.0; python_version < '3.14'",
-    "duckdb>=1.4.4,<1.6; python_version >= '3.14'",
+    # DuckDB 1.4.4 provides patched ICU and Python 3.14 wheels.
+    "duckdb>=1.4.4,<1.6",
     "fsspec",
     "gcsfs",
     "google-auth",
@@ -141,8 +139,7 @@ sql = [
     #     print(f'    "{dep}",')
     # ]]]
     "adlfs>=2023.12.0",
-    "duckdb>=0.6,<1.2.0; python_version < '3.14'",
-    "duckdb>=1.4.4,<1.6; python_version >= '3.14'",
+    "duckdb>=1.4.4,<1.6",
     "fsspec",
     "gcsfs",
     "google-auth",
@@ -164,8 +161,7 @@ athena = [
     #     print(f'    "{dep}",')
     # ]]]
     "adlfs>=2023.12.0",
-    "duckdb>=0.6,<1.2.0; python_version < '3.14'",
-    "duckdb>=1.4.4,<1.6; python_version >= '3.14'",
+    "duckdb>=1.4.4,<1.6",
     "fsspec",
     "gcsfs",
     "google-auth",
@@ -190,8 +186,7 @@ bigquery = [
     #     print(f'    "{dep}",')
     # ]]]
     "adlfs>=2023.12.0",
-    "duckdb>=0.6,<1.2.0; python_version < '3.14'",
-    "duckdb>=1.4.4,<1.6; python_version >= '3.14'",
+    "duckdb>=1.4.4,<1.6",
     "fsspec",
     "gcsfs",
     "google-auth",
@@ -215,8 +210,7 @@ clickhouse = [
     #     print(f'    "{dep}",')
     # ]]]
     "adlfs>=2023.12.0",
-    "duckdb>=0.6,<1.2.0; python_version < '3.14'",
-    "duckdb>=1.4.4,<1.6; python_version >= '3.14'",
+    "duckdb>=1.4.4,<1.6",
     "fsspec",
     "gcsfs",
     "google-auth",
@@ -241,8 +235,7 @@ spanner = [
     #     print(f'    "{dep}",')
     # ]]]
     "adlfs>=2023.12.0",
-    "duckdb>=0.6,<1.2.0; python_version < '3.14'",
-    "duckdb>=1.4.4,<1.6; python_version >= '3.14'",
+    "duckdb>=1.4.4,<1.6",
     "fsspec",
     "gcsfs",
     "google-auth",
@@ -268,8 +261,7 @@ postgresql = [
     #     print(f'    "{dep}",')
     # ]]]
     "adlfs>=2023.12.0",
-    "duckdb>=0.6,<1.2.0; python_version < '3.14'",
-    "duckdb>=1.4.4,<1.6; python_version >= '3.14'",
+    "duckdb>=1.4.4,<1.6",
     "fsspec",
     "gcsfs",
     "google-auth",
@@ -293,8 +285,7 @@ snowflake = [
     #     print(f'    "{dep}",')
     # ]]]
     "adlfs>=2023.12.0",
-    "duckdb>=0.6,<1.2.0; python_version < '3.14'",
-    "duckdb>=1.4.4,<1.6; python_version >= '3.14'",
+    "duckdb>=1.4.4,<1.6",
     "fsspec",
     "gcsfs",
     "google-auth",
@@ -317,8 +308,7 @@ sqlite = [
     #     print(f'    "{dep}",')
     # ]]]
     "adlfs>=2023.12.0",
-    "duckdb>=0.6,<1.2.0; python_version < '3.14'",
-    "duckdb>=1.4.4,<1.6; python_version >= '3.14'",
+    "duckdb>=1.4.4,<1.6",
     "fsspec",
     "gcsfs",
     "google-auth",
@@ -345,8 +335,7 @@ redshift = [
     #     print(f'    "{dep}",')
     # ]]]
     "adlfs>=2023.12.0",
-    "duckdb>=0.6,<1.2.0; python_version < '3.14'",
-    "duckdb>=1.4.4,<1.6; python_version >= '3.14'",
+    "duckdb>=1.4.4,<1.6",
     "fsspec",
     "gcsfs",
     "google-auth",
@@ -378,8 +367,7 @@ mysql = [
     #     print(f'    "{dep}",')
     # ]]]
     "adlfs>=2023.12.0",
-    "duckdb>=0.6,<1.2.0; python_version < '3.14'",
-    "duckdb>=1.4.4,<1.6; python_version >= '3.14'",
+    "duckdb>=1.4.4,<1.6",
     "fsspec",
     "gcsfs",
     "google-auth",
@@ -402,8 +390,7 @@ trino = [
     #     print(f'    "{dep}",')
     # ]]]
     "adlfs>=2023.12.0",
-    "duckdb>=0.6,<1.2.0; python_version < '3.14'",
-    "duckdb>=1.4.4,<1.6; python_version >= '3.14'",
+    "duckdb>=1.4.4,<1.6",
     "fsspec",
     "gcsfs",
     "google-auth",
@@ -431,8 +418,7 @@ databricks = [
     #     print(f'    "{dep}",')
     # ]]]
     "adlfs>=2023.12.0",
-    "duckdb>=0.6,<1.2.0; python_version < '3.14'",
-    "duckdb>=1.4.4,<1.6; python_version >= '3.14'",
+    "duckdb>=1.4.4,<1.6",
     "fsspec",
     "gcsfs",
     "google-auth",
@@ -456,8 +442,7 @@ dynamodb = [
     #     print(f'    "{dep}",')
     # ]]]
     "adlfs>=2023.12.0",
-    "duckdb>=0.6,<1.2.0; python_version < '3.14'",
-    "duckdb>=1.4.4,<1.6; python_version >= '3.14'",
+    "duckdb>=1.4.4,<1.6",
     "fsspec",
     "gcsfs",
     "google-auth",
@@ -510,8 +495,7 @@ all = [
     "databricks-sql-connector>=2.5.2,<3.5; python_version < '3.15'",
     "databricks-sql-connector>=4.3,<4.4; python_version >= '3.15'",
     "databricks-sqlalchemy==1.0.2; python_version >= '3.15'",
-    "duckdb>=0.6,<1.2.0; python_version < '3.14'",
-    "duckdb>=1.4.4,<1.6; python_version >= '3.14'",
+    "duckdb>=1.4.4,<1.6",
     "fsspec",
     "gcsfs",
     "google-auth",
@@ -556,8 +540,7 @@ polars = [
     #     print(f'    "{dep}",')
     # ]]]
     "adlfs>=2023.12.0",
-    "duckdb>=0.6,<1.2.0; python_version < '3.14'",
-    "duckdb>=1.4.4,<1.6; python_version >= '3.14'",
+    "duckdb>=1.4.4,<1.6",
     "fsspec",
     "gcsfs",
     "google-auth",

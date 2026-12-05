@@ -134,8 +134,6 @@ class GoogleShoppingNamespace:
         Search Google Shopping by keyword and get up to 10 product offers (title,
         price, store, rating, and link), localized by country and language.
 
-        Price: $0.016 per request.
-
         Example:
             res = client.google_shopping.search(limit=10, query="airpods")
         """
@@ -161,8 +159,6 @@ class AsyncGoogleShoppingNamespace:
 
         Search Google Shopping by keyword and get up to 10 product offers (title,
         price, store, rating, and link), localized by country and language.
-
-        Price: $0.016 per request.
 
         Example:
             res = client.google_shopping.search(limit=10, query="airpods")

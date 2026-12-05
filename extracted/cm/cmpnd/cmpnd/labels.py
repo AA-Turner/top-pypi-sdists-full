@@ -277,10 +277,13 @@ def _distribution_version(name: str) -> str | None:
 
 
 def sdk_version() -> str | None:
-    """The cmpnd release this process runs, or None when it cannot tell.
+    """The cmpnd version this process runs, or None when it cannot tell.
 
     An installed SDK reads its distribution's metadata. The worker's kernel runs
-    a copy with no metadata, whose package sets ``__version__`` instead.
+    a copy with no metadata, whose package sets ``__version__`` instead. A source
+    tree states ``0.0.0+source``, and the kernel's copy ``0.0.0+source.<hash>``, so
+    a trace says which source produced it. ``0.0.0`` alone is the fallback for a copy
+    that names no version, and labels nothing.
     """
     if "sdk" not in _versions:
         version = _distribution_version("cmpnd") or getattr(sys.modules.get("cmpnd"), "__version__", None)

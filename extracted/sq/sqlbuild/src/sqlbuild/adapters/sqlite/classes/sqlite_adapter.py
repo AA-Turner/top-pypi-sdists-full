@@ -158,6 +158,8 @@ from sqlbuild.compiler.compile.types import FunctionLanguage
 from sqlbuild.diagnostics.main.log_sql import log_sql
 from sqlbuild.spec.contracts.constants import DEFAULT_SEED_CSV_SETTINGS
 
+_LOGGER: logging.Logger = logging.getLogger("sqlbuild.adapter.sqlite")
+
 _ENFORCED_COLUMN_TYPES: ContextVar[Mapping[str, str]] = ContextVar(
     "sqlite_enforced_column_types", default=MappingProxyType({})
 )
@@ -249,7 +251,7 @@ class SqliteAdapter(
         return connection
 
     def _execute(self, *, connection: SqliteConnection, sql: str) -> Any:
-        log_sql(logger=logging.getLogger("sqlbuild.adapter.sqlite"), sql=sql)
+        log_sql(logger=_LOGGER, sql=sql)
         removed: tuple[str, ...]
         added: tuple[str, ...]
         removed, added = relation_changes(sql)
@@ -2443,6 +2445,11 @@ class SqliteAdapter(
 
     def requires_derived_table_aliases(self) -> bool:
         return False
+
+    def render_seed_column_type(self, column_type: str) -> str:
+        """Seed columns load as their declared type."""
+
+        return column_type
 
     def render_set_difference_operator(self) -> str:
         return "EXCEPT"

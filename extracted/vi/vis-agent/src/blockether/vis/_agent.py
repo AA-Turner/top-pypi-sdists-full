@@ -24,6 +24,7 @@ from blockether.vis._backend._streams import (
 from blockether.vis._backend._transport import (
     _TURN_SETTLED_STATUSES,
     Event,
+    Response,
     _duration,
     _field,
 )
@@ -73,7 +74,14 @@ def _gone(error: errors.GatewayError) -> bool:
     return error.status == 410 and error.code == "client_call_gone"
 
 
-def _pump(client: Client, sid: str) -> None:
+def _result_too_large(error: errors.GatewayError) -> bool:
+    return error.status == 413 and error.code == "client_call_result_limit"
+
+
+_CALL_RESULT = "/v1/sessions/:sid/client-calls/:call_id/result"
+
+
+def _pump(client: Client, sid: str, pending: Response | None = None) -> None:
     extensions = client._backend._client_extensions.get(sid)
     if extensions is None or extensions._draining:
         return
@@ -81,21 +89,38 @@ def _pump(client: Client, sid: str) -> None:
     try:
         with client.bind(session=sid):
             binding = _binding.get("sync")
-            for call in _calls(client.routes.get_session_client_calls(sid)):
+            wire = (
+                pending.json()
+                if pending is not None
+                else client.routes.get_session_client_calls(sid)
+            )
+            for call in _calls(wire):
                 with _callback(binding, extensions, call):
                     receipt = extensions.dispatch(call)
+                path = {"sid": sid, "call_id": call["id"]}
                 try:
-                    client.routes.post_session_client_call_result(
-                        sid, call["id"], body=receipt
+                    client._backend.request(
+                        "POST", _CALL_RESULT, path=path, body=receipt
                     )
                 except errors.GatewayError as error:
-                    if not _gone(error):
+                    if _result_too_large(error):
+                        bounded = extensions._replace_oversized_receipt(call["id"])
+                        try:
+                            client._backend.request(
+                                "POST", _CALL_RESULT, path=path, body=bounded
+                            )
+                        except errors.GatewayError as retry:
+                            if not _gone(retry):
+                                raise
+                    elif not _gone(error):
                         raise
     finally:
         extensions._draining = False
 
 
-async def _apump(client: AsyncClient, sid: str) -> None:
+async def _apump(
+    client: AsyncClient, sid: str, pending: Response | None = None
+) -> None:
     extensions = client._backend._client_extensions.get(sid)
     if extensions is None or extensions._draining:
         return
@@ -103,15 +128,30 @@ async def _apump(client: AsyncClient, sid: str) -> None:
     try:
         async with client.bind(session=sid):
             binding = _binding.get("async")
-            for call in _calls(await client.routes.get_session_client_calls(sid)):
+            wire = (
+                pending.json()
+                if pending is not None
+                else await client.routes.get_session_client_calls(sid)
+            )
+            for call in _calls(wire):
                 with _callback(binding, extensions, call):
                     receipt = await extensions.adispatch(call)
+                path = {"sid": sid, "call_id": call["id"]}
                 try:
-                    await client.routes.post_session_client_call_result(
-                        sid, call["id"], body=receipt
+                    await client._backend.arequest(
+                        "POST", _CALL_RESULT, path=path, body=receipt
                     )
                 except errors.GatewayError as error:
-                    if not _gone(error):
+                    if _result_too_large(error):
+                        bounded = extensions._replace_oversized_receipt(call["id"])
+                        try:
+                            await client._backend.arequest(
+                                "POST", _CALL_RESULT, path=path, body=bounded
+                            )
+                        except errors.GatewayError as retry:
+                            if not _gone(retry):
+                                raise
+                    elif not _gone(error):
                         raise
     finally:
         extensions._draining = False
@@ -306,8 +346,6 @@ class _Agent(Generic[_Client, _Session]):
         provider: str | None,
         model: str | None,
     ) -> None:
-        if (provider is None) != (model is None):
-            raise ValueError("provider and model must be given together")
         if client is not None and not isinstance(client, self._client_class):
             raise TypeError(f"client must be a {self._client_class.__name__}")
         self._extensions = ClientExtensions(extensions)
@@ -329,7 +367,13 @@ class _Agent(Generic[_Client, _Session]):
         if tools is not None:
             self._options["tools"] = list(tools)
         if provider is not None:
-            self._options.update(provider=provider, model=model)
+            self._options["provider"] = provider
+        if model is not None:
+            self._options["model"] = model
+        if self._extensions.manifest:
+            self._options["client_extensions"] = {
+                "extensions": self._extensions.manifest
+            }
         self._closed = False
         self._session = None
 
@@ -337,6 +381,13 @@ class _Agent(Generic[_Client, _Session]):
         if self._session is not None:
             self.client._backend._client_extensions.pop(self._session.id, None)
         self._extensions.clear()
+
+    @staticmethod
+    def _require_client_extensions(enabled: bool) -> None:
+        if not enabled:
+            raise errors.NotSupported(
+                "this gateway does not support client extensions on session creation"
+            )
 
     def _record(self, cls: type[_Session], raw: Any) -> _Session:
         ident = _field(raw, "id", str)
@@ -368,15 +419,20 @@ class Agent(_Agent[Client, Session]):
             raise errors.TransportError("agent is closed")
         if self._session is None:
             try:
+                if self._extensions.manifest:
+                    features = self.client.connect()._backend._protocol_features
+                    flag = "session_create_client_extensions"
+                    self._require_client_extensions(
+                        self.client.routes.get_capabilities().get(flag) is True
+                        if features is None
+                        else flag in features
+                    )
                 raw = self.client.routes.post_sessions(
                     body=self._options,
                     timeout=self.client._backend.session_timeout(None),
                 )
                 self._session = self._record(Session, raw)
                 if self._extensions.manifest:
-                    self.client.routes.put_session_client_extensions(
-                        self._session.id, body={"extensions": self._extensions.manifest}
-                    )
                     self.client._backend._client_extensions[self._session.id] = (
                         self._extensions
                     )
@@ -504,16 +560,22 @@ class AsyncAgent(_Agent[AsyncClient, aio.Session]):
                     routes: Any = (
                         self.client.routes
                     )  # Async methods are generated from Routes.
+                    if self._extensions.manifest:
+                        features = (
+                            await self.client.connect()
+                        )._backend._protocol_features
+                        flag = "session_create_client_extensions"
+                        self._require_client_extensions(
+                            (await routes.get_capabilities()).get(flag) is True
+                            if features is None
+                            else flag in features
+                        )
                     raw = await routes.post_sessions(
                         body=self._options,
                         timeout=self.client._backend.session_timeout(None),
                     )
                     self._session = self._record(aio.Session, raw)
                     if self._extensions.manifest:
-                        await routes.put_session_client_extensions(
-                            self._session.id,
-                            body={"extensions": self._extensions.manifest},
-                        )
                         self.client._backend._client_extensions[self._session.id] = (
                             self._extensions
                         )

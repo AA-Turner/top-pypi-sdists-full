@@ -48,7 +48,8 @@ class TestSensitiveDataPlane(unittest.TestCase):
                     gen_ai_enabled = True, 
                     discovery_source_test = True, 
                     onboarding_analysis = True, 
-                    agent_task_sync = True, ),
+                    agent_task_sync = True, 
+                    gcp_project_exclusions = True, ),
                 client_id = '',
                 client_secret = ''
             )
@@ -67,7 +68,8 @@ class TestSensitiveDataPlane(unittest.TestCase):
                     gen_ai_enabled = True, 
                     discovery_source_test = True, 
                     onboarding_analysis = True, 
-                    agent_task_sync = True, ),
+                    agent_task_sync = True, 
+                    gcp_project_exclusions = True, ),
                 client_id = '',
                 client_secret = '',
         )

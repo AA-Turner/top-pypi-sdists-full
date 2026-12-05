@@ -6,7 +6,7 @@ from __future__ import annotations
 import importlib
 
 # Loaded now, in dependency order; names are served live below, so a patch on a piece reaches every caller.
-from . import outcomes, transport, sender, analytics, context, throttle, events, crash  # noqa: F401
+from . import outcomes, transport, envelope, sender, analytics, context, throttle, events, crash  # noqa: F401
 
 #: Every name the front door serves -> the piece that defines it.
 _HOMES = {
@@ -34,6 +34,13 @@ _HOMES = {
     "PrivateUvReason": "outcomes",
     # transport
     "_post_batch": "transport",
+    # envelope
+    "INTERNAL_ENV": "envelope",
+    "get_os_name": "envelope",
+    "get_arch": "envelope",
+    "is_internal_env": "envelope",
+    "is_internal_email": "envelope",
+    "get_install_props": "envelope",
     # sender
     "FLUSH_TIMEOUT_S": "sender",
     "QUEUE_MAX": "sender",
@@ -56,10 +63,12 @@ _HOMES = {
     "track": "analytics",
     "hold_stamp": "analytics",
     "add_stamp": "analytics",
+    "get_stamp": "analytics",
     "_current": "analytics",
     # context
     "_ORIGIN_SESSION": "context",
     "origin_stamp": "context",
+    "ORIGIN_INSTALL_KEYS": "context",
     "job_context": "context",
     "outbox_context": "context",
     "detached_context": "context",
@@ -152,6 +161,10 @@ _HOMES = {
     "EVENT_AGENT_INSTALL_UPDATED": "events",
     "EVENT_IMPORT_FOLDERS_SUGGESTED": "events",
     "EVENT_REPAIR_FINISHED": "events",
+    "EVENT_IMPORT_QUESTION_SHOWN": "events",
+    "EVENT_IMPORT_REVIEW_REFUSED": "events",
+    "EVENT_AGENT_INSTALL_GPUS_CHOICE": "events",
+    "EVENT_AGENT_INSTALL_FEEDBACK_SENT": "events",
     # crash
     "_FRAME_BASE": "crash",
     "_posthog_frames": "crash",

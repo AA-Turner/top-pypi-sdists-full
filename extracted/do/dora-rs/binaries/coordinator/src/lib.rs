@@ -35,8 +35,6 @@ use std::{
 };
 use tokio_stream::wrappers::ReceiverStream;
 
-const FALLBACK_REPLAY_BACKOFF: Duration = Duration::from_secs(5);
-
 /// Cap on the in-memory archived-dataflow history. Mirrors the local constant
 /// used by the `DataflowFinishedOnDaemon` teardown path; lifted to module
 /// scope so the spawn-timeout watchdog can use the same cap for archived
@@ -109,7 +107,6 @@ fn build_result_timeout() -> Duration {
     })
 }
 
-pub(crate) mod artifacts;
 mod control;
 mod control_requests;
 mod daemon_events;
@@ -127,10 +124,10 @@ mod spawn_build;
 mod state;
 #[cfg(test)]
 mod tests;
-mod timeout_streak;
 mod topic_debug;
 mod topic_subscriber;
 mod topology;
+mod topology_lane;
 mod traces;
 mod ws_control;
 mod ws_daemon;
@@ -144,21 +141,20 @@ pub(crate) use daemon_liveness::{
     stop_orphaned_dataflow_on_daemon,
 };
 pub(crate) use params::{
-    ensure_delete_param_forward_applied, ensure_set_param_forward_applied,
-    handle_pruned_state_catchup_fallback, replay_persisted_params_for_daemon,
-    schedule_param_replay_for_ready_dataflow,
+    catch_up_daemon_behind_pruned_log, ensure_delete_param_forward_applied,
+    ensure_set_param_forward_applied, schedule_param_replay_for_ready_dataflow,
 };
 pub(crate) use ready_barrier::{
     broadcast_all_nodes_ready, nodes_on_daemon, replay_all_nodes_ready,
 };
 pub(crate) use spawn_build::{
     MAX_BUFFERED_LOG_MESSAGES, buffer_log_message, cap_dataflow_results, check_build_timeouts,
-    check_spawn_timeouts, finalize_build, handle_dataflow_spawn_result,
+    check_spawn_timeouts, fail_pending_spawn, finalize_build, handle_dataflow_spawn_result,
 };
 pub(crate) use topic_debug::{
-    close_topic_subscribers_on_finish, restore_topic_debug_streams_for_daemon,
-    start_topic_debug_stream, stop_topic_debug_stream, topic_debug_enabled,
-    topic_outputs_by_daemon,
+    close_topic_subscribers_on_finish, live_topic_subscriptions,
+    restore_topic_debug_streams_for_daemon, start_topic_debug_stream, stop_topic_debug_stream,
+    topic_publish_output_id,
 };
 pub(crate) use topology::{
     ensure_add_mapping_applied, ensure_add_node_applied, ensure_remove_mapping_applied,
@@ -189,7 +185,8 @@ pub async fn start(
 /// Like [`start`] but allows enabling token authentication.
 ///
 /// When `auth` is `true`, the coordinator generates a random token on startup,
-/// writes it to `~/.config/dora/.dora-token`, and requires all clients to
+/// writes it to `.dora-token` in the working directory and in the user config
+/// directory (see [`dora_message::auth::write_token`]), and requires all clients to
 /// present it via the `Authorization: Bearer <token>` header.
 pub async fn start_with_auth(
     bind: SocketAddr,
@@ -263,14 +260,15 @@ async fn start_with_events(
     span_store: SpanStore,
 ) -> Result<(u16, impl Future<Output = eyre::Result<()>>), eyre::ErrReport> {
     let clock = Arc::new(HLC::default());
-    let artifact_store =
-        Arc::new(artifacts::ArtifactStore::new().wrap_err("failed to create artifact store")?);
 
     let mut tasks = FuturesUnordered::new();
 
     // Setup WS event channel (used by axum WS handlers)
     let (ws_event_tx, ws_event_rx) = tokio::sync::mpsc::channel::<Event>(64);
     let ws_events = ReceiverStream::new(ws_event_rx);
+    // Topic debug frames get their own channel. Like the events above, each
+    // is capped by the daemon socket's 1 MiB message limit.
+    let (topic_debug_tx, topic_debug_rx) = tokio::sync::mpsc::channel::<Event>(64);
 
     // Start WS server
     #[cfg(feature = "metrics")]
@@ -280,25 +278,20 @@ async fn start_with_events(
         // exporter then resolves its target from the OTel-standard
         // `OTEL_EXPORTER_OTLP_ENDPOINT` env vars (defaulting to localhost).
         let endpoint = std::env::var("DORA_OTLP_ENDPOINT").ok();
-        let provider = dora_metrics::init_metrics(endpoint.as_deref())?;
+        let provider = dora_metrics::init_metrics("dora-coordinator", endpoint.as_deref())?;
         opentelemetry::global::set_meter_provider(provider.clone());
         provider
     };
     #[cfg(feature = "metrics")]
     let otel_metrics = otel_metrics::new_shared();
 
-    // DaemonId -> WS peer address, shared with the WS server so the
-    // ResolveMachine reply can carry the target daemon's direct-TCP data
-    // listener address.
-    let daemon_peer_addrs: Arc<
-        std::sync::RwLock<std::collections::HashMap<String, std::net::SocketAddr>>,
-    > = Arc::new(std::sync::RwLock::new(std::collections::HashMap::new()));
+    let daemon_peer_addrs = state::DaemonPeerAddrs::default();
     let (port, ws_shutdown, ws_future) = ws_server::serve(
         bind,
         ws_event_tx.clone(),
+        topic_debug_tx,
         clock.clone(),
         auth_token,
-        artifact_store,
         store.clone(),
         daemon_peer_addrs.clone(),
     )
@@ -311,7 +304,15 @@ async fn start_with_events(
         }
     }));
 
-    let events = (external_events, extra_events, ws_events).merge();
+    // A topic debug frame is only taken when no control event is ready, so a
+    // backlog of frames cannot delay a `dora stop` (dora-rs/dora#3535). A
+    // dataflow's finish can therefore overtake its last frames, which then
+    // find no running dataflow and are dropped, as `dora topic` is lossy anyway.
+    let events = futures::stream::select_with_strategy(
+        (external_events, extra_events, ws_events).merge(),
+        ReceiverStream::new(topic_debug_rx),
+        |_: &mut ()| futures::stream::PollNext::Left,
+    );
 
     let future = async move {
         start_inner(
@@ -351,13 +352,29 @@ pub(crate) struct Coordinator {
     pub(crate) finished_builds: IndexMap<BuildId, CachedResult>,
     pub(crate) running_dataflows: HashMap<DataflowId, RunningDataflow>,
     pub(crate) pending_restarts: HashMap<DataflowId, PendingRestart>,
+    /// Launch contexts of dataflows removed from `running_dataflows` by an
+    /// orphan reclaim, restored when a daemon reconnects and re-reports them
+    /// (see [`state::ReclaimedLaunches`]).
+    pub(crate) reclaimed_launches: state::ReclaimedLaunches,
     pub(crate) dataflow_results: IndexMap<DataflowId, BTreeMap<DaemonId, DataflowDaemonResult>>,
+    /// Finish reports for a dataflow the orphan reclaim left `Recovering`: the
+    /// results of daemons that finished before the reclaim (moved here by
+    /// `begin_orphaned_dataflow_reclaim`) and reports daemons resent after
+    /// reconnecting. Parked here rather than in `dataflow_results` until they
+    /// cover every node the record assigns: readers treat any
+    /// `dataflow_results` entry for a dataflow not in `running_dataflows` as a
+    /// finished dataflow, so a partial one there would make `dora list` /
+    /// `stop` / `clean` act on a dataflow that is still recovering,
+    /// and `cap_dataflow_results` could evict it. See
+    /// `Coordinator::record_resent_finish_report`.
+    pub(crate) resent_finish_reports: HashMap<DataflowId, BTreeMap<DaemonId, DataflowDaemonResult>>,
     pub(crate) archived_dataflows: IndexMap<DataflowId, ArchivedDataflow>,
     pub(crate) daemon_connections: DaemonConnections,
+    /// Node-lifecycle changes in flight or waiting, per dataflow.
+    pub(crate) topology: topology_lane::TopologyLanes,
     pub(crate) clock: Arc<HLC>,
     pub(crate) store: Arc<dyn CoordinatorStore>,
     pub(crate) span_store: SpanStore,
-    pub(crate) daemon_peer_addrs: Arc<std::sync::RwLock<HashMap<String, SocketAddr>>>,
     #[cfg(feature = "metrics")]
     pub(crate) otel_metrics: otel_metrics::SharedMetrics,
     /// Aborts the event stream on `dora down` / Ctrl-C.
@@ -384,18 +401,28 @@ async fn start_inner(
     clock: Arc<HLC>,
     store: Arc<dyn CoordinatorStore>,
     span_store: SpanStore,
-    daemon_peer_addrs: Arc<
-        std::sync::RwLock<std::collections::HashMap<String, std::net::SocketAddr>>,
-    >,
+    daemon_peer_addrs: state::DaemonPeerAddrs,
     #[cfg(feature = "metrics")] otel_metrics: otel_metrics::SharedMetrics,
 ) -> eyre::Result<()> {
     let daemon_heartbeat_interval =
         tokio_stream::wrappers::IntervalStream::new(tokio::time::interval(Duration::from_secs(3)))
             .map(|_| Event::DaemonHeartbeatInterval);
 
+    // Answers to topology changes, reported by the tasks that wait for the
+    // daemons so this loop does not (see `topology_lane`). The event
+    // dispatch below is mirrored by `serial_loop` in
+    // `tests::lifecycle_stall`; keep the two in step.
+    let (topology_tx, topology_rx) = tokio::sync::mpsc::channel::<Event>(64);
+
     // events that should be aborted on `dora down`
-    let (abortable_events, abort_handle) =
-        futures::stream::abortable((events, daemon_heartbeat_interval).merge());
+    let (abortable_events, abort_handle) = futures::stream::abortable(
+        (
+            events,
+            daemon_heartbeat_interval,
+            ReceiverStream::new(topology_rx),
+        )
+            .merge(),
+    );
 
     let mut events = abortable_events;
 
@@ -457,13 +484,15 @@ async fn start_inner(
         finished_builds: IndexMap::new(),
         running_dataflows: HashMap::new(),
         pending_restarts: HashMap::new(),
+        reclaimed_launches: HashMap::new(),
         dataflow_results: IndexMap::new(),
+        resent_finish_reports: HashMap::new(),
         archived_dataflows: IndexMap::new(),
-        daemon_connections: DaemonConnections::default(),
+        daemon_connections: DaemonConnections::with_peer_addrs(daemon_peer_addrs),
+        topology: topology_lane::TopologyLanes::new(topology_tx),
         clock,
         store,
         span_store,
-        daemon_peer_addrs,
         #[cfg(feature = "metrics")]
         otel_metrics,
         abort_handle,
@@ -522,11 +551,12 @@ async fn start_inner(
             }
             Event::NodeMetrics {
                 dataflow_id,
+                daemon_id,
                 metrics,
                 network,
             } => {
                 coordinator
-                    .handle_node_metrics(dataflow_id, metrics, network)
+                    .handle_node_metrics(dataflow_id, daemon_id, metrics, network)
                     .await?
             }
             Event::DataflowBuildResult {
@@ -574,7 +604,20 @@ async fn start_inner(
                     .handle_daemon_node_stopped(daemon_id, dataflow_id, node_id, clean_stop)
                     .await?
             }
+            Event::TopologyReply {
+                dataflow_id,
+                change_id,
+            } => {
+                coordinator
+                    .handle_topology_reply(dataflow_id, change_id)
+                    .await?
+            }
         }
+
+        // Whatever event just ran may have removed a daemon (exit, watchdog,
+        // re-registration): a topology change waiting on it will not be
+        // answered, so fail it now instead of at its timeout.
+        coordinator.fail_topology_changes_of_gone_daemons().await;
 
         // warn if event handling took too long -> the main loop should never be blocked for too long
         let elapsed = start.elapsed();

@@ -310,8 +310,6 @@ class GoogleAdsNamespace:
         format, run dates, impression range, regions, and creative variations as
         clean JSON.
 
-        Price: $0.00118 per request.
-
         Example:
             res = client.google_ads.ad_details(url="https://adstransparency.google.com/advertiser/AR13309761427309854721/creative/CR00826878176251609089")
         """
@@ -330,8 +328,6 @@ class GoogleAdsNamespace:
 
         Search the Google Ads Transparency Center for advertisers by keyword and get
         matching advertiser IDs, regions, and estimated ad counts as clean JSON.
-
-        Price: $0.0011 per request.
 
         Example:
             res = client.google_ads.advertiser_search(query="lululemon")
@@ -352,8 +348,6 @@ class GoogleAdsNamespace:
         List the ads a company is running from the Google Ads Transparency Center by
         domain or advertiser ID (creative ID, format, ad URL, and first/last shown
         dates) with cursor pagination.
-
-        Price: $0.00045 per request.
 
         Example:
             res = client.google_ads.company_ads(domain="lululemon.com")
@@ -400,8 +394,6 @@ class GoogleAdsNamespace:
         20-ad call can take a minute or more; many text ads come back only as an
         image of the ad.
 
-        Price: $0.00006 per request plus $0.00108 per result (maximum $0.0217).
-
         Example:
             res = client.google_ads.search(limit=3, url="https://adstransparency.google.com/?region=US&domain=nike.com")
         """
@@ -429,8 +421,6 @@ class AsyncGoogleAdsNamespace:
         format, run dates, impression range, regions, and creative variations as
         clean JSON.
 
-        Price: $0.00118 per request.
-
         Example:
             res = client.google_ads.ad_details(url="https://adstransparency.google.com/advertiser/AR13309761427309854721/creative/CR00826878176251609089")
         """
@@ -449,8 +439,6 @@ class AsyncGoogleAdsNamespace:
 
         Search the Google Ads Transparency Center for advertisers by keyword and get
         matching advertiser IDs, regions, and estimated ad counts as clean JSON.
-
-        Price: $0.0011 per request.
 
         Example:
             res = client.google_ads.advertiser_search(query="lululemon")
@@ -471,8 +459,6 @@ class AsyncGoogleAdsNamespace:
         List the ads a company is running from the Google Ads Transparency Center by
         domain or advertiser ID (creative ID, format, ad URL, and first/last shown
         dates) with cursor pagination.
-
-        Price: $0.00045 per request.
 
         Example:
             res = client.google_ads.company_ads(domain="lululemon.com")
@@ -518,8 +504,6 @@ class AsyncGoogleAdsNamespace:
         Google publishes them) as clean JSON. Each ad's detail page is read, so a
         20-ad call can take a minute or more; many text ads come back only as an
         image of the ad.
-
-        Price: $0.00006 per request plus $0.00108 per result (maximum $0.0217).
 
         Example:
             res = client.google_ads.search(limit=3, url="https://adstransparency.google.com/?region=US&domain=nike.com")

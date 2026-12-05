@@ -1,16 +1,17 @@
 """Find the numbers of a text: the leftmost longest reading at each position."""
-from functools import lru_cache
+from functools import cache, lru_cache
 
 from linguatag import closest_lang, default_region, standardize_lang
 
 from numtag import digits
 from numtag.digits import Rational
 from numtag.grammar import Grammar, Parse, Pieces
-from numtag.lexicon import CARDINAL_ROLES, LEXICONS, Lexicon, Scale, UnsupportedLanguageError, load
+from numtag.lexicon import (CARDINAL_ROLES, LEXICONS, Lexicon, Scale, UnsupportedLanguageError, load,
+                            writer_block)
 from numtag.lexicon import revision as lexicon_revision
-from numtag.mention import Form, Kind, NumberMention, Part, Reason, Role
+from numtag.mention import DigitRun, Form, Kind, MixedMeasure, NumberMention, Part, Reason, Role
 from numtag.roman import roman_numerals
-from numtag.tokenize import SIGNS, PeriodCues, Token, fold, tokenize
+from numtag.tokenize import SIGNS, SUFFIX_MARK, PeriodCues, Token, fold, tokenize
 
 # A weak number: an article alone before a noun, or a word with a common
 # meaning that is no number. Scores are deterministic, not probabilities.
@@ -36,6 +37,17 @@ def lexicon_name(lang: str) -> str:
     return name
 
 
+def languages() -> tuple[str, ...]:
+    """The name of each lexicon: the languages that ``tag_numbers`` reads."""
+    return LEXICONS
+
+
+@cache
+def writer_languages() -> tuple[str, ...]:
+    """The name of each lexicon that has a writer: the languages that ``spell`` writes."""
+    return tuple(name for name in LEXICONS if writer_block(name) is not None)
+
+
 def revision(lang: str) -> str:
     """The sha256 of the canonical bytes of the lexicon that ``lang`` reads, with its base lexicon
     merged in. It changes when any word or setting of the lexicon changes."""
@@ -58,7 +70,11 @@ def _tokenize(text: str, lexicon: Lexicon) -> list[Token]:
                     compounds=lexicon.compounds, day_month=lexicon.decimal_mark != ".",
                     suffix_fits=lexicon.ordinal_suffix_fits, group_forms=lexicon.group_mark_forms,
                     unspaced=None if lexicon.word_spaces else lexicon.unspaced_words,
-                    unspaced_cues=lexicon.unspaced_cues, cued_numbers=lexicon.cued_numbers)
+                    unspaced_cues=lexicon.unspaced_cues, cued_numbers=lexicon.cued_numbers,
+                    denominator_suffixes=lexicon.denominator_suffixes, suffix_cardinals=lexicon.unaccented_number_words,
+                    suffix_joiner=(lexicon.denominator_suffix_joiner, min(lexicon.joiners, default="")),
+                    halves=lexicon.half_words,
+                    half_units=lexicon.half_units if lexicon.half_unit_hyphen else frozenset())
 
 
 def tag_numbers(text: str, lang: str, *, scale: Scale | None = None) -> list[NumberMention]:
@@ -68,6 +84,9 @@ def tag_numbers(text: str, lang: str, *, scale: Scale | None = None) -> list[Num
     mentions: list[NumberMention] = []
     for run in _runs(tokens, lexicon):
         mentions += _tag_run(text, lexicon, run)
+    # a number that stops before the suffix of its own word is no number: "seisavos" holds no six
+    suffixes = {t.start for t in tokens if not t.is_digits and t.norm.startswith(SUFFIX_MARK)}
+    mentions = [m for m in mentions if m.char_span[1] not in suffixes]
     # "1/0" is a fraction with a zero denominator: it has no value, so its
     # digits give no mention. A chain of slashes ("3/5/2025") is no fraction.
     after_slash = [k > 0 and t.gap == "/" for k, t in enumerate(tokens)] + [False]
@@ -87,6 +106,64 @@ def tag_numbers(text: str, lang: str, *, scale: Scale | None = None) -> list[Num
     for mention in mentions:
         object.__setattr__(mention, "lang", lexicon.lang)  # a frozen mention takes its language here, once
     return mentions
+
+
+def tag_digit_runs(text: str, lang: str) -> list[DigitRun]:
+    """Every run of two or more spoken digits in ``text``, in reading order.
+
+    A digit is a mention of ``tag_numbers`` that is one cardinal word from 0
+    to 9 and no article. Only spaces stand between the digits of a run.
+    """
+    runs: list[DigitRun] = []
+    run: list[NumberMention] = []
+    for mention in tag_numbers(text, lang) + [None]:
+        digit = (mention is not None and mention.kind is Kind.CARDINAL and mention.form is Form.WORDS
+                 and len(mention.value) == 1 and Reason.ARTICLE not in mention.reasons)
+        if digit and run and not text[run[-1].char_span[1]:mention.char_span[0]].strip(" "):
+            run.append(mention)
+            continue
+        if len(run) > 1:
+            start, end = run[0].char_span[0], run[-1].char_span[1]
+            runs.append(DigitRun((start, end), text[start:end], "".join(m.value for m in run), tuple(run)))
+        run = [mention] if digit else []
+    return runs
+
+
+def _rational(value: str) -> Rational:
+    """The exact value of a canonical digit string that is not negative."""
+    if "/" in value:
+        return Rational(*value.split("/"))
+    return Rational.from_decimal(*value.split(".")) if "." in value else Rational(value)
+
+
+def _below_one(value: str) -> bool:
+    fraction = _rational(value)
+    return digits.compare(fraction.numerator, fraction.denominator) < 0
+
+
+def tag_mixed_measures(text: str, lang: str) -> list[MixedMeasure]:
+    """Every whole number, unit word, joiner and fraction below one in ``text``.
+
+    "due centimetri e mezzo" is one measure of 2.5. Exactly two words stand
+    between the two mentions of ``tag_numbers``: the unit and a joiner of the
+    language. The whole number is a cardinal that is not negative.
+    """
+    joiners = load(lexicon_name(lang)).joiners
+    mentions = tag_numbers(text, lang)
+    measures = []
+    for whole, part in zip(mentions, mentions[1:]):
+        between = text[whole.char_span[1]:part.char_span[0]]
+        words = between.split(" ")
+        if (whole.kind is not Kind.CARDINAL or not whole.value.isdigit() or part.kind is not Kind.FRACTION
+                or "-" in part.value or len(words) != 4 or words[0] or words[3] or not words[1].isalpha()
+                or words[2].casefold() not in joiners or not _below_one(part.value)):
+            continue
+        start = whole.char_span[1] + 1
+        span = (whole.char_span[0], part.char_span[1])
+        value = (_rational(whole.value) + _rational(part.value)).canonical()
+        measures.append(MixedMeasure(span, text[span[0]:span[1]], value, words[1], (start, start + len(words[1])),
+                                     (whole, part)))
+    return measures
 
 
 def _slash_fractions(text: str, tokens: list[Token], mentions: list[NumberMention],
@@ -203,7 +280,8 @@ def _tag_run(text: str, lexicon: Lexicon, run: list[Token]) -> list[NumberMentio
             continue
         number_grammar = grammar.unsigned_at(start) if signed else grammar
         parses = [p for p in number_grammar.numbers(start) if _whole_words(number_grammar, run, start, p)
-                  and (not lexicon.joiner_marks_gap or _gaps_marked(lexicon, run[start:p.end])
+                  and (not lexicon.joiner_marks_gap or _fraction_terms_marked(lexicon, run, p)
+                       or _gaps_marked(lexicon, run[start:p.end])
                        or _abbreviated_place(lexicon, run[start:p.end])
                        and _gaps_marked(lexicon, run[start:p.end - 1]))]
         # a number starts and ends at the edges of a word, never inside one
@@ -211,6 +289,13 @@ def _tag_run(text: str, lexicon: Lexicon, run: list[Token]) -> list[NumberMentio
             i += 1
             continue
         best = max(parses, key=lambda p: p.end)
+        # a cued word beside a denominator-first particle is a number only inside the whole fraction
+        if best.end == start + 1 and run[start].norm in lexicon.cued_numbers \
+                and (number_grammar.particle_end(best.end) is not None
+                     or any(number_grammar.particle_end(start - len(p)) == start
+                            for p in lexicon.denominator_first_particles if len(p) <= start)):
+            i += 1
+            continue
         if not negative and (_percent_word(lexicon, run, start, best, number_end)
                              or _not_a_single(lexicon, run, start, best)
                              # "öt hét" is five weeks: right after a sure cardinal, a word
@@ -354,6 +439,12 @@ def _scale_exponents(lexicon: Lexicon) -> list[int]:
     return _SCALE_EXPONENTS[id(lexicon)][1]
 
 
+def _fraction_terms_marked(lexicon: Lexicon, run: list[Token], parse: Parse) -> bool:
+    """True for a fraction whose denominator and count each mark their gaps: zh "一百分之一"."""
+    return any(role == Role.DENOMINATOR for role, *_ in parse.parts) \
+        and all(_gaps_marked(lexicon, run[start:end]) for _, start, end, _ in parse.parts)
+
+
 def _gaps_marked(lexicon: Lexicon, words: list[Token]) -> bool:
     """True when a joiner stands at each skipped place: zh "一百零五" is 105,
     and "一百五" is no 105. A place word multiplies the digit before it, or 1,
@@ -416,7 +507,7 @@ def _kind(lexicon: Lexicon, tokens: list[Token], parse: Parse) -> Kind:
     a half ("2,5 milhões", "dois vírgula zero"). A value that is not whole is
     decimal when the words use a decimal mark, else a fraction. A whole
     value whose last word is an ordinal form is ordinal ("kahdeskymmenes")."""
-    if parse.kind == Kind.ORDINAL:
+    if parse.kind in (Kind.ORDINAL, Kind.FRACTION):  # "百分之百" is a fraction of value 1
         return parse.kind
     if parse.value.is_whole():
         return Kind.ORDINAL if _ordinal_word(lexicon, tokens) else Kind.CARDINAL

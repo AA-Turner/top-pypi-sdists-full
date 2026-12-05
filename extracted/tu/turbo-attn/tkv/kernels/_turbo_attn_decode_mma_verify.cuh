@@ -74,6 +74,35 @@ __host__ __device__ constexpr int tq_verify_mma_head_groups()
 {
     return (BDY + tq_mma::kHeads - 1) / tq_mma::kHeads;
 }
+// Row packing (TQ_VERIFY_PACK). A KV head with fewer than eight query heads
+// leaves the rest of the mma's eight columns as zero padding, and a column is
+// independent of its neighbours: its Q fragments carry their own scale, its
+// scores, running max and sum and its O column never mix with another's. So
+// the block's (row, head) pairs fill the columns in order, slot c holding head
+// c % BDY of row c / BDY, and a unit is eight consecutive slots rather than
+// one row: two rows of a three-head group are one warp per token group, the
+// single-token launch's shape, against the same staged K/V sub-tile.
+#ifndef TQ_VERIFY_PACK
+#define TQ_VERIFY_PACK 0
+#endif
+__host__ __device__ constexpr bool tq_verify_mma_pack()
+{
+    return TQ_VERIFY_PACK && BDY < tq_mma::kHeads;
+}
+// The (row of the CTA, head of the KV head) a column slot of the CTA holds,
+// slot = unit * 8 + column; `ok` is false on a padding column.
+struct TqVerifySlot { int row, head; bool ok; };
+__host__ __device__ constexpr TqVerifySlot tq_verify_mma_slot(int slot)
+{
+    if (tq_verify_mma_pack())
+    {
+        const bool ok = slot < MTP_ROW_TILE * BDY;
+        return {ok ? slot / BDY : MTP_ROW_TILE - 1, slot % BDY, ok};
+    }
+    const int u = slot / tq_mma::kHeads, hg = tq_verify_mma_head_groups();
+    const int head = (u % hg) * tq_mma::kHeads + slot % tq_mma::kHeads;
+    return {u / hg, head, head < BDY};
+}
 // State units per CTA of the verify body: a warp per (row, head group).
 // (Two rows per warp on the mma's M -- S = Q K^T with K the B operand --
 // loads each fragment once for both and needs no score transpose, but
@@ -81,11 +110,26 @@ __host__ __device__ constexpr int tq_verify_mma_head_groups()
 // at block_m 8 and slower at 2.)
 __host__ __device__ constexpr int tq_verify_mma_groups()
 {
+    if (tq_verify_mma_pack())
+        return (MTP_ROW_TILE * BDY + tq_mma::kHeads - 1) / tq_mma::kHeads;
     return MTP_ROW_TILE * tq_verify_mma_head_groups();
+}
+// Staging warps per token group (TQ_VERIFY_STAGE_WARPS). The warps of a token group dequantise its
+// sub-tile together, each its share of the 16 rows, so a block whose rows pack into few units would
+// stage with few warps. Staging and state are separate jobs: the group keeps this many warps for the
+// staging, and only the first tq_verify_mma_groups() of them hold a unit and run the mma against the
+// staged tile; the rest idle through it. 0: the units stage alone.
+#ifndef TQ_VERIFY_STAGE_WARPS
+#define TQ_VERIFY_STAGE_WARPS 0
+#endif
+__host__ __device__ constexpr int tq_verify_mma_stage_units()
+{
+    return TQ_VERIFY_STAGE_WARPS > tq_verify_mma_groups() ? TQ_VERIFY_STAGE_WARPS
+                                                          : tq_verify_mma_groups();
 }
 __host__ __device__ constexpr int tq_verify_mma_block_size()
 {
-    return BDX * tq_decode_mma_warps() * tq_verify_mma_groups();
+    return BDX * tq_decode_mma_warps() * tq_verify_mma_stage_units();
 }
 
 // Dynamic SMEM ahead of the codec tables: per token group, the K and the V
@@ -147,11 +191,13 @@ __device__ __forceinline__ void tq_verify_mma_cta(
     using namespace tq_mma;
     constexpr int kWarps = tq_decode_mma_warps();  // token groups
     constexpr int kG = tq_verify_mma_groups();     // state units (row, head group)
+    constexpr int kS = tq_verify_mma_stage_units();  // warps of a token group; the first kG hold units
     constexpr int kHG = tq_verify_mma_head_groups();
     constexpr int kRows = OutputPolicy::M;         // rows this CTA owns
-    // Heads a unit writes: the KV head's own under one group, else eight
-    // (the last group's padded heads are skipped).
-    constexpr int kHU = kHG == 1 ? BDY : kHeads;
+    // Columns a unit writes: the KV head's own under one group, else all
+    // eight (padding columns are skipped).
+    constexpr bool kPack = tq_verify_mma_pack();
+    constexpr int kHU = (kHG == 1 && !kPack) ? BDY : kHeads;
     constexpr int kBlock = tq_verify_mma_block_size();
     constexpr int D = HEAD_DIM_V;
     constexpr int kStride = D + kRowPad;
@@ -167,15 +213,21 @@ __device__ __forceinline__ void tq_verify_mma_cta(
     constexpr int kORowsPerRound = kKvBytes / (kWarps * kHeads * kOStride * 4);
     static_assert(kQRowsPerRound >= 1 && kORowsPerRound >= 1,
                   "Q prologue / merge rows must fit the staging SMEM");
-    static_assert(kWarps <= 8 && kWarps * kG <= 32, "named barriers 1..8, 1024 threads");
+    static_assert(kWarps <= 8 && kWarps * kS <= 32, "named barriers 1..8, 1024 threads");
 
     const int tx = threadIdx.x;
     const int wid = threadIdx.y;
     const int w = wid % kWarps;   // token group
-    const int u = wid / kWarps;   // state unit: row u / kHG, head group u % kHG
-    const int r_u = u / kHG;                // its row
-    const int hb_u = (u % kHG) * kHeads;    // its first head within the KV head
+    const int u = wid / kWarps;   // warp of the token group; a state unit (eight column slots) below kG
+    const bool has_unit = u < kG;
     const int g = tx >> 2;
+    // This lane's column: its row of the CTA and head of the KV head (a staging-only warp reads
+    // unit 0's, and never uses them).
+    const TqVerifySlot sl = tq_verify_mma_slot((has_unit ? u : 0) * kHeads + g);
+    const int r_l = sl.row, h_l = sl.head;
+    // The rows the unit's columns span (one row unless packed).
+    const int r_first = tq_verify_mma_slot((has_unit ? u : 0) * kHeads).row;
+    const int r_last = tq_verify_mma_slot((has_unit ? u : 0) * kHeads + kHeads - 1).row;
     const int qd = tx & 3;
     const int tid = wid * BDX + tx;
 
@@ -225,7 +277,7 @@ __device__ __forceinline__ void tq_verify_mma_cta(
     float* codec_smem = reinterpret_cast<float*>(smem_raw + kKvBytes);
     Loader::template load_codec_smem<K_BIT_WIDTH, V_BIT_WIDTH>(codec_smem, lt, tid, kBlock);
 
-    static_assert(kRows == MTP_ROW_TILE && kG == kRows * kHG,
+    static_assert(kRows == MTP_ROW_TILE && kG == tq_verify_mma_groups(),
                   "the dynamic SMEM carve is sized by MTP_ROW_TILE rows' units");
     static_assert(tq_verify_mma_codec_bytes() % 16 == 0 && tq_verify_mma_qf_bytes() % 16 == 0
                   && (kScratchFloats * sizeof(float)) % 16 == 0,
@@ -260,11 +312,12 @@ __device__ __forceinline__ void tq_verify_mma_cta(
             const int nu = min(kQRowsPerRound, kG - u0);
             for (int i = tid; i < nu * kHeads * D; i += kBlock) {
                 const int uu = i / (kHeads * D), d = i % D;
-                const int h = ((u0 + uu) % kHG) * kHeads + (i / D) % kHeads;
+                const TqVerifySlot qs = tq_verify_mma_slot((u0 + uu) * kHeads + (i / D) % kHeads);
+                const int h = qs.head;
                 const TqIoDtype* q_row = q + batch_idx * q_stride_seq
-                    + (row_off + (u0 + uu) / kHG) * q_stride_tok + (head0 + h) * q_stride_h;
+                    + (row_off + qs.row) * q_stride_tok + (head0 + h) * q_stride_h;
                 float v;
-                if (h >= BDY)
+                if (!qs.ok)
                     v = 0.0f;
                 else if constexpr (LOGICAL_HEAD_DIM == HEAD_DIM_V || TQ_FUSE_OSCAR_Q)
                     v = tq_elem2float(q_row[d]);
@@ -281,11 +334,14 @@ __device__ __forceinline__ void tq_verify_mma_cta(
         }
     };
 
-    // The unit's row window [lo_r, causal_r) and its running state.
+    // This column's row window [lo_r, causal_r) and its running state, and
+    // the span of the unit's rows' windows (which sub-tiles the warp scores).
     float o[kMBlocks][4];
     float m_run = -1e30f, d_run = 0.0f;
-    const int row_hi = block_causal + row_off + r_u;
+    const int row_hi = block_causal + row_off + r_l;
     const int row_lo = RangePolicy::row_lo_for(row_hi, sliding_window);
+    const int unit_lo = RangePolicy::row_lo_for(block_causal + row_off + r_first, sliding_window);
+    const int unit_hi = block_causal + row_off + r_last;
     #pragma unroll
     for (int mb = 0; mb < kMBlocks; ++mb) o[mb][0] = o[mb][1] = o[mb][2] = o[mb][3] = 0.0f;
     // Rows of the whole CTA: which sub-tiles anyone needs (group-uniform).
@@ -306,32 +362,41 @@ __device__ __forceinline__ void tq_verify_mma_cta(
     __half* k_sub = reinterpret_cast<__half*>(smem_raw + w * tq_verify_mma_group_bytes());
     __half* v_sub = k_sub + kSub * kStride;
     uint8_t* ring = reinterpret_cast<uint8_t*>(v_sub + kSub * kStride);
-    float* scratch = &s_s[wid][0];
+    float* scratch = &s_s[has_unit ? wid : 0][0];
 
     // The token group's warps only: a named barrier per group (0 is
     // __syncthreads), or the warp itself when the group is one warp.
     auto group_sync = [&]() {
-        if constexpr (kG == 1) {
+        if constexpr (kS == 1) {
             __syncwarp();
         } else {
-            asm volatile("bar.sync %0, %1;" :: "r"(1 + w), "r"(kG * BDX) : "memory");
+            asm volatile("bar.sync %0, %1;" :: "r"(1 + w), "r"(kS * BDX) : "memory");
         }
     };
 
     // This warp's unit (unless only CTA row `only` is asked for) against the
     // staged sub-tile at t0, restricted to [lo, hi) (the walk or the ring
     // zone).
+    // A warp scores a sub-tile when any of its rows reads it (warp-uniform:
+    // the helpers shuffle and share scratch across the warp). A column whose
+    // row does not read it takes an empty `live`: no max, P = 0 and a
+    // rescale of exactly 1, which leaves its (m, d, O) bit for bit.
     auto compute = [&](int t0, int lo, int hi, int only = -1) {
-        if (only >= 0 && r_u != only) return;
-        const unsigned live = range_bits(t0, max(lo, row_lo), min(hi, row_hi));
-        if (live) {
+        if (!has_unit) return;
+        if (only >= 0 && (only < r_first || only > r_last)) return;
+        const int a_lo = only >= 0 ? RangePolicy::row_lo_for(block_causal + row_off + only,
+                                                             sliding_window) : unit_lo;
+        const int a_hi = only >= 0 ? block_causal + row_off + only : unit_hi;
+        if (range_bits(t0, max(lo, a_lo), min(hi, a_hi))) {
+            const unsigned live = (only >= 0 && r_l != only)
+                ? 0u : range_bits(t0, max(lo, row_lo), min(hi, row_hi));
             float s[4];
             scores<D, 1>(k_sub, kStride, s_qf[u], scratch, q_unscale, s);
             // Row r of the block is the token at block_causal + row_off + r - 1.
             score_mod4(s,
-                       tq_score_mod_at(sm_base, block_causal + row_off + r_u - 1,
-                                       batch_idx * M_TOTAL + row_off + r_u),
-                       head0 + hb_u + g, hb_u + g < BDY, t0);
+                       tq_score_mod_at(sm_base, block_causal + row_off + r_l - 1,
+                                       batch_idx * M_TOTAL + row_off + r_l),
+                       head0 + h_l, sl.ok, t0);
             const PFrag pf = softmax_tile(s, live, m_run, d_run);
             accumulate_pv<D>(v_sub, kStride, pf, o);
         }
@@ -353,7 +418,7 @@ __device__ __forceinline__ void tq_verify_mma_cta(
         const int s0 = (lo / kSub) * kSub;
         return s0 + ((w - (s0 / kSub) % kWarps + kWarps) % kWarps) * kSub;
     };
-    // All lanes of the group issue a row's copies: 2 * kG lanes per row.
+    // All lanes of the group issue a row's copies: 2 * kS lanes per row.
     auto issue = [&](int t0, int stage_i) {
         const int r = tx >> 1;
         const int t = t0 + r;
@@ -363,14 +428,14 @@ __device__ __forceinline__ void tq_verify_mma_cta(
         Loader::template issue_async_row<K_BIT_WIDTH, V_BIT_WIDTH, VEC_SIZE>(
             ring + stage_i * kStageBytes + r * kRowB,
             cache + tq_slot_offset(pidx, page_stride, entry, token_stride),
-            entry, kv_head_idx, u * 2 + (tx & 1), 2 * kG, lt);
+            entry, kv_head_idx, u * 2 + (tx & 1), 2 * kS, lt);
     };
     // This warp's share of a landed sub-tile's rows, K and V; rows outside
     // [walk_lo, walk_hi) are zero.
     auto stage = [&](int t0, int stage_i) {
         const uint8_t* st = ring + stage_i * kStageBytes;
         #pragma unroll
-        for (int r = u; r < kSub; r += kG) {
+        for (int r = u; r < kSub; r += kS) {
             const int t = t0 + r;
             __half* kr = k_sub + r * kStride;
             __half* vr = v_sub + r * kStride;
@@ -422,7 +487,7 @@ __device__ __forceinline__ void tq_verify_mma_cta(
         // This warp's share of the sub-tile at t0, the ring read from `th`.
         auto stage_zone = [&](int t0, int th) {
             #pragma unroll 1
-            for (int r = u; r < kSub; r += kG) {
+            for (int r = u; r < kSub; r += kS) {
                 const int t = t0 + r;
                 __half* kr = k_sub + r * kStride;
                 __half* vr = v_sub + r * kStride;
@@ -486,25 +551,26 @@ __device__ __forceinline__ void tq_verify_mma_cta(
     };
     const float dq = quad_sum(d_run);
     if constexpr (kWarps == 1) {
+        if (!has_unit) return;
         // Lane-strided row: position (dim % VEC) * 32 + dim / VEC.
         #pragma unroll
         for (int mb = 0; mb < kMBlocks; ++mb) {
             #pragma unroll
             for (int i = 0; i < 4; ++i) {
                 const int dim = mb * 16 + g + (i >> 1) * 8;
-                const int h = hb_u + 2 * qd + (i & 1);
-                if (h < BDY)
-                    partial_o[o_at(r_u, h) + (dim % VEC_SIZE) * BDX + dim / VEC_SIZE] =
+                const TqVerifySlot os = tq_verify_mma_slot(u * kHeads + 2 * qd + (i & 1));
+                if (os.ok)
+                    partial_o[o_at(os.row, os.head) + (dim % VEC_SIZE) * BDX + dim / VEC_SIZE] =
                         o[mb][i] * kPUnscale;
             }
         }
-        if (qd == 0 && hb_u + g < BDY) {
-            partial_lse[lse_at(r_u, hb_u + g) + 0] = m_run;
-            partial_lse[lse_at(r_u, hb_u + g) + 1] = dq;
+        if (qd == 0 && sl.ok) {
+            partial_lse[lse_at(r_l, h_l) + 0] = m_run;
+            partial_lse[lse_at(r_l, h_l) + 1] = dq;
         }
         return;
     }
-    if (qd == 0) {
+    if (qd == 0 && has_unit) {
         s_m[w][u][g] = m_run;
         s_d[w][u][g] = dq;
     }
@@ -529,28 +595,28 @@ __device__ __forceinline__ void tq_verify_mma_cta(
         // lane * VEC_SIZE + i (the layout the split reduce reads).
         for (int idx = tid; idx < nu * kHU * D; idx += kBlock) {
             const int uu = idx / (kHU * D), h = (idx / D) % kHU, pos = idx % D;
-            const int hh = ((u0 + uu) % kHG) * kHeads + h;
-            if (hh >= BDY) continue;
+            const TqVerifySlot ms = tq_verify_mma_slot((u0 + uu) * kHeads + h);
+            if (!ms.ok) continue;
             const int dim = (pos % BDX) * VEC_SIZE + pos / BDX;
             float sum = 0.0f;
             #pragma unroll
             for (int ww = 0; ww < kWarps; ++ww)
                 sum += s_o[((uu * kWarps + ww) * kHeads + h) * kOStride + dim];
-            partial_o[o_at((u0 + uu) / kHG, hh) + pos] = sum;
+            partial_o[o_at(ms.row, ms.head) + pos] = sum;
         }
         __syncthreads();
     }
     for (int i = tid; i < kG * kHU; i += kBlock) {
         const int uu = i / kHU, h = i % kHU;
-        const int hh = (uu % kHG) * kHeads + h;
-        if (hh >= BDY) continue;
+        const TqVerifySlot ls = tq_verify_mma_slot(uu * kHeads + h);
+        if (!ls.ok) continue;
         float m = -1e30f;
         #pragma unroll
         for (int ww = 0; ww < kWarps; ++ww) m = fmaxf(m, s_m[ww][uu][h]);
         float d = 0.0f;
         #pragma unroll
         for (int ww = 0; ww < kWarps; ++ww) d = __fmaf_rn(s_d[ww][uu][h], __expf(s_m[ww][uu][h] - m), d);
-        partial_lse[lse_at(uu / kHG, hh) + 0] = m;
-        partial_lse[lse_at(uu / kHG, hh) + 1] = d;
+        partial_lse[lse_at(ls.row, ls.head) + 0] = m;
+        partial_lse[lse_at(ls.row, ls.head) + 1] = d;
     }
 }

@@ -30,8 +30,7 @@ class CredentialRoute:
     """The running server: where it listens, what it answers, and what it received.
 
     ``status`` and ``answer`` are the seal's. ``default_status`` and ``default_answer``
-    are the default route's; a raw ``default_answer`` is sent as is, the way a serve
-    that predates the route answers with its mux's plain-text 404.
+    are the default route's; a raw ``default_answer`` is sent as is.
     """
 
     endpoint: str

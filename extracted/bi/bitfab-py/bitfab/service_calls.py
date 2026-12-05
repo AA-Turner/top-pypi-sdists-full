@@ -10,7 +10,7 @@ from typing import Any
 
 from bitfab.constants import _replay_context, replay_item_is_running
 from bitfab.recorded_states import update_recorded_state
-from bitfab.sandbox import SANDBOX_SESSION_KEY
+from bitfab.sandbox import SANDBOX_SESSION_KEY, seeding_session, seeding_with
 from bitfab.warn_once import warn_once
 
 
@@ -25,6 +25,11 @@ class ServiceCall:
 
 class ServiceCallHeldBackError(RuntimeError):
     pass
+
+
+REPLIES = "replies"
+WHOLE_OBJECTS = "whole objects"
+ACCOUNTS = "account list"
 
 
 _lock = threading.Lock()
@@ -78,6 +83,10 @@ def replaying() -> bool:
     return _replay_context.get() is not None or replay_item_is_running()
 
 
+def holds_back(integration: str) -> bool:
+    return replaying() or seeding_with(integration)
+
+
 def _inside_trace() -> bool:
     from_client = sys.modules.get("bitfab.client")
     return from_client is not None and bool(from_client._get_span_stack())
@@ -87,7 +96,7 @@ def _send_current(**_params: Any) -> Any:
     call = _current.get()
     if call is None:
         raise RuntimeError("Bitfab could not find the service call to send.")
-    if replaying():
+    if holds_back(call.integration):
         raise ServiceCallHeldBackError(
             f"{call.method} was held back during replay so it never reaches the "
             "real service: no sandbox answered it and the original trace has no "
@@ -126,16 +135,38 @@ def recording_client(integration: str) -> Any:
 
 
 def is_recorded(integration: str) -> bool:
-    if _replay_context.get() is not None or replay_item_is_running():
+    if holds_back(integration):
         return True
     return recording_client(integration) is not None
 
 
 def recording_mode(integration: str) -> str | None:
-    if replaying():
+    if holds_back(integration):
         return None
     client = recording_client(integration)
     return getattr(client, "_integration_modes", {}).get(integration)
+
+
+def _sandbox_needs(client: Any, integration: str) -> frozenset[str] | None:
+    needs = getattr(client, "_sandbox_recording_needs", None) or {}
+    return needs.get(integration)
+
+
+def records_part(integration: str, part: str, without_sandbox_setting: bool) -> bool:
+    if holds_back(integration):
+        return False
+    client = recording_client(integration)
+    if client is None:
+        return False
+    needs = _sandbox_needs(client, integration)
+    return without_sandbox_setting if needs is None else part in needs
+
+
+def _withholds_replies(client: Any, integration: str) -> bool:
+    if not _records(client, integration):
+        return True
+    needs = _sandbox_needs(client, integration)
+    return needs is not None and REPLIES not in needs
 
 
 def save_recorded_sandbox_state(
@@ -189,14 +220,22 @@ def run(call: ServiceCall) -> Any:
     elif replay_item_is_running():
         raise held_back_without_replay_context(call.method)
     else:
-        client = recording_client(call.integration)
+        seeding = seeding_session() if seeding_with(call.integration) else None
+        client = (
+            seeding.client
+            if seeding is not None
+            else recording_client(call.integration)
+        )
         if client is None:
             return call.send()
+    withheld = (
+        _withholds_replies(client, call.integration)
+        if replay_ctx is None and not seeding_with(call.integration)
+        else not _records(client, call.integration)
+    )
     tokens = (
         _current.set(call),
-        content_withheld.set(
-            None if _records(client, call.integration) else call.integration
-        ),
+        content_withheld.set(call.integration if withheld else None),
     )
     try:
         return _traced_call(client, call.method)(**call.params)

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: pymzml
-Version: 2.7.1
+Version: 2.7.2
 Summary: high-throughput mzML parsing
 Project-URL: Homepage, https://pymzml.github.io/pymzML
 Project-URL: Issues, https://github.com/pymzml/pymzML/issues
@@ -49,7 +49,7 @@ Requires-Dist: cython; extra == 'test'
 Requires-Dist: numpydoc==1.10.0; extra == 'test'
 Requires-Dist: pytest; extra == 'test'
 Requires-Dist: sphinx; extra == 'test'
-Requires-Dist: sphinx-rtd-theme; extra == 'test'
+Requires-Dist: sphinx-rtd-theme>=3.0; extra == 'test'
 Requires-Dist: tox; extra == 'test'
 Description-Content-Type: text/x-rst
 

@@ -4,15 +4,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-import structlog
 from pydantic import GetCoreSchemaHandler
 from pydantic_core import CoreSchema, core_schema
 
 from mistralai.vibe.harness.app_server import session as harness_session
+from mistralai.vibe.harness.runtime.logging import get_logger
 
 __all__ = ["UnknownValue", "read_value"]
 
-logger = structlog.get_logger(__name__)
+logger = get_logger(__name__)
 
 
 @dataclass(frozen=True, slots=True)

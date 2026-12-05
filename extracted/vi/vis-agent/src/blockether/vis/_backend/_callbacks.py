@@ -5,31 +5,22 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import inspect
-import json
 import threading
 from collections.abc import Awaitable, Callable, Iterable, Mapping
+from dataclasses import fields
 from typing import TYPE_CHECKING, cast
 
 from blockether.vis import _binding, _contracts, _records
 from blockether.vis._declare import Extension, _CompiledExtension
-from blockether.vis._wire import JSONValue
+from blockether.vis._wire import JSONValue, compact_json_bytes
 from blockether.vis.errors import ProtocolError
 
 if TYPE_CHECKING:
     from blockether.vis._types_generated import ClientCallsCallsItem
 
-_MAX_BYTES = 1024 * 1024
+_MAX_BYTES = _contracts.definition("gateway", "client_call_result")["x-vis-max-bytes"]
 _MAX_CALLS = 4096
 _MAX_RECEIPT_BYTES = 16 * 1024 * 1024
-
-
-def _json_text(value: object) -> str:
-    text = json.dumps(
-        value, allow_nan=False, ensure_ascii=True, separators=(",", ":"), sort_keys=True
-    )
-    if len(text.encode("utf-8")) > _MAX_BYTES:
-        raise ValueError("callback payload exceeds 1 MiB")
-    return text
 
 
 def _failure(error: BaseException) -> dict[str, JSONValue]:
@@ -63,7 +54,8 @@ async def _awaited_gate(answer: Awaitable[object]) -> object:
 
 def _gate_answer(answer: object) -> object:
     # `vis.hook.block(reason)` is the refusal of a host gate; text is the short form.
-    if isinstance(answer, Mapping) and answer.get("marker") == "block":
+    block = _contracts.rule("gateway", "hook_block", "properties", "marker", "const")
+    if isinstance(answer, Mapping) and answer.get("marker") == block:
         return str(answer.get("reason") or "Refused by an application gate.")
     return answer
 
@@ -86,58 +78,31 @@ class ClientExtensions:
         self._receipt_bytes = 0
         self._thread = threading.get_ident()
         self._draining = False
-        names, aliases = set(), set()
-        symbol_fields = _contracts.rule(
-            "gateway",
-            "client_extensions",
-            "properties",
-            "extensions",
-            "items",
-            "properties",
-            "symbols",
-            "items",
-            "properties",
-        )
         for extension in self.declarations:
             if not isinstance(extension, _CompiledExtension):
                 raise TypeError("Agent extensions must be Extension declarations")
-            unsupported = [
-                name
-                for name in (
-                    "activation",
-                    "ctx",
-                    "env",
-                    "providers",
-                    "network_filters",
-                    "slash_commands",
-                    "keybindings",
-                    "session_app",
-                    "global_app",
-                    "automations",
-                    "settings",
-                    "grants",
-                )
-                if getattr(extension, name)
-            ]
-            if callable(extension.prompt):
-                unsupported.append("prompt")
-            if any(hook.is_async for hook in extension.op_hooks):
-                unsupported.append("async op_hooks")
-            if any(hook.phase != "before" for hook in extension.op_hooks):
-                unsupported.append("op_hooks with phase 'after'")
-            if unsupported:
-                raise ValueError(
-                    "client extensions do not support host-only fields: "
-                    + ", ".join(unsupported)
-                )
-            if not extension.symbols:
-                raise ValueError(
-                    "client extensions require at least one exported symbol"
-                )
-            if extension.name in names or extension.alias in aliases:
-                raise ValueError("duplicate client extension name or alias")
-            names.add(extension.name)
-            aliases.add(extension.alias)
+            # Send the field names so the gateway can refuse the declaration.
+            # Never send host-only callbacks, secrets, or local configuration.
+            wire_fields = {
+                "name",
+                "description",
+                "alias",
+                "symbols",
+                "op_hooks",
+                "prompt",
+                "prompt_audience",
+                "version",
+                "kind",
+            }
+            host_fields = {
+                field.name: True
+                for field in fields(extension)
+                if field.name not in wire_fields and getattr(extension, field.name)
+            }
+            if any(
+                hook.is_async or hook.phase != "before" for hook in extension.op_hooks
+            ):
+                host_fields["op_hooks"] = True
             symbols = []
             for declaration in extension.symbols:
                 spec = declaration._spec()
@@ -150,68 +115,53 @@ class ClientExtensions:
                     entries = [spec]
                 for item in entries:
                     name = item["name"]
-                    if any(
-                        name == other
-                        or name.startswith(other + ".")
-                        or other.startswith(name + ".")
-                        for other in self._functions
-                    ):
-                        raise ValueError(f"client symbol collision: {name}")
-                    if not item.get("activity"):
-                        raise ValueError(
-                            f"client symbol {name} requires an explicit Activity"
-                        )
-                    self._functions[name] = item["fn"]
-                    self._owners[name] = extension.name
-                    symbols.append(
-                        {
-                            key: value
-                            for key, value in item.items()
-                            if key in symbol_fields
-                        }
-                    )
+                    # Keep each wire declaration. A rejected manifest never installs
+                    # its staged callbacks. Do not overwrite a staged callable.
+                    self._functions.setdefault(name, item["fn"])
+                    self._owners.setdefault(name, extension.name)
+                    tool = {
+                        key: value
+                        for key, value in item.items()
+                        if key not in {"marker", "fn"}
+                    }
+                    # Omit the default. The gateway must refuse an unsupported override.
+                    if tool.get("detachable") is True:
+                        del tool["detachable"]
+                    symbols.append(tool)
             gates = []
             for number, hook in enumerate(extension.op_hooks):
                 # A gate callable is not a tool: the model never sees its name.
                 name = f"vis_gate_{len(self.manifest)}_{number}"
-                if name in self._functions:
-                    raise ValueError(f"client symbol collision: {name}")
-                self._functions[name] = _gate(hook.fn)
-                self._owners[name] = extension.name
+                self._functions.setdefault(name, _gate(hook.fn))
+                self._owners.setdefault(name, extension.name)
                 gates.extend({"op": op, "symbol": name} for op in hook.ops)
             manifest = {
                 "name": extension.name,
                 "description": extension.description,
                 "alias": extension.alias,
                 "symbols": symbols,
+                **host_fields,
             }
             if gates:
                 manifest["gates"] = gates
             for key in ("prompt", "version", "kind"):
                 value = getattr(extension, key)
                 if value is not None:
-                    manifest[key] = value
+                    manifest[key] = True if callable(value) else value
             # Not tied to the prompt: a later prompt update must not change the declaration.
             if extension.prompt_audience != "all":
                 manifest["prompt_audience"] = extension.prompt_audience
             self.manifest.append(manifest)
-        # The gateway schema owns the count of extensions in one manifest.
-        most = _contracts.rule(
-            "gateway", "client_extensions", "properties", "extensions", "maxItems"
-        )
-        if len(self._functions) > 256 or len(self.manifest) > most:
-            raise ValueError(
-                f"client extensions are limited to {most} extensions and 256 symbols"
-            )
-        _json_text({"extensions": self.manifest})
+        # This cap bounds local callback storage, not the gateway manifest.
+        if len(self._functions) > 256:
+            raise ValueError("client extensions can hold at most 256 callbacks")
+        compact_json_bytes({"extensions": self.manifest})
 
     def _check_thread(self) -> None:
         if threading.get_ident() != self._thread:
             raise RuntimeError("client extensions must run on their SDK calling thread")
 
-    def _prepare(
-        self, call: ClientCallsCallsItem
-    ) -> tuple[bytes, dict[str, JSONValue] | None]:
+    def _prepare(self, call: ClientCallsCallsItem) -> tuple[bytes, bytes | None]:
         self._check_thread()
         if (
             not isinstance(call, dict)
@@ -224,7 +174,7 @@ class ClientExtensions:
             or not all(isinstance(key, str) for key in call["kwargs"])
         ):
             raise ProtocolError("invalid client extension call")
-        fingerprint = hashlib.sha256(_json_text(call).encode("utf-8")).digest()
+        fingerprint = hashlib.sha256(compact_json_bytes(call)).digest()
         previous = self._completed.get(call["id"])
         if previous is not None:
             if previous[0] != fingerprint:
@@ -236,8 +186,12 @@ class ClientExtensions:
             len(self._completed) >= _MAX_CALLS
             or self._receipt_bytes >= _MAX_RECEIPT_BYTES
         ):
-            return fingerprint, _failure(
-                RuntimeError("Agent client callback limit reached; create a new Agent")
+            return fingerprint, compact_json_bytes(
+                _failure(
+                    RuntimeError(
+                        "Agent client callback limit reached; create a new Agent"
+                    )
+                )
             )
         return fingerprint, None
 
@@ -246,17 +200,41 @@ class ClientExtensions:
         call: ClientCallsCallsItem,
         fingerprint: bytes,
         result: dict[str, JSONValue],
-    ) -> None:
-        # Retain the receipt before delivery. Never remove an executed ID.
+    ) -> bytes:
+        # Retain the exact receipt bytes before delivery. Never remove an executed ID.
         binding = _binding.current.get()
         if binding is not None and isinstance(binding.call, dict):
             attachments = binding.call.get("_attachments")
             if attachments:
                 result["attachments"] = list(attachments)
-        self._completed[call["id"]] = (fingerprint, result)
-        self._receipt_bytes += len(_json_text(result))
+        try:
+            receipt = compact_json_bytes(result)
+            if len(receipt) > _MAX_BYTES:
+                raise ValueError(f"Callback result exceeds {_MAX_BYTES} bytes")
+        except (TypeError, ValueError) as error:
+            receipt = compact_json_bytes(_failure(error))
+        self._completed[call["id"]] = (fingerprint, receipt)
+        self._receipt_bytes += len(receipt)
+        return receipt
 
-    async def adispatch(self, call: ClientCallsCallsItem) -> dict[str, JSONValue]:
+    def _replace_oversized_receipt(self, ident: str) -> bytes:
+        """Settle a call when an older gateway refuses its result size."""
+        receipt = compact_json_bytes(
+            {
+                "status": "failure",
+                "error": {
+                    "type": "client_call_result_limit",
+                    "message": "The gateway refused the callback result size.",
+                },
+            }
+        )
+        if ident in self._completed:
+            fingerprint, previous = self._completed[ident]
+            self._completed[ident] = (fingerprint, receipt)
+            self._receipt_bytes += len(receipt) - len(previous)
+        return receipt
+
+    async def adispatch(self, call: ClientCallsCallsItem) -> bytes:
         """Invoke a callback in the current async binding, at most once."""
         fingerprint, receipt = self._prepare(call)
         if receipt is not None:
@@ -273,19 +251,17 @@ class ClientExtensions:
                 "status": "success",
                 "result": _records.encode_plain(value),
             }
-            _json_text(result)
         except Exception as error:
             result = _failure(error)
         except BaseException as error:
             self._store(call, fingerprint, _failure(error))
             raise
-        self._store(call, fingerprint, result)
-        return result
+        return self._store(call, fingerprint, result)
 
     def dispatch(
         self,
         call: ClientCallsCallsItem,
-    ) -> dict[str, JSONValue]:
+    ) -> bytes:
         """Invoke a callback in the current sync binding, at most once."""
         fingerprint, receipt = self._prepare(call)
         if receipt is not None:
@@ -314,19 +290,18 @@ class ClientExtensions:
                 "status": "success",
                 "result": _records.encode_plain(value),
             }
-            _json_text(result)
         except Exception as error:
             result = _failure(error)
         except BaseException as error:
             result = _failure(error)
             self._store(call, fingerprint, result)
             raise
-        self._store(call, fingerprint, result)
-        return result
+        return self._store(call, fingerprint, result)
 
     def clear(self) -> None:
         self.declarations = ()
         self.manifest.clear()
         self._functions.clear()
+        self._owners.clear()
         self._completed.clear()
         self._receipt_bytes = 0

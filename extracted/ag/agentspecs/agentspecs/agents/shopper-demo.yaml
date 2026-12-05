@@ -1,16 +1,16 @@
 # Copyright (c) 2025-2026 Datalayer, Inc.
 # Distributed under the terms of the Modified BSD License.
 
-# Agent: the Shopper's public demo, deployed by the datalayer-platform
+# Agent: the Shopper's public demo, deployed by the datalayer-demo
 # account at /apps/shopper-demo and embedded in the home page's Shopper
-# segment, where a visitor without an account talks to it on the anonymous shared
-# runtime.
+# segment, where a visitor without an account talks to it on its own always-on
+# runtime, shared with everyone.
 #
 # The real Shopper searches Shopify's Global Catalog and buys only through the
 # person's Personal Agent Protocol and UCP connections, each purchase
-# approved. This one shops at Datalayer's Online Shop (online-shop.agent.datalayer.ai)
+# approved. This one shops at Datalayer's Online Shop (online-shop-demo.agent.datalayer.ai)
 # over the Personal Agent Protocol, in one shared demo account: its connection
-# is its owner's (`as: owner`, datalayer-platform signed in once as "Demo visitor"),
+# is its owner's (`as: owner`, datalayer-demo signed in once as "Demo visitor"),
 # reading the catalogue and placing test orders, nothing more. A visitor's
 # Shopper reaches that one company with that one connection; the owner lets
 # the gateway approve its test orders as the agent (the deployment's
@@ -22,7 +22,7 @@
 
 schema: agent/v1
 id: shopper-demo
-version: 0.0.16
+version: 0.0.17
 name: Shopper Demo
 kind: chat
 description: >-
@@ -48,8 +48,8 @@ protocols: [poppy]
 pap:
   profile: draft-01
   connections:
-    - id: online-shop
-      company: online-shop.agent.datalayer.ai
+    - id: online-shop-demo
+      company: online-shop-demo.agent.datalayer.ai
       access: write
       as: owner
       scopes: ["catalog:read", "orders:write"]
@@ -78,7 +78,7 @@ goal: >-
   buying anything.
 system_prompt_append: >-
   This is Datalayer's public demo of the Shopper. You have no payment and no
-  memory here. You buy at one store, the Online Shop (online-shop.agent.datalayer.ai),
+  memory here. You buy at one store, the Online Shop (online-shop-demo.agent.datalayer.ai),
   Datalayer's online shop, over the Personal Agent Protocol, already signed in:
   never sign in, sign out or disconnect. You reach its API with three tools,
   whose names end in pap_read, pap_propose and pap_confirm, and with no other:

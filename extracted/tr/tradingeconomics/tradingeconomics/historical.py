@@ -172,7 +172,6 @@ def getHistoricalData(
     getHistoricalData(country = 'United States', indicator = 'Imports', initDate = '2011-01-01', endDate = '2016-01-01')
     getHistoricalData(country = ['United States', 'china'], indicator = ['Imports','Exports'], initDate = '2011-01-01', endDate = '2016-01-01')
     """
-    fn.setup_ssl_context()
 
     if type(country) is str and type(indicator) is str:
         linkAPI = (
@@ -243,7 +242,6 @@ def getHistoricalRatings(
     getHistoricalRatings(country = 'United States', initDate ='2011-01-01', endDate = '2012-01-01')
 
     """
-    fn.setup_ssl_context()
 
     if country == None:
         linkAPI = "/ratings/historical/"
@@ -291,11 +289,11 @@ def getHistoricalByTicker(
 
     Example
     -------
-            getIndicatorByTicker(ticker = 'USURTOT', output_type = 'df')
+            getHistoricalByTicker(ticker = 'USURTOT', output_type = 'df')
 
-            getIndicatorByTicker(ticker = 'USURTOT', start_date = '2015-03-01', output_type = 'df')
+            getHistoricalByTicker(ticker = 'USURTOT', start_date = '2015-03-01', output_type = 'df')
 
-            getIndicatorByTicker(ticker = 'USURTOT', start_date = '2015-03-01', end_date='2015-09-30', output_type = 'df')
+            getHistoricalByTicker(ticker = 'USURTOT', start_date = '2015-03-01', end_date='2015-09-30', output_type = 'df')
     """
 
     # d is a dictionary used for create the api url

@@ -8,11 +8,14 @@ use super::control::{
 };
 use super::mirror::{
     ingest_graphics_seed, parse_pane_exited_token, parse_viewer_status, seed_reply,
-    split_graphics_seed, MirrorLink, Sink,
+    split_graphics_seed, MirrorLink, MirrorTarget, Sink,
 };
 use super::stream::{spawn_drain, SendKeysWriter};
 use super::upload::{quote_upload_word, MuxUploadPipe};
-use super::{MuxPaneSelector, MuxSessionFactory, ACTIVE_WORKSPACE_SESSION_ID, MUX_REPLY_TIMEOUT};
+use super::{
+    MuxPaneSelector, MuxSessionFactory, ACTIVE_WORKSPACE_SESSION_ID, MUX_CONNECT_DEADLINE,
+    MUX_REPLY_TIMEOUT,
+};
 use crate::mux::{connect_local_stream, LocalStream};
 use crate::streaming::error::StreamingError;
 use crate::streaming::protocol::ServerMessage;
@@ -28,7 +31,7 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 impl MuxSessionFactory {
     /// A factory mirroring panes of the daemon on `socket`.
@@ -39,6 +42,7 @@ impl MuxSessionFactory {
             scrollback: 10_000,
             reply_timeout: MUX_REPLY_TIMEOUT,
             sessions: RwLock::new(HashMap::new()),
+            handshake_lock: Mutex::new(()),
             pipes: RwLock::new(HashMap::new()),
             streaming_server: RwLock::new(None),
         }
@@ -80,6 +84,7 @@ impl MuxSessionFactory {
         session_id: &str,
         writer: &mut LocalStream,
         reader: &MuxLines,
+        timeout: Duration,
     ) -> io::Result<u32> {
         match self.selector {
             MuxPaneSelector::Pane(n) => Ok(n),
@@ -91,12 +96,11 @@ impl MuxSessionFactory {
                     return Ok(n);
                 }
                 if session_id == ACTIVE_WORKSPACE_SESSION_ID {
-                    let (session, pane) =
-                        query_active_workspace_pane(writer, reader, self.reply_timeout)?;
+                    let (session, pane) = query_active_workspace_pane(writer, reader, timeout)?;
                     debug_log_active_workspace(&session, pane);
                     return Ok(pane);
                 }
-                let body = command(writer, reader, "list-panes", self.reply_timeout)?;
+                let body = command(writer, reader, "list-panes", timeout)?;
                 body.iter()
                     .find_map(|l| l.trim().strip_prefix('%').and_then(|n| n.parse().ok()))
                     .ok_or_else(|| io::Error::other("the daemon has no panes"))
@@ -171,6 +175,18 @@ fn log_daemon_skew(session_id: &str, served: Option<&str>) {
     }
 }
 
+/// Whether `err` carries the daemon's unknown-command `%error` for `verb`
+/// (`unknown command: {verb} — ...`, crates/par-mux `command/mod.rs`): the
+/// pre-feature-daemon verdict for capability discovery. `command()` embeds
+/// the parsed reply body in its error text; matching the body — not the
+/// error KIND, which every `%error` reply shares — keeps a real failure of
+/// a verb the daemon does know, a timeout, or a closed connection a real
+/// failure (ARC-002).
+fn is_unknown_command_reply(err: &io::Error, verb: &str) -> bool {
+    err.to_string()
+        .contains(&format!("unknown command: {verb}"))
+}
+
 /// Hand every attach-buffered chunk to the session's output channel.
 ///
 /// `try_send` alone dropped the overflow past the channel's capacity
@@ -211,36 +227,55 @@ impl SessionFactory for MuxSessionFactory {
             ))
         };
         let stream = connect_local_stream(&self.socket).map_err(|e| fail("cannot connect", e))?;
+        // Serialize handshakes (ARC-003): a simultaneous connect to the
+        // same new id re-checks below and joins via the fast path instead
+        // of building a second mirror. This lock is factory-local — the
+        // server's admission lock is NOT held here.
+        let _handshake = self.handshake_lock.lock();
+        if self.sessions.read().contains_key(session_id) {
+            return Err(StreamingError::SessionExists(session_id.to_string()));
+        }
+        // One overall deadline (ARC-003) shared by every daemon round trip
+        // below: each waits at most the remaining time, so the handshake
+        // is bounded once, not per round trip.
+        let deadline = Instant::now() + MUX_CONNECT_DEADLINE;
+        let timeout = || {
+            self.reply_timeout
+                .min(deadline.saturating_duration_since(Instant::now()))
+        };
         let mut writer = stream
             .try_clone()
             .map_err(|e| fail("cannot clone stream", e))?;
         let reader = MuxLines::spawn(stream).map_err(|e| fail("cannot start reader", e))?;
-        let timeout = self.reply_timeout;
 
         // Version exchange first: skew with an older daemon is a supported
         // state, so it degrades to a logged note, never a refusal.
         let daemon_stamp =
-            negotiate_version(&mut writer, &reader, timeout).map_err(|e| fail("version", e))?;
+            negotiate_version(&mut writer, &reader, timeout()).map_err(|e| fail("version", e))?;
         log_daemon_skew(session_id, daemon_stamp.as_deref());
-        let cell_border_reports = match command(&mut writer, &reader, "list-commands", timeout) {
+        // Capability discovery: an unknown-command `%error` is a pre-feature
+        // daemon (the reply body names the verb), not a failure — degrade to
+        // no cell-border reports. Any other error (timeout, closed
+        // connection, a real failure of a verb the daemon does know) still
+        // fails the connect (ARC-002).
+        let cell_border_reports = match command(&mut writer, &reader, "list-commands", timeout()) {
             Ok(lines) => lines.iter().any(|line| {
                 let mut words = line.split_whitespace();
                 words.next() == Some("set-client-cell-borders") && words.any(|w| w == "features")
             }),
-            // Older daemons may not have list-commands at all.
-            Err(err) if err.kind() == io::ErrorKind::Other => false,
+            Err(err) if is_unknown_command_reply(&err, "list-commands") => false,
             Err(err) => return Err(fail("list-commands", err)),
         };
 
         // Any %output these queries race is superseded by the seed below.
         let pane = self
-            .pane_for(session_id, &mut writer, &reader)
+            .pane_for(session_id, &mut writer, &reader, timeout())
             .map_err(|e| fail("cannot select a pane", e))?;
         let info = command(
             &mut writer,
             &reader,
             &format!("pane-info -t %{pane} -M"),
-            timeout,
+            timeout(),
         )
         .map_err(|e| fail("pane-info", e))?;
         let (window, cols, rows) = info
@@ -258,7 +293,7 @@ impl SessionFactory for MuxSessionFactory {
         if info.first().is_some_and(|l| parse_reflow_token(l)) {
             terminal.set_xterm_resize(true);
         }
-        let seed = seed_reply(&mut writer, &reader, pane, timeout)
+        let seed = seed_reply(&mut writer, &reader, pane, timeout())
             .map_err(|e| fail("refresh-client -t", e))?;
         let (screen, seed_graphics) = split_graphics_seed(&seed.0);
         terminal.process(screen.as_bytes());
@@ -281,7 +316,34 @@ impl SessionFactory for MuxSessionFactory {
             follows_active: session_id == ACTIVE_WORKSPACE_SESSION_ID,
             daemon_stamp: crate::mux::handshake::stamp_field(daemon_stamp.as_deref()).to_owned(),
             pane: Arc::new(Mutex::new(pane)),
-            window: Mutex::new(window),
+            target: Mutex::new(MirrorTarget {
+                pane,
+                window,
+                status: info.first().and_then(|line| parse_viewer_status(line)),
+                // The pane-info row just fetched is the lifecycle evidence:
+                // the attached viewer reads the pane's current process state,
+                // including a state the pane reached before this attach.
+                process: {
+                    let (exited, code) =
+                        parse_pane_exited_token(info.first().map(String::as_str).unwrap_or(""))
+                            .unwrap_or((false, None));
+                    let state = ServerMessage::PaneProcessState {
+                        pane_id: format!("%{pane}"),
+                        state: if exited { "exited" } else { "running" }.to_string(),
+                        exit_code: exited.then_some(code).flatten(),
+                    };
+                    if exited {
+                        Some(state)
+                    } else {
+                        None
+                    }
+                },
+                cwd: info.first().and_then(|line| {
+                    let cwd = parse_cwd_token(line)?;
+                    let host = parse_cwdhost_token(line);
+                    Some((cwd, host))
+                }),
+            }),
             terminal: Arc::clone(&terminal),
             writer: Arc::clone(&writer),
             alive: AtomicBool::new(true),
@@ -290,31 +352,7 @@ impl SessionFactory for MuxSessionFactory {
             pending_utf8: Mutex::new(Vec::new()),
             sent_images: Mutex::new(HashSet::new()),
             graphics_panes: Arc::clone(&graphics_panes),
-            status: Mutex::new(info.first().and_then(|line| parse_viewer_status(line))),
-            // The pane-info row just fetched is the lifecycle evidence:
-            // the attached viewer reads the pane's current process state,
-            // including a state the pane reached before this attach.
-            process: Mutex::new({
-                let (exited, code) =
-                    parse_pane_exited_token(info.first().map(String::as_str).unwrap_or(""))
-                        .unwrap_or((false, None));
-                let state = ServerMessage::PaneProcessState {
-                    pane_id: format!("%{pane}"),
-                    state: if exited { "exited" } else { "running" }.to_string(),
-                    exit_code: exited.then_some(code).flatten(),
-                };
-                if exited {
-                    Some(state)
-                } else {
-                    None
-                }
-            }),
             session: RwLock::new(None),
-            cwd: Mutex::new(info.first().and_then(|line| {
-                let cwd = parse_cwd_token(line)?;
-                let host = parse_cwdhost_token(line);
-                Some((cwd, host))
-            })),
             output_fence: Mutex::new(seed.1),
         });
         spawn_drain(
@@ -356,25 +394,29 @@ impl SessionFactory for MuxSessionFactory {
             return Ok(());
         };
         {
-            let status = link.status.lock();
+            // One descriptor guard covers pane-shared state and the three
+            // connect snapshots (ARC-002): the session reads one consistent
+            // pane descriptor instead of four cells that could straddle a
+            // retarget.
+            let target = link.target.lock();
             *link.session.write() = Some(Arc::downgrade(session));
             *session.graphics_panes.write() = Some(Arc::clone(&link.graphics_panes));
             if link.follows_active {
-                *session.connected_pane.write() = Some(Arc::clone(&link.pane));
+                *session.connected_pane.write() = Some(link.shared_pane());
             }
-            if let Some((size, viewers)) = &*status {
+            if let Some((size, viewers)) = &target.status {
                 session.update_mux_status(size.clone(), viewers.clone());
             }
-        }
-        if let Some(process) = link.process.lock().clone() {
-            session.update_pane_process(process);
-        }
-        // The pane's cwd as the daemon knows it: the `Connected.cwd`
-        // fallback for a pane whose mirror has not seen an OSC 7 (card
-        // 01a1ce6a criterion 1). Later cwd changes reach the session
-        // through `record_cwd`.
-        if let Some((cwd, host)) = link.cwd.lock().clone() {
-            session.update_mux_cwd(cwd, host);
+            if let Some(process) = &target.process {
+                session.update_pane_process(process.clone());
+            }
+            // The pane's cwd as the daemon knows it: the `Connected.cwd`
+            // fallback for a pane whose mirror has not seen an OSC 7 (card
+            // 01a1ce6a criterion 1). Later cwd changes reach the session
+            // through `record_cwd`.
+            if let Some((cwd, host)) = &target.cwd {
+                session.update_mux_cwd(cwd.clone(), host.clone());
+            }
         }
         let sender = session.get_output_sender();
         {

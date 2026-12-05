@@ -42,7 +42,7 @@ mod sheets;
 pub mod snapshot;
 mod sources;
 mod structural_runs;
-mod tables;
+pub(crate) mod tables;
 pub(crate) mod virtual_members;
 
 pub(crate) use structural_runs::ShiftedRun;
@@ -585,6 +585,7 @@ pub struct DependencyGraph {
     // Named ranges support
     /// Workbook-scoped named ranges
     named_ranges: FxHashMap<String, NamedRange>,
+    caller_relative_names: FxHashSet<VertexId>,
 
     /// Normalized-key lookup for workbook-scoped names.
     ///
@@ -669,6 +670,10 @@ pub struct DependencyGraph {
     // `spill_cell_to_anchor` is keyed by `CellRef` and uses the tuned hasher
     // for the same reason as `cell_to_vertex`.
     spill_anchor_to_cells: FxHashMap<VertexId, Vec<CellRef>>,
+    /// Monotonic counter bumped whenever any anchor's registered spill extent
+    /// is created, resized, moved, or cleared (used to invalidate cached
+    /// static schedules so `freshness_extent_hints` re-runs on the next pass).
+    spill_extent_epoch: u64,
     /// Single-cell fixed arrays have no spill role or registry entry.
     pub(crate) fixed_single_arrays: FxHashSet<VertexId>,
     pub(crate) fixed_array_shapes: FxHashMap<VertexId, (u32, u32)>,
@@ -1992,6 +1997,7 @@ impl DependencyGraph {
             sheet_reg,
             default_sheet_id,
             named_ranges: FxHashMap::default(),
+            caller_relative_names: FxHashSet::default(),
             named_ranges_lookup: FxHashMap::default(),
             sheet_named_ranges: FxHashMap::default(),
             sheet_named_ranges_lookup: FxHashMap::default(),
@@ -2022,6 +2028,7 @@ impl DependencyGraph {
             #[cfg(any(test, feature = "legacy_oracle"))]
             pk_order: None,
             spill_anchor_to_cells: FxHashMap::default(),
+            spill_extent_epoch: 0,
             fixed_single_arrays: FxHashSet::default(),
             fixed_array_shapes: FxHashMap::default(),
             spill_cell_to_anchor: std::collections::HashMap::with_hasher(CoordBuildHasher),
@@ -3195,24 +3202,33 @@ impl DependencyGraph {
         reference: &mut ReferenceType,
         cell: CellRef,
     ) -> Result<bool, ExcelError> {
-        use formualizer_parse::parser::{SpecialItem, TableSpecifier};
+        use formualizer_parse::parser::{SpecialItem, TableRowSpecifier, TableSpecifier};
 
         let ReferenceType::Table(tref) = reference else {
             return Ok(false);
         };
 
-        // This-row shorthand: parsed as an unnamed table reference with a Combination specifier.
+        // This-row shorthand: parsed as an unnamed table reference with a ThisRow specifier.
         if !tref.name.is_empty() {
             return Ok(false);
         }
 
-        let col_name = match &tref.specifier {
+        enum UnnamedCols<'a> {
+            All,
+            Single(&'a str),
+            Range(&'a str, &'a str),
+        }
+
+        let cols = match &tref.specifier {
+            Some(TableSpecifier::Row(TableRowSpecifier::Current))
+            | Some(TableSpecifier::SpecialItem(SpecialItem::ThisRow)) => UnnamedCols::All,
             Some(TableSpecifier::Combination(parts)) => {
                 let mut saw_this_row = false;
-                let mut col: Option<&str> = None;
+                let mut col: Option<UnnamedCols<'_>> = None;
                 for p in parts {
                     match p.as_ref() {
-                        TableSpecifier::SpecialItem(SpecialItem::ThisRow) => {
+                        TableSpecifier::SpecialItem(SpecialItem::ThisRow)
+                        | TableSpecifier::Row(TableRowSpecifier::Current) => {
                             saw_this_row = true;
                         }
                         TableSpecifier::Column(c) => {
@@ -3222,7 +3238,16 @@ impl DependencyGraph {
                                         .to_string(),
                                 ));
                             }
-                            col = Some(c.as_str());
+                            col = Some(UnnamedCols::Single(c.as_str()));
+                        }
+                        TableSpecifier::ColumnRange(a, b) => {
+                            if col.is_some() {
+                                return Err(ExcelError::new(ExcelErrorKind::NImpl).with_message(
+                                    "This-row structured reference with multiple columns is not supported"
+                                        .to_string(),
+                                ));
+                            }
+                            col = Some(UnnamedCols::Range(a.as_str(), b.as_str()));
                         }
                         other => {
                             return Err(ExcelError::new(ExcelErrorKind::NImpl).with_message(
@@ -3238,11 +3263,7 @@ impl DependencyGraph {
                         "Unnamed structured reference requires a this-row selector".to_string(),
                     ));
                 }
-                col.ok_or_else(|| {
-                    ExcelError::new(ExcelErrorKind::NImpl).with_message(
-                        "This-row structured reference missing column selector".to_string(),
-                    )
-                })?
+                col.unwrap_or(UnnamedCols::All)
             }
             _ => {
                 return Err(ExcelError::new(ExcelErrorKind::NImpl).with_message(
@@ -3281,27 +3302,86 @@ impl DependencyGraph {
             ));
         }
 
-        let Some(idx) = table.col_index(col_name) else {
-            return Err(ExcelError::new(ExcelErrorKind::Ref).with_message(format!(
-                "Unknown table column in this-row reference: {col_name}"
-            )));
-        };
-        let target_col0 = sc0 + (idx as u32);
         let target_row = row0 + 1;
-        let target_col = target_col0 + 1;
-
-        *reference = ReferenceType::Cell {
-            sheet: None,
-            row: target_row,
-            col: target_col,
-            row_abs: true,
-            col_abs: true,
-        };
+        match cols {
+            UnnamedCols::Single(col_name) => {
+                let Some(idx) = table.col_index(col_name) else {
+                    return Err(ExcelError::new(ExcelErrorKind::Ref).with_message(format!(
+                        "Unknown table column in this-row reference: {col_name}"
+                    )));
+                };
+                *reference = ReferenceType::Cell {
+                    sheet: None,
+                    row: target_row,
+                    col: sc0 + (idx as u32) + 1,
+                    row_abs: true,
+                    col_abs: true,
+                };
+            }
+            UnnamedCols::Range(a, b) => {
+                let Some(ai) = table.col_index(a) else {
+                    return Err(ExcelError::new(ExcelErrorKind::Ref)
+                        .with_message(format!("Unknown table column in this-row reference: {a}")));
+                };
+                let Some(bi) = table.col_index(b) else {
+                    return Err(ExcelError::new(ExcelErrorKind::Ref)
+                        .with_message(format!("Unknown table column in this-row reference: {b}")));
+                };
+                let c_start = sc0 + (ai.min(bi) as u32) + 1;
+                let c_end = sc0 + (ai.max(bi) as u32) + 1;
+                *reference = if c_start == c_end {
+                    ReferenceType::Cell {
+                        sheet: None,
+                        row: target_row,
+                        col: c_start,
+                        row_abs: true,
+                        col_abs: true,
+                    }
+                } else {
+                    ReferenceType::Range {
+                        sheet: None,
+                        start_row: Some(target_row),
+                        start_col: Some(c_start),
+                        end_row: Some(target_row),
+                        end_col: Some(c_end),
+                        start_row_abs: true,
+                        start_col_abs: true,
+                        end_row_abs: true,
+                        end_col_abs: true,
+                    }
+                };
+            }
+            UnnamedCols::All => {
+                let c_start = sc0 + 1;
+                let c_end = ec0 + 1;
+                *reference = if c_start == c_end {
+                    ReferenceType::Cell {
+                        sheet: None,
+                        row: target_row,
+                        col: c_start,
+                        row_abs: true,
+                        col_abs: true,
+                    }
+                } else {
+                    ReferenceType::Range {
+                        sheet: None,
+                        start_row: Some(target_row),
+                        start_col: Some(c_start),
+                        end_row: Some(target_row),
+                        end_col: Some(c_end),
+                        start_row_abs: true,
+                        start_col_abs: true,
+                        end_row_abs: true,
+                        end_col_abs: true,
+                    }
+                };
+            }
+        }
 
         Ok(true)
     }
 
-    fn find_table_containing_cell(&self, cell: CellRef) -> Option<&tables::TableEntry> {
+    pub(crate) fn find_table_containing_cell(&self, cell: CellRef) -> Option<&tables::TableEntry> {
         let row0 = cell.coord.row();
         let col0 = cell.coord.col();
 
@@ -5315,8 +5395,17 @@ impl DependencyGraph {
         if owned_cells.is_some() {
             self.spill_intruded_anchors.insert(anchor);
         }
+        let extent_changed = prev_cells != target_cells;
         self.spill_anchor_to_cells.insert(anchor, target_cells);
+        if extent_changed {
+            self.spill_extent_epoch = self.spill_extent_epoch.wrapping_add(1);
+        }
         Ok(())
+    }
+
+    #[inline]
+    pub(crate) fn spill_extent_epoch(&self) -> u64 {
+        self.spill_extent_epoch
     }
 
     /// Only extents intersecting the shifted tail can have stale ownership.
@@ -5776,6 +5865,7 @@ impl DependencyGraph {
         let Some(cells) = self.spill_anchor_to_cells.remove(&anchor) else {
             return Vec::new();
         };
+        self.spill_extent_epoch = self.spill_extent_epoch.wrapping_add(1);
         if !self.spill_intruded_anchors.is_empty() {
             self.spill_intruded_anchors.remove(&anchor);
         }

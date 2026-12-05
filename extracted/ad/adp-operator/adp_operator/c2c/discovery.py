@@ -108,6 +108,8 @@ def _announce_message(
     operator_name: Optional[str],
     executor: Optional[OperatorExecutor],
     registry: PeerRegistry,
+    *,
+    reply_requested: bool = True,
 ) -> dict:
     node_id, instance_id = state.identity()
     message = {
@@ -119,6 +121,7 @@ def _announce_message(
             "broadcast_port": state.broadcast_port,
             "started_at": state.started_at,
             "observer_exempt": state.observer_exempt,
+            "reply_requested": reply_requested,
             "timestamp": time.time(),
         }
     if executor is not None:
@@ -337,11 +340,10 @@ def listen_broadcast(
                 previous["ip"], previous["port"], previous["broadcast_port"]
             ) != (peer_ip, peer["port"], peer["broadcast_port"]):
                 logging.info("[刷新] %s @ %s:%s", peer_id, peer_ip, peer["port"])
-            if (
-                previous is None
-                or previous.get("via") is not None
-                or previous.get("instance_id") != peer_instance_id
-            ):
+            # UDP 回包本身不可靠，不能只在首次看见节点时应答一次。主动
+            # announce 每次都请求应答；应答包显式关闭 reply_requested，避免
+            # 两端把单播应答继续互相应答形成回声环。
+            if message.get("reply_requested", True):
                 broadcast_port = peer.get("broadcast_port")
                 if isinstance(broadcast_port, int) and 0 < broadcast_port <= 65535:
                     _send_datagram(
@@ -352,6 +354,7 @@ def listen_broadcast(
                             executor.operator_name if executor else None,
                             executor,
                             registry,
+                            reply_requested=False,
                         ),
                     )
             if directory_changed and peer.get("port"):

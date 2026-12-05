@@ -25,6 +25,8 @@ class TestProgressDictShape:
             "minibatch_index",
             "candidates_accepted",
             "candidates_rejected",
+            "merges_accepted",
+            "merges_rejected",
             "eta_seconds",
             "iteration_points",
         ):
@@ -32,6 +34,8 @@ class TestProgressDictShape:
         # No events yet → scalars sit at their zero/None baseline.
         assert d["candidates_accepted"] == 0
         assert d["candidates_rejected"] == 0
+        assert d["merges_accepted"] == 0
+        assert d["merges_rejected"] == 0
         assert d["minibatch_index"] == 0
         assert "best_score" not in d  # no validation has named a best candidate yet
         assert d["eta_seconds"] is None

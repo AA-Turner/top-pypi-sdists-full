@@ -1,19 +1,28 @@
 """Session workflow start input and related types."""
 
-from typing import Final, Literal
+from collections.abc import Mapping
+from typing import Final, Literal, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
+from mistralai.vibe.harness.app_server.session.models.common import EncryptedValue
+from mistralai.vibe.harness.session_values import EXPERIMENTAL
+from mistralai.vibe_agents.session_workflow.agent_settings import (
+    SessionAgentSettingsPatch,
+    session_patch_issues,
+    session_refused_settings,
+)
 from mistralai.vibe_agents.session_workflow.commands import (
     CommandMetadata,
     JsonObject,
-    ReasoningEffort,
     SessionWorkflowCommand,
 )
 from mistralai.vibe_agents.session_workflow.identity import Principal
+from mistralai.vibe_agents.session_workflow.inbound import InboundSessionStart
 from mistralai.vibe_agents.session_workflow.providers import normalize_provider_name
+from mistralai.vibe_agents.session_workflow.session_inbounds import SessionWorkflowChannels, no_session_channels
 from mistralai.vibe_agents.session_workflow.skills import RequestedSkillInput
 from mistralai.vibe_agents.session_workflow.toolsets import ToolsetInput
 
@@ -21,6 +30,9 @@ SESSION_ADDITIONAL_INSTRUCTIONS_MAX_LENGTH: Final = 8_000
 # The Concurrent Child Turn Limit of a subagent policy that does not set one.
 DEFAULT_CONCURRENT_CHILD_TURN_LIMIT: Final = 10
 DEFAULT_MAX_SUBAGENT_DEPTH: Final = 2
+# Where ``SessionWorkflowStartInput.connector_page_url`` takes a connector's id or name, percent-encoded
+# (``quote(value, safe="")``).
+CONNECTOR_ID_PLACEHOLDER: Final = "{connector_id}"
 
 
 class SessionWorkflowSubscription(BaseModel):
@@ -35,33 +47,54 @@ class SessionWorkflowSubscription(BaseModel):
         return normalize_provider_name(provider)
 
 
-class SessionAgentCustomization(BaseModel):
+class SessionAgentCustomization(SessionAgentSettingsPatch):
     """Per-session overrides of an agent's settings: the ``agent=`` of ``Agent.start_session``.
 
-    ``additional_instructions`` append to the agent's instructions; ``model`` and ``reasoning_effort``
-    override its completion defaults. A field left out keeps the agent's value; ``None`` for ``model`` or
-    ``reasoning_effort`` and unknown keys raise a validation error. ``agent=`` also takes the same keys as a
-    dict.
+    It takes the arguments of ``agents.Agent(...)`` that are data, with the same names. A setting left
+    out keeps the agent's value, ``None`` and unknown keys raise a validation error, and ``agent=`` also
+    takes the same keys as a dict. The top level, ``environment`` and ``builtins`` merge key by key with
+    the agent's; any other value, such as a list, replaces the agent's. ``additional_instructions`` is
+    appended to the instructions. The session's subagents get the same settings.
+
+    ``model``, ``reasoning_effort`` and ``additional_instructions`` work on every agent, and are all that a local
+    session takes. A Mistral platform agent (a name with a dot) also takes ``environment.header_bindings``,
+    ``auto_compact_threshold``, ``connectors`` and ``skills``. Your own deployed agent takes the first three of
+    these and ``instructions``, ``temperature``, ``max_iterations``, ``first_output_timeout_seconds``,
+    ``bash_timeout``, ``builtins``, and the lifetime, timeouts, readiness and ``enable_light_sleep`` settings of
+    ``environment``, when it runs Agents SDK 1.2.0 or later and the caller may update the agent; the sessions page
+    lists them. For any other setting or agent, ``start_session`` raises ``SdkError``, whose message names the
+    settings.
+
+    A session cannot change what only the agent's code sets: ``provider``, ``tool_errors``, the author's
+    guardrails (``permission_mode``, ``permission_policy``, and ``access``, ``image``, ``setup_script``,
+    ``network`` and ``egress`` of ``environment``), what acts with the deployed agent's or the platform's authority
+    (``environment.privileged``, ``environment.block_private_ips``, a connector that runs as the
+    deployment) or ``mcps``. ``instructions`` holds at most 64,000 characters.
+
+    The control plane stores the settings with the session, so do not put a secret in them. The settings
+    apply again on each run of the session: if a redeploy makes the agent refuse them, the run fails.
     """
 
     # Strict on purpose: a request model the control plane validates. Clients read
     # sessions through forward-compatible models (``_internal.wire_models``) instead.
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", frozen=False)
 
     additional_instructions: str = Field(default="", max_length=SESSION_ADDITIONAL_INSTRUCTIONS_MAX_LENGTH)
     """Text added after the agent's instructions, separated by a blank line. At most 8,000 characters.
     The default, ``""``, adds nothing."""
-    model: str | None = Field(default=None, min_length=1, exclude_if=lambda value: value is None)
-    """A model name for this session. Leave it out to keep the agent's model; ``None`` raises."""
-    reasoning_effort: ReasoningEffort | None = Field(default=None, exclude_if=lambda value: value is None)
-    """How much the model reasons in this session. Leave it out to keep the agent's setting; ``None`` raises."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _refuse_what_only_the_agent_sets(cls, data: object) -> object:
+        # A reason for each such setting, instead of a bare "extra inputs are not permitted".
+        if isinstance(data, Mapping) and (issues := session_refused_settings(data)):
+            raise ValueError("; ".join(issues))
+        return data
 
     @model_validator(mode="after")
-    def reject_null_overrides(self) -> "SessionAgentCustomization":
-        if self.model is None and "model" in self.model_fields_set:
-            raise ValueError("model cannot be null")
-        if self.reasoning_effort is None and "reasoning_effort" in self.model_fields_set:
-            raise ValueError("reasoning_effort cannot be null")
+    def _within_session_limits(self) -> Self:
+        if issues := session_patch_issues(self):
+            raise ValueError("; ".join(issues))
         return self
 
     def apply_to_instructions(self, base: str) -> str:
@@ -70,6 +103,20 @@ class SessionAgentCustomization(BaseModel):
         if not base:
             return self.additional_instructions
         return f"{base}\n\n{self.additional_instructions}"
+
+
+class IdleStarts(BaseModel):
+    """Experimental: whether a stop holds the turns the agents of the tree start on their own, at any depth.
+
+    ``experimental.with_idle_starts`` sets it on a ``SubagentPolicy``. Which inputs start such a turn is each agent's
+    ``agents.Builtins(wake_idle_on_commands=True)``.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    hold_after_stop: bool = False
+    """After the user, an app or a parent stops an agent, that agent and every subagent below it
+    start no turn on their own: each waits for its own user's or parent's next message."""
 
 
 class SubagentPolicy(BaseModel):
@@ -91,6 +138,12 @@ class SubagentPolicy(BaseModel):
     """Whether a message from a parent starts a turn in its idle subagent. ``"direct_children"``,
     the default, starts one. With ``"none"``, the subagent reads the message only when its next
     turn starts."""
+    experimental_idle_starts: IdleStarts = Field(
+        default_factory=IdleStarts, exclude_if=lambda value: value == IdleStarts(), json_schema_extra=EXPERIMENTAL
+    )
+    """Experimental: which inputs start a turn in an idle agent of the tree. Set it with
+    ``experimental.with_idle_starts``. Left out of the JSON while every flag is off, so such a policy
+    reads the same to a worker or an Agents API that predates it."""
 
 
 class WorkflowUserMessage(BaseModel):
@@ -113,6 +166,9 @@ class SessionWorkflowInitialTurn(WorkflowUserMessage):
 
     # Chosen by the control plane, so it can return the ID before the Workflow runs.
     turn_id: str = Field(min_length=1)
+    # The ID of the user message entry, as the caller named it. None names it after the Turn. Omitted
+    # when None, so a start without it keeps its old input; a Worker that predates it ignores it.
+    message_entry_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class SessionStartIntent(BaseModel):
@@ -130,6 +186,12 @@ class SessionStartIntent(BaseModel):
     # a dedicated Nuage runtime input model, not accrete inside the generic
     # vibe_agents <-> Nuage contract.
     app_context: object | None = None
+    # The Harness continuation state a continue-as-new carries (the Agents SDK's
+    # WorkflowContinuationState, Harness ADR 0044). It is the Session's own data, not app-specific,
+    # so it sits here and not in app_context. Left out when None, so every other start input keeps
+    # its payload. A payload that carries it under app_context["continue_as_new"] is read as the
+    # version before this field.
+    continuation_state: JsonObject | None = Field(default=None, exclude_if=lambda value: value is None)
     # Caller-supplied Harness Session inputs keyed by input ID, fixed
     # for the Session lifetime and delivered only to declared tool/hook
     # consumers. Never model-visible; carried verbatim to the Workflow host.
@@ -153,6 +215,24 @@ class SessionStartIntent(BaseModel):
     toolsets: list[ToolsetInput] = Field(default_factory=list)
     requested_skills: list[RequestedSkillInput] = Field(default_factory=list)
     agent: SessionAgentCustomization | None = None
+    # Whether the Session's content is sealed with a key that the control plane does not hold, as the
+    # Harness ``Session.content_encrypted``. Set at creation; a child Session has its root's value. Left
+    # out when false, so every other start input keeps its payload.
+    content_encrypted: bool = Field(default=False, exclude_if=lambda value: not value, json_schema_extra=EXPERIMENTAL)
+    # In an encrypted Session, ``session_inputs`` and ``agent.additional_instructions`` travel here instead,
+    # each an ``EncryptedValue`` that holds the JSON of the plain value. Left out when unset. These three
+    # fields are experimental: a minor release can change them without a compatibility path.
+    encrypted_session_inputs: EncryptedValue | None = Field(
+        default=None, exclude_if=lambda value: value is None, json_schema_extra=EXPERIMENTAL
+    )
+    encrypted_additional_instructions: EncryptedValue | None = Field(
+        default=None, exclude_if=lambda value: value is None, json_schema_extra=EXPERIMENTAL
+    )
+    # In an encrypted Session, ``continuation_state`` travels here instead, sealed as the Session's
+    # continue-as-new state. Left out when unset.
+    encrypted_continuation_state: EncryptedValue | None = Field(
+        default=None, exclude_if=lambda value: value is None, json_schema_extra=EXPERIMENTAL
+    )
 
 
 class SessionWorkflowStartInput(SessionStartIntent):
@@ -187,21 +267,46 @@ class SessionWorkflowStartInput(SessionStartIntent):
         default=False,
         alias="__is_session_resurrection",
     )
-    # The ``SharedWorkerAgentSpec`` a shared worker runs for this Session, as JSON. Server-owned:
-    # the control plane builds it from the Agent the Session was started on, so the Session keeps
-    # that definition across continue-as-new and resurrection even after the Agent is redeployed.
-    # Untyped here so that a spec this worker cannot read fails the Session when the worker
-    # validates it, instead of failing to decode the whole input. None for every Agent whose
+    # The ``AgentSettings`` a shared worker runs for this Session, as JSON. Server-owned: the control
+    # plane builds them from the Agent the Session was started on, so the Session keeps that
+    # definition across continue-as-new and resurrection even after the Agent is redeployed.
+    # Untyped here so that settings this worker cannot read fail the Session when the worker
+    # validates them, instead of failing to decode the whole input. None for every Agent whose
     # definition lives in its worker's code.
     shared_worker_agent: SkipJsonSchema[dict[str, JsonValue] | None] = None
     # A Worker that predates this field ignores it and starts idle. The control plane never sets
     # it together with initial_command.
     initial_turn: SessionWorkflowInitialTurn | None = None
+    # Set by the control plane's router on a Session it starts for an inbound event; it then delivers
+    # the event with the ``deliver_inbound_event`` Update. Left out when None, so every other start
+    # input keeps its payload, and a Worker that predates the field ignores it. Experimental, as every Channels shape.
+    inbound_start: InboundSessionStart | None = Field(
+        default=None, exclude_if=lambda value: value is None, json_schema_extra=EXPERIMENTAL
+    )
+    # The Session's own inbounds and outbounds from its start request (``start_session(channels=...)``), which the
+    # control plane passes through without reading. Left out when None or empty, so every other start input keeps its
+    # payload. A Worker that predates the field, or its outbounds, ignores them: the control plane refuses such a
+    # start for an older Worker. Experimental, as every Channels shape.
+    channels: SessionWorkflowChannels | None = Field(
+        default=None, exclude_if=no_session_channels, json_schema_extra=EXPERIMENTAL
+    )
+    # The Session was started on its agent version by ID (``POST /sessions`` with ``agent_id``), not by name: it keeps
+    # running that version, so a worker that holds the agent's code moves it to no other build. Left out when false,
+    # so every other start input keeps its payload, and a Worker that predates the field ignores it.
+    started_by_agent_id: bool = Field(default=False, exclude_if=lambda value: not value)
+    # A page where a person sets up a connector of the agent's workspace, with ``CONNECTOR_ID_PLACEHOLDER`` for the
+    # connector's id or name. None for a builtin agent, so its Sessions keep their payload, without a console, or
+    # after a Worker that predates the field continued the Session as new (it drops the field).
+    connector_page_url: str | None = Field(
+        default=None, exclude_if=lambda value: value is None, json_schema_extra=EXPERIMENTAL
+    )
 
 
 __all__ = [
+    "CONNECTOR_ID_PLACEHOLDER",
     "DEFAULT_CONCURRENT_CHILD_TURN_LIMIT",
     "DEFAULT_MAX_SUBAGENT_DEPTH",
+    "IdleStarts",
     "SESSION_ADDITIONAL_INSTRUCTIONS_MAX_LENGTH",
     "SessionAgentCustomization",
     "RequestedSkillInput",

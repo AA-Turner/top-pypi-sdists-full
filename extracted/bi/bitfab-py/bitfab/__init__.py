@@ -480,6 +480,10 @@ from bitfab.tracing import (
 
 __all__.extend(["BitfabOpenAIAgentHandler", "BitfabTracingProcessor"])
 
+from bitfab.retell import BitfabRetellIntegration  # noqa: E402, F401
+
+__all__.append("BitfabRetellIntegration")
+
 # Only export the LangGraph/LangChain handler if langchain-core is available
 try:
     from bitfab.langgraph import (

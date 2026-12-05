@@ -583,8 +583,6 @@ class MercariNamespace:
         date, when it was listed, and for a sold US item when it sold. For a sold
         item the price is the final sale price after any accepted offer.
 
-        Price: $0.0012 per request.
-
         Example:
             res = client.mercari.product(itemId="m73121443159")
         """
@@ -607,8 +605,6 @@ class MercariNamespace:
         category path, size, seller, image; who pays shipping in Japan). The price
         excludes buyer fees, and whether shipping is included depends on the
         listing's shipping terms.
-
-        Price: $0.0012 per request.
 
         Example:
             res = client.mercari.search(query="nike air jordan 1")
@@ -655,8 +651,6 @@ class MercariNamespace:
         price is the final price after any accepted offer; it does not include buyer
         fees, and whether shipping is included depends on the listing's shipping
         terms. Rows carry no sale date: call mercari.product for soldUtc (US only).
-
-        Price: $0.0012 per request.
 
         Example:
             res = client.mercari.sold_listings(query="nike air jordan 1")
@@ -711,8 +705,6 @@ class AsyncMercariNamespace:
         date, when it was listed, and for a sold US item when it sold. For a sold
         item the price is the final sale price after any accepted offer.
 
-        Price: $0.0012 per request.
-
         Example:
             res = client.mercari.product(itemId="m73121443159")
         """
@@ -735,8 +727,6 @@ class AsyncMercariNamespace:
         category path, size, seller, image; who pays shipping in Japan). The price
         excludes buyer fees, and whether shipping is included depends on the
         listing's shipping terms.
-
-        Price: $0.0012 per request.
 
         Example:
             res = client.mercari.search(query="nike air jordan 1")
@@ -783,8 +773,6 @@ class AsyncMercariNamespace:
         price is the final price after any accepted offer; it does not include buyer
         fees, and whether shipping is included depends on the listing's shipping
         terms. Rows carry no sale date: call mercari.product for soldUtc (US only).
-
-        Price: $0.0012 per request.
 
         Example:
             res = client.mercari.sold_listings(query="nike air jordan 1")

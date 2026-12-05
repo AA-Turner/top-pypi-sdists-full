@@ -16,30 +16,30 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Literal, Protocol
 
-import structlog
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, JsonValue, field_validator
+from temporalio.exceptions import is_cancelled_exception
 
-from mistralai.vibe.harness.runtime.hosts.workflows.sandbox import (
-    WorkflowSandboxExecuteRequest,
-    WorkflowSandboxExecuteResult,
-    WorkflowSandboxReadFileRequest,
-    WorkflowSandboxReadFileResult,
-)
-from mistralai.vibe.harness.runtime.hosts.workflows.sandbox_files import (
+from mistralai.vibe.harness.runtime.logging import get_logger
+from mistralai.vibe.harness.runtime.sandbox import (
     FileSource,
     ResolvedFile,
     ResolvedFiles,
+    SandboxExecuteRequest,
+    SandboxExecuteResult,
     SandboxFileWriter,
-    WorkflowSandboxWriteFilesRequest,
-    WorkflowSandboxWriteFilesResult,
+    SandboxReadFileRequest,
+    SandboxReadFileResult,
+    SandboxWriteFilesRequest,
+    SandboxWriteFilesResult,
     normalized_relative_path,
     normalized_sandbox_root,
     register_file_resolver,
     resolve_file_source,
     sandbox_paths_overlap,
 )
+from mistralai.vibe.harness.runtime.sandbox_loss import is_sandbox_lost_error
 
-logger = structlog.get_logger(__name__)
+logger = get_logger(__name__)
 
 _MATERIALIZED_FILE_RESOLVER = "agents-sdk-materialized-files"
 # Registry supports 200 assets plus SKILL.md, with submitted paths up to 1024 bytes.
@@ -144,9 +144,11 @@ async def _resolve_materialized_files(refs: JsonValue) -> ResolvedFiles:
                 path=posixpath.join(materialization.directory, file.path),
                 content=file.content,
                 executable=file.executable,
+                read_only=file.read_only,
             )
             for file in resolved.files
         )
+        # Only the resolved files carry their read-only request; the receipt keeps the default mode.
         return ResolvedFiles(
             files=(*files, ResolvedFile(path=materialization.receipt_path, content=receipt_content)),
             result=resolved.result,
@@ -167,10 +169,18 @@ register_file_resolver(_MATERIALIZED_FILE_RESOLVER, _resolve_materialized_files)
 
 
 FileMaterializationStatus = Literal[
-    "cached", "written", "invalid", "check_failed", "write_failed", "missing_completion", "receipt_mismatch"
+    "cached",
+    "written",
+    "invalid",
+    "check_failed",
+    "write_failed",
+    "missing_completion",
+    "receipt_mismatch",
+    "sandbox_lost",
 ]
 """Whether a bundle was reused or written, or why it is unavailable. ``missing_completion``: the write
-published no completion receipt, because its source resolved no files."""
+published no completion receipt, because its source resolved no files. ``sandbox_lost``: the provider
+confirmed the sandbox gone during a check or the write, so no retry against it can succeed."""
 
 _PHASE_FAILURES: dict[str, FileMaterializationStatus] = {
     "binding": "invalid",
@@ -182,24 +192,26 @@ _PHASE_FAILURES: dict[str, FileMaterializationStatus] = {
 
 @dataclass(frozen=True, slots=True)
 class FileMaterializationOutcome:
-    result: WorkflowSandboxWriteFilesResult | None
+    result: SandboxWriteFilesResult | None
     status: FileMaterializationStatus
 
 
 class SandboxFileReader(Protocol):
-    async def read_file(self, request: WorkflowSandboxReadFileRequest) -> WorkflowSandboxReadFileResult: ...
+    async def read_file(self, request: SandboxReadFileRequest) -> SandboxReadFileResult: ...
 
 
 class MaterializationSandbox(SandboxFileWriter, SandboxFileReader, Protocol):
     @property
     def workspace(self) -> str | None: ...
 
-    async def execute(self, request: WorkflowSandboxExecuteRequest) -> WorkflowSandboxExecuteResult: ...
+    async def execute(self, request: SandboxExecuteRequest) -> SandboxExecuteResult: ...
 
 
 class SandboxFileMaterializer:
     """Return a complete cached bundle, or ``None`` and a warning when it is unavailable.
 
+    Never raises, except on cancellation: :meth:`materialize` reports why a bundle is unavailable in
+    its status, including ``sandbox_lost``, for a caller that can have the sandbox replaced.
     Cache keys name immutable resources under a namespace owned by this Session's sandbox.
     Keys and their adjacent receipt paths must be disjoint and keep the same source binding.
     ``roots`` restores namespaces that a driver relocated, for example after continuation.
@@ -226,7 +238,7 @@ class SandboxFileMaterializer:
 
     async def ensure_materialized(
         self, source: FileSource, *, root: str, cache_key: str
-    ) -> WorkflowSandboxWriteFilesResult | None:
+    ) -> SandboxWriteFilesResult | None:
         return (await self.materialize(source, root=root, cache_key=cache_key)).result
 
     async def materialize(self, source: FileSource, *, root: str, cache_key: str) -> FileMaterializationOutcome:
@@ -243,12 +255,12 @@ class SandboxFileMaterializer:
                 actual = self._roots.get(root, root)
                 phase = "cache_read"
                 cached = await self._read_complete(actual, materialization)
-                if isinstance(cached, WorkflowSandboxWriteFilesResult):
+                if isinstance(cached, SandboxWriteFilesResult):
                     return FileMaterializationOutcome(cached, "cached")
                 phase = "write"
                 write = asyncio.create_task(
                     self._sandbox.write_files(
-                        WorkflowSandboxWriteFilesRequest(root=root, source=materialization.as_source(), replace=False)
+                        SandboxWriteFilesRequest(root=root, source=materialization.as_source(), replace=False)
                     )
                 )
                 written = await self._finish_write(write, binding=binding)
@@ -258,7 +270,7 @@ class SandboxFileMaterializer:
                 self._roots[root] = written_root
                 phase = "publication_check"
                 result = await self._read_complete(written_root, materialization)
-                if isinstance(result, WorkflowSandboxWriteFilesResult):
+                if isinstance(result, SandboxWriteFilesResult):
                     return FileMaterializationOutcome(result, "written")
                 logger.warning(
                     "Sandbox file materialization incomplete",
@@ -268,6 +280,9 @@ class SandboxFileMaterializer:
                 )
                 return FileMaterializationOutcome(None, result)
         except Exception as error:
+            # Workflow code sees a cancelled Activity as an ActivityError; it must stop the caller.
+            if is_cancelled_exception(error):
+                raise asyncio.CancelledError() from error
             logger.warning(
                 "Sandbox file materialization unavailable",
                 resolver=source.resolver,
@@ -275,7 +290,9 @@ class SandboxFileMaterializer:
                 phase=phase,
                 reason=type(error).__name__,
             )
-            return FileMaterializationOutcome(None, _PHASE_FAILURES[phase])
+            return FileMaterializationOutcome(
+                None, "sandbox_lost" if is_sandbox_lost_error(error) else _PHASE_FAILURES[phase]
+            )
 
     def _bind_materialization(self, root: str, materialization: FileMaterialization) -> None:
         key = (root, materialization.directory)
@@ -298,13 +315,13 @@ class SandboxFileMaterializer:
 
     async def _read_complete(
         self, root: str, materialization: FileMaterialization
-    ) -> WorkflowSandboxWriteFilesResult | Literal["missing_completion", "receipt_mismatch"]:
+    ) -> SandboxWriteFilesResult | Literal["missing_completion", "receipt_mismatch"]:
         receipt_path = posixpath.join(root, materialization.receipt_path)
         if not await self._paths_ready({receipt_path: None}, max_bytes=MAX_MATERIALIZATION_RECEIPT_BYTES):
             return "missing_completion"
         content = (
             await self._reader.read_file(
-                WorkflowSandboxReadFileRequest(path=receipt_path, max_bytes=MAX_MATERIALIZATION_RECEIPT_BYTES)
+                SandboxReadFileRequest(path=receipt_path, max_bytes=MAX_MATERIALIZATION_RECEIPT_BYTES)
             )
         ).content_bytes()
         try:
@@ -322,7 +339,7 @@ class SandboxFileMaterializer:
                 reason="missing_or_changed_files",
             )
             return "receipt_mismatch"
-        return WorkflowSandboxWriteFilesResult(root=directory, source_result=receipt.result)
+        return SandboxWriteFilesResult(root=directory, source_result=receipt.result)
 
     async def _paths_ready(self, paths: Mapping[str, MaterializedFile | None], *, max_bytes: int | None = None) -> bool:
         # POSIX probes work in Bashkit as well as remote sandboxes. Read failures are not cache
@@ -386,7 +403,7 @@ class SandboxFileMaterializer:
     async def _execute_ready_checks(self, checks: Sequence[str]) -> bool:
         command = "\n".join([*checks, "echo ready"])
         status = await self._sandbox.execute(
-            WorkflowSandboxExecuteRequest(
+            SandboxExecuteRequest(
                 command=command,
                 operation_name="bash",
                 arguments={"command": command},
@@ -402,9 +419,7 @@ class SandboxFileMaterializer:
         return status.stdout.strip() == "ready"
 
     @staticmethod
-    async def _finish_write(
-        write: asyncio.Task[WorkflowSandboxWriteFilesResult], *, binding: str
-    ) -> WorkflowSandboxWriteFilesResult:
+    async def _finish_write(write: asyncio.Task[SandboxWriteFilesResult], *, binding: str) -> SandboxWriteFilesResult:
         try:
             return await asyncio.shield(write)
         except asyncio.CancelledError:

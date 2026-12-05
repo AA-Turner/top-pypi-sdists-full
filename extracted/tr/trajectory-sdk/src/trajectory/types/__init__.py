@@ -367,6 +367,7 @@ from trajectory.types.specs.ingestion.benchmark_ingestion_failure import (
 from trajectory.types.specs.ingestion.benchmark_ingestion_operation_status import (
   BenchmarkIngestionOperationStatus as BenchmarkIngestionOperationStatus,
 )
+from trajectory.types.specs.operations.spec_operation import SpecCopyProgress as SpecCopyProgress
 from trajectory.types.specs.operations.spec_operation import SpecOperation as SpecOperation
 from trajectory.types.specs.runtime_spec import RuntimeSpec as RuntimeSpec
 from trajectory.types.specs.secret_ref import SecretRef as SecretRef
@@ -616,6 +617,7 @@ __all__ = [
   "SftRecordedRunOptions",
   "SftRunOptionsResponse",
   "SftTrainingOptionKey",
+  "SpecCopyProgress",
   "SpecEvidence",
   "SpecOperation",
   "StalenessKlPart",

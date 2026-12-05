@@ -1,73 +1,16 @@
 """Strict permission values accepted by the Agents SDK authoring API."""
 
 from fnmatch import fnmatchcase
-from typing import Self
-
-from pydantic import ConfigDict, model_validator
 
 from mistralai.vibe.harness.app_server import session as harness_session
-from mistralai.vibe.harness.core import validate_permission_pattern
+from mistralai.vibe.harness.core import protocol as core_protocol
+from mistralai.vibe_agents.session_workflow.agent_settings import PermissionPolicy, PermissionRule
 
-_GLOB_METACHARACTERS = frozenset("*?[")
-
-
-class PermissionRule(harness_session.PermissionRule):
-    """Whether calls of the tools that match ``tools`` run, ask for an approval or are refused.
-
-    A policy applies the first rule whose ``tools`` match the call's stable tool ID, such as
-    ``client.deploy_service``, not the name the model sees; a call that matches no rule gets the
-    policy's ``default``. In the rule that applies:
-
-    1. A ``denylist`` pattern matches: deny.
-    2. A ``sensitive`` pattern matches: ask.
-    3. ``allowlist`` is not empty: allow if a pattern matches, otherwise ask.
-    4. Otherwise: the rule's ``decision``.
-
-    Patterns are case-sensitive globs that match the whole text. Argument patterns match the call's
-    arguments as JSON with sorted keys, with or without a space after ``:`` and ``,``, such as
-    ``'*"environment": "production"*'``. A ``tools`` pattern with no namespace and no wildcard, such
-    as ``deploy_service``, matches no tool, so it raises ``ValueError``.
-    """
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    @model_validator(mode="after")
-    def _reject_patterns_that_cannot_match(self) -> Self:
-        rule = f"PermissionRule for tools {list(self.tools)!r}"
-        if not self.tools:
-            raise ValueError(f"{rule}: tools is empty, so the rule matches no tool call")
-        for pattern in self.tools:
-            _check_pattern(rule, "tools", pattern, arguments=False)
-            if "." not in pattern and _GLOB_METACHARACTERS.isdisjoint(pattern):
-                raise ValueError(
-                    f"{rule}: tools pattern {pattern!r} matches no tool. Rules match the stable tool ID "
-                    f"'<namespace>.<name>', not the name the model sees; for an SDK tool use "
-                    f"'client.{pattern}', or its own namespace if it declares one"
-                )
-        for field, patterns in (
-            ("allowlist", self.allowlist),
-            ("denylist", self.denylist),
-            ("sensitive", self.sensitive),
-        ):
-            for pattern in patterns:
-                _check_pattern(rule, field, pattern, arguments=True)
-        return self
+type AnyPermissionPolicy = harness_session.PermissionPolicy | core_protocol.PermissionPolicy
+"""A permission policy as an agent declares it, such as ``PermissionPolicy``, or as a Session's Core enforces it."""
 
 
-class PermissionPolicy(harness_session.PermissionPolicy):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    rules: tuple[PermissionRule, ...] = ()
-
-
-def _check_pattern(rule: str, field: str, pattern: str, *, arguments: bool) -> None:
-    try:
-        validate_permission_pattern(pattern, arguments=arguments)
-    except ValueError as error:
-        raise ValueError(f"{rule}: {field} pattern {pattern!r} {error}") from None
-
-
-def always_denies(policy: PermissionPolicy, tool_id: str) -> bool:
+def always_denies(policy: AnyPermissionPolicy, tool_id: str) -> bool:
     """Return whether ``policy`` denies every call to ``tool_id``, whatever its arguments.
 
     Mirrors the runtime: rules match the stable tool ID with glob patterns, first match wins, and
@@ -88,5 +31,27 @@ def always_denies(policy: PermissionPolicy, tool_id: str) -> bool:
     return policy.default == "deny"
 
 
+def always_allows(policy: AnyPermissionPolicy, tool_id: str) -> bool:
+    """Return whether ``policy`` runs every call to ``tool_id`` without asking, whatever its arguments.
+
+    Reads the policy as ``always_denies`` does. The matching rule allows every call when it has no denylist or
+    sensitive pattern, and either an allowlist pattern matches any text or it has no allowlist and its decision is
+    ``allow``.
+    """
+
+    for rule in policy.rules:
+        if not any(fnmatchcase(tool_id, pattern) for pattern in rule.tools):
+            continue
+        if rule.denylist or rule.sensitive:
+            return False
+        if rule.allowlist:
+            return any(_matches_any_text(pattern) for pattern in rule.allowlist)
+        return rule.decision == "allow"
+    return policy.default == "allow"
+
+
 def _matches_any_text(pattern: str) -> bool:
     return bool(pattern) and set(pattern) == {"*"}
+
+
+__all__ = ["AnyPermissionPolicy", "PermissionPolicy", "PermissionRule", "always_allows", "always_denies"]

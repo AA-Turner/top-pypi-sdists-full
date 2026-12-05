@@ -20,6 +20,9 @@ class LeadsSearchResult:
     """
     Attributes:
         count (int):
+        page (int):
+        page_size (int):
+        sort (str):
         sample (list[LeadsSearchSample]):
         unit_price_micros (int): The price of one lead in millionths of a US dollar (integer, never a float).
         currency (LeadsSearchResultCurrency):
@@ -29,6 +32,9 @@ class LeadsSearchResult:
     """
 
     count: int
+    page: int
+    page_size: int
+    sort: str
     sample: list[LeadsSearchSample]
     unit_price_micros: int
     currency: LeadsSearchResultCurrency
@@ -38,6 +44,12 @@ class LeadsSearchResult:
 
     def to_dict(self) -> dict[str, Any]:
         count = self.count
+
+        page = self.page
+
+        page_size = self.page_size
+
+        sort = self.sort
 
         sample = []
         for sample_item_data in self.sample:
@@ -57,6 +69,9 @@ class LeadsSearchResult:
         field_dict.update(
             {
                 "count": count,
+                "page": page,
+                "page_size": page_size,
+                "sort": sort,
                 "sample": sample,
                 "unit_price_micros": unit_price_micros,
                 "currency": currency,
@@ -73,6 +88,12 @@ class LeadsSearchResult:
 
         d = dict(src_dict)
         count = d.pop("count")
+
+        page = d.pop("page")
+
+        page_size = d.pop("page_size")
+
+        sort = d.pop("sort")
 
         sample = []
         _sample = d.pop("sample")
@@ -91,6 +112,9 @@ class LeadsSearchResult:
 
         leads_search_result = cls(
             count=count,
+            page=page,
+            page_size=page_size,
+            sort=sort,
             sample=sample,
             unit_price_micros=unit_price_micros,
             currency=currency,

@@ -28,7 +28,7 @@ class DataResultFilter(BaseModel):
     DataResultFilter
     """ # noqa: E501
     field_name: StrictStr = Field(description="Field name to use for filtering data.")
-    op: DataResultFilterOp = Field(description="Operation to filter data. One of 'greater_than', 'less_than', 'equals', 'not_equals', 'greater_than_or_equal', 'less_than_or_equal', 'in', 'not_in'.")
+    op: DataResultFilterOp = Field(description="Operation to filter data. One of 'greater_than', 'less_than', 'equals', 'not_equals', 'greater_than_or_equal', 'less_than_or_equal', 'in', 'not_in', 'contains', 'not_contains'. 'contains' and 'not_contains' match the value as a case-insensitive substring of the field.")
     value: Optional[Any]
     __properties: ClassVar[List[str]] = ["field_name", "op", "value"]
 

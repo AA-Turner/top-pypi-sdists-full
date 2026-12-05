@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: llm-runtime-metrics
-Version: 0.0.25
+Version: 0.0.26
 Classifier: Development Status :: 2 - Pre-Alpha
 Classifier: License :: OSI Approved :: Apache Software License
 Classifier: Programming Language :: Python :: 3
@@ -36,6 +36,9 @@ import llm_runtime_metrics
 The supported package root focuses on the request-metrics workflow.
 
 ## S3 request-log proxy
+
+Request-log batches are written to S3. Set `s3=True` and supply `s3_bucket`
+when enabling request logging.
 
 Set `s3_proxy_url` to route S3 requests through an HTTP forward proxy, such as
 a sidecar listening on `http://127.0.0.1:3128`:

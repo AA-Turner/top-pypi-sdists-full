@@ -87,6 +87,8 @@ from pydantic import (
     GetJsonSchemaHandler,
     PlainSerializer,
     PrivateAttr,
+    RootModel,
+    SerializationInfo,
     SerializerFunctionWrapHandler,
     WithJsonSchema,
     WrapSerializer,
@@ -101,6 +103,7 @@ from adcp.types._product_format_declaration import (
     PRODUCT_FORMAT_DECLARATION_SCHEMA,
     check_declaration_rules,
 )
+from adcp.types._scalar import _ScalarRoot
 from adcp.types.base import (
     _REFUSE_JSON_NULL,
     AdCPBaseModel,
@@ -331,6 +334,15 @@ def _has_boundary_serialization_metadata(annotation: Any) -> bool:
         # Either half of the marker. Its only serialization effect is to leave a
         # ``None`` off the dump, which is what the default dump already does.
         return False
+    if isinstance(annotation, type):
+        if issubclass(annotation, _ScalarRoot):
+            # Scalar roots (#1286) are their own Python scalar: the dump reads
+            # the stored value, as the direct scan does.
+            return False
+        if issubclass(annotation, RootModel):
+            # A root model dumps as its root; only the root's own serializers
+            # could differ from the stored value (UniversalMacro since 3.3).
+            return _has_boundary_serialization_metadata(annotation.model_fields["root"].annotation)
     if hasattr(annotation, "__get_pydantic_core_schema__"):
         is_adcp_model = isinstance(annotation, type) and issubclass(annotation, AdCPBaseModel)
         module = getattr(annotation, "__module__", "")
@@ -363,7 +375,12 @@ def _direct_boundary_fields(cls: type[AdCPBaseModel]) -> frozenset[str] | None:
     )
     if any(item.func not in stock_serializers for item in decorators.model_serializers.values()):
         return None
-    if cls.model_config.get("serialize_by_alias"):
+    if any(
+        (f.serialization_alias or f.alias) not in (None, name)
+        for name, f in cls.model_fields.items()
+    ):
+        # The direct scan reads ``__dict__`` by Python name; the dump (and so
+        # the wire) writes the alias. Scan the dump instead for these.
         return None
     # This stock serializer conditionally drops a field based on sibling values.
     if {"subscriber_id", "url", "event_types", "product_payload_view"} <= cls.model_fields.keys():
@@ -386,6 +403,9 @@ def _is_direct_boundary_value(value: Any, active: set[int] | None = None) -> boo
     """Other models and Python objects need Pydantic's conversion before scanning."""
     if value is None or isinstance(value, (str, int, float, bool, AnyUrl, AdCPBaseModel)):
         return True
+    if isinstance(value, RootModel):
+        # Dumps as its root (a universal macro since 3.3): scan what it wraps.
+        return _is_direct_boundary_value(value.root, active)
     if not isinstance(value, (dict, list, tuple)):
         return False
     active = set() if active is None else active
@@ -617,13 +637,22 @@ def sanitize_canonical_schema(schema: dict[str, Any]) -> dict[str, Any]:
 def _serialize_canonical_model(
     self: CanonicalBoundaryModel,
     handler: SerializerFunctionWrapHandler,
+    info: SerializationInfo,
 ) -> Any:
     """Enforce the boundary for nested and TypeAdapter serialization too."""
 
     # Each serializer remains its own boundary: a custom serializer can start
     # an independent TypeAdapter dump and embed that result as a JSON string,
     # which an enclosing cleanup pass cannot inspect.
-    return strip_legacy_creative_identity(handler(self))
+    #
+    # This serializer replaces AdCPBaseModel's, so the wire-fidelity pass
+    # (explicit nulls, opaque nulls) runs here on the same handler output.
+    value = handler(self)
+    if isinstance(self, AdCPBaseModel):
+        # ``serialize_as_any`` can hand this serializer a dict at a canonical
+        # position; only a model has a wire pass to run.
+        value = self._finish_wire_dump(value, info)
+    return strip_legacy_creative_identity(value)
 
 
 @lru_cache(maxsize=128)
@@ -799,33 +828,44 @@ class Format(CanonicalBoundaryModel):
     # ``allOf`` clause forbidding ``capability_id`` outright.
     _root_schema_name: ClassVar[str | None] = None
 
-    format_option_id: str | None = Field(
-        default=None,
-        description="Stable option identifier within the product or publisher namespace.",
-    )
-    publisher_domain: str | None = Field(
-        default=None,
-        pattern=r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$",
-    )
-    display_name: str | None = None
-    applies_to_channels: list[MediaChannel] | None = None
-    seller_preference: SellerPreference | None = None
-    canonical_formats_only: bool | None = None
-    experimental: bool | None = None
-    format_shape: str | None = None
-    format_schema: PlatformExtensionReference | None = None
+    # Every optional property below is never-null in
+    # ``core/product-format-declaration.json`` (each generated arm marks it),
+    # so the hand-written declaration carries the same marker: a JSON ``null``
+    # is refused, and the explicit-null round trip in ``AdCPBaseModel`` has
+    # nothing to remember here -- which a class with its own ``__init__``
+    # requires (see ``AdCPBaseModel.__init__``).
+    format_option_id: Annotated[
+        str | None,
+        Field(description="Stable option identifier within the product or publisher namespace."),
+        NoExplicitNull,
+    ] = None
+    publisher_domain: Annotated[
+        str | None,
+        Field(pattern=r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$"),
+        NoExplicitNull,
+    ] = None
+    display_name: Annotated[str | None, NoExplicitNull] = None
+    applies_to_channels: Annotated[list[MediaChannel] | None, NoExplicitNull] = None
+    seller_preference: Annotated[SellerPreference | None, NoExplicitNull] = None
+    canonical_formats_only: Annotated[bool | None, NoExplicitNull] = None
+    experimental: Annotated[bool | None, NoExplicitNull] = None
+    format_shape: Annotated[str | None, NoExplicitNull] = None
+    format_schema: Annotated[PlatformExtensionReference | None, NoExplicitNull] = None
     format_kind: str
     params: dict[str, Any]
     # Declared so the spec's ``translation_target.token`` is validated as a
     # macro capability instead of being screened as a credential-shaped extra.
-    macro_resolution_capabilities: list[MacroProcessingCapability] | None = Field(
-        default=None,
-        min_length=1,
-        description=(
-            "Binding format-option processing capabilities for exact macro dialect "
-            "identities, semantics, operations, actors, contexts, and encodings."
+    macro_resolution_capabilities: Annotated[
+        list[MacroProcessingCapability] | None,
+        Field(
+            min_length=1,
+            description=(
+                "Binding format-option processing capabilities for exact macro dialect "
+                "identities, semantics, operations, actors, contexts, and encodings."
+            ),
         ),
-    )
+        NoExplicitNull,
+    ] = None
 
     _legacy_format_refs: list[LegacyFormatId] = PrivateAttr(default_factory=list)
 
@@ -1212,7 +1252,9 @@ CreateMediaBuyResponse = CreateMediaBuyResponse1 | CreateMediaBuyResponse2 | Cre
 class UpdateMediaBuyResponse1(_LegacyUpdateMediaBuyResponse1, CanonicalBoundaryModel):
     """Canonical update response preserving the 3.x legacy-status normalizer."""
 
-    affected_packages: Sequence[Package] | None = None
+    affected_packages: Sequence[Package] | None = inherit_field(
+        _LegacyUpdateMediaBuyResponse1, "affected_packages"
+    )
 
     @model_validator(mode="before")
     @classmethod

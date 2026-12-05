@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: slippers
-Version: 0.7.1
+Version: 0.8.0
 Summary: Build reusable components in Django without writing a single line of Python.
 Keywords: django,components
 Author: Mitchel Cabuloy
@@ -11,23 +11,20 @@ Classifier: Environment :: Web Environment
 Classifier: Intended Audience :: Developers
 Classifier: Operating System :: OS Independent
 Classifier: Framework :: Django
-Classifier: Framework :: Django :: 4.2
-Classifier: Framework :: Django :: 5.0
-Classifier: Framework :: Django :: 5.1
 Classifier: Framework :: Django :: 5.2
+Classifier: Framework :: Django :: 6.0
+Classifier: Framework :: Django :: 6.1
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.8
-Classifier: Programming Language :: Python :: 3.9
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
-Requires-Dist: django>=3.2
+Classifier: Programming Language :: Python :: 3.15
+Requires-Dist: django>=5.2
 Requires-Dist: pyyaml>=5.4.0
 Requires-Dist: typeguard>=2.13.3,<3
 Requires-Dist: typing-extensions>=4.4.0
-Requires-Python: >=3.8.0
+Requires-Python: >=3.11
 Project-URL: homepage, https://github.com/mixxorz/slippers
 Project-URL: repository, https://github.com/mixxorz/slippers
 Project-URL: documentation, https://mitchel.me/slippers
@@ -76,6 +73,9 @@ It includes additional template tags and filters, but its headline feature is **
 [See how it works](https://mitchel.me/slippers/getting-started/)
 
 ## Installation
+
+Slippers requires Python 3.11 or later and Django 5.2 or later. Use a pairing supported by
+[Django](https://docs.djangoproject.com/en/stable/faq/install/#what-python-version-can-i-use-with-django).
 
 ```
 pip install slippers

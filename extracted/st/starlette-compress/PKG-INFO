@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: starlette-compress
-Version: 3.0.0
+Version: 3.0.1
 Summary: Compression middleware for Starlette - supporting ZStd, Brotli, and GZip
 Project-URL: Issues, https://github.com/Zaczero/pkgs/issues
 Project-URL: Repository, https://github.com/Zaczero/pkgs/tree/main/starlette-compress
@@ -101,7 +101,7 @@ sends `more_body=True`, compression begins without buffering to reach the
 threshold, even if the entire response is small. Streaming-registered types
 (e.g. `text/event-stream`) bypass the threshold for one-shot bodies too.
 Negative values raise `ValueError` at setup.
-See the [constructor reference](https://raw.githubusercontent.com/Zaczero/pkgs/starlette-compress/3.0.0/starlette-compress/starlette_compress/__init__.py) for defaults.
+See the [constructor reference](https://raw.githubusercontent.com/Zaczero/pkgs/starlette-compress/3.0.1/starlette-compress/starlette_compress/__init__.py) for defaults.
 
 ```py
 from starlette.applications import Starlette
@@ -117,7 +117,7 @@ app = Starlette(middleware=middleware)
 ### Tuning compression levels
 
 Adjust compression levels to trade compression work for output size. Supported
-levels and defaults are in the [constructor reference](https://raw.githubusercontent.com/Zaczero/pkgs/starlette-compress/3.0.0/starlette-compress/starlette_compress/__init__.py).
+levels and defaults are in the [constructor reference](https://raw.githubusercontent.com/Zaczero/pkgs/starlette-compress/3.0.1/starlette-compress/starlette_compress/__init__.py).
 Enabled Zstandard levels, Brotli qualities, and Gzip levels outside their
 documented ranges raise `ValueError` when the middleware is constructed.
 
@@ -136,7 +136,7 @@ app = Starlette(middleware=middleware)
 
 Unknown content types are not compressed. Configure `content_types` per
 middleware instance by deriving from `DEFAULT_CONTENT_TYPES`; see the
-[default media types](https://raw.githubusercontent.com/Zaczero/pkgs/starlette-compress/3.0.0/starlette-compress/starlette_compress/_utils.py). The active normalized sets
+[default media types](https://raw.githubusercontent.com/Zaczero/pkgs/starlette-compress/3.0.1/starlette-compress/starlette_compress/_utils.py). The active normalized sets
 are inspectable via `middleware.content_types` and
 `middleware.streaming_content_types`.
 
@@ -251,9 +251,9 @@ propagate to the application/server.
 
 ## Reference and Support
 
-The [middleware reference](https://raw.githubusercontent.com/Zaczero/pkgs/starlette-compress/3.0.0/starlette-compress/starlette_compress/__init__.py) lists
+The [middleware reference](https://raw.githubusercontent.com/Zaczero/pkgs/starlette-compress/3.0.1/starlette-compress/starlette_compress/__init__.py) lists
 defaults and compression-level ranges. The
-[default media-type definitions](https://raw.githubusercontent.com/Zaczero/pkgs/starlette-compress/3.0.0/starlette-compress/starlette_compress/_utils.py) list the
+[default media-type definitions](https://raw.githubusercontent.com/Zaczero/pkgs/starlette-compress/3.0.1/starlette-compress/starlette_compress/_utils.py) list the
 built-in compressible and streaming types.
 
 [Issues and questions](https://github.com/Zaczero/pkgs/issues) ·

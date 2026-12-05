@@ -30,6 +30,7 @@ from .paginator import (
     GetSimilarProfilesPaginator,
     ListDomainLayoutsPaginator,
     ListDomainObjectTypesPaginator,
+    ListDomainReplicaDefinitionsPaginator,
     ListEventStreamsPaginator,
     ListEventTriggersPaginator,
     ListIntentTypesPaginator,
@@ -59,6 +60,8 @@ from .type_defs import (
     CreateCalculatedAttributeDefinitionResponseTypeDef,
     CreateDomainLayoutRequestTypeDef,
     CreateDomainLayoutResponseTypeDef,
+    CreateDomainReplicaDefinitionRequestTypeDef,
+    CreateDomainReplicaDefinitionResponseTypeDef,
     CreateDomainRequestTypeDef,
     CreateDomainResponseTypeDef,
     CreateEventStreamRequestTypeDef,
@@ -126,6 +129,8 @@ from .type_defs import (
     GetDomainLayoutResponseTypeDef,
     GetDomainObjectTypeRequestTypeDef,
     GetDomainObjectTypeResponseTypeDef,
+    GetDomainReplicaDefinitionRequestTypeDef,
+    GetDomainReplicaDefinitionResponseTypeDef,
     GetDomainRequestTypeDef,
     GetDomainResponseTypeDef,
     GetEventStreamRequestTypeDef,
@@ -188,6 +193,8 @@ from .type_defs import (
     ListDomainLayoutsResponseTypeDef,
     ListDomainObjectTypesRequestTypeDef,
     ListDomainObjectTypesResponseTypeDef,
+    ListDomainReplicaDefinitionsRequestTypeDef,
+    ListDomainReplicaDefinitionsResponseTypeDef,
     ListDomainsRequestTypeDef,
     ListDomainsResponseTypeDef,
     ListEventStreamsRequestTypeDef,
@@ -262,6 +269,8 @@ from .type_defs import (
     UpdateCalculatedAttributeDefinitionResponseTypeDef,
     UpdateDomainLayoutRequestTypeDef,
     UpdateDomainLayoutResponseTypeDef,
+    UpdateDomainReplicaDefinitionRequestTypeDef,
+    UpdateDomainReplicaDefinitionResponseTypeDef,
     UpdateDomainRequestTypeDef,
     UpdateDomainResponseTypeDef,
     UpdateEventTriggerRequestTypeDef,
@@ -285,6 +294,7 @@ class Exceptions(BaseClientExceptions):
     AccessDeniedException: type[BotocoreClientError]
     BadRequestException: type[BotocoreClientError]
     ClientError: type[BotocoreClientError]
+    ConflictException: type[BotocoreClientError]
     InternalServerException: type[BotocoreClientError]
     ResourceNotFoundException: type[BotocoreClientError]
     ThrottlingException: type[BotocoreClientError]
@@ -417,6 +427,16 @@ class CustomerProfilesClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/client/create_domain_layout.html)
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_customer_profiles/client/#create_domain_layout)
+        """
+
+    def create_domain_replica_definition(
+        self, **kwargs: Unpack[CreateDomainReplicaDefinitionRequestTypeDef]
+    ) -> CreateDomainReplicaDefinitionResponseTypeDef:
+        """
+        Creates a replica definition for a domain.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/client/create_domain_replica_definition.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_customer_profiles/client/#create_domain_replica_definition)
         """
 
     def create_event_stream(
@@ -793,6 +813,16 @@ class CustomerProfilesClient(BaseClient):
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_customer_profiles/client/#get_domain_object_type)
         """
 
+    def get_domain_replica_definition(
+        self, **kwargs: Unpack[GetDomainReplicaDefinitionRequestTypeDef]
+    ) -> GetDomainReplicaDefinitionResponseTypeDef:
+        """
+        Returns the replica definition of a domain for the specified replica Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/client/get_domain_replica_definition.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_customer_profiles/client/#get_domain_replica_definition)
+        """
+
     def get_event_stream(
         self, **kwargs: Unpack[GetEventStreamRequestTypeDef]
     ) -> GetEventStreamResponseTypeDef:
@@ -1099,6 +1129,16 @@ class CustomerProfilesClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/client/list_domain_object_types.html)
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_customer_profiles/client/#list_domain_object_types)
+        """
+
+    def list_domain_replica_definitions(
+        self, **kwargs: Unpack[ListDomainReplicaDefinitionsRequestTypeDef]
+    ) -> ListDomainReplicaDefinitionsResponseTypeDef:
+        """
+        Returns the replica definitions of a domain.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/client/list_domain_replica_definitions.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_customer_profiles/client/#list_domain_replica_definitions)
         """
 
     def list_domains(
@@ -1510,6 +1550,16 @@ class CustomerProfilesClient(BaseClient):
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_customer_profiles/client/#update_domain_layout)
         """
 
+    def update_domain_replica_definition(
+        self, **kwargs: Unpack[UpdateDomainReplicaDefinitionRequestTypeDef]
+    ) -> UpdateDomainReplicaDefinitionResponseTypeDef:
+        """
+        Updates the replica definition of a domain for the specified replica Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/client/update_domain_replica_definition.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_customer_profiles/client/#update_domain_replica_definition)
+        """
+
     def update_event_trigger(
         self, **kwargs: Unpack[UpdateEventTriggerRequestTypeDef]
     ) -> UpdateEventTriggerResponseTypeDef:
@@ -1567,6 +1617,17 @@ class CustomerProfilesClient(BaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_domain_object_types"]
     ) -> ListDomainObjectTypesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/client/get_paginator.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_customer_profiles/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_domain_replica_definitions"]
+    ) -> ListDomainReplicaDefinitionsPaginator:
         """
         Create a paginator for an operation.
 

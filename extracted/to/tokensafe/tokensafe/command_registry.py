@@ -73,11 +73,12 @@ _MT = "Maintenance"
 COMMANDS: Tuple[Command, ...] = (
     # ---------------------------------------------------------- getting started
     _c("install", "Configure every detected agent (hooks, rules, MCP).",
-       _GS, "tokensafe install [--all | --project | --refresh | --self-heal]",
+       _GS, "tokensafe install [--all | --project | --refresh | --self-heal] [--open-panel]",
        aliases=("setup",),
        details="Interactive by default. --all is non-interactive and configures all "
-               "agents; --project injects rules into the current repo only.",
-       examples=("tokensafe install --all", "tokensafe install --project")),
+               "agents; --project injects rules into the current repo only; "
+               "--open-panel starts the control panel when the install finishes.",
+       examples=("tokensafe install --all", "tokensafe install --open-panel")),
     _c("login", "Authorize this device in the browser (free Community license).",
        _GS, "tokensafe login",
        aliases=("auth", "connect"),
@@ -86,10 +87,20 @@ COMMANDS: Tuple[Command, ...] = (
     _c("status", "One-screen health check: hooks, savings, tier, cloud sync.",
        _GS, "tokensafe status", aliases=("health",)),
     _c("panel", "Open the local control panel (measurements, projects, commands).",
-       _GS, "tokensafe panel [--port N|0] [--host H] [--no-open] [--project PATH] [--verbose]",
+       _GS, "tokensafe panel [--port N|0] [--host H] [--no-open] [--status|--stop] [--strict-port|--port-fallback]",
        aliases=("gui",),
        details="Loopback-only web UI served by the engine itself. --port 0 picks a free "
-               "port; --no-open prints the URL without launching a browser."),
+               "port; --strict-port (default) exits 3 when busy; --port-fallback probes +1..+20; "
+               "--no-open prints the URL without launching a browser. The panel "
+               "advertises itself in ~/.tokensafe/data/panel.json, which --status/--stop "
+               "and the desktop app read."),
+    _c("desktop", "Open the panel in the TokenSafe desktop app (tray, login start).",
+       _GS, "tokensafe desktop [--app PATH] [--where]",
+       details="The desktop app is a thin window over the same loopback panel plus a "
+               "menu-bar/tray icon. It is looked up in ~/.tokensafe/desktop, /Applications "
+               "and the usual per-OS install paths; without it the same UI opens in the "
+               "browser through `tokensafe panel`.",
+       examples=("tokensafe desktop", "tokensafe desktop --where")),
     _c("doctor", "Audit MCP/skill/rules overhead and repair broken configs.",
        _GS, "tokensafe doctor [--fix | --cleanup | --prod [--url URL]]",
        aliases=("audit", "tax"),
@@ -120,8 +131,10 @@ COMMANDS: Tuple[Command, ...] = (
        _ED, "tokensafe compact <transcript.jsonl>", aliases=("fold",),
        details="Requires at least four steps and ~1k tokens of history."),
     _c("transcripts", "Analyze or A/B-compare agent transcripts.",
-       _ED, "tokensafe transcripts [--recent N] [--agent NAME] [--compare A.jsonl B.jsonl]",
-       aliases=("transcript",)),
+       _ED, "tokensafe transcripts [--recent N] [--accuracy] [--json] [--compare A B]",
+       aliases=("transcript",),
+       details="Pass --agent NAME, --path FILE, or --session ID to filter; --accuracy "
+               "computes command-layer accuracy (invalid_input, masked_exit, smart_read)."),
     _c("burn", "Live multi-agent burn monitor and quota warnings.",
        _ED, "tokensafe burn [--agent auto|zcode|claude_code|antigravity]",
        aliases=("burn-monitor",)),
@@ -140,9 +153,9 @@ COMMANDS: Tuple[Command, ...] = (
        details="One green line on success, failures with root cause. The folded tail is "
                "retrievable with `tokensafe expand-ref <hash>`."),
     _c("tests", "Run the project's test suite (auto-detected) with compact output.",
-       _ED, "tokensafe tests [command] [--traceback]", aliases=("testsuite", "unittest"),
+       _ED, "tokensafe tests [command] [--traceback] [--json]", aliases=("testsuite", "unittest"),
        details="Inside a project, the project's runner (package.json scripts.test, go test, "
-               "pytest) is detected. Add a command to override it."),
+               "pytest) is detected and emits a 1-line verdict with rc preserved. Add a command to override it."),
     _c("test", "Preview prompt compaction for a single prompt.",
        _ED, "tokensafe test \"<prompt>\""),
     _c("expand-ref", "Restore a folded result by its hash (optionally paged).",
@@ -245,6 +258,9 @@ COMMANDS: Tuple[Command, ...] = (
        _AC, "tokensafe sync [--force]", aliases=("push",)),
     _c("update", "Self-update the package and re-sync agent configs.",
        _AC, "tokensafe update", aliases=("upgrade",)),
+    _c("repair", "Force-refresh global rules, MCP wiring and plugins; optionally stop running MCP servers.",
+       _AC, "tokensafe repair [--restart-mcp] [--project|--all] [--json]",
+       aliases=("fix-wiring",)),
     _c("check-update", "Ask whether a newer published version exists.",
        _AC, "tokensafe check-update [--notify]", aliases=("check_update",)),
     _c("version", "Print the engine version.", _AC, "tokensafe version [--check [--notify]]",

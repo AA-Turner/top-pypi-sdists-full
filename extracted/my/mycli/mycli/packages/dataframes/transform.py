@@ -7,8 +7,10 @@ import decimal
 import fractions
 from io import BytesIO
 from types import CodeType
-from typing import Any, Iterable, Sequence
+from typing import TYPE_CHECKING, Any, Iterable, Sequence
 
+from pymysql.constants import FIELD_TYPE, FLAG
+from pymysql.cursors import Cursor
 import sqlglot
 
 from mycli.packages.redirection.hybrid_redirection import (
@@ -21,9 +23,53 @@ from mycli.packages.special_commands.delimiter_command import DelimiterCommand
 from mycli.packages.sql_result.sql_result import SQLResult
 from mycli.types import ImageProtocol, OutputMode
 
+if TYPE_CHECKING:
+    from polars.datatypes import DataType
+
 delimiter_command = DelimiterCommand()
 PLOT_FORMATS = ('png', 'pdf', 'svg', 'html')
 PARQUET_QUERY_METADATA_KEY = 'mycli_query'
+# todo what about temporal intervals?
+DATETIME_FIELD_TYPES = {
+    FIELD_TYPE.DATETIME,
+    FIELD_TYPE.TIMESTAMP,
+}
+DATE_FIELD_TYPES = {
+    FIELD_TYPE.DATE,
+    FIELD_TYPE.NEWDATE,
+}
+TIME_FIELD_TYPES = {
+    FIELD_TYPE.TIME,
+}
+NULL_FIELD_TYPES = {
+    FIELD_TYPE.NULL,
+}
+FLOAT_FIELD_TYPES = {
+    FIELD_TYPE.FLOAT,
+    FIELD_TYPE.DOUBLE,
+}
+DECIMAL_FIELD_TYPES = {
+    FIELD_TYPE.DECIMAL,
+    FIELD_TYPE.NEWDECIMAL,
+}
+BINARY_FIELD_TYPES = {
+    FIELD_TYPE.BIT,
+    FIELD_TYPE.GEOMETRY,
+}
+STRING_BINARY_FIELD_TYPES = {
+    FIELD_TYPE.VARCHAR,
+    FIELD_TYPE.VAR_STRING,
+    FIELD_TYPE.STRING,
+    FIELD_TYPE.TINY_BLOB,
+    FIELD_TYPE.MEDIUM_BLOB,
+    FIELD_TYPE.LONG_BLOB,
+    FIELD_TYPE.BLOB,
+}
+STRING_FIELD_TYPES = {
+    FIELD_TYPE.ENUM,
+    FIELD_TYPE.JSON,
+    FIELD_TYPE.SET,
+}
 
 
 class PolarsTransformError(RuntimeError):
@@ -59,7 +105,9 @@ def _is_coerceable_scalarish(value: Any) -> bool:
             complex,
             bytes,
             str,
+            datetime.date,
             datetime.datetime,
+            datetime.time,
             datetime.timedelta,
             decimal.Decimal,
             fractions.Fraction,
@@ -70,7 +118,7 @@ def _is_coerceable_scalarish(value: Any) -> bool:
 def parse_polars_transform(command: str) -> PolarsPipeline | None:
     """Parse a SQL statement with optional Polars transform and file output."""
     try:
-        tokens = sqlglot.tokenize(command)
+        tokens = sqlglot.tokenize(command, read='mysql')
     except sqlglot.errors.TokenError as exc:
         raise PolarsTransformError(f'Unable to parse Polars transform: {exc}') from exc
 
@@ -283,7 +331,111 @@ def run_polars_transform(
     if not isinstance(result.header, list) or result.rows is None:
         raise PolarsTransformError('Polars transforms require a tabular SQL result.')
 
-    dataframe = transform.polars.DataFrame(list(result.rows), schema=result.header, orient='row', infer_schema_length=None)
+    if isinstance(result.rows, Cursor):
+        # should be faster than inferring
+
+        converters = getattr(getattr(result.rows, '_result', None), 'converters', ())
+        fields = getattr(getattr(result.rows, '_result', None), 'fields', ())
+
+        def get_polars_dtype(field_index: int, mysql_type: int) -> DataType | None:
+            # nulls
+            if mysql_type in NULL_FIELD_TYPES:
+                return transform.polars.Null
+
+            # decimals
+            if mysql_type in DECIMAL_FIELD_TYPES:
+                if field_index >= len(fields):
+                    return None
+                field = fields[field_index]
+                length = getattr(field, 'length', None)
+                scale = getattr(field, 'scale', None)
+                flags = getattr(field, 'flags', None)
+                if type(length) is not int or type(scale) is not int or type(flags) is not int:
+                    return None
+                # Protocol widths include the decimal point and, for signed fields, the sign.
+                precision = length - (1 if scale > 0 else 0) - (0 if flags & FLAG.UNSIGNED else 1)
+                if not 1 <= precision <= 38 or not 0 <= scale <= precision:
+                    return None
+                return transform.polars.Decimal(precision=precision, scale=scale)
+
+            # stings and blobs
+            if mysql_type in STRING_FIELD_TYPES:
+                return transform.polars.String
+            if mysql_type in BINARY_FIELD_TYPES:
+                return transform.polars.Binary
+            if mysql_type in STRING_BINARY_FIELD_TYPES:
+                if field_index >= len(converters):
+                    return None
+                # PyMySQL resolves charset and use_unicode into a per-column encoding.
+                encoding, _converter = converters[field_index]
+                # todo should "encoding" be only if utf8mb4? testing worked with a latin1
+                # column under two connection charsets, but checks were not extensive
+                return transform.polars.String if encoding is not None else transform.polars.Binary
+
+            # temporal units
+            if mysql_type in DATETIME_FIELD_TYPES:
+                return transform.polars.Datetime
+            if mysql_type in DATE_FIELD_TYPES:
+                return transform.polars.Date
+            if mysql_type in TIME_FIELD_TYPES:
+                return transform.polars.Time
+
+            # floats
+            # use wider than expected float types so that ordinary transform arithmetic such as df.sum()
+            # does not overflow Polars widths
+            if mysql_type in FLOAT_FIELD_TYPES:
+                return transform.polars.Float64
+
+            # integers
+            # use wider than expected integer types so that ordinary transform arithmetic such as df.sum()
+            # does not overflow Polars widths
+            if mysql_type == FIELD_TYPE.YEAR:
+                return transform.polars.Int64
+            if mysql_type in (FIELD_TYPE.TINY, FIELD_TYPE.SHORT, FIELD_TYPE.LONG, FIELD_TYPE.INT24):
+                return transform.polars.Int64
+            if mysql_type == FIELD_TYPE.LONGLONG:
+                if field_index >= len(fields):
+                    return None
+                return transform.polars.UInt64 if fields[field_index].flags & FLAG.UNSIGNED else transform.polars.Int64
+
+            # fallback to inference
+            return None
+
+        polars_types = [get_polars_dtype(field_index, tup[1]) for field_index, tup in enumerate(result.rows.description)]
+        rows = list(result.rows)
+
+        # MySQL zero/invalid dates are decoded as strings rather than temporal values.
+        #
+        # This is subtle: we use the Polars temporal DataTypes to identify the fields of
+        # interest, but the native Python "str" type to detect invalid dates which have been
+        # elsewhere stringified.  Then, when needed, we set the schema value for the field
+        # to the _Polars_ String type, but then uniformly stringify the rest of the date values
+        # using _native Python_ str.  transform.polars.String is a type, not a constructor for
+        # Polars strings.
+        string_dates = {
+            index
+            for index, dtype in enumerate(polars_types)
+            if dtype
+            in (
+                transform.polars.Date,
+                transform.polars.Datetime,
+                transform.polars.Time,
+            )
+            and any(isinstance(row[index], str) for row in rows)
+        }
+        if string_dates:
+            for index in string_dates:
+                polars_types[index] = transform.polars.String
+            rows = [
+                tuple(str(value) if index in string_dates and value is not None else value for index, value in enumerate(row))
+                for row in rows
+            ]
+
+        schema = list(zip(result.header, polars_types, strict=True))
+        dataframe = transform.polars.DataFrame(rows, schema=schema, orient='row', infer_schema_length=None)
+    else:
+        dataframe = transform.polars.DataFrame(list(result.rows), schema=result.header, orient='row', infer_schema_length=None)
+
     try:
         value = eval(
             transform.code,

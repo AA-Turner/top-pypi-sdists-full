@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import time
-from pathlib import Path
 
 import pytest
 from llm_runtime_metrics import RequestMetricsFactory
@@ -19,15 +18,13 @@ def _finished_request(factory: RequestMetricsFactory) -> list[bytes]:
 
 
 def test_configure_request_log_toggles_without_resetting_metrics(
-    tmp_path: Path,
+    s3_log,
 ) -> None:
     factory = RequestMetricsFactory(request_log_hash_salt="test-salt")
     assert not factory.request_log_enabled
     assert _finished_request(factory) == []
 
-    factory.configure_request_log(
-        True, request_log_batch_size=1, request_log_output_dir=str(tmp_path)
-    )
+    factory.configure_request_log(True, request_log_batch_size=1, **s3_log.options)
     with pytest.raises(ValueError, match="s3_bucket"):
         factory.configure_request_log(True, s3=True)
     with pytest.raises(ValueError, match="file_format"):
@@ -49,18 +46,20 @@ def test_configure_request_log_toggles_without_resetting_metrics(
 
 
 @pytest.mark.parametrize("salt", [None, "", " \t"])
-def test_request_logging_stays_off_without_a_salt(
-    tmp_path: Path, salt: str | None
-) -> None:
+def test_request_logging_stays_off_without_a_salt(salt: str | None) -> None:
     factory = RequestMetricsFactory(
         request_log_enabled=True,
         request_log_hash_salt=salt,
-        request_log_output_dir=str(tmp_path),
     )
     assert not factory.request_log_enabled
 
-    factory.configure_request_log(True, request_log_output_dir=str(tmp_path))
+    factory.configure_request_log(True)
     assert not factory.request_log_enabled
     assert _finished_request(factory) == []
     assert factory.snapshot().totals().total_requests == 1
-    assert not list(tmp_path.iterdir())
+
+
+def test_request_logging_requires_s3() -> None:
+    factory = RequestMetricsFactory(request_log_hash_salt="test-salt")
+    with pytest.raises(ValueError, match="requires s3_config"):
+        factory.configure_request_log(True)

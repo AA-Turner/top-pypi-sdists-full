@@ -109,18 +109,20 @@ LinkCreateResponse = _g.PostV31ConnectedAccountsLinkResponse
 # ---- link request models (1) ----
 LinkCreateBody = _g.PostV31ConnectedAccountsLinkBody
 
-# ---- toolkits responses (7) ----
+# ---- toolkits responses (8) ----
 ToolkitRetrieveResponse = _g.GetV31ToolkitsBySlugResponse
 ToolkitListResponse = _g.GetV31ToolkitsResponse
+ToolkitListScopesResponse = _g.ListToolkitScopesResponse
 ToolkitRecommendScopesResponse = _g.RecommendToolkitScopesResponse
 ToolkitRetrieveCategoriesResponse = _g.GetV31ToolkitsCategoriesResponse
 ToolkitRetrieveChangelogResponse = _g.GetV31ToolkitsChangelogResponse
 ToolkitRetrieveMultiResponse = _g.PostV31ToolkitsMultiResponse
 ToolkitRetrieveScopesGrantContextResponse = _g.RecommendToolkitScopesGrantContextResponse
 
-# ---- toolkits request models (6) ----
+# ---- toolkits request models (7) ----
 ToolkitRetrieveQuery = _g.GetV31ToolkitsBySlugQuery
 ToolkitListQuery = _g.GetV31ToolkitsQuery
+ToolkitListScopesQuery = _g.ListToolkitScopesQuery
 ToolkitRecommendScopesBody = _g.RecommendToolkitScopesBody
 ToolkitRetrieveChangelogQuery = _g.GetV31ToolkitsChangelogQuery
 ToolkitRetrieveMultiBody = _g.PostV31ToolkitsMultiBody
@@ -421,6 +423,7 @@ __all__ = [
     "LinkCreateBody",
     "ToolkitRetrieveResponse",
     "ToolkitListResponse",
+    "ToolkitListScopesResponse",
     "ToolkitRecommendScopesResponse",
     "ToolkitRetrieveCategoriesResponse",
     "ToolkitRetrieveChangelogResponse",
@@ -428,6 +431,7 @@ __all__ = [
     "ToolkitRetrieveScopesGrantContextResponse",
     "ToolkitRetrieveQuery",
     "ToolkitListQuery",
+    "ToolkitListScopesQuery",
     "ToolkitRecommendScopesBody",
     "ToolkitRetrieveChangelogQuery",
     "ToolkitRetrieveMultiBody",

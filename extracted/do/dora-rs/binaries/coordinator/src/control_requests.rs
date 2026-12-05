@@ -1,40 +1,46 @@
 //! Requests from the CLI (and other control clients) over the WebSocket
 //! control plane.
 
+use crate::topology_lane::{MappingSpec, TopologyRequest};
 use crate::{
-    ControlEvent, Coordinator, cancel_pending_restart, ensure_add_mapping_applied,
-    ensure_add_node_applied, ensure_delete_param_forward_applied, ensure_remove_mapping_applied,
-    ensure_remove_node_applied, ensure_replace_node_applied, ensure_set_param_forward_applied,
-    handle_get_trace_spans, handle_get_traces,
+    ControlEvent, Coordinator, cancel_pending_restart, ensure_delete_param_forward_applied,
+    ensure_set_param_forward_applied, handle_get_trace_spans, handle_get_traces,
     handlers::{
         attach_log_subscriber, build_dataflow, dataflow_result, handle_destroy, parse_logs_node_id,
         reload_dataflow, resolve_name, restart_node, retrieve_logs, start_dataflow, stop_dataflow,
         stop_node,
     },
-    initiate_restart,
+    initiate_restart, live_topic_subscriptions,
     log_subscriber::LogSubscriber,
-    resolve_param_target, resolve_single_node, start_topic_debug_stream,
+    resolve_param_target, start_topic_debug_stream,
     state::{LaunchContext, ParamTarget, RunningDataflow},
-    stop_topic_debug_stream, topic_debug_enabled, topic_outputs_by_daemon,
+    stop_topic_debug_stream, topic_publish_output_id,
 };
 use dora_coordinator_store::DataflowStatus as StoreDataflowStatus;
+use dora_core::descriptor::without_path_fallback;
 use dora_message::{
     BuildId, SessionId,
     cli_to_coordinator::ControlRequest,
+    common::DaemonId,
+    config::{Input, InputMapping},
     coordinator_to_cli::{
         CleanFailure, ControlRequestReply, DataflowIdAndName, DataflowList, DataflowListEntry,
         DataflowResult, DataflowStatus,
     },
     coordinator_to_daemon::{DaemonCoordinatorEvent, StateCatchUpOperation, Timestamped},
-    descriptor::{Descriptor, Node},
+    descriptor::{CoreNodeKind, Descriptor, Node, ResolvedNode},
     id::{DataId, NodeId},
 };
 use eyre::{Result, bail, eyre};
 use petname::petname;
-use std::{path::PathBuf, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+    time::Duration,
+};
 use uuid::Uuid;
 
-type ReplySender = tokio::sync::oneshot::Sender<eyre::Result<ControlRequestReply>>;
+pub(crate) type ReplySender = tokio::sync::oneshot::Sender<eyre::Result<ControlRequestReply>>;
 
 impl Coordinator {
     pub(crate) async fn handle_control_event(&mut self, event: ControlEvent) -> eyre::Result<()> {
@@ -112,6 +118,16 @@ impl Coordinator {
                     ControlRequest::WaitForSpawn { dataflow_id } => {
                         if let Some(dataflow) = self.running_dataflows.get_mut(&dataflow_id) {
                             dataflow.spawn_result.register(reply_sender);
+                        } else if let Some(spawn_error) = self
+                            .archived_dataflows
+                            .get(&dataflow_id)
+                            .and_then(|archived| archived.spawn_error.as_ref())
+                        {
+                            // Failed and archived before this request landed. Not
+                            // "unknown dataflow": the CLI reads that as "ran to
+                            // completion" and would report a successful start.
+                            // Same text a waiter registered in time got.
+                            let _ = reply_sender.send(Err(eyre!("{spawn_error}")));
                         } else {
                             let _ = reply_sender.send(Err(eyre!("unknown dataflow {dataflow_id}")));
                         }
@@ -173,6 +189,13 @@ impl Coordinator {
                             self.clock.new_timestamp(),
                         )
                         .await;
+                        if result.is_ok()
+                            && let Some(dataflow) = self.running_dataflows.get_mut(&dataflow_id)
+                        {
+                            // Running again, so it constrains `dora node
+                            // add` placement again.
+                            dataflow.exited_nodes.remove(&node_id);
+                        }
                         let reply = result.map(|()| ControlRequestReply::NodeRestarted {
                             dataflow_id,
                             node_id,
@@ -220,6 +243,10 @@ impl Coordinator {
                         grace_duration,
                         force,
                     } => {
+                        if let Err(err) = self.ensure_no_topology_change(dataflow_uuid) {
+                            let _ = reply_sender.send(Err(err));
+                            return Ok(());
+                        }
                         initiate_restart(
                             dataflow_uuid,
                             grace_duration,
@@ -241,6 +268,10 @@ impl Coordinator {
                         match resolve_name(name, &self.running_dataflows, &self.archived_dataflows)
                         {
                             Ok(dataflow_uuid) => {
+                                if let Err(err) = self.ensure_no_topology_change(dataflow_uuid) {
+                                    let _ = reply_sender.send(Err(err));
+                                    return Ok(());
+                                }
                                 initiate_restart(
                                     dataflow_uuid,
                                     grace_duration,
@@ -273,7 +304,7 @@ impl Coordinator {
                             let _ = reply_sender.send(Ok(ControlRequestReply::DataflowInfo {
                                 uuid: dataflow.uuid,
                                 name: dataflow.name.clone(),
-                                descriptor: dataflow.descriptor.clone(),
+                                descriptor: without_path_fallback(&dataflow.descriptor),
                             }));
                         } else {
                             let _ = reply_sender.send(Err(eyre!(
@@ -342,19 +373,26 @@ impl Coordinator {
                         )));
                     }
                     ControlRequest::CliAndDefaultDaemonOnSameMachine => {
-                        // With WS we can't inspect peer addresses.
-                        // If an unnamed (local) daemon is connected, assume same
-                        // machine by returning localhost for both.
-                        let has_unnamed = self.daemon_connections.unnamed().next().is_some();
-                        let ip = if has_unnamed {
-                            Some(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST))
-                        } else {
-                            None
-                        };
+                        // The default daemon is the one `run` places an
+                        // undeployed node on. `cli` is left for the control
+                        // connection to fill in: only it knows the CLI's
+                        // address (`ws_control::fill_in_cli_ip`).
+                        let default_daemon = self
+                            .daemon_connections
+                            .unnamed()
+                            .next()
+                            .and_then(|id| self.daemon_connections.get(id))
+                            .and_then(|connection| {
+                                let remote = connection.peer_addr?;
+                                Some(crate::ws_control::peer_ip(
+                                    remote,
+                                    connection.coordinator_local_addr,
+                                ))
+                            });
                         let _ =
                             reply_sender.send(Ok(ControlRequestReply::CliAndDefaultDaemonIps {
-                                default_daemon: ip,
-                                cli: ip,
+                                default_daemon,
+                                cli: None,
                             }));
                     }
                     ControlRequest::GetNodeInfo => self.handle_get_node_info(reply_sender).await?,
@@ -519,8 +557,7 @@ impl Coordinator {
                         &mut dataflow.buffered_log_messages,
                         LogSubscriber::new(level, sender),
                         found_tx,
-                    )
-                    .await;
+                    );
                 } else if self.archived_dataflows.contains_key(&dataflow_id) {
                     // Dataflow already finished before the CLI could subscribe.
                     // Acknowledge the subscription so the CLI doesn't error, then
@@ -542,8 +579,7 @@ impl Coordinator {
                         &mut build.buffered_log_messages,
                         LogSubscriber::new(level, sender),
                         found_tx,
-                    )
-                    .await;
+                    );
                 } else {
                     let _ = found_tx.send(false);
                 }
@@ -568,13 +604,16 @@ impl Coordinator {
             }
             ControlEvent::TopicCheck {
                 dataflow_id,
-                topics,
+                node_id,
+                output_id,
                 found_tx,
             } => {
-                let found = topic_outputs_by_daemon(&self.running_dataflows, dataflow_id, &topics)
-                    .is_ok()
-                    && topic_debug_enabled(&self.running_dataflows, dataflow_id).unwrap_or(false);
-                let _ = found_tx.send(found);
+                let _ = found_tx.send(topic_publish_output_id(
+                    &self.running_dataflows,
+                    dataflow_id,
+                    node_id,
+                    output_id,
+                ));
             }
             ControlEvent::TopicUnsubscribe {
                 subscription_id,
@@ -585,12 +624,19 @@ impl Coordinator {
                     &mut self.daemon_connections,
                     subscription_id,
                     &self.clock,
-                )
-                .await
-                {
+                ) {
                     tracing::warn!("failed to unsubscribe topic debug stream: {err:?}");
                 }
                 let _ = done_tx.send(());
+            }
+            ControlEvent::TopicSubscriptionsLive {
+                subscription_ids,
+                live_tx,
+            } => {
+                let _ = live_tx.send(live_topic_subscriptions(
+                    &self.running_dataflows,
+                    subscription_ids,
+                ));
             }
         }
         Ok(())
@@ -742,63 +788,14 @@ impl Coordinator {
     ) -> eyre::Result<()> {
         match resolve_name(name, &self.running_dataflows, &self.archived_dataflows) {
             Ok(dataflow_uuid) => {
-                // Same pending-restart cancellation as `Stop`
-                // — see the comment there for why.
-                cancel_pending_restart(
-                    &mut self.pending_restarts,
-                    dataflow_uuid,
-                    format!(
-                        "dataflow `{dataflow_uuid}` was stopped before the restart could complete"
-                    ),
-                );
-
-                // Same partial-completion guard as `Stop`: a
-                // still-running multi-daemon dataflow has a
-                // partial `dataflow_results` entry, but must
-                // still be stopped rather than reported done.
-                if !self.running_dataflows.contains_key(&dataflow_uuid)
-                    && let Some(result) = self.dataflow_results.get(&dataflow_uuid)
-                {
-                    let reply = ControlRequestReply::DataflowStopped {
-                        uuid: dataflow_uuid,
-                        result: dataflow_result(result, dataflow_uuid, &self.clock),
-                    };
-                    let _ = reply_sender.send(Ok(reply));
-
-                    return Ok(());
-                }
-
-                let dataflow = stop_dataflow(
-                    &mut self.running_dataflows,
-                    dataflow_uuid,
-                    &mut self.daemon_connections,
-                    self.clock.new_timestamp(),
-                    grace_duration,
-                    force,
-                )
-                .await;
-
-                match dataflow {
-                    Ok(dataflow) => {
-                        // Persist: dataflow stopping
-                        if let Err(e) = dataflow
-                            .make_record(StoreDataflowStatus::Stopping)
-                            .and_then(|r| self.store.put_dataflow(&r))
-                        {
-                            tracing::warn!("failed to persist dataflow stopping: {e}");
-                        }
-                        dataflow.stop_reply_senders.push(reply_sender);
-                    }
-                    Err(err) => {
-                        let _ = reply_sender.send(Err(err));
-                    }
-                }
+                self.handle_stop(dataflow_uuid, grace_duration, force, reply_sender)
+                    .await
             }
             Err(err) => {
                 let _ = reply_sender.send(Err(err));
+                Ok(())
             }
         }
-        Ok(())
     }
 
     pub(crate) async fn handle_logs(
@@ -922,28 +919,6 @@ impl Coordinator {
         // `StoreDataflowStatus::Succeeded | Failed` in the
         // startup loop). Per-candidate tuple:
         // (uuid, name, cli-facing status, in_memory).
-        let mut candidates: Vec<(Uuid, Option<String>, DataflowStatus, bool)> = Vec::new();
-
-        for (uuid, results) in self.dataflow_results.iter() {
-            if self.running_dataflows.contains_key(uuid) {
-                // Multi-daemon dataflow still completing —
-                // keep partial results so the final status
-                // is computed correctly when the last daemon
-                // completes.
-                continue;
-            }
-            let name = self
-                .archived_dataflows
-                .get(uuid)
-                .and_then(|d| d.name.clone());
-            let status = if results.values().all(|r| r.is_ok()) {
-                DataflowStatus::Finished
-            } else {
-                DataflowStatus::Failed
-            };
-            candidates.push((*uuid, name, status, true));
-        }
-
         // Hard-fail if we can't enumerate the persisted
         // store. With a partial view we cannot honor the
         // "trim disk state" contract, and silently
@@ -967,6 +942,50 @@ impl Coordinator {
                 return Ok(());
             }
         };
+        // A dataflow whose record is `Recovering` (an orphan reclaim
+        // waiting for a daemon to reconnect) is not finished. The reclaim
+        // parks its partial results in `resent_finish_reports`, so this is
+        // a second line of defence for any entry that still lands in
+        // `dataflow_results`.
+        let recovering: BTreeSet<Uuid> = records
+            .iter()
+            .filter(|record| matches!(record.status, StoreDataflowStatus::Recovering))
+            .map(|record| record.uuid)
+            .collect();
+
+        let mut candidates: Vec<(Uuid, Option<String>, DataflowStatus, bool)> = Vec::new();
+
+        for (uuid, results) in self.dataflow_results.iter() {
+            if self.running_dataflows.contains_key(uuid) {
+                // Multi-daemon dataflow still completing —
+                // keep partial results so the final status
+                // is computed correctly when the last daemon
+                // completes.
+                continue;
+            }
+            if recovering.contains(uuid) {
+                // Every daemon dropped off after some had already
+                // reported their share, so the partial results
+                // outlive the `running_dataflows` entry while the
+                // record waits (`Recovering`) for a daemon to
+                // reconnect and re-report it. Deleting the record
+                // here would leave that daemon's nodes running with
+                // nothing to reconcile them against, and would
+                // drop the partial results the final status needs.
+                continue;
+            }
+            let name = self
+                .archived_dataflows
+                .get(uuid)
+                .and_then(|d| d.name.clone());
+            let status = if results.values().all(|r| r.is_ok()) {
+                DataflowStatus::Finished
+            } else {
+                DataflowStatus::Failed
+            };
+            candidates.push((*uuid, name, status, true));
+        }
+
         for record in records {
             if self.running_dataflows.contains_key(&record.uuid) {
                 continue;
@@ -1065,7 +1084,7 @@ impl Coordinator {
                         node_id: node_id.clone(),
                         daemon_id: daemon_id.clone(),
                         metrics,
-                        network: dataflow.network_metrics.clone(),
+                        network: dataflow.network_metrics.get(daemon_id).cloned(),
                     });
                 }
             }
@@ -1091,6 +1110,12 @@ impl Coordinator {
                                 )?;
                                 let bytes = serde_json::to_vec(&value)
                                     .map_err(|e| eyre!("failed to serialize param value: {e}"))?;
+                                // Held from persisting until the forward is queued, so a
+                                // concurrent persisted-param replay to this daemon cannot
+                                // queue a value it read before this change after it (#3683).
+                                // Released before waiting for the daemon's reply.
+                                let write_guard =
+                                    lock_param_target(&target, &self.daemon_connections).await;
                                 // Persist first (source of truth), then attempt synchronous
                                 // runtime forwarding. If forwarding fails, caller gets Error(...)
                                 // but persisted value will be replayed on catch-up/reconnect.
@@ -1104,7 +1129,7 @@ impl Coordinator {
                                             )
                                         },
                                     )?;
-                                    df.append_state_log(StateCatchUpOperation::SetParam {
+                                    let sequence = df.append_state_log(StateCatchUpOperation::SetParam {
                                         node_id: node_id.clone(),
                                         key: key.clone(),
                                         value: value.clone(),
@@ -1123,18 +1148,23 @@ impl Coordinator {
                                         eyre!("failed to serialize SetParam event for node `{node_id}`: {e}")
                                     })?;
 
-                                    let conn =
-                                        self.daemon_connections.get_mut(&daemon_id).ok_or_else(|| {
-                                            eyre!(
-                                                "param persisted in store but daemon `{daemon_id}` is not connected"
-                                            )
-                                        })?;
-                                    let reply_raw = conn.send_and_receive(&msg).await.map_err(|e| {
+                                    let conn = self.daemon_connections.get(&daemon_id).ok_or_else(|| {
+                                        eyre!(
+                                            "param persisted in store but daemon `{daemon_id}` is not connected"
+                                        )
+                                    })?;
+                                    let forward_error = |e: eyre::Report| {
                                         eyre!(
                                             "failed to forward SetParam to daemon `{daemon_id}` for node `{node_id}`: {e}"
                                         )
-                                    })?;
+                                    };
+                                    let pending = conn.send_request(&msg).await.map_err(forward_error)?;
+                                    drop(write_guard);
+                                    let reply_raw = pending.wait().await.map_err(forward_error)?;
                                     ensure_set_param_forward_applied(&reply_raw, &node_id)?;
+                                    if let Some(df) = self.running_dataflows.get_mut(&dataflow_id) {
+                                        df.ack_applied_state_log_entry(sequence, &daemon_id);
+                                    }
                                 }
                                 Ok(ControlRequestReply::ParamSet)
                             }
@@ -1157,6 +1187,12 @@ impl Coordinator {
                                     &dataflow_id,
                                     &node_id,
                                 )?;
+                                // Held from persisting until the forward is queued, so a
+                                // concurrent persisted-param replay to this daemon cannot
+                                // queue a value it read before this change after it (#3683).
+                                // Released before waiting for the daemon's reply.
+                                let write_guard =
+                                    lock_param_target(&target, &self.daemon_connections).await;
                                 // Persist first (source of truth), then attempt synchronous
                                 // runtime forwarding. If forwarding fails, caller gets Error(...)
                                 // but delete is still reflected in persisted state/catch-up log.
@@ -1170,7 +1206,7 @@ impl Coordinator {
                                             )
                                         },
                                     )?;
-                                    df.append_state_log(StateCatchUpOperation::DeleteParam {
+                                    let sequence = df.append_state_log(StateCatchUpOperation::DeleteParam {
                                         node_id: node_id.clone(),
                                         key: key.clone(),
                                     });
@@ -1189,18 +1225,23 @@ impl Coordinator {
                                         )
                                     })?;
 
-                                    let conn =
-                                        self.daemon_connections.get_mut(&daemon_id).ok_or_else(|| {
-                                            eyre!(
-                                                "param deleted in store but daemon `{daemon_id}` is not connected"
-                                            )
-                                        })?;
-                                    let reply_raw = conn.send_and_receive(&msg).await.map_err(|e| {
+                                    let conn = self.daemon_connections.get(&daemon_id).ok_or_else(|| {
+                                        eyre!(
+                                            "param deleted in store but daemon `{daemon_id}` is not connected"
+                                        )
+                                    })?;
+                                    let forward_error = |e: eyre::Report| {
                                         eyre!(
                                             "failed to forward DeleteParam to daemon `{daemon_id}` for node `{node_id}`: {e}"
                                         )
-                                    })?;
+                                    };
+                                    let pending = conn.send_request(&msg).await.map_err(forward_error)?;
+                                    drop(write_guard);
+                                    let reply_raw = pending.wait().await.map_err(forward_error)?;
                                     ensure_delete_param_forward_applied(&reply_raw, &node_id)?;
+                                    if let Some(df) = self.running_dataflows.get_mut(&dataflow_id) {
+                                        df.ack_applied_state_log_entry(sequence, &daemon_id);
+                                    }
                                 }
                                 Ok(ControlRequestReply::ParamDeleted)
                             }
@@ -1209,132 +1250,19 @@ impl Coordinator {
         Ok(())
     }
 
+    // The node-lifecycle changes do not wait for the daemon here: waiting in
+    // the serial event loop stalled every other event for up to 30 s, heartbeats
+    // included. They are queued on their dataflow's lane and finish in
+    // `topology_lane` when the daemon's answer arrives as an event.
+
     pub(crate) async fn handle_add_node(
         &mut self,
         dataflow_id: Uuid,
         node: Node,
         reply_sender: ReplySender,
     ) -> eyre::Result<()> {
-        let result = match self.running_dataflows.get_mut(&dataflow_id) {
-            Some(dataflow) => {
-                if dataflow.node_to_daemon.contains_key(&node.id) {
-                    Err(eyre!(
-                        "node '{}' already exists in dataflow {dataflow_id}",
-                        node.id
-                    ))
-                } else {
-                    // Keep a clone of the original Node so
-                    // we can push it into the stored
-                    // descriptor after a successful spawn
-                    // (so `dora info` reflects the new
-                    // node).
-                    let original_node = node.clone();
-
-                    // See `resolve_single_node` for what
-                    // the running descriptor contributes
-                    // (env carry-through #2919,
-                    // single-operator output prefixing
-                    // #2877).
-                    match resolve_single_node(node, &dataflow.descriptor) {
-                        Ok((node_id, resolved_node)) => {
-                            // Pick the first daemon (single-daemon case)
-                            // TODO: use machine label or load balancing for multi-daemon
-                            let daemon_id = dataflow.daemons.iter().next().cloned();
-                            match daemon_id {
-                                Some(did) => {
-                                    let msg = serde_json::to_vec(&Timestamped {
-                                        inner: DaemonCoordinatorEvent::AddNode {
-                                            dataflow_id,
-                                            node: resolved_node.clone(),
-                                            uv: dataflow.uv,
-                                        },
-                                        timestamp: self.clock.new_timestamp(),
-                                    })?;
-                                    match self.daemon_connections.get_mut(&did) {
-                                        Some(conn) => {
-                                            match conn.send_and_receive(&msg).await {
-                                                Ok(reply_raw) => {
-                                                    // Validate the daemon reply is
-                                                    // specifically an `AddNodeResult`
-                                                    // (not just any non-error reply)
-                                                    // before committing state. Without
-                                                    // this, a `SetParamResult` or an
-                                                    // explicit `AddNodeResult(Err)`
-                                                    // would still be reported as
-                                                    // applied and corrupt the dataflow
-                                                    // state (#1682, rescue of #1757).
-                                                    // The validator's error is folded
-                                                    // into the `Err` arm of `result`
-                                                    // (via explicit `Err(e) => Err(e)`
-                                                    // below — no `?`), which the
-                                                    // coordinator's main loop sends
-                                                    // back to the CLI as
-                                                    // `ControlRequestReply::Error`.
-                                                    // Addresses phil-opp's review of
-                                                    // #1757 (do not tear down the
-                                                    // event loop on a recoverable
-                                                    // per-request failure).
-                                                    match ensure_add_node_applied(
-                                                        &reply_raw, &node_id,
-                                                    ) {
-                                                        Ok(()) => {
-                                                            dataflow
-                                                                .node_to_daemon
-                                                                .insert(node_id.clone(), did);
-                                                            // Update the stored descriptor
-                                                            // and resolved nodes so
-                                                            // `dora info` reflects the
-                                                            // new node.
-                                                            dataflow
-                                                                .descriptor
-                                                                .nodes
-                                                                .push(original_node);
-                                                            dataflow.nodes.insert(
-                                                                node_id.clone(),
-                                                                resolved_node,
-                                                            );
-                                                            // Clear any stale Stopped/
-                                                            // Finalized state for this
-                                                            // node id so the new
-                                                            // incarnation's metrics push
-                                                            // isn't blocked by the prior
-                                                            // stop's `node_stopped_at` /
-                                                            // `node_finalized` entries.
-                                                            dataflow
-                                                                .node_stopped_at
-                                                                .remove(&node_id);
-                                                            dataflow
-                                                                .node_finalized
-                                                                .remove(&node_id);
-                                                            dataflow.node_metrics.remove(&node_id);
-                                                            Ok(ControlRequestReply::NodeAdded {
-                                                                dataflow_id,
-                                                                node_id,
-                                                            })
-                                                        }
-                                                        Err(e) => Err(e),
-                                                    }
-                                                }
-                                                Err(e) => Err(eyre!("daemon dispatch failed: {e}")),
-                                            }
-                                        }
-                                        None => Err(eyre!("no connection for daemon {did}")),
-                                    }
-                                }
-                                None => {
-                                    Err(eyre!("no daemons registered for dataflow {dataflow_id}"))
-                                }
-                            }
-                        }
-                        // `resolve_single_node` already
-                        // prefixes the resolve context.
-                        Err(e) => Err(e),
-                    }
-                }
-            }
-            None => Err(eyre!("no running dataflow with ID {dataflow_id}")),
-        };
-        let _ = reply_sender.send(result);
+        self.submit_topology_change(dataflow_id, TopologyRequest::AddNode { node }, reply_sender)
+            .await;
         Ok(())
     }
 
@@ -1345,58 +1273,15 @@ impl Coordinator {
         grace_duration: Option<Duration>,
         reply_sender: ReplySender,
     ) -> eyre::Result<()> {
-        let result = match self.running_dataflows.get(&dataflow_id) {
-            Some(dataflow) => {
-                match dataflow.node_to_daemon.get(&node_id) {
-                    Some(daemon_id) => {
-                        let msg = serde_json::to_vec(&Timestamped {
-                            inner: DaemonCoordinatorEvent::RemoveNode {
-                                dataflow_id,
-                                node_id: node_id.clone(),
-                                grace_duration,
-                            },
-                            timestamp: self.clock.new_timestamp(),
-                        })?;
-                        match self.daemon_connections.get_mut(daemon_id) {
-                            Some(conn) => {
-                                match conn.send_and_receive(&msg).await {
-                                    Ok(reply_raw) => {
-                                        match ensure_remove_node_applied(&reply_raw, &node_id) {
-                                            Ok(()) => {
-                                                // Clean up coordinator state
-                                                // (inverse of AddNode inserts)
-                                                if let Some(dataflow) =
-                                                    self.running_dataflows.get_mut(&dataflow_id)
-                                                {
-                                                    dataflow.node_to_daemon.remove(&node_id);
-                                                    dataflow
-                                                        .descriptor
-                                                        .nodes
-                                                        .retain(|n| n.id != node_id);
-                                                    dataflow.nodes.remove(&node_id);
-                                                }
-                                                Ok(ControlRequestReply::NodeRemoved {
-                                                    dataflow_id,
-                                                    node_id,
-                                                })
-                                            }
-                                            Err(e) => Err(e),
-                                        }
-                                    }
-                                    Err(e) => Err(eyre!("daemon dispatch failed: {e}")),
-                                }
-                            }
-                            None => Err(eyre!("no connection for daemon {daemon_id}")),
-                        }
-                    }
-                    None => Err(eyre!(
-                        "node '{node_id}' not found in dataflow {dataflow_id}"
-                    )),
-                }
-            }
-            None => Err(eyre!("no running dataflow with ID {dataflow_id}")),
-        };
-        let _ = reply_sender.send(result);
+        self.submit_topology_change(
+            dataflow_id,
+            TopologyRequest::RemoveNode {
+                node_id,
+                grace_duration,
+            },
+            reply_sender,
+        )
+        .await;
         Ok(())
     }
 
@@ -1407,88 +1292,15 @@ impl Coordinator {
         grace_duration: Option<Duration>,
         reply_sender: ReplySender,
     ) -> eyre::Result<()> {
-        let result = async {
-            // Route to the daemon that OWNS the id — a
-            // replace targets an existing node, unlike
-            // AddNode's first-daemon placement.
-            let original_node = node.clone();
-            // Resolve inside the borrow so the running
-            // descriptor can be passed by reference; the
-            // borrow ends before `daemon_connections` is
-            // taken mutably below.
-            let (daemon_id, uv, node_id, resolved_node) = {
-                let dataflow = self
-                    .running_dataflows
-                    .get(&dataflow_id)
-                    .ok_or_else(|| eyre!("no running dataflow with ID {dataflow_id}"))?;
-                let daemon_id =
-                    dataflow
-                        .node_to_daemon
-                        .get(&node.id)
-                        .cloned()
-                        .ok_or_else(|| {
-                            eyre!(
-                                "node '{}' not found in dataflow {dataflow_id}; \
-                                                 use `dora node add` to add a new node",
-                                node.id
-                            )
-                        })?;
-                let (node_id, resolved_node) = resolve_single_node(node, &dataflow.descriptor)?;
-                (daemon_id, dataflow.uv, node_id, resolved_node)
-            };
-            let msg = serde_json::to_vec(&Timestamped {
-                inner: DaemonCoordinatorEvent::ReplaceNode {
-                    dataflow_id,
-                    node: resolved_node.clone(),
-                    // Ship the original YAML-shape node so
-                    // the daemon can assign the descriptor
-                    // entry wholesale, mirroring the
-                    // `*existing = original_node` commit
-                    // this arm does below.
-                    unresolved_node: original_node.clone(),
-                    uv,
-                    grace_duration,
-                },
-                timestamp: self.clock.new_timestamp(),
-            })?;
-            let conn = self
-                .daemon_connections
-                .get_mut(&daemon_id)
-                .ok_or_else(|| eyre!("no connection for daemon {daemon_id}"))?;
-            let reply_raw = conn
-                .send_and_receive(&msg)
-                .await
-                .map_err(|e| eyre!("daemon dispatch failed: {e}"))?;
-            // Commit coordinator state only after the
-            // daemon confirms with the specific reply
-            // variant (#1682 contract).
-            ensure_replace_node_applied(&reply_raw, &node_id)?;
-            if let Some(dataflow) = self.running_dataflows.get_mut(&dataflow_id) {
-                if let Some(existing) = dataflow
-                    .descriptor
-                    .nodes
-                    .iter_mut()
-                    .find(|n| n.id == node_id)
-                {
-                    *existing = original_node;
-                } else {
-                    dataflow.descriptor.nodes.push(original_node);
-                }
-                dataflow.nodes.insert(node_id.clone(), resolved_node);
-                // Clear stale lifecycle markers so the new
-                // incarnation's metrics are not suppressed
-                // (same set AddNode clears).
-                dataflow.node_stopped_at.remove(&node_id);
-                dataflow.node_finalized.remove(&node_id);
-                dataflow.node_metrics.remove(&node_id);
-            }
-            Ok(ControlRequestReply::NodeReplaced {
-                dataflow_id,
-                node_id,
-            })
-        }
+        self.submit_topology_change(
+            dataflow_id,
+            TopologyRequest::ReplaceNode {
+                node,
+                grace_duration,
+            },
+            reply_sender,
+        )
         .await;
-        let _ = reply_sender.send(result);
         Ok(())
     }
 
@@ -1501,50 +1313,14 @@ impl Coordinator {
         target_input: DataId,
         reply_sender: ReplySender,
     ) -> eyre::Result<()> {
-        let result = match self.running_dataflows.get(&dataflow_id) {
-            Some(dataflow) => match dataflow.node_to_daemon.get(&target_node) {
-                Some(daemon_id) => {
-                    let msg = serde_json::to_vec(&Timestamped {
-                        inner: DaemonCoordinatorEvent::AddMapping {
-                            dataflow_id,
-                            source_node: source_node.clone(),
-                            source_output: source_output.clone(),
-                            target_node: target_node.clone(),
-                            target_input: target_input.clone(),
-                        },
-                        timestamp: self.clock.new_timestamp(),
-                    })?;
-                    match self.daemon_connections.get_mut(daemon_id) {
-                        Some(conn) => match conn.send_and_receive(&msg).await {
-                            Ok(reply_raw) => {
-                                // Validate the daemon reply is specifically an
-                                // `AddMappingResult` before reporting success,
-                                // mirroring the #1682 / #1873 rescue for AddNode.
-                                let src = format!("{source_node}/{source_output}");
-                                let tgt = format!("{target_node}/{target_input}");
-                                match ensure_add_mapping_applied(&reply_raw, &src, &tgt) {
-                                    Ok(()) => Ok(ControlRequestReply::MappingAdded {
-                                        dataflow_id,
-                                        source_node,
-                                        source_output,
-                                        target_node,
-                                        target_input,
-                                    }),
-                                    Err(e) => Err(e),
-                                }
-                            }
-                            Err(e) => Err(eyre!("daemon dispatch failed: {e}")),
-                        },
-                        None => Err(eyre!("no connection for daemon {daemon_id}")),
-                    }
-                }
-                None => Err(eyre!(
-                    "target node '{target_node}' not found in dataflow {dataflow_id}"
-                )),
-            },
-            None => Err(eyre!("no running dataflow with ID {dataflow_id}")),
+        let spec = MappingSpec {
+            source_node,
+            source_output,
+            target_node,
+            target_input,
         };
-        let _ = reply_sender.send(result);
+        self.submit_topology_change(dataflow_id, TopologyRequest::AddMapping(spec), reply_sender)
+            .await;
         Ok(())
     }
 
@@ -1557,47 +1333,136 @@ impl Coordinator {
         target_input: DataId,
         reply_sender: ReplySender,
     ) -> eyre::Result<()> {
-        let result = match self.running_dataflows.get(&dataflow_id) {
-            Some(dataflow) => match dataflow.node_to_daemon.get(&target_node) {
-                Some(daemon_id) => {
-                    let msg = serde_json::to_vec(&Timestamped {
-                        inner: DaemonCoordinatorEvent::RemoveMapping {
-                            dataflow_id,
-                            source_node: source_node.clone(),
-                            source_output: source_output.clone(),
-                            target_node: target_node.clone(),
-                            target_input: target_input.clone(),
-                        },
-                        timestamp: self.clock.new_timestamp(),
-                    })?;
-                    match self.daemon_connections.get_mut(daemon_id) {
-                        Some(conn) => match conn.send_and_receive(&msg).await {
-                            Ok(reply_raw) => {
-                                let src = format!("{source_node}/{source_output}");
-                                let tgt = format!("{target_node}/{target_input}");
-                                match ensure_remove_mapping_applied(&reply_raw, &src, &tgt) {
-                                    Ok(()) => Ok(ControlRequestReply::MappingRemoved {
-                                        dataflow_id,
-                                        source_node,
-                                        source_output,
-                                        target_node,
-                                        target_input,
-                                    }),
-                                    Err(e) => Err(e),
-                                }
-                            }
-                            Err(e) => Err(eyre!("daemon dispatch failed: {e}")),
-                        },
-                        None => Err(eyre!("no connection for daemon {daemon_id}")),
-                    }
-                }
-                None => Err(eyre!(
-                    "target node '{target_node}' not found in dataflow {dataflow_id}"
-                )),
-            },
-            None => Err(eyre!("no running dataflow with ID {dataflow_id}")),
+        let spec = MappingSpec {
+            source_node,
+            source_output,
+            target_node,
+            target_input,
         };
-        let _ = reply_sender.send(result);
+        self.submit_topology_change(
+            dataflow_id,
+            TopologyRequest::RemoveMapping(spec),
+            reply_sender,
+        )
+        .await;
         Ok(())
     }
+}
+
+/// Take the param write lock of the connection a change to `target` is
+/// forwarded on (`DaemonConnection::param_write_lock`). `None` when it is not
+/// forwarded: the dataflow is not running, or its daemon is not connected.
+async fn lock_param_target(
+    target: &ParamTarget,
+    daemon_connections: &crate::state::DaemonConnections,
+) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+    let ParamTarget::Running { daemon_id } = target else {
+        return None;
+    };
+    let lock = daemon_connections.get(daemon_id)?.param_write_lock.clone();
+    Some(lock.lock_owned().await)
+}
+
+/// The ids of the nodes whose outputs `node` subscribes to (its `User` input
+/// mappings, across all operators of a runtime node).
+pub(crate) fn upstream_node_ids(node: &ResolvedNode) -> impl Iterator<Item = &NodeId> {
+    let inputs: Vec<&Input> = match &node.kind {
+        CoreNodeKind::Custom(n) => n.run_config.inputs.values().collect(),
+        CoreNodeKind::Runtime(n) => n
+            .operators
+            .iter()
+            .flat_map(|op| op.config.inputs.values())
+            .collect(),
+    };
+    inputs.into_iter().filter_map(|input| match &input.mapping {
+        InputMapping::User(mapping) => Some(&mapping.source),
+        _ => None,
+    })
+}
+
+/// How long `dora node add` waits for the daemon of an upstream node to
+/// come back before treating that node as gone.
+///
+/// A daemon that loses the coordinator keeps its nodes running while it
+/// reconnects, and gives up (exiting, which stops them) only after its
+/// reconnect bounds: up to 20 s to notice the loss
+/// (`COORDINATOR_HEARTBEAT_TIMEOUT`), 1 s backoff, one connect attempt of up
+/// to 90 s (`COORDINATOR_RECONNECT_TIMEOUT`) and up to 30 s of retried
+/// refusals (`COORDINATOR_RECONNECT_RETRY_WINDOW`), all in
+/// `binaries/daemon/src/lib.rs`. The coordinator records the departure no
+/// earlier than the daemon's last contact, so after this grace the daemon
+/// is either back or gone with its nodes. Keep it above that sum.
+pub(crate) const PRODUCER_DAEMON_RECONNECT_GRACE: std::time::Duration =
+    std::time::Duration::from_secs(150);
+
+/// The daemons hosting the still-running nodes whose outputs `node`
+/// subscribes to. A producer that has exited sends nothing more, so it
+/// doesn't constrain where the new node may run.
+///
+/// A producer counts as exited when it is in `exited`, or when the
+/// daemon it is (or, per the store, was) mapped to is no longer part of the
+/// dataflow while a daemon of that machine has connected and reported its
+/// running nodes: that daemon would have reported the producer if it still
+/// ran it. This covers a daemon whose share of the dataflow finished, and a
+/// producer missing from `node_to_daemon` after a coordinator restart or
+/// reclaim (only reported nodes are mapped then).
+///
+/// If no daemon of that machine has reported yet, it may still come back
+/// with the producer running, so the add fails with a retry hint rather
+/// than risk starving the new node, but only for
+/// [`PRODUCER_DAEMON_RECONNECT_GRACE`] after that daemon was last seen
+/// (`departed`); after that the producer counts as gone. A producer with no
+/// known placement at all is skipped, so neither a stale record nor a
+/// daemon that never returns can block `dora node add` for good.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn producer_daemons(
+    node: &ResolvedNode,
+    nodes: &BTreeMap<NodeId, ResolvedNode>,
+    node_to_daemon: &BTreeMap<NodeId, DaemonId>,
+    dataflow_daemons: &BTreeSet<DaemonId>,
+    exited: &BTreeSet<NodeId>,
+    departed: &BTreeMap<DaemonId, std::time::Instant>,
+    persisted_placement: &BTreeMap<NodeId, String>,
+    connections: &crate::state::DaemonConnections,
+) -> eyre::Result<BTreeSet<DaemonId>> {
+    let mut daemons = BTreeSet::new();
+    for source in upstream_node_ids(node) {
+        if !nodes.contains_key(source) || exited.contains(source) {
+            continue;
+        }
+        let last_daemon = match node_to_daemon.get(source) {
+            Some(daemon) if dataflow_daemons.contains(daemon) => {
+                daemons.insert(daemon.clone());
+                continue;
+            }
+            Some(daemon) => Some(daemon.clone()),
+            None => persisted_placement
+                .get(source)
+                .and_then(|id| DaemonId::from_display_str(id)),
+        };
+        let Some(last_daemon) = last_daemon else {
+            continue;
+        };
+        if connections.has_reported_daemon_on_machine_of(&last_daemon) {
+            continue;
+        }
+        // Wait for the daemon only for a bounded time: one that never
+        // comes back (crashed, machine retired) must not block every later
+        // add reading from its former nodes.
+        let away_for = departed.get(&last_daemon).map(|since| since.elapsed());
+        if away_for.is_none_or(|away| away >= PRODUCER_DAEMON_RECONNECT_GRACE) {
+            tracing::warn!(
+                "upstream node `{source}` of `dora node add` ran on daemon \
+                 {last_daemon}, which has not come back; treating it as gone"
+            );
+            continue;
+        }
+        bail!(
+            "the daemon running upstream node `{source}` ({last_daemon}) has not \
+             reconnected yet; retry `dora node add` within {}s, or remove that \
+             input (or the node, with `dora node remove`) if it is not coming back",
+            PRODUCER_DAEMON_RECONNECT_GRACE.as_secs()
+        );
+    }
+    Ok(daemons)
 }

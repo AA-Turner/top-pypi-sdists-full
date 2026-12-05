@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import math
 import mimetypes
 import os
 from collections.abc import Callable, Mapping
@@ -157,7 +158,8 @@ def _attachment_audience(audience: str | None) -> str:
     text = str(audience if audience is not None else "both").strip().lower()
     if text not in _ATTACH_AUDIENCES:
         raise ValueError(
-            f"attach: audience must be 'both', 'user' or 'model', got {audience!r}"
+            "attach: audience must be 'both', 'user' or 'model', got "
+            + json.dumps(audience, ensure_ascii=False)
         )
     return text
 
@@ -195,6 +197,43 @@ def _image_bytes(image: AttachmentImage, name: str) -> bytes:
     return buffer.getvalue()
 
 
+def _attachment_value(
+    source: _AttachmentSource, filename: str | None
+) -> tuple[bytes | None, str | None, str | None]:
+    """Convert a Python-only source; never resolve or open a filesystem path."""
+    if isinstance(source, (bytes, bytearray, memoryview)):
+        data, name = bytes(source), str(filename) if filename else "artifact"
+        return data, name, None
+    if hasattr(source, "savefig"):
+        buffer = io.BytesIO()
+        cast("AttachmentFigure", source).savefig(buffer, format="png")
+        data, name = buffer.getvalue(), str(filename) if filename else "figure.png"
+        return data, name, None
+    if hasattr(source, "save") and hasattr(source, "mode") and hasattr(source, "size"):
+        name = str(filename) if filename else "image.png"
+        data = _image_bytes(cast("AttachmentImage", source), name)
+        return data, name, None
+    if not isinstance(source, (str, PathLike)):
+        raise TypeError("attach: give a file path or bytes.")
+    return None, filename, os.fsdecode(os.fspath(source))
+
+
+def _gateway_source(source: _AttachmentSource, filename: object) -> dict[str, Any]:
+    """Encode Python objects and let the gateway reject unsupported JSON values."""
+    if not (
+        isinstance(source, (str, PathLike, bytes, bytearray, memoryview))
+        or hasattr(source, "savefig")
+        or all(hasattr(source, part) for part in ("save", "mode", "size"))
+    ):
+        return {"path": source}
+    data, name, path = _attachment_value(
+        source, filename if isinstance(filename, str) else None
+    )
+    if data is None:
+        return {"path": path}
+    return {"base64": base64.b64encode(data).decode("ascii"), "filename": name}
+
+
 def _attachment_source(
     source: _AttachmentSource, filename: str | None, door: _AttachmentLimit
 ) -> tuple[bytes | None, str, str | None, int]:
@@ -203,26 +242,11 @@ def _attachment_source(
     `data` is None for a file larger than `door.attachment_limit()` bytes. Such a
     file is not read: the host keeps a reference to `path`.
     """
-    if isinstance(source, (bytes, bytearray, memoryview)):
-        data, name = bytes(source), str(filename) if filename else "artifact"
+    data, name, path = _attachment_value(source, filename)
+    if path is None:
+        assert data is not None and name is not None
         return data, name, None, len(data)
-    if hasattr(source, "savefig"):
-        buffer = io.BytesIO()
-        cast("AttachmentFigure", source).savefig(buffer, format="png")
-        data, name = buffer.getvalue(), str(filename) if filename else "figure.png"
-        return data, name, None, len(data)
-    if hasattr(source, "save") and hasattr(source, "mode") and hasattr(source, "size"):
-        name = str(filename) if filename else "image.png"
-        data = _image_bytes(cast("AttachmentImage", source), name)
-        return data, name, None, len(data)
-    # Each other source is a path. Refuse another object by its type: its repr is
-    # not a missing file.
-    if not isinstance(source, (str, PathLike)):
-        raise TypeError(
-            "attach: source must be a path, bytes, an image or a figure object, got "
-            + type(source).__name__
-        )
-    path = os.path.expanduser(os.path.expandvars(os.fspath(source)))
+    path = os.path.expanduser(os.path.expandvars(path))
     if os.path.isdir(path):
         raise IsADirectoryError(f"attach: {path} is a directory - attach one file")
     name = str(filename or os.path.basename(path) or "artifact")
@@ -260,6 +284,18 @@ def _attachment_target(
     return str(target_text), whole
 
 
+def _gateway_target(
+    verb: str, target: _AttachmentTarget, version: _AttachmentVersion | None
+) -> tuple[_AttachmentTarget, object]:
+    """Convert values JSON cannot carry. The gateway checks the other values."""
+    if version is not None and (
+        type(version) not in (int, bool, float, str, list, tuple, dict)
+        or (isinstance(version, float) and not math.isfinite(version))
+    ):
+        _, version = _attachment_target(verb, "", version)
+    return dict(target) if isinstance(target, Mapping) else str(target), version
+
+
 def _app_media_type() -> str:
     """The media type of an app attachment row. The view schema owns it."""
     from blockether.vis import _contracts
@@ -271,7 +307,8 @@ def _attachment_verbs(
     host: Callable[[], Any],
     *,
     present: _AttachmentPresenter | None = None,
-    open_app: Callable[[Mapping[str, Any]], Any] | None = None,
+    open_app: Callable[[Mapping[str, Any], Mapping[str, Any]], Any] | None = None,
+    gateway: bool = False,
 ) -> tuple[Callable[..., Any], ...]:
     """Build the five attachment verbs over one host door.
 
@@ -319,6 +356,46 @@ def _attachment_verbs(
         module level, because Vis finds it by its name in the new code. `app` has
         `key`, `view_id`, `session_id`, `workspace_root` and `project_root`.
         """
+        is_app = isinstance(source, Mapping) and (
+            source.get("placement") == "attachment"
+            or source.get("media_type") == _app_media_type()
+        )
+        if gateway:
+            options = {
+                "filename": filename,
+                "media_type": media_type,
+                "kind": kind,
+                "audience": audience,
+                "label": label,
+                **aliases,
+            }
+            # Callbacks are Python code. Only tell the gateway which were supplied.
+            hooks = [
+                key
+                for key, value in (("on_event", on_event), ("on_reload", on_reload))
+                if value is not None
+            ]
+            request: dict[str, Any] = {"options": options, "hooks": hooks}
+            if is_app and open_app is not None:
+                return open_app(cast("Mapping[str, Any]", source), request)
+            if source is not None:
+                # Choose a codec if we were given a Python image. The gateway still
+                # sees all original options and decides which filename is valid.
+                shown_name = filename or next(
+                    (
+                        aliases[key]
+                        for key in ("file_name", "fname", "name")
+                        if key in aliases
+                    ),
+                    None,
+                )
+                request.update(_gateway_source(source, shown_name))
+            for key in ("path", "file", "src"):
+                value = aliases.get(key)
+                if value is not None and not isinstance(value, str):
+                    converted = _gateway_source(value, filename)
+                    options[key] = converted.get("path", converted)
+            return _attachment_row(_attachment_json(host().attach(request), "attach"))
         if aliases:
             given = _attachment_keywords(
                 {
@@ -335,6 +412,10 @@ def _attachment_verbs(
             kind = cast("str | None", given["kind"])
             media_type = cast("str | None", given["media_type"])
             label = cast("str | None", given["label"])
+        # The gateway door refuses the same values.
+        for option, value in (("kind", kind), ("media_type", media_type)):
+            if value is not None and not isinstance(value, str):
+                raise TypeError(f"attach: {option} must be a string.")
         # `source` has a default only so that `path=` and `file=` can name it.
         if source is None:
             raise TypeError(
@@ -358,7 +439,7 @@ def _attachment_verbs(
                     )
             if open_app is None:
                 raise TypeError("attach: open an app with View.attach")
-            return open_app(source)
+            return open_app(source, {})
         for name, hook in (("on_event", on_event), ("on_reload", on_reload)):
             if hook is not None:
                 raise TypeError(f"attach: {name} is only for an app")
@@ -403,6 +484,13 @@ def _attachment_verbs(
         The list includes the artifacts that the running block attached. With `name`,
         it lists the versions of that one artifact.
         """
+        if gateway:
+            return [
+                _attachment_row(row)
+                for row in _attachment_json(
+                    host().list_attachments(name), "list_attachments"
+                )
+            ]
         payload = _attachment_json(host().list_attachments(), "list_attachments")
         rows = [_attachment_row(row) for row in payload]
         if name is None:
@@ -418,7 +506,11 @@ def _attachment_verbs(
         `target` is a filename, an id or a descriptor. A filename means the latest
         version, unless you give `version`. A negative version counts back.
         """
-        wanted = _attachment_target("get_attachment", target, version)
+        wanted = (
+            _gateway_target("get_attachment", target, version)
+            if gateway
+            else _attachment_target("get_attachment", target, version)
+        )
         payload = host().get_attachment(*wanted)
         return _attachment_row(_attachment_json(payload, "get_attachment"))
 
@@ -426,7 +518,11 @@ def _attachment_verbs(
         target: _AttachmentTarget, version: _AttachmentVersion | None = None
     ) -> bytes:
         """Return the bytes of one artifact. `target` works as in `get_attachment`."""
-        wanted = _attachment_target("read_attachment", target, version)
+        wanted = (
+            _gateway_target("read_attachment", target, version)
+            if gateway
+            else _attachment_target("read_attachment", target, version)
+        )
         encoded = host().read_attachment(*wanted)
         return base64.b64decode(encoded) if encoded else b""
 
@@ -438,7 +534,11 @@ def _attachment_verbs(
         `target` works as in `get_attachment`. Returns the id, filename, media_type
         and size of the queued image.
         """
-        wanted = _attachment_target("show_attachment", target, version)
+        wanted = (
+            _gateway_target("show_attachment", target, version)
+            if gateway
+            else _attachment_target("show_attachment", target, version)
+        )
         shown = list(host().show_attachment(*wanted))
         return dict(zip(("id", "filename", "media_type", "size"), shown, strict=True))
 

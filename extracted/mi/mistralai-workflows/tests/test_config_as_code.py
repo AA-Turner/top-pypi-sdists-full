@@ -226,8 +226,9 @@ except SettingsError as exc:
     assert len(expected_location) == 1
     assert f'field "{expected_location[0]}"' in str(exc)
     assert f'source "{expected_source}"' in str(exc)
-except ValidationError as exc:
-    locations = [error["loc"] for error in exc.errors(include_input=False, include_context=False)]
+except ValueError as exc:
+    assert isinstance(exc.__cause__, ValidationError), exc
+    locations = [error["loc"] for error in exc.__cause__.errors(include_input=False, include_context=False)]
     assert expected_location in locations, locations
 """
         result = run_python(

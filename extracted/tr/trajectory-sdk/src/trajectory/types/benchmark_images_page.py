@@ -17,6 +17,9 @@ class BenchmarkImage(BaseModel):
 
   build_status: str | None = None
 
+  build_error: str | None = None
+  """Safe provider failure summary when requested and available."""
+
 
 class BenchmarkImagesPage(SyncPage[BenchmarkImage]):
   items: list[BenchmarkImage]

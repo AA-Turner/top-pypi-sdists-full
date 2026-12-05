@@ -1,6 +1,6 @@
 """Rich tool results: content blocks, structured output and metadata for the client.
 
-A tool handler may return a ``ToolResult``, one content block, a list of content blocks, an
+A tool handler may return a ``ToolResult``, one content block, a list or tuple of content blocks, an
 MCP ``CallToolResult`` or MCP content blocks, a string, or any JSON value or Pydantic model.
 The blocks are the Session content blocks used for ``run_turn`` input and for history.
 
@@ -11,7 +11,18 @@ The model sees ``content``, without blocks whose ``audience`` excludes ``"assist
 import warnings
 from collections.abc import Mapping, Sequence
 from types import UnionType
-from typing import TYPE_CHECKING, Annotated, Any, Generic, Self, TypeAliasType, Union, get_args, get_origin
+from typing import (
+    TYPE_CHECKING,
+    Annotated,
+    Any,
+    Generic,
+    Self,
+    TypeAliasType,
+    TypeGuard,
+    Union,
+    get_args,
+    get_origin,
+)
 
 from mcp import types as mcp_types
 from pydantic import (
@@ -139,8 +150,9 @@ class ToolResult(BaseModel, Generic[_LegacyValueT]):
     @field_validator("content")
     @classmethod
     def _refuse_unsupported_blocks(cls, content: list[ContentBlock]) -> list[ContentBlock]:
-        # The model sees this content, so it must hold only blocks a Turn can run.
-        return refuse_unsupported_blocks(content)
+        # The model sees this content, so it must hold only blocks a Turn can run. Audio is
+        # refused when the result reaches the Turn, as in 1.1.0, not when it is built.
+        return refuse_unsupported_blocks(content, refuse_unsupported_media=False)
 
     @property
     def value(self) -> JsonValue:
@@ -195,11 +207,21 @@ def is_content_block(value: object) -> bool:
     return isinstance(value, SESSION_CONTENT_BLOCK_TYPES + MCP_CONTENT_BLOCK_TYPES)
 
 
+def is_content_block_sequence(value: object) -> TypeGuard[Sequence[object]]:
+    """Whether ``value`` is a non-empty sequence of content blocks, a list or a tuple alike."""
+    return (
+        isinstance(value, Sequence)
+        and not isinstance(value, str | bytes)
+        and bool(value)
+        and all(is_content_block(item) for item in value)
+    )
+
+
 def is_rich_tool_result(value: object) -> bool:
     """Whether a handler returned a ToolResult, content blocks or an MCP result."""
     if isinstance(value, ToolResult | mcp_types.CallToolResult) or is_content_block(value):
         return True
-    return isinstance(value, list) and bool(value) and all(is_content_block(item) for item in value)
+    return is_content_block_sequence(value)
 
 
 def is_rich_tool_result_type(annotation: object) -> bool:
@@ -238,6 +260,7 @@ __all__ = [
     "ContentAnnotations",
     "ToolResult",
     "is_content_block",
+    "is_content_block_sequence",
     "is_rich_tool_result",
     "is_rich_tool_result_type",
     "to_session_blocks",

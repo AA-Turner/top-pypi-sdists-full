@@ -1309,11 +1309,7 @@ fn survey_for<K: PresentationKind>(
         facts,
     };
 
-    Ok(SurveyOutput {
-        read,
-        findings: ledger::named(findings),
-        checklist,
-    })
+    Ok(SurveyOutput::new(read, ledger::named(findings), checklist))
 }
 
 /// Builds the per-figure checklist from the shared inventory scoped to `workflow`.

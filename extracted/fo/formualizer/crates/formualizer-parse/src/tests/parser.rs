@@ -3040,6 +3040,19 @@ mod structured_references {
         );
     }
 
+    #[test]
+    fn this_row_at_shorthand_column_range() {
+        let t = expect_table("=Sales[@[Qty]:[Amount]]");
+        let parts = expect_combination(t.specifier);
+        assert_eq!(
+            parts,
+            vec![
+                TableSpecifier::SpecialItem(SpecialItem::ThisRow),
+                TableSpecifier::ColumnRange("Qty".to_string(), "Amount".to_string()),
+            ]
+        );
+    }
+
     // ----------- positive: case-insensitivity -----------
 
     #[test]
@@ -4822,5 +4835,39 @@ mod double_ref_error_tests {
     fn single_ref_error_is_unchanged() {
         assert!(is_ref_error(&parse("=#REF!").unwrap()));
         assert!(parse("=#REF!#N/A").is_err());
+    }
+
+    #[test]
+    fn reversed_ranges_normalize_each_axis_and_keep_abs_flags_issue_599() {
+        use crate::parser::ReferenceType;
+        for (input, expected_canonical) in [
+            ("=A7:$A$5", "A$5:$A7"),
+            ("=B5:A7", "A5:B7"),
+            ("=B:A", "A:B"),
+            ("=7:5", "5:7"),
+            ("=Data!C5:A2", "Data!A2:C5"),
+            ("=Data!$C$5:A2", "Data!A2:$C$5"),
+            ("=Data!C:A", "Data!A:C"),
+            ("=Data!4:2", "Data!2:4"),
+        ] {
+            let ast = parse(input).unwrap_or_else(|e| panic!("{input}: {e}"));
+            let ASTNodeType::Reference { reference, .. } = &ast.node_type else {
+                panic!("{input}: expected Reference, got {:?}", ast.node_type);
+            };
+            assert_eq!(reference.to_excel_string(), expected_canonical, "{input}");
+            let classic = Parser::new(input).unwrap().parse().unwrap();
+            assert_eq!(classic.node_type, ast.node_type, "{input}");
+        }
+        // Invalid endpoints (row 0 or numeric overflow) remain rejected.
+        for bad in ["A0:A5", "A5:A0", "5:0", "0:5", "A999999999999:A1"] {
+            assert!(
+                ReferenceType::from_string(bad).is_err()
+                    || matches!(
+                        ReferenceType::from_string(bad),
+                        Ok(ReferenceType::NamedRange(_))
+                    ),
+                "{bad} must not normalize into a valid range"
+            );
+        }
     }
 }

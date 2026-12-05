@@ -16,7 +16,7 @@ schema module's ``from ...<domain> import <sibling>`` from re-entering a
 half-initialized module through this package (#1784).
 
 Auto-generated from the generated domain tree. DO NOT EDIT MANUALLY.
-Generation date: 2026-11-01 23:49:37 UTC
+Generation date: 2026-11-01 23:44:03 UTC
 """
 
 # ruff: noqa: E501, I001
@@ -37,6 +37,10 @@ if TYPE_CHECKING:
     )
     from adcp.types.domains.creative.creative_feature_result import CreativeFeatureResult
     from adcp.types.domains.creative.creative_purged_webhook import CreativePurgedWebhook, PurgeKind
+    from adcp.types.domains.creative.creative_staged_update_changed_webhook import (
+        CreativeStagedUpdateChangedWebhook,
+        Outcome,
+    )
     from adcp.types.domains.creative.creative_status_changed_webhook import (
         CreativeStatusChangedWebhook,
         From,
@@ -142,10 +146,12 @@ if TYPE_CHECKING:
         AssignmentOperations1,
         AssignmentOperations2,
         AssignmentOperations3,
+        AssignmentOperations4,
         PlacementId,
         SyncCreativesRequest,
     )
     from adcp.types.domains.creative.sync_creatives_response import (
+        Merge,
         SyncCreativesResponse,
         SyncCreativesResponse1,
         SyncCreativesResponse2,
@@ -179,6 +185,7 @@ __all__ = [
     "AssignmentOperations1",
     "AssignmentOperations2",
     "AssignmentOperations3",
+    "AssignmentOperations4",
     "AssignmentProjection",
     "Assignments",
     "ChangeKind",
@@ -188,6 +195,7 @@ __all__ = [
     "CreativeAuditObservation",
     "CreativeFeatureResult",
     "CreativePurgedWebhook",
+    "CreativeStagedUpdateChangedWebhook",
     "CreativeStatusChangedWebhook",
     "Creatives",
     "Creatives1",
@@ -219,6 +227,8 @@ __all__ = [
     "ListTransformersRequestCreativeAgent",
     "ListTransformersResponseCreativeAgent",
     "LocalizationUnavailable",
+    "Merge",
+    "Outcome",
     "OutputCapabilityId",
     "Pagination",
     "PlacementId",
@@ -284,6 +294,7 @@ _DECLARED_IN = {
     "AssignmentOperations1": "adcp.types.domains.creative.sync_creatives_request",
     "AssignmentOperations2": "adcp.types.domains.creative.sync_creatives_request",
     "AssignmentOperations3": "adcp.types.domains.creative.sync_creatives_request",
+    "AssignmentOperations4": "adcp.types.domains.creative.sync_creatives_request",
     "AssignmentProjection": "adcp.types.domains.creative.list_creatives_request",
     "Assignments": "adcp.types.domains.creative.list_creatives_response",
     "ChangeKind": "adcp.types.domains.creative.creative_assignment_changed_webhook",
@@ -293,6 +304,7 @@ _DECLARED_IN = {
     "CreativeAuditObservation": "adcp.types.domains.creative.audit_observation",
     "CreativeFeatureResult": "adcp.types.domains.creative.creative_feature_result",
     "CreativePurgedWebhook": "adcp.types.domains.creative.creative_purged_webhook",
+    "CreativeStagedUpdateChangedWebhook": "adcp.types.domains.creative.creative_staged_update_changed_webhook",
     "CreativeStatusChangedWebhook": "adcp.types.domains.creative.creative_status_changed_webhook",
     "Creatives": "adcp.types.domains.creative.list_creatives_response",
     "Creatives1": "adcp.types.domains.creative.list_creatives_response",
@@ -324,6 +336,8 @@ _DECLARED_IN = {
     "ListTransformersRequestCreativeAgent": "adcp.types.domains.creative.list_transformers_request",
     "ListTransformersResponseCreativeAgent": "adcp.types.domains.creative.list_transformers_response",
     "LocalizationUnavailable": "adcp.types.domains.creative.list_creatives_response",
+    "Merge": "adcp.types.domains.creative.sync_creatives_response",
+    "Outcome": "adcp.types.domains.creative.creative_staged_update_changed_webhook",
     "OutputCapabilityId": "adcp.types.domains.creative.list_transformers_request",
     "Pagination": "adcp.types.domains.creative.get_creative_delivery_response",
     "PlacementId": "adcp.types.domains.creative.sync_creatives_request",

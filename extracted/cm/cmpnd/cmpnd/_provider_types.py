@@ -282,21 +282,43 @@ def label(api_base: str | None, protocols: list[str] | tuple[str, ...] | None) -
     It follows serve's ``ProviderLabel`` and reads only the scheme and host, so a member,
     who sees no more of the address, reads the same label as an owner.
     """
-    host = _host(api_base or "")
-    if host:
-        for t in TYPES:
-            if t.host and t.host == host:
-                return t.label
-        if host.startswith("bedrock-runtime.") and host.endswith(".amazonaws.com"):
-            return "Amazon Bedrock"
-        if host.endswith(".openai.azure.com") or host.endswith(".cognitiveservices.azure.com"):
-            return "Azure OpenAI"
+    hosted = _type_at(_host(api_base or ""))
+    if hosted:
+        return hosted.label
     protocols = protocols or ()
     if "chat_completions" in protocols:
         return "OpenAI-compatible"
     if "system_one" in protocols:
         return "System One endpoint"
     return "Custom endpoint"
+
+
+def recognized(name: str, type_name: str, api_base: str | None) -> str | None:
+    """A line saying whose endpoint ``api_base`` is, when it belongs to a type other than ``type_name``.
+
+    The provider keeps the name and the type it was given, so the line says so, and the
+    next command finds the provider by the name the user typed. It answers None for an
+    address no type claims, or one at the chosen type's own host.
+    """
+    host = _host(api_base or "")
+    hosted = _type_at(host)
+    if hosted and hosted.name != type_name:
+        return f"{host} is {hosted.label}'s endpoint. The provider keeps the name {name} and the type {type_name}."
+    return None
+
+
+def _type_at(host: str) -> ProviderType | None:
+    """The provider type whose endpoints live at ``host``, or None."""
+    if not host:
+        return None
+    for t in TYPES:
+        if t.host and t.host == host:
+            return t
+    if host.startswith("bedrock-runtime.") and host.endswith(".amazonaws.com"):
+        return _BY_NAME[_BEDROCK]
+    if host.endswith(".openai.azure.com") or host.endswith(".cognitiveservices.azure.com"):
+        return _BY_NAME[_AZURE]
+    return None
 
 
 def _host(address: str) -> str:

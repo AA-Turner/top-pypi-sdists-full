@@ -1,54 +1,48 @@
-"""Turn an authored Agent into the spec the Agents shared worker runs, and that spec back into an Agent.
+"""The settings that the Agents shared worker runs for an authored Agent, and how the worker compiles them.
 
-The shared worker runs the Agents of every workspace without any of their code, so a
-shared-worker Agent keeps only the authoring that is plain data. Authoring that needs the
-author's code is refused: tools, Hooks, Sandbox Hooks, custom Sandboxes and custom completion
-configurations.
+The shared worker runs the Agents of every workspace without any of their code, so a shared-worker
+Agent is its ``AgentSettings``: the same JSON that ``Agent(...)``, the Agents API and the Session API use.
+``has_code`` tells whether an Agent is more than its settings: tools, Hooks, Sandbox Hooks, custom
+Sandboxes, custom completion configurations, and a few settings that only the agent's own worker runs.
 
-The worker is a platform process shared across tenants, so authoring that would act with the
-worker's own authority is refused too. A value that names an environment variable reads the
-worker's environment, which holds platform credentials. A connector that runs as the deployment
-runs as the platform. A managed Sandbox that is privileged, runs a Docker daemon or attaches to
-an existing Sandbox id is created with the platform's sandbox account. A Bashkit network that
-injects credentials or reaches private IPs acts from inside the platform's network.
-
-The spec (``SharedWorkerAgentSpec``) cannot express any of these, so the worker validates a
-spec by parsing it. Skills are not supported yet: the shared worker will take AI Registry skill
-references.
+The worker is a platform process shared across tenants, so it also refuses settings that would act with
+its own authority: ``shared_worker_settings_issues`` lists them, and the worker checks the sandbox as built
+again, since a ``MistralSandbox`` fills the values that the settings leave out from the worker's own.
+Skills are not supported yet: the shared worker will take AI Registry skill references.
 """
 
 from collections.abc import Iterator, Sequence
-from typing import Any
 
 from mistralai.vibe.harness.app_server.session import McpHttpSourceConfiguration
 from mistralai.vibe.harness.runtime.hosts.workflows.harness_definition import WorkflowHarnessDefinition
 from mistralai.vibe_agents import session_workflow as wire
+from mistralai.vibe_agents.agents_client.api_models import MISTRAL_SANDBOX_SETTINGS_BY_NAME
 from mistralai.vibe_agents.sdk.authoring import contracts
 from mistralai.vibe_agents.sdk.authoring import types as authoring_types
 from mistralai.vibe_agents.sdk.authoring.agent import AgentAuthoring
 from mistralai.vibe_agents.sdk.authoring.errors import SdkError
-from mistralai.vibe_agents.sdk.authoring.permissions import PermissionPolicy
-from mistralai.vibe_agents.sdk.authoring.sandbox_policy import Network
 from mistralai.vibe_agents.sdk.authoring.secrets import SecretOrigin
-from mistralai.workflows.plugins.mistralai.connectors import decorator as connector_decorator
+from mistralai.vibe_agents.sdk.authoring.tool_errors import DEFAULT_TOOL_ERRORS
 
+from . import agent_settings as settings_assembly
 from . import assemble
-from .connectors import RunAs
 
 _SUPPORTED_SANDBOXES: tuple[type[contracts.Sandbox], ...] = (
     contracts.NoSandbox,
     contracts.MistralSandbox,
     contracts.BashkitSandbox,
 )
-_MISTRAL_SANDBOX_FIELDS = tuple(
-    name for name in wire.SharedWorkerMistralSandbox.model_fields if name not in ("kind", "access", "sandbox_proxy")
-)
+# The control plane stores supports_background_processes, but only the agent's own worker runs it: an agent that sets
+# it needs its own worker.
+_SETTINGS_FOR_ITS_OWN_WORKER = frozenset({"supports_background_processes"})
+# The authored MistralSandbox settings that the control plane's sandbox config stores: `access` has its own field.
+_STORED_SANDBOX_SETTINGS = MISTRAL_SANDBOX_SETTINGS_BY_NAME | {"access"}
 _DEFAULT_MCP = McpHttpSourceConfiguration(url="https://default.invalid")
 # Compiling only to validate or to read derived properties binds no code, so any provider id works.
 _CHECK_CAPABILITY_PROVIDER_ID = "shared-worker-check"
 
 
-class SharedWorkerAgentError(ValueError):
+class SharedWorkerAgentError(SdkError):
     """Raised when an Agent cannot run on the shared worker. Lists every reason at once."""
 
     def __init__(self, issues: Sequence[str]) -> None:
@@ -56,110 +50,62 @@ class SharedWorkerAgentError(ValueError):
         super().__init__("; ".join(self.issues))
 
 
-def build_shared_worker_spec(agent: AgentAuthoring, harness: contracts.Harness) -> wire.SharedWorkerAgentSpec:
-    """Turn an authored Agent into its shared-worker spec, or list every reason it cannot have one."""
+def build_shared_worker_settings(agent: AgentAuthoring, harness: contracts.Harness) -> wire.AgentSettings:
+    """The settings that the shared worker runs for an authored Agent, or every reason it cannot run it."""
 
-    if issues := list(_authoring_issues(agent, harness)):
+    if issues := [*_uncarried_issues(agent, harness), *_built_sandbox_issues(harness.sandbox)]:
         raise SharedWorkerAgentError(issues)
-    spec = wire.SharedWorkerAgentSpec(
-        agent=_agent_config(agent),
-        sandbox=_sandbox_spec(harness.sandbox),
-        mcp_servers=tuple(_mcp_server(name, source) for name, source in harness.mcps.items()),
-        connectors=tuple(_connector(slot) for slot in harness.connectors),
+    settings = settings_assembly.agent_settings(agent, harness)
+    compile_shared_worker_settings(
+        settings, agent_name=agent.name, capability_provider_id=_CHECK_CAPABILITY_PROVIDER_ID
     )
-    try:
-        compile_shared_worker_spec(spec, agent_name=agent.name, capability_provider_id=_CHECK_CAPABILITY_PROVIDER_ID)
-    except (SdkError, ValueError) as error:
-        raise SharedWorkerAgentError([str(error)]) from error
-    return spec
+    return settings
 
 
-def compile_shared_worker_spec(
-    spec: wire.SharedWorkerAgentSpec,
+def compile_shared_worker_settings(
+    settings: wire.AgentSettings,
     *,
     agent_name: str,
     capability_provider_id: str,
-    session_id: str | None = None,
 ) -> tuple[WorkflowHarnessDefinition, contracts.Sandbox]:
-    """Compile a spec with the same compiler as a code-defined Agent, in the calling process."""
+    """Compile the settings with the same compiler as a code-defined Agent, in the calling process."""
 
-    agent, harness = to_authoring(spec, agent_name=agent_name, session_id=session_id)
+    if issues := wire.shared_worker_settings_issues(settings):
+        raise SharedWorkerAgentError(issues)
+    try:
+        agent, harness = settings_assembly.to_authoring(settings, agent_name=agent_name)
+    except ValueError as error:
+        # The settings' own values, refused by the authoring types: the Agent's fault, not the worker's.
+        raise SharedWorkerAgentError([str(error)]) from error
+    # A MistralSandbox fills every value the settings leave out from this process's settings, and on the shared
+    # worker this process serves every tenant: check the sandbox as built, not only the settings.
+    if issues := list(_built_sandbox_issues(harness.sandbox)):
+        raise SharedWorkerAgentError(issues)
     definition = assemble.compile_harness_definition(
         agent._to_agent_config(),
         harness,
         permission_mode=agent.permission_mode,
         capability_provider_id=capability_provider_id,
     )
-    # A spec has no field that could name code; this keeps that true if the compiler ever
+    # The settings have no field that could name code; this keeps that true if the compiler ever
     # learns to produce a code-backed capability from data.
     if code_backed := [c.binding_id for c in definition.capabilities if c.kind in ("tool", "hook")]:
         raise SharedWorkerAgentError([f"the compiled Agent binds code capabilities {code_backed}"])
     return definition, harness.sandbox
 
 
-def to_authoring(
-    spec: wire.SharedWorkerAgentSpec,
-    *,
-    agent_name: str,
-    session_id: str | None = None,
-) -> tuple[AgentAuthoring, contracts.Harness]:
-    """The authoring objects a spec stands for, as the worker rebuilds them for one Session."""
-
-    config = spec.agent
-    agent = AgentAuthoring(
-        model=config.model,
-        name=agent_name,
-        instructions=config.instructions,
-        description=config.description,
-        temperature=config.temperature,
-        reasoning_effort=config.reasoning_effort,
-        permission_mode=config.permission_mode,
-        auto_compact_threshold=config.auto_compact_threshold,
-        max_iterations=config.max_iterations,
-        first_output_timeout_seconds=config.first_output_timeout_seconds,
-        builtins=None if config.builtins is None else authoring_types.Builtins.model_validate(config.builtins),
-        permission_policy=(
-            None if config.permission_policy is None else PermissionPolicy.model_validate(config.permission_policy)
-        ),
-    )
-    harness = contracts.Harness(
-        sandbox=_sandbox(spec.sandbox, session_id=session_id),
-        mcps={
-            server.name: McpHttpSourceConfiguration(
-                url=server.url,
-                disabled_tools=list(server.disabled_tools),
-                startup_timeout_seconds=server.startup_timeout_seconds,
-                tool_timeout_seconds=server.tool_timeout_seconds,
-            )
-            for server in spec.mcp_servers
-        },
-        connectors=[
-            connector_decorator.connector(
-                connector.connector_name,
-                auto_auth=connector.auto_auth,
-                credentials_name=connector.credentials_name,
-                allow_mcp_ui=connector.allow_mcp_ui,
-            )
-            for connector in spec.connectors
-        ],
-    )
-    return agent, harness
-
-
 def has_code(agent: AgentAuthoring, harness: contracts.Harness) -> bool:
     """Whether the Agent needs more than the control plane's typed configuration to run.
 
     True for the author's code (tools, Hooks, guardrails, subagents, a response format, a custom
-    Sandbox), files (skills), and settings that configuration cannot carry (a custom completion,
-    another provider, Bashkit credentials, an MCP server's auth environment variables). Settings it
-    carries but the shared worker refuses, such as a privileged Sandbox, are the control plane's to check.
+    Sandbox, a trace redaction policy), files (skills), and settings that configuration cannot carry (a
+    custom completion, another provider, Bashkit credentials, an MCP server's auth environment variables,
+    a secret that the worker reads, the file-upload opt-in, a compaction model). Also true for
+    ``tool_errors``, a Mistral sandbox's ``egress`` and ``supports_background_processes``, which only the
+    agent's own worker runs. Settings it carries but the shared worker refuses, such as a privileged
+    Sandbox, are the control plane's to check.
     """
     return any(_uncarried_issues(agent, harness))
-
-
-def _authoring_issues(agent: AgentAuthoring, harness: contracts.Harness) -> Iterator[str]:
-    yield from _uncarried_issues(agent, harness)
-    yield from _platform_authority_issues(harness)
 
 
 def _uncarried_issues(agent: AgentAuthoring, harness: contracts.Harness) -> Iterator[str]:
@@ -173,6 +119,22 @@ def _uncarried_issues(agent: AgentAuthoring, harness: contracts.Harness) -> Iter
         yield "subagents need the author's code"
     if agent.output_type is not None:
         yield "output_type needs the author's code"
+    channels = agent._channels()
+    if channels is not None and channels.inbounds:
+        # Their handlers are the author's code, which runs in the session on the agent's own worker.
+        yield "inbounds (channels=) need the agent's own worker to run their handlers"
+    if channels is not None and channels.outbounds:
+        # Their methods are the author's code too, run in the session's activities on the agent's own worker.
+        yield "outbounds (channels=) need the agent's own worker to run their methods"
+    if harness.file_uploads:
+        # The settings have no field for it: a shared worker would rebuild the Agent without materialize_resource.
+        yield "Agent(file_uploads=True) needs the agent's own worker"
+    if agent._compaction_completion is not None:
+        # The control plane's configuration has no field for it, so a shared worker would compact with the agent's.
+        yield "Agent(compaction_completion=...) needs the agent's own worker"
+    if agent._bundle.redaction is not None:
+        # The agent's own worker applies it to its traces; the shared worker would record them unmasked.
+        yield "Agent(redaction=...) needs the agent's own worker"
     if harness.skills or harness.skill_discovery is not None:
         yield "skills are not supported on the shared worker yet"
     if agent.completion is not None:
@@ -180,32 +142,29 @@ def _uncarried_issues(agent: AgentAuthoring, harness: contracts.Harness) -> Iter
     elif agent.provider != authoring_types.LLMProvider.MISTRAL:
         # Every other provider reads its API key from an environment variable.
         yield f"provider {str(agent.provider)!r} needs an API key secret; only the Mistral provider is supported"
+    if agent.tool_errors != DEFAULT_TOOL_ERRORS:
+        # The control plane stores it, but only the agent's own worker runs it: the shared worker hides tool errors.
+        yield f"tool_errors={agent.tool_errors!r} needs the agent's own worker"
     yield from _uncarried_sandbox_issues(harness.sandbox)
-    yield from _uncarried_secret_issues(harness.secrets)
+    yield from _uncarried_secret_issues(harness.secrets, harness.sandbox)
     for name, source in harness.mcps.items():
         yield from _mcp_issues(name, source)
 
 
-def _platform_authority_issues(harness: contracts.Harness) -> Iterator[str]:
-    # The control plane refuses these too: its typed configuration carries them.
-    sandbox = harness.sandbox
-    if isinstance(sandbox, contracts.MistralSandbox):
-        # These would act with the platform's sandbox account, on behalf of any tenant.
-        if sandbox.pre_provisioned_sandbox_id is not None:
-            yield "MistralSandbox(pre_provisioned_sandbox_id=...) is not supported"
-        if sandbox.privileged:
-            yield "MistralSandbox(privileged=True) is not supported"
-        if sandbox.docker_daemon_enabled:
-            yield "MistralSandbox(docker_daemon_enabled=True) is not supported"
-    if harness.connector_discovery is not None:
-        # The spec names each connector; it has no field for a selection resolved per Session.
-        yield "all_connectors() is not supported on the shared worker yet; name each connector"
-    for slot in harness.connectors:
-        if slot.run_as == RunAs.DEPLOYMENT:
-            yield (
-                f"connector {slot.connector_name!r} runs as the deployment, which on the shared worker is the "
-                "platform; let it run as the executing user"
-            )
+def _built_sandbox_issues(sandbox: contracts.Sandbox) -> Iterator[str]:
+    # The settings refuse these too. The sandbox as built also holds this process's defaults, which on the shared
+    # worker apply to every tenant, so these are checked again on it; an explicit False stays allowed.
+    if not isinstance(sandbox, contracts.MistralSandbox):
+        return
+    # These would act with the platform's sandbox account, on behalf of any tenant.
+    if sandbox.pre_provisioned_sandbox_id is not None:
+        yield "MistralSandbox(pre_provisioned_sandbox_id=...) is not supported"
+    if sandbox.privileged:
+        yield "MistralSandbox(privileged=True) is not supported"
+    if sandbox.docker_daemon_enabled:
+        yield "MistralSandbox(docker_daemon_enabled=True) is not supported"
+    if sandbox.enable_mesh:
+        yield "MistralSandbox(enable_mesh=True) is not supported: it would join the platform's private network"
 
 
 def _uncarried_sandbox_issues(sandbox: contracts.Sandbox) -> Iterator[str]:
@@ -218,20 +177,27 @@ def _uncarried_sandbox_issues(sandbox: contracts.Sandbox) -> Iterator[str]:
     if isinstance(sandbox, contracts.BashkitSandbox) and not sandbox.block_private_ips:
         yield "BashkitSandbox(block_private_ips=False) would reach the platform's private network"
     if isinstance(sandbox, contracts.MistralSandbox):
-        # The worker opens no outbound network for a Mistral sandbox.
-        if sandbox.network.mode != "none":
-            yield f"MistralSandbox(network=Network.{sandbox.network.mode}()) is not supported"
         if sandbox.egress is not None:
             yield "MistralSandbox(egress=...) is not supported"
-        # A header binding needs an open network, and the worker does not run Sandbox Proxy yet.
-        for binding in sandbox.header_bindings:
-            yield f"MistralSandbox(header_bindings=[{type(binding).__name__}(...)]) is not supported"
+        if sandbox._entrypoint is not None:
+            yield "MistralSandbox(entrypoint=...) is not in the control plane's sandbox configuration"
+        if sandbox._limit_runtime_memory:
+            yield "MistralSandbox(limit_runtime_memory=True) is not in the control plane's sandbox configuration"
+        # The control plane stores only what its typed sandbox config has fields for.
+        for setting in sandbox.authored_settings:
+            if setting in _SETTINGS_FOR_ITS_OWN_WORKER:
+                yield f"MistralSandbox({setting}=...) needs the agent's own worker"
+            elif setting not in _STORED_SANDBOX_SETTINGS:
+                yield f"MistralSandbox({setting}=...) is not in the control plane's sandbox configuration"
 
 
-def _uncarried_secret_issues(secrets: dict[str, SecretOrigin]) -> Iterator[str]:
-    # The spec has no secret bindings.
-    for name in secrets:
-        yield f"secret {name!r} is an agents.MistralSecret, which needs a secret binding"
+def _uncarried_secret_issues(secrets: dict[str, SecretOrigin], sandbox: contracts.Sandbox) -> Iterator[str]:
+    # The settings carry a secret only as the workspace reference of a HeaderBinding, which Sandbox Proxy reads as
+    # the executing user. The shared worker never reads a secret itself.
+    read_by_sandbox = set(sandbox.secret_names) if isinstance(sandbox, contracts.MistralSandbox) else set()
+    for name, origin in secrets.items():
+        if origin.worker_env or name not in read_by_sandbox:
+            yield f"secret {name!r} is an agents.MistralSecret, which needs a secret binding"
 
 
 def _mcp_issues(name: str, source: McpHttpSourceConfiguration) -> Iterator[str]:
@@ -246,87 +212,9 @@ def _mcp_issues(name: str, source: McpHttpSourceConfiguration) -> Iterator[str]:
         yield f"MCP server {name!r} sets {', '.join(unsupported)}, which the shared worker does not support yet"
 
 
-def _agent_config(agent: AgentAuthoring) -> wire.SharedWorkerAgentConfig:
-    return wire.SharedWorkerAgentConfig(
-        model=agent.model,
-        instructions=agent.instructions,
-        description=agent.description,
-        temperature=agent.temperature,
-        reasoning_effort=agent.reasoning_effort,
-        permission_mode=agent.permission_mode,
-        auto_compact_threshold=agent.auto_compact_threshold,
-        max_iterations=agent.max_iterations,
-        first_output_timeout_seconds=agent.first_output_timeout_seconds,
-        # Left out when default, so the spec stays the same for every Agent that does not change them.
-        builtins=None if agent.builtins == authoring_types.Builtins() else agent.builtins.model_dump(mode="json"),
-        permission_policy=None if agent.permission_policy is None else agent.permission_policy.model_dump(mode="json"),
-    )
-
-
-def _sandbox_spec(sandbox: contracts.Sandbox) -> wire.SharedWorkerSandbox:
-    if isinstance(sandbox, contracts.BashkitSandbox):
-        # The authored instance id is not kept: the worker names each workspace after its Session.
-        network = sandbox.network
-        return wire.SharedWorkerBashkitSandbox(
-            access=sandbox.access,
-            network=(
-                None
-                if network.mode == "none"
-                else wire.SharedWorkerBashkitNetwork(allow=network.hosts, allow_all=network.mode == "all")
-            ),
-        )
-    if isinstance(sandbox, contracts.MistralSandbox):
-        return wire.SharedWorkerMistralSandbox(access=sandbox.access, **_explicit_mistral_sandbox_values(sandbox))
-    return wire.SharedWorkerNoSandbox()
-
-
-def _explicit_mistral_sandbox_values(sandbox: contracts.MistralSandbox) -> dict[str, Any]:
-    # A MistralSandbox resolves every value the author left out from the settings of the process
-    # that builds it, here the deploy machine. The spec leaves those out, so the worker applies its own.
-    return {name: value for name, value in sandbox.authored_settings.items() if name in _MISTRAL_SANDBOX_FIELDS}
-
-
-def _mcp_server(name: str, source: McpHttpSourceConfiguration) -> wire.SharedWorkerMcpServer:
-    return wire.SharedWorkerMcpServer(
-        name=name,
-        url=source.url,
-        disabled_tools=tuple(source.disabled_tools),
-        startup_timeout_seconds=source.startup_timeout_seconds,
-        tool_timeout_seconds=source.tool_timeout_seconds,
-    )
-
-
-def _connector(slot: connector_decorator.ConnectorSlot) -> wire.SharedWorkerConnector:
-    return wire.SharedWorkerConnector(
-        connector_name=slot.connector_name,
-        auto_auth=slot.auto_auth,
-        credentials_name=slot.credentials_name,
-        allow_mcp_ui=slot.allow_mcp_ui,
-    )
-
-
-def _sandbox(spec: wire.SharedWorkerSandbox, *, session_id: str | None) -> contracts.Sandbox:
-    if isinstance(spec, wire.SharedWorkerBashkitSandbox):
-        # A Bashkit workspace is a directory on the worker host named after the instance id. On a
-        # worker shared across tenants, each Session gets its own.
-        network = (
-            None
-            if spec.network is None
-            else Network.all()
-            if spec.network.allow_all
-            else Network.allow(hosts=spec.network.allow)
-        )
-        return contracts.BashkitSandbox(instance_id=session_id, access=spec.access, network=network)
-    if isinstance(spec, wire.SharedWorkerMistralSandbox):
-        if spec.sandbox_proxy is not None:
-            raise ValueError("the shared worker does not run Sandbox Proxy yet")
-        return contracts.MistralSandbox(**spec.model_dump(exclude={"kind", "sandbox_proxy"}, exclude_none=True))
-    return contracts.NoSandbox()
-
-
 __all__ = [
     "SharedWorkerAgentError",
-    "build_shared_worker_spec",
-    "compile_shared_worker_spec",
-    "to_authoring",
+    "build_shared_worker_settings",
+    "compile_shared_worker_settings",
+    "has_code",
 ]

@@ -17,6 +17,7 @@ def _get_kwargs(
     after: UUID | Unset = UNSET,
     limit: int | Unset = 50,
     import_id: UUID | Unset = UNSET,
+    q: str | Unset = UNSET,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
@@ -37,6 +38,8 @@ def _get_kwargs(
     if not isinstance(import_id, Unset):
         json_import_id = str(import_id)
     params["import_id"] = json_import_id
+
+    params["q"] = q
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -91,6 +94,7 @@ def sync_detailed(
     after: UUID | Unset = UNSET,
     limit: int | Unset = 50,
     import_id: UUID | Unset = UNSET,
+    q: str | Unset = UNSET,
 ) -> Response[EmailMarketingColdLeadPage | Error]:
     """The organisation's Cold Outreach leads, one keyset page at a time.
 
@@ -105,6 +109,7 @@ def sync_detailed(
         after (UUID | Unset):
         limit (int | Unset):  Default: 50.
         import_id (UUID | Unset):
+        q (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -119,6 +124,7 @@ def sync_detailed(
         after=after,
         limit=limit,
         import_id=import_id,
+        q=q,
     )
 
     response = client.get_httpx_client().request(
@@ -135,6 +141,7 @@ def sync(
     after: UUID | Unset = UNSET,
     limit: int | Unset = 50,
     import_id: UUID | Unset = UNSET,
+    q: str | Unset = UNSET,
 ) -> EmailMarketingColdLeadPage | Error | None:
     """The organisation's Cold Outreach leads, one keyset page at a time.
 
@@ -149,6 +156,7 @@ def sync(
         after (UUID | Unset):
         limit (int | Unset):  Default: 50.
         import_id (UUID | Unset):
+        q (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -164,6 +172,7 @@ def sync(
         after=after,
         limit=limit,
         import_id=import_id,
+        q=q,
     ).parsed
 
 
@@ -174,6 +183,7 @@ async def asyncio_detailed(
     after: UUID | Unset = UNSET,
     limit: int | Unset = 50,
     import_id: UUID | Unset = UNSET,
+    q: str | Unset = UNSET,
 ) -> Response[EmailMarketingColdLeadPage | Error]:
     """The organisation's Cold Outreach leads, one keyset page at a time.
 
@@ -188,6 +198,7 @@ async def asyncio_detailed(
         after (UUID | Unset):
         limit (int | Unset):  Default: 50.
         import_id (UUID | Unset):
+        q (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -202,6 +213,7 @@ async def asyncio_detailed(
         after=after,
         limit=limit,
         import_id=import_id,
+        q=q,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -216,6 +228,7 @@ async def asyncio(
     after: UUID | Unset = UNSET,
     limit: int | Unset = 50,
     import_id: UUID | Unset = UNSET,
+    q: str | Unset = UNSET,
 ) -> EmailMarketingColdLeadPage | Error | None:
     """The organisation's Cold Outreach leads, one keyset page at a time.
 
@@ -230,6 +243,7 @@ async def asyncio(
         after (UUID | Unset):
         limit (int | Unset):  Default: 50.
         import_id (UUID | Unset):
+        q (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -246,5 +260,6 @@ async def asyncio(
             after=after,
             limit=limit,
             import_id=import_id,
+            q=q,
         )
     ).parsed

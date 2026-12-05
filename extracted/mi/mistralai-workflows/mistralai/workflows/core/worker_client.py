@@ -2,15 +2,16 @@ import asyncio
 import weakref
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from typing import Any, cast
+from typing import Any
 
 import httpx
 
 from mistralai.workflows.client import _get_async_client
 from mistralai.workflows.core.auth import RunAs, TokenProvider, get_token_provider
 from mistralai.workflows.core.config.config import config
-from mistralai.workflows.worker_client.httpclient import ClientOwner, close_clients
 from mistralai.workflows.worker_client.sdk import PrivateWorkerClient
+
+_closing_dropped_clients: set[asyncio.Task[None]] = set()
 
 
 class _NoopSyncClient:
@@ -61,10 +62,30 @@ def get_worker_client(
     client.sdk_configuration.async_client_supplied = False
     # The SDK's own finalizer recorded the client as supplied and never closes it, so a client
     # dropped without `async with` would leave its connections open until the GC reaps the sockets.
-    weakref.finalize(
-        client, close_clients, cast(ClientOwner, client.sdk_configuration), None, True, async_client, False
-    )
+    try:
+        owning_loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
+    except RuntimeError:
+        owning_loop = None
+    weakref.finalize(client, _close_dropped_client, async_client, owning_loop)
     return client
+
+
+def _close_dropped_client(async_client: httpx.AsyncClient, owning_loop: asyncio.AbstractEventLoop | None) -> None:
+    # The garbage collector runs this on whichever thread triggered it, which can be a workflow
+    # thread: hand the close to the loop that owns the connections, never close them here.
+    if owning_loop is None or owning_loop.is_closed():
+        return
+    try:
+        owning_loop.call_soon_threadsafe(_start_close, async_client)
+    except RuntimeError:
+        # The loop closed in the meantime.
+        pass
+
+
+def _start_close(async_client: httpx.AsyncClient) -> None:
+    task = asyncio.get_running_loop().create_task(async_client.aclose())
+    _closing_dropped_clients.add(task)
+    task.add_done_callback(_closing_dropped_clients.discard)
 
 
 # The running worker's long-lived client, with the event loop that owns its connections.

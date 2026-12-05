@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: autoware-carla-scenario
-Version: 30.9.35
+Version: 30.11.5
 Summary: CARLA scenario testing framework for Autoware
 Author: Masaya Kataoka
 Author-email: Masaya Kataoka <ms.kataoka@gmail.com>
@@ -15,7 +15,7 @@ Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Classifier: Operating System :: POSIX :: Linux
 Classifier: Topic :: Scientific/Engineering
-Requires-Dist: typesafe-carla>=0.8.15,<0.9 ; (platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'
+Requires-Dist: typesafe-carla==0.11.2 ; (platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'
 Requires-Dist: pyxodr>=0.1.0
 Requires-Dist: lxml>=5.0
 Requires-Dist: opencv-python-headless>=4.8
@@ -23,7 +23,7 @@ Requires-Dist: numpy>=1.21
 Requires-Dist: pytest>=9.0.1
 Requires-Dist: mypy>=1.19.0
 Requires-Dist: python-dotenv>=1.2.2
-Requires-Dist: simple-lanelet2>=1.2.3
+Requires-Dist: simple-lanelet2>=1.4
 Requires-Dist: tqdm>=4.67.1
 Requires-Dist: hydra-core>=1.3.2
 Requires-Dist: omegaconf>=2.3.0
@@ -51,6 +51,7 @@ Requires-Dist: hilspy>=0.17,<0.18 ; extra == 'hils-setup'
 Requires-Dist: ansible-runner>=2.4 ; extra == 'hils-setup'
 Requires-Dist: ansible-core>=2.15 ; extra == 'hils-setup'
 Requires-Dist: roadgen>=0.45.0 ; extra == 'map'
+Requires-Dist: mini-carla==0.11.2 ; (platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux' and extra == 'mini-carla'
 Requires-Dist: carla-pack-registry>=0.5,<0.6 ; extra == 'pack'
 Requires-Dist: autoware-carla-scenario-rerun>=0.3,<0.4 ; extra == 'rerun'
 Requires-Dist: rerun-sdk>=0.38.1,<0.39 ; extra == 'rerun'
@@ -74,6 +75,7 @@ Provides-Extra: agent
 Provides-Extra: hils
 Provides-Extra: hils-setup
 Provides-Extra: map
+Provides-Extra: mini-carla
 Provides-Extra: pack
 Provides-Extra: rerun
 Provides-Extra: rerun-lidar
@@ -114,7 +116,7 @@ Python 3.10 to 3.14 (`>=3.10,<3.15`, the interpreters CI tests), Linux x86_64 or
 uv sync --dev
 ```
 
-The CARLA client is [typesafe_carla](https://github.com/hakuturu583/typesafe_carla) (`typesafe-carla` on PyPI), a plain dependency — no extra to request — imported as `import typesafe_carla.carla as carla`. Its PyPI wheel carries the CPython package prebuilt, so the sync above compiles nothing ([installation](docs/installation.md) has the cases that build it instead). The official `carla` wheels, and CARLA 0.9.16 (UE4), are no longer supported. CARLA's simulator binary itself is downloaded by `uv run scenario-setup` (the nightly build, into `~/.autoware_carla_scenario/bin/carla`); see the [quick start](docs/quickstart.md).
+The CARLA client is [typesafe_carla](https://github.com/hakuturu583/typesafe_carla) (`typesafe-carla` on PyPI), a plain dependency — no extra to request — imported as `import typesafe_carla.carla as carla`. Its PyPI wheel carries the CPython package prebuilt, so the sync above compiles nothing ([installation](docs/installation.md) has the cases that build it instead). The official `carla` wheels, and CARLA 0.9.16 (UE4), are no longer supported. CARLA's simulator binary itself is downloaded by `uv run scenario-setup` (the CARLA 1.0 release by default, `--nightly` for the nightly build, into `~/.autoware_carla_scenario/bin/carla`); see the [quick start](docs/quickstart.md).
 
 ## Quick usage
 

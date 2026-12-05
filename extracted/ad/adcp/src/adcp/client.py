@@ -26,6 +26,9 @@ if TYPE_CHECKING:
     import httpx
     from mcp import ClientSession
 
+    from adcp.reporting.subscriptions.facade import FleetReportingClient, ReportingClient
+
+from adcp._creative_start_policy import refuse_undeclared_creative_start_policy_request
 from adcp._null_clear import preserve_explicit_nulls
 from adcp._response_limit import (
     DEFAULT_MAX_RESPONSE_BYTES,
@@ -33,13 +36,16 @@ from adcp._response_limit import (
     set_call_max_response_bytes,
 )
 from adcp._version import (
+    is_adcp_version_at_least,
     normalize_to_release_precision,
     resolve_adcp_version,
     resolve_adcp_version_alias,
 )
 from adcp.accounts import (
     ACCOUNT_POLICIES,
+    ACCOUNT_REFERENCE_MODES,
     AccountPolicy,
+    AccountReferenceMode,
     AccountRegistry,
     AccountStorage,
     has_natural_reference,
@@ -64,6 +70,7 @@ from adcp.compat.versions import (
     ConversionLoss,
     ConversionResult,
     convert_payload,
+    is_convertible_version,
     negotiate_version,
 )
 from adcp.exceptions import (
@@ -100,6 +107,7 @@ from adcp.protocols.mcp import MCPAdapter, MCPHttpxClientFactory
 from adcp.signing.autosign import (
     SigningConfig,
     operation_needs_signing,
+    require_signing_profile,
     signing_profile_for_adcp_version,
 )
 from adcp.signing.autosign import (
@@ -107,6 +115,7 @@ from adcp.signing.autosign import (
 )
 from adcp.signing.negotiated_profiles import NegotiatedSigningProfiles
 from adcp.signing.signer import sign_request
+from adcp.status_checks import expected_confirmation_at, next_status_check_delay
 from adcp.task_options import (
     TaskOptions,
     _get_task_execution,
@@ -137,6 +146,8 @@ from adcp.types import (
     GetCreativeDeliveryResponse,
     GetMediaBuyDeliveryRequest,
     GetMediaBuyDeliveryResponse,
+    GetMediaBuyIssueRequest,
+    GetMediaBuyIssueResponse,
     GetMediaBuysRequest,
     GetMediaBuysResponse,
     GetPrincipalRequest,
@@ -151,10 +162,14 @@ from adcp.types import (
     ListAccountChangesResponse,
     ListAccountsRequest,
     ListAccountsResponse,
+    ListCollectionsRequest,
+    ListCollectionsResponse,
     ListCreativesRequest,
     ListCreativesResponse,
     ListProductsRequest,
     ListProductsResponse,
+    ListProposalsRequest,
+    ListProposalsResponse,
     LogEventRequest,
     LogEventResponse,
     Product,
@@ -162,8 +177,12 @@ from adcp.types import (
     ProvidePerformanceFeedbackResponse,
     RefineProposalsRequest,
     RefineProposalsResponse,
+    ReportMediaBuyIssueRequest,
+    ReportMediaBuyIssueResponse,
     ReportUsageRequest,
     ReportUsageResponse,
+    RequestAccountRequest,
+    RequestAccountResponse,
     RequestProposalsRequest,
     RequestProposalsResponse,
     SyncAccountsRequest,
@@ -715,6 +734,11 @@ def _resolve_server_version(pin: str | None) -> str | None:
     if pin is None:
         return None
     normalized = resolve_bundle_key(pin)
+    if normalized not in LEGACY_ADAPTER_VERSIONS:
+        # A 3.x pin is a wire value: release precision, so a prerelease pin
+        # (3.1.0-beta.1) negotiates and is echoed as 3.1-beta.1, never as its
+        # bundle key.
+        normalized = normalize_to_release_precision(pin)
     if normalized in LEGACY_ADAPTER_VERSIONS:
         import warnings as _warnings
 
@@ -753,7 +777,9 @@ class ADCPClient:
         httpx_client_factory: MCPHttpxClientFactory | None = None,
         account_policy: AccountPolicy | None = None,
         account_storage: AccountStorage | None = None,
+        account_reference_mode: AccountReferenceMode = "auto",
         raise_account_errors: bool | None = None,
+        experimental_agent_identity: bool = False,
         product_property_policy: ProductPropertyPolicy | None = None,
     ):
         """
@@ -764,6 +790,8 @@ class ADCPClient:
             product_property_policy: Optional buyer-side property-list check;
                 filters or flags seller products and reports unjudgeable inventory
                 in TaskResult.metadata. Disabled by default.
+            experimental_agent_identity: Parse the pinned AdCP 3.3 relationship and
+                onboarding response types. WBA signing enables this automatically.
             webhook_url_template: Template for webhook URLs with {agent_id},
                 {task_type}, {operation_id}
             webhook_secret: Shared secret for the deprecated HMAC-SHA256 webhook
@@ -790,6 +818,13 @@ class ADCPClient:
                 ``auto`` in the next major release.
             account_storage: Async provisioning-record storage, private to the
                 authenticated buyer. Defaults to in-memory storage.
+            account_reference_mode: ``auto`` (the default) sends
+                ``{"account_id": ...}`` in place of a natural key the
+                registry holds an ``account_id`` for, on account-scoped
+                tasks negotiated at AdCP 3.3 or later; an older seller keeps
+                getting the natural key. ``natural_key`` always sends the
+                reference as written. ``sync_accounts`` entries and
+                ``list_accounts`` filters are never rewritten.
             raise_account_errors: When True, seller-returned account errors
                 (``ACCOUNT_NOT_FOUND``, ``ACCOUNT_REQUIRED``,
                 ``ACCOUNT_SETUP_REQUIRED``, ``ACCOUNT_PAYMENT_REQUIRED``) raise
@@ -934,6 +969,9 @@ class ADCPClient:
         self.agent_config = agent_config
         if account_policy is not None and account_policy not in ACCOUNT_POLICIES:
             raise ValueError("account_policy must be 'off', 'auto', or 'strict'")
+        if account_reference_mode not in ACCOUNT_REFERENCE_MODES:
+            raise ValueError("account_reference_mode must be 'auto' or 'natural_key'")
+        self.account_reference_mode: AccountReferenceMode = account_reference_mode
         if raise_account_errors is not None and type(raise_account_errors) is not bool:
             raise TypeError("raise_account_errors must be a bool")
         self._account_policy_explicit = account_policy is not None
@@ -942,6 +980,7 @@ class ADCPClient:
         self._raise_account_errors_explicit = raise_account_errors is not None
         self.raise_account_errors = raise_account_errors is True
         self.accounts = AccountRegistry(self, account_storage)
+        self._reporting: Any | None = None
         self.webhook_url_template = webhook_url_template
         self.webhook_secret = webhook_secret
         self.allow_unauthenticated_webhooks = allow_unauthenticated_webhooks
@@ -951,6 +990,9 @@ class ADCPClient:
         self.validate_features = validate_features
         self.strict_idempotency = strict_idempotency
         self.signing = signing
+        self.experimental_agent_identity = experimental_agent_identity or (
+            signing is not None and signing.agent_origin is not None
+        )
         self.product_property_policy = product_property_policy
         if httpx_client_factory is not None and not callable(httpx_client_factory):
             raise TypeError("httpx_client_factory must be callable")
@@ -1059,17 +1101,25 @@ class ADCPClient:
         try:
             return await self._convert_outgoing_request(tool, params)
         except ADCPFeatureUnsupportedError as exc:
+            # Version negotiation and request conversion run before any of
+            # the task's request is sent.
+            exc.dispatched = False
             message = str(exc)
-            details: dict[str, Any] = {"wire_response_received": False}
+            details: dict[str, Any] = {**(exc.details or {}), "wire_response_received": False}
             for name in ("pointer", "source_version", "target_version", "reason"):
                 if getattr(exc, name, None) is not None:
                     details[name] = getattr(exc, name)
+            adcp_error: dict[str, Any] = {"code": "UNSUPPORTED_FEATURE", "message": message}
+            if exc.field is not None:
+                adcp_error["field"] = exc.field
+            adcp_error["details"] = details
             result = TaskResult[Any](
                 status=TaskStatus.FAILED,
                 success=False,
                 error=message,
-                adcp_error={"code": "UNSUPPORTED_FEATURE", "message": message, "details": details},
+                adcp_error=adcp_error,
                 idempotency_key=params.get("idempotency_key"),
+                dispatched=False,
                 metadata={
                     CONVERSION_METADATA_KEY: {
                         "wire_version": details.get("target_version"),
@@ -1096,9 +1146,11 @@ class ADCPClient:
         declared_peer = self._server_version or maximum
         if not str(declared_peer).startswith("3."):
             return ConversionResult(self.adapter._enrich_outgoing_params(params))
-        if "-" in str(declared_peer) and declared_peer != "3.2-rc.7":
+        if not is_convertible_version(str(declared_peer)):
             # Historical prerelease pins keep their exact contract and gates;
             # minor-release translators must not guess prerelease semantics.
+            # A prerelease the SDK itself serves for a line negotiates like that
+            # line; with the stable 3.3 pin there is none.
             return ConversionResult(self.adapter._enrich_outgoing_params(params))
         if self._server_version is not None:
             target = negotiate_version([self._server_version], maximum=maximum)
@@ -1110,6 +1162,10 @@ class ADCPClient:
                 # Major-only advertisements predate minor negotiation.
                 supported = ["3.0"] if 3 in declared.get("major_versions", []) else []
             target = negotiate_version(supported, maximum=maximum)
+        if tool == "control_media_buy" and is_adcp_version_at_least(target, "3.3-beta.0"):
+            # Buyers MUST NOT opt a package in to a seller known not to declare
+            # media_buy.features.creative_start_policy (#1876).
+            refuse_undeclared_creative_start_policy_request(params, self._capabilities)
         prepared = deepcopy(params)
         prepared["adcp_version"] = target
         try:
@@ -1293,6 +1349,18 @@ class ADCPClient:
         canonical/legacy creative behavior.
         """
         return self._server_version
+
+    @property
+    def reporting(self) -> ReportingClient:
+        """Patch-shaped reporting-subscription writes: ``subscribe``, ``unsubscribe``, ...
+
+        See :class:`adcp.reporting.subscriptions.facade.ReportingClient`.
+        """
+        if self._reporting is None:
+            from adcp.reporting.subscriptions.facade import ReportingClient
+
+            self._reporting = ReportingClient(self)
+        return cast("ReportingClient", self._reporting)
 
     @property
     def context_id(self) -> str | None:
@@ -1734,6 +1802,7 @@ class ADCPClient:
         decision = operation_needs_signing(req_signing, operation)
         if decision == "skip":
             return
+        require_signing_profile(req_signing, self.signing)
 
         covers_policy: str | None = None
         if req_signing is not None and req_signing.covers_content_digest is not None:
@@ -1764,6 +1833,7 @@ class ADCPClient:
             alg=self.signing.alg,
             cover_content_digest=cover_digest,
             tag=self.signing.tag,
+            agent_origin=self.signing.agent_origin,
             signing_profile_version=signing_profile_version,
         )
         # pop-then-set ensures our signed values are authoritative even if
@@ -2506,6 +2576,7 @@ class ADCPClient:
         response_type: type[BaseModel] | Any,
     ) -> TaskResult[Any]:
         """Execute and parse one typed AdCP task with activity events."""
+        response_type = self._identity_response_type(response_type)
         operation_id = self._task_operation_id()
         params = request.model_dump(mode="json", exclude_none=True)
         # AdCP 3.2 mutation inputs are three-state: omitted leaves the stored
@@ -2539,7 +2610,7 @@ class ADCPClient:
                 timestamp=datetime.now(timezone.utc).isoformat(),
             )
         )
-        parsed_result = self.adapter._parse_response(raw_result, response_type)
+        parsed_result: TaskResult[Any] = self.adapter._parse_response(raw_result, response_type)
         if task_type == "refine_proposals" and isinstance(raw_result.data, Mapping):
             metadata = dict(parsed_result.metadata or {})
             metadata[WIRE_RESPONSE_METADATA_KEY] = raw_result.data
@@ -2558,6 +2629,89 @@ class ADCPClient:
         return cast(
             TaskResult[ListProductsResponse],
             await self._execute_typed_task("list_products", request, ListProductsResponse),
+        )
+
+    @_task_options_method
+    async def list_collections(
+        self,
+        request: ListCollectionsRequest,
+        *,
+        account_policy: AccountPolicy | None = None,
+        options: TaskOptions | None = None,
+    ) -> TaskResult[ListCollectionsResponse]:
+        """List collection cards (AdCP 3.3, experimental ``media_buy.collection_catalog``).
+
+        A peer negotiated below 3.3 has no such task: the call fails with
+        ``UNSUPPORTED_FEATURE`` before anything is sent.
+        """
+        return cast(
+            TaskResult[ListCollectionsResponse],
+            await self._execute_typed_task("list_collections", request, ListCollectionsResponse),
+        )
+
+    @_task_options_method
+    async def list_proposals(
+        self,
+        request: ListProposalsRequest,
+        *,
+        account_policy: AccountPolicy | None = None,
+        options: TaskOptions | None = None,
+    ) -> TaskResult[ListProposalsResponse]:
+        """List proposal snapshots and their dispositions (AdCP 3.3, experimental).
+
+        Requires a seller advertising ``media_buy.open_opportunities``. A peer
+        negotiated below 3.3 has no such task: the call fails with
+        ``UNSUPPORTED_FEATURE`` before anything is sent.
+        """
+        return cast(
+            TaskResult[ListProposalsResponse],
+            await self._execute_typed_task("list_proposals", request, ListProposalsResponse),
+        )
+
+    @_task_options_method
+    async def report_media_buy_issue(
+        self,
+        request: ReportMediaBuyIssueRequest,
+        *,
+        account_policy: AccountPolicy | None = None,
+        options: TaskOptions | None = None,
+    ) -> TaskResult[ReportMediaBuyIssueResponse]:
+        """Report an urgent issue on a media buy (AdCP 3.3)."""
+        return cast(
+            TaskResult[ReportMediaBuyIssueResponse],
+            await self._execute_typed_task(
+                "report_media_buy_issue", request, ReportMediaBuyIssueResponse
+            ),
+        )
+
+    @_task_options_method
+    async def get_media_buy_issue(
+        self,
+        request: GetMediaBuyIssueRequest,
+        *,
+        account_policy: AccountPolicy | None = None,
+        options: TaskOptions | None = None,
+    ) -> TaskResult[GetMediaBuyIssueResponse]:
+        """Read the acknowledgement and resolution of a media-buy issue (AdCP 3.3)."""
+        return cast(
+            TaskResult[GetMediaBuyIssueResponse],
+            await self._execute_typed_task(
+                "get_media_buy_issue", request, GetMediaBuyIssueResponse
+            ),
+        )
+
+    @_task_options_method
+    async def request_account(
+        self,
+        request: RequestAccountRequest,
+        *,
+        account_policy: AccountPolicy | None = None,
+        options: TaskOptions | None = None,
+    ) -> TaskResult[RequestAccountResponse]:
+        """Request, match or change an advertiser account (AdCP 3.3, experimental)."""
+        return cast(
+            TaskResult[RequestAccountResponse],
+            await self._execute_typed_task("request_account", request, RequestAccountResponse),
         )
 
     @_task_options_method
@@ -2623,16 +2777,26 @@ class ADCPClient:
         source_proposals: Mapping[str, BaseModel | Mapping[str, Any]] | None = None,
         timeout: float = 300.0,
         poll_interval: float = 1.0,
+        max_poll_interval: float = 60.0,
         now: datetime | None = None,
         options: TaskOptions | None = None,
     ) -> VerifiedRefinementResult:
-        """Poll a submitted refinement and verify its exact terminal payload."""
+        """Poll a submitted refinement and verify its exact terminal payload.
+
+        When the submitted response carries ``expected_confirmation_at``
+        (AdCP 3.3), the next check is scheduled for that time, bounded by
+        ``poll_interval`` (floor) and ``max_poll_interval`` (ceiling); after it
+        passes, or without one, checks run every ``poll_interval`` seconds.
+        """
 
         if initial.valid or not initial.pending:
             return initial
-        if timeout <= 0 or poll_interval <= 0:
-            raise ValueError("timeout and poll_interval must be positive")
+        if timeout <= 0 or poll_interval <= 0 or max_poll_interval <= 0:
+            raise ValueError("timeout, poll_interval and max_poll_interval must be positive")
         raw = (initial.task_result.metadata or {}).get(WIRE_RESPONSE_METADATA_KEY)
+        # The seller's estimate rides on the submitted response; task status
+        # polls do not repeat it, so it schedules every check until it passes.
+        estimate = initial.task_result.expected_confirmation_at or expected_confirmation_at(raw)
         task_id = raw.get("task_id") if isinstance(raw, Mapping) else None
         if not isinstance(task_id, str):
             data = initial.task_result.data
@@ -2679,7 +2843,12 @@ class ADCPClient:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError(f"refinement task {task_id!r} did not complete in time")
-            await asyncio.sleep(min(poll_interval, remaining))
+            delay = next_status_check_delay(
+                estimate,
+                poll_interval=poll_interval,
+                max_interval=max(max_poll_interval, poll_interval),
+            )
+            await asyncio.sleep(min(delay, remaining))
 
     @_task_options_method
     async def decline_proposals(
@@ -4279,7 +4448,20 @@ class ADCPClient:
             )
         )
 
-        return self.adapter._parse_response(raw_result, GetAdcpCapabilitiesResponse)
+        return self.adapter._parse_response(
+            raw_result, self._identity_response_type(GetAdcpCapabilitiesResponse)
+        )
+
+    def _identity_response_type(self, response_type: type[R]) -> type[R]:
+        """Use the pinned draft response wrappers only for opted-in clients."""
+        if self.experimental_agent_identity:
+            from adcp.types import experimental_identity
+
+            if response_type is GetPrincipalResponse:
+                return cast(type[R], experimental_identity.GetPrincipalResponse)
+            if response_type is GetAdcpCapabilitiesResponse:
+                return cast(type[R], experimental_identity.GetAdcpCapabilitiesResponse)
+        return response_type
 
     @_task_options_method
     async def sync_agent_notification_configs(
@@ -4316,9 +4498,39 @@ class ADCPClient:
         self,
         request: SyncPrincipalRequest,
         *,
+        allow_deactivation: bool = False,
+        allow_revocation: bool = False,
         options: TaskOptions | None = None,
     ) -> TaskResult[SyncPrincipalResponse]:
-        """Declaratively replace selected authenticated-principal configuration."""
+        """Replaces each submitted section. To add a reporting subscription, use
+        ``client.reporting.subscribe``.
+
+        Declaratively replaces selected authenticated-principal configuration.
+        Each section is complete desired state: a subscription missing from
+        ``reporting_subscriptions`` is deactivated, and a destination missing
+        from ``reporting_destinations`` is revoked for every account. To add
+        or change one subscription, use ``client.reporting.subscribe()``.
+
+        A write carrying either section first reads the principal and is
+        refused before dispatch (``ReportingSubscriptionError``, code
+        ``SUBSCRIPTION_WOULD_DEACTIVATE`` or ``DESTINATION_WOULD_REVOKE``) if it
+        would deactivate an active subscription or revoke a destination by
+        omission. Pass ``allow_deactivation=True`` / ``allow_revocation=True``
+        to proceed. Sending ``active: false`` is always allowed.
+        """
+        from adcp.reporting.subscriptions.facade import guard_sync_principal
+
+        await guard_sync_principal(
+            self,
+            request,
+            allow_deactivation=allow_deactivation,
+            allow_revocation=allow_revocation,
+        )
+        return await self._sync_principal_unguarded(request)
+
+    async def _sync_principal_unguarded(
+        self, request: SyncPrincipalRequest
+    ) -> TaskResult[SyncPrincipalResponse]:
         return cast(
             TaskResult[SyncPrincipalResponse],
             await self._execute_typed_task("sync_principal", request, SyncPrincipalResponse),
@@ -6356,6 +6568,10 @@ class ADCPClient:
             # Core operations
             "get_products": GetProductsResponse,
             "list_products": ListProductsResponse,
+            "list_collections": ListCollectionsResponse,
+            "list_proposals": ListProposalsResponse,
+            "report_media_buy_issue": ReportMediaBuyIssueResponse,
+            "get_media_buy_issue": GetMediaBuyIssueResponse,
             "request_proposals": RequestProposalsResponse,
             "refine_proposals": RefineProposalsResponse,
             "decline_proposals": DeclineProposalsResponse,
@@ -6381,6 +6597,7 @@ class ADCPClient:
             "get_account_financials": GetAccountFinancialsResponse,
             "list_account_changes": ListAccountChangesResponse,
             "list_accounts": ListAccountsResponse,
+            "request_account": RequestAccountResponse,
             "sync_accounts": SyncAccountsResponse,
             "log_event": LogEventResponse,
             "sync_event_sources": SyncEventSourcesResponse,
@@ -6536,6 +6753,7 @@ class ADCPClient:
                 return cast(TaskResult[AdcpAsyncResponseData], projected)
             response_type = response_type_map.get(task_type)
             if response_type:
+                response_type = self._identity_response_type(response_type)
                 try:
                     parsed_result: Any = parse_json_or_text(result, response_type)
                     metadata: dict[str, Any] = {
@@ -6671,8 +6889,18 @@ class ADCPClient:
                 "handle_webhook_legacy()"
             )
 
-        # Validate and parse MCP webhook payload
-        webhook = McpWebhookPayload.model_validate(payload)
+        # Validate and parse the MCP webhook ENVELOPE. ``result`` is elided:
+        # this parse exists to authenticate the envelope fields read below, and
+        # the authenticated wire mapping — not the parsed result — is what
+        # ``_parse_webhook_result`` receives (see its ``result=`` argument).
+        # Since adcp#9302 the envelope types ``result`` by ``task_type``, which
+        # on this path would build a task's branch union only to discard the
+        # model, and would warn about a mismatched result that
+        # ``_parse_webhook_result`` already validates against the task schema
+        # and reports as an unsuccessful ``TaskResult``.
+        webhook = McpWebhookPayload.model_validate(
+            {key: value for key, value in payload.items() if key != "result"}
+        )
         authenticated_task_type = webhook.task_type.value
         authenticated_operation_id = webhook.operation_id
 
@@ -7105,6 +7333,7 @@ class ADCPMultiAgentClient:
         canonical_format_legacy_resolver: CanonicalFormatLegacyResolver | None = None,
         allow_unauthenticated_webhooks: bool | Mapping[str, bool] = False,
         httpx_client_factory: MCPHttpxClientFactory | None = None,
+        experimental_agent_identity: bool = False,
         product_property_policy: ProductPropertyPolicy | None = None,
     ):
         """
@@ -7114,6 +7343,8 @@ class ADCPMultiAgentClient:
             agents: List of agent configurations
             product_property_policy: Optional property-list policy forwarded to
                 each per-agent client.
+            experimental_agent_identity: Enable draft identity response types for
+                every per-agent client; WBA signing also enables them.
             webhook_url_template: Template for webhook URLs
             webhook_secret: Shared secret for the deprecated HMAC-SHA256 webhook
                 fallback. Configure only for registrations that explicitly
@@ -7191,6 +7422,7 @@ class ADCPMultiAgentClient:
                     webhook_secret=webhook_secret,
                     on_activity=on_activity,
                     signing=signing,
+                    experimental_agent_identity=experimental_agent_identity,
                     product_property_policy=product_property_policy,
                     httpx_client_factory=(
                         httpx_client_factory if agent.protocol == Protocol.MCP else None
@@ -7212,6 +7444,7 @@ class ADCPMultiAgentClient:
                     webhook_secret=webhook_secret,
                     on_activity=on_activity,
                     signing=signing,
+                    experimental_agent_identity=experimental_agent_identity,
                     product_property_policy=product_property_policy,
                     httpx_client_factory=(
                         httpx_client_factory if agent.protocol == Protocol.MCP else None
@@ -7256,6 +7489,17 @@ class ADCPMultiAgentClient:
         """Get list of agent IDs."""
         return list(self.agents.keys())
 
+    @property
+    def reporting(self) -> FleetReportingClient:
+        """Fleet-wide reporting reads: ``reconcile`` across every agent.
+
+        See :class:`adcp.reporting.subscriptions.facade.FleetReportingClient`.
+        Each seller is read through ``multi.agent(agent_id).reporting``.
+        """
+        from adcp.reporting.subscriptions.facade import FleetReportingClient
+
+        return FleetReportingClient(self.agents)
+
     async def close(self) -> None:
         """Close all agent clients and clean up resources."""
         import asyncio
@@ -7296,6 +7540,51 @@ class ADCPMultiAgentClient:
 
         return await _gather_agent_results(
             *(agent.list_products(request) for agent in self.agents.values())
+        )
+
+    async def list_collections(
+        self, request: ListCollectionsRequest
+    ) -> list[TaskResult[ListCollectionsResponse]]:
+        """List collection cards across all agents."""
+
+        return await _gather_agent_results(
+            *(agent.list_collections(request) for agent in self.agents.values())
+        )
+
+    async def list_proposals(
+        self, request: ListProposalsRequest
+    ) -> list[TaskResult[ListProposalsResponse]]:
+        """List proposal snapshots and their dispositions across all agents."""
+
+        return await _gather_agent_results(
+            *(agent.list_proposals(request) for agent in self.agents.values())
+        )
+
+    async def report_media_buy_issue(
+        self, request: ReportMediaBuyIssueRequest
+    ) -> list[TaskResult[ReportMediaBuyIssueResponse]]:
+        """Report a media-buy issue to all agents."""
+
+        return await _gather_agent_results(
+            *(agent.report_media_buy_issue(request) for agent in self.agents.values())
+        )
+
+    async def get_media_buy_issue(
+        self, request: GetMediaBuyIssueRequest
+    ) -> list[TaskResult[GetMediaBuyIssueResponse]]:
+        """Read a media-buy issue across all agents."""
+
+        return await _gather_agent_results(
+            *(agent.get_media_buy_issue(request) for agent in self.agents.values())
+        )
+
+    async def request_account(
+        self, request: RequestAccountRequest
+    ) -> list[TaskResult[RequestAccountResponse]]:
+        """Request an advertiser account from all agents."""
+
+        return await _gather_agent_results(
+            *(agent.request_account(request) for agent in self.agents.values())
         )
 
     async def request_proposals(

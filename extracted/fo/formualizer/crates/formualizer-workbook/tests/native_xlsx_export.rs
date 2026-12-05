@@ -105,12 +105,14 @@ fn roundtrip_sheet_order_special_names_strings_numbers_booleans_and_formulas() {
 
     for (i, &expected) in test_numbers.iter().enumerate() {
         let actual = reopened.get_value(s1, (i + 1) as u32, 2);
+        // Excel never exposes -0.0 in OOXML (<v>0</v>); canonicalize -0.0 -> +0.0 (#564).
+        let expected_canonical = if expected == 0.0 { 0.0 } else { expected };
         match actual {
             Some(LiteralValue::Number(n)) => {
                 assert_eq!(
                     n.to_bits(),
-                    expected.to_bits(),
-                    "exact f64 bit mismatch at row {} ({n:?} vs {expected:?})",
+                    expected_canonical.to_bits(),
+                    "exact f64 bit mismatch at row {} ({n:?} vs {expected_canonical:?})",
                     i + 1
                 );
             }
@@ -532,4 +534,277 @@ fn roundtrip_calc_pr_and_empty_workbook_and_large_sheet() {
         reopened.evaluate_cell("Large", 2_501, 1).unwrap(),
         LiteralValue::Number(3_126_250.0)
     );
+}
+
+#[test]
+fn roundtrip_structured_tables_and_hidden_rows_via_native_xlsx() {
+    let mut wb = Workbook::new();
+    wb.add_sheet("Data").unwrap();
+    if wb.sheet_names().iter().any(|s| s == "Sheet1") {
+        wb.delete_sheet("Sheet1").unwrap();
+    }
+
+    // Table 1: Sales (A1:C5, header + 3 data rows + totals row), row 3 hidden
+    wb.set_value("Data", 1, 1, LiteralValue::Text("Item".into()))
+        .unwrap();
+    wb.set_value("Data", 1, 2, LiteralValue::Text("Qty".into()))
+        .unwrap();
+    wb.set_value("Data", 1, 3, LiteralValue::Text("Amount".into()))
+        .unwrap();
+    wb.set_value("Data", 2, 1, LiteralValue::Text("A".into()))
+        .unwrap();
+    wb.set_value("Data", 2, 2, LiteralValue::Number(2.0))
+        .unwrap();
+    wb.set_formula("Data", 2, 3, "=Sales[[#This Row],[Qty]]*10")
+        .unwrap();
+    wb.set_value("Data", 3, 1, LiteralValue::Text("B".into()))
+        .unwrap();
+    wb.set_value("Data", 3, 2, LiteralValue::Number(5.0))
+        .unwrap();
+    wb.set_formula("Data", 3, 3, "=Sales[[#This Row],[Qty]]*10")
+        .unwrap();
+    wb.set_value("Data", 4, 1, LiteralValue::Text("C".into()))
+        .unwrap();
+    wb.set_value("Data", 4, 2, LiteralValue::Number(3.0))
+        .unwrap();
+    wb.set_formula("Data", 4, 3, "=Sales[[#This Row],[Qty]]*10")
+        .unwrap();
+    wb.set_value("Data", 5, 1, LiteralValue::Text("Total".into()))
+        .unwrap();
+    wb.set_formula("Data", 5, 2, "=SUBTOTAL(109,Sales[Qty])")
+        .unwrap();
+    wb.set_formula("Data", 5, 3, "=SUBTOTAL(109,Sales[Amount])")
+        .unwrap();
+
+    wb.define_table(
+        "Sales",
+        "Data",
+        (1, 1, 5, 3),
+        vec!["Item".into(), "Qty".into(), "Amount".into()],
+        true,
+        true,
+    )
+    .unwrap();
+
+    // Table 2 on same sheet with bracket-escaped + literal _x000A_ header name
+    wb.set_value("Data", 8, 1, LiteralValue::Text("SKU [Code]".into()))
+        .unwrap();
+    wb.set_value("Data", 8, 2, LiteralValue::Text("Tag_x000A_Raw".into()))
+        .unwrap();
+    wb.set_value("Data", 9, 1, LiteralValue::Text("X1".into()))
+        .unwrap();
+    wb.set_value("Data", 9, 2, LiteralValue::Number(42.0))
+        .unwrap();
+    wb.define_table(
+        "Inventory",
+        "Data",
+        (8, 1, 9, 2),
+        vec!["SKU [Code]".into(), "Tag_x000A_Raw".into()],
+        true,
+        false,
+    )
+    .unwrap();
+
+    // External structured ref + hidden row probes
+    wb.set_formula("Data", 1, 5, "=SUM(Sales[Amount])").unwrap();
+    wb.set_formula("Data", 2, 5, "=Sales[[#Totals],[Amount]]")
+        .unwrap();
+    wb.set_formula("Data", 3, 5, "=SUBTOTAL(9,Sales[Amount])")
+        .unwrap();
+    wb.set_formula("Data", 4, 5, "=COUNTA(Inventory[SKU '[Code']])")
+        .unwrap();
+    wb.set_formula("Data", 5, 5, "=SUM(Inventory[Tag_x000A_Raw])")
+        .unwrap();
+
+    // Hide row 3 (manual hidden row)
+    wb.set_row_hidden("Data", 3, true).unwrap();
+    wb.evaluate_all().unwrap();
+
+    assert_eq!(wb.get_value("Data", 5, 2), Some(LiteralValue::Number(5.0)));
+    assert_eq!(wb.get_value("Data", 5, 3), Some(LiteralValue::Number(50.0)));
+    assert_eq!(
+        wb.get_value("Data", 1, 5),
+        Some(LiteralValue::Number(100.0))
+    );
+    assert_eq!(wb.get_value("Data", 2, 5), Some(LiteralValue::Number(50.0)));
+    assert_eq!(
+        wb.get_value("Data", 3, 5),
+        Some(LiteralValue::Number(100.0))
+    );
+
+    let bytes = wb
+        .to_xlsx_bytes()
+        .expect("export xlsx with tables + hidden rows");
+
+    // Verify OOXML package contains table parts, worksheet rels, content types, and hidden row attr
+    {
+        let mut zip = zip::ZipArchive::new(Cursor::new(&bytes)).unwrap();
+        let mut ct = String::new();
+        zip.by_name("[Content_Types].xml")
+            .unwrap()
+            .read_to_string(&mut ct)
+            .unwrap();
+        assert!(ct.contains("/xl/tables/table1.xml"), "{ct}");
+        assert!(ct.contains("/xl/tables/table2.xml"), "{ct}");
+
+        let mut rels = String::new();
+        zip.by_name("xl/worksheets/_rels/sheet1.xml.rels")
+            .unwrap()
+            .read_to_string(&mut rels)
+            .unwrap();
+        assert!(rels.contains("../tables/table1.xml"), "{rels}");
+        assert!(rels.contains("../tables/table2.xml"), "{rels}");
+
+        let mut sheet_xml = String::new();
+        zip.by_name("xl/worksheets/sheet1.xml")
+            .unwrap()
+            .read_to_string(&mut sheet_xml)
+            .unwrap();
+        assert!(
+            sheet_xml.contains(r#"<row r="3" hidden="1">"#),
+            "{sheet_xml}"
+        );
+        assert!(
+            sheet_xml.contains(r#"<tableParts count="2">"#),
+            "{sheet_xml}"
+        );
+    }
+
+    // Reopen natively: both tables and row visibility survive and re-evaluate identically
+    let mut reopened = reopen_native(bytes.clone());
+    let tables = reopened.tables();
+    assert_eq!(tables.len(), 2);
+    assert_eq!(tables[0].name, "Inventory");
+    assert_eq!(tables[0].headers, vec!["SKU [Code]", "Tag_x000A_Raw"]);
+    assert_eq!(tables[1].name, "Sales");
+    assert_eq!(tables[1].headers, vec!["Item", "Qty", "Amount"]);
+    assert!(tables[1].header_row);
+    assert!(tables[1].totals_row);
+    assert!(reopened.is_row_hidden("Data", 3).unwrap());
+    assert!(!reopened.is_row_hidden("Data", 2).unwrap());
+
+    reopened.evaluate_all().unwrap();
+    assert_eq!(
+        reopened.get_value("Data", 5, 2),
+        Some(LiteralValue::Number(5.0))
+    );
+    assert_eq!(
+        reopened.get_value("Data", 5, 3),
+        Some(LiteralValue::Number(50.0))
+    );
+    assert_eq!(
+        reopened.get_value("Data", 1, 5),
+        Some(LiteralValue::Number(100.0))
+    );
+    assert_eq!(
+        reopened.get_value("Data", 2, 5),
+        Some(LiteralValue::Number(50.0))
+    );
+    assert_eq!(
+        reopened.get_value("Data", 3, 5),
+        Some(LiteralValue::Number(100.0))
+    );
+    assert_eq!(
+        reopened.get_value("Data", 4, 5),
+        Some(LiteralValue::Number(1.0))
+    );
+    assert_eq!(
+        reopened.get_value("Data", 5, 5),
+        Some(LiteralValue::Number(42.0))
+    );
+
+    // Exported package is also cleanly accepted by strict recalculate_xlsx_bytes!
+    let recalc = recalculate_xlsx_bytes(&bytes, XlsxRecalculateOptions::default())
+        .expect("recalculate_xlsx_bytes must accept exported tables + hidden rows");
+    let mut recalc_wb = reopen_native(recalc.bytes);
+    assert_eq!(recalc_wb.tables().len(), 2);
+    assert!(recalc_wb.is_row_hidden("Data", 3).unwrap());
+    recalc_wb.evaluate_all().unwrap();
+    assert_eq!(
+        recalc_wb.get_value("Data", 5, 3),
+        Some(LiteralValue::Number(50.0))
+    );
+    assert_eq!(
+        recalc_wb.get_value("Data", 3, 5),
+        Some(LiteralValue::Number(100.0))
+    );
+}
+
+#[test]
+fn native_xlsx_load_detects_date1904_automatically_and_preserves_on_roundtrip() {
+    let mut cfg = WorkbookConfig::interactive();
+    cfg.eval.date_system = DateSystem::Excel1904;
+    let mut wb = Workbook::new_with_config(cfg);
+    wb.add_sheet("Dates").unwrap();
+    wb.set_formula("Dates", 1, 1, "=DATE(2026,1,1)").unwrap();
+    wb.set_formula("Dates", 2, 1, "=YEAR(A1)").unwrap();
+    wb.set_formula("Dates", 3, 1, "=N(A1)").unwrap();
+    let base_1904_bytes = wb.to_xlsx_bytes().unwrap();
+
+    // Test both `date1904="1"` (as emitted by writer) and `date1904="true"`.
+    let bytes_true = {
+        let mut src = zip::ZipArchive::new(Cursor::new(&base_1904_bytes)).unwrap();
+        let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let opts = zip::write::SimpleFileOptions::default();
+        for i in 0..src.len() {
+            let mut entry = src.by_index(i).unwrap();
+            let name = entry.name().unwrap().into_owned();
+            let mut buf = Vec::new();
+            entry.read_to_end(&mut buf).unwrap();
+            if name == "xl/workbook.xml" {
+                let s = String::from_utf8(buf)
+                    .unwrap()
+                    .replace(r#"date1904="1""#, r#"date1904="true""#);
+                buf = s.into_bytes();
+            }
+            out.start_file(name, opts).unwrap();
+            std::io::Write::write_all(&mut out, &buf).unwrap();
+        }
+        out.finish().unwrap().into_inner()
+    };
+
+    for (label, bytes) in [
+        ("date1904=1", base_1904_bytes),
+        ("date1904=true", bytes_true),
+    ] {
+        // Reopen with default config (no manual Excel1904 override).
+        let mut reopened = reopen_native(bytes);
+        assert_eq!(
+            reopened.engine().config.date_system,
+            DateSystem::Excel1904,
+            "{label}: native loader must set DateSystem::Excel1904"
+        );
+        reopened.evaluate_all().unwrap();
+        assert_eq!(
+            reopened.get_value("Dates", 1, 1),
+            Some(LiteralValue::Date(
+                NaiveDate::from_ymd_opt(2026, 1, 1).unwrap()
+            )),
+            "{label}: DATE(2026,1,1) in 1904 epoch must decode to 2026-01-01"
+        );
+        assert_eq!(
+            reopened.get_value("Dates", 2, 1),
+            Some(LiteralValue::Number(2026.0)),
+            "{label}: YEAR(DATE(2026,1,1)) must be 2026"
+        );
+        assert_eq!(
+            reopened.get_value("Dates", 3, 1),
+            Some(LiteralValue::Number(44_561.0)),
+            "{label}: DATE(2026,1,1)+0 in 1904 epoch must be serial 44561"
+        );
+
+        // Round-trip via to_xlsx_bytes() must preserve date1904="1".
+        let roundtripped = reopened.to_xlsx_bytes().unwrap();
+        let mut archive = zip::ZipArchive::new(Cursor::new(&roundtripped)).unwrap();
+        let mut workbook_xml = String::new();
+        archive
+            .by_name("xl/workbook.xml")
+            .unwrap()
+            .read_to_string(&mut workbook_xml)
+            .unwrap();
+        assert!(
+            workbook_xml.contains(r#"date1904="1""#),
+            "{label}: to_xlsx_bytes() must preserve date1904=\"1\": {workbook_xml}"
+        );
+    }
 }

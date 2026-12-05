@@ -5,8 +5,11 @@ names none: the set is resolved per Session, against the identity the Session ru
 as, so two users of the same Agent get their own connectors.
 """
 
-from collections.abc import Sequence
+import operator
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+
+from .errors import SdkError
 
 DEFAULT_CONNECTOR_COUNT_WARNING_THRESHOLD = 20
 
@@ -43,12 +46,25 @@ class AllConnectors:
     """Whether MCP app resources are shown for every discovered connector."""
 
     def __post_init__(self) -> None:
-        # Validated here rather than in all_connectors(), so a selection built directly
-        # from the public class holds the same contract.
-        if any(not name.strip() for name in self.exclude):
-            raise ValueError("all_connectors(exclude=...) must not contain blank connector names")
-        if self.max_connectors is not None and self.max_connectors < 1:
-            raise ValueError("all_connectors(max_connectors=...) must be at least 1")
+        # Validated and normalized here rather than in all_connectors(), so a selection
+        # built directly from the public class holds the same contract. The dataclass is
+        # frozen, hence object.__setattr__.
+        object.__setattr__(self, "exclude", _exclude_names(self.exclude))
+        if self.max_connectors is None:
+            return
+        # bool is an int subclass, so True would otherwise pass as a cap of one.
+        if isinstance(self.max_connectors, bool):
+            raise SdkError(f"all_connectors(max_connectors=...) must be a whole number, got {self.max_connectors!r}")
+        try:
+            # operator.index accepts any integer type, such as numpy.int64, and rejects 2.5 and "2".
+            max_connectors = operator.index(self.max_connectors)
+        except TypeError:
+            raise SdkError(
+                f"all_connectors(max_connectors=...) must be a whole number, got {self.max_connectors!r}"
+            ) from None
+        if max_connectors < 1:
+            raise SdkError("all_connectors(max_connectors=...) must be at least 1")
+        object.__setattr__(self, "max_connectors", max_connectors)
 
     def candidates(self, connector_names: Sequence[str]) -> list[str]:
         """Narrow one discovered catalog to the connectors worth probing, in a stable order.
@@ -62,7 +78,11 @@ class AllConnectors:
         return sorted({name for name in connector_names if self.admits(name)}, key=_catalog_order)
 
     def admits(self, connector_name: str) -> bool:
-        """Whether this selection covers the connector, before availability is known."""
+        """Whether this selection covers the connector, before availability is known.
+
+        ``exclude`` takes exact names, as :func:`connector` does: names are case-sensitive,
+        so ``Linear`` and ``linear`` can be two connectors.
+        """
 
         return connector_name not in self.exclude
 
@@ -82,14 +102,16 @@ class AllConnectors:
 
 def all_connectors(
     *,
-    exclude: Sequence[str] = (),
+    exclude: Iterable[str] = (),
     max_connectors: int | None = None,
     auto_auth: bool = True,
     allow_mcp_ui: bool = False,
 ) -> AllConnectors:
     """Give the agent every connector that the user who runs the session has connected.
 
-    ``exclude`` drops connectors by name. Leave ``max_connectors`` unset: it keeps
+    ``exclude`` drops connectors by their exact name, as :func:`connector` takes
+    it. A name that matches none of the user's connectors excludes nothing and logs
+    a warning naming the closest ones. Leave ``max_connectors`` unset: it keeps
     the first connectors by name, not the ones the task needs. Narrow the set with
     ``exclude``.
 
@@ -97,7 +119,7 @@ def all_connectors(
     mean what they mean on :func:`connector`. To give one connector its own
     ``credentials_name`` or ``allow_mcp_ui``, name it with ``agents.connector(...)``
     in the same list, and the named declaration wins for that connector. It must keep the
-    same ``auto_auth`` and the default ``run_as``, or the session does not start. For example,
+    same ``auto_auth`` and the default ``run_as``, or ``agents.Agent(...)`` raises ``agents.SdkError``. For example,
     this agent gets every connector but Jira, and Notion with the ``team`` credentials::
 
         agents.Agent(
@@ -118,11 +140,29 @@ def all_connectors(
     """
 
     return AllConnectors(
-        exclude=tuple(exclude),
+        exclude=_exclude_names(exclude),
         max_connectors=max_connectors,
         auto_auth=auto_auth,
         allow_mcp_ui=allow_mcp_ui,
     )
+
+
+def _exclude_names(exclude: Iterable[str]) -> tuple[str, ...]:
+    """Validate ``exclude`` and return its names as a tuple, reading it only once."""
+
+    # A bare string is an Iterable[str] too, and would exclude its characters.
+    if isinstance(exclude, str):
+        raise SdkError(f"all_connectors(exclude=...) takes a list of connector names, such as [{exclude!r}]")
+    try:
+        names = tuple(exclude)
+    except TypeError:
+        raise SdkError(f"all_connectors(exclude=...) takes a list of connector names, got {exclude!r}") from None
+    for name in names:
+        if not isinstance(name, str):
+            raise SdkError(f"all_connectors(exclude=...) must contain connector names, got {name!r}")
+        if not name.strip():
+            raise SdkError("all_connectors(exclude=...) must not contain blank connector names")
+    return names
 
 
 __all__ = [

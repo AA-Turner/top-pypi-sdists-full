@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import inspect
 import os
+import string
 from contextlib import suppress
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -129,13 +130,26 @@ class Mapper:
 
             if getattr(converter, "DATACLASS", None):
                 log.debug(f"Converting '{name}' dataclass with {converter}")
+                default_to_skip = (
+                    Missing
+                    if include_default_values
+                    else get_default_field_value(self._instance, name)
+                )
+                nested = getattr(self._instance, name, None)
+                meta = getattr(nested.__class__, "Meta", None)
+                if (
+                    dataclasses.is_dataclass(nested)
+                    and meta is not None
+                    and getattr(meta, "datafile_defaults", False) is False
+                ):
+                    default_to_skip = {
+                        field.name: get_default_field_value(nested, field.name)
+                        for field in dataclasses.fields(nested)
+                    }
+
                 new_value = converter.to_preserialization_data(
                     value,
-                    default_to_skip=(
-                        Missing
-                        if include_default_values
-                        else get_default_field_value(self._instance, name)
-                    ),
+                    default_to_skip=default_to_skip,
                 )
                 data[name] = recursive_update(value, new_value)
 
@@ -285,6 +299,17 @@ class Mapper:
         self.modified = False
 
 
+def _get_pattern_fields(pattern: Optional[str]) -> set[str]:
+    if not pattern:
+        return set()
+    fields = set()
+    for _, field_name, _, _ in string.Formatter().parse(pattern):
+        if field_name and field_name.startswith("self."):
+            attr = field_name.removeprefix("self.").split(".", 1)[0].split("[", 1)[0]
+            fields.add(attr)
+    return fields
+
+
 def create_mapper(obj, root=None) -> Mapper:
     try:
         return object.__getattribute__(obj, "datafile")
@@ -297,10 +322,10 @@ def create_mapper(obj, root=None) -> Mapper:
 
     if attrs is None and dataclasses.is_dataclass(obj):
         attrs = {}
+        pattern_fields = _get_pattern_fields(pattern)
         log.debug(f"Mapping attributes for {obj.__class__} object")
         for field in [field for field in dataclasses.fields(obj) if field.init]:
-            self_name = f"self.{field.name}"
-            if pattern is None or self_name not in pattern:
+            if field.name not in pattern_fields:
                 attrs[field.name] = map_type(field.type, name=field.name)  # type: ignore
 
     return Mapper(

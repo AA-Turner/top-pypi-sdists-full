@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: linguatag
-Version: 0.25.3a1
+Version: 0.26.2a1
 Summary: BCP-47 language tags: standardization, distance, closest match, and the default region of a bare tag
 Author-email: JarbasAi <jarbasai@mailfence.com>
 License-Expression: Apache-2.0

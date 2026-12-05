@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: rendercanvas
-Version: 3.0.1
+Version: 3.1.0
 Summary: One canvas API, multiple backends
 Keywords: canvas,rendering,graphics,wgpu,qt,wx,glfw,jupyter
 Author: Almar Klein, Korijn van Golen
@@ -24,6 +24,7 @@ Requires-Dist: imageio ; extra == "examples"
 Requires-Dist: pytest ; extra == "examples"
 Requires-Dist: blessed ; extra == "examples"
 Requires-Dist: glfw>=1.9 ; extra == "glfw"
+Requires-Dist: simplejpeg ; extra == "http" and ( implementation_name != 'pypy')
 Requires-Dist: jupyter_rfb>=0.4.2 ; extra == "jupyter"
 Requires-Dist: simplejpeg ; extra == "jupyter" and ( implementation_name != 'pypy')
 Requires-Dist: ruff ; extra == "lint"
@@ -43,6 +44,7 @@ Provides-Extra: dev
 Provides-Extra: docs
 Provides-Extra: examples
 Provides-Extra: glfw
+Provides-Extra: http
 Provides-Extra: jupyter
 Provides-Extra: lint
 Provides-Extra: notebook

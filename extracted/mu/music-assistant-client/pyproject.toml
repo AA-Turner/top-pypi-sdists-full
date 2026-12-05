@@ -9,14 +9,14 @@ classifiers = [
 ]
 dependencies = [
     "aiohttp>=3.8.6",
-    "music_assistant_models==1.1.242",
+    "music_assistant_models==1.1.257",
     "orjson>=3.9",
 ]
 description = "Music Assistant Client"
 name = "music_assistant_client"
 readme = "README.md"
 requires-python = ">=3.13"
-version = "v1.8.1"
+version = "v1.9.0"
 
 [project.license]
 text = "Apache-2.0"
@@ -32,7 +32,7 @@ test = [
     "pytest-asyncio==1.5.0",
     "pytest-cov==7.1.0",
     "tomli==2.5.0",
-    "ruff==0.17.5",
+    "ruff==0.17.6",
 ]
 
 [project.urls]

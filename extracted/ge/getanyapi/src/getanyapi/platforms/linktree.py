@@ -161,8 +161,6 @@ class LinktreeNamespace:
         Get a public Linktree page by URL: title, bio, picture, contact email,
         linked social accounts, and every link card with its destination.
 
-        Price: $0.0011 per request.
-
         Example:
             res = client.linktree.profile(url="https://linktr.ee/mkbhd")
         """
@@ -188,8 +186,6 @@ class AsyncLinktreeNamespace:
 
         Get a public Linktree page by URL: title, bio, picture, contact email,
         linked social accounts, and every link card with its destination.
-
-        Price: $0.0011 per request.
 
         Example:
             res = client.linktree.profile(url="https://linktr.ee/mkbhd")

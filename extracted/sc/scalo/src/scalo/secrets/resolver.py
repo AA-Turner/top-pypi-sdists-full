@@ -19,6 +19,7 @@ import threading
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from scalo._env_compat import env_var
 from scalo.secrets.exceptions import (
     AwsCredentialError,
     AwsUnsupportedError,
@@ -153,8 +154,8 @@ def _parse_aws_spec(rest: str) -> tuple[str, str | None]:
 
 
 def _resolve_env(name: str) -> str:
-    """Read an ``env:`` spec's variable."""
-    value = os.environ.get(name)
+    """Read an ``env:`` spec's variable. One that is not UTF-8 reads as unset."""
+    value = env_var(name)
     if value is None:
         raise MissingEnvVarError(name)
     return value
@@ -170,7 +171,8 @@ def _resolve_file(path: str) -> str:
         raise FileCredentialError(path, "file is empty, which is a mount or rotation failure rather than a credential")
     text = _text(value, lambda reason: FileCredentialError(path, f"file secret not valid UTF-8: {reason}"))
     logger.debug("Resolved file credential", extra={"path": path})
-    return text
+    # A Windows editor saves a leading byte-order mark, which no credential holds.
+    return text.removeprefix("\ufeff")
 
 
 def _resolve_vault(path: str, key: str) -> str:

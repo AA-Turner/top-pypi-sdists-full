@@ -38,6 +38,8 @@ MAX_AUTHORIZATION_SIZE = 64 * 1024
 _PAYMENT_METHOD_ID_RE = re.compile(r"[a-z]+")
 # Characters mppx accepts in an auth-param name.
 _AUTH_PARAM_KEY_CHARS = frozenset(string.ascii_letters + string.digits + "_-")
+_TCHARS = frozenset(string.ascii_letters + string.digits + "!#$%&'*+-.^_" + chr(96) + "|~")
+"""RFC 9110 ``tchar``: an unquoted auth-param value is a token, 1*tchar."""
 
 
 class ParseError(Exception):
@@ -353,14 +355,13 @@ def _parse_auth_params(
             if quoted_raw is not None:
                 quoted_raw[key] = params_str[start : index - 1]
         else:
-            # A token value ends at whitespace or the comma that separates auth-params.
+            # An unquoted value is a token (1*tchar, RFC 9110): it ends at the first
+            # character that is not a tchar, and an empty one is malformed (mppx).
             value_end = index
-            while (
-                value_end < length
-                and params_str[value_end] != ","
-                and not params_str[value_end].isspace()
-            ):
+            while value_end < length and params_str[value_end] in _TCHARS:
                 value_end += 1
+            if value_end == index:
+                raise ParseError("Malformed auth-param")
             value, index = params_str[index:value_end], value_end
 
         # Auth-params are separated by OWS "," OWS: anything else after a value,
@@ -527,6 +528,9 @@ def format_www_authenticate(challenge: Challenge, realm: str) -> str:
     request_b64 = canonical_b64url(challenge.request)
 
     validate_payment_method_id(challenge.method)
+    # Like mppx, never format an expires the challenge parser would refuse.
+    if challenge.expires:
+        _validate_expires(challenge.expires)
 
     # Build auth-params
     parts = [
@@ -777,18 +781,23 @@ def payment_receipt_header(receipt: Receipt, method: str) -> str:
     A receipt with a valid method serializes itself (keeping a subclass's override). One
     whose method the grammar rejects is written from its base fields with ``method``,
     reading them as attributes, so a settled payment always sends its receipt without
-    copying or reconstructing the receipt object.
+    copying or reconstructing the receipt object. A status other than ``success`` is
+    written as the method returned it, as mppx's transport sends a settled payment's
+    receipt: :func:`format_payment_receipt` refuses it, but the payment has settled here.
     """
-    if is_valid_payment_method_id(receipt.method):
+    valid = is_valid_payment_method_id(receipt.method)
+    if valid and receipt.status == "success":
         return receipt.to_payment_receipt()
-    validate_payment_method_id(method)
+    if not valid:
+        validate_payment_method_id(method)
     from dataclasses import fields
 
     from mpp import Receipt
 
     values = {field.name: getattr(receipt, field.name) for field in fields(Receipt)}
-    values["method"] = method
-    return format_payment_receipt(Receipt(**values))
+    if not valid:
+        values["method"] = method
+    return _encode_payment_receipt(Receipt(**values))
 
 
 def format_payment_receipt(receipt: Receipt) -> str:
@@ -798,7 +807,14 @@ def format_payment_receipt(receipt: Receipt) -> str:
         <base64-receipt>
     """
     validate_payment_method_id(receipt.method)
+    # A Payment-Receipt reports a successful payment only (draft-httpauth-payment, req-core-043).
+    if receipt.status != "success":
+        raise ValueError(f"Invalid receipt status: {receipt.status!r}; receipts must be 'success'")
+    return _encode_payment_receipt(receipt)
 
+
+def _encode_payment_receipt(receipt: Receipt) -> str:
+    """Encode a Receipt whose method id is valid, whatever its status."""
     timestamp = receipt.timestamp
     # Always UTC with a Z suffix, as mppx's Date.toISOString writes it: other offsets
     # (such as ones with seconds) don't fit the receipt schema. A naive datetime is UTC.
@@ -828,3 +844,27 @@ def format_payment_receipt(receipt: Receipt) -> str:
             if key not in _RECEIPT_BASE_FIELDS:
                 payload[key] = value
     return _b64_encode(payload)
+
+
+# A list member that is a Payment credential: the scheme, whitespace, then a token68 or
+# auth-param, never "=". No nested repetition, so matching keeps no per-character state.
+_PAYMENT_MEMBER_RE = re.compile(r"(?:^|,)\s*payment\s+[^\s=,]", re.IGNORECASE)
+# A quoted string through its closing quote, or to the end when it has none; a backslash
+# escapes the next character. Possessive repeats never backtrack, so CPython keeps no
+# per-iteration state.
+_QUOTED_STRING_RE = re.compile(r'"[^"\\]*+(?:\\[\s\S]?[^"\\]*+)*+(?:"|\Z)')
+
+
+def count_payment_credentials(value: str) -> int:
+    """Count the comma-separated members of a header value that are Payment credentials.
+
+    A quoted string keeps its commas (a backslash escapes the next character), and an
+    unterminated one runs to the end, so a match that starts inside one is not a member.
+    Each quoted string is replaced by one quote in a single C-level pass, so the work and
+    memory stay linear in the value, whatever the number of quoted strings.
+    """
+    if _PAYMENT_MEMBER_RE.search(value) is None:
+        return 0
+    if '"' in value:
+        value = _QUOTED_STRING_RE.sub('"', value)
+    return sum(1 for _ in _PAYMENT_MEMBER_RE.finditer(value))

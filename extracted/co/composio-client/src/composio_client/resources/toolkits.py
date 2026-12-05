@@ -20,6 +20,7 @@ from .._operations import OPERATIONS_BY_CHAIN
 from .._response import APIResponse, AsyncAPIResponse, AsyncResponseContextManager, ResponseContextManager
 from .._types import NOT_GIVEN, Body, Headers, NotGiven, Omit, Query, SequenceNotStr, omit
 from ..types.toolkit_list_response import ToolkitListResponse
+from ..types.toolkit_list_scopes_response import ToolkitListScopesResponse
 from ..types.toolkit_recommend_scopes_response import ToolkitRecommendScopesResponse
 from ..types.toolkit_retrieve_categories_response import ToolkitRetrieveCategoriesResponse
 from ..types.toolkit_retrieve_changelog_response import ToolkitRetrieveChangelogResponse
@@ -39,6 +40,7 @@ from ._base import (
 
 _RETRIEVE_OPERATION = OPERATIONS_BY_CHAIN[("toolkits", "retrieve")]
 _LIST_OPERATION = OPERATIONS_BY_CHAIN[("toolkits", "list")]
+_LIST_SCOPES_OPERATION = OPERATIONS_BY_CHAIN[("toolkits", "list_scopes")]
 _RECOMMEND_SCOPES_OPERATION = OPERATIONS_BY_CHAIN[("toolkits", "recommend_scopes")]
 _RETRIEVE_CATEGORIES_OPERATION = OPERATIONS_BY_CHAIN[("toolkits", "retrieve_categories")]
 _RETRIEVE_CHANGELOG_OPERATION = OPERATIONS_BY_CHAIN[("toolkits", "retrieve_changelog")]
@@ -137,6 +139,45 @@ class ToolkitsResource(SyncAPIResource):
             "/api/v3.1/toolkits",
             cast_to=ToolkitListResponse,
             operation=_LIST_OPERATION,
+            query=query_data,
+            options=options_data,
+        )
+
+    def list_scopes(
+        self,
+        toolkit_slug: str,
+        *,
+        auth_scheme: Literal["OAUTH2", "S2S_OAUTH2"] | Omit = omit,
+        toolkit_version: str | Omit = omit,
+        extra_headers: Headers | None = None,
+        extra_query: Query | None = None,
+        extra_body: Body | None = None,
+        timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
+        query: QueryParam | None = None,
+        request_options: RequestOptions | None = None,
+    ) -> ToolkitListScopesResponse:
+        query_fields = compact(
+            {
+                "auth_scheme": auth_scheme,
+                "toolkit_version": toolkit_version,
+            }
+        )
+        query_data = merge_mapping(query, query_fields)
+        options_data = make_request_options(
+            request_options,
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            extra_body=extra_body,
+            timeout=timeout,
+        )
+        return self._client._request(
+            "get",
+            build_path(
+                "/api/v3.1/toolkits/{toolkit_slug}/scopes",
+                {"toolkit_slug": toolkit_slug},
+            ),
+            cast_to=ToolkitListScopesResponse,
+            operation=_LIST_SCOPES_OPERATION,
             query=query_data,
             options=options_data,
         )
@@ -541,6 +582,45 @@ class AsyncToolkitsResource(AsyncAPIResource):
             options=options_data,
         )
 
+    async def list_scopes(
+        self,
+        toolkit_slug: str,
+        *,
+        auth_scheme: Literal["OAUTH2", "S2S_OAUTH2"] | Omit = omit,
+        toolkit_version: str | Omit = omit,
+        extra_headers: Headers | None = None,
+        extra_query: Query | None = None,
+        extra_body: Body | None = None,
+        timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
+        query: QueryParam | None = None,
+        request_options: RequestOptions | None = None,
+    ) -> ToolkitListScopesResponse:
+        query_fields = compact(
+            {
+                "auth_scheme": auth_scheme,
+                "toolkit_version": toolkit_version,
+            }
+        )
+        query_data = merge_mapping(query, query_fields)
+        options_data = make_request_options(
+            request_options,
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            extra_body=extra_body,
+            timeout=timeout,
+        )
+        return await self._client._request(
+            "get",
+            build_path(
+                "/api/v3.1/toolkits/{toolkit_slug}/scopes",
+                {"toolkit_slug": toolkit_slug},
+            ),
+            cast_to=ToolkitListScopesResponse,
+            operation=_LIST_SCOPES_OPERATION,
+            query=query_data,
+            options=options_data,
+        )
+
     @overload
     async def recommend_scopes(
         self,
@@ -933,6 +1013,45 @@ class ToolkitsResourceWithRawResponse:
             "/api/v3.1/toolkits",
             cast_to=ToolkitListResponse,
             operation=_LIST_OPERATION,
+            query=query_data,
+            options=options_data,
+        )
+
+    def list_scopes(
+        self,
+        toolkit_slug: str,
+        *,
+        auth_scheme: Literal["OAUTH2", "S2S_OAUTH2"] | Omit = omit,
+        toolkit_version: str | Omit = omit,
+        extra_headers: Headers | None = None,
+        extra_query: Query | None = None,
+        extra_body: Body | None = None,
+        timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
+        query: QueryParam | None = None,
+        request_options: RequestOptions | None = None,
+    ) -> APIResponse[ToolkitListScopesResponse]:
+        query_fields = compact(
+            {
+                "auth_scheme": auth_scheme,
+                "toolkit_version": toolkit_version,
+            }
+        )
+        query_data = merge_mapping(query, query_fields)
+        options_data = make_request_options(
+            request_options,
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            extra_body=extra_body,
+            timeout=timeout,
+        )
+        return self._client._request_raw(
+            "get",
+            build_path(
+                "/api/v3.1/toolkits/{toolkit_slug}/scopes",
+                {"toolkit_slug": toolkit_slug},
+            ),
+            cast_to=ToolkitListScopesResponse,
+            operation=_LIST_SCOPES_OPERATION,
             query=query_data,
             options=options_data,
         )
@@ -1333,6 +1452,45 @@ class AsyncToolkitsResourceWithRawResponse:
             options=options_data,
         )
 
+    async def list_scopes(
+        self,
+        toolkit_slug: str,
+        *,
+        auth_scheme: Literal["OAUTH2", "S2S_OAUTH2"] | Omit = omit,
+        toolkit_version: str | Omit = omit,
+        extra_headers: Headers | None = None,
+        extra_query: Query | None = None,
+        extra_body: Body | None = None,
+        timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
+        query: QueryParam | None = None,
+        request_options: RequestOptions | None = None,
+    ) -> AsyncAPIResponse[ToolkitListScopesResponse]:
+        query_fields = compact(
+            {
+                "auth_scheme": auth_scheme,
+                "toolkit_version": toolkit_version,
+            }
+        )
+        query_data = merge_mapping(query, query_fields)
+        options_data = make_request_options(
+            request_options,
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            extra_body=extra_body,
+            timeout=timeout,
+        )
+        return await self._client._request_raw(
+            "get",
+            build_path(
+                "/api/v3.1/toolkits/{toolkit_slug}/scopes",
+                {"toolkit_slug": toolkit_slug},
+            ),
+            cast_to=ToolkitListScopesResponse,
+            operation=_LIST_SCOPES_OPERATION,
+            query=query_data,
+            options=options_data,
+        )
+
     @overload
     async def recommend_scopes(
         self,
@@ -1729,6 +1887,48 @@ class ToolkitsResourceWithStreamingResponse:
                 "/api/v3.1/toolkits",
                 cast_to=ToolkitListResponse,
                 operation=_LIST_OPERATION,
+                query=query_data,
+                options=options_data,
+                stream=True,
+            )
+        )
+
+    def list_scopes(
+        self,
+        toolkit_slug: str,
+        *,
+        auth_scheme: Literal["OAUTH2", "S2S_OAUTH2"] | Omit = omit,
+        toolkit_version: str | Omit = omit,
+        extra_headers: Headers | None = None,
+        extra_query: Query | None = None,
+        extra_body: Body | None = None,
+        timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
+        query: QueryParam | None = None,
+        request_options: RequestOptions | None = None,
+    ) -> ResponseContextManager[APIResponse[ToolkitListScopesResponse]]:
+        query_fields = compact(
+            {
+                "auth_scheme": auth_scheme,
+                "toolkit_version": toolkit_version,
+            }
+        )
+        query_data = merge_mapping(query, query_fields)
+        options_data = make_request_options(
+            request_options,
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            extra_body=extra_body,
+            timeout=timeout,
+        )
+        return ResponseContextManager(
+            lambda: self._client._request_raw(
+                "get",
+                build_path(
+                    "/api/v3.1/toolkits/{toolkit_slug}/scopes",
+                    {"toolkit_slug": toolkit_slug},
+                ),
+                cast_to=ToolkitListScopesResponse,
+                operation=_LIST_SCOPES_OPERATION,
                 query=query_data,
                 options=options_data,
                 stream=True,
@@ -2146,6 +2346,48 @@ class AsyncToolkitsResourceWithStreamingResponse:
                 "/api/v3.1/toolkits",
                 cast_to=ToolkitListResponse,
                 operation=_LIST_OPERATION,
+                query=query_data,
+                options=options_data,
+                stream=True,
+            )
+        )
+
+    def list_scopes(
+        self,
+        toolkit_slug: str,
+        *,
+        auth_scheme: Literal["OAUTH2", "S2S_OAUTH2"] | Omit = omit,
+        toolkit_version: str | Omit = omit,
+        extra_headers: Headers | None = None,
+        extra_query: Query | None = None,
+        extra_body: Body | None = None,
+        timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
+        query: QueryParam | None = None,
+        request_options: RequestOptions | None = None,
+    ) -> AsyncResponseContextManager[AsyncAPIResponse[ToolkitListScopesResponse]]:
+        query_fields = compact(
+            {
+                "auth_scheme": auth_scheme,
+                "toolkit_version": toolkit_version,
+            }
+        )
+        query_data = merge_mapping(query, query_fields)
+        options_data = make_request_options(
+            request_options,
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            extra_body=extra_body,
+            timeout=timeout,
+        )
+        return AsyncResponseContextManager(
+            self._client._request_raw(
+                "get",
+                build_path(
+                    "/api/v3.1/toolkits/{toolkit_slug}/scopes",
+                    {"toolkit_slug": toolkit_slug},
+                ),
+                cast_to=ToolkitListScopesResponse,
+                operation=_LIST_SCOPES_OPERATION,
                 query=query_data,
                 options=options_data,
                 stream=True,

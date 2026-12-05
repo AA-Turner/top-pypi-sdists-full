@@ -2,11 +2,19 @@
 
 import argparse
 import asyncio
+import fcntl
 import json
 import logging
+import os
+import select
+import selectors
+import struct
 import subprocess
+import termios
+import threading
+import time
 import traceback
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -32,6 +40,10 @@ from tenacity import (
 if TYPE_CHECKING:
     # The harness bundles this module into the generated script before execution.
     from verifiers.v1.harnesses.utils.compaction import (  # noqa: TC004
+        COMPACTION_ATTEMPTS,
+        TOOL_OUTPUT_MAX_BYTES,
+        CompactionFailed,
+        CompactionFormatViolation,
         Compactor,
         bound_tool_message,
         compactable,
@@ -42,9 +54,11 @@ if TYPE_CHECKING:
     from verifiers.v1.harnesses.utils.mcp import call_mcp, connect_mcp  # noqa: TC004
     from verifiers.v1.utils.network import network_rule_matches  # noqa: TC004
 
-# Mirror of verifiers.v1.errors.MODEL_TRANSPORT_ERROR_EXIT_CODE;
+# Mirrors of verifiers.v1.errors' reserved exit codes;
 # this bundled script cannot import verifiers.
 MODEL_TRANSPORT_ERROR_EXIT_CODE = 97
+COMPACTION_FAILED_EXIT_CODE = 98
+COMPACTION_FORMAT_VIOLATION_EXIT_CODE = 99
 
 SERPER_URL = "https://google.serper.dev/search"
 
@@ -183,16 +197,141 @@ def run_search(
         return f"search failed ({e}). Try again or rephrase the query."
 
 
-def run_bash(command: str) -> str:
+class _BashOutput:
+    def __init__(self) -> None:
+        self.head = b""
+        self.tail = b""
+        self.size = 0
+
+    def add(self, chunk: bytes) -> None:
+        self.head += chunk[: max(0, TOOL_OUTPUT_MAX_BYTES - len(self.head))]
+        self.tail = (self.tail + chunk)[-TOOL_OUTPUT_MAX_BYTES:]
+        self.size += len(chunk)
+
+
+BASH_TIMEOUT = 3600
+
+EXIT_GRACE = 0.5
+"""Seconds to keep reading after bash exits, e.g. for a process substitution."""
+
+BACKGROUND_NOTE = "[a process started by this command is still running and holds its output; later output is not shown]"
+
+
+def _pending(fd: int) -> int:
+    """Bytes waiting in a pipe right now."""
+    return struct.unpack("i", fcntl.ioctl(fd, termios.FIONREAD, b"\0" * 4))[0]
+
+
+def _at_end(fd: int) -> bool:
+    """Whether every writer has closed the pipe; late bytes read here are dropped."""
+    poller = select.poll()  # select.select rejects fds >= 1024
+    poller.register(fd, select.POLLIN)
+    if not poller.poll(0):
+        return False
+    return not os.read(fd, 65536)
+
+
+def _discard_until_eof(fd: int) -> None:
+    """Read a held pipe to EOF, so its writer neither blocks nor gets SIGPIPE."""
+    with open(fd, "rb", buffering=0) as pipe:
+        while pipe.read(65536):
+            pass
+
+
+def _drain_in_background(fd: int) -> None:
+    """Drain a held pipe on a daemon thread; never raises."""
     try:
-        result = subprocess.run(
+        copy = os.dup(fd)
+    except OSError:
+        return
+    try:
+        threading.Thread(target=_discard_until_eof, args=(copy,), daemon=True).start()
+    except Exception:  # noqa: BLE001 - e.g. no more threads
+        with suppress(OSError):
+            os.close(copy)
+
+
+def run_bash(command: str) -> str:
+    held_open = False
+    try:
+        with subprocess.Popen(
             ["bash", "-c", command],
-            capture_output=True,
-            text=True,
-            timeout=3600,
-            check=False,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        ) as process:
+            stdout, stderr = _BashOutput(), _BashOutput()
+            deadline = time.monotonic() + BASH_TIMEOUT
+            exited = None
+            try:
+                with selectors.DefaultSelector() as selector:
+                    assert process.stdout is not None and process.stderr is not None
+                    selector.register(process.stdout, selectors.EVENT_READ, stdout)
+                    selector.register(process.stderr, selectors.EVENT_READ, stderr)
+                    while selector.get_map():
+                        now = time.monotonic()
+                        if exited is None and process.poll() is not None:
+                            exited = now
+                        if exited is None:
+                            if now >= deadline:
+                                raise subprocess.TimeoutExpired(
+                                    process.args, BASH_TIMEOUT
+                                )
+                            wait = min(deadline - now, 0.1)
+                        elif now - exited < EXIT_GRACE:
+                            # A process bash did not wait for may still be writing.
+                            wait = exited + EXIT_GRACE - now
+                        else:
+                            # A pipe still open is held by a job left running.
+                            for key in list(selector.get_map().values()):
+                                pending = _pending(key.fd)
+                                while pending > 0:
+                                    chunk = os.read(key.fd, min(pending, 65536))
+                                    if not chunk:
+                                        break
+                                    pending -= len(chunk)
+                                    key.data.add(chunk)
+                                selector.unregister(key.fileobj)
+                                if not _at_end(key.fd):
+                                    held_open = True
+                                    _drain_in_background(key.fd)
+                            break
+                        for key, _ in selector.select(wait):
+                            chunk = os.read(key.fd, 8192)
+                            if chunk:
+                                key.data.add(chunk)
+                            else:
+                                selector.unregister(key.fileobj)
+                    process.wait(timeout=max(0, deadline - time.monotonic()))
+            finally:
+                # Do not communicate() here: descendants may still hold the pipes.
+                if process.returncode is None:
+                    process.kill()
+                    process.wait()
+        size = stdout.size + stderr.size
+        # Leave room for the note.
+        budget = TOOL_OUTPUT_MAX_BYTES - (
+            len(BACKGROUND_NOTE.encode()) + 1 if held_open else 0
         )
-        return result.stdout + result.stderr
+        if size <= budget:
+            # A held pipe may be cut mid-character.
+            text = "".join(
+                output.head.decode(errors="replace")
+                .replace("\r\n", "\n")
+                .replace("\r", "\n")
+                for output in (stdout, stderr)
+            )
+        else:
+            marker = f"\n[... bash output truncated; {size} bytes total ...]\n"
+            keep = (budget - len(marker.encode())) // 2
+            # Preserve stdout-then-stderr ordering, including when just one is large.
+            head = (stdout.head + stderr.head)[:keep].decode(errors="ignore")
+            tail = (stdout.tail + stderr.tail)[-keep:].decode(errors="ignore")
+            text = head + marker + tail
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+        if held_open:
+            text += ("\n" if text and not text.endswith("\n") else "") + BACKGROUND_NOTE
+        return text
     except Exception as e:  # noqa: BLE001 - tool failures are returned to the model
         return f"error: {e}"
 
@@ -458,7 +597,6 @@ async def run_chat_loop(
                 else:
                     content = f"error: unknown tool {name!r}"
             tool_message["content"] = content
-            # Results are rewritten at the model boundary, not here.
             tool_message = bound_tool_message(tool_message)
             messages.append(tool_message)
             tool_result_tokens += estimated_tokens(str(tool_message["content"]))
@@ -466,19 +604,29 @@ async def run_chat_loop(
             messages = await compactor.compact(messages)
 
 
+def read_staged(path: str) -> bytes:
+    """Read and delete a file the harness staged for this launch; empty without one."""
+    if not path:
+        return b""
+    file = Path(path)
+    data = file.read_bytes()
+    file.unlink()
+    return data
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--base-url", required=True)
     parser.add_argument("--api-key", required=True)
     parser.add_argument("--model", required=True)
-    parser.add_argument("--system-prompt", default="")
-    parser.add_argument("--prompt", default="")
+    parser.add_argument("--system-prompt-file", default="")
     parser.add_argument("--initial-messages-file", default="")
     parser.add_argument("--mcp-config", default="")
     parser.add_argument("--tool-interception-url", default="")
     parser.add_argument("--bash", action="store_true")
     parser.add_argument("--compaction", action="store_true")
     parser.add_argument("--summarize-at-tokens", type=int)
+    parser.add_argument("--compaction-attempts", type=int, default=COMPACTION_ATTEMPTS)
     parser.add_argument("--edit", action="store_true")
     parser.add_argument("--search", action="store_true")
     parser.add_argument("--search-block", type=json.loads, default=[])
@@ -488,12 +636,8 @@ def parse_args() -> argparse.Namespace:
 
 async def main() -> None:
     args = parse_args()
-    initial = []
-    if args.initial_messages_file:
-        path = Path(args.initial_messages_file)
-        payload = path.read_bytes()
-        path.unlink()
-        initial = json.loads(payload)
+    system_prompt = read_staged(args.system_prompt_file).decode()
+    initial = json.loads(read_staged(args.initial_messages_file) or b"[]")
     # Minimal task images may lack a system CA bundle.
     client = AsyncOpenAI(
         base_url=args.base_url,
@@ -525,27 +669,32 @@ async def main() -> None:
             mcp_tools, dispatch, servers = [], {}, {}
         tools += mcp_tools
         messages = (
-            [{"role": "system", "content": args.system_prompt}]
-            if args.system_prompt
-            else []
+            [{"role": "system", "content": system_prompt}] if system_prompt else []
         )
-        if initial:
-            messages.extend(initial)
-        elif args.prompt:
-            messages.append({"role": "user", "content": args.prompt})
+        messages.extend(initial)
         compactor = Compactor(
             client,
             args.model,
             tools,
             args.compaction,
             args.summarize_at_tokens,
+            args.compaction_attempts,
         )
         if compactor.enabled and compactor.threshold is None:
             compactor.threshold = await discover_threshold(client, args.model)
         # The initial conversation is the floor for checkpoint fallbacks: a first-turn
         # checkpoint must never retry from an empty base.
         compactor.note_good(messages)
-        await run_chat_loop(args, compactor, messages, dispatch, servers, tool_client)
+        try:
+            await run_chat_loop(
+                args, compactor, messages, dispatch, servers, tool_client
+            )
+        except CompactionFormatViolation as error:
+            traceback.print_exc()
+            raise SystemExit(COMPACTION_FORMAT_VIOLATION_EXIT_CODE) from error
+        except CompactionFailed as error:
+            traceback.print_exc()
+            raise SystemExit(COMPACTION_FAILED_EXIT_CODE) from error
     if tool_client is not None:
         await tool_client.aclose()
 

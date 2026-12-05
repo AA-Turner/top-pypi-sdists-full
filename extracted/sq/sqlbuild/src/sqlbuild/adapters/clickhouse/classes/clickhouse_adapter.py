@@ -153,6 +153,8 @@ from sqlbuild.compiler.compile.types import FunctionLanguage
 from sqlbuild.diagnostics.main.log_sql import log_sql
 from sqlbuild.spec.contracts.constants import DEFAULT_SEED_CSV_SETTINGS
 
+_LOGGER: logging.Logger = logging.getLogger("sqlbuild.adapter.clickhouse")
+
 _ERROR_CODE_PATTERN: re.Pattern[str] = re.compile(r"Code: (\d+)\.")
 _BARE_BIGINT_PATTERN: re.Pattern[str] = re.compile(r"(\w+) BIGINT([,)])")
 _NOT_NULL_COLUMN_PATTERN: re.Pattern[str] = re.compile(
@@ -195,7 +197,7 @@ class ClickHouseAdapter(
         return connect_clickhouse(config=config)
 
     def _execute(self, *, connection: _ClickHouseConnection, sql: str) -> Any:
-        log_sql(logger=logging.getLogger("sqlbuild.adapter.clickhouse"), sql=sql)
+        log_sql(logger=_LOGGER, sql=sql)
         try:
             return connection.execute(sql)
         except Exception as error:
@@ -300,6 +302,11 @@ class ClickHouseAdapter(
 
     def requires_derived_table_aliases(self) -> bool:
         return False
+
+    def render_seed_column_type(self, column_type: str) -> str:
+        """Seed columns load as their declared type, made Nullable."""
+
+        return nullable_type(column_type)
 
     def sql_analysis_dialect(self) -> str | None:
         return self.sql_analysis_dialect_name
@@ -1513,7 +1520,7 @@ class ClickHouseAdapter(
                 statement_recorder=statement_recorder,
             )
         column_definitions: str = ", ".join(
-            f"{self.render_identifier(column.name)} {nullable_type(column.type)}"
+            f"{self.render_identifier(column.name)} {self.render_seed_column_type(column.type)}"
             for column in columns
         )
         create_sql: str = (

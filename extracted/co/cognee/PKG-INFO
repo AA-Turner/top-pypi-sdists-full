@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: cognee
-Version: 1.6.11
+Version: 1.6.12
 Summary: Cognee - is a library for enriching LLM context with a semantic layer for better understanding and reasoning.
 Project-URL: Homepage, https://www.cognee.ai
 Project-URL: Repository, https://github.com/topoteretes/cognee
@@ -76,6 +76,7 @@ Provides-Extra: aws
 Requires-Dist: boto3<2,>=1.43.1; extra == 'aws'
 Requires-Dist: s3fs==2026.9.0; extra == 'aws'
 Provides-Extra: azure
+Requires-Dist: adlfs<2027,>=2026.8.0; extra == 'azure'
 Requires-Dist: azure-identity<2,>=1.15.0; extra == 'azure'
 Provides-Extra: baml
 Requires-Dist: baml-py==0.206.0; extra == 'baml'
@@ -85,6 +86,8 @@ Requires-Dist: debugpy<2.0.0,>=1.8.9; extra == 'debug'
 Provides-Extra: deepeval
 Requires-Dist: deepeval<4,>=3.0.1; extra == 'deepeval'
 Provides-Extra: dev
+Requires-Dist: adlfs<2027,>=2026.8.0; extra == 'dev'
+Requires-Dist: azure-identity<2,>=1.15.0; extra == 'dev'
 Requires-Dist: coverage<8,>=7.3.2; extra == 'dev'
 Requires-Dist: deptry<0.21,>=0.20.0; extra == 'dev'
 Requires-Dist: gitpython<4,>=3.1.43; extra == 'dev'
@@ -166,8 +169,6 @@ Requires-Dist: mistral-common<2,>=1.5.2; extra == 'mistral'
 Requires-Dist: mistralai<2,>=1.9.10; extra == 'mistral'
 Provides-Extra: neo4j
 Requires-Dist: neo4j<6,>=5.28.0; extra == 'neo4j'
-Provides-Extra: neptune
-Requires-Dist: langchain-aws>=0.2.22; extra == 'neptune'
 Provides-Extra: notebook
 Requires-Dist: notebook<8,>=7.1.0; extra == 'notebook'
 Provides-Extra: ollama

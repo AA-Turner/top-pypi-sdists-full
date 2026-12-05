@@ -80,6 +80,7 @@ def devtools_console_query(
     entries = list(console_log._entries)
 
     try:
+        _net._ensure_worker()
         future = _net._executor.submit(_run_console_worker, code, entries)
         tag, val = future.result(timeout=timeout_sec)
     except concurrent.futures.TimeoutError:

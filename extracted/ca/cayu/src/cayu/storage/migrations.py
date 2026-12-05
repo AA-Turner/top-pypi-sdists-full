@@ -1,18 +1,24 @@
-"""Cross-backend schema versioning + migration model (ADR 0001).
+"""Cross-backend schema versioning + migration model.
 
 Backend-agnostic core: the revision history, the additive/breaking compatibility
 model, and the validate/plan logic. Backend adapters (SQLite, Postgres) own the
 DDL execution, the ``cayu_schema_migrations`` table CRUD, and the coordination lock;
 they read this module's revision list and reuse :func:`validate` / :func:`pending`.
 
-Compatibility model (ADR 0001, Decision 7):
+Compatibility model:
 
 - Every revision is ``additive`` (forward-compatible — only adds tables/columns/
   indexes; older binaries keep working because the stores select explicit columns)
   or ``breaking`` (rename/drop/retype/semantic change).
 - Each revision records a ``compatible_from`` floor: the oldest app revision that
   can still operate against a database at that revision. An additive revision
-  inherits the prior revision's floor; a breaking revision sets the floor to itself.
+  inherits the prior revision's floor; a breaking revision raises it.
+- The floor rises no higher than :data:`ROLLBACK_REVISION`, the newest revision the
+  previous minor release shipped, so redeploying that release rolls a deploy back.
+  A change older binaries can't keep up with ships with the floor unchanged, and a
+  breaking revision in the next minor release raises the floor to it. A revision
+  whose data older readers would misread at once raises the floor at once and
+  names why in ``floor_exception``.
 - ``validate`` passes iff ``app_latest >= db.compatible_from`` (binary new enough
   for the DB) and ``db.revision >= app_min_supported`` (DB not ancient).
 """
@@ -28,8 +34,10 @@ from enum import StrEnum
 
 from cayu.storage._artifact_index_schema import ARTIFACT_INDEX_REVISION
 from cayu.storage._eval_view_summary_schema import EVAL_VIEW_SUMMARIES_REVISION
+from cayu.storage._event_chain_schema import EVENT_CHAIN_REVISION
 from cayu.storage._knowledge_lookup_schema import KNOWLEDGE_LOOKUP_TOTALS_REVISION
 from cayu.storage._notice_schema import NOTICE_REVISION
+from cayu.storage._redundant_index_schema import REDUNDANT_INDEX_REVISION
 from cayu.storage._session_list_index_schema import (
     ENVIRONMENT_ACTIVITY_INDEX_REVISION,
     SESSION_LIST_INDEX_REVISION,
@@ -43,7 +51,7 @@ from cayu.storage._trace_event_schema import TRACE_EVENTS_REVISION
 from cayu.storage._usage_projection_schema import USAGE_PROJECTION_REVISION
 
 # Prefix for every Cayu-owned table, so Cayu state never collides with an app's own
-# tables in a shared database (ADR 0001, Decision 5).
+# tables in a shared database.
 TABLE_PREFIX = "cayu_"
 
 #: Name of the migration-bookkeeping table (already prefixed).
@@ -78,11 +86,16 @@ class Revision:
     kind: RevisionKind
     #: Oldest app revision that can operate against a DB at this revision.
     compatible_from: int
+    #: Why this revision raises the floor above :data:`ROLLBACK_REVISION`, so the
+    #: previous minor release can't open a migrated database. Empty for every
+    #: revision that keeps the one-minor rollback.
+    floor_exception: str = ""
 
 
 # Append-only migration history. Greenfield baseline = revision 1 (the full current
 # schema). Future schema changes append a Revision here; an additive one keeps
-# ``compatible_from`` at the prior value, a breaking one sets it to its own number.
+# ``compatible_from`` at the prior value, a breaking one raises it, no higher than
+# ROLLBACK_REVISION unless it names a floor_exception.
 REVISIONS: tuple[Revision, ...] = (
     Revision(revision=1, kind=RevisionKind.BREAKING, compatible_from=1),
     # Revisions 2-6 are purely additive (new tables/columns/indexes only): they
@@ -739,7 +752,41 @@ REVISIONS: tuple[Revision, ...] = (
     Revision(
         revision=NOTICE_REVISION, kind=RevisionKind.ADDITIVE, compatible_from=TASK_SERIES_REVISION
     ),
+    # Drop indexes whose keys another index on the same table already leads
+    # with, unique where they are unique, and the PostgreSQL insert_xid index
+    # no query reads (_redundant_index_schema). No binary from the floor on
+    # names them in a query or a schema check, and every lookup they served
+    # reads an index that stays, so older binaries keep working and the floor
+    # stays at revision 161's. Rolling the application
+    # back leaves the database at this revision without those indexes; nothing
+    # recreates them, and older binaries read the indexes that stay.
+    Revision(
+        revision=REDUNDANT_INDEX_REVISION,
+        kind=RevisionKind.ADDITIVE,
+        compatible_from=TASK_SERIES_REVISION,
+    ),
+    # Each stored event carries cayu_events.chain_hash, over the previous one's
+    # and its own content, and cayu_event_chains keeps each session's chain
+    # start and, by trigger, its latest hash. Older binaries keep working; the
+    # events they write carry no hash, and verification reports them as
+    # outside the chain. The floor stays at revision 161's. Session stores
+    # require it.
+    Revision(
+        revision=EVENT_CHAIN_REVISION,
+        kind=RevisionKind.ADDITIVE,
+        compatible_from=TASK_SERIES_REVISION,
+    ),
 )
+
+#: The previous minor release line and the newest revision it shipped. A revision
+#: added after it sets ``compatible_from`` no higher than ``ROLLBACK_REVISION``
+#: unless it names a ``floor_exception``, so redeploying that release rolls a
+#: deploy back. Preparing a minor release moves both to the line before it (a
+#: change that raises the floor sooner moves them itself, and the next release is
+#: then a minor), and ``scripts/verify_release_state.py`` checks the line against
+#: the release version.
+ROLLBACK_RELEASE = "0.24"
+ROLLBACK_REVISION = 163
 
 #: The revision an empty database is initialized to.
 BASELINE_REVISION = REVISIONS[0].revision
@@ -917,6 +964,8 @@ __all__ = [
     "MIGRATIONS_TABLE",
     "MIN_SUPPORTED_REVISION",
     "REVISIONS",
+    "ROLLBACK_RELEASE",
+    "ROLLBACK_REVISION",
     "TABLE_PREFIX",
     "UNINITIALIZED",
     "MigrationProgressCallback",

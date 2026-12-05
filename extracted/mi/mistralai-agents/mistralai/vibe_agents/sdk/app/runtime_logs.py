@@ -1,12 +1,15 @@
-"""The Runtime API's service logs: its wire models, one page read, and making their text safe to print.
+"""A deployment's runtime logs: the wire models, one page read, and making their text safe to print.
 
 `logs` (for `agents logs`) and `deploy_logs` (for a failed `agents deploy`) both read a managed worker's
-runtime logs through this module, so the request and the response shape live in one place.
+runtime logs through this module, so the request and the response shape live in one place. They are read
+from the Workflows API's deployment logs, by deployment name: that route is public wherever the Workflows
+API is, a self-hosted install included.
 """
 
 from __future__ import annotations
 
 import re
+import shlex
 from datetime import datetime
 from http import HTTPMethod
 from typing import Literal
@@ -34,47 +37,44 @@ _CONTROL_CHARACTERS = re.compile(r"[\x00-\x08\x0a-\x1f\x7f-\x9f]")
 _CONTROL_CHARACTERS_BUT_NEWLINE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 
 
-# The two orders the Runtime API reads in.
+# The two orders the logs route reads in.
 type LogOrder = Literal["asc", "desc"]
 
-
-class _LogLabels(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
-    stream: str | None = None
+# The largest page the logs route serves.
+MAX_PAGE = 100
 
 
 class LogEntry(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    msg: str
-    created_at: datetime | None = None
-    labels: _LogLabels | None = None
+    body: str
+    timestamp: datetime | None = None
+    # The platform's labels, such as the stream the line was printed on.
+    log_attributes: dict[str, str] = {}
 
     @property
     def stream(self) -> str | None:
-        return self.labels.stream if self.labels is not None else None
+        return self.log_attributes.get("stream")
 
 
-class LogsResponse(BaseModel):
+class LogsPage(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    logs: list[LogEntry]
-    has_more: bool | None = None
-    # The cursor for the next page, already shifted past this page's last entry so it repeats none of them.
+    results: list[LogEntry]
+    # The cursor for the next page, in the order the first page was read. It repeats no entry of this page.
     # Null when the read reached the end of the window.
-    next_start: str | None = None
+    next_cursor: str | None = None
 
 
 def client(
     *,
-    logs_url: str,
+    deployments_url: str,
     api_key: str,
     timeout_seconds: float,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> _InternalHTTPClient:
     return _InternalHTTPClient(
-        base_url=logs_url,
+        base_url=deployments_url,
         api_key=api_key,
         timeout_seconds=timeout_seconds,
         transport=transport,
@@ -83,28 +83,43 @@ def client(
 
 async def read_page(
     http: _InternalHTTPClient,
-    service_id: str,
+    deployment_name: str,
     *,
     order: LogOrder,
     limit: int,
-    start: str | None = None,
+    after: datetime | None = None,
+    cursor: str | None = None,
     retries: int | None = None,
-) -> LogsResponse:
-    """One page of a service's runtime logs. Raises httpx errors and ValidationError for the caller to word."""
+) -> LogsPage:
+    """One page of a deployment's runtime logs. Raises httpx errors and ValidationError for the caller to word.
+
+    ``after`` starts a read at that time. ``cursor`` goes on with a read: it carries the read's window and
+    order, so ``after`` is not sent with it.
+    """
     params: dict[str, str | int] = {"log_type": "runtime", "order": order, "limit": limit}
-    if start is not None:
-        params["start"] = start
-    response = await http.make_request(HTTPMethod.GET, f"/{quote(service_id, safe='')}", params=params, retries=retries)
-    response.raise_for_status()
-    return LogsResponse.model_validate_json(response.content)
-
-
-def logs_command(logs_url: str, service_id: str) -> str:
-    """The equivalent request, for a user to run when the CLI could not."""
-    return (
-        f'curl -s "{logs_url.rstrip("/")}/{service_id}?log_type=runtime&order=asc&limit=1000" '
-        '-H "Authorization: Bearer $MISTRAL_API_KEY"'
+    if cursor is not None:
+        params["cursor"] = cursor
+    elif after is not None:
+        params["after"] = after.isoformat()
+    response = await http.make_request(
+        HTTPMethod.GET, f"/{quote(deployment_name, safe='')}/logs", params=params, retries=retries
     )
+    response.raise_for_status()
+    return LogsPage.model_validate_json(response.content)
+
+
+def logs_command(deployments_url: str, deployment_name: str) -> str:
+    """The equivalent request, for a user to run when the CLI could not.
+
+    The user pastes it in a shell, and the deployment name comes from the control plane's answer and the URL
+    from the environment: the name is encoded as `read_page` sends it, and the URL single-quoted, so neither
+    can run a command (`$(...)`, backticks, `"`). Only the key's variable is left for the shell to expand.
+    """
+    url = (
+        f"{deployments_url.rstrip('/')}/{quote(deployment_name, safe='')}/logs"
+        f"?log_type=runtime&order=asc&limit={MAX_PAGE}"
+    )
+    return f'curl -s {shlex.quote(terminal_safe(url))} -H "Authorization: Bearer $MISTRAL_API_KEY"'
 
 
 def terminal_safe(text: str, *, keep_newlines: bool = False) -> str:

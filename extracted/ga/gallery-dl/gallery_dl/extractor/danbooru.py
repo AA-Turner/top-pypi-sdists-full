@@ -25,7 +25,7 @@ class DanbooruExtractor(BaseExtractor):
     def _init(self):
         self.ugoira = self.config("ugoira", False)
         self.external = self.config("external", False)
-        self.includes = False
+        self.includes = self.verified = False
 
         threshold = self.config("threshold")
         if threshold.__class__ is int:
@@ -64,11 +64,22 @@ class DanbooruExtractor(BaseExtractor):
         # remove session cookie when API key is present
         # https://github.com/danbooru/danbooru/commit/ebc1ee6b46d6b34ddbcbca223f58699a939a3f6c
         if self.session.auth and self.cookies:
+            name = self.config_instance(
+                "cookies-session", "_danbooru2_session")
+            domain = self.config_instance(
+                "cookies-domain")
+            if domain is None:
+                domain = self.root
+                if domain.count(".") > 1:
+                    domain = domain[domain.find("."):]
+                else:
+                    domain = domain[domain.find("//")+2:]
             try:
-                self.cookies.clear(self.root[self.root.find("://")+3:],
-                                   "/", "_danbooru2_session")
+                self.cookies.clear(domain, "/", name)
             except KeyError:
                 pass
+            else:
+                self.log.debug("Removed '%s' cookie", name)
 
         data = self.metadata()
         for post in self.posts():
@@ -149,10 +160,11 @@ class DanbooruExtractor(BaseExtractor):
 
             if posts:
                 if self.includes:
+                    ids = ",".join(str(p["id"]) for p in posts)
                     params_meta = {
                         "only" : self.includes,
                         "limit": len(posts),
-                        "tags" : "id:" + ",".join(str(p["id"]) for p in posts),
+                        "tags" : "id:" + ids,
                     }
                     data = {
                         meta["id"]: meta
@@ -160,6 +172,12 @@ class DanbooruExtractor(BaseExtractor):
                     }
                     for post in posts:
                         post.update(data[post["id"]])
+
+                if self.verified:
+                    ids = ",".join(str(p["id"]) for p in posts)
+                    verified = self._get_verified(ids)
+                    for post in posts:
+                        post["verified"] = (post["id"] in verified)
 
                 if prefix == "a" and not first:
                     posts.reverse()
@@ -244,18 +262,23 @@ BASE_PATTERN = DanbooruExtractor.update({
         "root": None,
         "pattern": r"(?:(?:danbooru|hijiribe|sonohara|safebooru)\.donmai\.us"
                    r"|donmai\.moe)",
+        "cookies-domain": None,
     },
     "atfbooru": {
         "root": "https://booru.allthefallen.moe",
         "pattern": r"booru\.allthefallen\.moe",
+        "cookies-domain": "booru.allthefallen.moe",
     },
     "aibooru": {
         "root": None,
         "pattern": r"(?:safe\.|general\.)?aibooru\.(?:online|download)",
+        "cookies-domain": ".aibooru.online",
     },
     "booruvar": {
         "root": "https://booru.borvar.art",
         "pattern": r"booru\.borvar\.art",
+        "cookies-domain": ".borvar.art",
+        "cookies-session": "_booruvar_session",
     },
 })
 

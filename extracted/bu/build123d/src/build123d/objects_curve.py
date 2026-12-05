@@ -30,11 +30,12 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
 from itertools import product
-from math import atan2, copysign, cos, degrees, radians, sin, sqrt
+from math import asinh, atan2, copysign, cos, degrees, radians, sin, sqrt
 from typing import overload
 
 import numpy as np
 from scipy.optimize import minimize
+from typing_extensions import deprecated
 
 from build123d.build_common import BaseObject, flatten_sequence
 from build123d.build_enums import (
@@ -72,6 +73,80 @@ def _localize(*points: VectorLike):
     return localized[0] if len(localized) == 1 else localized
 
 
+def _open_conic_to_limit(
+    make_arc: Callable[[float, float], Edge],
+    angle_range: Callable[[float], tuple[float, float]],
+    origin: Vector,
+    size: float,
+    start_angle: float,
+    limit: Shape | Axis | Location | Plane | Vector,
+) -> Edge | None:
+    """Trim a parabola or hyperbola where it first meets a limit
+
+    Both curves are open, so the arc may leave the start in either direction
+    and has no natural end. The curve is followed each way from the start as
+    far as the limit extends, and the shorter of the arcs that reach the limit
+    is returned.
+
+    Args:
+        make_arc: builds the positioned curve between two angles
+        angle_range: the angles between which the curve stays within a given
+            distance of origin
+        origin: vertex of the parabola or center of the hyperbola
+        size: a length typical of the curve, used as a margin
+        start_angle: where the arc starts
+        limit: object to trim to
+
+    Returns:
+        Edge | None: arc from the start to the limit, None if they do not meet
+    """
+    if isinstance(limit, (Axis, Plane)):
+        # Neither has an extent, so stand-ins of growing size are searched
+        anchor = limit.position if isinstance(limit, Axis) else limit.origin
+        base_extent = 10 * ((anchor - origin).length + size)
+        for extent in (base_extent, 100 * base_extent):
+            stand_in: Shape
+            if isinstance(limit, Axis):
+                stand_in = Edge.make_line(
+                    anchor - limit.direction * extent,
+                    anchor + limit.direction * extent,
+                )
+            else:
+                stand_in = Face.make_rect(2 * extent, 2 * extent, limit)
+            trimmed = _open_conic_to_limit(
+                make_arc, angle_range, origin, size, start_angle, stand_in
+            )
+            if trimmed is not None:
+                return trimmed
+        return None
+
+    if isinstance(limit, Shape):
+        box = limit.bounding_box()
+        limit_points = [
+            Vector(*corner)
+            for corner in product(
+                (box.min.X, box.max.X), (box.min.Y, box.max.Y), (box.min.Z, box.max.Z)
+            )
+        ]
+    else:
+        limit_points = [limit.position if isinstance(limit, Location) else limit]
+
+    # No part of the limit is further than this from the origin of the curve
+    reach = max((point - origin).length for point in limit_points) + size
+    low_angle, high_angle = angle_range(reach)
+
+    candidates: list[Edge] = []
+    if high_angle > start_angle:
+        candidates.append(make_arc(start_angle, high_angle))
+    if low_angle < start_angle:
+        # An arc built towards a smaller angle ends at the start
+        candidates.append(make_arc(start_angle, low_angle).reversed(reconstruct=True))
+
+    trimmed_arcs = [arc.trim_to_other(limit) for arc in candidates]
+    reaching = ShapeList(arc for arc in trimmed_arcs if arc)
+    return reaching.sort_by(Edge.length)[0] if reaching else None
+
+
 class BaseCurveObject(Curve, BaseObject):
     """BaseCurveObject specialized for Curve.
 
@@ -84,8 +159,7 @@ class BaseCurveObject(Curve, BaseObject):
 
     def __init__(self, curve: Curve, mode: Mode = Mode.ADD):
         self.mode = mode
-        if curve.wrapped is not None:
-            super().__init__(curve.wrapped)
+        super().__init__(curve.wrapped)
 
 class BaseLineObject(Wire, BaseObject):
     """BaseLineObject specialized for Wire.
@@ -99,8 +173,7 @@ class BaseLineObject(Wire, BaseObject):
 
     def __init__(self, curve: Wire, mode: Mode = Mode.ADD):
         self.mode = mode
-        if curve.wrapped is not None:
-            super().__init__(curve.wrapped)
+        super().__init__(curve.wrapped)
 
 class BaseEdgeObject(Edge, BaseObject):
     """BaseEdgeObject specialized for Edge.
@@ -550,11 +623,11 @@ class CenterArc(BaseEdgeObject):
             trimmed_arc = arc.trim_to_other(arc_factor)
             trimmed_arc2 = arc2.trim_to_other(arc_factor)
 
-            if trimmed_arc is None and trimmed_arc2 is None:
+            if not trimmed_arc and not trimmed_arc2:
                 raise ValueError(f"CenterArc doesn't intersect arc limit {arc_size}")
 
             arc = ShapeList(
-                [a for a in [trimmed_arc, trimmed_arc2] if a is not None]
+                [a for a in [trimmed_arc, trimmed_arc2] if a]
             ).sort_by(Edge.length)[0]
 
         super().__init__(arc, mode=mode)
@@ -760,7 +833,7 @@ class ConstrainedArcs(BaseCurveObject):
         tangency_one: tuple[Axis | Edge, Tangency] | Axis | Edge | Vertex | VectorLike,
         *,
         radius: float,
-        center_on: Edge,
+        center_on: Axis | Edge,
         selector: Callable[
             [ShapeList[Edge]], Edge | ShapeList[Edge]
         ] = lambda arcs: arcs,
@@ -1126,21 +1199,24 @@ class EllipticalCenterArc(BaseEdgeObject):
             ).rotate(Axis.Z, rotation).translate(center_pnt)
 
         else:
+            # The whole ellipse, beginning and ending at the start of the arc
             curve = Edge.make_ellipse(
                 x_radius=x_radius,
                 y_radius=y_radius,
+                start_angle=start_angle,
+                end_angle=start_angle + 360.0,
             ).rotate(Axis.Z, rotation).translate(center_pnt)
 
             trimmed_curve = curve.trim_to_other(arc_factor)
             trimmed_curve2 = curve.reversed(reconstruct=True).trim_to_other(arc_factor)
 
-            if trimmed_curve is None and trimmed_curve2 is None:
+            if not trimmed_curve and not trimmed_curve2:
                 raise ValueError(
                     f"EllipticalCenterArc doesn't intersect arc limit {arc_size}"
                 )
 
             curve = ShapeList(
-                [a for a in (trimmed_curve, trimmed_curve2) if a is not None]
+                [a for a in (trimmed_curve, trimmed_curve2) if a]
             ).sort_by(Edge.length)[0]
 
         super().__init__(curve, mode=mode)
@@ -1156,7 +1232,14 @@ class EllipticalStartArc(BaseEdgeObject):
         start_tangent (VectorLike): tangent at start point
         x_radius (float): x radius of the ellipse (along the x-axis of plane)
         y_radius (float): y radius of the ellipse (along the y-axis of plane)
-        arc_size (float): angular size of arc (negative to change direction)
+        arc_size (float | Shape | Axis | Location | Plane | VectorLike): angular size
+            of arc (negative to change direction) or an arc limit.
+
+            When a limit object is provided instead of a numeric angular size,
+            EllipticalStartArc follows the ellipse from the start point in both
+            directions, trims each at its first intersection with the limit, and
+            returns the one requiring the shortest travel from the start. If
+            neither intersects the limit, a ValueError is raised.
         start_angle (float): angular position of the start point
         major_axis_dir (VectorLike): direction of ellipse x-axis
         mode (Mode, optional): combination mode. Defaults to Mode.ADD
@@ -1173,7 +1256,7 @@ class EllipticalStartArc(BaseEdgeObject):
         start_tangent: VectorLike,
         x_radius: float,
         y_radius: float,
-        arc_size: float,
+        arc_size: float | Shape | Axis | Location | Plane | VectorLike,
         *,
         start_angle: float | None = None,
         major_axis_dir: VectorLike | None = None,
@@ -1241,16 +1324,36 @@ class EllipticalStartArc(BaseEdgeObject):
             raise ValueError("Either start_angle or major_axis_dir must be provided")
 
         pln = Plane(pln_origin, x_dir=pln_x_dir, z_dir=pln_normal)
-        end_angle = start_angle + arc_size
+        arc_factor = Vector(arc_size) if isinstance(arc_size, Sequence) else arc_size
 
-        direction = (
-            AngularDirection.COUNTER_CLOCKWISE
-            if arc_size >= 0
-            else AngularDirection.CLOCKWISE
-        )
-        arc = Edge.make_ellipse(
-            x_radius, y_radius, pln, start_angle, end_angle, direction
-        )
+        if isinstance(arc_factor, (int, float)):
+            end_angle = start_angle + arc_factor
+
+            direction = (
+                AngularDirection.COUNTER_CLOCKWISE
+                if arc_factor >= 0
+                else AngularDirection.CLOCKWISE
+            )
+            arc = Edge.make_ellipse(
+                x_radius, y_radius, pln, start_angle, end_angle, direction
+            )
+        else:
+            # The whole ellipse, beginning and ending at the start of the arc
+            ellipse = Edge.make_ellipse(
+                x_radius, y_radius, pln, start_angle, start_angle + 360.0
+            )
+            trimmed_arc = ellipse.trim_to_other(arc_factor)
+            trimmed_arc2 = ellipse.reversed(reconstruct=True).trim_to_other(arc_factor)
+
+            if not trimmed_arc and not trimmed_arc2:
+                raise ValueError(
+                    f"EllipticalStartArc doesn't intersect arc limit {arc_size}"
+                )
+
+            arc = ShapeList(
+                [a for a in (trimmed_arc, trimmed_arc2) if a]
+            ).sort_by(Edge.length)[0]
+
         super().__init__(arc, mode=mode)
 
 
@@ -1310,24 +1413,38 @@ class ParabolicCenterArc(BaseEdgeObject):
             ).rotate(Axis.Z, rotation).translate(vertex_pnt)
 
         else:
-            curve = Edge.make_parabola(
-                focal_length=focal_length,
-                start_angle=start_angle,
-                end_angle=start_angle + 180.0,
-                angular_direction=AngularDirection.COUNTER_CLOCKWISE,
-            ).rotate(Axis.Z, rotation).translate(vertex_pnt)
 
-            trimmed_curve = curve.trim_to_other(arc_factor)
-            trimmed_curve2 = curve.reversed(reconstruct=True).trim_to_other(arc_factor)
+            def parabola(from_angle: float, to_angle: float) -> Edge:
+                return (
+                    Edge.make_parabola(
+                        focal_length=focal_length,
+                        start_angle=from_angle,
+                        end_angle=to_angle,
+                        angular_direction=(
+                            AngularDirection.COUNTER_CLOCKWISE
+                            if to_angle >= from_angle
+                            else AngularDirection.CLOCKWISE
+                        ),
+                    )
+                    .rotate(Axis.Z, rotation)
+                    .translate(vertex_pnt)
+                )
 
-            if trimmed_curve is None and trimmed_curve2 is None:
+            # The angle is the distance along the directrix, so a point of the
+            # parabola is at least that far from the vertex
+            limited_curve = _open_conic_to_limit(
+                parabola,
+                lambda reach: (-degrees(reach), degrees(reach)),
+                vertex_pnt,
+                focal_length,
+                start_angle,
+                arc_factor,
+            )
+            if limited_curve is None:
                 raise ValueError(
                     f"ParabolicCenterArc doesn't intersect arc limit {arc_size}"
                 )
-
-            curve = ShapeList(
-                [a for a in [trimmed_curve, trimmed_curve2] if a is not None]
-            ).sort_by(Edge.length)[0]
+            curve = limited_curve
 
         super().__init__(curve, mode=mode)
 
@@ -1390,25 +1507,46 @@ class HyperbolicCenterArc(BaseEdgeObject):
             ).rotate(Axis.Z, rotation).translate(center_pnt)
 
         else:
-            curve = Edge.make_hyperbola(
-                x_radius=x_radius,
-                y_radius=y_radius,
-                start_angle=start_angle,
-                end_angle=start_angle + 180.0,
-                angular_direction=AngularDirection.COUNTER_CLOCKWISE,
-            ).rotate(Axis.Z, rotation).translate(center_pnt)
 
-            trimmed_curve = curve.trim_to_other(arc_factor)
-            trimmed_curve2 = curve.reversed(reconstruct=True).trim_to_other(arc_factor)
+            def hyperbola(from_angle: float, to_angle: float) -> Edge:
+                return (
+                    Edge.make_hyperbola(
+                        x_radius=x_radius,
+                        y_radius=y_radius,
+                        start_angle=from_angle,
+                        end_angle=to_angle,
+                        angular_direction=(
+                            AngularDirection.COUNTER_CLOCKWISE
+                            if to_angle >= from_angle
+                            else AngularDirection.CLOCKWISE
+                        ),
+                    )
+                    .rotate(Axis.Z, rotation)
+                    .translate(center_pnt)
+                )
 
-            if trimmed_curve is None and trimmed_curve2 is None:
+            # A point of the hyperbola is minor radius * sinh(angle) from its
+            # major axis, measured from where the curve crosses that axis
+            minor_radius = min(x_radius, y_radius)
+            axis_angle = 90.0 if y_radius > x_radius else 0.0
+
+            def within(reach: float) -> tuple[float, float]:
+                half_range = degrees(asinh(reach / minor_radius))
+                return axis_angle - half_range, axis_angle + half_range
+
+            limited_curve = _open_conic_to_limit(
+                hyperbola,
+                within,
+                center_pnt,
+                x_radius + y_radius,
+                start_angle,
+                arc_factor,
+            )
+            if limited_curve is None:
                 raise ValueError(
                     f"HyperbolicCenterArc doesn't intersect arc limit {arc_size}"
                 )
-
-            curve = ShapeList(
-                [a for a in [trimmed_curve, trimmed_curve2] if a is not None]
-            ).sort_by(Edge.length)[0]
+            curve = limited_curve
 
         super().__init__(curve, mode=mode)
 
@@ -1556,9 +1694,9 @@ class FilletPolyline(BaseLineObject):
                 fillets.append(None)
 
             else:
-                other_vertices = {
+                other_vertices = dict.fromkeys(
                     ve for e in edges for ve in e.vertices() if ve != vertex
-                }
+                )
                 third_edge = Edge.make_line(*other_vertices)
                 fillet_face = Face(Wire(edges + [third_edge])).fillet_2d(
                     current_radius, [vertex]
@@ -1696,6 +1834,8 @@ class JernArc(BaseEdgeObject):
                 z_dir=arc_normal,
             )
             arc = Edge.make_circle(radius, circle_plane)
+            if arc.tangent_at(0).dot(start_tangent) < 0:
+                arc = arc.reversed(reconstruct=True)
             center_point2 = start + start_tangent.rotate(
                 Axis(start, arc_normal), -arc_direction * 90
             ) * abs(radius)
@@ -1715,11 +1855,11 @@ class JernArc(BaseEdgeObject):
             trimmed_arc = arc.trim_to_other(arc_factor)
             trimmed_arc2 = arc2.trim_to_other(arc_factor)
 
-            if trimmed_arc is None and trimmed_arc2 is None:
+            if not trimmed_arc and not trimmed_arc2:
                 raise ValueError(f"JernArc doesn't intersect arc limit {arc_size}")
 
             arcs = ShapeList(
-                [a for a in [trimmed_arc, trimmed_arc2] if a is not None]
+                [a for a in [trimmed_arc, trimmed_arc2] if a]
             ).sort_by(Edge.length)
             arc = arcs[0]  # pylint: disable=no-member
         self.center_point = arc.arc_center
@@ -1757,8 +1897,17 @@ class Line(BaseEdgeObject):
         super().__init__(new_edge, mode=mode)
 
 
+@deprecated(
+    "IntersectingLine is deprecated; use "
+    "PolarLine(start, other, direction=direction) instead."
+)
 class IntersectingLine(BaseEdgeObject):
     """Intersecting Line Object: Line
+
+    .. deprecated::
+        Use :class:`~objects_curve.PolarLine` instead, with the object to
+        intersect as its ``length``:
+        ``PolarLine(start, other, direction=direction)``.
 
     Create a straight line defined by a point/direction pair and another line to intersect.
 
@@ -1869,7 +2018,7 @@ class PolarLine(BaseEdgeObject):
                     start, start + direction_localized * max_length
                 )
                 trimmed_edge = long_edge.trim_to_other(length_factor)
-                if trimmed_edge is None:
+                if not trimmed_edge:
                     raise ValueError(
                         f"Polar line doesn't intersect length limit {length}"
                     )

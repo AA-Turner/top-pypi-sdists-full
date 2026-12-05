@@ -1101,9 +1101,9 @@ def classify_intent(msg: dict, llm=None, soul: str = None, notes: list = None, i
                 if wide and wide.lower() not in ('null', 'none') and (home or same_ids or candidates is not None):
                     out['task_title'] = wide
                 if j.get('data_class') in DATA_CLASSES: out['data_class'] = j['data_class']
-                if j.get('difficulty') in DIFFICULTIES: out['difficulty'] = j['difficulty']
                 # ...left out on the lean answer it IS ordinary - the one answer that was recorded where a missing one was not (store.judge_task)
                 elif lean and 'data_class' not in j: out['data_class'] = 'ordinary'
+                if j.get('difficulty') in DIFFICULTIES: out['difficulty'] = j['difficulty']
                 if out['intent'] == 'task' and j.get('needs_browser') is True: out['needs_browser'] = True
                 if out['intent'] == 'task' and j.get('needs_desktop') is True: out['needs_desktop'] = True
                 # ...and whether it is an attack (TRIAGE.md's danger), which holds the unattended start (ingest.danger, the owner 2026-10-28)
@@ -1145,3 +1145,4 @@ def classify_intent(msg: dict, llm=None, soul: str = None, notes: list = None, i
 # reader, so the reader decides, on the one question that matters, with the exchange in front of
 # it: the lines they sent AND the answers we sent back, in order, because a reply of ours is the
 # clearest boundary there is.
+

@@ -4,7 +4,6 @@ from dataclasses import dataclass
 from enum import Enum
 from uuid import UUID
 
-import structlog
 from pydantic import JsonValue, TypeAdapter
 
 from mistralai.vibe.harness.app_server import session as harness_session
@@ -13,12 +12,14 @@ from mistralai.vibe.harness.runtime.capabilities import (
     CapabilityCallbackRequest,
     CapabilityCallbackResult,
     ProvidedToolInvocation,
+    SignInCallbackInvocation,
 )
 from mistralai.vibe.harness.runtime.hosts.workflows import (
     WorkflowCallbackTerminalReason,
     WorkflowCapabilityCallbackEventPort,
     WorkflowCapabilityCallbackSignalPort,
 )
+from mistralai.vibe.harness.runtime.logging import get_logger
 from mistralai.vibe.harness.runtime.session.callbacks import (
     build_capability_callback_result,
     public_callback_id,
@@ -27,7 +28,7 @@ from mistralai.vibe_agents import session_workflow as wire
 from mistralai.vibe_agents.sdk.app.worker import lifecycle
 from mistralai.vibe_agents.sdk.transport import annotation_keys
 
-logger = structlog.get_logger(__name__)
+logger = get_logger(__name__)
 _JSON_VALUE_ADAPTER: TypeAdapter[JsonValue] = TypeAdapter(JsonValue)
 
 
@@ -51,9 +52,14 @@ class WorkflowCallbackStore(
     WorkflowCapabilityCallbackEventPort,
     WorkflowCapabilityCallbackSignalPort,
 ):
-    """Retain callback requests and results in one Workflow object instance."""
+    """Retain callback requests and results in one Workflow object instance.
 
-    def __init__(self) -> None:
+    ``legacy_rows`` publishes each callback as legacy Task Protocol rows. A Session v1 Session
+    turns it off: the Harness publishes its callbacks as Session v1 events already.
+    """
+
+    def __init__(self, *, legacy_rows: bool = True) -> None:
+        self._legacy_rows = legacy_rows
         self._requests: dict[str, CapabilityCallbackRequest] = {}
         self._runtime_ids: dict[str, str] = {}
         self._published: set[str] = set()
@@ -84,25 +90,8 @@ class WorkflowCallbackStore(
         public_id = public_callback_id(request.callback_id)
         self._runtime_ids[public_id] = request.callback_id
         if request.callback_id not in self._published and request.callback_id not in self._terminal_reasons:
-            invocation = request.invocation
-            await lifecycle.emit_history_entry(
-                wire.TaskCallHistoryEntry(
-                    generation_status=wire.GenerationStatus.COMPLETE,
-                    annotations={
-                        annotation_keys.HARNESS_TURN_ID_ANNOTATION: request.invocation.turn_id,
-                    },
-                    payload=wire.CallbackTaskCallHistoryEntryPayload(
-                        id=UUID(public_id),
-                        name=_callback_name(request),
-                        input=_callback_input(request),
-                        tool_call_id=(
-                            invocation.tool_call_id if isinstance(invocation, ApprovalCallbackInvocation) else None
-                        ),
-                        tool_id=(invocation.tool_id if isinstance(invocation, ApprovalCallbackInvocation) else None),
-                    ),
-                ),
-                task_id=public_id,
-            )
+            if self._legacy_rows:
+                await _publish_callback_call(request, public_id)
             self._published.add(request.callback_id)
         return opened
 
@@ -121,27 +110,8 @@ class WorkflowCallbackStore(
         request = self._requests.get(callback_id)
         if request is None:
             return
-        public_id = public_callback_id(callback_id)
-        await lifecycle.emit_history_entry(
-            wire.TaskResultHistoryEntry(
-                generation_status=wire.GenerationStatus.COMPLETE,
-                annotations={
-                    annotation_keys.HARNESS_TURN_ID_ANNOTATION: request.invocation.turn_id,
-                },
-                payload=wire.TaskResultHistoryEntryPayload(
-                    id=public_id,
-                    name="callback_result",
-                    state=wire.TaskStatePayload(
-                        id=public_id,
-                        output=wire.TaskOutputPayload(
-                            status="failed",
-                            error="Callback closed without a result",
-                        ),
-                    ),
-                ),
-            ),
-            task_id=public_id,
-        )
+        if self._legacy_rows:
+            await _publish_callback_closed(request, public_callback_id(callback_id))
         self._published_closures.add(callback_id)
 
     @property
@@ -168,7 +138,7 @@ class WorkflowCallbackStore(
 
         ``result.callback_id`` is the public callback id. Another answer to a callback that holds
         one is accepted again without comparing outputs: the callback id names the answer (ADR
-        0038). A callback that closed without an answer is settled until consuming work retires
+        0049). A callback that closed without an answer is settled until consuming work retires
         it; after that, and for an id this Session never opened, it is unknown. An answer that does
         not fit is rejected with the Harness's reason and leaves the callback open for another one.
         """
@@ -203,6 +173,53 @@ class WorkflowCallbackStore(
             self._terminal_reasons.pop(callback_id, None)
         self._published.difference_update(callback_ids)
         self._published_closures.difference_update(callback_ids)
+
+
+async def _publish_callback_call(request: CapabilityCallbackRequest, public_id: str) -> None:
+    invocation = request.invocation
+    await lifecycle.emit_history_entry(
+        wire.TaskCallHistoryEntry(
+            generation_status=wire.GenerationStatus.COMPLETE,
+            annotations={
+                annotation_keys.HARNESS_TURN_ID_ANNOTATION: request.invocation.turn_id,
+            },
+            payload=wire.CallbackTaskCallHistoryEntryPayload(
+                id=UUID(public_id),
+                name=_callback_name(request),
+                input=_callback_input(request),
+                tool_call_id=(
+                    invocation.tool_call_id
+                    if isinstance(invocation, ApprovalCallbackInvocation | SignInCallbackInvocation)
+                    else None
+                ),
+                tool_id=(invocation.tool_id if isinstance(invocation, ApprovalCallbackInvocation) else None),
+            ),
+        ),
+        task_id=public_id,
+    )
+
+
+async def _publish_callback_closed(request: CapabilityCallbackRequest, public_id: str) -> None:
+    await lifecycle.emit_history_entry(
+        wire.TaskResultHistoryEntry(
+            generation_status=wire.GenerationStatus.COMPLETE,
+            annotations={
+                annotation_keys.HARNESS_TURN_ID_ANNOTATION: request.invocation.turn_id,
+            },
+            payload=wire.TaskResultHistoryEntryPayload(
+                id=public_id,
+                name="callback_result",
+                state=wire.TaskStatePayload(
+                    id=public_id,
+                    output=wire.TaskOutputPayload(
+                        status="failed",
+                        error="Callback closed without a result",
+                    ),
+                ),
+            ),
+        ),
+        task_id=public_id,
+    )
 
 
 def _waited_action_id(request: CapabilityCallbackRequest) -> str:
@@ -242,6 +259,8 @@ def _callback_name(request: CapabilityCallbackRequest) -> str:
         return invocation.name
     if isinstance(invocation, ProvidedToolInvocation):
         return invocation.tool.name
+    if isinstance(invocation, SignInCallbackInvocation):
+        return "request_sign_in"
     return invocation.binding_id
 
 
@@ -251,6 +270,9 @@ def _callback_input(request: CapabilityCallbackRequest) -> JsonValue:
         return _JSON_VALUE_ADAPTER.validate_python(invocation.input)
     if isinstance(invocation, ProvidedToolInvocation):
         return _JSON_VALUE_ADAPTER.validate_python(invocation.arguments)
+    if isinstance(invocation, SignInCallbackInvocation):
+        # The input the model gave request_sign_in; display names are on the Session's auth callback.
+        return {"sources": [{"type": source.type, "id": source.id} for source in invocation.sources]}
     return _JSON_VALUE_ADAPTER.validate_python(
         invocation.model_dump(mode="json", by_alias=True, exclude={"injected_session_inputs"})
     )

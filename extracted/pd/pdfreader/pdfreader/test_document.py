@@ -1,10 +1,14 @@
+import os
+import tempfile
 import unittest
 
 from .cache import CacheLimits, LRUCache
 from .document import PDFDocument
+from .exceptions import PDFException
+from .registry import Registry
 from .types import (
-    ArrayBasedObject, Catalog, DictBasedObject, IndirectReference, Page,
-    PageTreeNode,
+    Array, ArrayBasedObject, Catalog, DictBasedObject, Dictionary,
+    IndirectObject, IndirectReference, Page, PageTreeNode, String, null,
 )
 
 
@@ -131,6 +135,118 @@ class PDFDocumentTest(unittest.TestCase):
         raw_items = super(ArrayBasedObject, items).__getitem__(0)
         self.assertIsInstance(raw_items, IndirectReference)
         self.assertIsNot(page, self.document.root.Items[0])
+
+
+class LocateEncryptByRefTest(unittest.TestCase):
+    FALSEY = (null, False, 0, String(), Array(), Dictionary())
+    STAGES = ('registry', 'xref', 'backwards', 'located')
+
+    class StubParser(object):
+        """Registers ``value`` as object 7 0 when ``found_by`` is called."""
+
+        def __init__(self, found_by=None, value=None):
+            self.registry = Registry()
+            self.found_by = found_by
+            self.value = value
+            self.calls = []
+
+        def lookup(self, stage):
+            self.calls.append(stage)
+            if stage != self.found_by:
+                return None
+            self.registry.register(IndirectObject(7, 0, self.value))
+            return self.value
+
+        def locate_object_in_registry(self, num, gen):
+            return self.lookup('registry')
+
+        def locate_object_by_xref(self, num, gen):
+            return self.lookup('xref')
+
+        def locate_backwards_from_trailer(self, num, gen):
+            return self.lookup('backwards')
+
+        def locate_object(self, num, gen):
+            return self.lookup('located')
+
+    def locate(self, parser):
+        document = PDFDocument.__new__(PDFDocument)
+        document.parser = parser
+        return document.locate_encrypt_by_ref(IndirectReference(7, 0))
+
+    def test_registered_falsey_values_stop_the_lookup_chain(self):
+        for stage in self.STAGES[:3]:
+            for value in self.FALSEY:
+                with self.subTest(stage=stage, value=value):
+                    parser = self.StubParser(stage, value)
+
+                    result = self.locate(parser)
+
+                    expected = self.STAGES[:self.STAGES.index(stage) + 1]
+                    self.assertEqual(parser.calls, list(expected))
+                    self.assertEqual(result, value)
+
+    def test_missing_object_falls_through_to_locate_object(self):
+        parser = self.StubParser('located', Dictionary(Type='Encrypt'))
+
+        result = self.locate(parser)
+
+        self.assertEqual(parser.calls, list(self.STAGES))
+        self.assertEqual(result, {'Type': 'Encrypt'})
+
+
+def _minimal_pdf():
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>",
+    ]
+    out = b"%PDF-1.4\n"
+    offsets = []
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % number + body + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 4\n0000000000 65535 f \n"
+    out += b"".join(b"%010d 00000 n \n" % offset for offset in offsets)
+    out += b"trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % xref
+    return out
+
+
+class SmallFileOnDiskTest(unittest.TestCase):
+    """Inputs shorter than the 1024-byte tail window behave like in-memory ones."""
+
+    def write(self, data):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = os.path.join(directory.name, "input.pdf")
+        with open(path, "wb") as target:
+            target.write(data)
+        return path
+
+    def test_a_valid_pdf_under_1024_bytes_opens_from_disk(self):
+        data = _minimal_pdf()
+        self.assertLess(len(data), 1024)
+        path = self.write(data)
+        for use_mmap in (False, True):
+            with self.subTest(use_mmap=use_mmap):
+                with open(path, "rb") as stream:
+                    doc = PDFDocument(stream, use_mmap=use_mmap)
+                    self.assertEqual(len(list(doc.pages())), 1)
+
+    def test_a_truncated_pdf_raises_a_pdf_exception_from_disk(self):
+        sample = os.path.join(
+            os.path.dirname(os.path.dirname(__file__)),
+            "doc", "examples", "pdfs", "library-annual-report.pdf",
+        )
+        with open(sample, "rb") as source:
+            data = source.read()
+        for size in (0, 1, 8, 500, 1023):
+            path = self.write(data[:size])
+            with self.subTest(size=size):
+                with open(path, "rb") as stream:
+                    with self.assertRaises(PDFException):
+                        PDFDocument(stream)
 
 
 if __name__ == '__main__':

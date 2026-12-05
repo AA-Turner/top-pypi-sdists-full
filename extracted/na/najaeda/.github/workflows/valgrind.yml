@@ -9,6 +9,8 @@ on:
 env:
   # Customize the CMake build type here (Release, Debug, RelWithDebInfo, etc.)
   BUILD_TYPE: Debug
+  # Keep enough frames to scope the stop-callback wake report to Slang shutdown.
+  VALGRIND_OPTS: --num-callers=24 --suppressions=${{ github.workspace }}/ci/valgrind.supp
 
 jobs:
   build:
@@ -27,7 +29,10 @@ jobs:
       # install dependencies
       run: |
             sudo apt-get update
-            sudo apt-get -yq install libboost-dev libfl-dev capnproto libcapnp-dev valgrind libtbb-dev iverilog
+            sudo apt-get -yq install libboost-dev libfl-dev capnproto libcapnp-dev valgrind libtbb-dev
+
+    - name: Set up controlled HDL tools
+      uses: ./.github/actions/setup-hdl-tools
 
     - name: Configure CMake
       # Configure CMake in a 'build' subdirectory. `CMAKE_BUILD_TYPE` is only required if you are using a single-configuration generator such as make.

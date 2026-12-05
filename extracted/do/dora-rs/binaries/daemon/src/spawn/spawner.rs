@@ -10,11 +10,11 @@ use crossbeam::queue::ArrayQueue;
 use dora_core::{
     build::managed_python_bin_dir,
     config::{Input, InputMapping, NodeId},
-    descriptor::{CoreNodeKind, Descriptor, ResolvedNode},
+    descriptor::{CoreNodeKind, Descriptor, ResolvedNode, without_path_fallback},
     topics::{
-        DORA_RUN_PARENT_PID_ENV, DORA_ZENOH_CONFIG_OVERLAY_ENV, DORA_ZENOH_CONNECT_ENV,
-        DORA_ZENOH_LISTEN_ENV, DORA_ZENOH_LISTEN_EXTRA_ENV, DORA_ZENOH_MULTICAST_ENV,
-        DORA_ZENOH_OPEN_TIMEOUT_MS_ENV, ZENOH_CONFIG_PATH_ENV,
+        DORA_DAEMON_LOCAL_LISTEN_PORT_ENV, DORA_RUN_PARENT_PID_ENV, DORA_ZENOH_CONFIG_OVERLAY_ENV,
+        DORA_ZENOH_CONNECT_ENV, DORA_ZENOH_LISTEN_ENV, DORA_ZENOH_LISTEN_EXTRA_ENV,
+        DORA_ZENOH_MULTICAST_ENV, DORA_ZENOH_OPEN_TIMEOUT_MS_ENV, ZENOH_CONFIG_PATH_ENV,
     },
     uhlc::HLC,
 };
@@ -329,17 +329,50 @@ pub struct NodeZenohPeering {
 /// consumer points it at its *own* loopback, which is the silent-partition
 /// failure this planning exists to prevent. Either way the edge falls back to
 /// the daemon path, which is where it lives today.
+///
+/// `planned` holds the endpoints the other dataflows on this daemon have
+/// planned. They are as unbound as this dataflow's own until their nodes
+/// start, so a probe that returns one of them is retried (#4242).
 pub fn reserve_node_listeners(
     nodes: &BTreeMap<NodeId, ResolvedNode>,
     local_nodes: &BTreeSet<NodeId>,
     routable_addr: Option<IpAddr>,
+    planned: &BTreeSet<String>,
 ) -> BTreeMap<NodeId, NodeListeners> {
-    reserve_node_listeners_with(
-        nodes,
-        local_nodes,
-        routable_addr,
-        dora_core::topics::reserve_zenoh_endpoint,
-    )
+    reserve_node_listeners_with(nodes, local_nodes, routable_addr, |addr| {
+        reserve_unplanned(
+            addr,
+            |endpoint| planned.contains(endpoint),
+            dora_core::topics::reserve_zenoh_endpoint,
+        )
+    })
+}
+
+/// How often [`reserve_unplanned`] probes before giving up.
+const UNPLANNED_RESERVE_ATTEMPTS: usize = 16;
+
+/// Probes a free port with `reserve` until it returns an endpoint that
+/// `is_planned` rejects no longer. A planned endpoint is only probed free,
+/// not held, until its node binds it, so the OS can hand it out again
+/// (#4107, #4242).
+pub(crate) fn reserve_unplanned(
+    addr: IpAddr,
+    is_planned: impl Fn(&str) -> bool,
+    reserve: impl Fn(IpAddr) -> std::io::Result<String>,
+) -> std::io::Result<String> {
+    for _ in 0..UNPLANNED_RESERVE_ATTEMPTS {
+        let endpoint = reserve(addr)?;
+        if !is_planned(&endpoint) {
+            return Ok(endpoint);
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AddrInUse,
+        format!(
+            "{UNPLANNED_RESERVE_ATTEMPTS} probed ports on {addr} were all planned \
+             for another node's zenoh listener"
+        ),
+    ))
 }
 
 /// [`reserve_node_listeners`] with the port reservation injected.
@@ -600,6 +633,12 @@ pub struct Spawner {
     /// Per-node listener + dial-list, so the node↔node links the dataflow needs
     /// are established deterministically. See [`build_peering_plan`].
     pub zenoh_peering: Arc<BTreeMap<NodeId, NodeZenohPeering>>,
+    /// Zenoh listen endpoints planned by the dataflows running on this daemon
+    /// when this spawner was built (see
+    /// [`planned_zenoh_endpoints`](crate::running_dataflow::planned_zenoh_endpoints)).
+    /// The spawner is used within one daemon event, so no other dataflow can
+    /// be planned before its listeners are bound.
+    pub planned_zenoh_endpoints: Arc<BTreeSet<String>>,
     /// Whether this daemon runs without multicast scouting, so spawned nodes
     /// should too (see [`DORA_ZENOH_MULTICAST_ENV`]). Mixing modes leaves a
     /// node scouting for a daemon that no longer answers.
@@ -617,9 +656,24 @@ pub struct Spawner {
     /// dataflow; see [`DORA_RUN_PARENT_PID_ENV`] for why the `dora up` +
     /// `dora start` path must not.
     pub bind_nodes_to_parent: bool,
+    /// Settings passed in place of environment variables. The ones nodes
+    /// used to inherit from the daemon's environment are exported to them.
+    pub env_options: crate::EnvOptions,
 }
 
 impl Spawner {
+    /// The Zenoh endpoints a node IPC listener must not take: every node's
+    /// listeners, not just this node's, and those of every other dataflow on
+    /// this daemon too, since none of the advertised ports may be claimed
+    /// while their producer processes are still starting (#4107, #4242).
+    fn reserved_zenoh_endpoints(&self) -> BTreeSet<String> {
+        self.zenoh_peering
+            .values()
+            .flat_map(|peering| peering.listen.iter().cloned())
+            .chain(self.planned_zenoh_endpoints.iter().cloned())
+            .collect()
+    }
+
     fn maybe_inject_machine_id(&self, command: Command) -> Command {
         let command = match &self.machine_id {
             Some(machine_id) => command.env("DORA_MACHINE_ID", machine_id),
@@ -702,6 +756,15 @@ impl Spawner {
         config_yaml: String,
     ) -> Command {
         command = deny_inherited_env(command);
+        // What nodes used to inherit when the CLI exported these into the
+        // daemon's environment. Set before the descriptor env, which could
+        // override an inherited port too (the overlay it refuses).
+        if let Some(port) = self.env_options.local_listen_port {
+            command = command.env(DORA_DAEMON_LOCAL_LISTEN_PORT_ENV, port.to_string());
+        }
+        if let Some(overlay) = &self.env_options.zenoh_config_overlay {
+            command = command.env(DORA_ZENOH_CONFIG_OVERLAY_ENV, overlay);
+        }
         for envs in descriptor_envs {
             command = apply_descriptor_env(command, *envs);
         }
@@ -713,6 +776,12 @@ impl Spawner {
         // The fork's machine-qualified pool naming needs the machine id on
         // the node (DORA_MACHINE_ID); compose_node_env covers the rest.
         self.maybe_inject_machine_id(command)
+    }
+
+    /// The descriptor a node gets in its `NodeConfig`.
+    fn descriptor_for_nodes(&self) -> eyre::Result<serde_yaml::Value> {
+        serde_yaml::to_value(without_path_fallback(&self.dataflow_descriptor))
+            .context("failed to serialize dataflow descriptor to YAML")
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -751,6 +820,7 @@ impl Spawner {
         // closes the listener instead of leaking it until dataflow end
         // (dora-rs/dora#2988 review, finding 3).
         let (listener_shutdown, node_shutdown_rx) = tokio::sync::watch::channel(false);
+        let reserved_zenoh_endpoints = self.reserved_zenoh_endpoints();
         let daemon_communication = spawn_listener_loop(
             &dataflow_id,
             &node_id,
@@ -764,6 +834,7 @@ impl Spawner {
                 outputs: backpressured_outputs,
                 ft_stats: self.ft_stats.clone(),
             }),
+            &reserved_zenoh_endpoints,
         )
         .await?;
 
@@ -772,8 +843,7 @@ impl Spawner {
             node_id: node_id.clone(),
             run_config: node.kind.run_config(),
             daemon_communication: Some(daemon_communication),
-            dataflow_descriptor: serde_yaml::to_value(&self.dataflow_descriptor)
-                .context("failed to serialize dataflow descriptor to YAML")?,
+            dataflow_descriptor: self.descriptor_for_nodes()?,
             dynamic: node.kind.dynamic(),
             write_events_to,
             restart_count: 0,
@@ -836,6 +906,7 @@ impl Spawner {
                     logger,
                     n,
                     true,
+                    self.env_options.allow_shell_nodes,
                 )
                 .await?;
 
@@ -970,11 +1041,13 @@ mod tests {
             // Empty: exercises the daemon-endpoint fallback arm, which is the
             // one a node without its own peering plan takes.
             zenoh_peering: Arc::new(BTreeMap::new()),
+            planned_zenoh_endpoints: Arc::default(),
             disable_multicast,
             machine_id: None,
             // The `dora up` shape: a long-lived daemon whose nodes outlive it.
             // The `dora run` shape is covered by its own test below.
             bind_nodes_to_parent: false,
+            env_options: Default::default(),
         }
     }
 
@@ -1008,6 +1081,71 @@ mod tests {
             Some(Some(OsString::from("tcp/10.0.0.2:41001"))),
             "the routable endpoint belongs in the extra var"
         );
+    }
+
+    /// A node IPC listener must stay off this dataflow's planned Zenoh ports
+    /// and off those another dataflow on the daemon has planned but whose
+    /// nodes may not have bound them yet (#4107, #4242).
+    #[test]
+    fn reserved_endpoints_include_other_dataflows_plans() {
+        let mut spawner = spawner_for(None, false);
+        spawner.zenoh_peering = Arc::new(BTreeMap::from([(
+            node("sink"),
+            NodeZenohPeering {
+                listen: vec!["tcp/127.0.0.1:41000".into()],
+                connect: Vec::new(),
+                routable: false,
+            },
+        )]));
+        spawner.planned_zenoh_endpoints = Arc::new(BTreeSet::from([
+            "tcp/127.0.0.1:41000".to_owned(),
+            "tcp/127.0.0.1:42000".to_owned(),
+        ]));
+
+        assert_eq!(
+            spawner.reserved_zenoh_endpoints(),
+            BTreeSet::from([
+                "tcp/127.0.0.1:41000".to_owned(),
+                "tcp/127.0.0.1:42000".to_owned(),
+            ])
+        );
+    }
+
+    /// A probe that returns a port another dataflow on this daemon has planned
+    /// but not yet bound is retried, so two plans never share a port (#4242).
+    #[test]
+    fn reserve_unplanned_skips_endpoints_planned_elsewhere() {
+        let planned = BTreeSet::from(["tcp/127.0.0.1:41000".to_owned()]);
+        let probes = std::cell::Cell::new(0);
+        // The OS hands back the planned port first, then a free one.
+        let reserve = |addr: IpAddr| {
+            let port = [41000, 41001][probes.get()];
+            probes.set(probes.get() + 1);
+            Ok(dora_core::topics::zenoh_endpoint(addr, port))
+        };
+
+        let endpoint = reserve_unplanned(
+            dora_core::topics::LOCALHOST,
+            |endpoint| planned.contains(endpoint),
+            reserve,
+        )
+        .unwrap();
+        assert_eq!(endpoint, "tcp/127.0.0.1:41001");
+        assert_eq!(probes.get(), 2);
+    }
+
+    /// When every probe lands on a planned port the reservation fails, which
+    /// the planner turns into its gossip fallback for that node, instead of
+    /// handing out a port that is already promised.
+    #[test]
+    fn reserve_unplanned_gives_up_rather_than_reuse_a_planned_endpoint() {
+        let error = reserve_unplanned(
+            dora_core::topics::LOCALHOST,
+            |_| true,
+            |addr| Ok(dora_core::topics::zenoh_endpoint(addr, 41000)),
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
     }
 
     /// The common case — no remote consumer — must not set the extra variable
@@ -1057,6 +1195,36 @@ mod tests {
             injected_multicast(&spawner_for(Some("tcp/127.0.0.1:7447"), false)),
             None,
             "a daemon still scouting must not disable it for its nodes"
+        );
+    }
+
+    /// Module expansion sets `path_fallback` on a module's inner node, but a
+    /// node built with an older node API parses the descriptor with
+    /// `deny_unknown_fields` and would fail on that key, so a node gets the
+    /// descriptor it gets for the same YAML without the field.
+    #[test]
+    fn nodes_get_the_descriptor_without_path_fallback() {
+        let nodes =
+            "nodes:\n  - id: m.tool\n    path: modules/tool\n  - id: plain\n    path: ./plain\n";
+        let mut spawner = spawner_for(None, false);
+        spawner.dataflow_descriptor = serde_yaml::from_str(&nodes.replace(
+            "path: modules/tool\n",
+            "path: modules/tool\n    path_fallback: tool\n",
+        ))
+        .expect("parse descriptor");
+        assert_eq!(
+            spawner.dataflow_descriptor.nodes[0]
+                .path_fallback
+                .as_deref(),
+            Some("tool")
+        );
+        let without: Descriptor = serde_yaml::from_str(nodes).expect("parse descriptor");
+
+        assert_eq!(
+            spawner
+                .descriptor_for_nodes()
+                .expect("serialize descriptor"),
+            serde_yaml::to_value(&without).expect("serialize descriptor")
         );
     }
 
@@ -1318,6 +1486,51 @@ mod tests {
                  by inheritance"
             );
         }
+    }
+
+    /// The CLI's `--local-listen-port` and `--zenoh-config-overlay` arrive as
+    /// [`crate::EnvOptions`] instead of being `set_var`ed into the daemon's
+    /// environment (unsound off the main thread), so the spawner must hand
+    /// them to nodes under the names they used to inherit. The port stays
+    /// overridable by the descriptor, as an inherited variable was.
+    #[test]
+    fn configured_port_and_overlay_reach_the_node_like_inherited_env() {
+        let mut spawner = spawner_for(None, false);
+        spawner.env_options = crate::EnvOptions::default()
+            .local_listen_port(4242)
+            .zenoh_config_overlay(Some(PathBuf::from("/etc/dora/overlay.json5")));
+        let command = spawner.compose_node_env(
+            Command::new("true"),
+            &node("sink"),
+            &[None],
+            "DORA_NODE_CONFIG",
+            "real-config".into(),
+        );
+        assert_eq!(
+            env_of(&command, DORA_DAEMON_LOCAL_LISTEN_PORT_ENV),
+            Some(Some(OsString::from("4242")))
+        );
+        assert_eq!(
+            env_of(&command, DORA_ZENOH_CONFIG_OVERLAY_ENV),
+            Some(Some(OsString::from("/etc/dora/overlay.json5")))
+        );
+
+        let descriptor_port: BTreeMap<String, EnvValue> = [(
+            DORA_DAEMON_LOCAL_LISTEN_PORT_ENV.to_string(),
+            EnvValue::String("5555".into()),
+        )]
+        .into();
+        let command = spawner.compose_node_env(
+            Command::new("true"),
+            &node("sink"),
+            &[Some(&descriptor_port)],
+            "DORA_NODE_CONFIG",
+            "real-config".into(),
+        );
+        assert_eq!(
+            env_of(&command, DORA_DAEMON_LOCAL_LISTEN_PORT_ENV),
+            Some(Some(OsString::from("5555")))
+        );
     }
 
     /// dora-rs/dora#2856: under `dora run` the daemon *is* the CLI process, so

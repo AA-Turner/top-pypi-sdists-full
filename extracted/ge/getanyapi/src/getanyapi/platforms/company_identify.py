@@ -118,8 +118,6 @@ class CompanyIdentifyNamespace:
         company id, or name to its Crustdata id, primary domain, LinkedIn page, and
         basic profile. Identify a company cheaply before paying to enrich it.
 
-        Price: $0.001 per request.
-
         Example:
             res = client.company_identify.crustdata_v3(companyDomain="stripe.com")
         """
@@ -146,8 +144,6 @@ class AsyncCompanyIdentifyNamespace:
         Resolve one company from its domain, LinkedIn company page, Crustdata
         company id, or name to its Crustdata id, primary domain, LinkedIn page, and
         basic profile. Identify a company cheaply before paying to enrich it.
-
-        Price: $0.001 per request.
 
         Example:
             res = client.company_identify.crustdata_v3(companyDomain="stripe.com")

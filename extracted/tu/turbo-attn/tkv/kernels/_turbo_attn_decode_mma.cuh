@@ -1034,6 +1034,11 @@ __device__ __forceinline__ void tq_decode_mma_split(
     // A scalar side's table scale, read once the prologue has staged the
     // tables (after prep).
     float k_tsc = 1.0f, v_tsc = 1.0f;
+    // Whether a scalar side's table is fp16-exact once scaled
+    // (exact_table_one_term): its hi term alone is then the entry, and the
+    // mid and lo passes, which would add exact zeros, are skipped. Uniform
+    // over the CTA (every warp reads the same table).
+    bool k_one = false, v_one = false;
     // One sub-tile through the exact arm. stage_x(side, term) stages that
     // term of its rows into xt (Term0: hi; a scalar side then Term1: mid and
     // Term2: lo); factor_x(is_v, live, f) gives this lane's four tokens'
@@ -1045,7 +1050,7 @@ __device__ __forceinline__ void tq_decode_mma_split(
         #pragma unroll
         for (int gr = 0; gr < kGroups; ++gr)
             score_tree<D, kQTerms>(xt, kStride, s_qf[gr], sum[gr], err[gr]);
-        if constexpr (!kVqK) {
+        if constexpr (!kVqK) if (!k_one) {
             // The mid and lo terms' dots join as the wide body's do: mid
             // through one more error-free add, lo into the error term.
             float s2[kGroups][4], e2[kGroups][4];
@@ -1101,7 +1106,7 @@ __device__ __forceinline__ void tq_decode_mma_split(
         #pragma unroll
         for (int gr = 0; gr < kGroups; ++gr)
             accumulate_pv3<D, __half, false>(xt, xt, kStride, pf[gr], up, true, o[gr]);
-        if constexpr (!kVqV) {
+        if constexpr (!kVqV) if (!v_one) {
             __syncwarp();
             stage_x(VSide{}, Term1{});
             __syncwarp();
@@ -1587,8 +1592,14 @@ __device__ __forceinline__ void tq_decode_mma_split(
             __syncthreads();
         }
         zone = prep(build_q_global);
-        if constexpr (kExact && !kVqK) k_tsc = exact_table_scale(codec_smem, N_K_CENT);
-        if constexpr (kExact && !kVqV) v_tsc = exact_table_scale(codec_smem + N_K_CENT, N_V_CENT);
+        if constexpr (kExact && !kVqK) {
+            k_tsc = exact_table_scale(codec_smem, N_K_CENT);
+            k_one = exact_table_one_term(codec_smem, N_K_CENT, k_tsc);
+        }
+        if constexpr (kExact && !kVqV) {
+            v_tsc = exact_table_scale(codec_smem + N_K_CENT, N_V_CENT);
+            v_one = exact_table_one_term(codec_smem + N_K_CENT, N_V_CENT, v_tsc);
+        }
 #if TQ_RING
         if constexpr (!kZoneEarly) {
             zone_top = zone.lo + zone.n;

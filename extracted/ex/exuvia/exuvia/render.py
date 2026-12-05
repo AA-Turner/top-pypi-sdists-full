@@ -1,0 +1,330 @@
+"""Pictures for emails, drawn by a browser: views and charts.
+
+A view is React drawing into a page (HTML, CSS, canvas, web fonts), so only a
+browser can draw it; a Vega-Lite chart is Vega, which the same browser runs.
+exuvia carries no browser of its own. It drives one it is pointed at, over
+the Chrome DevTools Protocol (CDP), the way Lightdash and others use a
+headless Chrome beside them:
+
+* ``EXUVIA_RENDER_URL`` is the browser: a ``ws://`` or ``wss://`` CDP
+  endpoint (a ``browserless/chromium`` container:
+  ``ws://browserless:3000?token=...``), or an ``http://`` address of a
+  Chrome started with ``--remote-debugging-port`` (its ``/json/version``
+  names the endpoint). deploy/compose.yaml runs browserless as an opt-in
+  profile.
+* ``EXUVIA_RENDER_SOURCE_URL`` is where that browser finds this server (by
+  default ``EXUVIA_PUBLIC_URL``; beside it in compose, ``http://hub:7420``).
+
+Each picture is one connection and one fresh browser context (no cookies,
+no storage), closed when it is taken. ``render_view`` opens a view as an app
+(``?app=<view>``) with the headers that let it in, waits until the page says
+the view rendered (``data-view-phase``, ui/src/AppView.tsx) and its requests
+have settled, and takes the whole view, as tall as it is, at twice the
+resolution, without the Tools button (``data-view-tools``). ``render_chart``
+draws a Vega-Lite spec with exuvia/static/chart/chart.js on a blank page.
+
+Without a browser, the email links to the view, and a chart the node could
+not draw itself (no vl-convert-python) shows its words (mail.py).
+"""
+
+from __future__ import annotations
+
+import base64
+import itertools
+import json
+import os
+import time
+from importlib import resources
+from typing import Any
+from urllib.parse import urlsplit
+
+PAGE_TIMEOUT = 30.0  # seconds to wait for a view to render
+SETTLE = 0.5  # seconds without a request before a view counts as settled
+MAX_HEIGHT = 4000  # CSS pixels of a view's picture, at most
+CONNECT_TIMEOUT = 10.0
+
+HIDE_TOOLS = (
+    "(() => { const s = document.createElement('style');"
+    " s.textContent = '[data-view-tools]{display:none !important}';"
+    " document.head.appendChild(s); })()"
+)
+PHASE = (
+    "(() => { const el = document.querySelector('[data-view-phase]');"
+    " return el ? el.getAttribute('data-view-phase') : null; })()"
+)
+SETTLED = (
+    "document.fonts.ready.then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))))"
+)
+
+
+def renderer_url() -> str:
+    return os.environ.get("EXUVIA_RENDER_URL", "").strip()
+
+
+def source_url() -> str:
+    """Where the browser opens this server."""
+    raw = os.environ.get("EXUVIA_RENDER_SOURCE_URL", "").strip() or os.environ.get("EXUVIA_PUBLIC_URL", "").strip()
+    return raw.rstrip("/")
+
+
+def available() -> bool:
+    return bool(renderer_url())
+
+
+def _endpoint(url: str) -> tuple[str, tuple[str, int] | None]:
+    """The browser's CDP WebSocket, and where to open it. A ``ws://`` or
+    ``wss://`` ``url`` is the endpoint. For an ``http://`` address, its
+    ``/json/version`` names the endpoint; Chrome answers that only to a Host
+    of ``localhost`` (or an IP), and names itself 127.0.0.1, so both the
+    question and the WebSocket say ``localhost`` while the connection goes to
+    the address given (``http://chrome:9222`` beside the server)."""
+    parts = urlsplit(url)
+    scheme = parts.scheme.lower()
+    if scheme in ("ws", "wss"):
+        return url, None
+    if scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError(f"EXUVIA_RENDER_URL must be a ws://, wss:// or http:// address, not {url!r}")
+    import httpx
+
+    port = parts.port or (443 if scheme == "https" else 80)
+    r = httpx.get(url.rstrip("/") + "/json/version", headers={"Host": f"localhost:{port}"}, timeout=CONNECT_TIMEOUT)
+    r.raise_for_status()
+    ws = urlsplit(r.json()["webSocketDebuggerUrl"])
+    path = ws.path + (f"?{ws.query}" if ws.query else "")
+    return f"{'wss' if scheme == 'https' else 'ws'}://localhost:{port}{path}", (parts.hostname, port)
+
+
+class CDPError(RuntimeError):
+    pass
+
+
+class _Browser:
+    """One CDP connection, with flat sessions (``sessionId`` on each message)."""
+
+    def __init__(self, url: str) -> None:
+        import socket
+
+        from websockets.sync.client import connect
+
+        endpoint, addr = _endpoint(url)
+        sock = socket.create_connection(addr, timeout=CONNECT_TIMEOUT) if addr else None
+        self._conn = connect(endpoint, sock=sock, max_size=None, open_timeout=CONNECT_TIMEOUT,
+                             **({} if sock else {"proxy": None}))
+        self.ws = self._conn.__enter__()
+        self.ids = itertools.count(1)
+        self.events: list[dict[str, Any]] = []
+
+    def close(self) -> None:
+        try:
+            self._conn.__exit__(None, None, None)
+        except Exception:  # noqa: BLE001 - closing what may be gone already
+            pass
+
+    def __enter__(self) -> "_Browser":
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self.close()
+
+    def send(self, method: str, params: dict[str, Any] | None = None, session: str | None = None,
+             timeout: float = PAGE_TIMEOUT) -> dict[str, Any]:
+        mid = next(self.ids)
+        msg: dict[str, Any] = {"id": mid, "method": method, "params": params or {}}
+        if session:
+            msg["sessionId"] = session
+        self.ws.send(json.dumps(msg))
+        deadline = time.monotonic() + timeout
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError(f"the browser did not answer {method}")
+            data = json.loads(self.ws.recv(timeout=left))
+            if data.get("id") == mid:
+                if "error" in data:
+                    raise CDPError(f"{method}: {data['error'].get('message')}")
+                return data.get("result") or {}
+            if "method" in data:
+                self.events.append(data)
+
+    def pump(self, seconds: float) -> None:
+        """Take in the events that arrive within ``seconds``."""
+        deadline = time.monotonic() + seconds
+        while (left := deadline - time.monotonic()) > 0:
+            try:
+                data = json.loads(self.ws.recv(timeout=left))
+            except TimeoutError:
+                return
+            if "method" in data:
+                self.events.append(data)
+
+
+class _Page:
+    """A fresh browser context with one page in it, closed with it."""
+
+    def __init__(self, b: _Browser, width: int, height: int, scale: int) -> None:
+        self.b = b
+        self.main = ""
+        self.context = b.send("Target.createBrowserContext", {"disposeOnDetach": True})["browserContextId"]
+        target = b.send("Target.createTarget", {"url": "about:blank", "browserContextId": self.context})["targetId"]
+        self.session = b.send("Target.attachToTarget", {"targetId": target, "flatten": True})["sessionId"]
+        for method in ("Page.enable", "Runtime.enable", "Network.enable"):
+            self.cmd(method)
+        # A sandboxed frame (the view's) can run in a process of its own: attach
+        # to it too, to read how tall it is.
+        self.cmd("Target.setAutoAttach", {"autoAttach": True, "waitForDebuggerOnStart": False, "flatten": True})
+        self.cmd("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-color-scheme", "value": "light"}]})
+        self.size(width, height, scale)
+
+    def cmd(self, method: str, params: dict[str, Any] | None = None, timeout: float = PAGE_TIMEOUT) -> dict[str, Any]:
+        return self.b.send(method, params, self.session, timeout)
+
+    def size(self, width: int, height: int, scale: int = 2) -> None:
+        self.cmd("Emulation.setDeviceMetricsOverride",
+                 {"width": width, "height": height, "deviceScaleFactor": scale, "mobile": False})
+
+    def eval(self, expression: str, context: int | None = None, timeout: float = PAGE_TIMEOUT) -> Any:
+        params: dict[str, Any] = {"expression": expression, "awaitPromise": True, "returnByValue": True}
+        if context is not None:
+            params["contextId"] = context
+        r = self.cmd("Runtime.evaluate", params, timeout)
+        if "exceptionDetails" in r:
+            d = r["exceptionDetails"]
+            raise CDPError((d.get("exception") or {}).get("description") or d.get("text") or "script failed")
+        return (r.get("result") or {}).get("value")
+
+    def mine(self) -> list[dict[str, Any]]:
+        return [e for e in self.b.events if e.get("sessionId") == self.session]
+
+    def frame_sessions(self) -> list[str]:
+        """Sessions of the page's frames that run in processes of their own."""
+        live: dict[str, None] = {}
+        for e in self.mine():
+            if e["method"] == "Target.attachedToTarget" and (e["params"].get("targetInfo") or {}).get("type") == "iframe":
+                live[e["params"]["sessionId"]] = None
+            elif e["method"] == "Target.detachedFromTarget":
+                live.pop(e["params"].get("sessionId"), None)
+        return list(live)
+
+    def frame_eval(self, expression: str, timeout: float = PAGE_TIMEOUT) -> list[Any]:
+        """``expression`` in each of the page's frames but the main one, where it runs."""
+        out: list[Any] = []
+        for ctx in self.frame_contexts(self.main):
+            try:
+                out.append(self.eval(expression, ctx, timeout))
+            except (CDPError, TimeoutError):
+                continue
+        for sid in self.frame_sessions():
+            try:
+                r = self.b.send("Runtime.evaluate", {"expression": expression, "awaitPromise": True, "returnByValue": True},
+                                sid, timeout)
+                if "exceptionDetails" not in r:
+                    out.append((r.get("result") or {}).get("value"))
+            except (CDPError, TimeoutError):
+                continue
+        return out
+
+    def frame_contexts(self, main_frame: str) -> list[int]:
+        """The default script contexts of the page's frames other than the main one (the view's)."""
+        live: dict[int, str] = {}
+        for e in self.mine():
+            if e["method"] == "Runtime.executionContextCreated":
+                c = e["params"]["context"]
+                aux = c.get("auxData") or {}
+                if aux.get("isDefault") and aux.get("frameId") != main_frame:
+                    live[c["id"]] = aux.get("frameId")
+            elif e["method"] == "Runtime.executionContextDestroyed":
+                live.pop(e["params"]["executionContextId"], None)
+            elif e["method"] == "Runtime.executionContextsCleared":
+                live.clear()
+        return list(live)
+
+    def settle(self) -> None:
+        """Until no request has been in flight for SETTLE seconds (at most PAGE_TIMEOUT)."""
+        deadline = time.monotonic() + PAGE_TIMEOUT
+        while time.monotonic() < deadline:
+            seen = len(self.b.events)
+            self.b.pump(SETTLE)
+            pending: set[str] = set()
+            for e in self.mine():
+                m, p = e["method"], e["params"]
+                if m == "Network.requestWillBeSent" and p.get("type") not in ("EventSource", "WebSocket"):
+                    pending.add(p["requestId"])
+                elif m in ("Network.loadingFinished", "Network.loadingFailed"):
+                    pending.discard(p["requestId"])
+            if not pending and len(self.b.events) == seen:
+                return
+
+    def close(self) -> None:
+        try:
+            self.b.send("Target.disposeBrowserContext", {"browserContextId": self.context}, timeout=5)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def render_view(url: str, headers: dict[str, str], width: int, max_height: int = MAX_HEIGHT) -> bytes:
+    """A PNG of the whole view at ``url``, ``width`` CSS pixels wide at twice
+    the resolution; raises when it can't be drawn."""
+    with _Browser(renderer_url()) as b:
+        page = _Page(b, width, 800, 2)
+        try:
+            if headers:
+                page.cmd("Network.setExtraHTTPHeaders", {"headers": headers})
+            nav = page.cmd("Page.navigate", {"url": url})
+            if nav.get("errorText"):
+                raise RuntimeError(f"the browser could not open {url}: {nav['errorText']}")
+            main = page.main = nav["frameId"]
+            b.pump(0.2)
+            for e in page.mine():
+                p = e["params"]
+                if e["method"] == "Network.responseReceived" and p.get("type") == "Document" and p.get("frameId") == main:
+                    status = p["response"]["status"]
+                    if status >= 400:
+                        raise RuntimeError(f"the page answered {status} (is the browser let in? see render.py)")
+                    break
+            deadline = time.monotonic() + PAGE_TIMEOUT
+            phase = None
+            while time.monotonic() < deadline:
+                phase = page.eval(PHASE)
+                if phase and phase not in ("loading", "compiled"):
+                    break
+                b.pump(0.1)
+            else:
+                raise TimeoutError(f"the view did not render within {PAGE_TIMEOUT:.0f} seconds")
+            if phase != "rendered":
+                raise RuntimeError(f"the view did not render ({phase} error)")
+            page.eval(HIDE_TOOLS)
+            page.settle()
+            # As tall as the view is (it scrolls inside its frame), within max_height.
+            heights = [h for h in page.frame_eval("document.documentElement.scrollHeight") if isinstance(h, int)]
+            height = min(max([800, *heights]), max_height)
+            page.size(width, height)
+            page.settle()
+            try:
+                page.eval(SETTLED, timeout=5)
+            except (CDPError, TimeoutError):
+                pass
+            page.frame_eval(SETTLED, timeout=5)
+            shot = page.cmd("Page.captureScreenshot", {"format": "png"})
+            return base64.b64decode(shot["data"])
+        finally:
+            page.close()
+
+
+def _chart_script() -> str:
+    return resources.files("exuvia").joinpath("static/chart/chart.js").read_text(encoding="utf-8")
+
+
+def render_chart(spec: dict[str, Any]) -> bytes:
+    """A PNG of a Vega-Lite ``spec`` (its data inside), at twice its size."""
+    script = _chart_script()
+    with _Browser(renderer_url()) as b:
+        page = _Page(b, 800, 600, 1)
+        try:
+            page.eval(script)
+            url = page.eval(f"window.exuviaChart({json.dumps(spec)}, 2)")
+            head, _, data = (url or "").partition(",")
+            if not head.startswith("data:image/png;base64"):
+                raise RuntimeError("the chart was not drawn")
+            return base64.b64decode(data)
+        finally:
+            page.close()

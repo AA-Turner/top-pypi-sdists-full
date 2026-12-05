@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: tokensafe
-Version: 5.6.0
+Version: 5.9.0
 Summary: TokenSafe cuts what your agent reads, Sextant checks the running app, Review Gatekeeper gates the merge. One local install.
 Author-email: TokenSafe Team <support@tokensafe.dev>
 License-Expression: Apache-2.0
@@ -178,7 +178,12 @@ live *Test* against the platform API, and a **Next steps** block suggests at mos
 three concrete moves from what the panel can actually measure. The
 **What the numbers mean** legend (or `?`) defines every figure — measured vs
 estimated, context tax, headroom, team-cache hit rate, Sextant adoption.
-`--no-open` prints the URL; `--port 0` picks a free port.
+`--no-open` prints the URL; `--port 0` picks a free port. `--strict-port` (the
+default) exits with code 3 and names the owning pid when the port is taken,
+instead of silently moving to the next one; `--port-fallback` restores probing.
+`--status [--json]` prints the running instance (URL, pid, assets dir) and
+`--stop` shuts it down. Edited assets are re-read on mtime, so a panel restart is
+no longer needed after a CSS/JS tweak.
 
 ```bash
 # Audit your environment: MCP tool overhead, skills tax, risky settings
@@ -301,6 +306,9 @@ Compaction is the most expensive event in a long session, and a full re-read aft
 | **Diff-on-change reads** | `smart_read_file(path, diff_since=<mtime\|sha256>)` | A changed file returns only bounded unified-diff hunks (≤5 hunks, ≤40% of the file); a rewrite falls back to a normal read. A session-scoped raw baseline makes the diff possible. |
 | **Post-compaction recovery** | Claude Code `PreCompact` / `PostCompact`; fallback detector on every host with a transcript | Reinjects a small digest: goal, last state, next focus, and up to five ranked pointers to the turns the compaction dropped. Each pointer expands with `tokensafe recall --id <session>:<index>`. |
 | **Transcript recall** | CLI `tokensafe recall '<query>' [--sessions this\|project\|all]`, MCP `session_context(action='recall_transcript')` | BM25F search over prior Claude/Codex/Kimi/ZCode/Cursor/Antigravity transcripts. No index copy; snippets are secret-redacted and output is budget-capped. |
+| **Cross-session handoffs** | Stop / `PreCompact` hooks; MCP `session_context(action='recall_transcript')` to expand a pointer | Writes a bounded, redacted `handoffs.json` per project under `~/.tokensafe/data` (goal, edited files with mtimes, decisions, TODOs), never inside the repo. The next session's brief carries one line, and the guard marks it stale after 7 days or when a tracked file changed. |
+| **First-prompt recall** | Claude Code, ZCode, Kimi, Antigravity user-prompt hooks | One-shot per session: the project's prior transcripts are BM25-ranked against the first prompt and up to two pointers (≤450 chars) are added as context. Disabled when no prior transcript belongs to this workspace; Cursor has no injection channel and skips it. |
+| **Project memory** | MCP `session_context(action='remember'\|'recall'\|'forget')` | Machine-local decisions/notes/preferences with dedupe. Manual entries outrank auto-extracted ones (capped 100 vs 30), entries whose files changed are flagged stale, and the brief shows the newest manual decision. |
 | **Lossless ingress staging** | `TOKENSAFE_INGRESS_THRESHOLD` (default 8000 tokens), MCP `session_context(action='ingress_show')`, CLI `tokensafe ingress show` | A long prompt is stored redacted with a recovery handle; the model gets a TOCP summary plus a section index and reads exact sections on demand. `tokensafe ingress stats` reports the fetch rate. |
 | **Blast-radius hint** | `apply_edits` result | After a successful edit on a warm graph, one advisory line names direct importers and static callers; no crawl, no mandatory follow-up call. |
 | **Out-of-context compute** | `run_helper(action='compute')` | A restricted Python program runs over repository files (AST import/name allowlist, repo path jail, rlimits, 5 s budget) and returns only its JSON result. Inputs never enter the context. |
@@ -309,7 +317,7 @@ Compaction is the most expensive event in a long session, and a full re-read aft
 | **Claude Code plugin** | `/plugin marketplace add <owner>/tokensafe` then `/plugin install tokensafe@tokensafe` | Marketplace manifest, nine lifecycle hooks (including compact events), and an MCP entry. The plugin fails open if the Python engine is absent. |
 | **Host capability matrix** | `tokensafe doctor` | States exactly which host supports hooks, compact events, context injection, statusline, and transcript parsing, so partial coverage is never sold as full. |
 
-Only hosts with a context-injection surface receive hook-injected digests (Claude Code, ZCode, Kimi Code, Antigravity). Cursor, Codex, Claude Desktop, Windsurf, Cline/Roo, and Copilot get the MCP tools, rules, transcript recall, and the fallback compaction detector; their host contracts expose no equivalent injection point today.
+Only hosts with a context-injection surface receive hook-injected digests (Claude Code, ZCode, Kimi Code, Antigravity). Cursor, Codex, Claude Desktop, Windsurf, Cline/Roo, and Copilot get the MCP tools, rules, transcript recall, and the fallback compaction detector; their host contracts expose no equivalent injection point today. Cursor still writes cross-session handoffs on `stop`; it only skips the push-recall line.
 
 ## What happens on the first prompt
 
@@ -561,6 +569,24 @@ TokenSafe labels every savings event as one of:
 
 Totals always display the split (`X metered · Y est.`). When a live metric is missing, the UI shows `—` rather than a placeholder number. USD figures are derived approximations (`tokens × $1.5 / 1M`), not provider invoices. Full contract: **[METRICS.md](METRICS.md)**.
 
+### Command accuracy (`tokensafe transcripts --accuracy`)
+
+`tokensafe transcripts --accuracy [--json] [--session ID] [--path FILE]` scores how an
+agent actually used its tools in a rollout: failed tool results, invalid `apply_edits`
+payloads, repeated identical calls, exit codes masked by `cmd | tail`, raw `grep`/`find`
+searches, `smart_read_file` share of reads, and panel restart loops. `--accuracy` is an
+**outcome** number (a call that failed on bad input); shell-shape flags are reported
+separately as `hygiene` in the metrics payload, because a piped test run is noisy, not
+wrong. `--path` reads one file or directory and errors (exit 2) when it does not exist.
+
+Shell-shape repairs run in PreToolUse: GNU `timeout` on macOS, `pkill -f` patterns that do
+not compile, `runner | tail` pipelines that lose the exit code, and manual
+`python -m unittest`. Hosts that can rewrite a command (Antigravity) get the corrected
+line in place; hosts that can only deny (Claude Code, ZCode, Kimi) receive it in the deny
+reason. `TOKENSAFE_COMMAND_REPAIR=0` disables the rules. Exact-slice repeat reads of an
+unchanged file are answered with an `expand_ref` pointer instead of the bytes;
+`TOKENSAFE_READ_DEDUPE=0` disables that.
+
 ## Pricing and 7-Day Team Trial
 
 TokenSafe follows an open-core model: verify local context savings and guardrails on your own repo first, then roll out team caching, org policies, and per-seat ROI.
@@ -606,10 +632,10 @@ All hook adapters fail open: an internal error never stalls your agent. Failures
 |---|---|
 | `get_architecture_graph` | Architectural hotspots, dependency topology, and God Nodes detection before multi-file reading (persisted in SQLite cache) |
 | `get_api_surface` | Compact markdown map of all exported interfaces, classes, and types |
-| `smart_read_file` | AST-skeletonized file read preserving a target symbol and 1-hop dependencies; `endpoint="POST /api/x"` resolves route → handler body + path + line range + whole-file version in one call; OpenAPI/Prisma/GraphQL/SQL auto-slice; lockfiles/CSV/TSV/SQL dump auto-reduction with reversible stash |
+| `smart_read_file` | AST-skeletonized file read preserving a target symbol and 1-hop dependencies; `endpoint="POST /api/x"` resolves route → handler body + path + line range + whole-file version in one call; OpenAPI/Prisma/GraphQL/SQL auto-slice; lockfiles/CSV/TSV/SQL dump auto-reduction with reversible stash; a requested line range is paged from the top and cut at the end, naming the exact continuation |
 | `smart_bundle` | 3–8 related symbols across files in one call: merged skeletons, deduplicated shared imports, unified 1-hop signatures |
 | `scoped_search` | Sub-millisecond keyword and symbol search powered by native SQLite FTS5 trigram index with BM25 relevance ranking (<1ms) |
-| `expand_ref` | Reversible stash expansion: recovers original un-truncated content by its 8-char hex hash anchor (`#a1b2c3d4`) without re-running tools |
+| `expand_ref` | Reversible stash expansion: recovers original un-truncated content by its 8-char hex hash anchor (`#a1b2c3d4`) without re-running tools; a large block comes back as pages (`offset`/`limit`) that no host truncates |
 | `read_web_page` | Web reader & HTML-to-Markdown compactor: strips scripts, styles, navbars, and cookie banners (-80% to -95% tokens) |
 | `optimize_image` | Downscales oversized visual assets (>1024px) via Pillow or macOS `sips`, saving 50–75% vision tokens |
 | `prune_superseded` | Prunes obsolete intermediate tool reads that were superseded by subsequent edits or re-reads in long agent transcripts (-30-40% context) |
@@ -629,6 +655,13 @@ All hook adapters fail open: an internal error never stalls your agent. Failures
 | `oumv_verify` | Transactional verification and state invariant assertions |
 
 Observation is free on every plan. The write tools (`oumv_mutate`, `oumv_preview`, `oumv_verify`, `oumv_build`) need Solo or higher: guest and free run OUMV's read-only profile, where those methods are absent and answer `-32601`.
+</details>
+
+<details>
+<summary><b>Editing with <code>apply_edits</code></b></summary>
+
+A hunk is `{target, replacement}` — or, without `target`, both `start_line` and `end_line` to replace exactly those lines (the cheapest edit: no old text to emit; the report names the lines it replaced). When a target misses, the error carries the diff against the closest block and the exact lines to retry on; `match_whitespace: true` applies at the block that differs only in whitespace.
+
 </details>
 
 <details>
@@ -701,7 +734,7 @@ The daemon keeps the proxy alive on `127.0.0.1:8765`, `on` rewires agents only a
 What runs where:
 
 - **Proxy-only (A/B/D)**: Tool Result Ledger (folds aged tool results in-flight, `TOKENSAFE_TOOL_LEDGER=0` to disable), session-stable cold-tool pruning (opt-in: `TOKENSAFE_TOOL_PRUNING=1`, `TOKENSAFE_TOOL_PRUNE_KEEP`, `TOKENSAFE_TOOL_PRUNE_ALLOWLIST`), managed-cloud history distillation (paid, opt-in: `TOKENSAFE_HISTORY_DISTILL=1`).
-- **Hooks (all agents)**: PostToolUse stdout compaction, PreToolUse shell/secret guards, Output Guard steering full-file writes to surgical edits, prompt compaction, history folding.
+- **Hooks (all agents)**: PostToolUse stdout compaction, PreToolUse shell/secret guards, Output Guard metering full-file rewrites (it runs after generation, so it never blocks for token reasons; `TOKENSAFE_OUTPUT_GUARD=enforce` restores deny/ask), prompt compaction, history folding.
 - Folded originals are archived under `~/.tokensafe/data/tool_ledger/` and every fold carries a deterministic re-hydration anchor — nothing is destroyed, and already-folded results are never re-processed (KV-cache stable).
 
 ### OUMV Retrofit: Universal Agent Runtime & Progressive Adoption

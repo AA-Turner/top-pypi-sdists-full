@@ -25,6 +25,7 @@ from typing import Any, cast
 import pytest
 from pydantic import BaseModel
 
+from adcp._version import _read_packaged_version
 from adcp.types.base import AdcpRequest, AdcpResponse, _AdcpMessage
 from adcp.types.domains.core.protocol_envelope import ProtocolEnvelope
 from adcp.types.domains.core.version_envelope import AdcpVersionEnvelope
@@ -38,50 +39,22 @@ from scripts.task_message_lattice import task_message_roots
 # like every sibling task does (one ``allOf`` line).
 _REQUEST_VERSION_RESIDUE = frozenset({"creative/validate-input-request.json"})
 
-# The five compact media-buy responses compose ``media-buy/media-buy-commitment-response``
-# instead, which is itself envelope-free. The two proposals responses declare the version
-# via pointer refs, and the normalization in ``generate_types`` deliberately REFUSES them:
-# their submitted arm is a bare ``$ref`` to ``core/compact-task-submitted.json``, so moving
-# the stubs into a root ``allOf`` would delete the field from that arm rather than relocate
-# it (see ``_has_bare_ref_root_arm``). Normalizing them would not have changed this residue
-# anyway -- the submitted arm gains no ancestry either way, so the all-arms answer is 70/77
-# with or without. Upstream: adcp#7892 plus the commitment / compact-task-submitted
-# components, which is upstream ask four.
-_RESPONSE_VERSION_RESIDUE = frozenset(
-    {
-        "media-buy/accept-proposal-response.json",
-        "media-buy/buy-products-response.json",
-        "media-buy/control-media-buy-response.json",
-        "media-buy/decline-proposals-response.json",
-        "media-buy/list-products-response.json",
-        "media-buy/refine-proposals-response.json",
-        "media-buy/request-proposals-response.json",
-    }
-)
-
-# These ten declare NO protocol-envelope fields of their own, against the envelope's own
-# "The ``status`` field is REQUIRED on every task response envelope". There is nothing
-# equivalent to lift, so unlike the version envelope this one cannot be normalized by
-# equivalence: composing it would change what validates. Upstream's to fix.
-_RESPONSE_PROTOCOL_RESIDUE = frozenset(
-    {
-        "governance/check-governance-response.json",
-        "governance/report-plan-adjustment-response.json",
-        "governance/report-plan-outcome-response.json",
-        "media-buy/accept-proposal-response.json",
-        "media-buy/buy-products-response.json",
-        "media-buy/control-media-buy-response.json",
-        "media-buy/decline-proposals-response.json",
-        "media-buy/list-products-response.json",
-        "media-buy/refine-proposals-response.json",
-        "media-buy/request-proposals-response.json",
-    }
-)
+# AdCP 3.3.0-beta.3 (adcp#8547) composes ``core/protocol-envelope.json``, which composes
+# ``core/version-envelope.json``, on every task response and async status payload. The
+# eleven compact media-buy responses that composed neither envelope through 3.3.0-beta.2,
+# and the three governance responses that declared no protocol-envelope field, now do, so
+# both residues are empty. A schema that stops composing either envelope fails here.
+_RESPONSE_VERSION_RESIDUE: frozenset[str] = frozenset()
+_RESPONSE_PROTOCOL_RESIDUE: frozenset[str] = frozenset()
 
 #: (task, kind, schema path, the root classes the message validates into)
 _TaskMessage = tuple[str, str, str, tuple[type[BaseModel], ...]]
 
-_VERSION_ENVELOPE_REF = "https://adcontextprotocol.org/schemas/3.2.7/core/version-envelope.json"
+# The pinned bundle's canonical schema base names the exact release, as the bundle's
+# own references do: ``3.3.0`` for the stable pin (cached under ``3.3``), and the
+# full identifier for a prerelease.
+_SCHEMA_BASE = f"https://adcontextprotocol.org/schemas/{_read_packaged_version()}"
+_VERSION_ENVELOPE_REF = f"{_SCHEMA_BASE}/core/version-envelope.json"
 
 
 def _module_name(path: Path) -> str:
@@ -89,7 +62,7 @@ def _module_name(path: Path) -> str:
 
 
 def _task_message_classes() -> list[_TaskMessage]:
-    """(task, kind, schema path, root classes) for all 77 registered tasks, both directions.
+    """(task, kind, schema path, root classes) for all 79 registered tasks, both directions.
 
     Resolved exactly the way the marker-insertion pass resolves it -- same registry, same
     provenance header, same root-class rule -- so this grades the generated tree rather
@@ -122,9 +95,9 @@ def _residue(rows: list[_TaskMessage], kind: str, ancestor: type[BaseModel]) -> 
 
 
 def test_registry_covers_every_task_in_both_directions(task_messages: list[_TaskMessage]) -> None:
-    """77 tasks, each with one request and one response, all resolving to real classes."""
-    assert len(task_messages) == 154, "the pinned bundle registers 77 tasks"
-    assert sum(1 for _, kind, _, _ in task_messages if kind == "request") == 77
+    """82 tasks, each with one request and one response, all resolving to real classes."""
+    assert len(task_messages) == 164, "the pinned bundle registers 82 tasks"
+    assert sum(1 for _, kind, _, _ in task_messages if kind == "request") == 82
     assert all(classes for *_, classes in task_messages)
 
 
@@ -175,7 +148,7 @@ def test_markers_are_plain_classes_with_no_fields() -> None:
 
 
 def test_task_request_version_envelope_residue_is_pinned(task_messages: list[_TaskMessage]) -> None:
-    """76 of 77 task requests descend from AdcpVersionEnvelope; the residue is one schema."""
+    """78 of 79 task requests descend from AdcpVersionEnvelope; the residue is one schema."""
     residue = _residue(task_messages, "request", AdcpVersionEnvelope)
     assert residue == _REQUEST_VERSION_RESIDUE, (
         "version-envelope residue moved. Newly missing: "
@@ -402,16 +375,14 @@ def test_version_normalization_refuses_a_schema_whose_arm_is_a_bare_ref() -> Non
     fields to 9 and ``RequestProposalsResponse4`` from 16 to 15, both losing
     ``adcp_version`` -- and both carry ``extra: forbid``, so a seller echoing the version on
     the submitted arm would have been REJECTED where it previously validated. The two
-    schemas are refused instead, and the all-arms ancestry is 70/77 either way because that
+    schemas are refused instead, and the all-arms ancestry is 70/79 either way because that
     submitted arm gains no ancestry from the rewrite.
     """
     with_ref_arm = {
         "type": "object",
         "anyOf": [
             {"required": ["results"]},
-            {
-                "$ref": "https://adcontextprotocol.org/schemas/3.2.7/core/compact-task-submitted.json"
-            },
+            {"$ref": f"{_SCHEMA_BASE}/core/compact-task-submitted.json"},
         ],
         "properties": {
             "adcp_version": {"$ref": f"{_VERSION_ENVELOPE_REF}#/properties/adcp_version"}

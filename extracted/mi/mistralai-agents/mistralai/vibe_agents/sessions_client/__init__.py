@@ -36,7 +36,12 @@ from mistralai.vibe_agents.sessions_client.api_models import (
     InterruptAgentSessionRequest,
     ListSessionsResult,
     ObservedControllerEventResponse,
+    OwnedUploadResponse,
+    OwnedUploadStatus,
+    ReadUploadResponse,
     RenameSessionRequest,
+    RequestUploadRequest,
+    RequestUploadResponse,
     RootsScopeInput,
     SessionAgentConfiguration,
     SessionCatalogScopeInput,
@@ -50,6 +55,8 @@ from mistralai.vibe_agents.sessions_client.api_models import (
     SubmitCallbackResultRequest,
     SubmitCallbackResultResponse,
     TreeScopeInput,
+    UploadContentResponse,
+    UploadScanStatus,
 )
 from mistralai.vibe_agents.sessions_client.client import SessionCommandRejectedError, SessionsAPIError, SessionsClient
 from mistralai.vibe_agents.sessions_client.rendered_session_v1 import (
@@ -59,6 +66,7 @@ from mistralai.vibe_agents.sessions_client.rendered_session_v1 import (
 )
 
 __all__ = [
+    "ReadUploadResponse",
     "AgentSessionResponse",
     "AgentSessionStatus",
     "CallbackResultCommand",
@@ -66,6 +74,7 @@ __all__ = [
     "CommandMetadata",
     "ArchiveSessionRequest",
     "CancelAgentSessionRequest",
+    "UploadContentResponse",
     "DirectChildrenScopeInput",
     "IdempotencyKey",
     "IntegrationEventCommand",
@@ -79,7 +88,11 @@ __all__ = [
     "MessagePartResourceLink",
     "MessagePartText",
     "ObservedControllerEventResponse",
+    "OwnedUploadResponse",
+    "OwnedUploadStatus",
     "RenameSessionRequest",
+    "RequestUploadRequest",
+    "RequestUploadResponse",
     "RootsScopeInput",
     "SessionCatalogScopeInput",
     "RenderedSessionV1",
@@ -101,5 +114,6 @@ __all__ = [
     "SubmitCallbackResultResponse",
     "SystemCommand",
     "TreeScopeInput",
+    "UploadScanStatus",
     "parse_session_v1_event",
 ]

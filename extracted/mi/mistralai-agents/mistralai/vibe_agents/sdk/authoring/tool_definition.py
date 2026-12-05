@@ -106,7 +106,9 @@ class ToolDefinition(BaseModel):
     description: str = ""
     """What the tool does, as the model reads it."""
     input_schema: dict[str, JsonValue] = Field(default_factory=_no_arguments)
-    """The JSON Schema of the tool's arguments."""
+    """The JSON Schema of the tool's arguments. Its top-level type must be ``"object"``, as MCP requires: a
+    session refuses to start with a tool whose schema sets another, and leaves out an MCP or connector tool
+    listed with one."""
     output_schema: dict[str, JsonValue] | None = None
     """The JSON Schema of the tool's result. None when the tool does not declare one."""
     annotations: ToolAnnotations = ToolAnnotations()

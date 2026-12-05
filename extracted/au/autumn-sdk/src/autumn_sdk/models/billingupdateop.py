@@ -4613,7 +4613,7 @@ class UpdateSubscriptionParamsTypedDict(TypedDict):
     remove_lines: NotRequired[List[BillingUpdateRemoveLineTypedDict]]
     r"""Lines to remove from the invoice this request creates. Never changes the subscription or later invoices."""
     add_lines: NotRequired[List[BillingUpdateAddLineTypedDict]]
-    r"""Lines to add to the invoice this request creates. Never changes the subscription or later invoices."""
+    r"""One-off lines added to the invoice this request creates. Only use these for charges that don't match a plan or feature in your catalog."""
     cancel_action: NotRequired[BillingUpdateCancelAction]
     r"""Action to perform for cancellation. 'cancel_immediately' cancels now with prorated refund, 'cancel_end_of_cycle' cancels at period end, 'uncancel' reverses a pending cancellation."""
     billing_cycle_anchor: NotRequired[BillingUpdateBillingCycleAnchorTypedDict]
@@ -4685,7 +4685,7 @@ class UpdateSubscriptionParams(BaseModel):
     r"""Lines to remove from the invoice this request creates. Never changes the subscription or later invoices."""
 
     add_lines: Optional[List[BillingUpdateAddLine]] = None
-    r"""Lines to add to the invoice this request creates. Never changes the subscription or later invoices."""
+    r"""One-off lines added to the invoice this request creates. Only use these for charges that don't match a plan or feature in your catalog."""
 
     cancel_action: Optional[BillingUpdateCancelAction] = None
     r"""Action to perform for cancellation. 'cancel_immediately' cancels now with prorated refund, 'cancel_end_of_cycle' cancels at period end, 'uncancel' reverses a pending cancellation."""

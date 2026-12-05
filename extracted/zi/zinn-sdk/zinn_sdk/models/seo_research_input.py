@@ -29,8 +29,9 @@ class SeoResearchInput:
             among its strongest", not proven absent; `compared: false` means a list could not be read and NO gap is
             reported. With the default provider the comparison is EXACT (P5-056): one read compares both domains' complete
             rankings, so `exact: true`, `own_complete: true`, `total` counts every gap phrase and each row adds
-            `keyword_difficulty`, `cpc_minor`, `traffic` and `intent`. Not a domain, or the site itself, is refused `422`
-            before anything is spent. The rival adds that one read to the run's measured cost.
+            `keyword_difficulty`, `keyword_difficulty_type` (easy, medium or hard; null without a score), `cpc_minor`,
+            `traffic` and `intent`. Not a domain, or the site itself, is refused `422` before anything is spent. The rival
+            adds that one read to the run's measured cost.
     """
 
     seed: str | Unset = UNSET

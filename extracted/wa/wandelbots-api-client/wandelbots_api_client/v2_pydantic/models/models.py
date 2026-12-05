@@ -239,6 +239,7 @@ class Manufacturer(Enum):
     UNITREE = "unitree"
     UNIVERSALROBOTS = "universalrobots"
     YASKAWA = "yaskawa"
+    OTHER = "other"
 
 
 MotionGroupModel = TypeAliasType(
@@ -473,6 +474,16 @@ class UnitreeController(BaseModel):
     """
 
 
+class OtherController(BaseModel):
+    """
+    The configuration of an other-manufacturer robot controller without any motion groups.
+    It always runs as a virtual robot controller.
+
+    """
+
+    kind: Literal["OtherController"] = "OtherController"
+
+
 class RobotController(BaseModel):
     """
     The configuration of a physical or virtual robot controller.
@@ -495,6 +506,7 @@ class RobotController(BaseModel):
         | YaskawaController
         | BostondynamicsController
         | UnitreeController
+        | OtherController
     ) = Field(..., discriminator="kind")
 
 
@@ -543,9 +555,11 @@ These can be used to configure the containerized application, and turn features 
 """
 
 
-Capacity = TypeAliasType("Capacity", Annotated[str, Field(..., examples=["100Mi"], pattern="^[0-9]+(\\\\.[0-9]+)?(Ki|Mi|Gi|Ti|Pi|Ei|B)?$")])
+Capacity = TypeAliasType(
+    "Capacity", Annotated[str, Field(..., examples=["100Mi"], pattern="^[0-9]+(\\.[0-9]+)?(Ki|Mi|Gi|Ti|Pi|Ei|[numkMGTPE])?$")]
+)
 """
-The amount of requested storage capacity.
+The amount of requested storage capacity, expressed as a Kubernetes quantity with an optional binary or decimal SI suffix.
 """
 
 
@@ -1097,6 +1111,51 @@ class SystemFeatures(BaseModel):
     If `false`, the instance rejects physical robot controllers, PROFINET bus I/O services
     and MODBUS server bus I/O services with HTTP status 400.
     Virtual robot controllers are not affected by this setting.
+
+    """
+    rerun_enabled: bool
+    """
+    Indicates whether this instance deploys the Rerun visualization server.
+    """
+    settings_v2_enabled: bool
+    """
+    Indicates whether the Settings app can use its V2 interface on this instance.
+
+    """
+
+
+class SystemHost(BaseModel):
+    """
+    A host of this Wandelbots NOVA instance.
+
+    """
+
+    architecture: str = Field(..., examples=["amd64"])
+    """
+    The CPU architecture, using Go's `GOARCH` naming, e.g., `amd64` or `arm64`.
+
+    """
+    operating_system: str = Field(..., examples=["linux"])
+    """
+    The operating system, using Go's `GOOS` naming, e.g., `linux`.
+
+    """
+    kernel: str = Field(..., examples=["6.8.0-1015-realtime"])
+    """
+    The kernel release. This value is informational and must not be parsed.
+
+    """
+
+
+class SystemPlatform(BaseModel):
+    """
+    The platform that this Wandelbots NOVA instance runs on.
+
+    """
+
+    hosts: list[SystemHost]
+    """
+    The hosts of this instance.
 
     """
 
@@ -1735,6 +1794,22 @@ class CopyMotionGroupModelRequest(BaseModel):
     """
 
 
+class MotionGroupModelVersion(BaseModel):
+    """
+    Version of a motion group model that is available on this system.
+    """
+
+    version: str = Field(..., examples=["1.2.0"])
+    """
+    Version of the motion group model.
+    """
+    is_latest: bool
+    """
+    True if this is the latest available version, which is used whenever no version is requested explicitly.
+
+    """
+
+
 Joints = TypeAliasType("Joints", list[float])
 """
 This structure describes a set of joint values, e.g., positions, currents, torques, of a motion group.
@@ -2062,6 +2137,17 @@ class CartesianVelocity(BaseModel):
     rotation: Vector3d
 
 
+class CartesianForce(BaseModel):
+    """
+    Defines a cartesian force in 3D space.
+    The unit of the force is N and the unit of the moment is Nm.
+
+    """
+
+    force: Vector3d
+    moment: Vector3d
+
+
 class JoggingRunning(BaseModel):
     """
     Jogging is active.
@@ -2296,6 +2382,12 @@ class MotionGroupState(BaseModel):
     The unit depends on the type of joint: For revolute joints, the angle is given in [rad]; for prismatic joints, the displacement is given in [mm].
 
     """
+    joint_velocity: Joints | None = None
+    """
+    Current joint velocity of each joint.
+    The unit depends on the type of joint: For revolute joints, the angular velocity is given in [rad/s]; for prismatic joints, the linear velocity is given in [mm/s].
+
+    """
     joint_limit_reached: MotionGroupStateJointLimitReached
     """
     Indicates whether the joint is in a limit for all joints of the motion group.
@@ -2334,6 +2426,11 @@ class MotionGroupState(BaseModel):
     Might not be returned for positioners as some do not support TCPs, depending on the model.
 
     """
+    external_tool_coordinate_system: str | None = None
+    """
+    Unique identifier of the external tool coordinate system.
+
+    """
     tcp_pose: Pose | None = None
     """
     Pose of the TCP selected on the robot control panel.
@@ -2347,6 +2444,18 @@ class MotionGroupState(BaseModel):
     """
     Cartesian velocity of the TCP selected on the robot control panel.
     The velocity is relative to the response coordinate system specified in the request.
+
+    """
+    tcp_force: CartesianForce | None = None
+    """
+    Cartesian force and moment measured at the TCP selected on the robot control panel.
+    The moment is taken about the TCP origin. The components of both the force
+    and the moment are expressed along the axes of the response coordinate
+    system specified in the request.
+    If an external tool coordinate system is configured, the components are
+    expressed along the axes of the controller's world coordinate system instead.
+    Is only available if the robot controller supports it, e.g., available for UR and Techman controllers.
+    Controllers that measure translational force only, such as Techman, report a zero moment.
 
     """
     coordinate_system: str | None = None
@@ -2958,6 +3067,18 @@ class MotionGroupSetup(BaseModel):
     The offset from the world frame to the motion group base.
     """
     tcp_offset: Pose | None = None
+    """
+    Specifies a tool coordinate system relative to the robot flange. If no external tool offset is given, all cartesian poses
+    are interpreted with regards to the world coordinate system. Recommended for movements of the robot tool relative to a stationary workpiece.
+
+    """
+    external_tool_coordinate_system: Pose | None = None
+    """
+    Specifies an external tool coordinate system relative to the world coordinate system. If specified,
+    all cartesian poses are interpreted with regards to the TCP coordinate system defined by the robot flange and TCP offset.
+    Recommended for movements of a workpiece attached to the robot relative to a stationary tool.
+
+    """
     global_limits: LimitSet | None = None
     payload: Payload | None = None
     collision_setups: CollisionSetups | None = None
@@ -4522,6 +4643,7 @@ class InverseKinematicsRequest(BaseModel):
 
     """
     tcp_offset: Pose | None = None
+    external_tool_coordinate_system: Pose | None = None
     mounting: Pose | None = None
     """
     Offset from the world frame to the motion group base.
@@ -4558,7 +4680,7 @@ class InverseKinematics422Response(BaseModel):
 class ConfiguredPose(BaseModel):
     """
     A pose together with an optional kinematic configuration that resolves it to a unique
-    robot posture. Optionally, the pose can be expressed relative to a frame.
+    robot posture.
 
     The kinematic configuration is optional because it is currently not supported for all
     robot types, e.g., cuspidal robots.
@@ -4567,12 +4689,6 @@ class ConfiguredPose(BaseModel):
 
     pose: Pose
     kinematic_configuration: KinematicConfiguration | None = None
-    frame: FrameId | None = None
-    """
-    Optional identifier of the frame the pose is expressed in. If this
-    is null or omitted, the pose is referenced in `world`.
-
-    """
 
 
 ConfiguredPoseList = TypeAliasType("ConfiguredPoseList", list[ConfiguredPose])
@@ -4586,6 +4702,7 @@ class ConfiguredPoseInverseRequest(BaseModel):
 
     """
     tcp_offset: Pose | None = None
+    external_tool_coordinate_system: Pose | None = None
     mounting: Pose | None = None
     """
     Offset from the world frame to the motion group base.
@@ -4772,6 +4889,7 @@ class ForwardKinematicsRequest(BaseModel):
 
     """
     tcp_offset: Pose | None = None
+    external_tool_coordinate_system: Pose | None = None
     mounting: Pose | None = None
     """
     Offset from the world frame to the motion group base.
@@ -4836,6 +4954,7 @@ class ProjectJointPositionDirectionConstraintRequest(BaseModel):
     """
     constraint: DirectionConstraint
     tcp_offset: Pose | None = None
+    external_tool_coordinate_system: Pose | None = None
     mounting: Pose | None = None
     """
     Offset from the world frame to the motion group base.
@@ -4907,7 +5026,15 @@ class AddTrajectoryRequest(BaseModel):
     """
     tcp: str | None = None
     """
-    Unique identifier of the tool the trajectory is planned for.
+    Unique identifier of the tool the trajectory is planned for. If an external tool is configured this describes
+    the transformation between the flange and the workpiece coordinate system.
+
+    """
+    external_tool_coordinate_system: str | None = None
+    """
+    Unique identifier of the external tool coordinate system the trajectory is planned for. When set, all cartesian poses describe the transformation
+    from the workpiece coordinate system attached to the robot and the fixed tool coordinate system.
+
     """
 
 
@@ -5056,7 +5183,15 @@ class GetTrajectoryResponse(BaseModel):
     """
     tcp: str
     """
-    Unique identifier of the tool the trajectory is planned for.
+    Unique identifier of the tool the trajectory is planned for. If an external tool is configured this describes
+    the transformation between the flange and the workpiece coordinate system.
+
+    """
+    external_tool_coordinate_system: str | None = None
+    """
+    Unique identifier of the external tool coordinate system the trajectory is planned for. When set, all cartesian poses describe the transformation
+    from the workpiece coordinate system attached to the robot and the fixed tool coordinate system.
+
     """
 
 
@@ -5091,7 +5226,15 @@ class TrajectoryData(BaseModel):
     """
     tcp: str | None = None
     """
-    Unique identifier of the tool the trajectory is planned for.
+    Unique identifier of the tool the trajectory is planned for. If an external tool is configured this describes
+    the transformation between the flange and the workpiece coordinate system.
+
+    """
+    external_tool_coordinate_system: str | None = None
+    """
+    Unique identifier of the external tool coordinate system the trajectory is planned for. When set, all cartesian poses describe the transformation
+    from the workpiece coordinate system attached to the robot and the fixed tool coordinate system.
+
     """
 
 
@@ -5195,6 +5338,10 @@ class PauseOnIO(BaseModel):
 
     """
     io_origin: IOOrigin
+    auto_resume: bool = False
+    """
+    If this flag is set, execution pauses while the condition is true and resumes as soon as it becomes false.
+    """
 
 
 class StartMovementRequest(BaseModel):
@@ -5385,6 +5532,13 @@ class InitializeJoggingRequest(BaseModel):
     tcp: str | None = None
     """
     Identifier of the tool. Required for robots (all limits, including TCP limits, are respected at all times regardless of the motion). Not required for external axes.
+    If an external tool is configured this describes the transformation between the flange and the workpiece coordinate system.
+
+    """
+    external_tool_coordinate_system: str | None = None
+    """
+    Unique identifier of the external tool coordinate system the trajectory is planned for. When set, all cartesian poses describe the transformation
+    from the workpiece coordinate system attached to the robot and the fixed tool coordinate system.
 
     """
 
@@ -5527,6 +5681,13 @@ class InitializeActionChunksRequest(BaseModel):
     tcp: str | None = None
     """
     Identifier of the tool. Required for robots (all limits, including TCP limits, are respected at all times regardless of the motion). Not required for external axes.
+    If an external tool is configured this describes the transformation between the flange and the workpiece coordinate system.
+
+    """
+    external_tool_coordinate_system: str | None = None
+    """
+    Unique identifier of the external tool coordinate system the trajectory is planned for. When set, all cartesian poses describe the transformation
+    from the workpiece coordinate system attached to the robot and the fixed tool coordinate system.
 
     """
 
@@ -6491,6 +6652,36 @@ class ExternalJointStreamRequest(BaseModel):
     states: ExternalJointStreamDatapoints
 
 
+class StorageUsage(BaseModel):
+    """
+    Storage usage in bytes.
+    """
+
+    cell_volume_bytes: int | None = Field(None, ge=0)
+    """
+    Sum of SeaweedFS's volume content counters for this cell's objects, including all buckets and
+    their old versions.
+    This estimate includes deleted or overwritten content until vacuum, but excludes indexes,
+    metadata, file-system allocation and other overhead. It is not the total disk footprint
+    or the size of the current objects. The estimate includes only volumes reported by the
+    local volume server and may be incomplete if volumes are unavailable. Omitted when no volume
+    is reported for the cell, because an empty bucket cannot be distinguished from missing
+    volume information.
+
+    """
+    filesystem_total_bytes: int = Field(..., ge=0)
+    """
+    Total capacity of the filesystem backing the storage service, which may be shared.
+    """
+    filesystem_available_bytes: int = Field(..., ge=0)
+    """
+    Space available to unprivileged users on the backing filesystem, which may be shared.
+    Do not add values from cells that share a filesystem. This is not a reservation or a guarantee
+    that writes will succeed, including when SeaweedFS's minimum-free-space reserve is reached.
+
+    """
+
+
 Key = TypeAliasType("Key", Annotated[str, Field(..., title="Key")])
 """
 Unique identifier describing to adress an object.
@@ -6498,6 +6689,18 @@ Unique identifier describing to adress an object.
 Special characters, such as `;`, `/`, `?`, `:`, `@`, `=` and `&`, have to be URL encoded.
 
 """
+
+
+class ObjectKeyPage(BaseModel):
+    """
+    A page of stored object keys.
+    """
+
+    keys: list[Key]
+    continuation_token: str | None = None
+    """
+    Opaque token for the next page, omitted when there are no more keys.
+    """
 
 
 MetadataObject = TypeAliasType("MetadataObject", dict[str, str])
@@ -6510,6 +6713,117 @@ BinaryObject = TypeAliasType("BinaryObject", Annotated[bytes, Field(..., title="
 """
 Any value encoded as a binary string.
 """
+
+
+class ObjectVersion(BaseModel):
+    """
+    A stored version of an object, or a delete marker that records the deletion of the object.
+    """
+
+    version_id: str
+    """
+    Identifier of the version.
+    """
+    is_latest: bool
+    """
+    Whether this entry is the current state of the object. A latest delete marker means the object is deleted.
+    """
+    is_delete_marker: bool
+    """
+    Whether this entry records a deletion instead of stored content.
+    """
+    last_modified: AwareDatetime
+    """
+    Time at which the version or delete marker was created.
+    """
+    size: int | None = Field(None, ge=0)
+    """
+    Size of the stored content in bytes. Omitted for delete markers.
+    """
+    etag: str | None = None
+    """
+    Entity tag of the stored content, as a quoted string, for example `"9e107d9d372bb6826bd81d3542a419d6"`. Versions with the same entity tag have the same content.
+    Omitted for delete markers.
+
+    """
+
+
+class ObjectVersionPage(BaseModel):
+    """
+    A page of versions of one object, ordered from newest to oldest.
+    """
+
+    versions: list[ObjectVersion]
+    continuation_token: str | None = None
+    """
+    Opaque token for the next page, omitted when there are no more versions.
+    """
+
+
+BucketName = TypeAliasType(
+    "BucketName", Annotated[str, Field(..., max_length=32, min_length=3, pattern="^[a-z0-9][a-z0-9-]*[a-z0-9]$", title="Bucket Name")]
+)
+"""
+Name of a bucket. The name is also the first segment of every key in the bucket.
+It must not contain `/` and must not be a reserved prefix such as `collision`.
+
+"""
+
+
+class BucketVersioning(BaseModel):
+    """
+    Keeps old versions of each object in the bucket.
+    A PUT replaces the current version, and the replaced version becomes an old version.
+    A DELETE adds a delete marker as the current version, and the deleted content becomes an old version.
+    The settings only delete old versions. The current version stays until a client replaces or deletes it.
+
+    - `max_age_days` deletes an old version that many days after it became old.
+    - `min_versions` keeps the newest old versions of each key, even if they are older than `max_age_days`.
+    - `max_versions` deletes the oldest old versions beyond this number, regardless of their age.
+
+    Without `min_versions`, all old versions are deleted after `max_age_days`.
+    Without `max_versions`, the number of old versions is not limited.
+    A replaced delete marker is an old version too, and it counts for `min_versions` and `max_versions`.
+    For example, a second DELETE of a deleted key adds a new marker, and the first marker becomes the newest old version.
+    So `min_versions` does not guarantee that the deleted content stays.
+    A delete marker is removed when no old versions of its key are left.
+    Deletion runs in the background, about once a day.
+
+    Example with `max_age_days: 5` and `min_versions: 1`:
+    a key written on day 1 and day 101 and never deleted keeps both versions forever, so the change from day 101 can be undone.
+    After writes on day 201 to 206, only the current version and the newest old version are left after day 211.
+
+    """
+
+    min_versions: int | None = Field(None, ge=1)
+    """
+    Number of old versions per key that always stay, even if they are older than `max_age_days`.
+    Requires `max_age_days`. Must not be greater than `max_versions`.
+
+    """
+    max_age_days: int | None = Field(None, ge=1)
+    """
+    Days after which an old version is deleted.
+    The age counts from the time the version became old.
+
+    """
+    max_versions: int | None = Field(None, ge=1)
+    """
+    Maximum number of old versions per key.
+
+    """
+
+
+class Bucket(BaseModel):
+    """
+    A bucket stores all objects whose key starts with `<name>/`.
+    A bucket without `versioning` keeps no old versions.
+    Versioning is set when the bucket is created and cannot be turned on or off later.
+
+    """
+
+    name: BucketName
+    versioning: BucketVersioning | None = None
 
 
 DatasetId = TypeAliasType(
@@ -6552,6 +6866,139 @@ class Dataset(BaseModel):
     """
 
 
+class WorldFrameReference(BaseModel):
+    """
+    References the `world` frame of the cell.
+    """
+
+    type: Literal["world"] = "world"
+    """
+    Identifies the world frame-reference variant.
+    """
+
+
+DatasetFrameId = TypeAliasType(
+    "DatasetFrameId", Annotated[str, Field(..., examples=["tool-frame"], pattern="^[A-Za-z][A-Za-z0-9-]*$", title="DatasetFrameId")]
+)
+"""
+Unique identifier of a frame within a dataset.
+Must start with a letter and may only contain letters, digits, and hyphens.
+
+"""
+
+
+class DatasetFrameReference(BaseModel):
+    """
+    References a frame of the enclosing dataset.
+    """
+
+    type: Literal["dataset_frame"] = "dataset_frame"
+    """
+    Identifies the dataset frame-reference variant.
+    """
+    frame: DatasetFrameId
+
+
+class ControllerCoordinateSystemReference(BaseModel):
+    """
+    References a coordinate system configured on a controller of the cell. Poses expressed in the coordinate system will follow: the coordinate system is looked up when the pose is resolved, so
+    re-teaching it on the controller moves the pose along. An unknown controller or
+    coordinate system results in an error and is never read as `world`.
+
+    """
+
+    type: Literal["coordinate_system"] = "coordinate_system"
+    """
+    Identifies the controller `coordinate-system` reference variant.
+    """
+    controller: str = Field(..., min_length=1)
+    """
+    Identifies the controller the coordinate system is configured on.
+    """
+    coordinate_system: str = Field(..., min_length=1)
+    """
+    Identifies the coordinate system on that controller.
+    """
+
+
+FrameReference = TypeAliasType(
+    "FrameReference",
+    Annotated[
+        WorldFrameReference | DatasetFrameReference | ControllerCoordinateSystemReference,
+        Field(..., discriminator="type", title="FrameReference"),
+    ],
+)
+"""
+References the frame a pose is expressed in. The `type` states which namespace the
+frame belongs to, so that no frame is implied by a missing or null value.
+
+"""
+
+
+class SpecifiedKinematicConfiguration(KinematicConfiguration):
+    """
+    A kinematic configuration that resolves the pose to a unique robot posture.
+    """
+
+    type: Literal["specified"] = "specified"
+    """
+    Identifies the specified kinematic-configuration variant.
+    """
+
+
+class UnspecifiedKinematicConfiguration(BaseModel):
+    """
+    States explicitly that no kinematic configuration is specified. The planning endpoint
+    determines the posture, e.g., for robots without kinematic configuration support.
+
+    """
+
+    type: Literal["unspecified"] = "unspecified"
+    """
+    Identifies the unspecified kinematic-configuration variant.
+    """
+
+
+AnchoredKinematicConfiguration = TypeAliasType(
+    "AnchoredKinematicConfiguration",
+    Annotated[
+        SpecifiedKinematicConfiguration | UnspecifiedKinematicConfiguration,
+        Field(..., discriminator="type", title="AnchoredKinematicConfiguration"),
+    ],
+)
+"""
+States the arm posture of an `AnchoredPose`. The `type` states whether a kinematic
+configuration is specified, so that no posture is implied by a missing or null value.
+
+"""
+
+
+class AnchoredPose(BaseModel):
+    """
+    A pose that states everything that decides where the robot goes: the frame it is
+    expressed in, the tool it was taught with, and its arm posture. All three are required,
+    and none of them is implied by a missing or null value. It follows its frame if the
+    frame is re-taught. Frame and tool are resolved by name when the pose is planned. The
+    tool default is never the active tool of the motion group.
+
+    A `dataset_frame` reference is only valid for a pose stored in a dataset and names a
+    frame of that dataset (`DatasetFrame`). A `coordinate_system` reference is valid for every
+    pose and names a coordinate system configured on a controller of the cell.
+
+    With a `specified` kinematic configuration, the pose reproduces the same posture. With
+    an `unspecified` one, the planning endpoint determines the posture.
+
+    """
+
+    pose: Pose
+    frame: FrameReference
+    tcp: str = Field(..., min_length=1)
+    """
+    Name of the TCP the pose was taught with, as configured on the motion group.
+    """
+    kinematic_configuration: AnchoredKinematicConfiguration
+
+
 DatasetPoseId = TypeAliasType(
     "DatasetPoseId", Annotated[str, Field(..., examples=["start-position"], pattern="^[A-Za-z][A-Za-z0-9-]*$", title="DatasetPoseId")]
 )
@@ -6562,11 +7009,11 @@ Must start with a letter and may only contain letters, digits, and hyphens.
 """
 
 
-class DatasetPose(ConfiguredPose):
+class DatasetPose(AnchoredPose):
     """
-    A dataset pose is a taught pose that belongs to a dataset. It extends the
-    shared `ConfiguredPose` with dataset-specific fields such as an identifier, human-readable
-    name, timestamps, and metadata.
+    A dataset pose is a pose that belongs to a dataset. It extends `AnchoredPose` with
+    information about the dataset, e.g., identifier, name, timestamps, and metadata.
+    A `dataset_frame` in `frame` names a frame of this dataset.
 
     """
 
@@ -6692,7 +7139,7 @@ class DatasetPoseReference(BaseModel):
     """
     dataset: DatasetId
     dataset_pose: DatasetPoseId
-    resolved_pose: ConfiguredPose | None = None
+    resolved_pose: AnchoredPose | None = None
     resolved_at: AwareDatetime | None = None
     """
     Records when the cached pose was resolved.
@@ -6716,7 +7163,7 @@ class LocalPoseReference(BaseModel):
     """
     Identifies the local pose reference variant.
     """
-    pose_id: str
+    dataset_pose: DatasetPoseId
     """
     Specifies the referenced pose identifier within the enclosing dataset.
     """
@@ -6726,18 +7173,14 @@ class LocalPoseReference(BaseModel):
     """
 
 
-class InlinePoseReference(ConfiguredPose):
+class InlinePose(AnchoredPose):
     """
-    Defines a configured pose inline with an optional tool-center-point override.
+    Defines an `AnchoredPose` inline.
     """
 
     type: Literal["inline_pose"] = "inline_pose"
     """
     Identifies the inline pose-reference variant.
-    """
-    tcp: str | None = None
-    """
-    Specifies the tool-center-point identifier for this target.
     """
     metadata: dict[str, str] | None = None
     """
@@ -6764,8 +7207,7 @@ class JointPositionReference(BaseModel):
 PoseRef = TypeAliasType(
     "PoseRef",
     Annotated[
-        DatasetPoseReference | LocalPoseReference | InlinePoseReference | JointPositionReference,
-        Field(..., discriminator="type", title="PoseRef"),
+        DatasetPoseReference | LocalPoseReference | InlinePose | JointPositionReference, Field(..., discriminator="type", title="PoseRef")
     ],
 )
 """
@@ -7108,20 +7550,245 @@ class MarkerCommand(BaseModel):
     """
 
 
-DatasetFrameId = TypeAliasType(
-    "DatasetFrameId", Annotated[str, Field(..., examples=["tool-frame"], pattern="^[A-Za-z][A-Za-z0-9-]*$", title="DatasetFrameId")]
-)
-"""
-Unique identifier of a frame within a dataset.
-Must start with a letter and may only contain letters, digits, and hyphens.
-
-"""
-
-
 PoseList = TypeAliasType("PoseList", Annotated[list[Pose], Field(..., title="PoseList")])
 """
 Defines a list of Poses.
 """
+
+
+class CommandRoutineErrorCode(Enum):
+    """
+    The kind of an error of the command routines API: a refusal of a request, or a failure of a run while it runs.
+
+    - `InvalidRequest`: the body or a parameter does not match the API.
+    - `InvalidRoutine`: the routine cannot run as given, for example it is not resolved or does not fit its motion group.
+    - `PlanningFailed`: a motion command cannot be planned.
+    - `InvalidPlan`: the plan of a run cannot run as given: it is inconsistent, or the robot controller rejects its
+      trajectory (see `trajectory_error`).
+    - `NotImplemented`: the routine or the plan uses a feature that is not implemented yet.
+    - `NotFound`: the cell, the controller, the motion group or the run does not exist.
+    - `Conflict`: the motion group executes another run, is in use or not at the start of the plan's trajectory, a run
+      writes an output the plan writes, or the controller reports an emergency stop or another safety stop.
+    - `Unreachable`: the motion planner or the robot controller could not be reached.
+    - `ExecutionFailed`: the run was started and failed while executing.
+
+    """
+
+    INVALID_REQUEST = "InvalidRequest"
+    INVALID_ROUTINE = "InvalidRoutine"
+    PLANNING_FAILED = "PlanningFailed"
+    INVALID_PLAN = "InvalidPlan"
+    NOT_IMPLEMENTED = "NotImplemented"
+    NOT_FOUND = "NotFound"
+    CONFLICT = "Conflict"
+    UNREACHABLE = "Unreachable"
+    EXECUTION_FAILED = "ExecutionFailed"
+
+
+class CommandRoutineFailureCause(Enum):
+    """
+    Why a started run failed, for a failure with the `code` `ExecutionFailed`.
+
+    - `TimeoutExpired`: the `timeout` of a synchronous start expired before the run ended.
+    - `ClientDisconnected`: the client of a synchronous start disconnected before the response.
+    - `EmergencyStop`: the controller reported an emergency stop or another safety stop.
+    - `MotionFailed`: the motion did not complete: the controller reported an error, the robot stopped before its
+      target, or the connection to the controller was lost.
+    - `IOWaitTimedOut`: the condition of a `wait_for_io` command was not met within its `timeout_ms`.
+    - `IOFailed`: reading or writing an input or output failed, for example because it does not exist.
+    - `ServiceStopped`: the service stopped while the run was executing.
+
+    The list of causes is closed. While this API is experimental, more causes may be added; such an addition is a
+    breaking change that requires clients to upgrade, as generated clients reject a cause they do not know.
+
+    """
+
+    TIMEOUT_EXPIRED = "TimeoutExpired"
+    CLIENT_DISCONNECTED = "ClientDisconnected"
+    EMERGENCY_STOP = "EmergencyStop"
+    MOTION_FAILED = "MotionFailed"
+    IO_WAIT_TIMED_OUT = "IOWaitTimedOut"
+    IO_FAILED = "IOFailed"
+    SERVICE_STOPPED = "ServiceStopped"
+
+
+class CommandRoutineFailure(BaseModel):
+    """
+    Every error of the command routines API: why a request is refused, and why a run failed.
+    Besides the readable `message`, the failure names the command it is about, and when a motion cannot be planned,
+    what the motion planner reports: its feedback, where on the trajectory it failed, and the trajectory up to
+    there, so the reachable part can be drawn. When the robot controller rejects the trajectory of a plan, the failure
+    carries what the controller reports.
+
+    """
+
+    code: CommandRoutineErrorCode
+    cause: CommandRoutineFailureCause | None = None
+    """
+    Why the run failed, so a client can tell the causes apart without reading `message`.
+    Set for the `code` `ExecutionFailed`.
+
+    """
+    message: str
+    """
+    The readable cause, naming the command and its index when it is about one.
+    """
+    command_index: int | None = Field(None, ge=0)
+    """
+    The index in `commands` of the routine of the command the error is about, if it is about one.
+    """
+    error_feedback: (
+        FeedbackDirectionConstraintNoSolutionExists
+        | FeedbackDirectionConstraintNotMet
+        | FeedbackDirectionConstraintNotNormalized
+        | FeedbackOutOfWorkspace
+        | FeedbackNoSolutionInCurrentConfiguration
+        | FeedbackSingularity
+        | FeedbackJointLimitExceeded
+        | FeedbackCollision
+        | FeedbackInvalidNanValue
+        | FeedbackInvalidDof
+        | FeedbackTorqueExceeded
+        | FeedbackCommandsMissing
+        | FeedbackStartJointsMissing
+        | FeedbackCubicSplineIsNotIncreasing
+        | FeedbackCubicSplineNotAtStartPose
+        | FeedbackInvalidSamplingTime
+        | ErrorMaxIterationsExceeded
+        | None
+    ) = Field(None, discriminator="error_feedback_name")
+    """
+    What the motion planner reports when a motion command cannot be planned.
+    """
+    trajectory_error: AddTrajectoryError | None = None
+    """
+    What the robot controller reports when it rejects the trajectory of a plan: the kind of the error, for example
+    a joint limit, a collision or a torque that would be exceeded, and where on the trajectory it occurs.
+    Set for the `code` `InvalidPlan` when the controller rejects the trajectory.
+
+    """
+    error_location_on_trajectory: Location | None = None
+    """
+    Where on the routine's trajectory planning failed, where the robot controller rejects the trajectory of a plan,
+    or, for a failed run, where the robot stopped, on the scale of `PlanCommandRoutineResponse`: location `n` is the
+    start of the `n`-th motion command. Set when a motion command cannot be planned, is rejected by the controller,
+    or fails while it runs.
+
+    """
+    joint_trajectory: JointTrajectory | None = None
+    """
+    The trajectory from the routine's start joint position up to `error_location_on_trajectory`, on the same
+    location scale. Set when a motion command cannot be planned or fails while it runs; for a planning failure it
+    ends at the start of that motion when the planner returns no partial trajectory. Absent when the first motion
+    of the routine cannot be planned and the planner returns no partial trajectory: nothing was planned to draw.
+
+    """
+
+
+class CommandRoutineRunState(Enum):
+    """
+    The lifecycle state of a command routine run. The states match the states of a program run, and `PAUSED`.
+
+    - `PREPARING`: the run is getting ready to execute its first command: its start is checked, or it was accepted.
+    - `RUNNING`: the run is executing, from its first command to its last, see `current_command_index`.
+      This covers the whole execution: while the robot moves, while outputs are set, and while the run waits on a
+      `wait_for_io`, `wait_for_time` or `pause_on_io` command. Waiting on a command is not a separate state.
+    - `PAUSED`: reserved, not reported yet: the run is held, not by one of its commands but until it is resumed, and
+      continues from where it is. A client handles it as a state that is not final.
+    - `COMPLETED`: the run executed to the end.
+    - `FAILED`: the run ended with an error, see `error`. Besides a failing command or an emergency stop, a
+      synchronous start fails its run when its `timeout` expires or when its client disconnects before the
+      response.
+    - `STOPPED`: the run was stopped with [stopCommandRoutineRun](#/operations/stopCommandRoutineRun).
+
+    `COMPLETED`, `FAILED` and `STOPPED` are final.
+
+    """
+
+    PREPARING = "PREPARING"
+    RUNNING = "RUNNING"
+    PAUSED = "PAUSED"
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
+    STOPPED = "STOPPED"
+
+
+class CommandRoutineRun(BaseModel):
+    """
+    A run: one execution of a command routine plan on a controller, and its state.
+
+    """
+
+    run: str
+    """
+    Unique identifier of this run
+
+    """
+    controller: str
+    """
+    Unique identifier of the controller that executes the run.
+    """
+    command_routine: CommandRoutineId
+    """
+    The identifier of the command routine the controller executes, as given in its `command_routine`.
+    """
+    dataset: DatasetId | None = None
+    """
+    The dataset the routine belongs to, as given in its `dataset`. Absent for a routine without one.
+    """
+    motion_group: MotionGroupReference | None = None
+    """
+    The motion group the routine moves. Absent for an I/O-only routine.
+    """
+    state: CommandRoutineRunState
+    current_command_index: int | None = Field(None, ge=0)
+    """
+    The index in `commands` of the routine of the command the controller is executing or waiting on.
+    It steps through every command, not only the motions. A command the robot passes without stopping is the
+    current command for the moment the robot passes it: an output or a marker between two motions, a command
+    with an `at` trigger, and a `pause_on_io` where it arms. Follow the run on NATS to see each of them.
+    Set once the run is `RUNNING`. In a final state, it is the command the run was at when it ended: the
+    command that failed for `FAILED`, the command it was stopped at for `STOPPED`.
+
+    """
+    current_location: Location | None = None
+    """
+    Where the robot is on the routine's trajectory, on the scale `planCommandRoutine` returns: location `n` is the
+    start of the `n`-th motion command. Updated while the robot moves, at most every 100 ms, and kept while it
+    waits. Set once the robot has moved; never for an I/O-only routine.
+    In a final state, it is where the robot was when the run ended.
+
+    """
+    created_at: AwareDatetime
+    """
+    When the run was accepted (`PREPARING`), in RFC3339 format.
+    """
+    started_at: AwareDatetime | None = None
+    """
+    When the run started executing its first command (`RUNNING`), in RFC3339 format.
+    """
+    ended_at: AwareDatetime | None = None
+    """
+    When the run reached its final state (`COMPLETED`, `FAILED` or `STOPPED`), in RFC3339 format.
+    """
+    error: CommandRoutineFailure | None = None
+    """
+    Why the run failed, with the command it failed at and where on the trajectory the robot stopped.
+    Only set in the state `FAILED`.
+
+    """
+
+
+class CommandRoutineRunList(BaseModel):
+    """
+    The command routine runs of every controller of a cell.
+
+    """
+
+    runs: list[CommandRoutineRun]
+    """
+    The runs, in no particular order.
+    """
 
 
 class BusIODescription(BaseModel):
@@ -7707,7 +8374,7 @@ class CommandRoutine(BaseModel):
     """
     tcp: str | None = None
     """
-    Specifies the routine-level tool-center-point identifier. It is absent when no motion group context exists.
+    Specifies the routine-level TCP identifier. It is absent when no motion group context exists.
     """
     start_joint_position: DoubleArray | None = None
     """
@@ -7777,4 +8444,162 @@ class GetDatasetResponse(Dataset):
     command_routines: list[CommandRoutine]
     """
     Contains the command routines that belong to this dataset.
+    """
+
+
+class PlanCommandRoutineRequest(BaseModel):
+    """
+    A resolved command routine to plan, and the controller to plan it for.
+    """
+
+    command_routine: CommandRoutine
+    controller: str | None = None
+    """
+    Unique identifier of the controller in the cell that the routine is planned for.
+    The service takes the controller only from this field; it never derives it from a motion group identifier.
+
+    - A motion routine requires it: the routine's `motion_group` is a motion group of this controller.
+      A routine always runs on its own `motion_group`; to run it on another motion group, change the routine.
+    - An I/O-only routine, whose `motion_group_setup` is `null`, addresses the `CONTROLLER` inputs and outputs
+      of this controller. Without it, an I/O-only routine can only use `BUS_IO` inputs and outputs.
+
+    The controller must exist in the cell.
+
+    """
+
+
+class CommandRoutinePlanCommand(BaseModel):
+    """
+    A command of the routine, placed on the planned trajectory. The `n`-th entry of the plan's `commands` is the
+    `n`-th command of the routine's `commands`.
+
+    """
+
+    location: Location
+    """
+    Where on `joint_trajectory` the command happens:
+
+    - A motion command starts at the integer location `n`, the number of motion commands before it, and moves
+      the robot to location `n + 1`.
+    - Any other command without an `at` trigger is at the boundary of its place in the sequence: the number of
+      motion commands before it.
+    - Any other command with an `at` trigger is where the trigger resolves to.
+
+    A `pause_on_io` applies from this location to the end of the trajectory. Every command of an I/O-only routine
+    is at location `0`. Commands that are not motions and are at the same location happen in the order of
+    `commands`; at the location where a motion starts, they happen before it moves.
+
+    A run uses this location, not the command's `at`. It rejects a motion command at another location than the
+    number of motion commands before it.
+
+    """
+    command: Command
+    """
+    The command as authored in the routine. Its `at` trigger, if any, is kept for display; `location` is where
+    the command happens.
+
+    """
+    tcp: str | None = None
+    """
+    Only for a motion command: unique identifier of the TCP the robot moves with along this motion, the TCP the
+    routine's poses were taught with, else the routine's `tcp`. Absent for a routine without any TCP (joint
+    targets only, no `tcp`). All motions of a plan have the same TCP for now; motions with different TCPs are not
+    implemented yet.
+
+    """
+    generated_path: list[MotionCommand] | None = Field(None, min_length=1)
+    """
+    Only for a motion command whose path the planner generates: the motion commands the planner generated, as
+    [planCollisionFree](#/operations/planCollisionFree) returns them. Absent for a motion along an explicit path.
+    The last one ends at the target of the motion. Of the `k` generated commands of the motion at location `n`,
+    the `j`-th runs from location `n + j/k` to location `n + (j + 1)/k` on `joint_trajectory`.
+
+    For display only: a run executes `joint_trajectory` and ignores this field on any command.
+
+    """
+
+
+class PlanCommandRoutineResponse(BaseModel):
+    """
+    The executable plan of a resolved command routine: the trajectory and where each command of the routine happens
+    on it. What is drawn is what runs: send the plan as it is to
+    [startCommandRoutineRun](#/operations/startCommandRoutineRun), which executes it without planning
+    again.
+    The routine itself is not returned: the caller sent it.
+
+    """
+
+    command_routine: CommandRoutineId
+    """
+    The identifier of the planned routine, as given in its `command_routine`.
+    """
+    dataset: DatasetId | None = None
+    """
+    The dataset of the planned routine. Absent for a routine without one.
+    """
+    motion_group: MotionGroupReference | None = None
+    """
+    The motion group the routine was planned for: the routine's `motion_group`.
+    Absent for an I/O-only routine, whose `motion_group_setup` is `null`.
+
+    """
+    joint_trajectory: JointTrajectory | None = None
+    """
+    The trajectory through all motion commands of the routine, starting at its start joint position.
+    Location `n` on the trajectory is the start of the `n`-th motion command, see `commands`.
+    Absent for an I/O-only routine.
+
+    Its `times` cover the motion only. Where the robot stands for a wait (see planCommandRoutine), a run takes
+    longer than `times` says: at a `wait_for_time` by its `duration_ms`, at a `wait_for_io` until its condition is
+    `true`, at most its `timeout_ms` if it has one. Where a wait with an `at` trigger stops the robot on its path,
+    the planned trajectory does not slow down; the robot brakes to that location and accelerates again, which
+    `times` does not include either. A `pause_on_io` adds the time its condition holds.
+
+    """
+    commands: list[CommandRoutinePlanCommand]
+    """
+    Every command of the routine, in the order of the routine's `commands`, with the location where it happens
+    on `joint_trajectory`: the `n`-th entry is the `n`-th command of the routine. The `n`-th motion command is at
+    location `n` and moves the robot from location `n` to location `n + 1`.
+
+    """
+
+
+class StartCommandRoutineRunRequest(BaseModel):
+    """
+    A plan to run on the controller of the path: the response of [planCommandRoutine](#/operations/planCommandRoutine),
+    sent as it is. The run executes the plan as given and never plans again; fields the run does not know are ignored.
+
+    `motion_group` says which motion group of the controller the plan moves. It may name another motion group than the
+    plan was made for: the caller is responsible that the plan fits the robot it runs on.
+
+    """
+
+    command_routine: CommandRoutineId
+    """
+    The identifier of the planned routine; the run names it.
+    """
+    dataset: DatasetId | None = None
+    """
+    The dataset of the planned routine; the run names it. Absent for a routine without one.
+    """
+    motion_group: MotionGroupReference | None = None
+    """
+    The motion group of the controller that the plan moves. Required for a plan with motions; an I/O-only plan has
+    none. The motion group must exist on the controller.
+
+    """
+    joint_trajectory: JointTrajectory | None = None
+    """
+    The trajectory the robot moves along, as planned. It runs from location `0` to location `n`, the number of
+    motion commands in `commands`. Its `times` cover the motion only, not the waits; see `PlanCommandRoutineResponse`.
+    Required for a plan with motions; an I/O-only plan has none.
+
+    """
+    commands: list[CommandRoutinePlanCommand]
+    """
+    Every command of the routine, in its order, with the location where it happens on `joint_trajectory`: the
+    `n`-th motion command is at location `n` and moves the robot from location `n` to location `n + 1`. A plan
+    without motion commands is I/O-only; its `CONTROLLER` inputs and outputs are those of the controller.
+
     """

@@ -1,16 +1,19 @@
 use std::{
     collections::{BTreeMap, HashMap},
-    path::PathBuf,
-    time::SystemTime,
+    io::Write,
+    path::{Path, PathBuf},
+    time::{Instant, SystemTime},
 };
 
+use base64::prelude::{BASE64_STANDARD, Engine as _};
 use clap::Args;
-use dora_core::descriptor::Descriptor;
+use dora_core::descriptor::{Descriptor, DescriptorExt, Node};
 use dora_message::{
     common::Timestamped,
     coordinator_to_cli::DataflowIdAndName,
     daemon_to_daemon::InterDaemonEvent,
     id::{DataId, NodeId},
+    metadata::strip_internal_parameters,
 };
 use dora_recording::{RecordEntry, RecordingHeader, RecordingWriter};
 use eyre::{Context, bail};
@@ -19,8 +22,8 @@ use crate::command::{Executable, Run, default_tracing, topic::selector::public_t
 
 /// Wall-clock nanoseconds since the Unix epoch, falling back to `0` when the
 /// clock is set before 1970 (e.g. an embedded target booting with an unset RTC
-/// before NTP sync) rather than panicking. Using the same fallback for both the
-/// recording base and each entry keeps `timestamp_offset_nanos` consistent.
+/// before NTP sync) rather than panicking. Only the header's `start_nanos`
+/// uses it; entry offsets are measured on the monotonic clock instead.
 fn epoch_nanos() -> u64 {
     SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
@@ -89,7 +92,7 @@ pub struct Record {
     ///
     /// How much slack each recorded topic gets before the oldest messages are
     /// dropped. Raise it to ride out longer write stalls; peak memory is about
-    /// `2 x queue_size x payload size` per topic. Dropped messages are reported
+    /// `queue_size x payload size` per topic. Dropped messages are reported
     /// when the run ends. See the `dora record` section of docs/cli.md before
     /// raising it for large frames.
     ///
@@ -151,6 +154,35 @@ fn parse_ws_topics(topics: &[(String, String)]) -> eyre::Result<Vec<(NodeId, Dat
             ))
         })
         .collect()
+}
+
+/// The dataflow in `yaml_bytes` with its `module:` nodes expanded, or `None`
+/// when it has none.
+///
+/// A module node declares no `outputs` of its own: its nodes, and their ids
+/// (`<module>.<inner>`), exist only after expansion, which is also what the
+/// daemon runs. Discovering outputs on the raw YAML would silently leave every
+/// module's traffic out of the recording.
+fn expand_modules_for_record(
+    file: &Path,
+    descriptor: &serde_yaml::Value,
+    yaml_bytes: &[u8],
+) -> eyre::Result<Option<Descriptor>> {
+    let has_modules = descriptor
+        .get("nodes")
+        .and_then(|v| v.as_sequence())
+        .is_some_and(|nodes| {
+            nodes
+                .iter()
+                .any(|n| n.get("module").is_some_and(|m| !m.is_null()))
+        });
+    if !has_modules {
+        return Ok(None);
+    }
+    Descriptor::parse(yaml_bytes.to_vec())?
+        .expand(crate::common::working_dir_or_parent(None, file))
+        .context("failed to expand modules")
+        .map(Some)
 }
 
 /// Discover all `(node_id, output_id)` pairs from a parsed descriptor YAML.
@@ -313,13 +345,108 @@ fn build_record_inputs(topic_map: &BTreeMap<&str, &str>, queue_size: u64) -> ser
     inputs
 }
 
+/// The record node's `env:` entries that carry the original descriptor.
+///
+/// Every `env:` value goes through `$VAR` expansion each time the
+/// descriptor is parsed (by the CLI, then again by the daemon), so the raw
+/// YAML must not travel as one: a `$NAME` anywhere in it, even in a
+/// comment, failed `dora record` when unset, and was substituted otherwise,
+/// writing e.g. the value of an `${API_TOKEN}` reference into the
+/// recording's header. [`dora_recording::DESCRIPTOR_ENV`] carries it
+/// compressed and base64-encoded instead.
+///
+/// With `legacy`, the raw [`dora_recording::LEGACY_DESCRIPTOR_ENV`] is set as
+/// well when expansion cannot touch it (valid UTF-8 without `$`), because
+/// `dora record` reuses whatever `dora-record-node` it finds, and one from
+/// before the encoded variable reads only the raw one.
+fn descriptor_env(yaml: &[u8], legacy: bool) -> eyre::Result<Vec<(String, String)>> {
+    let mut deflate = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::best());
+    deflate
+        .write_all(yaml)
+        .and_then(|()| deflate.try_finish())
+        .wrap_err("failed to compress the descriptor")?;
+    let encoded = BASE64_STANDARD.encode(deflate.get_ref());
+    let mut env = vec![(dora_recording::DESCRIPTOR_ENV.to_string(), encoded)];
+    if legacy
+        && let Ok(text) = std::str::from_utf8(yaml)
+        && !text.contains('$')
+    {
+        env.push((
+            dora_recording::LEGACY_DESCRIPTOR_ENV.to_string(),
+            text.to_string(),
+        ));
+    }
+    Ok(env)
+}
+
+/// Linux's `MAX_ARG_STRLEN`: the longest single `NAME=value` env entry.
+///
+/// The daemon hands every node the whole submitted descriptor, this
+/// record node's `env:` included, in one `DORA_NODE_CONFIG` entry, so the
+/// submitted YAML must stay below it.
+const MAX_ENV_ENTRY_LEN: usize = 128 * 1024;
+/// Room left in `DORA_NODE_CONFIG` for the node config's other fields before
+/// the raw legacy copy is dropped to make space.
+const NODE_CONFIG_HEADROOM: usize = 16 * 1024;
+
+/// `descriptor` with `record_node` appended, as YAML, with the
+/// descriptor's env entries for the record node (see [`descriptor_env`]).
+///
+/// The raw legacy copy is left out when it would push the result near
+/// [`MAX_ENV_ENTRY_LEN`]. On Linux, a result over that limit is refused,
+/// since every node's spawn would otherwise fail with a bare `E2BIG`.
+fn descriptor_with_record_node(
+    descriptor: serde_yaml::Value,
+    record_node: serde_yaml::Mapping,
+    yaml: &[u8],
+) -> eyre::Result<String> {
+    let build = |legacy: bool| -> eyre::Result<String> {
+        let mut record_node = record_node.clone();
+        let env = record_node
+            .entry(serde_yaml::Value::String("env".to_string()))
+            .or_insert_with(|| serde_yaml::Value::Mapping(Default::default()))
+            .as_mapping_mut()
+            .ok_or_else(|| eyre::eyre!("record node `env` is not a mapping"))?;
+        for (key, value) in descriptor_env(yaml, legacy)? {
+            env.insert(
+                serde_yaml::Value::String(key),
+                serde_yaml::Value::String(value),
+            );
+        }
+        let mut descriptor = descriptor.clone();
+        descriptor
+            .get_mut("nodes")
+            .and_then(|v| v.as_sequence_mut())
+            .ok_or_else(|| eyre::eyre!("descriptor has no nodes array"))?
+            .push(serde_yaml::Value::Mapping(record_node));
+        serde_yaml::to_string(&descriptor).wrap_err("failed to serialize modified descriptor")
+    };
+    let mut modified = build(true)?;
+    if modified.len() + NODE_CONFIG_HEADROOM > MAX_ENV_ENTRY_LEN {
+        modified = build(false)?;
+    }
+    if cfg!(target_os = "linux") && modified.len() > MAX_ENV_ENTRY_LEN {
+        eyre::bail!(
+            "the dataflow is too large for `dora record`: with the record node \
+             added, its descriptor is {} bytes, and the daemon passes it to \
+             every node in one environment variable, which Linux limits to \
+             {MAX_ENV_ENTRY_LEN} bytes",
+            modified.len(),
+        );
+    }
+    Ok(modified)
+}
+
 fn run_record(args: Record) -> eyre::Result<()> {
     let yaml_bytes =
         std::fs::read(&args.file).wrap_err_with(|| format!("failed to read {}", args.file))?;
-    let mut descriptor: serde_yaml::Value =
+    let descriptor: serde_yaml::Value =
         serde_yaml::from_slice(&yaml_bytes).wrap_err("failed to parse descriptor YAML")?;
 
-    let all_outputs = discover_descriptor_outputs(&descriptor)?;
+    let expanded = expand_modules_for_record(Path::new(&args.file), &descriptor, &yaml_bytes)?
+        .map(|d| serde_yaml::to_value(&d).context("failed to serialize expanded dataflow"))
+        .transpose()?;
+    let all_outputs = discover_descriptor_outputs(expanded.as_ref().unwrap_or(&descriptor))?;
     let mut all_topics: BTreeMap<String, String> = BTreeMap::new();
     for (node_id, output_id) in &all_outputs {
         let topic = format!("{node_id}/{output_id}");
@@ -384,10 +511,6 @@ fn run_record(args: Record) -> eyre::Result<()> {
         serde_yaml::Value::String("DORA_RECORD_TOPICS".to_string()),
         serde_yaml::Value::String(topics_json),
     );
-    env_mapping.insert(
-        serde_yaml::Value::String("DORA_RECORD_DESCRIPTOR".to_string()),
-        serde_yaml::Value::String(String::from_utf8_lossy(&yaml_bytes).to_string()),
-    );
 
     // Build the record node YAML entry
     let mut record_node = serde_yaml::Mapping::new();
@@ -408,15 +531,7 @@ fn run_record(args: Record) -> eyre::Result<()> {
         serde_yaml::Value::Mapping(env_mapping),
     );
 
-    // Append record node to descriptor
-    let nodes_mut = descriptor
-        .get_mut("nodes")
-        .and_then(|v| v.as_sequence_mut())
-        .ok_or_else(|| eyre::eyre!("descriptor has no nodes array"))?;
-    nodes_mut.push(serde_yaml::Value::Mapping(record_node));
-
-    let modified_yaml =
-        serde_yaml::to_string(&descriptor).wrap_err("failed to serialize modified descriptor")?;
+    let modified_yaml = descriptor_with_record_node(descriptor, record_node, &yaml_bytes)?;
 
     // If --output-yaml, just write and exit
     if let Some(yaml_output_path) = args.output_yaml {
@@ -484,6 +599,20 @@ fn run_record_proxy(args: Record) -> eyre::Result<()> {
     // `--proxy` needs to work, and a descriptor that fails the typed parse
     // should still record -- just without the translation.
     let typed_descriptor: Option<Descriptor> = serde_yaml::from_slice(&yaml_bytes).ok();
+
+    // The nodes that actually run, with any modules expanded, so module
+    // outputs are both subscribed to and translated. Non-fatal like the typed
+    // parse: without the module files at hand, still record the plain nodes.
+    let expanded = expand_modules_for_record(Path::new(&args.file), &descriptor, &yaml_bytes)
+        .and_then(|d| d.map(|d| Ok((serde_yaml::to_value(&d)?, d))).transpose());
+    let (descriptor, typed_descriptor) = match expanded {
+        Ok(Some((yaml, typed))) => (yaml, Some(typed)),
+        Ok(None) => (descriptor, typed_descriptor),
+        Err(e) => {
+            tracing::warn!("recording without module outputs: {e:#}");
+            (descriptor, typed_descriptor)
+        }
+    };
 
     let all_topics = discover_descriptor_outputs(&descriptor)?;
 
@@ -577,12 +706,18 @@ fn run_record_proxy(args: Record) -> eyre::Result<()> {
 
     // Subscribe to topics via WS
     let ws_topics = parse_ws_topics(&topics)?;
-    let (_subscription_id, data_rx) = session.subscribe_topics(dataflow_id, ws_topics)?;
+    let (_subscription_id, data_rx) = session.subscribe_topics(
+        dataflow_id,
+        ws_topics,
+        crate::ws_client::TopicBufferLimits::RECORD,
+    )?;
 
     // Set up recording writer. `duration_since(UNIX_EPOCH)` errors when the
     // wall clock is set before 1970; `epoch_nanos` falls back to a zero base
     // rather than panicking the recorder (see its doc).
     let start_nanos = epoch_nanos();
+    // Monotonic base for entry offsets (see `dora_recording::offset_since`).
+    let start = Instant::now();
 
     let header = RecordingHeader {
         version: dora_recording::FORMAT_VERSION,
@@ -643,9 +778,10 @@ fn run_record_proxy(args: Record) -> eyre::Result<()> {
 
     let mut msg_count: u64 = 0;
     // Whether the stream ended on its own rather than because we asked it to.
-    // The coordinator evicts a subscriber that has timed out 100 consecutive
-    // times, and the CLI sees that as a bare `Disconnected` — indistinguishable
-    // from a clean finish unless we keep track (#3282).
+    // The coordinator closes a subscriber that takes no frame for 10 s
+    // (`MAX_TOPIC_SUBSCRIBER_STALL`), and the CLI sees that as a bare
+    // `Disconnected` — indistinguishable from a clean finish unless we keep
+    // track (#3282).
     let mut ended_unexpectedly = false;
     loop {
         // Check for Ctrl-C
@@ -662,28 +798,12 @@ fn run_record_proxy(args: Record) -> eyre::Result<()> {
                     Err(_) => continue,
                 };
 
-                // The daemon reports the *wire* output id, which for a single
-                // `operator:` node is `op/image` where the descriptor (and
-                // `replay_node_outputs`) call it `image`. Rewrite it to the
-                // public id in both the entry index and the embedded event, so
-                // a `--proxy` recording is shaped exactly like one from the
-                // record node -- which stores the bare `source_output` in both
-                // places. Left as-is, replay declares `outputs: [image]` and
-                // then calls `send_output("op/image", ..)`; `validate_output`
-                // rejects it, `send_output` still returns `Ok(())`, and every
-                // message is dropped with a single warning (dora-rs/dora#2893).
-                let (node_id, output_id) = match &mut event.inner {
-                    InterDaemonEvent::Output {
-                        node_id, output_id, ..
-                    } => {
-                        if let Some(node) = nodes.get(node_id) {
-                            *output_id = public_topic_output_id(node, output_id);
-                        }
-                        (node_id.to_string(), output_id.to_string())
-                    }
-                    InterDaemonEvent::OutputClosed { .. } => continue,
-                    // `InterDaemonEvent` is `#[non_exhaustive]`: skip events this build predates.
-                    _ => continue,
+                // Rewrite the event in place so a `--proxy` recording is
+                // shaped exactly like one from the record node, which stores
+                // the bare `source_output` in both the entry and the event.
+                let Some((node_id, output_id)) = prepare_proxy_event(&mut event.inner, &nodes)
+                else {
+                    continue;
                 };
 
                 // Re-serialize rather than storing `payload`: the id inside the
@@ -697,12 +817,10 @@ fn run_record_proxy(args: Record) -> eyre::Result<()> {
                     }
                 };
 
-                let now_nanos = epoch_nanos();
-
                 let entry = RecordEntry {
                     node_id,
                     output_id,
-                    timestamp_offset_nanos: now_nanos.saturating_sub(start_nanos),
+                    timestamp_offset_nanos: dora_recording::offset_since(start),
                     event_bytes,
                 };
                 writer.write_entry(&entry)?;
@@ -733,15 +851,24 @@ fn run_record_proxy(args: Record) -> eyre::Result<()> {
     writer.flush()?;
 
     let footer = writer.finish()?;
-    // Proxy mode has no drop accounting of its own — the frames it can lose are
-    // discarded in the coordinator and the daemon, which never report a count
-    // back over the WebSocket. So say what happened rather than asserting a
-    // completeness this path cannot measure (#3282).
+    // Proxy mode cannot count every loss — frames are also discarded in the
+    // coordinator and the daemon, which never report a count back over the
+    // WebSocket. So say what happened rather than asserting a completeness this
+    // path cannot measure (#3282). The frames this CLI dropped itself, because
+    // writing fell behind the stream, are counted and reported below.
     if ended_unexpectedly {
         eprintln!(
             "Recording ended: the data stream closed before the recording was stopped. \
              Messages may be missing — the coordinator drops frames for a subscriber it \
-             cannot keep up with, and evicts it after 100 consecutive timeouts."
+             cannot keep up with as soon as its queue is full, and closes it after 10 \
+             seconds without accepting any frame."
+        );
+    }
+    let dropped = data_rx.dropped();
+    if dropped > 0 {
+        eprintln!(
+            "Recording is missing {dropped} messages: they arrived faster than they \
+             could be written and were dropped."
         );
     }
     eprintln!(
@@ -814,6 +941,42 @@ fn select_dataflow(
     })
 }
 
+/// Shape a debug-topic frame received by `dora record --proxy` like an event
+/// recorded by the record node, returning its `(node_id, output_id)` entry key,
+/// or `None` for an event that isn't an output.
+///
+/// - The daemon reports the *wire* output id, which for a single `operator:`
+///   node is `op/image` where the descriptor (and `replay_node_outputs`) call it
+///   `image`. Rewrite it to the public id, so replay declares and sends the same
+///   id. Left as-is, `send_output("op/image", ..)` is rejected by
+///   `validate_output` and every message is dropped (dora-rs/dora#2893).
+/// - Drop internal parameters, notably the daemon's `_wire_size` stamp. It
+///   exists only for `dora topic info`'s bandwidth accounting on the debug
+///   path; stored in the recording, replay would forward it into every
+///   downstream node's input metadata.
+fn prepare_proxy_event(
+    event: &mut InterDaemonEvent,
+    nodes: &HashMap<NodeId, &Node>,
+) -> Option<(String, String)> {
+    match event {
+        InterDaemonEvent::Output {
+            node_id,
+            output_id,
+            metadata,
+            ..
+        } => {
+            if let Some(node) = nodes.get(node_id) {
+                *output_id = public_topic_output_id(node, output_id);
+            }
+            strip_internal_parameters(&mut metadata.parameters);
+            Some((node_id.to_string(), output_id.to_string()))
+        }
+        // `OutputClosed`, and (`InterDaemonEvent` is `#[non_exhaustive]`)
+        // events this build predates.
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -837,6 +1000,37 @@ mod tests {
         assert_eq!(parsed[0].1.to_string(), "op/out");
     }
 
+    #[test]
+    fn proxy_event_drops_the_debug_wire_size_stamp() {
+        use dora_message::metadata::{Metadata, MetadataParameters, Parameter, WIRE_SIZE};
+
+        // The daemon stamps `_wire_size` on every debug frame for `dora topic
+        // info`. A proxy recording must not keep it: replay would forward it
+        // into every downstream node's input metadata.
+        let mut parameters = MetadataParameters::default();
+        parameters.insert(WIRE_SIZE.to_string(), Parameter::Integer(42));
+        parameters.insert("user_key".to_string(), Parameter::Integer(7));
+        let mut event = InterDaemonEvent::Output {
+            dataflow_id: Uuid::new_v4(),
+            node_id: "camera".parse().unwrap(),
+            output_id: "image".parse().unwrap(),
+            metadata: Metadata::from_parameters(
+                dora_message::uhlc::HLC::default().new_timestamp(),
+                parameters,
+            ),
+            data: None,
+        };
+
+        let key = prepare_proxy_event(&mut event, &HashMap::new());
+
+        assert_eq!(key, Some(("camera".to_string(), "image".to_string())));
+        let InterDaemonEvent::Output { metadata, .. } = event else {
+            unreachable!()
+        };
+        assert!(!metadata.parameters.contains_key(WIRE_SIZE));
+        assert!(metadata.parameters.contains_key("user_key"));
+    }
+
     fn discovered_topics(yaml: &str) -> Vec<String> {
         let descriptor: serde_yaml::Value = serde_yaml::from_str(yaml).unwrap();
         discover_descriptor_outputs(&descriptor)
@@ -844,6 +1038,175 @@ mod tests {
             .into_iter()
             .map(|(node, output)| format!("{node}/{output}"))
             .collect()
+    }
+
+    /// A `module:` node declares no outputs; its nodes exist only after
+    /// expansion. `dora record` must discover those, under the ids the daemon
+    /// runs them as, next to the plain nodes'.
+    #[test]
+    fn module_outputs_are_discovered_after_expansion() {
+        let dir = tempfile::tempdir().unwrap();
+        let modules = dir.path().join("modules");
+        std::fs::create_dir(&modules).unwrap();
+        std::fs::write(
+            modules.join("m.yml"),
+            "module:\n  name: m\n  outputs: [out]\nnodes:\n  \
+             - id: inner\n    path: inner.py\n    outputs:\n      - out\n",
+        )
+        .unwrap();
+        let dataflow = dir.path().join("dataflow.yml");
+        let yaml = "nodes:\n  - id: src\n    path: src.py\n    outputs:\n      - value\n  \
+                    - id: pipe\n    module: modules/m.yml\n";
+        std::fs::write(&dataflow, yaml).unwrap();
+        let raw: serde_yaml::Value = serde_yaml::from_str(yaml).unwrap();
+
+        let expanded = expand_modules_for_record(&dataflow, &raw, yaml.as_bytes())
+            .unwrap()
+            .expect("a dataflow with a module node is expanded");
+        let mut topics: Vec<String> =
+            discover_descriptor_outputs(&serde_yaml::to_value(&expanded).unwrap())
+                .unwrap()
+                .into_iter()
+                .map(|(node, output)| format!("{node}/{output}"))
+                .collect();
+        topics.sort();
+        assert_eq!(topics, ["pipe.inner/out", "src/value"]);
+    }
+
+    #[test]
+    fn a_dataflow_without_modules_is_not_expanded() {
+        let yaml = "nodes:\n  - id: src\n    path: src.py\n    module: ~\n";
+        let raw: serde_yaml::Value = serde_yaml::from_str(yaml).unwrap();
+        assert!(
+            expand_modules_for_record(Path::new("does-not-exist.yml"), &raw, yaml.as_bytes())
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    /// Parse `descriptor_env`'s entries the way the daemon does, `$VAR`
+    /// expansion included.
+    fn expanded_descriptor_env(yaml: &[u8]) -> BTreeMap<String, String> {
+        let env = serde_yaml::Mapping::from_iter(
+            descriptor_env(yaml, true)
+                .unwrap()
+                .into_iter()
+                .map(|(k, v)| (serde_yaml::Value::String(k), serde_yaml::Value::String(v))),
+        );
+        let parsed: BTreeMap<String, dora_message::descriptor::EnvValue> =
+            serde_yaml::from_value(serde_yaml::Value::Mapping(env))
+                .expect("the descriptor env entries must parse as env values");
+        parsed
+            .into_iter()
+            .map(|(k, v)| (k, v.to_string()))
+            .collect()
+    }
+
+    /// The descriptor reaches the record node through `env:` values, which
+    /// are `$VAR`-expanded on every parse. The encoded one must survive that
+    /// unchanged, whatever `$` references the YAML contains, and the raw one
+    /// must then be left out.
+    #[test]
+    fn descriptor_env_value_survives_env_expansion() {
+        let yaml = b"# set $DORA_TEST_SURELY_UNSET_VAR first\nnodes:\n- id: a\n  env:\n    TOKEN: ${HOME}\n";
+        let env = expanded_descriptor_env(yaml);
+        assert_eq!(decoded_descriptor(&env), yaml);
+        assert!(
+            !env.contains_key(dora_recording::LEGACY_DESCRIPTOR_ENV),
+            "a raw descriptor containing `$` must not be passed: {env:?}"
+        );
+    }
+
+    /// Without `$`, the raw descriptor is passed too, unchanged, so a record
+    /// node that predates the encoded variable still records it.
+    #[test]
+    fn descriptor_env_keeps_the_raw_value_for_older_record_nodes() {
+        let yaml = b"nodes:\n- id: a\n  path: ./a\n";
+        let env = expanded_descriptor_env(yaml);
+        assert_eq!(
+            env[dora_recording::LEGACY_DESCRIPTOR_ENV].as_bytes(),
+            yaml.as_slice()
+        );
+        assert_eq!(decoded_descriptor(&env), yaml);
+    }
+
+    /// What the record node gets out of [`dora_recording::DESCRIPTOR_ENV`].
+    fn decoded_descriptor(env: &BTreeMap<String, String>) -> Vec<u8> {
+        use std::io::Read;
+        let compressed = BASE64_STANDARD
+            .decode(&env[dora_recording::DESCRIPTOR_ENV])
+            .expect("valid base64");
+        let mut yaml = Vec::new();
+        flate2::read::DeflateDecoder::new(compressed.as_slice())
+            .read_to_end(&mut yaml)
+            .expect("valid deflate stream");
+        yaml
+    }
+
+    /// `len` bytes of YAML comment that barely compress, with no `$`.
+    fn incompressible_yaml(len: usize) -> Vec<u8> {
+        const CHARS: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+        let mut state = 0x2545_f491_4f6c_dd1d_u64;
+        let mut yaml = b"# ".to_vec();
+        while yaml.len() < len {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            yaml.push(CHARS[(state % CHARS.len() as u64) as usize]);
+        }
+        yaml
+    }
+
+    /// Whether the record node in `submitted` carries the raw legacy copy.
+    fn has_raw_copy(submitted: &str) -> bool {
+        submitted.contains(&format!("{}:", dora_recording::LEGACY_DESCRIPTOR_ENV))
+    }
+
+    fn submitted(yaml: &[u8]) -> eyre::Result<String> {
+        descriptor_with_record_node(
+            serde_yaml::from_str("nodes: []").unwrap(),
+            serde_yaml::Mapping::from_iter([(
+                serde_yaml::Value::String("id".into()),
+                serde_yaml::Value::String("__dora_record__".into()),
+            )]),
+            yaml,
+        )
+    }
+
+    /// The daemon passes the whole submitted descriptor to every node in one
+    /// `DORA_NODE_CONFIG` entry, so the record node's descriptor copies must
+    /// keep it under Linux's per-variable limit: a typical dataflow keeps the
+    /// raw copy for older record nodes, and the descriptor copy adds far less
+    /// than the file itself.
+    #[test]
+    fn submitted_descriptor_keeps_the_raw_copy_when_it_fits() {
+        let yaml = "nodes:\n- id: camera\n  path: ./camera\n  outputs: [image]\n".repeat(400);
+        let submitted = submitted(yaml.as_bytes()).unwrap();
+        assert!(has_raw_copy(&submitted));
+        assert!(
+            submitted.len() < 2 * yaml.len(),
+            "{} bytes submitted for a {}-byte file",
+            submitted.len(),
+            yaml.len()
+        );
+    }
+
+    /// A descriptor too large to also carry the raw copy drops it instead of
+    /// making every node's spawn fail.
+    #[test]
+    fn submitted_descriptor_drops_the_raw_copy_when_it_would_not_fit() {
+        let submitted = submitted(&incompressible_yaml(60 * 1024)).unwrap();
+        assert!(!has_raw_copy(&submitted));
+        assert!(submitted.len() <= MAX_ENV_ENTRY_LEN);
+    }
+
+    /// One that cannot fit even so is refused with a clear error, not left to
+    /// fail every node's spawn with `E2BIG`.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn submitted_descriptor_over_the_env_limit_is_refused() {
+        let err = submitted(&incompressible_yaml(140 * 1024)).unwrap_err();
+        assert!(format!("{err}").contains("too large"), "{err}");
     }
 
     #[test]

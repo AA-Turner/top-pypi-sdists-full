@@ -19,14 +19,25 @@ from django.template.base import (
 )
 from django.template.loader_tags import BlockNode, ExtendsNode, IncludeNode
 from django.template.defaulttags import (
+    AutoEscapeControlNode,
     CommentNode,
+    CsrfTokenNode,
+    FilterNode,
+    FirstOfNode,
     ForNode,
     IfNode,
     LoadNode,
+    NowNode,
+    SpacelessNode,
+    TemplateTagNode,
     URLNode,
+    WidthRatioNode,
+    WithNode,
     do_for,
     do_if,
 )
+from django.templatetags.i18n import BlockTranslateNode, TranslateNode
+from django.templatetags.static import StaticNode
 from django.template.library import InclusionNode, SimpleNode
 
 from . import _django_get_template
@@ -41,6 +52,33 @@ STOCK_FILTERS = dict(defaultfilters.register.filters)
 # Django's own control flow compilers. Rust compiles their arguments again
 # when it compiles the region around them, so Django can defer its copy.
 STOCK_CONTROL_FLOW = {"for": do_for, "if": do_if}
+
+# Django's own nodes with a body, which Rust renders with the region around
+# them. A custom node inside the body still runs as a callback.
+NATIVE_BLOCKS = frozenset(
+    {ForNode, IfNode, WithNode, AutoEscapeControlNode, SpacelessNode, FilterNode}
+)
+
+# Django's own nodes without child nodes, which Rust renders when the tag
+# compiles natively on its own.
+NATIVE_LEAVES = frozenset(
+    {
+        SimpleNode,
+        InclusionNode,
+        URLNode,
+        IncludeNode,
+        LoadNode,
+        CommentNode,
+        FirstOfNode,
+        NowNode,
+        CsrfTokenNode,
+        WidthRatioNode,
+        TemplateTagNode,
+        StaticNode,
+        TranslateNode,
+        BlockTranslateNode,
+    }
+)
 
 
 # Syntax added in later Django versions.
@@ -84,6 +122,14 @@ class LazyFilterExpression(FilterExpression):
         lookup = Parser.__new__(Parser)
         lookup.filters = STOCK_FILTERS
         FilterExpression.__init__(self, self.token, lookup)
+
+    def is_parsed(self):
+        try:
+            # Not `self.filters`, which would parse it.
+            object.__getattribute__(self, "filters")
+        except AttributeError:
+            return False
+        return True
 
 
 class CulpritNode:
@@ -221,6 +267,8 @@ class NativeParser(Parser):
         self.lazy_expressions = []
         self.lazy_support = {}
         self.variable_token = None
+        # A lazy variable Django's parser has yet to check for `..`.
+        self.unchecked_variable = None
         # Lazy for/if arguments, by the tag's token.
         self.lazy_arguments = {}
 
@@ -253,6 +301,14 @@ class NativeParser(Parser):
             if lazy:
                 expression = LazyFilterExpression(token)
                 self.lazy_expressions.append(expression)
+                if variable is not None and _RANGE_SYNTAX:
+                    # From 6.1, Django's parser reads `is_var`, and `var` when
+                    # it is true, to warn about a `..` lookup. That would
+                    # parse every variable here. A lazy expression never has
+                    # `..`, so answer "no" until the parser has asked:
+                    # `extend_nodelist` takes the answer back.
+                    expression.is_var = False
+                    self.unchecked_variable = expression
                 if tag is not None:
                     self.lazy_arguments.setdefault(tag, []).append(expression)
                 return expression
@@ -292,11 +348,16 @@ class NativeParser(Parser):
             children = (node.nodelist_loop, node.nodelist_empty)
         elif kind is IfNode:
             children = [nodelist for _, nodelist in node.conditions_nodelists]
+        elif kind in NATIVE_BLOCKS:
+            children = (node.nodelist,)
         else:
             # Inheritance remains visible to Django's block discovery. Other
             # opaque nodes can execute at explicit boundaries inside a Rust
-            # region.
-            return not isinstance(node, (BlockNode, ExtendsNode))
+            # region, unless the node stands at several places in the
+            # template: it records only the last one.
+            return not isinstance(node, (BlockNode, ExtendsNode)) and not getattr(
+                node, "_native_shared", False
+            )
         for nodelist in children:
             for child in nodelist:
                 if not NativeParser.native_node(child):
@@ -351,7 +412,7 @@ class NativeParser(Parser):
                         return
                     if kind is TextNode:
                         return
-                    if kind is ForNode or kind is IfNode:
+                    if kind in NATIVE_BLOCKS:
                         # Rust compiles this tag's arguments with the region.
                         compiled.update(
                             map(id, self.lazy_arguments.get(node.token, ()))
@@ -363,14 +424,7 @@ class NativeParser(Parser):
                     node_start = self.starts[node.token]
                     node_end = node._native_end
                     span = node.load_prefix + self.source[node_start:node_end]
-                    if type(node) in (
-                        SimpleNode,
-                        InclusionNode,
-                        URLNode,
-                        IncludeNode,
-                        LoadNode,
-                        CommentNode,
-                    ) and self.native_leaf_supported(span):
+                    if kind in NATIVE_LEAVES and self.native_leaf_supported(span):
                         return
                     for name in node.child_nodelists:
                         children = getattr(node, name, None)
@@ -443,6 +497,9 @@ class NativeParser(Parser):
         return self.native_leaf_cache[source]
 
     def extend_nodelist(self, nodelist, node, token):
+        unchecked, self.unchecked_variable = self.unchecked_variable, None
+        if unchecked is not None and not unchecked.is_parsed():
+            del unchecked.is_var
         # A compiler may consume a block or perform lookahead and push a token
         # back. The next remaining token identifies its actual consumed span.
         end = self.starts[self.tokens[-1]] if self.tokens else len(self.source)
@@ -453,6 +510,10 @@ class NativeParser(Parser):
             node.parent_name = ParentExpression(node.parent_name)
         if type(node) is VariableNode and not version_specific(token.contents):
             node = NativeVariableNode(node, self.native_engine)
+        if hasattr(node, "_native_end"):
+            # A compiler returned a node it returned before, as `{% cycle %}`
+            # does for a named cycle.
+            node._native_shared = True
         node.load_prefix = self.load_prefix
         node._native_end = end
         super().extend_nodelist(nodelist, node, token)

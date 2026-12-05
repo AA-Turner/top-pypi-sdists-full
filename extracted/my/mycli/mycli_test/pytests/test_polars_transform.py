@@ -1,8 +1,14 @@
 from __future__ import annotations
 
+import datetime
+from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Iterator, Sequence
+from unittest.mock import MagicMock
 
+from pymysql.constants import FIELD_TYPE, FLAG
+from pymysql.cursors import Cursor, SSCursor
 import pytest
 
 from mycli.packages.dataframes import transform as polars_transform
@@ -369,7 +375,7 @@ def test_parse_polars_transform_rejects_invalid_commands(command: str, message: 
 
 
 def test_parse_polars_transform_reports_tokenizer_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    def fail_tokenize(command: str) -> list[Any]:
+    def fail_tokenize(command: str, *, read: str | None = None) -> list[Any]:
         raise polars_transform.sqlglot.errors.TokenError('bad token')
 
     monkeypatch.setattr(polars_transform.sqlglot, 'tokenize', fail_tokenize)
@@ -482,6 +488,381 @@ def test_run_polars_transform_materializes_and_renders_returned_dataframe() -> N
     assert result == SQLResult(header=['id'], rows=[(1,), (2,)])
 
 
+@pytest.mark.parametrize(
+    ('mysql_type', 'value', 'dtype'),
+    [
+        (FIELD_TYPE.NULL, None, 'Null'),
+        (FIELD_TYPE.JSON, '{"name": "caf\u00e9"}', 'String'),
+        (FIELD_TYPE.ENUM, 'caf\u00e9', 'String'),
+        (FIELD_TYPE.SET, 'one,two', 'String'),
+        (FIELD_TYPE.SET, '', 'String'),
+        (FIELD_TYPE.BIT, b'\xff\x00', 'Binary'),
+        (FIELD_TYPE.GEOMETRY, bytes.fromhex('000000000101000000000000000000f03f0000000000000040'), 'Binary'),
+        (FIELD_TYPE.FLOAT, 1.25, 'Float64'),
+        (FIELD_TYPE.DOUBLE, 1.23456789012345, 'Float64'),
+    ],
+)
+@pytest.mark.parametrize('row_kind', ['value', 'null', 'empty'])
+def test_run_polars_transform_preserves_explicit_cursor_schema(mysql_type: int, value: Any, dtype: str, row_kind: str) -> None:
+    pl = pytest.importorskip('polars')
+    rows = {'value': [(value,), (None,)], 'null': [(None,)], 'empty': []}[row_kind]
+    cursor = MagicMock(spec=Cursor)
+    cursor.description = [('value', mysql_type, None, None, None, None, True)]
+    cursor.__iter__.return_value = iter(rows)
+    expression = "pl.DataFrame({'dtype': [str(df.schema['value'])], 'rows': [df.height]})"
+    transform = PolarsTransform('SELECT value', expression, compile(expression, '<test>', 'eval'), pl, None)
+
+    result = run_polars_transform(transform, [SQLResult(header=['value'], rows=cursor)])
+
+    assert result == SQLResult(header=['dtype', 'rows'], rows=[(dtype, len(rows))])
+
+
+@pytest.mark.parametrize(
+    ('mysql_type', 'value'),
+    [
+        (FIELD_TYPE.NULL, None),
+        (FIELD_TYPE.JSON, '{"name": "caf\u00e9"}'),
+        (FIELD_TYPE.ENUM, 'caf\u00e9'),
+        (FIELD_TYPE.SET, 'one,two'),
+        (FIELD_TYPE.SET, ''),
+        (FIELD_TYPE.BIT, b'\xff\x00'),
+        (FIELD_TYPE.GEOMETRY, bytes.fromhex('000000000101000000000000000000f03f0000000000000040')),
+        (FIELD_TYPE.FLOAT, 1.25),
+        (FIELD_TYPE.DOUBLE, 1.23456789012345),
+    ],
+)
+def test_run_polars_transform_preserves_explicit_cursor_values(mysql_type: int, value: Any) -> None:
+    pl = pytest.importorskip('polars')
+    rows = [(value,), (None,)]
+    cursor = MagicMock(spec=Cursor)
+    cursor.description = [('value', mysql_type, None, None, None, None, True)]
+    cursor.__iter__.return_value = iter(rows)
+    transform = PolarsTransform('SELECT value', 'df', compile('df', '<test>', 'eval'), pl, None)
+
+    result = run_polars_transform(transform, [SQLResult(header=['value'], rows=cursor)])
+
+    assert result == SQLResult(header=['value'], rows=rows)
+
+
+@pytest.mark.parametrize('mysql_type', [FIELD_TYPE.FLOAT, FIELD_TYPE.DOUBLE])
+@pytest.mark.parametrize(('values', 'expected'), [([16777216.0, 1.0], 16777217.0), ([2e38, 2e38], 4e38)])
+def test_run_polars_transform_uses_wide_float_arithmetic(mysql_type: int, values: list[float], expected: float) -> None:
+    pl = pytest.importorskip('polars')
+    cursor = MagicMock(spec=Cursor)
+    cursor.description = [('value', mysql_type, None, None, None, None, True)]
+    cursor.__iter__.return_value = iter((value,) for value in values)
+    transform = PolarsTransform('SELECT value', 'df.sum()', compile('df.sum()', '<test>', 'eval'), pl, None)
+
+    result = run_polars_transform(transform, [SQLResult(header=['value'], rows=cursor)])
+
+    assert result == SQLResult(header=['value'], rows=[(expected,)])
+
+
+@pytest.mark.parametrize('value', [42, 'text', b'\xff'])
+def test_run_polars_transform_infers_unknown_field_type(value: int | str | bytes) -> None:
+    pl = pytest.importorskip('polars')
+    rows = [(None,)] * 101 + [(value,)]
+    cursor = MagicMock(spec=Cursor)
+    cursor.description = [('value', -1, None, None, None, None, True)]
+    cursor.__iter__.return_value = iter(rows)
+    transform = PolarsTransform('SELECT value', 'df', compile('df', '<test>', 'eval'), pl, None)
+
+    result = run_polars_transform(transform, [SQLResult(header=['value'], rows=cursor)])
+
+    assert result == SQLResult(header=['value'], rows=rows)
+
+
+def test_run_polars_transform_preserves_declared_types_for_null_cursor_values() -> None:
+    pl = pytest.importorskip('polars')
+    cursor = MagicMock(spec=Cursor)
+    cursor.description = [
+        ('id', FIELD_TYPE.LONG, None, None, None, None, True),
+        ('name', FIELD_TYPE.VAR_STRING, None, None, None, None, True),
+    ]
+    cursor.rowcount = 1
+    cursor._result = SimpleNamespace(converters=[('ascii', None), ('utf8', None)])
+    cursor.__iter__.return_value = iter([(None, None)])
+    expression = "df.select(pl.lit(str(df.schema['id'])).alias('id_type'), pl.lit(str(df.schema['name'])).alias('name_type'))"
+    transform = PolarsTransform(
+        sql='SELECT id, name FROM records',
+        expression=expression,
+        code=compile(expression, '<test>', 'eval'),
+        polars=pl,
+        altair=None,
+    )
+
+    result = run_polars_transform(transform, [SQLResult(header=['id', 'name'], rows=cursor)])
+
+    assert result == SQLResult(header=['id_type', 'name_type'], rows=[('Int64', 'String')])
+
+
+@pytest.mark.parametrize(
+    'mysql_type',
+    [
+        FIELD_TYPE.VARCHAR,
+        FIELD_TYPE.VAR_STRING,
+        FIELD_TYPE.STRING,
+        FIELD_TYPE.TINY_BLOB,
+        FIELD_TYPE.MEDIUM_BLOB,
+        FIELD_TYPE.LONG_BLOB,
+        FIELD_TYPE.BLOB,
+    ],
+)
+@pytest.mark.parametrize(('encoding', 'value'), [('utf8', 'caf\u00e9'), (None, b'\xff\x00')])
+def test_run_polars_transform_respects_text_binary_decoding(mysql_type: int, encoding: str | None, value: str | bytes) -> None:
+    pl = pytest.importorskip('polars')
+    cursor = MagicMock(spec=Cursor)
+    cursor.description = [('value', mysql_type, None, None, None, None, True)]
+    cursor._result = SimpleNamespace(converters=[(encoding, None)])
+    cursor.__iter__.return_value = iter([(value,), (None,)])
+    transform = PolarsTransform('SELECT value FROM records', 'df', compile('df', '<test>', 'eval'), pl, None)
+
+    result = run_polars_transform(transform, [SQLResult(header=['value'], rows=cursor)])
+
+    assert result == SQLResult(header=['value'], rows=[(value,), (None,)])
+
+
+@pytest.mark.parametrize('value', ['text', b'\xff'])
+def test_run_polars_transform_infers_text_binary_type_without_decoder_metadata(value: str | bytes) -> None:
+    pl = pytest.importorskip('polars')
+    cursor = MagicMock(spec=Cursor)
+    cursor.description = [('value', FIELD_TYPE.BLOB, None, None, None, None, True)]
+    cursor._result = None
+    cursor.__iter__.return_value = iter([(value,)])
+    transform = PolarsTransform('SELECT value FROM records', 'df', compile('df', '<test>', 'eval'), pl, None)
+
+    result = run_polars_transform(transform, [SQLResult(header=['value'], rows=cursor)])
+
+    assert result == SQLResult(header=['value'], rows=[(value,)])
+
+
+@pytest.mark.parametrize(
+    ('flags', 'value', 'dtype'),
+    [
+        (FLAG.UNSIGNED, 2**63, 'UInt64'),
+        (FLAG.UNSIGNED | FLAG.NOT_NULL, 2**64 - 1, 'UInt64'),
+        (FLAG.UNSIGNED, 0, 'UInt64'),
+        (FLAG.UNSIGNED, None, 'UInt64'),
+        (0, -(2**63), 'Int64'),
+        (FLAG.NOT_NULL, 2**63 - 1, 'Int64'),
+    ],
+)
+def test_run_polars_transform_respects_bigint_unsigned_flag(flags: int, value: int | None, dtype: str) -> None:
+    pl = pytest.importorskip('polars')
+    cursor = MagicMock(spec=Cursor)
+    cursor.description = [('value', FIELD_TYPE.LONGLONG, None, None, None, None, True)]
+    cursor._result = SimpleNamespace(fields=[SimpleNamespace(flags=flags)])
+    cursor.__iter__.return_value = iter([(value,)])
+    expression = "df.with_columns(pl.lit(str(df.schema['value'])).alias('dtype'))"
+    transform = PolarsTransform('SELECT value FROM records', expression, compile(expression, '<test>', 'eval'), pl, None)
+
+    result = run_polars_transform(transform, [SQLResult(header=['value'], rows=cursor)])
+
+    assert result == SQLResult(header=['value', 'dtype'], rows=[(value, dtype)])
+
+
+@pytest.mark.parametrize(
+    ('mysql_type', 'flags', 'value'),
+    [
+        (FIELD_TYPE.TINY, 0, 127),
+        (FIELD_TYPE.TINY, FLAG.UNSIGNED, 255),
+        (FIELD_TYPE.SHORT, 0, 32767),
+        (FIELD_TYPE.SHORT, FLAG.UNSIGNED, 65535),
+        (FIELD_TYPE.INT24, 0, 8388607),
+        (FIELD_TYPE.INT24, FLAG.UNSIGNED, 16777215),
+        (FIELD_TYPE.LONG, 0, 2000000000),
+        (FIELD_TYPE.LONG, FLAG.UNSIGNED, 4000000000),
+        (FIELD_TYPE.YEAR, FLAG.UNSIGNED, 2155),
+    ],
+)
+@pytest.mark.parametrize('expression', ['df.sum()', 'df * 2'])
+def test_run_polars_transform_uses_wide_integer_arithmetic(mysql_type: int, flags: int, value: int, expression: str) -> None:
+    pl = pytest.importorskip('polars')
+    cursor = MagicMock(spec=Cursor)
+    cursor.description = [('value', mysql_type, None, None, None, None, True)]
+    cursor._result = SimpleNamespace(fields=[SimpleNamespace(flags=flags)])
+    cursor.__iter__.return_value = iter([(value,), (value,)])
+    transform = PolarsTransform('SELECT value FROM records', expression, compile(expression, '<test>', 'eval'), pl, None)
+
+    result = run_polars_transform(transform, [SQLResult(header=['value'], rows=cursor)])
+
+    expected_rows = [(value * 2,)] * (1 if expression == 'df.sum()' else 2)
+    assert result == SQLResult(header=['value'], rows=expected_rows)
+
+
+@pytest.mark.parametrize(
+    ('mysql_type', 'valid', 'invalid', 'dtype'),
+    [
+        (FIELD_TYPE.DATE, datetime.date(2026, 1, 2), '0000-00-00', 'Date'),
+        (FIELD_TYPE.DATE, datetime.date(2026, 1, 2), '2026-02-31', 'Date'),
+        (FIELD_TYPE.DATETIME, datetime.datetime(2026, 1, 2, 3, 4, 5), '0000-00-00 00:00:00', "Datetime(time_unit='us', time_zone=None)"),
+        (FIELD_TYPE.TIMESTAMP, datetime.datetime(2026, 1, 2, 3, 4, 5), '0000-00-00 00:00:00', "Datetime(time_unit='us', time_zone=None)"),
+        (FIELD_TYPE.TIME, datetime.time(12, 30), '-01:00:00', 'Time'),
+        (FIELD_TYPE.TIME, datetime.time(0, 0), '25:00:00', 'Time'),
+        (FIELD_TYPE.TIME, datetime.time(23, 59, 59, 123456), '-838:59:59.123456', 'Time'),
+        (FIELD_TYPE.TIME, datetime.time(12, 30, 0, 123456), '838:59:59.123456', 'Time'),
+    ],
+)
+@pytest.mark.parametrize('values', ['invalid', 'mixed', 'valid', 'null', 'empty'])
+def test_run_polars_transform_preserves_cursor_temporal_values(
+    mysql_type: int, valid: datetime.date | datetime.time, invalid: str, dtype: str, values: str
+) -> None:
+    pl = pytest.importorskip('polars')
+    cases: dict[str, list[tuple[datetime.date | datetime.time | str | None]]] = {
+        'invalid': [(invalid,), (None,)],
+        'mixed': [(valid,)] * 101 + [(invalid,), (None,)],
+        'valid': [(valid,), (None,)],
+        'null': [(None,)],
+        'empty': [],
+    }
+    rows = cases[values]
+    cursor = MagicMock(spec=Cursor)
+    cursor.description = [('value', mysql_type, None, None, None, None, True)]
+    cursor.__iter__.return_value = iter(rows)
+    expression = "df.with_columns(pl.lit(str(df.schema['value'])).alias('dtype'))"
+    transform = PolarsTransform('SELECT value FROM records', expression, compile(expression, '<test>', 'eval'), pl, None)
+    result = run_polars_transform(transform, [SQLResult(header=['value'], rows=cursor)])
+
+    fallback = values in ('invalid', 'mixed')
+    expected = [(str(value) if fallback and value is not None else value, 'String' if fallback else dtype) for (value,) in rows]
+    assert result == SQLResult(header=['value', 'dtype'], rows=expected)
+
+
+def test_run_polars_transform_infers_bigint_without_field_metadata() -> None:
+    pl = pytest.importorskip('polars')
+    cursor = MagicMock(spec=Cursor)
+    cursor.description = [('value', FIELD_TYPE.LONGLONG, None, None, None, None, True)]
+    cursor._result = None
+    cursor.__iter__.return_value = iter([(2**64 - 1,)])
+    transform = PolarsTransform('SELECT value FROM records', 'df', compile('df', '<test>', 'eval'), pl, None)
+
+    result = run_polars_transform(transform, [SQLResult(header=['value'], rows=cursor)])
+
+    assert result == SQLResult(header=['value'], rows=[(2**64 - 1,)])
+
+
+@pytest.mark.parametrize('mysql_type', [FIELD_TYPE.DECIMAL, FIELD_TYPE.NEWDECIMAL])
+@pytest.mark.parametrize('cursor_type', [Cursor, SSCursor])
+@pytest.mark.parametrize(
+    ('length', 'scale', 'flags', 'precision'),
+    [
+        (12, 4, 0, 10),
+        (11, 4, FLAG.UNSIGNED | FLAG.NOT_NULL, 10),
+        (11, 0, 0, 10),
+        (10, 0, FLAG.UNSIGNED, 10),
+        (6, 4, 0, 4),
+        (40, 4, 0, 38),
+        (39, 4, FLAG.UNSIGNED, 38),
+    ],
+)
+@pytest.mark.parametrize('rows', [[], [(None,)], [(Decimal('0'),)]])
+def test_run_polars_transform_uses_decimal_metadata(
+    mysql_type: int,
+    cursor_type: type[Cursor],
+    length: int,
+    scale: int,
+    flags: int,
+    precision: int,
+    rows: list[tuple[Decimal | None]],
+) -> None:
+    pl = pytest.importorskip('polars')
+    cursor = MagicMock(spec=cursor_type)
+    cursor.description = [('amount', mysql_type, None, length, length, scale, True)]
+    cursor._result = SimpleNamespace(fields=[SimpleNamespace(length=length, scale=scale, flags=flags)])
+    cursor.__iter__.return_value = iter(rows)
+    expression = "pl.DataFrame({'dtype': [str(df.schema['amount'])]})"
+    transform = PolarsTransform('SELECT amount', expression, compile(expression, '<test>', 'eval'), pl, None)
+
+    result = run_polars_transform(transform, [SQLResult(header=['amount'], rows=cursor)])
+
+    assert result == SQLResult(header=['dtype'], rows=[(str(pl.Decimal(precision, scale)),)])
+
+
+@pytest.mark.parametrize('mysql_type', [FIELD_TYPE.DECIMAL, FIELD_TYPE.NEWDECIMAL])
+@pytest.mark.parametrize(
+    'fields',
+    [
+        [],
+        [SimpleNamespace()],
+        [SimpleNamespace(length=None, scale=4, flags=0)],
+        [SimpleNamespace(length=12, scale='4', flags=0)],
+        [SimpleNamespace(length=12, scale=4, flags=None)],
+        [SimpleNamespace(length=True, scale=0, flags=0)],
+        [SimpleNamespace(length=0, scale=0, flags=0)],
+        [SimpleNamespace(length=12, scale=-1, flags=0)],
+        [SimpleNamespace(length=4, scale=4, flags=0)],
+        [SimpleNamespace(length=67, scale=4, flags=0)],
+        [SimpleNamespace(length=66, scale=4, flags=FLAG.UNSIGNED)],
+    ],
+)
+def test_run_polars_transform_infers_decimal_with_unsupported_metadata(mysql_type: int, fields: list[Any]) -> None:
+    pl = pytest.importorskip('polars')
+    rows = [(Decimal('123.4500'),), (None,)]
+    cursor = MagicMock(spec=Cursor)
+    cursor.description = [('amount', mysql_type, None, None, None, None, True)]
+    cursor._result = SimpleNamespace(fields=fields)
+    cursor.__iter__.return_value = iter(rows)
+    expression = "pl.DataFrame({'dtype': [str(df.schema['amount'])]})"
+    transform = PolarsTransform('SELECT amount', expression, compile(expression, '<test>', 'eval'), pl, None)
+
+    result = run_polars_transform(transform, [SQLResult(header=['amount'], rows=cursor)])
+
+    inferred = pl.DataFrame(rows, schema=['amount'], orient='row', infer_schema_length=None)
+    assert result == SQLResult(header=['dtype'], rows=[(str(inferred.schema['amount']),)])
+
+
+@pytest.mark.parametrize('cursor_type', [Cursor, SSCursor])
+def test_run_polars_transform_writes_decimal_schema_to_parquet(tmp_path: Path, cursor_type: type[Cursor]) -> None:
+    pl = pytest.importorskip('polars')
+    rows = [(Decimal('-123.4500'), Decimal('42'), 1), (None, None, 2)]
+    cursor = MagicMock(spec=cursor_type)
+    cursor.description = [
+        ('amount', FIELD_TYPE.NEWDECIMAL, None, 12, 12, 4, True),
+        ('count', FIELD_TYPE.DECIMAL, None, 5, 5, 0, True),
+        ('id', FIELD_TYPE.LONG, None, None, None, None, True),
+    ]
+    cursor._result = SimpleNamespace(
+        fields=[
+            SimpleNamespace(length=12, scale=4, flags=0),
+            SimpleNamespace(length=5, scale=0, flags=FLAG.UNSIGNED),
+            SimpleNamespace(flags=0),
+        ]
+    )
+    cursor.__iter__.return_value = iter(rows)
+    transform = PolarsTransform('SELECT amount, count, id', 'df', compile('df', '<test>', 'eval'), pl, None)
+    path = tmp_path / 'decimals.parquet'
+
+    run_polars_transform(transform, [SQLResult(header=['amount', 'count', 'id'], rows=cursor)], str(path))
+
+    dataframe = pl.read_parquet(path)
+    assert dataframe.schema == {'amount': pl.Decimal(10, 4), 'count': pl.Decimal(5, 0), 'id': pl.Int64}
+    assert dataframe.rows() == rows
+    assert dataframe['amount'][0].as_tuple().exponent == -4
+
+
+@pytest.mark.parametrize('mysql_type', [FIELD_TYPE.DECIMAL, FIELD_TYPE.NEWDECIMAL])
+def test_run_polars_transform_preserves_cursor_decimal_values(mysql_type: int) -> None:
+    pl = pytest.importorskip('polars')
+    rows = [(None,)] * 100 + [(Decimal('12345678901234567890.1234'),), (Decimal('-0.0001'),)]
+    cursor = MagicMock(spec=Cursor)
+    cursor.description = [('amount', mysql_type, None, 27, 27, 4, True)]
+    cursor.rowcount = len(rows)
+    cursor._result = SimpleNamespace(fields=[SimpleNamespace(length=27, scale=4, flags=0)])
+    cursor.__iter__.return_value = iter(rows)
+    expression = "df.with_columns((pl.col('amount') * 2).alias('amount'))"
+    transform = PolarsTransform(
+        sql='SELECT amount FROM records',
+        expression=expression,
+        code=compile(expression, '<test>', 'eval'),
+        polars=pl,
+        altair=None,
+    )
+
+    result = run_polars_transform(transform, [SQLResult(header=['amount'], rows=cursor)])
+
+    assert result == SQLResult(header=['amount'], rows=[(None,)] * 100 + [(Decimal('24691357802469135780.2468'),), (Decimal('-0.0002'),)])
+
+
 @pytest.mark.parametrize('later_value', [1, 'value'])
 def test_run_polars_transform_infers_types_from_all_rows(later_value: Any) -> None:
     pl = pytest.importorskip('polars')
@@ -520,6 +901,48 @@ def test_run_polars_transform_coerces_scalar_to_dataframe(
     )
 
     assert result == SQLResult(header=[column_name], rows=[(value,)])
+
+
+@pytest.mark.parametrize(
+    ('values', 'max_value'),
+    [
+        ([datetime.date(2026, 1, 2), datetime.date(2026, 3, 4)], datetime.date(2026, 3, 4)),
+        ([datetime.time(9, 30), datetime.time(17, 5)], datetime.time(17, 5)),
+        ([datetime.datetime(2026, 1, 2, 3, 4), datetime.datetime(2026, 3, 4, 5, 6)], datetime.datetime(2026, 3, 4, 5, 6)),
+        ([datetime.timedelta(minutes=30), datetime.timedelta(hours=1)], datetime.timedelta(hours=1)),
+    ],
+)
+def test_run_polars_transform_coerces_temporal_scalar_to_dataframe(values: list[Any], max_value: Any) -> None:
+    pl = pytest.importorskip('polars')
+    expression = "df['d'].max()"
+    transform = PolarsTransform('SELECT d FROM t', expression, compile(expression, '<test>', 'eval'), pl, None)
+
+    result = run_polars_transform(
+        transform,
+        iter([SQLResult(header=['d'], rows=[(value,) for value in values])]),
+    )
+
+    assert result == SQLResult(header=[str(max_value)], rows=[(max_value,)])
+
+
+@pytest.mark.parametrize(
+    ('mysql_type', 'rows', 'max_value'),
+    [
+        (FIELD_TYPE.DATE, [(datetime.date(2026, 1, 2),), (None,), (datetime.date(2026, 3, 4),)], datetime.date(2026, 3, 4)),
+        (FIELD_TYPE.TIME, [(datetime.time(9, 30),), (None,), (datetime.time(17, 5),)], datetime.time(17, 5)),
+    ],
+)
+def test_run_polars_transform_coerces_cursor_temporal_scalar_to_dataframe(mysql_type: int, rows: list[tuple[Any]], max_value: Any) -> None:
+    pl = pytest.importorskip('polars')
+    cursor = MagicMock(spec=Cursor)
+    cursor.description = [('d', mysql_type, None, None, None, None, True)]
+    cursor.__iter__.return_value = iter(rows)
+    expression = "df['d'].max()"
+    transform = PolarsTransform('SELECT d FROM t', expression, compile(expression, '<test>', 'eval'), pl, None)
+
+    result = run_polars_transform(transform, [SQLResult(header=['d'], rows=cursor)])
+
+    assert result == SQLResult(header=[str(max_value)], rows=[(max_value,)])
 
 
 def test_run_polars_transform_reports_invalid_scalar() -> None:

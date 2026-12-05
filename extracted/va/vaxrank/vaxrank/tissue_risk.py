@@ -322,7 +322,7 @@ def derive_tissue_risk_proteins(
     }
     by_gene: dict[str, dict] = {}
     excluded_cta_gene_ids = set()
-    for _, row in hpa_frame.iterrows():
+    for row in hpa_frame.to_dict(orient="records"):
         tissue = _text(row["Tissue"])
         groups = tissue_to_groups.get(tissue.casefold(), ())
         if not groups:

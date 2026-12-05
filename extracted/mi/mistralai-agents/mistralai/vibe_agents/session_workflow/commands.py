@@ -15,8 +15,8 @@ from typing import TYPE_CHECKING, Annotated, Any, Final, Generic, Literal, Self
 from urllib.parse import quote
 from uuid import UUID
 
-import structlog
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -29,18 +29,19 @@ from pydantic import (
 )
 from typing_extensions import TypeVar
 
+from mistralai.vibe_agents._internal.replay_safe_logging import get_logger
+
+# Re-exported: callers import it from here.
+from mistralai.vibe_agents.session_workflow.agent_settings import ReasoningEffort as ReasoningEffort
 from mistralai.vibe_agents.session_workflow.toolsets import ToolsetInput
 
 if TYPE_CHECKING:
     # Type-only: plain installs of this package import it without the Harness.
     from mistralai.vibe.harness.session_v1_wire import ContentBlock
 
-type TeleportContextEntrypoint = Literal["cli", "acp", "programmatic", "unknown"]
-
 # The standard reasoning settings, plus OpenAI's names for off (none) and low (minimal).
-ReasoningEffort = Literal["off", "none", "minimal", "low", "medium", "high", "xhigh", "max"]
 
-logger = structlog.get_logger(__name__)
+logger = get_logger(__name__)
 
 type JsonObject = dict[str, JsonValue]
 IntegrationEventBodyT = TypeVar("IntegrationEventBodyT", default=JsonObject)
@@ -132,12 +133,6 @@ class _WireModel(BaseModel):
     model_config = ConfigDict(validate_by_alias=True, validate_by_name=True)
 
 
-class TeleportMessageContextSource(_WireModel):
-    type: Literal["teleport"] = "teleport"
-    entrypoint: TeleportContextEntrypoint = "unknown"
-    client_name: str | None = Field(default=None, alias="clientName")
-
-
 class McpAppMessageContextEntry(_WireModel):
     tool_call_id: str = Field(min_length=1, alias="toolCallId")
     tool_name: str = Field(min_length=1, alias="toolName")
@@ -151,15 +146,25 @@ class McpAppMessageContextSource(BaseModel):
     apps: list[McpAppMessageContextEntry] = Field(min_length=1, max_length=32)
 
 
-type MessageContextSource = Annotated[
-    TeleportMessageContextSource | McpAppMessageContextSource,
-    Field(discriminator="type"),
-]
+type MessageContextSource = McpAppMessageContextSource
+
+_RETIRED_MESSAGE_CONTEXT_SOURCE_TYPE: Final = "teleport"
 
 
 class MessageContext(BaseModel):
     summary: str = Field(min_length=1, max_length=MESSAGE_CONTEXT_MAX_LENGTH)
     source: MessageContextSource | None = None
+
+    @field_validator("source", mode="before")
+    @classmethod
+    def _drop_retired_source(cls, v: object) -> object:
+        if not isinstance(v, dict):
+            return v
+        if "type" not in v:
+            raise ValueError("message context source must include a type")
+        if v["type"] == _RETIRED_MESSAGE_CONTEXT_SOURCE_TYPE:
+            return None
+        return v
 
 
 class CommandObservability(BaseModel):
@@ -255,6 +260,7 @@ CANONICAL_MESSAGE_SOURCES = frozenset(
         "linear",
         "notion",
         "cloud_test",
+        "vibe_bot",
         AGENTS_SDK_COMMAND_SOURCE,
     }
 )
@@ -270,6 +276,11 @@ def require_canonical_source(source: str) -> str:
     return source
 
 
+# The surface that sent a message, such as ``vibe_code_web`` or ``slack``, as an HTTP request names it.
+# The Harness params have no such field.
+type CommandSource = Annotated[str, AfterValidator(require_canonical_source)]
+
+
 class MessageCommand(BaseModel):
     type: Literal["message"] = "message"
     command_id: UUID | None = None
@@ -278,6 +289,10 @@ class MessageCommand(BaseModel):
     metadata: CommandMetadata | None = None
     context: MessageContext | None = None
     expected_turn_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    # The Session API ``OutputType`` as JSON, for the Turn this message starts. A plain dict,
+    # because this package imports no Harness module; the worker validates it. The controller
+    # refuses it together with ``expected_turn_id``.
+    output_type: dict[str, JsonValue] | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @field_validator("source", mode="before")
     @classmethod
@@ -397,6 +412,10 @@ class SessionCommandVerdictReason(StrEnum):
     Defined once, on the wire, because the Workflow sets these and the control plane routes
     on them from a separately versioned package. The field itself stays a plain string so an
     older reader still parses a reason it has no member for.
+
+    ``admit_command`` has no verdict to answer with: it refuses with ``SESSION_CONTINUING`` or
+    ``SESSION_NOT_ACCEPTING_COMMANDS`` as its error message, which the Workflows API passes on
+    as the detail of its 422.
     """
 
     STALE_TURN = "stale_turn"
@@ -409,8 +428,9 @@ class SessionCommandVerdictReason(StrEnum):
     TURN_ACTIVE = "turn_active"
     ALREADY_OBSERVED = "already_observed"
     SESSION_CONTINUING = "session_continuing"
-    # Only on ``send_message``: the run closed for Continue-As-New while the message waited, and
-    # the next run admits it. A retry with the same key gets its Turn.
+    # Only on ``send_message`` and the instructions Updates: the run closed for Continue-As-New
+    # while the message or change waited, and the next run admits it. A retry with the same key
+    # gets its answer.
     MESSAGE_CARRIED_OVER = "message_carried_over"
     SESSION_NOT_ACCEPTING_COMMANDS = "session_not_accepting_commands"
     INTAKE_OVERLOADED = "intake_overloaded"
@@ -421,34 +441,44 @@ class SessionCommandVerdictReason(StrEnum):
     IDEMPOTENCY_CONFLICT = "idempotency_conflict"
     SESSION_BUSY = "session_busy"
     MESSAGE_REJECTED = "message_rejected"
-    # Only on a message Update: the Session took the message but could not publish its history
-    # row. The outcome is unknown: a retry with the same command id replays it and publishes the row.
+    # Only on a message or instructions Update: the Session could not publish a history row while
+    # it took the message or change. The outcome is unknown: a retry with the same command id
+    # replays it and publishes the row.
     RECEIPT_UNPUBLISHED = "receipt_unpublished"
-    # Only on ``submit_callback_result``: the callback closed without an answer (it timed out or
-    # was withdrawn), so this answer changed nothing.
+    # Only on ``submit_callback_result`` and ``deliver_callback_event``: the callback closed without
+    # an answer (it timed out or was withdrawn) or with another one, so this answer changed nothing.
     CALLBACK_SETTLED = "callback_settled"
-    # Only on ``submit_callback_result``: the Session holds no callback with this id.
+    # Only on ``submit_callback_result`` and ``deliver_callback_event``: the Session holds no
+    # callback with this id.
     CALLBACK_UNKNOWN = "callback_unknown"
-    # Only on ``submit_callback_result``: the answer does not fit the callback, such as an approval
-    # answered with an error. The callback stays open for another answer.
+    # Only on ``submit_callback_result`` and ``deliver_callback_event``: the answer does not fit the
+    # callback, such as an approval answered with an error, or the card's outbound does not take the
+    # click as an answer. The callback stays open for another answer.
     CALLBACK_REJECTED = "callback_rejected"
+    # Only on an instructions Update: the Session refused the change, such as instructions that do
+    # not fit the room it gives them, and applied nothing. ``message`` carries the Harness's words.
+    INSTRUCTIONS_REJECTED = "instructions_rejected"
+    # Only on an instructions Update: the Session is a subagent's, which takes no instructions, as
+    # it takes no client message. Same code as the Session API's 403 for a client command there.
+    CHILD_SESSION_COMMAND_REFUSED = "child_session_command_refused"
 
 
 class SessionCommandVerdict(BaseModel):
-    """Whether the Session accepted one compare-and-set command, one Start, or one callback answer.
+    """Whether the Session accepted one compare-and-set command, one Start, one callback answer, or
+    one instructions change.
 
-    Returned by the ``submit_command_for_verdict`` and ``submit_callback_result`` Updates. A command carrying an
-    ``expected_turn_id`` names the Turn the caller believes is running, and a Start (a message
-    naming no Turn) claims that none is; the Session is the only authority on that, so it
-    answers here rather than through an event. ``accepted`` is a real boolean: an unaccepted
+    Returned by the ``submit_command_for_verdict``, ``submit_callback_result`` and instructions
+    Updates. A command carrying an ``expected_turn_id`` names the Turn the caller believes is
+    running, and a Start (a message naming no Turn) claims that none is; the Session is the only
+    authority on that, so it answers here rather than through an event. ``accepted`` is a real boolean: an unaccepted
     command was never applied.
     """
 
     accepted: bool
     reason: str | None = None
     active_turn_id: str | None = None
-    # Only with ``CALLBACK_REJECTED``: why the answer does not fit the callback, in the Harness's
-    # words, for the caller. None from a worker older than this field.
+    # Only with ``CALLBACK_REJECTED`` or ``INSTRUCTIONS_REJECTED``: why the answer or change does
+    # not fit, in the Harness's words, for the caller. None from a worker older than this field.
     message: str | None = None
 
 
@@ -458,9 +488,86 @@ SEND_MESSAGE_UPDATE_NAME: Final = "send_message"
 START_TURN_UPDATE_NAME: Final = "start_turn"
 # Workflow Update that steers the named Turn, only while it is active, with an ``update_inputs.SteerTurnInput``.
 STEER_TURN_UPDATE_NAME: Final = "steer_turn"
+# Workflow Update that sets the instructions held under one key with an
+# ``update_inputs.UpsertInstructionsInput``, and returns a ``SessionCommandVerdict``.
+UPSERT_INSTRUCTIONS_UPDATE_NAME: Final = "upsert_instructions"
+# Workflow Update that removes the instructions held under one key with an
+# ``update_inputs.DeleteInstructionsInput``, and returns a ``SessionCommandVerdict``.
+DELETE_INSTRUCTIONS_UPDATE_NAME: Final = "delete_instructions"
 # Workflow Update that answers one callback with a Harness Session ``CallbackResult``, whose
 # ``callback_id`` is the public callback id, and returns a ``SessionCommandVerdict``.
 SUBMIT_CALLBACK_RESULT_UPDATE_NAME: Final = "submit_callback_result"
+# Workflow Update that delivers one event to one of the agent's inbounds with an
+# ``inbound.InboundEventDelivery``, and returns nothing once the inbound's handler ran and the prompt it sent
+# was admitted, or the event dropped (see ``inbound``). It fails with ``INBOUND_HANDLER_FAILED`` when the
+# handler failed on every attempt. The agents controller's router sends it to the Session
+# that holds the event's key, after starting that Session when none does. It refuses an ``inbound_id`` the Session
+# does not hold (neither declared by its agent nor one of its own) with ``INBOUND_NOT_DECLARED``, from its validator,
+# or from its handler while a run starts, and its validator refuses an event the Session already handled with
+# ``INBOUND_EVENT_ALREADY_HANDLED``. Each refusal or failure is an ``ApplicationError`` whose
+# message is one of the constants below, or a ``SessionCommandVerdictReason`` for an event to deliver again later,
+# and whose type is ``INBOUND_EVENT_REFUSED`` (the validator's refusals), ``INBOUND_HANDLER_FAILED`` or
+# ``COMMAND_UPDATE_REFUSED`` (the reasons). The Workflows API answers each with a 422 (WF_1002) whose validation
+# error's ``msg`` is the type, a colon and a space, then the message, such as
+# ``"INBOUND_EVENT_REFUSED: inbound_event_already_handled"``: read the message after the type.
+DELIVER_INBOUND_EVENT_UPDATE_NAME: Final = "deliver_inbound_event"
+# The message ``deliver_inbound_event`` refuses an event with when the Session holds no inbound with its
+# ``inbound_id``, such as a Session run by the old worker of a redeploy that added the inbound, or one that removed its
+# own inbound. The validator runs before the Update is accepted, so the event stays out of the Session's history;
+# while a run starts, the handler refuses it instead, once accepted. The
+# Workflows API answers the refusal with a 422 (WF_1002) whose validation error's ``msg`` is
+# ``"INBOUND_EVENT_REFUSED: inbound_not_declared"``. The controller only routes the inbounds the agent's last serve
+# or deploy declared, so it reads the refusal as a worker older than that declaration (the old worker of a redeploy)
+# and delivers the event again later, within the event's delivery budget.
+INBOUND_NOT_DECLARED: Final = "inbound_not_declared"
+# The message the ``deliver_inbound_event`` validator refuses an event with when the Session already handled the
+# same ``(inbound_id, dedup_key)`` and its handler did not fail, such as a second delivery after the first outlasted
+# its call: the event was delivered, and the refusal keeps the second delivery's body out of the Session's history.
+# The Workflows API answers it with a 422 (WF_1002) whose ``msg`` is
+# ``"INBOUND_EVENT_REFUSED: inbound_event_already_handled"``: the controller reads it as delivered.
+INBOUND_EVENT_ALREADY_HANDLED: Final = "inbound_event_already_handled"
+# The message the ``deliver_inbound_event`` Update fails with, after it was accepted, when the inbound's handler
+# raised or timed out on every attempt, or refused the event, such as a body that is not of its body type. The
+# event counts as handled, and the router reads the failure as permanent: nothing retries it. A later delivery of
+# the event, or one that waited for the first, fails with it too, since the router may have cut the first one's
+# call before it answered. The Workflows API answers it with a 422 (WF_1002) whose ``msg`` is
+# ``"INBOUND_HANDLER_FAILED: inbound_handler_failed"``. A handler that returns without a prompt drops its event,
+# and the Update answers.
+INBOUND_HANDLER_FAILED: Final = "inbound_handler_failed"
+# The ``ApplicationError`` types of the Session's answers above, which the Workflows API puts before the message:
+# ``INBOUND_EVENT_REFUSED`` for a refusal no retry fixes (``INBOUND_NOT_DECLARED``, ``INBOUND_EVENT_ALREADY_HANDLED``,
+# a body that is not of the inbound's body type), ``INBOUND_HANDLER_FAILED`` for ``INBOUND_HANDLER_FAILED``, and
+# ``COMMAND_UPDATE_REFUSED`` for an Update the Session refuses for its state, whose message is the
+# ``SessionCommandVerdictReason`` value. The worker raises them and the controller reads them.
+INBOUND_EVENT_REFUSED_ERROR_TYPE: Final = "INBOUND_EVENT_REFUSED"
+INBOUND_HANDLER_FAILED_ERROR_TYPE: Final = "INBOUND_HANDLER_FAILED"
+COMMAND_UPDATE_REFUSED_ERROR_TYPE: Final = "COMMAND_UPDATE_REFUSED"
+# Workflow Update that adds one inbound to the Session's own, with a ``session_inbounds.WorkerSessionInbound``, and
+# returns a ``session_inbounds.AddSessionInboundResult``: the inbound's id, or a refusal. A tool or a hook of the
+# Session sends it to its own Workflow.
+ADD_SESSION_INBOUND_UPDATE_NAME: Final = "add_session_inbound"
+# Workflow Update that removes one of the Session's own inbounds, or the agent inbound it was started for, with a
+# ``session_inbounds.RemoveSessionInboundInput``, and returns a ``session_inbounds.RemoveSessionInboundResult``.
+REMOVE_SESSION_INBOUND_UPDATE_NAME: Final = "remove_session_inbound"
+# Workflow query that takes nothing and returns the ids of the Session's inbounds as a ``list[str]``: the agent
+# inbound it was started for first, unless it removed it, then its own in the order it added them.
+LIST_SESSION_INBOUNDS_QUERY_NAME: Final = "list_session_inbounds"
+# Workflow Update that adds one outbound to the Session's, with a ``session_outbounds.WorkerOutbound``, and returns a
+# ``session_outbounds.AddSessionOutboundResult``: the outbound's id, or a refusal. A tool or a hook of the Session sends
+# it to its own Workflow, as it sends ``remove_session_outbound`` and ``set_session_outbounds``.
+ADD_SESSION_OUTBOUND_UPDATE_NAME: Final = "add_session_outbound"
+# Workflow Update that removes one of the Session's outbounds, the agent's included, with a
+# ``session_outbounds.RemoveSessionOutboundInput``, and returns a ``session_outbounds.RemoveSessionOutboundResult``.
+REMOVE_SESSION_OUTBOUND_UPDATE_NAME: Final = "remove_session_outbound"
+# Workflow Update that replaces the Session's outbounds, with a ``session_outbounds.SetSessionOutboundsInput``, and
+# returns a ``session_outbounds.SetSessionOutboundsResult``.
+SET_SESSION_OUTBOUNDS_UPDATE_NAME: Final = "set_session_outbounds"
+# Workflow query that takes nothing and returns the Session's outbounds as a
+# ``list[session_outbounds.SessionOutboundListing]``, in order.
+LIST_SESSION_OUTBOUNDS_QUERY_NAME: Final = "list_session_outbounds"
+# Workflow Update the controller's router sends with a click on a card an outbound posted, with a
+# ``session_outbounds.CallbackEventDelivery``, and that returns a ``SessionCommandVerdict``.
+DELIVER_CALLBACK_EVENT_UPDATE_NAME: Final = "deliver_callback_event"
 # How long the Update holds a message while the Session is busy before answering busy, under the
 # Workflows API's 20 s Update RPC timeout. Startup and queueing behind earlier messages are not
 # bounded: a caller that times out retries the same idempotency key, and its receipt answers.
@@ -474,17 +581,18 @@ class SessionMessageVerdict(BaseModel):
 
     Returned by the ``send_message``, ``start_turn`` and ``steer_turn`` Updates. An accepted
     message started or steered the Turn named by ``turn_id``, and ``message_entry_id`` names its
-    history entry. A refused message was not applied, except that a stopping Session answers
-    ``session_not_accepting_commands`` for a message it admitted to start a Turn during the stop.
-    The Runtime may already have started that Turn at admission, but the stopping Session does
-    not run it to its end. A message that
-    joined the running Turn stays accepted while the Session stops.
+    history entry. A refused message was not applied. A message the Session admitted stays
+    accepted while the Session stops, with the Turn that it started or joined.
     ``reason`` carries a ``SessionCommandVerdictReason`` value. ``session_busy`` means the
     same message can be retried later; ``message_rejected`` means the Session refused this
     message and will refuse it again. A start refused with ``turn_active`` names the running
-    Turn in ``active_turn_id``.
+    Turn in ``active_turn_id``. A ``message_rejected`` verdict for a Turn format the Session
+    refused carries the Harness rejection code in ``code`` (``output_type_mismatch``) and its
+    words in ``message``; an older Worker leaves both out.
     ``steered`` is True when an accepted message joined the running Turn and False when it
-    started its Turn. An older Worker leaves it out.
+    started its Turn. An older Worker leaves it out. An accepted message of context only names
+    no entry, and names the Turn it started or steered; it names none when it waits for the
+    next Turn.
     """
 
     accepted: bool
@@ -493,13 +601,27 @@ class SessionMessageVerdict(BaseModel):
     reason: str | None = None
     steered: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     active_turn_id: str | None = None
+    code: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    message: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class AgentConfiguration(BaseModel):
+    """What a Session's start request set for its agent, as the control plane stores it with the Session.
+
+    A row outlives the code that wrote it, and a control plane of another release reads it: the Session's
+    ``agent`` is kept as the caller sent it, and only a resurrection parses it. The settings that every
+    release reads are also written flat, for a control plane that predates ``agent``.
+    """
+
+    # Deprecated: only Nuage reads it. A Session of an Agents SDK agent sets `agent.connectors`. Remove with Nuage.
     toolsets: list[ToolsetInput]
+    agent: dict[str, JsonValue] | None = Field(default=None, exclude_if=lambda value: value is None)
+    """The Session's ``agent`` as its caller sent it."""
     additional_instructions: str = Field(default="", exclude_if=lambda value: value == "")
     model: str | None = Field(default=None, exclude_if=lambda value: value is None)
     reasoning_effort: ReasoningEffort | None = Field(default=None, exclude_if=lambda value: value is None)
+    environment: dict[str, JsonValue] | None = Field(default=None, exclude_if=lambda value: value is None)
+    """``agent.environment``, written only when it holds nothing but ``header_bindings``."""
 
     @classmethod
     def unspecified(cls) -> Self:
@@ -513,15 +635,32 @@ SessionWorkflowCommand = Annotated[
 
 
 __all__ = [
+    "ADD_SESSION_INBOUND_UPDATE_NAME",
+    "ADD_SESSION_OUTBOUND_UPDATE_NAME",
     "AGENTS_SDK_COMMAND_SOURCE",
     "AgentConfiguration",
     "CANONICAL_MESSAGE_SOURCES",
+    "DELETE_INSTRUCTIONS_UPDATE_NAME",
+    "DELIVER_CALLBACK_EVENT_UPDATE_NAME",
+    "DELIVER_INBOUND_EVENT_UPDATE_NAME",
+    "INBOUND_EVENT_ALREADY_HANDLED",
+    "INBOUND_HANDLER_FAILED",
+    "INBOUND_HANDLER_FAILED_ERROR_TYPE",
+    "INBOUND_EVENT_REFUSED_ERROR_TYPE",
+    "COMMAND_UPDATE_REFUSED_ERROR_TYPE",
+    "INBOUND_NOT_DECLARED",
+    "LIST_SESSION_INBOUNDS_QUERY_NAME",
+    "LIST_SESSION_OUTBOUNDS_QUERY_NAME",
     "MESSAGE_CONTEXT_MAX_LENGTH",
+    "REMOVE_SESSION_INBOUND_UPDATE_NAME",
+    "REMOVE_SESSION_OUTBOUND_UPDATE_NAME",
     "SEND_MESSAGE_BUSY_WAIT_SECONDS",
     "SEND_MESSAGE_UPDATE_NAME",
+    "SET_SESSION_OUTBOUNDS_UPDATE_NAME",
     "START_TURN_UPDATE_NAME",
     "STEER_TURN_UPDATE_NAME",
     "SUBMIT_CALLBACK_RESULT_UPDATE_NAME",
+    "UPSERT_INSTRUCTIONS_UPDATE_NAME",
     "CallbackResultAnswer",
     "CallbackResultCommand",
     "CallbackResultEventPayload",
@@ -530,6 +669,7 @@ __all__ = [
     "CallbackResultTaskState",
     "CommandMetadata",
     "CommandObservability",
+    "CommandSource",
     "IntegrationEventCommand",
     "IntegrationEventPayload",
     "JsonObject",
@@ -544,8 +684,6 @@ __all__ = [
     "MessagePartImage",
     "MessagePartResourceLink",
     "MessagePartText",
-    "TeleportContextEntrypoint",
-    "TeleportMessageContextSource",
     "SessionCommandVerdict",
     "SessionCommandVerdictReason",
     "SessionMessageVerdict",

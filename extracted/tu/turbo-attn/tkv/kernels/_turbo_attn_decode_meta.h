@@ -22,7 +22,9 @@
 
 // Moves whenever a field, a mirror or a kernel role below changes meaning;
 // the adapter refuses a module that carries another.
-#define TQ_DECODE_META_ABI 3
+#define TQ_DECODE_META_ABI 5
+// Also used as the split-reduction store template argument; bool false/true retain their ABI.
+constexpr int kTqRoundedFloatStore = 2;
 
 // Marks the end of the encoded field list, so a truncated or reordered list
 // cannot be read as a shorter valid one.
@@ -96,6 +98,16 @@ enum TqDecodeRole : int {
     kTqAttendMla,           // tq_decode_unified_splitk_kernel, MlaDecodeLoader
     kTqAttendLatentMqa,     // ... BypassLatentMqaDecodeLoader
     kTqMtpAttendMla,        // tq_decode_unified_splitk_mtp_kernel, MlaDecodeLoader
+    kTqReduceMlaRoundedFloat,
+    // From meta ABI 5 every reduce is built in both forms, so whether a launch writes the
+    // softmax LSE is the caller's lse pointer, not a build: the roles above are the forms
+    // that do not write it, these the forms that do (tq_host::reduce_role).
+    kTqReduceWarpLse,
+    kTqReduceWarpChunkedLse,
+    kTqReduceSplitLse,
+    kTqReduceSplitChunkedLse,
+    kTqMtpReduceLse,
+    kTqReduceMlaRoundedFloatLse,
     kTqRoleCount
 };
 

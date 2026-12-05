@@ -97,8 +97,6 @@ class NaverNamespace:
         pagination: result rank, title, excerpt, post and blogger URLs, blogger
         name, publish time, and Naver's total match count.
 
-        Price: $0.032 per request.
-
         Example:
             res = client.naver.blog_search(limit=5, query="제주도 맛집", sort="relevance")
         """
@@ -148,8 +146,6 @@ class AsyncNaverNamespace:
         Search up to five enriched Naver blog results by keyword with stable cursor
         pagination: result rank, title, excerpt, post and blogger URLs, blogger
         name, publish time, and Naver's total match count.
-
-        Price: $0.032 per request.
 
         Example:
             res = client.naver.blog_search(limit=5, query="제주도 맛집", sort="relevance")

@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{BTreeMap, HashMap, VecDeque},
     sync::LazyLock,
 };
 
@@ -13,7 +13,7 @@ use dora_message::{
     },
 };
 
-use super::thread::EventItem;
+use super::{should_warn_drop, thread::EventItem};
 
 /// The metadata parameters carried by an input-bearing event, or `None` for
 /// events with no metadata (Stop, reload, input-closed, ...).
@@ -49,6 +49,32 @@ fn is_correlated(event: &EventItem) -> bool {
     event_parameters(event).is_some_and(carries_pattern_correlation)
 }
 
+/// The input id of an input-bearing event, or `None` for control events.
+fn input_id(event: &EventItem) -> Option<&DataId> {
+    match event {
+        EventItem::NodeEvent {
+            event: NodeEvent::Input { id, .. },
+            ..
+        }
+        | EventItem::ZenohInput { id, .. } => Some(id),
+        _ => None,
+    }
+}
+
+/// The input id whose stale queued chunks `event` asks to discard, i.e. the
+/// event's own id when it is an input carrying the streaming pattern's
+/// `flush: true` metadata, or `None` otherwise.
+///
+/// Shared by the scheduler's own flush and the `EventStream`'s flush of its
+/// `pending_passthrough` buffer, so both agree on what a flush is
+/// (dora-rs/dora#3834).
+pub(crate) fn flush_target(event: &EventItem) -> Option<&DataId> {
+    let id = input_id(event)?;
+    let params = event_parameters(event)?;
+    (dora_message::metadata::get_bool_param(params, dora_message::metadata::FLUSH) == Some(true))
+        .then_some(id)
+}
+
 /// Returns `true` if the event is the daemon's [`Stop`][NodeEvent::Stop]
 /// shutdown signal.
 ///
@@ -64,6 +90,27 @@ fn is_stop(event: &EventItem) -> bool {
             ..
         }
     )
+}
+
+/// Returns `true` if the event is the daemon's
+/// [`AllInputsClosed`][NodeEvent::AllInputsClosed] notice.
+fn is_all_inputs_closed(event: &EventItem) -> bool {
+    matches!(
+        event,
+        EventItem::NodeEvent {
+            event: NodeEvent::AllInputsClosed,
+            ..
+        }
+    )
+}
+
+/// Returns `true` for the events that end the stream: `Stop` and
+/// `AllInputsClosed`. Neither is ever evicted from a full queue (see
+/// `is_stop`). `AllInputsClosed` waits in the control queue until all queued
+/// inputs are delivered (`Scheduler::next`), so without this it would be the
+/// first pick for eviction. At most one of each is in flight.
+fn is_shutdown(event: &EventItem) -> bool {
+    is_stop(event) || is_all_inputs_closed(event)
 }
 
 /// Outcome of `select_eviction`.
@@ -82,27 +129,81 @@ enum Eviction {
 
 /// Choose which event to drop when the queue is at capacity.
 ///
-/// Prefers sacrificing ordinary (non-correlated, non-`Stop`) events so that
-/// service responses, action results, and the shutdown signal survive. See
+/// Prefers sacrificing ordinary (non-correlated, non-shutdown) events so that
+/// service responses, action results, and the shutdown signals survive. See
 /// `is_correlated` for the metadata keys that mark an event as part of a
-/// pattern, and `is_stop` for why `Stop` is eviction-immune.
-fn select_eviction(queue: &VecDeque<EventItem>, incoming: &EventItem) -> Eviction {
-    // 1. Sacrifice the oldest ordinary event, never a correlation or `Stop`.
-    if let Some(idx) = queue.iter().position(|e| !is_correlated(e) && !is_stop(e)) {
+/// pattern, and `is_shutdown` for why `Stop` and `AllInputsClosed` are
+/// eviction-immune.
+fn select_eviction<'a>(
+    mut queue: impl Iterator<Item = &'a EventItem> + Clone,
+    incoming: &EventItem,
+) -> Eviction {
+    // 1. Sacrifice the oldest ordinary event, never a correlation or a
+    //    shutdown signal.
+    if let Some(idx) = queue
+        .clone()
+        .position(|e| !is_correlated(e) && !is_shutdown(e))
+    {
         return Eviction::RemoveAt(idx);
     }
     // 2. Nothing ordinary left to sacrifice. If the incoming event is itself
-    //    ordinary, drop it rather than a correlation or the `Stop`.
-    if !is_correlated(incoming) && !is_stop(incoming) {
+    //    ordinary, drop it rather than a correlation or a shutdown signal.
+    if !is_correlated(incoming) && !is_shutdown(incoming) {
         return Eviction::DropIncoming;
     }
     // 3. Both the queue and the incoming event must be preserved. Drop the
-    //    oldest *correlated* event (loudly), keeping the `Stop` intact. If the
-    //    queue somehow contains no correlated event (only a `Stop`, which is
-    //    at most one), fall back to dropping the incoming event.
-    match queue.iter().position(|e| !is_stop(e)) {
+    //    oldest *correlated* event (loudly), keeping the shutdown signals
+    //    intact. If the queue somehow contains no correlated event (only
+    //    shutdown signals, at most one of each), fall back to dropping the
+    //    incoming event.
+    match queue.position(|e| !is_shutdown(e)) {
         Some(idx) => Eviction::DropCorrelatedLoud(idx),
         None => Eviction::DropIncoming,
+    }
+}
+
+/// Count one dropped event on `id`, returning its count since the last drain.
+/// Clones the key only for the first drop of an input in a drain window.
+fn bump_drop_count(dropped: &mut HashMap<DataId, u64>, id: &DataId) -> u64 {
+    let count = match dropped.get_mut(id) {
+        Some(count) => count,
+        None => dropped.entry(id.clone()).or_insert(0),
+    };
+    *count += 1;
+    *count
+}
+
+/// Count an input event discarded at `cap` as a drop, unless it is a zenoh
+/// input whose arrival bound released it first and counted it there.
+///
+/// A `drop_oldest` queue overflowing is the steady state of a consumer slower
+/// than its producer, so log on a power-of-two cadence rather than per dropped
+/// event; the count is exact.
+fn count_drop(
+    dropped: &mut HashMap<DataId, u64>,
+    policy: QueuePolicy,
+    cap: usize,
+    discarded: EventItem,
+) {
+    let Some(discarded) = discarded.settle() else {
+        return;
+    };
+    let Some(id) = input_id(&discarded) else {
+        return;
+    };
+    let drops = bump_drop_count(dropped, id);
+    if should_warn_drop(drops) {
+        if policy == QueuePolicy::Backpressure {
+            tracing::error!(
+                drops,
+                "Backpressure input `{id}` hit hard cap ({cap}), dropping oldest to prevent OOM"
+            );
+        } else {
+            tracing::warn!(
+                drops,
+                "Discarding event for input `{id}` due to queue size limit"
+            );
+        }
     }
 }
 
@@ -136,6 +237,14 @@ pub(crate) fn log_correlation_drop_params(input_id: &DataId, params: &MetadataPa
          `queue_policy: backpressure`."
     );
 }
+/// Drop-accounting key for the non-input (control-event) queue.
+///
+/// The queue itself is [`Scheduler::non_input`], deliberately not keyed by this
+/// name: `dora.non_input_event` is a valid `DataId`, so a dataflow may declare
+/// an input with that id, and keying the control queue by it let that input's
+/// `queue_size` and eviction apply to control events (dora-rs/dora#3632). Only
+/// `drain_drop_counts` and the record node still use the name, to report
+/// control-event drops separately from per-input ones.
 pub(crate) const NON_INPUT_EVENT: &str = "dora.non_input_event";
 
 /// Capacity of the scheduler's single non-input (control-event) queue, and of
@@ -143,10 +252,172 @@ pub(crate) const NON_INPUT_EVENT: &str = "dora.non_input_event";
 /// bounds cannot drift apart (dora-rs/dora#3197).
 pub(crate) const NON_INPUT_EVENT_QUEUE_SIZE: usize = 1_000;
 
-/// Shared [`DataId`] for [`NON_INPUT_EVENT`], so the hot `add_event`/`next`
-/// paths don't have to allocate a fresh `String` on every call.
+/// Shared [`DataId`] for [`NON_INPUT_EVENT`], so the drop-accounting path
+/// doesn't have to allocate a fresh `String` on every call.
 static NON_INPUT_EVENT_ID: LazyLock<DataId> =
     LazyLock::new(|| DataId::from(NON_INPUT_EVENT.to_string()));
+
+/// An event that can be a parameter change, which [`KeyedQueue`] keys by its
+/// parameter name.
+pub(crate) trait ParamKeyed {
+    /// The parameter key of a `ParamUpdate` or `ParamDeleted` event, or `None`
+    /// for every other event.
+    fn param_key(&self) -> Option<&str>;
+}
+
+impl ParamKeyed for EventItem {
+    fn param_key(&self) -> Option<&str> {
+        match self {
+            EventItem::NodeEvent {
+                event: NodeEvent::ParamUpdate { key, .. } | NodeEvent::ParamDeleted { key },
+            } => Some(key),
+            _ => None,
+        }
+    }
+}
+
+/// Pending events in the order of their positions, with parameter changes
+/// kept as state: at most one pending change per parameter key.
+///
+/// Each entry has a position, taken from a counter that only increases. A
+/// parameter change of a key with no pending change gets a new position. A
+/// change of a key with a pending change replaces that change and keeps its
+/// position. Entries leave in the order of their positions.
+///
+/// The other events are in a `VecDeque`, so bound checks, eviction and flush
+/// scans touch only them, never the parameter changes. The parameter changes
+/// are in a `BTreeMap` by position, with a `HashMap` from key to position, so
+/// adding, replacing or removing one costs O(log K) for K pending keys.
+#[derive(Debug)]
+pub(crate) struct KeyedQueue<E> {
+    next_position: u64,
+    /// The events that are not parameter changes, in position order.
+    events: VecDeque<(u64, E)>,
+    /// The pending parameter changes by position.
+    params: BTreeMap<u64, E>,
+    /// The position of the pending change of each key in `params`.
+    param_positions: HashMap<String, u64>,
+}
+
+impl<E> Default for KeyedQueue<E> {
+    fn default() -> Self {
+        Self {
+            next_position: 0,
+            events: VecDeque::new(),
+            params: BTreeMap::new(),
+            param_positions: HashMap::new(),
+        }
+    }
+}
+
+impl<E: ParamKeyed> KeyedQueue<E> {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.events.is_empty() && self.params.is_empty()
+    }
+
+    /// Add `event` at the back. A parameter change of a key with a pending
+    /// change replaces that change in place instead.
+    pub(crate) fn push(&mut self, event: E) {
+        let Some(key) = event.param_key() else {
+            let position = self.take_position();
+            self.events.push_back((position, event));
+            return;
+        };
+        if let Some(&position) = self.param_positions.get(key) {
+            self.params.insert(position, event);
+            return;
+        }
+        let key = key.to_owned();
+        let position = self.take_position();
+        self.param_positions.insert(key, position);
+        self.params.insert(position, event);
+    }
+
+    /// Returns `true` if a change of parameter `key` is pending.
+    pub(crate) fn has_param(&self, key: &str) -> bool {
+        self.param_positions.contains_key(key)
+    }
+
+    /// The events that are not parameter changes, in position order. Indices
+    /// into this sequence are the indices that [`Self::remove_event`] takes.
+    pub(crate) fn events(&self) -> impl ExactSizeIterator<Item = &E> + Clone {
+        self.events.iter().map(|(_, event)| event)
+    }
+
+    /// Remove the event at `index` of [`Self::events`].
+    pub(crate) fn remove_event(&mut self, index: usize) -> Option<E> {
+        self.events.remove(index).map(|(_, event)| event)
+    }
+
+    /// Keep only the events (not parameter changes) for which `keep` returns
+    /// `true`.
+    pub(crate) fn retain_events(&mut self, mut keep: impl FnMut(&E) -> bool) {
+        self.events.retain(|(_, event)| keep(event));
+    }
+
+    /// Remove and return the entry with the smallest position among the
+    /// pending parameter changes and the events for which `ready` returns
+    /// `true`.
+    pub(crate) fn pop_first_ready(&mut self, ready: impl Fn(&E) -> bool) -> Option<E> {
+        let first_event = self
+            .events
+            .iter()
+            .enumerate()
+            .find(|(_, (_, event))| ready(event))
+            .map(|(index, (position, _))| (index, *position));
+        let first_param = self.params.first_key_value().map(|(position, _)| *position);
+        match (first_event, first_param) {
+            (Some((index, event_position)), param_position)
+                if param_position.is_none_or(|param_position| event_position < param_position) =>
+            {
+                self.remove_event(index)
+            }
+            _ => self.pop_first_param(),
+        }
+    }
+
+    fn pop_first_param(&mut self) -> Option<E> {
+        let (_, event) = self.params.pop_first()?;
+        let Some(key) = event.param_key() else {
+            unreachable!("`params` holds only parameter changes");
+        };
+        self.param_positions.remove(key);
+        Some(event)
+    }
+
+    fn take_position(&mut self) -> u64 {
+        let position = self.next_position;
+        self.next_position += 1;
+        position
+    }
+}
+
+#[cfg(test)]
+impl<E> KeyedQueue<E> {
+    /// The number of entries, parameter changes included.
+    pub(crate) fn len(&self) -> usize {
+        self.events.len() + self.params.len()
+    }
+
+    /// All entries, parameter changes included, in position order.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &E> {
+        let mut events = self.events.iter().peekable();
+        let mut params = self.params.iter().peekable();
+        std::iter::from_fn(move || {
+            let event_first = match (events.peek(), params.peek()) {
+                (Some((event_position, _)), Some((param_position, _))) => {
+                    event_position < *param_position
+                }
+                (next_event, _) => next_event.is_some(),
+            };
+            if event_first {
+                events.next().map(|(_, event)| event)
+            } else {
+                params.next().map(|(_, event)| event)
+            }
+        })
+    }
+}
 
 /// This scheduler will make sure that there is fairness between inputs.
 ///
@@ -169,6 +440,33 @@ static NON_INPUT_EVENT_ID: LazyLock<DataId> =
 ///     Usually, the `Stop` event is the last event that is sent to a node before the event stream
 ///     is closed. Because of the reordering, the stream might return more events after a `Stop`
 ///     event.
+///
+///   The exception is the `Stop` caused by all inputs being closed
+///   ([`StopCause::AllInputsClosed`][super::StopCause::AllInputsClosed]): it is only yielded
+///   once every queued input has been returned, so a node that stops reading at `Stop` does not
+///   lose the inputs it had not caught up on yet.
+/// - **Pending parameter changes are coalesced per key**
+///
+///   The scheduler keeps pending [`ParamUpdate`][super::Event::ParamUpdate] and
+///   [`ParamDeleted`][super::Event::ParamDeleted] changes as state, with one entry per parameter
+///   key. A newer change of a key replaces the pending value or deletion of that key. Thus the
+///   node gets one event per changed key, with the newest change. The node does not see the
+///   intermediate values that it did not read.
+///
+///   A key's entry takes the position of the first change of that key that arrived while no
+///   change of that key was pending. Later changes of that key do not move the entry. Parameter
+///   entries and the other non-input events are yielded in the order of their positions, ahead
+///   of inputs. For example, for the pending changes `a=1, b=1, a=2`, the node receives `a=2`,
+///   then `b=1`.
+///
+///   Parameter changes are never dropped, and they do not count against the bound of the
+///   non-input queue. Their memory is bounded by the number of distinct keys.
+///
+///   At [`Stop`][super::Event::Stop]: each key that had a pending change when `Stop` arrived is
+///   yielded before `Stop`, with the newest value at the time it is yielded. That value can have
+///   arrived after `Stop`. A change of a key with no pending change when `Stop` arrived gets a
+///   position after `Stop`. After `Stop`, [`EventStream`][super::EventStream] delivers only the
+///   inputs that were already queued, so the node does not receive that change.
 /// - **Input events are grouped by ID** and yielded in a **least-recently used order (by ID)**.
 ///
 ///   The scheduler keeps a separate queue for each input ID, where the incoming input events are
@@ -223,12 +521,20 @@ static NON_INPUT_EVENT_ID: LazyLock<DataId> =
 pub struct Scheduler {
     /// Tracks the last-used event ID
     last_used: VecDeque<DataId>,
-    /// Tracks events per ID
+    /// Tracks events per input ID
     event_queues: HashMap<DataId, (usize, VecDeque<EventItem>)>,
     /// Queue policies per input ID
     queue_policies: HashMap<DataId, QueuePolicy>,
     /// Drop counters per input ID
     dropped: HashMap<DataId, u64>,
+    /// Control (non-input) events: `Stop`, `InputClosed`, `Reload`, ..., and
+    /// the pending parameter changes, one per key.
+    ///
+    /// Kept out of `event_queues` so that a user input whose id happens to be
+    /// `NON_INPUT_EVENT` (a valid `DataId`) cannot alias this queue. With the
+    /// two shared, that input's `queue_size` bounded control events and its
+    /// data events were yielded ahead of every other input (dora-rs/dora#3632).
+    non_input: KeyedQueue<EventItem>,
 }
 
 impl Scheduler {
@@ -236,17 +542,13 @@ impl Scheduler {
         event_queues: HashMap<DataId, (usize, VecDeque<EventItem>)>,
         queue_policies: HashMap<DataId, QueuePolicy>,
     ) -> Self {
-        let topic = VecDeque::from_iter(
-            event_queues
-                .keys()
-                .filter(|t| **t != *NON_INPUT_EVENT_ID)
-                .cloned(),
-        );
+        let topic = VecDeque::from_iter(event_queues.keys().cloned());
         Self {
             last_used: topic,
             event_queues,
             queue_policies,
             dropped: HashMap::new(),
+            non_input: KeyedQueue::default(),
         }
     }
 
@@ -279,38 +581,30 @@ impl Scheduler {
     /// scheduler (the passthrough bound) still shows up in
     /// [`drain_drop_counts`](Self::drain_drop_counts) exactly like an in-queue
     /// `drop_oldest` eviction (dora-rs/dora#3197).
-    pub(crate) fn record_drop(&mut self, id: &DataId) {
-        *self.dropped.entry(id.clone()).or_insert(0) += 1;
+    ///
+    /// Returns the drop count of `id` since the last drain.
+    pub(crate) fn record_drop(&mut self, id: &DataId) -> u64 {
+        bump_drop_count(&mut self.dropped, id)
     }
 
     /// Account for one dropped non-input (control) event, under the same
     /// `NON_INPUT_EVENT` key the scheduler itself uses when its non-input queue
     /// overflows — so a passthrough-bound drop of a control event is reported
     /// consistently with an in-queue one (dora-rs/dora#3197).
-    pub(crate) fn record_non_input_drop(&mut self) {
-        *self.dropped.entry(NON_INPUT_EVENT_ID.clone()).or_insert(0) += 1;
+    ///
+    /// Returns the non-input drop count since the last drain.
+    pub(crate) fn record_non_input_drop(&mut self) -> u64 {
+        bump_drop_count(&mut self.dropped, &NON_INPUT_EVENT_ID)
     }
 
     pub(crate) fn add_event(&mut self, event: EventItem) {
-        let (event_id, should_flush) = match &event {
-            EventItem::NodeEvent {
-                event: NodeEvent::Input { id, metadata, .. },
-                ..
-            } => {
-                let flush = dora_message::metadata::get_bool_param(
-                    &metadata.parameters,
-                    dora_message::metadata::FLUSH,
-                ) == Some(true);
-                (id, flush)
-            }
-            EventItem::ZenohInput { id, metadata, .. } => {
-                let flush = dora_message::metadata::get_bool_param(
-                    &metadata.parameters,
-                    dora_message::metadata::FLUSH,
-                ) == Some(true);
-                (id, flush)
-            }
-            _ => (&*NON_INPUT_EVENT_ID, false),
+        let event_id = input_id(&event);
+        let should_flush = flush_target(&event).is_some();
+        // Control events have no input id; they go to their own queue so that no
+        // user input can ever share it (dora-rs/dora#3632).
+        let Some(event_id) = event_id else {
+            self.add_non_input_event(event);
+            return;
         };
 
         // Flush older queued messages when flush=true is present.
@@ -321,14 +615,9 @@ impl Scheduler {
         // `goal_status` correlations whose senders are waiting for them
         // (dora-rs/adora#146). Use the same correlation predicate that the
         // drop_oldest path uses and retain correlated events across the flush.
-        // Also retain the `Stop` shutdown signal (eviction-immune everywhere,
-        // see `is_stop`): flush normally targets a per-input queue and `Stop`
-        // lives under `NON_INPUT_EVENT_ID`, but the two collide if an input is
-        // literally named `dora.non_input_event`, which `validate_data_id`
-        // permits — so guard the flush path too rather than rely on that.
         if should_flush && let Some((_size, queue)) = self.event_queues.get_mut(event_id) {
             let before = queue.len();
-            queue.retain(|e| is_correlated(e) || is_stop(e));
+            queue.retain(is_correlated);
             let drained = before - queue.len();
             if drained > 0 {
                 tracing::debug!(
@@ -371,38 +660,72 @@ impl Scheduler {
 
         let cap = policy.effective_cap(*size);
         if queue.len() >= cap {
-            if policy == QueuePolicy::Backpressure {
-                tracing::error!(
-                    "Backpressure input `{event_id}` hit hard cap ({cap}), \
-                     dropping oldest to prevent OOM"
-                );
-            } else {
-                tracing::warn!("Discarding event for input `{event_id}` due to queue size limit");
-            }
-            *self.dropped.entry(event_id.clone()).or_insert(0) += 1;
-            match select_eviction(queue, &event) {
-                Eviction::RemoveAt(idx) => {
-                    queue.remove(idx);
-                }
+            let discarded = match select_eviction(queue.iter(), &event) {
+                Eviction::RemoveAt(idx) => queue.remove(idx),
                 Eviction::DropIncoming => {
                     // Queue is entirely correlated; preserve correlations
                     // by dropping the incoming (non-correlated) event.
+                    count_drop(&mut self.dropped, policy, cap, event);
                     return;
                 }
                 Eviction::DropCorrelatedLoud(idx) => {
-                    if let Some(dropped) = queue.remove(idx) {
-                        log_correlation_drop(event_id, &dropped);
+                    let dropped = queue.remove(idx);
+                    if let Some(dropped) = &dropped {
+                        log_correlation_drop(event_id, dropped);
                     }
+                    dropped
                 }
+            };
+            if let Some(discarded) = discarded {
+                count_drop(&mut self.dropped, policy, cap, discarded);
             }
         }
         queue.push_back(event);
     }
 
+    /// Add a control event to the dedicated non-input queue.
+    ///
+    /// A parameter change becomes the pending change of its key (see
+    /// [`KeyedQueue`]); it is never dropped. Other control events are
+    /// appended, bounded by [`NON_INPUT_EVENT_QUEUE_SIZE`] and evicted with the
+    /// same rules as an input queue (`select_eviction`), so a full control
+    /// queue sacrifices its oldest ordinary event rather than ever losing the
+    /// `Stop` shutdown signal (dora-rs/dora#2887).
+    fn add_non_input_event(&mut self, event: EventItem) {
+        if event.param_key().is_none()
+            && self.non_input.events().len() >= NON_INPUT_EVENT_QUEUE_SIZE
+        {
+            let drops = self.record_non_input_drop();
+            if should_warn_drop(drops) {
+                tracing::warn!(drops, "Discarding non-input event due to queue size limit");
+            }
+            match select_eviction(self.non_input.events(), &event) {
+                Eviction::RemoveAt(idx) => {
+                    self.non_input.remove_event(idx);
+                }
+                Eviction::DropIncoming => return,
+                Eviction::DropCorrelatedLoud(idx) => {
+                    if let Some(dropped) = self.non_input.remove_event(idx) {
+                        log_correlation_drop(&NON_INPUT_EVENT_ID, &dropped);
+                    }
+                }
+            }
+        }
+        self.non_input.push(event);
+    }
+
     pub(crate) fn next(&mut self) -> Option<EventItem> {
-        // Retrieve message from the non input event first that have priority over input message.
-        if let Some((_size, queue)) = self.event_queues.get_mut(&*NON_INPUT_EVENT_ID)
-            && let Some(event) = queue.pop_front()
+        // Control events and parameter changes have priority over inputs and
+        // are yielded in the order of their positions, except
+        // `AllInputsClosed`: it waits until every queued input is delivered.
+        // Nodes see it as `Stop` and commonly break on it, which would
+        // otherwise discard the inputs the node had not caught up on yet. It is
+        // never the only thing left, so holding it back cannot stall the
+        // stream.
+        let event_queues = &self.event_queues;
+        if let Some(event) = self
+            .non_input
+            .pop_first_ready(|event| !is_all_inputs_closed(event) || !inputs_queued(event_queues))
         {
             return Some(event);
         }
@@ -427,10 +750,14 @@ impl Scheduler {
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.event_queues
-            .iter()
-            .all(|(_id, (_size, queue))| queue.is_empty())
+        self.non_input.is_empty() && !inputs_queued(&self.event_queues)
     }
+}
+
+fn inputs_queued(event_queues: &HashMap<DataId, (usize, VecDeque<EventItem>)>) -> bool {
+    event_queues
+        .values()
+        .any(|(_size, queue)| !queue.is_empty())
 }
 
 #[cfg(test)]
@@ -472,10 +799,6 @@ mod tests {
         let id = DataId::from("audio".to_string());
         let mut queues = HashMap::new();
         queues.insert(id.clone(), (audio_capacity, VecDeque::new()));
-        queues.insert(
-            DataId::from(NON_INPUT_EVENT.to_string()),
-            (10, VecDeque::new()),
-        );
         (Scheduler::with_policies(queues, HashMap::new()), id)
     }
 
@@ -534,6 +857,54 @@ mod tests {
 
         // The flush message should survive (queue was cleared to 0, then inserted)
         assert_eq!(sched.event_queues[&id].1.len(), 1);
+    }
+
+    /// Counts the `WARN`-or-louder events emitted while it is the default
+    /// subscriber.
+    struct WarnCounter(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+    impl tracing::Subscriber for WarnCounter {
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            if *event.metadata().level() <= tracing::Level::WARN {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
+    /// A full `drop_oldest` queue is the steady state of a slow consumer, so
+    /// dropping must not log once per event: the count stays exact, but the
+    /// warning follows a power-of-two cadence.
+    #[test]
+    fn steady_drops_warn_logarithmically() {
+        // A scoped capture alone races with the other tests in this binary:
+        // a callsite first hit on a thread without a subscriber caches
+        // "never" for the whole process. A global subscriber that is
+        // interested in everything makes it resolve to "always" (see
+        // `binaries/daemon/src/test_tracing.rs`).
+        static INSTALL: std::sync::Once = std::sync::Once::new();
+        INSTALL.call_once(|| {
+            let _ = tracing::subscriber::set_global_default(WarnCounter(Default::default()));
+        });
+        let (mut sched, id) = make_scheduler(1);
+        let warnings = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        tracing::subscriber::with_default(WarnCounter(warnings.clone()), || {
+            for _ in 0..1000 {
+                sched.add_event(make_input("audio", MetadataParameters::new()));
+            }
+        });
+        assert_eq!(sched.drain_drop_counts()[&id], 999);
+        // Drop counts 1, 2, 4, ..., 512.
+        assert_eq!(warnings.load(std::sync::atomic::Ordering::Relaxed), 10);
     }
 
     #[test]
@@ -779,16 +1150,19 @@ mod tests {
     // times over.
     #[test]
     fn stop_survives_non_input_queue_overflow() {
-        // `make_scheduler` gives the non-input queue a cap of 10.
         let (mut sched, _id) = make_scheduler(10);
 
         sched.add_event(make_stop());
-        for i in 0..100 {
+        for i in 0..NON_INPUT_EVENT_QUEUE_SIZE + 25 {
             sched.add_event(make_input_closed(&format!("in-{i}")));
         }
 
-        let non_input = &sched.event_queues[&*NON_INPUT_EVENT_ID].1;
-        assert_eq!(non_input.len(), 10, "non-input queue must stay bounded");
+        let non_input = &sched.non_input;
+        assert_eq!(
+            non_input.len(),
+            NON_INPUT_EVENT_QUEUE_SIZE,
+            "non-input queue must stay bounded"
+        );
         assert!(
             non_input.iter().any(is_stop),
             "the Stop event must survive non-input queue overflow"
@@ -802,26 +1176,105 @@ mod tests {
     fn incoming_stop_is_admitted_into_a_full_non_input_queue() {
         let (mut sched, _id) = make_scheduler(10);
 
-        for i in 0..10 {
+        for i in 0..NON_INPUT_EVENT_QUEUE_SIZE {
             sched.add_event(make_input_closed(&format!("in-{i}")));
         }
         sched.add_event(make_stop());
 
-        let non_input = &sched.event_queues[&*NON_INPUT_EVENT_ID].1;
-        assert_eq!(non_input.len(), 10, "non-input queue must stay bounded");
+        let non_input = &sched.non_input;
+        assert_eq!(
+            non_input.len(),
+            NON_INPUT_EVENT_QUEUE_SIZE,
+            "non-input queue must stay bounded"
+        );
         assert!(
             non_input.iter().any(is_stop),
             "an incoming Stop must be admitted into a full non-input queue"
         );
     }
 
-    // The flush path (`retain`) is a second eviction site. It normally targets
-    // a per-input queue, but an input literally named `dora.non_input_event`
-    // (which `validate_data_id` permits) collides with the queue where `Stop`
-    // lives. Flush must still preserve the `Stop` shutdown signal there.
+    // `dora.non_input_event` is a valid `DataId`, so a dataflow can declare an
+    // input with that exact name. The control queue must not be keyed by it:
+    // otherwise the input's `queue_size` bounds control events too, and a burst
+    // of input data can evict a pending `InputClosed` (dora-rs/dora#3632).
     #[test]
-    fn flush_retains_stop_when_targeting_the_non_input_queue() {
-        let (mut sched, _id) = make_scheduler(10);
+    fn user_input_cap_does_not_bound_control_events() {
+        let mut queues = HashMap::new();
+        queues.insert(
+            DataId::from(NON_INPUT_EVENT.to_string()),
+            (1, VecDeque::new()),
+        );
+        let mut sched = Scheduler::with_policies(queues, HashMap::new());
+
+        sched.add_event(make_input_closed("a"));
+        sched.add_event(make_input_closed("b"));
+
+        let mut closed = Vec::new();
+        while let Some(event) = sched.next() {
+            if let EventItem::NodeEvent {
+                event: NodeEvent::InputClosed { id },
+                ..
+            } = event
+            {
+                closed.push(id.to_string());
+            }
+        }
+        assert_eq!(
+            closed,
+            vec!["a", "b"],
+            "control events must use the control queue's cap, not the queue_size of \
+             an input that happens to be named `{NON_INPUT_EVENT}`"
+        );
+    }
+
+    // The scheduler drains control events before any input. A user input named
+    // `dora.non_input_event` must not be mistaken for the control queue, which
+    // would give it that priority over every other input and bypass the
+    // least-recently-used fairness (dora-rs/dora#3632).
+    #[test]
+    fn input_named_like_the_control_queue_is_scheduled_fairly() {
+        let audio = DataId::from("audio".to_string());
+        let mut queues = HashMap::new();
+        queues.insert(
+            DataId::from(NON_INPUT_EVENT.to_string()),
+            (10, VecDeque::new()),
+        );
+        queues.insert(audio.clone(), (10, VecDeque::new()));
+        let mut sched = Scheduler::with_policies(queues, HashMap::new());
+
+        for _ in 0..3 {
+            sched.add_event(make_input(NON_INPUT_EVENT, MetadataParameters::new()));
+        }
+        sched.add_event(make_input("audio", MetadataParameters::new()));
+
+        // LRU order rotates, so the single `audio` event lands within the first
+        // two yielded events no matter which queue starts. Draining three events
+        // of the reserved-named input first would starve it.
+        let first_two: Vec<_> = (0..2).filter_map(|_| sched.next()).collect();
+        assert!(
+            first_two.iter().any(|e| matches!(
+                e,
+                EventItem::NodeEvent {
+                    event: NodeEvent::Input { id, .. },
+                    ..
+                } if id == &audio
+            )),
+            "an input named `{NON_INPUT_EVENT}` must not preempt every other input"
+        );
+    }
+
+    // `flush: true` clears the flushing input's own queue. An input named
+    // `dora.non_input_event` must not flush the control queue, which would drop
+    // a pending `InputClosed`/`Reload` and hide the upstream close from the node
+    // (dora-rs/dora#3632).
+    #[test]
+    fn flush_on_an_input_named_like_the_control_queue_keeps_control_events() {
+        let mut queues = HashMap::new();
+        queues.insert(
+            DataId::from(NON_INPUT_EVENT.to_string()),
+            (10, VecDeque::new()),
+        );
+        let mut sched = Scheduler::with_policies(queues, HashMap::new());
 
         sched.add_event(make_stop());
         sched.add_event(make_input_closed("x"));
@@ -830,11 +1283,48 @@ mod tests {
         flush_params.insert(FLUSH.into(), Parameter::Bool(true));
         sched.add_event(make_input(NON_INPUT_EVENT, flush_params));
 
-        let non_input = &sched.event_queues[&*NON_INPUT_EVENT_ID].1;
-        assert!(
-            non_input.iter().any(is_stop),
-            "flush must not evict the Stop shutdown signal"
+        let mut closed = Vec::new();
+        let mut saw_stop = false;
+        while let Some(event) = sched.next() {
+            match event {
+                EventItem::NodeEvent {
+                    event: NodeEvent::InputClosed { id },
+                    ..
+                } => closed.push(id.to_string()),
+                EventItem::NodeEvent {
+                    event: NodeEvent::Stop,
+                    ..
+                } => saw_stop = true,
+                _ => {}
+            }
+        }
+        assert_eq!(
+            closed,
+            vec!["x"],
+            "flushing an input named `{NON_INPUT_EVENT}` must not drop control events"
         );
+        assert!(saw_stop, "flush must not drop the Stop shutdown signal");
+    }
+
+    // Boundary: the reserved-named input is still an ordinary input afterwards —
+    // its own `queue_size` applies and its drops are counted under its own id.
+    #[test]
+    fn reserved_named_input_keeps_its_configured_queue_size() {
+        let reserved = DataId::from(NON_INPUT_EVENT.to_string());
+        let mut queues = HashMap::new();
+        queues.insert(reserved.clone(), (1, VecDeque::new()));
+        let mut sched = Scheduler::with_policies(queues, HashMap::new());
+
+        for _ in 0..3 {
+            sched.add_event(make_input(NON_INPUT_EVENT, MetadataParameters::new()));
+        }
+
+        assert_eq!(
+            sched.effective_cap_for(&reserved),
+            1,
+            "an input named `{NON_INPUT_EVENT}` must keep its configured queue_size"
+        );
+        assert_eq!(sched.drain_drop_counts().get(&reserved), Some(&2));
     }
 
     #[test]
@@ -842,10 +1332,6 @@ mod tests {
         let id = DataId::from("commands".to_string());
         let mut queues = HashMap::new();
         queues.insert(id.clone(), (2, VecDeque::new()));
-        queues.insert(
-            DataId::from(NON_INPUT_EVENT.to_string()),
-            (10, VecDeque::new()),
-        );
         let policies = HashMap::from([(id.clone(), QueuePolicy::Backpressure)]);
         let mut sched = Scheduler::with_policies(queues, policies);
 
@@ -872,7 +1358,9 @@ mod tests {
         EventItem::ZenohInput {
             id: DataId::from(id.to_string()),
             metadata: std::sync::Arc::new(metadata),
-            data: dora_arrow_convert::internal::into_array_ref(().into_arrow()).to_data(),
+            data: crate::event_stream::arrival_bound::ZenohPayload::Settled(
+                dora_arrow_convert::internal::into_array_ref(().into_arrow()).to_data(),
+            ),
         }
     }
 
@@ -922,6 +1410,107 @@ mod tests {
                 .iter()
                 .any(|e| request_id_of_zenoh(e).as_deref() == Some("req-1")),
             "correlated ZenohInput was dropped even though non-correlated events were available"
+        );
+    }
+
+    fn make_all_inputs_closed() -> EventItem {
+        EventItem::NodeEvent {
+            event: NodeEvent::AllInputsClosed,
+        }
+    }
+
+    fn kind(event: &EventItem) -> &'static str {
+        match event {
+            EventItem::NodeEvent {
+                event: NodeEvent::Input { .. },
+                ..
+            }
+            | EventItem::ZenohInput { .. } => "input",
+            EventItem::NodeEvent {
+                event: NodeEvent::AllInputsClosed,
+                ..
+            } => "all-inputs-closed",
+            EventItem::NodeEvent {
+                event: NodeEvent::Stop,
+                ..
+            } => "stop",
+            _ => "other",
+        }
+    }
+
+    fn drain_kinds(sched: &mut Scheduler) -> Vec<&'static str> {
+        std::iter::from_fn(|| sched.next())
+            .map(|e| kind(&e))
+            .collect()
+    }
+
+    // A node that falls behind has inputs queued when its last upstream exits.
+    // `AllInputsClosed` (which the node sees as `Stop`) must not overtake them,
+    // or a node that breaks on `Stop` silently loses the tail of its inputs.
+    #[test]
+    fn all_inputs_closed_waits_for_queued_inputs() {
+        let (mut sched, _id) = make_scheduler(10);
+
+        for _ in 0..3 {
+            sched.add_event(make_input("audio", MetadataParameters::new()));
+        }
+        sched.add_event(make_all_inputs_closed());
+
+        assert_eq!(
+            drain_kinds(&mut sched),
+            ["input", "input", "input", "all-inputs-closed"]
+        );
+    }
+
+    // Zenoh data can still land after `AllInputsClosed` (it takes a different
+    // path than the daemon's control events). Data that reaches the scheduler
+    // before the notice is yielded is delivered first too. Data still in flight
+    // once it is yielded is not: the stream stops reading new events then.
+    #[test]
+    fn all_inputs_closed_waits_for_inputs_queued_after_it() {
+        let (mut sched, _id) = make_scheduler(10);
+
+        sched.add_event(make_input("audio", MetadataParameters::new()));
+        sched.add_event(make_all_inputs_closed());
+        sched.add_event(make_zenoh_input("audio", MetadataParameters::new()));
+
+        assert_eq!(
+            drain_kinds(&mut sched),
+            ["input", "input", "all-inputs-closed"]
+        );
+    }
+
+    // A held `AllInputsClosed` sits at the front of the control queue for as
+    // long as inputs are queued, so overflow must not pick it as the oldest
+    // ordinary event to evict.
+    #[test]
+    fn all_inputs_closed_survives_non_input_queue_overflow() {
+        let (mut sched, _id) = make_scheduler(10);
+
+        sched.add_event(make_input("audio", MetadataParameters::new()));
+        sched.add_event(make_all_inputs_closed());
+        for i in 0..NON_INPUT_EVENT_QUEUE_SIZE + 25 {
+            sched.add_event(make_input_closed(&format!("in-{i}")));
+        }
+
+        assert!(
+            sched.non_input.iter().any(is_all_inputs_closed),
+            "AllInputsClosed must survive non-input queue overflow"
+        );
+    }
+
+    // A daemon `Stop` keeps its priority, even past a held `AllInputsClosed`.
+    #[test]
+    fn stop_still_overtakes_queued_inputs() {
+        let (mut sched, _id) = make_scheduler(10);
+
+        sched.add_event(make_input("audio", MetadataParameters::new()));
+        sched.add_event(make_all_inputs_closed());
+        sched.add_event(make_stop());
+
+        assert_eq!(
+            drain_kinds(&mut sched),
+            ["stop", "input", "all-inputs-closed"]
         );
     }
 }

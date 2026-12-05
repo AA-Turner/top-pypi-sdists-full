@@ -21,7 +21,6 @@ from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
 
-import structlog
 from pydantic import ValidationError
 
 from mistralai.vibe.harness.app_server.session.models import (
@@ -39,8 +38,9 @@ from mistralai.vibe.harness.app_server.session.models import (
     UnknownEventPayload,
     UnknownHistoryEntry,
 )
+from mistralai.vibe_agents._internal.replay_safe_logging import get_logger
 
-logger = structlog.get_logger(__name__)
+logger = get_logger(__name__)
 
 
 @dataclass(slots=True)
@@ -298,7 +298,7 @@ class RenderedSessionV1:
                 continue
             document = existing.model_dump(mode="json")
             for patch in patches:
-                if not _apply_patch(document, patch.model_dump(mode="json")):
+                if not apply_patch(document, patch.model_dump(mode="json")):
                     return False
             try:
                 self.entries[position] = HistoryEntryAdapter.validate_python(document)
@@ -343,7 +343,7 @@ def _list_index(token: str, length: int, *, allow_end: bool = False) -> int | No
     return index
 
 
-def _apply_patch(document: dict[str, Any], patch: dict[str, Any]) -> bool:
+def apply_patch(document: dict[str, Any], patch: dict[str, Any]) -> bool:
     tokens = _pointer_tokens(patch.get("path", ""))
     if not tokens:
         return False
@@ -416,6 +416,7 @@ def _append(parent: Any, token: str, value: str) -> bool:
 __all__ = [
     "V1_BLOCKING_CALLBACK_KINDS",
     "RenderedSessionV1",
+    "apply_patch",
     "callback_from_v1_callback",
     "parse_session_v1_event",
 ]

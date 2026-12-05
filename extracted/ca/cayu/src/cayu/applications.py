@@ -868,6 +868,7 @@ if TYPE_CHECKING:
     from cayu.sessions._session_continuation import ContinuationRecord
     from cayu.sessions.supervision_events import SupervisionEventPage, SupervisionEventQuery
     from cayu.sessions.trace_events import TraceEvent
+    from cayu.storage.application import ApplicationStores
     from cayu.storage.retention import (
         RetentionProgressCallback,
         StorageRetentionPolicy,
@@ -881,6 +882,8 @@ if TYPE_CHECKING:
         TaskGroupSnapshot,
     )
     from cayu.tasks.operations import TaskCreationOperation
+    from cayu.tasks.queries import TaskQuery
+    from cayu.verification.verified_task_worker import VerifiedTaskHandler, VerifiedTaskWorker
 
 
 def _resolve_cayu_app_config(
@@ -1024,6 +1027,7 @@ class CayuApp(
         model_slots: ModelSlots | None = None,
     ) -> None:
         self._admission = ApplicationAdmission()
+        owned_resources = tuple(owned_resources)
         # Caller-supplied stores and providers are never closed by the app. A
         # caller may hand ownership over explicitly; those are closed, in reverse
         # order, only once a shutdown settles every subsystem.
@@ -1264,6 +1268,19 @@ class CayuApp(
         for closure_store in closure_stores:
             if not isinstance(getattr(closure_store, "store_id", None), str):
                 raise TypeError("session_closure_stores must expose a string store_id.")
+        from cayu.storage.application import ApplicationStores
+
+        # Handed-over stores whose session store the app runs on; parts built
+        # from the app reach them through ``application_stores``.
+        self._application_stores = next(
+            (
+                resource
+                for resource in owned_resources
+                if isinstance(resource, ApplicationStores)
+                and resource.session_store is self.session_store
+            ),
+            None,
+        )
         self._task_store = task_store
         self._task_progress_store = task_progress_store
         self._notice_store = notice_store
@@ -1405,6 +1422,7 @@ class CayuApp(
             admission=self._admission,
         )
         self._task_types = ApplicationTaskTypes(self._secret_redactor)
+        self._verified_task_handlers: dict[str, VerifiedTaskHandler] = {}
         self._knowledge_publication_scope = KnowledgePublicationScope()
         self._provider_registry = ApplicationProviderRegistry(secret_redactor=self._secret_redactor)
         # Idle-resource releases still running after a drain or close deadline.
@@ -6113,6 +6131,47 @@ class CayuApp(
         del reference, resolver
         return registered
 
+    def register_verified_task_handler(
+        self, contract_id: str, handler: VerifiedTaskHandler
+    ) -> None:
+        """Let task workers run tasks bound to this work contract.
+
+        ``run_task_worker`` runs a claimed task whose contract has a registered
+        handler through the verified-work runner, with the verifier and result
+        resolver the contract names; it parks a task whose contract has none.
+        """
+
+        from cayu.verification.verified_task_worker import VerifiedTaskHandler
+
+        contract_id = require_clean_nonblank(contract_id, "contract_id")
+        if not isinstance(handler, VerifiedTaskHandler):
+            raise TypeError("handler must implement VerifiedTaskHandler.")
+        if contract_id in self._verified_task_handlers:
+            raise ValueError(f"A handler is already registered for contract {contract_id!r}.")
+        self._verified_task_handlers[contract_id] = handler
+
+    def _registered_verified_task_worker(
+        self,
+        task_store: object,
+        *,
+        worker_id: str,
+        query: TaskQuery | None,
+        lease_seconds: int,
+        poll_interval_s: float,
+    ) -> VerifiedTaskWorker | None:
+        """The verified worker a task worker hands registered contracted tasks to."""
+
+        from cayu.verification.verified_task_worker import registered_verified_task_worker
+
+        return registered_verified_task_worker(
+            self,
+            task_store,
+            worker_id=worker_id,
+            query=query,
+            lease_seconds=lease_seconds,
+            poll_interval_s=poll_interval_s,
+        )
+
     async def _release_mcp_toolsets(self, timeout_s: float) -> bool:
         return await self._agent_registry.release_mcp_toolsets(timeout_s)
 
@@ -6237,6 +6296,20 @@ class CayuApp(
         """Return the application default environment; an agent's own default overrides it."""
 
         return self._environment_registry.default_name
+
+    @property
+    def application_stores(self) -> ApplicationStores | None:
+        """The ``ApplicationStores`` this app was built on, or ``None``.
+
+        Set when ``owned_resources`` hands over an ``ApplicationStores`` whose
+        ``session_store`` is the app's, as generated projects do, so a worker,
+        router or tool given the app can call ``knowledge_store_for(scope)`` on
+        the same database and pool. The app still closes them at shutdown; parts
+        must not close them. ``None`` when the app runs on stores it was given
+        without that handover.
+        """
+
+        return self._application_stores
 
     @property
     def task_store(self) -> TaskStore | None:

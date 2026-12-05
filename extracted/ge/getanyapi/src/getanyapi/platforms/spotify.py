@@ -525,8 +525,6 @@ class SpotifyNamespace:
         Fetch a Spotify album's tracklist, play counts, label, and release details
         by album URL or ID.
 
-        Price: $0.0012 per request.
-
         Example:
             res = client.spotify.album(url="https://open.spotify.com/album/0pgrg7phBbnwGJ2HBEl9EG")
         """
@@ -546,8 +544,6 @@ class SpotifyNamespace:
         Fetch a Spotify artist's discography (albums, singles, top tracks) and
         metadata by artist URL or ID.
 
-        Price: $0.0012 per request.
-
         Example:
             res = client.spotify.artist(url="https://open.spotify.com/artist/3DiDSECUqqY1AuBP8qtaIa")
         """
@@ -565,8 +561,6 @@ class SpotifyNamespace:
         """Spotify Play Count
 
         Fetch stream counts and stats for a Spotify track, album, or artist URL.
-
-        Price: $0 per request plus $0.0024 per result (maximum $0.0024).
 
         Example:
             res = client.spotify.play_count(url="https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT")
@@ -587,8 +581,6 @@ class SpotifyNamespace:
         Fetch a Spotify podcast show's name, publisher, description, rating, and
         topics by show URL or ID.
 
-        Price: $0.0012 per request.
-
         Example:
             res = client.spotify.podcast(url="https://open.spotify.com/show/3mliji9352UAk3XnWElnDV")
         """
@@ -607,8 +599,6 @@ class SpotifyNamespace:
 
         List a Spotify podcast show's episodes with titles, durations, descriptions,
         and release dates by show URL or ID.
-
-        Price: $0.0012 per request.
 
         Example:
             res = client.spotify.podcast_episodes(url="https://open.spotify.com/show/4rOoJ6Egrf8K2IrywzwOMk")
@@ -652,8 +642,6 @@ class SpotifyNamespace:
         Search Spotify for matching tracks, albums, artists, podcasts, and playlists
         by keyword.
 
-        Price: $0.0012 per request.
-
         Example:
             res = client.spotify.search(query="my first million")
         """
@@ -672,8 +660,6 @@ class SpotifyNamespace:
 
         Fetch a Spotify track's play count, popularity, duration, and album details
         by track URL or ID.
-
-        Price: $0.0012 per request.
 
         Example:
             res = client.spotify.track(url="https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT")
@@ -701,8 +687,6 @@ class AsyncSpotifyNamespace:
         Fetch a Spotify album's tracklist, play counts, label, and release details
         by album URL or ID.
 
-        Price: $0.0012 per request.
-
         Example:
             res = client.spotify.album(url="https://open.spotify.com/album/0pgrg7phBbnwGJ2HBEl9EG")
         """
@@ -722,8 +706,6 @@ class AsyncSpotifyNamespace:
         Fetch a Spotify artist's discography (albums, singles, top tracks) and
         metadata by artist URL or ID.
 
-        Price: $0.0012 per request.
-
         Example:
             res = client.spotify.artist(url="https://open.spotify.com/artist/3DiDSECUqqY1AuBP8qtaIa")
         """
@@ -741,8 +723,6 @@ class AsyncSpotifyNamespace:
         """Spotify Play Count
 
         Fetch stream counts and stats for a Spotify track, album, or artist URL.
-
-        Price: $0 per request plus $0.0024 per result (maximum $0.0024).
 
         Example:
             res = client.spotify.play_count(url="https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT")
@@ -763,8 +743,6 @@ class AsyncSpotifyNamespace:
         Fetch a Spotify podcast show's name, publisher, description, rating, and
         topics by show URL or ID.
 
-        Price: $0.0012 per request.
-
         Example:
             res = client.spotify.podcast(url="https://open.spotify.com/show/3mliji9352UAk3XnWElnDV")
         """
@@ -783,8 +761,6 @@ class AsyncSpotifyNamespace:
 
         List a Spotify podcast show's episodes with titles, durations, descriptions,
         and release dates by show URL or ID.
-
-        Price: $0.0012 per request.
 
         Example:
             res = client.spotify.podcast_episodes(url="https://open.spotify.com/show/4rOoJ6Egrf8K2IrywzwOMk")
@@ -828,8 +804,6 @@ class AsyncSpotifyNamespace:
         Search Spotify for matching tracks, albums, artists, podcasts, and playlists
         by keyword.
 
-        Price: $0.0012 per request.
-
         Example:
             res = client.spotify.search(query="my first million")
         """
@@ -848,8 +822,6 @@ class AsyncSpotifyNamespace:
 
         Fetch a Spotify track's play count, popularity, duration, and album details
         by track URL or ID.
-
-        Price: $0.0012 per request.
 
         Example:
             res = client.spotify.track(url="https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT")

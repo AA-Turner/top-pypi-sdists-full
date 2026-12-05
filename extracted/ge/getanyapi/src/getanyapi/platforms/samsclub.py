@@ -282,8 +282,6 @@ class SamsclubNamespace:
         brand, model, UPC, rating, description, and images in one normalized
         response.
 
-        Price: $0.00319 per request.
-
         Example:
             res = client.samsclub.product(url="https://www.samsclub.com/ip/Bounty-Select-A-Size-2-Ply-Paper-Towels-12-Rolls-110-sheets-roll/18040450426")
         """
@@ -303,8 +301,6 @@ class SamsclubNamespace:
         Search SamsClub.com by keyword with optional sort, price-range, and page
         filters and get title, member price, stock, and rating for each product in
         one normalized response.
-
-        Price: $0.00319 per request.
 
         Example:
             res = client.samsclub.search(query="paper towels")
@@ -333,8 +329,6 @@ class AsyncSamsclubNamespace:
         brand, model, UPC, rating, description, and images in one normalized
         response.
 
-        Price: $0.00319 per request.
-
         Example:
             res = client.samsclub.product(url="https://www.samsclub.com/ip/Bounty-Select-A-Size-2-Ply-Paper-Towels-12-Rolls-110-sheets-roll/18040450426")
         """
@@ -354,8 +348,6 @@ class AsyncSamsclubNamespace:
         Search SamsClub.com by keyword with optional sort, price-range, and page
         filters and get title, member price, stock, and rating for each product in
         one normalized response.
-
-        Price: $0.00319 per request.
 
         Example:
             res = client.samsclub.search(query="paper towels")

@@ -21,8 +21,9 @@ use futures::{
     future::{Either, select},
 };
 use futures_timer::Delay;
-use scheduler::{NON_INPUT_EVENT, NON_INPUT_EVENT_QUEUE_SIZE, Scheduler};
+use scheduler::{KeyedQueue, NON_INPUT_EVENT_QUEUE_SIZE, ParamKeyed, Scheduler};
 
+use self::arrival_bound::ZenohPayload;
 use self::thread::{EventItem, EventStreamThreadHandle};
 use crate::{
     DaemonCommunicationWrapper, PatternError,
@@ -30,18 +31,18 @@ use crate::{
         DaemonChannel,
         node_integration_testing::{convert_arrow_input_to_json, convert_output_to_json},
     },
-    event_stream::data_conversion::RawData,
     node::{ZENOH_TEARDOWN_TIMEOUT, teardown_with_timeout},
 };
-use dora_arrow_convert::IntoArrow;
 use dora_core::{
     config::{Input, NodeId},
     uhlc,
 };
 use eyre::{Context, eyre};
 
+pub(crate) use data_conversion::shared_data_to_arrow_array;
 pub use scheduler::Scheduler as EventScheduler;
 
+mod arrival_bound;
 mod data_conversion;
 mod event;
 /// Drop notifications for the daemon's opaque extension table.
@@ -54,7 +55,7 @@ mod scheduler;
 mod thread;
 
 /// Hand one zenoh-delivered event to the shared ingress channel, counting it as
-/// a drop if the channel is full.
+/// a drop if the channel is full. Returns whether the event was sent.
 ///
 /// The callback runs on zenoh's tokio IO worker, where `blocking_send` would
 /// panic, so the send is a `try_send` and a full channel means the payload is
@@ -73,10 +74,10 @@ fn send_or_count_ingress_drop(
     item: EventItem,
     input_id: &DataId,
     dropped: &AtomicU64,
-) {
+) -> bool {
     use tokio::sync::mpsc::error::TrySendError;
     match tx.try_send(item) {
-        Ok(()) => {}
+        Ok(()) => true,
         Err(TrySendError::Full(_)) => {
             // Rate-limit the log, but not on `drain_drop_counts()`: a formatted
             // `warn!` with a subscriber attached measures ~1.6 us against ~1.7 ns
@@ -96,7 +97,7 @@ fn send_or_count_ingress_drop(
             // restoring the once-per-drain-window cadence. The count itself is
             // never rate-limited — that is what the counter is for.
             let count = dropped.fetch_add(1, Ordering::Relaxed) + 1;
-            if should_warn_ingress_drop(count) {
+            if should_warn_drop(count) {
                 tracing::warn!(
                     input = %input_id,
                     drops = count,
@@ -105,21 +106,89 @@ fn send_or_count_ingress_drop(
                      node's input queue_sizes."
                 );
             }
+            false
         }
         Err(TrySendError::Closed(_)) => {
             // Normal shutdown: the receiver is gone, nothing to report.
+            false
         }
     }
 }
 
-/// Whether a zenoh ingress drop that brings the running drop count to `count`
+/// Hand one zenoh-delivered input to the shared ingress channel and, if it was
+/// sent, add it to its input's arrival bound (see `arrival_bound`).
+fn deliver_zenoh_input(
+    tx: &tokio::sync::mpsc::Sender<EventItem>,
+    bound: Option<&arrival_bound::ArrivalBound>,
+    input_id: &DataId,
+    metadata: dora_message::metadata::Metadata,
+    data: arrow::array::ArrayData,
+    dropped: &AtomicU64,
+) {
+    let (data, waiting) = match bound {
+        Some(bound) => bound.wrap(data, &metadata),
+        None => (ZenohPayload::Settled(data), None),
+    };
+    let item = EventItem::ZenohInput {
+        id: input_id.clone(),
+        metadata: Arc::new(metadata),
+        data,
+    };
+    if send_or_count_ingress_drop(tx, item, input_id, dropped)
+        && let (Some(bound), Some(waiting)) = (bound, waiting)
+    {
+        bound.admit(waiting);
+    }
+}
+
+/// Whether a dropped event that brings the running drop count to `count`
 /// should be logged.
 ///
 /// Power-of-two cadence (1, 2, 4, 8, …): drain-independent so it recurs while a
 /// node keeps losing input, but only O(log N) times for N drops so the log cost
-/// on the zenoh IO worker stays bounded. See `send_or_count_ingress_drop`.
-fn should_warn_ingress_drop(count: u64) -> bool {
+/// stays bounded — on the zenoh IO worker (see `send_or_count_ingress_drop`)
+/// and on the thread receiving events, where a full `drop_oldest` queue is the
+/// steady state of a consumer slower than its producer.
+pub(super) fn should_warn_drop(count: u64) -> bool {
     count.is_power_of_two()
+}
+
+/// Record an input's metadata parameters in a `write_events_to` recording, so
+/// a replay hands them back to the node (`IncomingEvent::Input::metadata`).
+///
+/// Dora's internal framing keys only describe how this one delivery was
+/// encoded, and the OpenTelemetry context belongs to the recorded run's trace,
+/// so they are left out. A non-finite float has no JSON representation (it
+/// would be written as `null`, which the replay loader rejects, making the
+/// whole recording unloadable), so a parameter holding one is left out too.
+///
+/// Returns how many parameters were left out for holding a non-finite float.
+fn insert_recorded_metadata(
+    event_json: &mut serde_json::Map<String, serde_json::Value>,
+    parameters: &dora_message::metadata::MetadataParameters,
+) -> eyre::Result<u64> {
+    use dora_message::metadata::{OPEN_TELEMETRY_CONTEXT, Parameter};
+
+    if parameters.is_empty() {
+        return Ok(0);
+    }
+    let mut parameters = parameters.clone();
+    dora_message::metadata::strip_internal_parameters(&mut parameters);
+    parameters.remove(OPEN_TELEMETRY_CONTEXT);
+    let before = parameters.len();
+    parameters.retain(|_, value| match value {
+        Parameter::Float(f) => f.is_finite(),
+        Parameter::ListFloat(list) => list.iter().all(|f| f.is_finite()),
+        _ => true,
+    });
+    let non_finite = (before - parameters.len()) as u64;
+    if !parameters.is_empty() {
+        event_json.insert(
+            "metadata".into(),
+            serde_json::to_value(&parameters).context("failed to serialize input metadata")?,
+        );
+    }
+    Ok(non_finite)
 }
 
 /// Asynchronous iterator over the incoming [`Event`]s destined for this node.
@@ -206,7 +275,17 @@ pub struct EventStream {
     /// retention cannot grow without limit for a node that never reads its
     /// events, and per-input queue policy means the same thing whether or not a
     /// correlated receive touched the event (dora-rs/dora#3197).
-    pending_passthrough: std::collections::VecDeque<Event>,
+    ///
+    /// Parameter changes are not bounded but keyed: the buffer holds at most
+    /// one change per key, and a key is never pending here and in the
+    /// scheduler at the same time (see `add_event`).
+    pending_passthrough: KeyedQueue<Event>,
+    /// Nodes this stream has been told failed for good (`NodeFailed`, which the
+    /// daemon sends only for a node it will not restart), with their error, and
+    /// not restarted since (`NodeRestarted` removes the entry). Recorded as
+    /// events are produced, so a pattern-aware wait on a failed server ends at
+    /// once even when the caller's own loop already consumed the `NodeFailed`.
+    failed_servers: BTreeMap<NodeId, String>,
     /// Set to true after an `Event::Stop` has been delivered. Zenoh
     /// subscriber threads hold clones of the event channel sender, so
     /// the daemon thread's sender drop alone is not enough to close
@@ -354,7 +433,7 @@ impl EventStream {
         let close_channel =
             connect_daemon_channel(daemon_communication, node_id, "event close channel")?;
 
-        let mut queue_size_limit: HashMap<DataId, (usize, VecDeque<EventItem>)> = input_config
+        let queue_size_limit: HashMap<DataId, (usize, VecDeque<EventItem>)> = input_config
             .iter()
             .map(|(input, config)| {
                 (
@@ -369,10 +448,12 @@ impl EventStream {
             })
             .collect();
 
-        queue_size_limit.insert(
-            DataId::from(NON_INPUT_EVENT.to_string()),
-            (NON_INPUT_EVENT_QUEUE_SIZE, VecDeque::new()),
-        );
+        // Control events (`Stop`, `InputClosed`, ...) live in a queue of their
+        // own inside the scheduler, so this map holds input ids only. Registering
+        // a `NON_INPUT_EVENT` entry here used to overwrite the `queue_size` of a
+        // user input with that exact id — `dora.non_input_event` is a valid
+        // `DataId` — and merged its data events with the control events
+        // (dora-rs/dora#3632).
 
         let queue_policies: HashMap<DataId, dora_message::config::QueuePolicy> = input_config
             .iter()
@@ -408,6 +489,7 @@ impl EventStream {
                     file,
                     events_buffer: Vec::new(),
                     poisoned: None,
+                    non_finite_params_dropped: 0,
                 })
             }
             None => None,
@@ -501,6 +583,7 @@ impl EventStream {
         // Populated per subscribed input below and moved into `EventStream`, so
         // `drain_drop_counts` can read what the zenoh IO workers recorded.
         let mut ingress_drops: HashMap<DataId, Arc<AtomicU64>> = HashMap::new();
+        let stop_enqueued = Arc::new(std::sync::atomic::AtomicBool::new(false));
         if let Some(session) = zenoh_session {
             use zenoh::Wait;
             use zenoh::qos::CongestionControl;
@@ -592,8 +675,16 @@ impl EventStream {
                     let input_id_cb = input_id.clone();
                     let ingress_drops_cb =
                         ingress_drops.entry(input_id.clone()).or_default().clone();
+                    let arrival_bound = arrival_bound::ArrivalBound::for_input(
+                        input_id.clone(),
+                        input,
+                        ingress_drops_cb.clone(),
+                        stop_enqueued.clone(),
+                    );
                     let decoder = decoder.clone();
                     let first_undecodable_cb = first_undecodable.clone();
+                    let clock_cb = clock.clone();
+                    let clock_warned = std::sync::atomic::AtomicBool::new(false);
                     let subscriber = session
                         .declare_subscriber(key_expr)
                         .callback(move |sample| {
@@ -659,6 +750,7 @@ impl EventStream {
                                         let _ = ack_tx_cb.try_send(input_id_cb.clone());
                                         return;
                                     }
+                                    observe_input_timestamp(&clock_cb, &metadata, &clock_warned);
                                     let payload = sample.payload().clone();
                                     // Decode here (receipt order) so the per-input
                                     // persistent decoder stays in sync. This runs on
@@ -765,14 +857,12 @@ impl EventStream {
                                             .lock()
                                             .unwrap_or_else(|p| p.into_inner()) = None;
                                     }
-                                    send_or_count_ingress_drop(
+                                    deliver_zenoh_input(
                                         &tx_cb,
-                                        EventItem::ZenohInput {
-                                            id: input_id_cb.clone(),
-                                            metadata: std::sync::Arc::new(metadata),
-                                            data,
-                                        },
+                                        arrival_bound.as_ref(),
                                         &input_id_cb,
+                                        metadata,
+                                        data,
                                         &ingress_drops_cb,
                                     );
                                 }));
@@ -836,7 +926,8 @@ impl EventStream {
 
         close_channel.register(dataflow_id, node_id.clone(), clock.new_timestamp())?;
 
-        let thread_handle = thread::init(node_id.clone(), tx, channel, clock.clone())?;
+        let thread_handle =
+            thread::init(node_id.clone(), tx, channel, clock.clone(), stop_enqueued)?;
 
         Ok(EventStream {
             node_id: node_id.clone(),
@@ -854,7 +945,8 @@ impl EventStream {
             use_scheduler,
             scheduler_maybe_nonempty: false,
             input_type_checks,
-            pending_passthrough: std::collections::VecDeque::new(),
+            pending_passthrough: KeyedQueue::default(),
+            failed_servers: BTreeMap::new(),
             stop_received: false,
             testing_shutdown,
         })
@@ -872,6 +964,11 @@ impl EventStream {
     /// This method uses an [`EventScheduler`] internally to **reorder events**. This means that the
     /// events might be returned in a different order than they occurred. For details, check the
     /// documentation of the [`EventScheduler`] struct.
+    ///
+    /// Pending parameter changes are coalesced per key: this method returns one
+    /// [`Event::ParamUpdate`] or [`Event::ParamDeleted`] per changed key, with the newest change.
+    /// Each key that had a pending change when [`Event::Stop`] arrived is returned before `Stop`.
+    /// See the [`EventScheduler`] documentation for the order of these events.
     ///
     /// If you want to receive the events in their original chronological order, use the
     /// asynchronous [`StreamExt::next`](futures::StreamExt::next) method instead ([`EventStream`] implements the
@@ -899,7 +996,12 @@ impl EventStream {
     /// # Ok::<(), eyre::Report>(())
     /// ```
     pub fn recv(&mut self) -> Option<Event> {
-        futures::executor::block_on(self.recv_async())
+        // A synchronous receive can't yield to tokio, so it must not spend the
+        // calling task's coop budget: inside a task that never yields, the
+        // receiver reports `Pending` after 128 receives with events still
+        // queued, and this `block_on` spins forever. Same for `recv_timeout`
+        // and `try_recv`.
+        futures::executor::block_on(tokio::task::unconstrained(self.recv_async()))
     }
 
     /// Receives the next incoming [`Event`] synchronously with a timeout.
@@ -917,11 +1019,16 @@ impl EventStream {
     /// events might be returned in a different order than they occurred. For details, check the
     /// documentation of the [`EventScheduler`] struct.
     ///
+    /// Pending parameter changes are coalesced per key: this method returns one
+    /// [`Event::ParamUpdate`] or [`Event::ParamDeleted`] per changed key, with the newest change.
+    /// Each key that had a pending change when [`Event::Stop`] arrived is returned before `Stop`.
+    /// See the [`EventScheduler`] documentation for the order of these events.
+    ///
     /// If you want to receive the events in their original chronological order, use the
     /// asynchronous [`StreamExt::next`](futures::StreamExt::next) method instead ([`EventStream`] implements the
     /// [`Stream`] trait).
     pub fn recv_timeout(&mut self, dur: Duration) -> Option<Event> {
-        futures::executor::block_on(self.recv_async_timeout(dur))
+        futures::executor::block_on(tokio::task::unconstrained(self.recv_async_timeout(dur)))
     }
 
     /// Receives the next incoming [`Event`] asynchronously, using an [`EventScheduler`] for fairness.
@@ -934,6 +1041,11 @@ impl EventStream {
     /// events might be returned in a different order than they occurred. For details, check the
     /// documentation of the [`EventScheduler`] struct.
     ///
+    /// Pending parameter changes are coalesced per key: this method returns one
+    /// [`Event::ParamUpdate`] or [`Event::ParamDeleted`] per changed key, with the newest change.
+    /// Each key that had a pending change when [`Event::Stop`] arrived is returned before `Stop`.
+    /// See the [`EventScheduler`] documentation for the order of these events.
+    ///
     /// If you want to receive the events in their original chronological order, use the
     /// [`StreamExt::next`](futures::StreamExt::next) method with a custom timeout future instead
     /// ([`EventStream`] implements the [`Stream`] trait).
@@ -944,10 +1056,39 @@ impl EventStream {
         // returned to the caller before we poll the underlying
         // scheduler, so the caller's main event loop never loses
         // events that arrived during a helper wait (dora-rs/adora#148).
-        if let Some(event) = self.pending_passthrough.pop_front() {
+        if let Some(event) = self.pop_passthrough() {
             return Some(event);
         }
         self.recv_from_stream().await
+    }
+
+    /// Take the next event stashed in `pending_passthrough`, after absorbing
+    /// the ready events (see [`absorb_ready_events`](Self::absorb_ready_events))
+    /// so a waiting `flush: true` chunk discards stale buffered ones first.
+    /// Shared by `recv_async` and `poll_next` so both drain identically.
+    fn pop_passthrough(&mut self) -> Option<Event> {
+        if !self.pending_passthrough.is_empty() {
+            self.absorb_ready_events();
+        }
+        self.pending_passthrough.pop_first_ready(|_| true)
+    }
+
+    /// Move the events already waiting in `receiver` into the scheduler without
+    /// blocking, as `recv_from_stream` would on its next call.
+    ///
+    /// `recv_async` hands out `pending_passthrough` before it reads the
+    /// receiver, so a `flush: true` chunk still in the channel would otherwise
+    /// reach `add_event` (and its `flush_passthrough`) only after the stale
+    /// buffered chunks it should discard were already delivered
+    /// (dora-rs/dora#3834). Only the scheduler path has flush semantics, and
+    /// after `Stop` nothing new is read from the receiver.
+    fn absorb_ready_events(&mut self) {
+        if !self.use_scheduler || self.stop_received {
+            return;
+        }
+        while let Ok(event) = self.receiver.try_recv() {
+            self.add_event(event);
+        }
     }
 
     /// Receive the next event straight from the scheduler/receiver,
@@ -982,7 +1123,10 @@ impl EventStream {
             return self.pop_scheduled(true);
         }
         let event = if !self.use_scheduler {
-            self.receiver.recv().await.map(Self::convert_event_item)
+            self.recv_settled()
+                .await
+                .inspect(|item| self.record_or_poison(item))
+                .map(Self::convert_event_item)
         } else {
             // Block for the first event while the scheduler is empty, then drain
             // the rest non-blocking. The old code re-checked `is_empty()` on
@@ -998,16 +1142,28 @@ impl EventStream {
             // previous "block until a retained event arrives" behavior while
             // checking `is_empty()` only twice in the common case instead of
             // once per drained event.
-            while self.scheduler.is_empty() {
-                match self.receiver.recv().await {
-                    Some(event) => self.add_event(event),
-                    None => break,
+            //
+            // The scheduler can also hold only messages whose payloads a newer
+            // arrival released after the drain. That arrival is still on its
+            // way through the channel, so go back to waiting for it.
+            let mut closed = false;
+            loop {
+                while !closed && self.scheduler.is_empty() {
+                    match self.receiver.recv().await {
+                        Some(event) => self.add_event(event),
+                        None => closed = true,
+                    }
+                }
+                while let Ok(event) = self.receiver.try_recv() {
+                    self.add_event(event);
+                }
+                if let Some(event) = self.next_settled() {
+                    break Some(Self::convert_event_item(event));
+                }
+                if closed {
+                    break None;
                 }
             }
-            while let Ok(event) = self.receiver.try_recv() {
-                self.add_event(event);
-            }
-            self.scheduler.next().map(Self::convert_event_item)
         };
 
         if let Some(ref event) = event {
@@ -1023,7 +1179,7 @@ impl EventStream {
         if !self.use_scheduler {
             return None;
         }
-        while let Some(item) = self.scheduler.next() {
+        while let Some(item) = self.next_settled() {
             if inputs_only
                 && !matches!(
                     &item,
@@ -1048,8 +1204,9 @@ impl EventStream {
 
     /// Post-process an event just produced by `recv_async` / `poll_next`: run
     /// the one-shot, first-message input type check and update the
-    /// stop-tracking flag. Shared by both receive paths so they cannot drift —
-    /// the two paths must stay in lockstep (dora-rs/adora#172, #174).
+    /// stop-tracking flag and `failed_servers`. Shared by both receive paths
+    /// so they cannot drift — the two paths must stay in lockstep
+    /// (dora-rs/adora#172, #174).
     fn note_produced_event(&mut self, event: &Event) {
         // First-message type validation: check once per input, then remove.
         // `contains_key` short-circuits cheaply once the check is consumed, so
@@ -1093,8 +1250,20 @@ impl EventStream {
             }
         }
 
-        if matches!(event, Event::Stop(_)) {
-            self.stop_received = true;
+        match event {
+            Event::Stop(_) => self.stop_received = true,
+            Event::NodeFailed {
+                source_node_id,
+                error,
+                ..
+            } => {
+                self.failed_servers
+                    .insert(source_node_id.clone(), error.clone());
+            }
+            Event::NodeRestarted { id } => {
+                self.failed_servers.remove(id);
+            }
+            _ => {}
         }
     }
 
@@ -1114,10 +1283,14 @@ impl EventStream {
     /// `max(10 × queue_size, 100)`.
     /// This method returns a map from input ID to the number of messages dropped
     /// since the last call.
-    /// Drops are reported per input across both loss sites — the scheduler's
-    /// per-input eviction and the shared zenoh ingress channel — so a caller
-    /// does not have to know which transport a payload took to learn it was
-    /// lost (#3282).
+    /// Drops are reported per input across every loss site — the scheduler's
+    /// per-input eviction, the arrival bound on zenoh inputs waiting in the
+    /// node, and the shared ingress channel overflowing — so a caller does
+    /// not have to know which transport a payload took to learn it was lost
+    /// (#3282).
+    ///
+    /// Parameter changes are never dropped: pending changes of one key are coalesced into one
+    /// event (see [`EventScheduler`]), and this is not counted as a drop.
     pub fn drain_drop_counts(&mut self) -> HashMap<DataId, u64> {
         let mut counts = self.scheduler.drain_drop_counts();
         for (id, dropped) in &self.ingress_drops {
@@ -1133,10 +1306,73 @@ impl EventStream {
     }
 
     fn add_event(&mut self, event: EventItem) {
+        self.record_or_poison(&event);
+        if let Some(id) = scheduler::flush_target(&event) {
+            self.flush_passthrough(id);
+        }
+        // A key has at most one pending change, in the scheduler or in
+        // `pending_passthrough`. When the passthrough buffer holds the key,
+        // the newer change replaces it there and keeps its position, as in
+        // the scheduler (see `EventScheduler`).
+        if event
+            .param_key()
+            .is_some_and(|key| self.pending_passthrough.has_param(key))
+        {
+            self.pending_passthrough
+                .push(Self::convert_event_item(event));
+            return;
+        }
+        self.scheduler.add_event(event);
+        self.scheduler_maybe_nonempty = true;
+    }
+
+    /// The next event in the scheduler, skipping zenoh inputs that their
+    /// arrival bound released while they were queued.
+    fn next_settled(&mut self) -> Option<EventItem> {
+        loop {
+            if let Some(item) = self.scheduler.next()?.settle() {
+                return Some(item);
+            }
+        }
+    }
+
+    /// The next event off the ingress channel, skipping zenoh inputs that
+    /// their arrival bound released. `None` once the channel is closed.
+    async fn recv_settled(&mut self) -> Option<EventItem> {
+        loop {
+            if let Some(item) = self.receiver.recv().await?.settle() {
+                return Some(item);
+            }
+        }
+    }
+
+    /// [`recv_settled`](Self::recv_settled) for the `Stream` path.
+    fn poll_recv_settled(
+        &mut self,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<EventItem>> {
+        loop {
+            match self.receiver.poll_recv(cx) {
+                std::task::Poll::Ready(Some(item)) => {
+                    if let Some(item) = item.settle() {
+                        return std::task::Poll::Ready(Some(item));
+                    }
+                }
+                other => return other,
+            }
+        }
+    }
+
+    /// Record `event` to the optional `write_events_to` log. Every event taken
+    /// off `receiver` must pass through here exactly once, whichever receive
+    /// path takes it: `add_event` for the scheduler paths, directly for the
+    /// ones that bypass the scheduler (`poll_next`, the non-scheduler branch
+    /// of `recv_from_stream`).
+    fn record_or_poison(&mut self, event: &EventItem) {
         // Event recording is observability-only (writes to the optional
         // `write_events_to` log). A write failure must not panic the event
         // loop — drop the log line and continue scheduling.
-        if let Err(err) = self.record_event(&event) {
+        if let Err(err) = self.record_event(event) {
             tracing::warn!(
                 node = %self.node_id,
                 "failed to record event to write_events_to log: {err:?}"
@@ -1153,8 +1389,6 @@ impl EventStream {
                 write_events_to.mark_poisoned(&err, time_offset_secs);
             }
         }
-        self.scheduler.add_event(event);
-        self.scheduler_maybe_nonempty = true;
     }
 
     fn record_event(&mut self, event: &EventItem) -> eyre::Result<()> {
@@ -1167,7 +1401,13 @@ impl EventStream {
                         "Stop",
                         None,
                     )),
-                    NodeEvent::Reload { .. } => None,
+                    // Not representable in the replay format (`IncomingEvent`
+                    // has no such variants): recording `InputRecovered` or
+                    // `NodeRestarted` made the whole `clean` recording fail to
+                    // load with "unknown variant".
+                    NodeEvent::Reload { .. }
+                    | NodeEvent::InputRecovered { .. }
+                    | NodeEvent::NodeRestarted { .. } => None,
                     NodeEvent::Input { id, metadata, data } => {
                         let mut event_json = convert_output_to_json(
                             id,
@@ -1177,24 +1417,16 @@ impl EventStream {
                             false,
                         )?;
                         event_json.insert("type".into(), "Input".into());
+                        write_events_to.note_non_finite_params(insert_recorded_metadata(
+                            &mut event_json,
+                            &metadata.parameters,
+                        )?);
                         Some(event_json.into())
                     }
                     NodeEvent::InputClosed { id } => Some(control_event_json(
                         &self.clock,
                         &self.start_timestamp,
                         "InputClosed",
-                        Some(id.to_string()),
-                    )),
-                    NodeEvent::InputRecovered { id } => Some(control_event_json(
-                        &self.clock,
-                        &self.start_timestamp,
-                        "InputRecovered",
-                        Some(id.to_string()),
-                    )),
-                    NodeEvent::NodeRestarted { id } => Some(control_event_json(
-                        &self.clock,
-                        &self.start_timestamp,
-                        "NodeRestarted",
                         Some(id.to_string()),
                     )),
                     NodeEvent::AllInputsClosed => Some(control_event_json(
@@ -1210,18 +1442,26 @@ impl EventStream {
                 // bypass the daemon, so neither this recorder nor the daemon
                 // would otherwise capture them — silently dropping inputs from
                 // the `write_events_to` recording. Record them here too.
-                EventItem::ZenohInput { id, metadata, data } => {
-                    let array = arrow::array::make_array(data.clone());
-                    let mut event_json = convert_arrow_input_to_json(
-                        id,
-                        metadata,
-                        array,
-                        self.start_timestamp,
-                        false,
-                    )?;
-                    event_json.insert("type".into(), "Input".into());
-                    Some(event_json.into())
-                }
+                // A released payload never reaches the node, so isn't recorded.
+                EventItem::ZenohInput { id, metadata, data } => match data.data() {
+                    None => None,
+                    Some(data) => {
+                        let array = arrow::array::make_array(data);
+                        let mut event_json = convert_arrow_input_to_json(
+                            id,
+                            metadata,
+                            array,
+                            self.start_timestamp,
+                            false,
+                        )?;
+                        event_json.insert("type".into(), "Input".into());
+                        write_events_to.note_non_finite_params(insert_recorded_metadata(
+                            &mut event_json,
+                            &metadata.parameters,
+                        )?);
+                        Some(event_json.into())
+                    }
+                },
                 _ => None,
             };
             if let Some(event_json) = event_json {
@@ -1245,11 +1485,16 @@ impl EventStream {
     /// events might be returned in a different order than they occurred. For details, check the
     /// documentation of the [`EventScheduler`] struct.
     ///
+    /// Pending parameter changes are coalesced per key: this method returns one
+    /// [`Event::ParamUpdate`] or [`Event::ParamDeleted`] per changed key, with the newest change.
+    /// Each key that had a pending change when [`Event::Stop`] arrived is returned before `Stop`.
+    /// See the [`EventScheduler`] documentation for the order of these events.
+    ///
     /// If you want to receive the events in their original chronological order, use the
     /// [`StreamExt::next`](futures::StreamExt::next) method with a custom timeout future instead
     /// ([`EventStream`] implements the [`Stream`] trait).
     pub fn try_recv(&mut self) -> Result<Event, TryRecvError> {
-        match self.recv_async().now_or_never() {
+        match tokio::task::unconstrained(self.recv_async()).now_or_never() {
             Some(Some(event)) => Ok(event),
             Some(None) => Err(TryRecvError::Closed),
             None => Err(TryRecvError::Empty),
@@ -1264,7 +1509,7 @@ impl EventStream {
     /// This method never blocks and is safe to use in asynchronous contexts.
     ///
     /// This method is equivalent to repeatedly calling [`try_recv`][Self::try_recv]. See its docs
-    /// for details on event reordering.
+    /// for details on event reordering and on parameter changes.
     pub fn drain(&mut self) -> Option<Vec<Event>> {
         let mut events = Vec::new();
         loop {
@@ -1295,6 +1540,11 @@ impl EventStream {
     /// events might be returned in a different order than they occurred. For details, check the
     /// documentation of the [`EventScheduler`] struct.
     ///
+    /// Pending parameter changes are coalesced per key: this method returns one
+    /// [`Event::ParamUpdate`] or [`Event::ParamDeleted`] per changed key, with the newest change.
+    /// Each key that had a pending change when [`Event::Stop`] arrived is returned before `Stop`.
+    /// See the [`EventScheduler`] documentation for the order of these events.
+    ///
     /// If you want to receive the events in their original chronological order, use the
     /// [`StreamExt::next`](futures::StreamExt::next) method with a custom timeout future instead
     /// ([`EventStream`] implements the [`Stream`] trait).
@@ -1313,6 +1563,9 @@ impl EventStream {
     /// [`Event::Input`] as soon as it arrives. Non-matching events are
     /// buffered and replayed on the next call to `recv()` / `recv_async()`,
     /// so your main event loop does not lose intermediate events.
+    /// Buffered parameter changes stay coalesced per key, as described in the
+    /// [`EventScheduler`] documentation: a newer change of a buffered key
+    /// replaces the buffered change, and the buffer never drops them.
     ///
     /// Terminal conditions return a [`PatternError`]:
     ///
@@ -1323,7 +1576,22 @@ impl EventStream {
     /// - `StreamEnded` — the event stream closed (dataflow stopping)
     ///   before a response arrived. The terminal `Stop` event is still
     ///   returned to the caller's next `recv()`.
-    /// - `StreamError` — an upstream error event surfaced during the wait.
+    /// - `StreamError` — an upstream error event surfaced during the wait,
+    ///   or the expected server node failed (exited with an error and will
+    ///   not be restarted), so no reply can arrive. The server's
+    ///   [`Event::NodeFailed`] is still returned to the caller's next
+    ///   `recv()`, and later waits on the same server fail the same way
+    ///   until it restarts. `NodeFailed` is delivered only by the
+    ///   client's own daemon, so this covers a server on the same machine; a
+    ///   remote server's failure still ends the wait only at `timeout`. A
+    ///   reply already queued when the failure is seen is still returned, but
+    ///   one still in flight on the zenoh data plane when the daemon's
+    ///   `NodeFailed` arrives reaches the caller's loop as a plain input.
+    ///
+    /// A response that was already queued when the dataflow began stopping is
+    /// still returned as `Ok`. The wait may have read the `Stop` while looking
+    /// for it, so after an `Ok` too, the caller's next `recv()` can return
+    /// `Stop`; check it before sending another request.
     ///
     /// # Example
     ///
@@ -1436,7 +1704,16 @@ impl EventStream {
     /// a bound here (see [`enforce_passthrough_bound`](Self::enforce_passthrough_bound))
     /// so the retention stays bounded and per-input policy means the same thing
     /// whether or not a correlated receive touched the event.
+    ///
+    /// Parameter changes are keyed instead, as in the scheduler: a change of a
+    /// key that is already buffered replaces the buffered change in place, so
+    /// the buffer holds at most one change per key. They are never dropped and
+    /// do not count against the control-event bound.
     fn buffer_passthrough(&mut self, event: Event) {
+        if event.param_key().is_some() {
+            self.pending_passthrough.push(event);
+            return;
+        }
         let (bucket, cap) = match &event {
             Event::Input { id, .. } => {
                 let id = id.clone();
@@ -1444,12 +1721,38 @@ impl EventStream {
                 (PassthroughBucket::Input(id), cap)
             }
             // Control events (`Reload`, a non-expected-server `NodeRestarted`,
-            // `ParamUpdate`, …) share one cap, mirroring the scheduler's single
+            // …) share one cap, mirroring the scheduler's single
             // `NON_INPUT_EVENT` queue. `Stop` is exempt from eviction below.
             _ => (PassthroughBucket::NonInput, NON_INPUT_EVENT_QUEUE_SIZE),
         };
-        self.pending_passthrough.push_back(event);
+        self.pending_passthrough.push(event);
         self.enforce_passthrough_bound(&bucket, cap);
+    }
+
+    /// Apply a `flush: true` chunk for input `id` to `pending_passthrough` too.
+    ///
+    /// The scheduler flushes only its own queue, but a pattern-aware wait may
+    /// already have moved older chunks of `id` from there into this buffer, and
+    /// `recv()` drains the buffer first — so without this the node would see
+    /// chunks the flush would have discarded had no correlated wait touched
+    /// them. Correlated events are kept, as in the scheduler's flush
+    /// (dora-rs/adora#146, dora-rs/dora#3834).
+    fn flush_passthrough(&mut self, id: &DataId) {
+        use dora_message::metadata::carries_pattern_correlation;
+
+        let before = self.pending_passthrough.events().len();
+        self.pending_passthrough.retain_events(|event| match event {
+            Event::Input {
+                id: eid, metadata, ..
+            } => eid != id || carries_pattern_correlation(&metadata.parameters),
+            _ => true,
+        });
+        let drained = before - self.pending_passthrough.events().len();
+        if drained > 0 {
+            tracing::debug!(
+                "Flushed {drained} buffered passthrough event(s) for input `{id}` (flush signal)"
+            );
+        }
     }
 
     /// Enforce `bucket`'s bound over the buffered passthrough events belonging
@@ -1471,6 +1774,7 @@ impl EventStream {
             (PassthroughBucket::Input(_), _) => false,
             // Non-input bucket: every non-input event counts (no correlation
             // concept applies); `Stop` is handled as eviction-immune below.
+            // Parameter changes are not in `events()`, so they never count.
             (PassthroughBucket::NonInput, event) => !matches!(event, Event::Input { .. }),
         };
         let correlated = |event: &Event| {
@@ -1483,7 +1787,7 @@ impl EventStream {
 
         if self
             .pending_passthrough
-            .iter()
+            .events()
             .filter(|e| in_bucket(e))
             .count()
             <= cap
@@ -1497,32 +1801,39 @@ impl EventStream {
         // (`DropCorrelatedLoud`).
         let evict_at = self
             .pending_passthrough
-            .iter()
+            .events()
             .position(|e| droppable(e) && !correlated(e))
-            .or_else(|| self.pending_passthrough.iter().position(droppable));
-        let Some(evict_at) = evict_at else {
-            // Only a `Stop` in the bucket (at most one) — nothing to drop.
+            .or_else(|| self.pending_passthrough.events().position(droppable));
+        // `None`: only a `Stop` in the bucket (at most one) — nothing to drop.
+        let Some(evicted) = evict_at.and_then(|i| self.pending_passthrough.remove_event(i)) else {
             return;
         };
 
-        // Log before removing; the immutable borrow ends with the `match`.
-        match self.pending_passthrough.get(evict_at) {
-            Some(Event::Input { id, metadata, .. })
+        let drops = match bucket {
+            PassthroughBucket::Input(id) => self.scheduler.record_drop(id),
+            PassthroughBucket::NonInput => self.scheduler.record_non_input_drop(),
+        };
+        // Ordinary drops log on the scheduler's power-of-two cadence.
+        match &evicted {
+            Event::Input { id, metadata, .. }
                 if carries_pattern_correlation(&metadata.parameters) =>
             {
                 scheduler::log_correlation_drop_params(id, &metadata.parameters);
             }
-            Some(Event::Input { id, .. }) => {
-                tracing::warn!(input = %id, "discarding buffered input due to queue size limit");
+            _ if !should_warn_drop(drops) => {}
+            Event::Input { id, .. } => {
+                tracing::warn!(
+                    input = %id,
+                    drops,
+                    "discarding buffered input due to queue size limit"
+                );
             }
             _ => {
-                tracing::warn!("discarding buffered control event due to passthrough buffer limit");
+                tracing::warn!(
+                    drops,
+                    "discarding buffered control event due to passthrough buffer limit"
+                );
             }
-        }
-        self.pending_passthrough.remove(evict_at);
-        match bucket {
-            PassthroughBucket::Input(id) => self.scheduler.record_drop(id),
-            PassthroughBucket::NonInput => self.scheduler.record_non_input_drop(),
         }
     }
 
@@ -1555,13 +1866,24 @@ impl EventStream {
         // `recv_from_stream`, and a buffered `NodeRestarted` was reported to
         // the caller when it was first seen, so it is left for the caller's
         // own event loop rather than re-surfaced here.
-        if let Some(pos) = self
+        let buffered_match = self
             .pending_passthrough
-            .iter()
-            .position(|event| is_match(event, needle))
-            && let Some(event) = self.pending_passthrough.remove(pos)
+            .events()
+            .position(|event| is_match(event, needle));
+        if let Some(event) =
+            buffered_match.and_then(|pos| self.pending_passthrough.remove_event(pos))
         {
             return Ok(event);
+        }
+        // A server failure is permanent, and the stream delivers its
+        // `NodeFailed` only once — possibly to the caller's own loop or an
+        // earlier wait — so check what has already been seen. A reply the
+        // server sent before failing may still be queued, though.
+        if let Some(error) = self.failed_servers.get(expected_server) {
+            let message = server_failed_message(expected_server, error);
+            return self
+                .take_queued_match(|event| is_match(event, needle))
+                .ok_or(PatternError::StreamError(message));
         }
 
         // Compute the wait deadline, clamping a `timeout` so large that the
@@ -1581,6 +1903,11 @@ impl EventStream {
             // `recv_from_stream`'s docs).
             let event = match select(Delay::new(remaining), pin!(self.recv_from_stream())).await {
                 Either::Left((_elapsed, _)) => return Err(PatternError::Timeout),
+                // A `Stop` does not end the wait by itself: the scheduler hands
+                // it out ahead of any input queued with it, so the reply may
+                // still be waiting behind it. Once `Stop` is read,
+                // `recv_from_stream` drains only the inputs already queued and
+                // then returns `None`, which ends the wait here.
                 Either::Right((None, _)) => return Err(PatternError::StreamEnded),
                 Either::Right((Some(e), _)) => e,
             };
@@ -1591,9 +1918,14 @@ impl EventStream {
                     self.buffer_passthrough(event);
                     return Err(PatternError::ServerRestarted(expected_server.to_string()));
                 }
-                CorrelationOutcome::StreamEnded => {
+                CorrelationOutcome::ServerFailed(message) => {
                     self.buffer_passthrough(event);
-                    return Err(PatternError::StreamEnded);
+                    // The scheduler serves control events ahead of queued
+                    // inputs, so a reply the server sent just before failing
+                    // can still be waiting behind its `NodeFailed`.
+                    return self
+                        .take_queued_match(|event| is_match(event, needle))
+                        .ok_or(PatternError::StreamError(message));
                 }
                 CorrelationOutcome::StreamError => {
                     if let Event::Error(err) = event {
@@ -1606,6 +1938,35 @@ impl EventStream {
                 }
             }
         }
+    }
+}
+
+impl EventStream {
+    /// Without blocking, read every event already queued for this node and
+    /// return the first one matching `is_match`; the others are buffered for
+    /// the caller's own loop, in order, as the wait loop does.
+    ///
+    /// Used when the expected server is known to have failed: no new reply can
+    /// arrive, but one sent before the failure may be queued behind the
+    /// `NodeFailed`, which the scheduler serves first. Only the scheduler path
+    /// reorders; without it events arrive in send order, so the reply would
+    /// already have been read.
+    fn take_queued_match(&mut self, is_match: impl Fn(&Event) -> bool) -> Option<Event> {
+        if !self.use_scheduler {
+            return None;
+        }
+        self.absorb_ready_events();
+        // Once a `Stop` has been read — before this call or by this drain —
+        // keep to the post-`Stop` contract: only already-queued inputs may
+        // follow it, so trailing control events are discarded, exactly as
+        // `recv_from_stream` does.
+        while let Some(event) = self.pop_scheduled(self.stop_received) {
+            if is_match(&event) {
+                return Some(event);
+            }
+            self.buffer_passthrough(event);
+        }
+        None
     }
 }
 
@@ -1634,8 +1995,8 @@ fn representable_wait_deadline(timeout: Duration) -> Instant {
 /// Build the JSON for a "control" event that carries only a type tag, an
 /// optional input/node id, and the elapsed time offset since the node started.
 ///
-/// Shared by the `Stop` / `InputClosed` / `InputRecovered` / `NodeRestarted` /
-/// `AllInputsClosed` arms of [`EventStream::record_event`], which differ only in
+/// Shared by the `Stop` / `InputClosed` / `AllInputsClosed` arms of
+/// [`EventStream::record_event`], which differ only in
 /// the `"type"` string and whether an `"id"` field is present. A free function
 /// (rather than a `&self` method) so it can take the `clock` and
 /// `start_timestamp` fields by reference while `record_event` holds a mutable
@@ -1671,11 +2032,14 @@ enum CorrelationOutcome {
     Match,
     /// `Event::NodeRestarted { id }` where `id == expected_server`.
     ServerRestarted,
-    /// `Event::Stop(_)` — the dataflow is shutting down.
-    StreamEnded,
+    /// `Event::NodeFailed { source_node_id }` where `source_node_id ==
+    /// expected_server`: the server exited with an error and the daemon will
+    /// not restart it, so the correlated reply can never arrive.
+    ServerFailed(String),
     /// `Event::Error(_)` — the stream surfaced an error.
     StreamError,
-    /// Unrelated event — buffer it and keep waiting.
+    /// Unrelated event, or a `Stop` (see `wait_for_correlation`) — buffer it
+    /// and keep waiting.
     Passthrough,
 }
 
@@ -1692,20 +2056,41 @@ where
     }
     match event {
         Event::NodeRestarted { id } if id == expected_server => CorrelationOutcome::ServerRestarted,
-        Event::Stop(_) => CorrelationOutcome::StreamEnded,
+        Event::NodeFailed {
+            source_node_id,
+            error,
+            ..
+        } if source_node_id == expected_server => {
+            CorrelationOutcome::ServerFailed(server_failed_message(expected_server, error))
+        }
         Event::Error(_) => CorrelationOutcome::StreamError,
         _ => CorrelationOutcome::Passthrough,
     }
+}
+
+/// The [`PatternError::StreamError`] message for a wait whose expected server
+/// failed.
+fn server_failed_message(server: &NodeId, error: &str) -> String {
+    format!("server `{server}` failed: {error}")
 }
 
 /// Which bound a buffered passthrough event counts against.
 enum PassthroughBucket {
     /// An `Event::Input`, bounded by its input's effective `queue_size`.
     Input(DataId),
-    /// Any non-input control event, bounded — like the scheduler's single
-    /// `NON_INPUT_EVENT` queue — by
+    /// Any non-input control event other than a parameter change, bounded —
+    /// like the scheduler's single `NON_INPUT_EVENT` queue — by
     /// [`NON_INPUT_EVENT_QUEUE_SIZE`](scheduler::NON_INPUT_EVENT_QUEUE_SIZE).
     NonInput,
+}
+
+impl ParamKeyed for Event {
+    fn param_key(&self) -> Option<&str> {
+        match self {
+            Event::ParamUpdate { key, .. } | Event::ParamDeleted { key } => Some(key),
+            _ => None,
+        }
+    }
 }
 
 impl EventStream {
@@ -1718,8 +2103,7 @@ impl EventStream {
                 NodeEvent::InputRecovered { id } => Event::InputRecovered { id },
                 NodeEvent::NodeRestarted { id } => Event::NodeRestarted { id },
                 NodeEvent::Input { id, metadata, data } => {
-                    let data_inner = data.map(Arc::unwrap_or_clone);
-                    let result = data_to_arrow_array(data_inner);
+                    let result = shared_data_to_arrow_array(data.as_ref());
                     match result {
                         Ok(data) => {
                             let mut metadata = Arc::unwrap_or_clone(metadata);
@@ -1767,7 +2151,7 @@ impl EventStream {
                     id,
                     metadata,
                     // Already decoded in the subscriber callback (receipt order).
-                    data: dora_arrow_convert::internal::from_array_data(data),
+                    data: dora_arrow_convert::internal::from_array_data(data.into_settled_data()),
                 }
             }
 
@@ -1915,6 +2299,28 @@ fn schema_plane_fatal_due(first_undecodable: &mut Option<Instant>, now: Instant)
     now.duration_since(start) >= SCHEMA_PLANE_FATAL_GRACE
 }
 
+/// Move the node's clock past the timestamp of an input that arrived on the
+/// direct zenoh path, as the daemon path does for every event it delivers.
+///
+/// Without it, an output the node sends in reaction to the input can be
+/// stamped before the input itself when the producer's machine clock runs
+/// ahead, breaking the causal order the timestamps promise.
+///
+/// A timestamp too far ahead for the clock to adopt is warned about once per
+/// input (`warned`): this runs on zenoh's IO worker for every sample, so a
+/// skewed producer would otherwise log on each one.
+fn observe_input_timestamp(
+    clock: &uhlc::HLC,
+    metadata: &dora_message::metadata::Metadata,
+    warned: &std::sync::atomic::AtomicBool,
+) {
+    if let Err(err) = clock.update_with_timestamp(&metadata.timestamp())
+        && !warned.swap(true, std::sync::atomic::Ordering::Relaxed)
+    {
+        tracing::warn!("failed to update HLC from a zenoh input (warned once per input): {err}");
+    }
+}
+
 /// Decode a zenoh data sample in receipt order. A schema-less batch (the
 /// `SCHEMA_HASH` parameter is present) decodes against the per-input decoder
 /// primed from the output's `@schema` subtopic or in-band from an earlier full
@@ -1931,9 +2337,7 @@ fn decode_zenoh_sample(
     use dora_message::metadata::{SCHEMA_HASH, get_integer_param};
 
     if payload.is_empty() {
-        return Ok(Some(
-            dora_arrow_convert::internal::into_array_ref(().into_arrow()).to_data(),
-        ));
+        return Ok(Some(data_conversion::unit_array()));
     }
     let buffer = zenoh_payload_to_buffer(payload);
     match get_integer_param(&metadata.parameters, SCHEMA_HASH) {
@@ -1993,10 +2397,7 @@ fn prime_in_band(
 pub fn data_to_arrow_array(
     data: Option<DataMessage>,
 ) -> eyre::Result<Arc<dyn arrow::array::Array>> {
-    // `DataMessage` has a single infallible variant, so the conversion cannot
-    // fail; the only fallible step is `into_arrow_array`.
-    let raw_data = data.map_or(RawData::Empty, |DataMessage::Vec(v)| RawData::Vec(v));
-    raw_data.into_arrow_array().map(arrow::array::make_array)
+    shared_data_to_arrow_array(data.map(Arc::new).as_ref())
 }
 
 impl Stream for EventStream {
@@ -2012,7 +2413,7 @@ impl Stream for EventStream {
         // top of `recv_async` so `StreamExt::next()` and `recv()`
         // return the same events in the same order
         // (dora-rs/adora#172).
-        if let Some(event) = self.pending_passthrough.pop_front() {
+        if let Some(event) = self.pop_passthrough() {
             return std::task::Poll::Ready(Some(event));
         }
 
@@ -2036,10 +2437,14 @@ impl Stream for EventStream {
             self.scheduler_maybe_nonempty = false;
         }
 
-        let poll = self
-            .receiver
-            .poll_recv(cx)
-            .map(|item| item.map(Self::convert_event_item));
+        let poll = self.poll_recv_settled(cx);
+        // This path bypasses `add_event`, so record the event here — otherwise
+        // a node reading with `StreamExt::next()` writes an empty `events`
+        // array that is still marked `clean`.
+        if let std::task::Poll::Ready(Some(item)) = &poll {
+            self.record_or_poison(item);
+        }
+        let poll = poll.map(|item| item.map(Self::convert_event_item));
 
         // Mirror recv_async(): run the first-message type check and stop
         // tracking on the Stream path too, via the shared helper so the two
@@ -2139,6 +2544,9 @@ pub(crate) struct WriteEventsTo {
     /// pipelines) can detect partial recordings instead of silently
     /// treating a syntactically-valid file as complete (#1857).
     poisoned: Option<PoisonInfo>,
+    /// Input metadata parameters left out of the recording because they hold
+    /// a non-finite float, which JSON cannot represent.
+    non_finite_params_dropped: u64,
 }
 
 #[derive(Debug)]
@@ -2155,6 +2563,28 @@ pub(crate) struct PoisonInfo {
 }
 
 impl WriteEventsTo {
+    /// Count input metadata parameters left out for holding a non-finite
+    /// float, warning on a power-of-two cadence: the replay will hand the
+    /// node different metadata than the recorded run saw.
+    fn note_non_finite_params(&mut self, dropped: u64) {
+        if dropped == 0 {
+            return;
+        }
+        let before = self.non_finite_params_dropped;
+        self.non_finite_params_dropped += dropped;
+        let after = self.non_finite_params_dropped;
+        // Warn when the running count reaches or passes a power of two.
+        if (before + 1..=after).any(should_warn_drop) {
+            tracing::warn!(
+                node = %self.node_id,
+                dropped = after,
+                "left input metadata parameters holding NaN or infinity out of the \
+                 `write_events_to` recording (JSON cannot represent them); a replay \
+                 will not see them"
+            );
+        }
+    }
+
     /// Mark the recording poisoned. First call captures the failure
     /// detail; later calls just bump `additional_failures`.
     fn mark_poisoned(&mut self, err: &eyre::Report, time_offset_secs: f64) {
@@ -2181,6 +2611,7 @@ impl WriteEventsTo {
             file,
             events_buffer,
             poisoned,
+            non_finite_params_dropped: _,
         } = self;
         let mut inputs_file = serde_json::Map::new();
         inputs_file.insert("id".into(), node_id.to_string().into());
@@ -2221,7 +2652,7 @@ impl EventStream {
     /// verify that `is_empty`, `recv_async`, and `Stream::poll_next` all
     /// drain it correctly (dora-rs/adora#172).
     fn push_passthrough_for_testing(&mut self, event: Event) {
-        self.pending_passthrough.push_back(event);
+        self.pending_passthrough.push(event);
     }
 
     /// Test-only: buffer an empty input directly in the scheduler and force
@@ -2229,10 +2660,21 @@ impl EventStream {
     /// prioritizing `Stop`. Used to verify `recv_async` drains buffered inputs
     /// after `Stop` instead of dropping them (dora-rs/dora#2027).
     fn push_scheduler_input_for_testing(&mut self, id: &str) {
+        self.push_scheduler_input_with_params_for_testing(id, Default::default());
+    }
+
+    /// Test-only: like [`Self::push_scheduler_input_for_testing`], with the
+    /// given metadata parameters.
+    fn push_scheduler_input_with_params_for_testing(
+        &mut self,
+        id: &str,
+        parameters: dora_message::metadata::MetadataParameters,
+    ) {
         use crate::event_stream::thread::EventItem;
         use dora_message::{daemon_to_node::NodeEvent, metadata::Metadata};
         self.use_scheduler = true;
-        let meta = Metadata::new(dora_core::uhlc::HLC::default().new_timestamp());
+        let meta =
+            Metadata::from_parameters(dora_core::uhlc::HLC::default().new_timestamp(), parameters);
         self.add_event(EventItem::NodeEvent {
             event: NodeEvent::Input {
                 id: id.into(),
@@ -2246,12 +2688,14 @@ impl EventStream {
     /// and force scheduler mode, to verify the post-Stop drain discards trailing
     /// control events instead of re-delivering a second `Stop` (dora-rs/dora#2027).
     fn push_scheduler_stop_for_testing(&mut self) {
+        self.push_scheduler_event_for_testing(dora_message::daemon_to_node::NodeEvent::Stop);
+    }
+
+    /// Test-only: queue an arbitrary daemon event on the scheduler path.
+    fn push_scheduler_event_for_testing(&mut self, event: dora_message::daemon_to_node::NodeEvent) {
         use crate::event_stream::thread::EventItem;
-        use dora_message::daemon_to_node::NodeEvent;
         self.use_scheduler = true;
-        self.add_event(EventItem::NodeEvent {
-            event: NodeEvent::Stop,
-        });
+        self.add_event(EventItem::NodeEvent { event });
     }
 }
 
@@ -2259,9 +2703,51 @@ impl EventStream {
 mod tests {
     use super::*;
 
+    mod param_state;
+    mod param_state_cost;
+
     fn input_with_queue_size(queue_size: usize) -> Input {
         serde_yaml::from_str(&format!("source: a/out\nqueue_size: {queue_size}\n"))
             .expect("parse input")
+    }
+
+    /// A zenoh-delivered input stamped by a producer whose clock runs ahead
+    /// must move this node's clock past it, so an output sent in reaction is
+    /// stamped after the input, as on the daemon path.
+    #[test]
+    fn a_zenoh_input_moves_the_node_clock_past_its_timestamp() {
+        let producer = uhlc::HLC::default();
+        let sent = producer.new_timestamp();
+        let ahead = uhlc::Timestamp::new(
+            *sent.get_time() + uhlc::NTP64::from(Duration::from_millis(100)),
+            *sent.get_id(),
+        );
+        let metadata = dora_message::metadata::Metadata::new(ahead);
+
+        let node_clock = uhlc::HLC::default();
+        assert!(node_clock.new_timestamp() < ahead);
+        let warned = std::sync::atomic::AtomicBool::new(false);
+        observe_input_timestamp(&node_clock, &metadata, &warned);
+        assert!(node_clock.new_timestamp() > ahead);
+        assert!(!warned.into_inner());
+    }
+
+    /// A timestamp past the clock's allowed drift is not adopted, and only
+    /// the first one is warned about.
+    #[test]
+    fn a_zenoh_input_too_far_ahead_is_rejected_and_warned_once() {
+        let node_clock = uhlc::HLC::default();
+        let now = node_clock.new_timestamp();
+        let far_ahead = uhlc::Timestamp::new(
+            *now.get_time() + uhlc::NTP64::from(Duration::from_secs(60)),
+            *now.get_id(),
+        );
+        let metadata = dora_message::metadata::Metadata::new(far_ahead);
+
+        let warned = std::sync::atomic::AtomicBool::new(false);
+        observe_input_timestamp(&node_clock, &metadata, &warned);
+        assert!(warned.load(std::sync::atomic::Ordering::Relaxed));
+        assert!(node_clock.new_timestamp() < far_ahead);
     }
 
     #[test]
@@ -2412,6 +2898,7 @@ mod tests {
             file,
             events_buffer: Vec::new(),
             poisoned: None,
+            non_finite_params_dropped: 0,
         };
         (w, path)
     }
@@ -2650,12 +3137,42 @@ mod tests {
     }
 
     #[test]
-    fn classify_stop_returns_stream_ended() {
+    fn classify_expected_server_failure_returns_server_failed() {
+        let server = NodeId::from("calc".to_string());
+        let event = Event::NodeFailed {
+            affected_input_ids: vec![DataId::from("response".to_string())],
+            error: "exited with code 1".to_string(),
+            source_node_id: server.clone(),
+        };
+        assert_eq!(
+            classify_correlation_event(&event, &server, is_request_match("req-42")),
+            CorrelationOutcome::ServerFailed(
+                "server `calc` failed: exited with code 1".to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn classify_unrelated_node_failure_is_passthrough() {
+        let server = NodeId::from("calc".to_string());
+        let event = Event::NodeFailed {
+            affected_input_ids: vec![DataId::from("sensor".to_string())],
+            error: "exited with code 1".to_string(),
+            source_node_id: NodeId::from("other".to_string()),
+        };
+        assert_eq!(
+            classify_correlation_event(&event, &server, is_request_match("req-42")),
+            CorrelationOutcome::Passthrough
+        );
+    }
+
+    #[test]
+    fn classify_stop_is_passthrough() {
         let server = NodeId::from("calc".to_string());
         let event = Event::Stop(StopCause::Manual);
         assert_eq!(
             classify_correlation_event(&event, &server, is_request_match("req-42")),
-            CorrelationOutcome::StreamEnded
+            CorrelationOutcome::Passthrough
         );
     }
 
@@ -2744,10 +3261,17 @@ mod tests {
 
     /// Create a minimal EventStream via the testing path.
     fn test_event_stream() -> (crate::DoraNode, EventStream) {
-        let events = vec![TimedIncomingEvent {
+        test_event_stream_with(Vec::new())
+    }
+
+    /// An EventStream over the testing path that delivers `events`, then `Stop`.
+    fn test_event_stream_with(
+        mut events: Vec<TimedIncomingEvent>,
+    ) -> (crate::DoraNode, EventStream) {
+        events.push(TimedIncomingEvent {
             time_offset_secs: 0.0,
             event: IncomingEvent::Stop,
-        }];
+        });
         let inputs = TestingInput::Input(IntegrationTestInput::new(
             "test-node".parse().unwrap(),
             events,
@@ -2758,6 +3282,81 @@ mod tests {
             skip_output_time_offsets: true,
         };
         crate::DoraNode::init_testing(inputs, outputs, options).unwrap()
+    }
+
+    /// `EventStream::init` must not register the control-event id in the
+    /// per-input queue map. `dora.non_input_event` is a valid `DataId`, so a
+    /// dataflow can declare an input with that name, and the old
+    /// `queue_size_limit.insert(NON_INPUT_EVENT, ...)` overwrote that input's
+    /// configured `queue_size` with the control cap of 1000 (dora-rs/dora#3632).
+    ///
+    /// The scheduler-level tests build `Scheduler::with_policies` directly, so
+    /// none of them reaches the map `init` builds; this one goes through `init`
+    /// and asserts the cap the scheduler would actually enforce.
+    #[test]
+    fn init_keeps_configured_queue_size_for_reserved_named_input() {
+        use dora_core::config::InputMapping;
+
+        let reserved = DataId::from(super::scheduler::NON_INPUT_EVENT.to_string());
+        let input_config = BTreeMap::from([(
+            reserved.clone(),
+            Input {
+                mapping: InputMapping::Timer {
+                    interval: Duration::from_secs(1),
+                },
+                queue_size: Some(1),
+                input_timeout: None,
+                queue_policy: None,
+            },
+        )]);
+
+        // Minimal in-process daemon: answer the register/subscribe handshake,
+        // and end the event-stream loop on its first `NextEvent` poll.
+        let (channel, mut requests) = tokio::sync::mpsc::channel::<(
+            Timestamped<DaemonRequest>,
+            tokio::sync::oneshot::Sender<DaemonReply>,
+        )>(16);
+        let responder = std::thread::spawn(move || {
+            while let Some((request, reply)) = requests.blocking_recv() {
+                let reply_value = match request.inner {
+                    DaemonRequest::NextEvent => DaemonReply::NextEvents(Vec::new()),
+                    _ => DaemonReply::Result(Ok(())),
+                };
+                if reply.send(reply_value).is_err() {
+                    break;
+                }
+            }
+        });
+
+        let daemon_communication = DaemonCommunicationWrapper::Testing {
+            channel,
+            shutdown: Arc::new(AtomicBool::new(false)),
+        };
+        let events = EventStream::init(
+            DataflowId::new_v4(),
+            &"test-node".parse().unwrap(),
+            &daemon_communication,
+            input_config,
+            &BTreeMap::new(),
+            Arc::new(uhlc::HLC::default()),
+            None,
+            None,
+        )
+        .expect("EventStream::init should succeed against the in-process daemon");
+
+        assert_eq!(
+            events.scheduler.effective_cap_for(&reserved),
+            1,
+            "an input named `{}` must keep its configured queue_size through `init`",
+            super::scheduler::NON_INPUT_EVENT
+        );
+
+        // Both holders of a sender clone must go before the responder can see
+        // the channel close: `daemon_communication` owns the original sender,
+        // `events` owns `close_channel`.
+        drop(daemon_communication);
+        drop(events);
+        let _ = responder.join();
     }
 
     /// #2956: outputs sent through `TestingOutput::ToChannel` must reach the
@@ -2848,6 +3447,169 @@ mod tests {
             !events.input_type_checks.contains_key(&id),
             "the first non-Null message must consume the one-shot type check"
         );
+    }
+
+    /// `poll_next` takes events straight off the receiver, bypassing the
+    /// scheduler's `add_event` — the only place events used to be recorded —
+    /// so a node reading with `StreamExt::next()` wrote a `clean` recording
+    /// with no events in it.
+    #[test]
+    fn stream_path_records_events() {
+        use futures::StreamExt;
+
+        let (_node, mut events) = test_event_stream();
+        let (w, path) = write_events_to_with_tempfile();
+        events.write_events_to = Some(w);
+
+        let event = futures::executor::block_on(events.next());
+        assert!(matches!(event, Some(Event::Stop(_))), "got {event:?}");
+        drop(events);
+
+        let v = read_back(&path);
+        assert_eq!(v["recording_status"]["state"], "clean");
+        let recorded = v["events"].as_array().unwrap();
+        assert_eq!(recorded.len(), 1, "the Stop must be recorded: {v}");
+        assert_eq!(recorded[0]["type"], "Stop");
+    }
+
+    /// `InputRecovered` and `NodeRestarted` have no `IncomingEvent` variant, so
+    /// recording them produced a `clean` recording that the replay loader
+    /// rejected as a whole ("unknown variant `NodeRestarted`").
+    #[test]
+    fn recording_with_restart_and_recovery_events_stays_replayable() {
+        let (_node, mut events) = test_event_stream();
+        let (w, path) = write_events_to_with_tempfile();
+        events.write_events_to = Some(w);
+
+        for event in [
+            NodeEvent::InputRecovered {
+                id: "image".parse().unwrap(),
+            },
+            NodeEvent::NodeRestarted {
+                id: "camera".parse().unwrap(),
+            },
+            NodeEvent::Stop,
+        ] {
+            events
+                .record_event(&EventItem::NodeEvent { event })
+                .unwrap();
+        }
+        drop(events);
+
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        let recording: IntegrationTestInput = serde_json::from_str(&text)
+            .unwrap_or_else(|err| panic!("recording must load for replay: {err}\n{text}"));
+        assert_eq!(recording.events.len(), 1, "{text}");
+        assert_eq!(recording.events[0].event, IncomingEvent::Stop);
+    }
+
+    /// A recorded input keeps its user metadata parameters, so a replay hands
+    /// a node the same `request_id`, `width`, ... the recorded run saw.
+    /// Internal framing keys, the trace context and unrepresentable floats
+    /// (scalar and list) are left out, and the left-out floats are counted.
+    #[test]
+    fn recording_keeps_input_metadata_parameters() {
+        use dora_message::metadata::{
+            FRAMING, FRAMING_ARROW_IPC, MetadataParameters, OPEN_TELEMETRY_CONTEXT, Parameter,
+        };
+
+        let (_node, mut events) = test_event_stream();
+        let (w, path) = write_events_to_with_tempfile();
+        events.write_events_to = Some(w);
+
+        let hlc = dora_core::uhlc::HLC::default();
+        let mut metadata = Metadata::new(hlc.new_timestamp());
+        metadata
+            .parameters
+            .insert("width".to_string(), Parameter::Integer(640));
+        metadata.parameters.insert(
+            FRAMING.to_string(),
+            Parameter::String(FRAMING_ARROW_IPC.to_string()),
+        );
+        metadata
+            .parameters
+            .insert("gain".to_string(), Parameter::Float(f64::NAN));
+        metadata.parameters.insert(
+            "bounds".to_string(),
+            Parameter::ListFloat(vec![0.0, f64::INFINITY]),
+        );
+        metadata.parameters.insert(
+            OPEN_TELEMETRY_CONTEXT.to_string(),
+            Parameter::String("traceparent=00-abc".to_string()),
+        );
+        let metadata = Arc::new(metadata);
+        for item in [
+            EventItem::NodeEvent {
+                event: NodeEvent::Input {
+                    id: "daemon".parse().unwrap(),
+                    metadata: metadata.clone(),
+                    data: None,
+                },
+            },
+            EventItem::ZenohInput {
+                id: "zenoh".parse().unwrap(),
+                metadata,
+                data: ZenohPayload::Settled({
+                    use arrow::array::Array;
+                    arrow::array::Int32Array::from(vec![1]).into_data()
+                }),
+            },
+            EventItem::NodeEvent {
+                event: NodeEvent::Stop,
+            },
+        ] {
+            events.record_event(&item).unwrap();
+        }
+        // `gain` and `bounds`, on each of the two inputs.
+        assert_eq!(
+            events
+                .write_events_to
+                .as_ref()
+                .unwrap()
+                .non_finite_params_dropped,
+            4
+        );
+        drop(events);
+
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        let recording: IntegrationTestInput = serde_json::from_str(&text)
+            .unwrap_or_else(|err| panic!("recording must load for replay: {err}\n{text}"));
+        let expected = MetadataParameters::from([("width".to_string(), Parameter::Integer(640))]);
+        let inputs: Vec<_> = recording
+            .events
+            .iter()
+            .filter_map(|event| match &event.event {
+                IncomingEvent::Input { id, metadata, .. } => Some((id.to_string(), metadata)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(inputs.len(), 2, "{text}");
+        for (id, metadata) in inputs {
+            assert_eq!(metadata.as_ref(), Some(&expected), "input `{id}`: {text}");
+        }
+    }
+
+    /// Twin of `stream_path_records_events` for the other recording site:
+    /// the `!use_scheduler` branch of `recv_from_stream`, which
+    /// `recv` / `recv_async` take for an integration-test channel (the mode
+    /// `test_event_stream` builds).
+    #[test]
+    fn recv_path_records_events() {
+        let (_node, mut events) = test_event_stream();
+        let (w, path) = write_events_to_with_tempfile();
+        events.write_events_to = Some(w);
+
+        let event = events.recv();
+        assert!(matches!(event, Some(Event::Stop(_))), "got {event:?}");
+        drop(events);
+
+        let v = read_back(&path);
+        assert_eq!(v["recording_status"]["state"], "clean");
+        let recorded = v["events"].as_array().unwrap();
+        assert_eq!(recorded.len(), 1, "the Stop must be recorded: {v}");
+        assert_eq!(recorded[0]["type"], "Stop");
     }
 
     #[test]
@@ -2971,6 +3733,101 @@ mod tests {
         );
     }
 
+    /// A `flush: true` chunk must also discard the stale chunks of its input
+    /// that a pattern-aware wait already moved out of the scheduler into
+    /// `pending_passthrough` — otherwise `recv()` (which drains the buffer
+    /// first) hands the node chunks the flush would have dropped had no
+    /// correlated wait touched them. Correlated events and other inputs'
+    /// events survive, exactly as in the scheduler's own flush
+    /// (dora-rs/dora#3834).
+    ///
+    /// The flush chunk arrives through the receiver *after* the wait returned,
+    /// i.e. it is still in the channel when the node calls `recv()` — the
+    /// timing of #3834's steps 4–5.
+    #[test]
+    fn flush_discards_stale_passthrough_chunks() {
+        check_flush_discards_stale_passthrough_chunks(|events| {
+            std::iter::from_fn(|| events.recv()).collect()
+        });
+    }
+
+    /// Same through `StreamExt::next()`, which must drain the buffered chunks
+    /// exactly like `recv()` does.
+    #[test]
+    fn flush_discards_stale_passthrough_chunks_via_stream() {
+        check_flush_discards_stale_passthrough_chunks(|events| {
+            std::iter::from_fn(|| futures::executor::block_on(futures::StreamExt::next(events)))
+                .collect()
+        });
+    }
+
+    fn check_flush_discards_stale_passthrough_chunks(
+        receive_all: impl FnOnce(&mut EventStream) -> Vec<Event>,
+    ) {
+        use crate::event_stream::thread::EventItem;
+        use dora_message::metadata::{FLUSH, Metadata, MetadataParameters, Parameter};
+
+        let (_node, mut events) = test_event_stream();
+        let _ = events.recv(); // drain the initial Stop
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        events.receiver = rx;
+        events.stop_received = false;
+        events.use_scheduler = true;
+
+        let audio = DataId::from("audio".to_string());
+        let other = DataId::from("other".to_string());
+        events.buffer_passthrough(passthrough_input(&audio, None)); // A1
+        events.buffer_passthrough(passthrough_input(&audio, Some("req-1")));
+        events.buffer_passthrough(passthrough_input(&other, None));
+        events.buffer_passthrough(passthrough_input(&audio, None)); // A2
+
+        let mut params = MetadataParameters::new();
+        params.insert(FLUSH.into(), Parameter::Bool(true));
+        tx.try_send(EventItem::ZenohInput {
+            id: audio.clone(),
+            metadata: std::sync::Arc::new(Metadata::from_parameters(
+                dora_core::uhlc::HLC::default().new_timestamp(),
+                params,
+            )),
+            data: ZenohPayload::Settled({
+                use arrow::array::Array;
+                arrow::array::Int32Array::from(vec![3]).into_data()
+            }),
+        })
+        .unwrap();
+        drop(tx);
+
+        let correlated = |e: &Event| {
+            matches!(e, Event::Input { metadata, .. }
+                if dora_message::metadata::carries_pattern_correlation(&metadata.parameters))
+        };
+        let is_flush = |e: &Event| {
+            matches!(e, Event::Input { metadata, .. }
+                if dora_message::metadata::get_bool_param(&metadata.parameters, FLUSH) == Some(true))
+        };
+        let received = receive_all(&mut events);
+        assert_eq!(
+            received.len(),
+            3,
+            "only the correlated audio event, the other input and the flush chunk \
+             may be delivered, got {received:?}"
+        );
+        assert!(
+            matches!(&received[0], Event::Input { id, .. } if id == &audio)
+                && correlated(&received[0]),
+            "the correlated audio response must survive the flush"
+        );
+        assert!(
+            matches!(&received[1], Event::Input { id, .. } if id == &other),
+            "a flush on `audio` must not touch other inputs"
+        );
+        assert!(
+            matches!(&received[2], Event::Input { id, .. } if id == &audio)
+                && is_flush(&received[2]),
+            "the flush chunk itself must be delivered"
+        );
+    }
+
     /// The passthrough bound honours the same correlation preference the
     /// scheduler uses: when the buffer for an input is full of correlated
     /// responses, an incoming ordinary event on that input is dropped rather
@@ -3081,7 +3938,7 @@ mod tests {
         assert_eq!(
             events
                 .drain_drop_counts()
-                .get(&DataId::from(NON_INPUT_EVENT.to_string())),
+                .get(&DataId::from(super::scheduler::NON_INPUT_EVENT.to_string())),
             Some(&expected_drops),
             "control-event overflow must be accounted under the non-input key"
         );
@@ -3238,6 +4095,226 @@ mod tests {
         }
     }
 
+    /// Regression: a pattern-aware wait must return a reply that was queued
+    /// together with a `Stop`.
+    ///
+    /// The scheduler hands out control events before inputs, so when the
+    /// server's reply and a `Stop` (e.g. the `AllInputsClosed` a one-shot
+    /// server's exit triggers, or a `dora stop`) are queued at the same time,
+    /// the wait sees the `Stop` first. It used to return `StreamEnded` right
+    /// there, reporting an answered request as unanswered while the reply sat
+    /// in the scheduler. The `Stop` must still reach the caller's own loop.
+    #[test]
+    fn recv_service_response_finds_reply_queued_behind_stop() {
+        let (_node, mut events) = test_event_stream();
+        events.push_scheduler_input_with_params_for_testing("response", request_id_params("req-1"));
+        events.push_scheduler_stop_for_testing();
+
+        let server = NodeId::from("calc".to_string());
+        let response = futures::executor::block_on(events.recv_service_response(
+            "req-1",
+            &server,
+            Duration::from_secs(5),
+        ));
+        match response {
+            Ok(Event::Input { id, .. }) => assert_eq!(id.as_str(), "response"),
+            other => panic!("expected the reply queued behind Stop, got {other:?}"),
+        }
+
+        // The `Stop` the wait read first is replayed to the caller's loop.
+        assert!(matches!(events.recv(), Some(Event::Stop(_))));
+        assert!(events.recv().is_none(), "nothing may follow the Stop");
+    }
+
+    /// With no reply queued, a wait that reads `Stop` still ends with
+    /// `StreamEnded` instead of waiting out its timeout.
+    #[test]
+    fn recv_service_response_after_stop_without_reply_is_stream_ended() {
+        let (_node, mut events) = test_event_stream();
+        events.push_scheduler_input_for_testing("sensor");
+        events.push_scheduler_stop_for_testing();
+
+        let server = NodeId::from("calc".to_string());
+        let response = futures::executor::block_on(events.recv_service_response(
+            "req-1",
+            &server,
+            Duration::from_secs(5),
+        ));
+        assert!(
+            matches!(response, Err(PatternError::StreamEnded)),
+            "expected StreamEnded, got {response:?}"
+        );
+
+        // Both events the wait buffered reach the caller, `Stop` first.
+        assert!(matches!(events.recv(), Some(Event::Stop(_))));
+        assert!(matches!(&events.recv(), Some(Event::Input { id, .. }) if id.as_str() == "sensor"));
+        assert!(events.recv().is_none());
+    }
+
+    /// A wait must end as soon as the expected server is reported failed: the
+    /// daemon sends `NodeFailed` only for a node it will not restart, so no
+    /// reply can follow. Waiting on for the timeout instead would never end
+    /// with `Duration::MAX` while any other input keeps the stream open.
+    #[test]
+    fn recv_service_response_ends_when_expected_server_fails() {
+        let (_node, mut events) = test_event_stream();
+        events.push_scheduler_event_for_testing(calc_failed());
+
+        let server = NodeId::from("calc".to_string());
+        let response = futures::executor::block_on(events.recv_service_response(
+            "req-1",
+            &server,
+            Duration::from_secs(5),
+        ));
+        match response {
+            Err(PatternError::StreamError(msg)) => {
+                assert!(msg.contains("`calc` failed"), "unexpected message: {msg}");
+                assert!(
+                    msg.contains("exited with code 1"),
+                    "unexpected message: {msg}"
+                );
+            }
+            other => panic!("expected StreamError for the failed server, got {other:?}"),
+        }
+
+        // The `NodeFailed` still reaches the caller's own loop.
+        assert!(matches!(
+            events.recv(),
+            Some(Event::NodeFailed { source_node_id, .. }) if source_node_id.as_ref() == "calc"
+        ));
+    }
+
+    /// A reply the server sent just before it
+    /// failed is queued behind the `NodeFailed`, which the scheduler serves
+    /// first. The wait must still return that reply — now, and on a later
+    /// call — rather than report the failure.
+    #[test]
+    fn recv_service_response_returns_a_reply_queued_before_the_failure() {
+        let calc = NodeId::from("calc".to_string());
+        let (_node, mut events) = test_event_stream();
+        events.push_scheduler_input_with_params_for_testing("response", request_id_params("req-1"));
+        events.push_scheduler_input_with_params_for_testing("response", request_id_params("req-2"));
+        events.push_scheduler_event_for_testing(calc_failed());
+
+        let first = futures::executor::block_on(events.recv_service_response(
+            "req-1",
+            &calc,
+            Duration::from_secs(5),
+        ));
+        assert!(
+            matches!(&first, Ok(Event::Input { id, .. }) if id.as_str() == "response"),
+            "expected the reply queued before the failure, got {first:?}"
+        );
+        // `req-2`'s reply was buffered while looking; the server is known to
+        // have failed, but the buffered reply still wins.
+        let second = futures::executor::block_on(events.recv_service_response(
+            "req-2",
+            &calc,
+            Duration::from_secs(5),
+        ));
+        assert!(
+            matches!(&second, Ok(Event::Input { .. })),
+            "expected the buffered req-2 reply, got {second:?}"
+        );
+        // With no reply left, the failure is reported.
+        let third = futures::executor::block_on(events.recv_service_response(
+            "req-3",
+            &calc,
+            Duration::from_secs(5),
+        ));
+        assert!(
+            matches!(&third, Err(PatternError::StreamError(_))),
+            "expected StreamError once no reply is queued, got {third:?}"
+        );
+        // The `NodeFailed` itself still reaches the caller's loop.
+        assert!(matches!(events.recv(), Some(Event::NodeFailed { .. })));
+    }
+
+    /// Draining the queue after a server failure must keep
+    /// the post-`Stop` contract — one `Stop`, then only already-queued inputs,
+    /// never a second `Stop` or other control events.
+    #[test]
+    fn server_failure_drain_delivers_nothing_but_inputs_after_stop() {
+        use dora_message::daemon_to_node::NodeEvent;
+        let calc = NodeId::from("calc".to_string());
+        let (_node, mut events) = test_event_stream();
+        events.push_scheduler_event_for_testing(calc_failed());
+        events.push_scheduler_event_for_testing(NodeEvent::Stop);
+        events.push_scheduler_event_for_testing(NodeEvent::Stop);
+
+        let response = futures::executor::block_on(events.recv_service_response(
+            "req-1",
+            &calc,
+            Duration::from_secs(5),
+        ));
+        assert!(
+            matches!(&response, Err(PatternError::StreamError(_))),
+            "expected StreamError for the failed server, got {response:?}"
+        );
+
+        let mut rest = Vec::new();
+        while let Some(event) = events.recv() {
+            rest.push(event);
+        }
+        let stops = rest.iter().filter(|e| matches!(e, Event::Stop(_))).count();
+        assert_eq!(stops, 1, "exactly one Stop must be delivered, got {rest:?}");
+        let after_stop = rest
+            .iter()
+            .skip_while(|e| !matches!(e, Event::Stop(_)))
+            .skip(1)
+            .filter(|e| !matches!(e, Event::Input { .. }))
+            .count();
+        assert_eq!(after_stop, 0, "only inputs may follow Stop, got {rest:?}");
+    }
+
+    fn calc_failed() -> dora_message::daemon_to_node::NodeEvent {
+        dora_message::daemon_to_node::NodeEvent::NodeFailed {
+            affected_input_ids: vec![DataId::from("response".to_string())],
+            error: "exited with code 1".to_string(),
+            source_node_id: NodeId::from("calc".to_string()),
+        }
+    }
+
+    /// A server failure already seen — here consumed by the caller's own loop —
+    /// must still end a later wait on that server: the stream delivers the
+    /// `NodeFailed` only once. A later restart of the server clears it.
+    #[test]
+    fn recv_service_response_remembers_a_server_failure_seen_earlier() {
+        let calc = NodeId::from("calc".to_string());
+        let (_node, mut events) = test_event_stream();
+        events.push_scheduler_event_for_testing(calc_failed());
+        assert!(matches!(events.recv(), Some(Event::NodeFailed { .. })));
+
+        let response = futures::executor::block_on(events.recv_service_response(
+            "req-1",
+            &calc,
+            Duration::from_secs(5),
+        ));
+        assert!(
+            matches!(&response, Err(PatternError::StreamError(msg)) if msg.contains("`calc` failed")),
+            "expected StreamError for the already-failed server, got {response:?}"
+        );
+
+        // Fresh stream: the testing input's own `Stop` may follow the first
+        // wait, and nothing is read after `Stop`.
+        let (_node, mut events) = test_event_stream();
+        events.push_scheduler_event_for_testing(calc_failed());
+        events.push_scheduler_event_for_testing(
+            dora_message::daemon_to_node::NodeEvent::NodeRestarted { id: calc.clone() },
+        );
+        assert!(matches!(events.recv(), Some(Event::NodeFailed { .. })));
+        assert!(matches!(events.recv(), Some(Event::NodeRestarted { .. })));
+        let response = futures::executor::block_on(events.recv_service_response(
+            "req-1",
+            &calc,
+            Duration::from_millis(200),
+        ));
+        assert!(
+            !matches!(&response, Err(PatternError::StreamError(_))),
+            "a restart after the failure must clear it, got {response:?}"
+        );
+    }
+
     /// After a `Stop` event is delivered, subsequent `recv` calls must
     /// return `None` so the node can exit cleanly even when zenoh
     /// subscriber threads still hold clones of the event channel
@@ -3382,10 +4459,10 @@ mod tests {
             metadata: std::sync::Arc::new(Metadata::new(
                 dora_core::uhlc::HLC::default().new_timestamp(),
             )),
-            data: {
+            data: ZenohPayload::Settled({
                 use arrow::array::Array;
                 arrow::array::Int32Array::from(vec![1]).into_data()
-            },
+            }),
         });
 
         let drained = events.recv();
@@ -3436,6 +4513,40 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(decoded.data_type(), &arrow_schema::DataType::Int32);
+        assert_eq!(&decoded, &data);
+    }
+
+    /// A corrupt full stream from a peer that makes arrow-ipc panic is an error
+    /// for that one message, not a panic (which the subscriber callback would
+    /// turn into a fatal error), and the next valid message still decodes
+    /// (#3863).
+    #[test]
+    fn corrupt_full_stream_on_zenoh_is_an_error_and_decoding_continues() {
+        use crate::arrow_utils::ipc_encode::{
+            InputDecoder, encode_ipc_into_data, ipc_fast_path_len_data,
+        };
+        use arrow::array::{Array, Int32Array};
+
+        let hex = "ffffffff320000001000000000000a0000000000090004000a00000000000000000100000000000000000000000000000000000000000000000000";
+        let corrupt: Vec<u8> = (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect();
+        let metadata =
+            dora_message::metadata::Metadata::new(dora_core::uhlc::HLC::default().new_timestamp());
+        let mut decoder = InputDecoder::new();
+
+        let err = decode_zenoh_sample(&mut decoder, &metadata, zenoh::bytes::ZBytes::from(corrupt))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("the decoder panicked: "), "got: {err}");
+
+        let data = Int32Array::from(vec![1, 2, 3]).into_data();
+        let mut buf = vec![0u8; ipc_fast_path_len_data(&data).unwrap()];
+        encode_ipc_into_data(&data, &mut buf).unwrap();
+        let decoded = decode_zenoh_sample(&mut decoder, &metadata, zenoh::bytes::ZBytes::from(buf))
+            .unwrap()
+            .unwrap();
         assert_eq!(&decoded, &data);
     }
 
@@ -3566,10 +4677,10 @@ mod tests {
         let zenoh_item = EventItem::ZenohInput {
             id: DataId::from("in".to_string()),
             metadata: Arc::new(metadata.clone()),
-            data: {
+            data: ZenohPayload::Settled({
                 use arrow::array::Array;
                 arrow::array::Int32Array::from(vec![1]).into_data()
-            },
+            }),
         };
         let Event::Input {
             metadata: user_metadata,
@@ -3719,6 +4830,296 @@ mod tests {
         );
     }
 
+    // ---- arrival bound: zenoh inputs held to queue_size from arrival ----
+
+    /// An `EventStream` that reads a `capacity`-deep channel the test feeds
+    /// through `deliver_zenoh_input`, with `input` held to `queue_size` on
+    /// arrival and in the scheduler, as `init` configures both.
+    fn stream_with_arrival_bound(
+        input: &DataId,
+        queue_size: usize,
+        capacity: usize,
+    ) -> (
+        crate::DoraNode,
+        EventStream,
+        tokio::sync::mpsc::Sender<EventItem>,
+        arrival_bound::ArrivalBound,
+    ) {
+        let (node, mut events) = test_event_stream();
+        let _ = events.recv(); // drain the initial Stop
+        let (tx, rx) = tokio::sync::mpsc::channel(capacity);
+        events.receiver = rx;
+        events.stop_received = false;
+        events.use_scheduler = true;
+        events.scheduler = Scheduler::with_policies(
+            HashMap::from([(input.clone(), (queue_size, VecDeque::new()))]),
+            HashMap::new(),
+        );
+        let dropped = events
+            .ingress_drops
+            .entry(input.clone())
+            .or_default()
+            .clone();
+        let bound = arrival_bound::ArrivalBound::for_input(
+            input.clone(),
+            &input_with_queue_size(queue_size),
+            dropped,
+            Arc::default(),
+        )
+        .unwrap();
+        (node, events, tx, bound)
+    }
+
+    fn arrive(
+        events: &EventStream,
+        tx: &tokio::sync::mpsc::Sender<EventItem>,
+        bound: &arrival_bound::ArrivalBound,
+        id: &DataId,
+        value: i32,
+        params: MetadataParameters,
+    ) {
+        use arrow::array::Array;
+        deliver_zenoh_input(
+            tx,
+            Some(bound),
+            id,
+            Metadata::from_parameters(uhlc::HLC::default().new_timestamp(), params),
+            arrow::array::Int32Array::from(vec![value]).into_data(),
+            &events.ingress_drops[id],
+        );
+    }
+
+    /// Sends a daemon event the way the event thread forwards it.
+    fn forward(
+        tx: &tokio::sync::mpsc::Sender<EventItem>,
+        bound: &arrival_bound::ArrivalBound,
+        event: NodeEvent,
+    ) {
+        thread::note_stream_end(&event, bound.stop_enqueued());
+        tx.try_send(EventItem::NodeEvent { event }).unwrap();
+    }
+
+    /// The `Int32` value of each event `received` on `input`, `None` for any
+    /// other payload.
+    fn input_values(received: &[Event], input: &DataId) -> Vec<Option<i32>> {
+        received
+            .iter()
+            .filter_map(|event| match event {
+                Event::Input { id, data, .. } if id == input => Some(i32::try_from(data).ok()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn receive_with_recv(events: &mut EventStream) -> Vec<Event> {
+        std::iter::from_fn(|| events.recv()).collect()
+    }
+
+    fn receive_with_stream(events: &mut EventStream) -> Vec<Event> {
+        std::iter::from_fn(|| futures::executor::block_on(futures::StreamExt::next(events)))
+            .collect()
+    }
+
+    /// A node that falls behind gets the newest `queue_size` messages of an
+    /// input; the older ones were released while they waited, are never
+    /// delivered on either read path, and count as drops. Other inputs are
+    /// untouched.
+    #[test]
+    fn inputs_released_on_arrival_are_skipped() {
+        for receive_all in [receive_with_recv, receive_with_stream] {
+            let cam = DataId::from("cam".to_string());
+            let (_node, mut events, tx, bound) = stream_with_arrival_bound(&cam, 2, 16);
+            let other = DataId::from("other".to_string());
+            events.ingress_drops.insert(other.clone(), Arc::default());
+            let unbounded = arrival_bound::ArrivalBound::for_input(
+                other.clone(),
+                &input_with_queue_size(10),
+                Arc::default(),
+                Arc::default(),
+            )
+            .unwrap();
+
+            for value in 1..=5 {
+                arrive(&events, &tx, &bound, &cam, value, MetadataParameters::new());
+                arrive(
+                    &events,
+                    &tx,
+                    &unbounded,
+                    &other,
+                    value,
+                    MetadataParameters::new(),
+                );
+            }
+            drop(tx);
+
+            let received = receive_all(&mut events);
+            assert_eq!(input_values(&received, &cam), [Some(4), Some(5)]);
+            assert_eq!(
+                input_values(&received, &other),
+                (1..=5).map(Some).collect::<Vec<_>>()
+            );
+            assert_eq!(events.drain_drop_counts().get(&cam), Some(&3));
+        }
+    }
+
+    /// A message the full channel turns away doesn't push out one that is
+    /// already waiting.
+    #[test]
+    fn an_arrival_dropped_at_a_full_channel_releases_nothing() {
+        let cam = DataId::from("cam".to_string());
+        let (_node, mut events, tx, bound) = stream_with_arrival_bound(&cam, 2, 2);
+        for value in 1..=3 {
+            arrive(&events, &tx, &bound, &cam, value, MetadataParameters::new());
+        }
+        drop(tx);
+
+        let received = receive_with_recv(&mut events);
+        assert_eq!(input_values(&received, &cam), [Some(1), Some(2)]);
+        assert_eq!(events.drain_drop_counts().get(&cam), Some(&1));
+    }
+
+    /// The node reads nothing that arrives after `Stop`, so a message behind
+    /// `Stop` doesn't release the one ahead of it, which the `Stream` path
+    /// still delivers.
+    #[test]
+    fn arrivals_behind_stop_release_nothing() {
+        for end in [NodeEvent::Stop, NodeEvent::AllInputsClosed] {
+            let cam = DataId::from("cam".to_string());
+            let (_node, mut events, tx, bound) = stream_with_arrival_bound(&cam, 1, 16);
+            arrive(&events, &tx, &bound, &cam, 1, MetadataParameters::new());
+            forward(&tx, &bound, end);
+            arrive(&events, &tx, &bound, &cam, 2, MetadataParameters::new());
+            drop(tx);
+
+            let received = receive_with_stream(&mut events);
+            assert_eq!(input_values(&received, &cam), [Some(1)]);
+            assert_eq!(events.drain_drop_counts().get(&cam), None);
+        }
+    }
+
+    /// The bound covers messages the node already moved into the scheduler:
+    /// newer arrivals release them there, every read path skips them, and each
+    /// counts as one drop, not a second one when the scheduler evicts it.
+    #[test]
+    fn inputs_released_while_queued_are_skipped_and_counted_once() {
+        for receive_all in [receive_with_recv, receive_with_stream] {
+            let cam = DataId::from("cam".to_string());
+            let (_node, mut events, tx, bound) = stream_with_arrival_bound(&cam, 2, 16);
+            arrive(&events, &tx, &bound, &cam, 1, MetadataParameters::new());
+            arrive(&events, &tx, &bound, &cam, 2, MetadataParameters::new());
+            events.absorb_ready_events();
+            arrive(&events, &tx, &bound, &cam, 3, MetadataParameters::new());
+            arrive(&events, &tx, &bound, &cam, 4, MetadataParameters::new());
+            drop(tx);
+
+            let received = receive_all(&mut events);
+            assert_eq!(input_values(&received, &cam), [Some(3), Some(4)]);
+            assert_eq!(events.drain_drop_counts().get(&cam), Some(&2));
+        }
+    }
+
+    /// A newer arrival can release the only queued message right after `recv`
+    /// drained the channel, so `recv` finds nothing to deliver. It waits for
+    /// that arrival rather than reporting the stream as closed.
+    #[test]
+    fn recv_waits_when_every_queued_message_was_released() {
+        use arrow::array::Array;
+        let cam = DataId::from("cam".to_string());
+        let (_node, mut events, tx, bound) = stream_with_arrival_bound(&cam, 1, 16);
+        arrive(&events, &tx, &bound, &cam, 1, MetadataParameters::new());
+        events.absorb_ready_events();
+
+        // Message 2 releases message 1 but reaches the channel only later, as
+        // when its callback runs between the drain and the pop.
+        let metadata = Metadata::new(uhlc::HLC::default().new_timestamp());
+        let (data, waiting) = bound.wrap(
+            arrow::array::Int32Array::from(vec![2]).into_data(),
+            &metadata,
+        );
+        bound.admit(waiting.unwrap());
+
+        let waited = events.recv_timeout(Duration::from_millis(100));
+        assert!(matches!(waited, Some(Event::Error(_))), "got {waited:?}");
+
+        tx.try_send(EventItem::ZenohInput {
+            id: cam.clone(),
+            metadata: Arc::new(metadata),
+            data,
+        })
+        .unwrap();
+        drop(tx);
+        let received = receive_with_recv(&mut events);
+        assert_eq!(input_values(&received, &cam), [Some(2)]);
+    }
+
+    /// An input queued when `Stop` is delivered is still delivered after it:
+    /// the arrivals behind `Stop` don't release it.
+    #[test]
+    fn inputs_queued_before_stop_are_delivered_after_it() {
+        let cam = DataId::from("cam".to_string());
+        let (_node, mut events, tx, bound) = stream_with_arrival_bound(&cam, 1, 16);
+        arrive(&events, &tx, &bound, &cam, 1, MetadataParameters::new());
+        forward(&tx, &bound, NodeEvent::Stop);
+        assert!(matches!(events.recv(), Some(Event::Stop(_))));
+
+        arrive(&events, &tx, &bound, &cam, 2, MetadataParameters::new());
+        drop(tx);
+        let received = receive_with_recv(&mut events);
+        assert_eq!(input_values(&received, &cam), [Some(1)]);
+    }
+
+    /// A released `flush: true` chunk still flushes, on both read paths: the
+    /// stale chunks that a pattern-aware wait buffered are discarded, not
+    /// delivered.
+    #[test]
+    fn a_released_flush_still_flushes() {
+        for receive_all in [receive_with_recv, receive_with_stream] {
+            let audio = DataId::from("audio".to_string());
+            let (_node, mut events, tx, bound) = stream_with_arrival_bound(&audio, 1, 16);
+            events.buffer_passthrough(passthrough_input(&audio, None));
+
+            let mut flush = MetadataParameters::new();
+            flush.insert(dora_message::metadata::FLUSH.into(), Parameter::Bool(true));
+            arrive(&events, &tx, &bound, &audio, 1, flush);
+            arrive(&events, &tx, &bound, &audio, 2, MetadataParameters::new());
+            drop(tx);
+
+            let received = receive_all(&mut events);
+            assert_eq!(
+                input_values(&received, &audio),
+                [Some(2)],
+                "got {received:?}"
+            );
+        }
+    }
+
+    /// A released `flush: true` chunk flushes the stale chunks queued in the
+    /// scheduler too, so they are discarded rather than counted as drops when
+    /// newer chunks evict them.
+    #[test]
+    fn a_released_flush_flushes_the_queue() {
+        let audio = DataId::from("audio".to_string());
+        let (_node, mut events, tx, bound) = stream_with_arrival_bound(&audio, 1, 16);
+        events.add_event(EventItem::ZenohInput {
+            id: audio.clone(),
+            metadata: Arc::new(Metadata::new(uhlc::HLC::default().new_timestamp())),
+            data: ZenohPayload::Settled({
+                use arrow::array::Array;
+                arrow::array::Int32Array::from(vec![0]).into_data()
+            }),
+        });
+
+        let mut flush = MetadataParameters::new();
+        flush.insert(dora_message::metadata::FLUSH.into(), Parameter::Bool(true));
+        arrive(&events, &tx, &bound, &audio, 1, flush);
+        arrive(&events, &tx, &bound, &audio, 2, MetadataParameters::new());
+        drop(tx);
+
+        let received = receive_with_recv(&mut events);
+        assert_eq!(input_values(&received, &audio), [Some(2)]);
+        assert_eq!(events.drain_drop_counts().get(&audio), Some(&1));
+    }
+
     // ---- #3282: zenoh-path ingress drops must reach drain_drop_counts() ----
 
     fn zenoh_item(id: &str) -> EventItem {
@@ -3727,7 +5128,9 @@ mod tests {
         EventItem::ZenohInput {
             id: DataId::from(id.to_string()),
             metadata: std::sync::Arc::new(Metadata::new(ts)),
-            data: dora_arrow_convert::internal::into_array_ref(().into_arrow()).to_data(),
+            data: ZenohPayload::Settled(
+                dora_arrow_convert::internal::into_array_ref(().into_arrow()).to_data(),
+            ),
         }
     }
 
@@ -3761,17 +5164,17 @@ mod tests {
     #[test]
     fn ingress_drop_warning_recurs_without_draining() {
         // First drop always warns…
-        assert!(should_warn_ingress_drop(1));
+        assert!(should_warn_drop(1));
         // …and it must keep warning as loss continues, even though the counter
         // is never reset by a drain call. Before the fix only count 1 warned.
-        assert!(should_warn_ingress_drop(2));
-        assert!(should_warn_ingress_drop(4));
-        assert!(should_warn_ingress_drop(1024));
+        assert!(should_warn_drop(2));
+        assert!(should_warn_drop(4));
+        assert!(should_warn_drop(1024));
         // But not on every drop — the cadence is logarithmic so the ~1.6 us
         // `warn!` cannot amplify the backlog it reports on the IO worker.
-        assert!(!should_warn_ingress_drop(3));
-        assert!(!should_warn_ingress_drop(5));
-        assert!(!should_warn_ingress_drop(1000));
+        assert!(!should_warn_drop(3));
+        assert!(!should_warn_drop(5));
+        assert!(!should_warn_drop(1000));
     }
 
     /// A closed channel is ordinary shutdown, not data loss — counting it would
@@ -3811,5 +5214,69 @@ mod tests {
             events.drain_drop_counts().is_empty(),
             "drain must reset both sources"
         );
+    }
+
+    // ---- tokio coop budget: synchronous receives inside a tokio task ----
+
+    /// More inputs than tokio's per-task coop budget (128).
+    const COOP_TEST_INPUTS: usize = 400;
+
+    /// Drain a stream of `COOP_TEST_INPUTS` inputs with `next`, from inside a
+    /// tokio task that never yields to the runtime: the shape of a plain
+    /// event loop in `#[tokio::main]`. Returns how many inputs were seen, and
+    /// fails instead of hanging.
+    fn inputs_seen_in_tokio_task(next: fn(&mut EventStream) -> Option<Event>) -> usize {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let inputs = (0..COOP_TEST_INPUTS)
+                .map(|_| TimedIncomingEvent {
+                    time_offset_secs: 0.0,
+                    event: IncomingEvent::Input {
+                        id: "tick".parse().unwrap(),
+                        metadata: None,
+                        data: None,
+                    },
+                })
+                .collect();
+            let (_node, mut events) = test_event_stream_with(inputs);
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            let seen = rt.block_on(async {
+                let mut seen = 0;
+                while let Some(Event::Input { .. }) = next(&mut events) {
+                    seen += 1;
+                }
+                seen
+            });
+            let _ = tx.send(seen);
+        });
+        rx.recv_timeout(Duration::from_secs(20))
+            .expect("the receive loop hung inside the tokio task")
+    }
+
+    #[test]
+    fn recv_inside_a_tokio_task_sees_every_event() {
+        assert_eq!(inputs_seen_in_tokio_task(|e| e.recv()), COOP_TEST_INPUTS);
+    }
+
+    #[test]
+    fn recv_timeout_inside_a_tokio_task_sees_every_event() {
+        let seen = inputs_seen_in_tokio_task(|e| e.recv_timeout(Duration::from_secs(1)));
+        assert_eq!(seen, COOP_TEST_INPUTS);
+    }
+
+    #[test]
+    fn try_recv_inside_a_tokio_task_sees_every_event() {
+        let seen = inputs_seen_in_tokio_task(|e| {
+            loop {
+                match e.try_recv() {
+                    Ok(event) => return Some(event),
+                    Err(TryRecvError::Closed) => return None,
+                    Err(TryRecvError::Empty) => std::thread::sleep(Duration::from_millis(1)),
+                }
+            }
+        });
+        assert_eq!(seen, COOP_TEST_INPUTS);
     }
 }

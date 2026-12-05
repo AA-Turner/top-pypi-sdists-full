@@ -56,6 +56,7 @@ def devtools_cookies_query(
     """Execute LLM-generated code against cookie store. Shares pool with network/console."""
     entries = list(cookie_store._entries)
     try:
+        _net._ensure_worker()
         future = _net._executor.submit(_run_cookies_worker, code, entries)
         tag, val = future.result(timeout=timeout_sec)
     except concurrent.futures.TimeoutError:

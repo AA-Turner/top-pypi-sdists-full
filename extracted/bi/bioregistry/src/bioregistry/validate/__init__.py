@@ -1,9 +1,6 @@
 """Validation utilities."""
 
-from .utils import (
-    Message,
-    format_messages,
-    tabulate_messages,
+from .io import (
     validate_jsonld,
     validate_linkml,
     validate_prefix_map,
@@ -12,9 +9,6 @@ from .utils import (
 )
 
 __all__ = [
-    "Message",
-    "format_messages",
-    "tabulate_messages",
     "validate_jsonld",
     "validate_linkml",
     "validate_prefix_map",

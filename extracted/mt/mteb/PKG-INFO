@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: mteb
-Version: 2.27.36
+Version: 2.27.37
 Summary: Massive Text Embedding Benchmark
 Author-email: MTEB Contributors <niklas@huggingface.co>, Kenneth Enevoldsen <kenneth.enevoldsen@cas.au.dk>, Nouamane Tazi <nouamane@huggingface.co>, Nils Reimers <info@nils-reimers.de>
 Maintainer-email: Kenneth Enevoldsen <kenneth.enevoldsen@cas.au.dk>, Roman Solomatin <risolomatin@gmail.com>, Isaac Chung <chungisaac1217@gmail.com>
@@ -33,6 +33,8 @@ Requires-Dist: rich>=13.0.0
 Requires-Dist: pytrec-eval-terrier>=0.5.6
 Requires-Dist: pydantic>=2.11.0
 Requires-Dist: polars>=1.0.0
+Requires-Dist: pandas; python_version < "3.15"
+Requires-Dist: pandas>=3.0.6; python_version >= "3.15"
 Provides-Extra: image
 Requires-Dist: pillow>=10.0.1; extra == "image"
 Requires-Dist: torchvision>0.2.1; extra == "image"
@@ -66,7 +68,7 @@ Requires-Dist: PyGithub>=1.60; extra == "github"
 Provides-Extra: peft
 Requires-Dist: peft>=0.11.0; extra == "peft"
 Provides-Extra: flagembedding
-Requires-Dist: FlagEmbedding==1.3.4; extra == "flagembedding"
+Requires-Dist: FlagEmbedding==1.3.4; python_version < "3.15" and extra == "flagembedding"
 Provides-Extra: jina
 Requires-Dist: einops>=0.8.0; extra == "jina"
 Requires-Dist: sentence-transformers<5.4.0,>=3.1.0; extra == "jina"
@@ -110,7 +112,7 @@ Requires-Dist: tiktoken>=0.8.0; extra == "openai"
 Provides-Extra: model2vec
 Requires-Dist: model2vec>=0.3.0; extra == "model2vec"
 Provides-Extra: pylate
-Requires-Dist: pylate>=1.3.1; extra == "pylate"
+Requires-Dist: pylate>=1.3.1; python_version < "3.15" and extra == "pylate"
 Provides-Extra: colnanovdr
 Requires-Dist: sentence-transformers>=6.0.0; extra == "colnanovdr"
 Requires-Dist: transformers>=5.0.0; extra == "colnanovdr"
@@ -118,11 +120,11 @@ Provides-Extra: pplx-embed-v2
 Requires-Dist: sentence-transformers>=6.0.0; extra == "pplx-embed-v2"
 Requires-Dist: transformers>=5.4.0; extra == "pplx-embed-v2"
 Provides-Extra: msclap
-Requires-Dist: msclap>=1.3.4; extra == "msclap"
+Requires-Dist: msclap>=1.3.4; python_version < "3.15" and extra == "msclap"
 Requires-Dist: soundfile>=0.13.1; extra == "msclap"
 Provides-Extra: bm25s
 Requires-Dist: bm25s>=0.2.6; extra == "bm25s"
-Requires-Dist: PyStemmer>=2.2.0.3; extra == "bm25s"
+Requires-Dist: PyStemmer>=2.2.0.3; python_version < "3.15" and extra == "bm25s"
 Provides-Extra: boto3
 Requires-Dist: boto3>=1.34.0; extra == "boto3"
 Provides-Extra: av
@@ -135,11 +137,11 @@ Provides-Extra: arctic-embed-m-v2
 Requires-Dist: xformers>=0.0.29; extra == "arctic-embed-m-v2"
 Requires-Dist: transformers<5.0.0; extra == "arctic-embed-m-v2"
 Provides-Extra: blip2
-Requires-Dist: salesforce-lavis>=1.0.2; extra == "blip2"
+Requires-Dist: salesforce-lavis>=1.0.2; python_version < "3.15" and extra == "blip2"
 Provides-Extra: voyageai
-Requires-Dist: voyageai<2.0.0,>0.3.0; extra == "voyageai"
+Requires-Dist: voyageai<2.0.0,>0.3.0; python_version < "3.15" and extra == "voyageai"
 Provides-Extra: voyage-v
-Requires-Dist: voyageai<2.0.0,>0.3.0; extra == "voyage-v"
+Requires-Dist: voyageai<2.0.0,>0.3.0; python_version < "3.15" and extra == "voyage-v"
 Requires-Dist: tenacity>9.0.0; extra == "voyage-v"
 Provides-Extra: cohere
 Requires-Dist: cohere==5.14.0; extra == "cohere"
@@ -151,13 +153,13 @@ Requires-Dist: azure-identity>=1.17.0; extra == "microsoft"
 Requires-Dist: azure-storage-blob>=12.20.0; extra == "microsoft"
 Requires-Dist: pillow>=10.0.1; extra == "microsoft"
 Provides-Extra: vertexai
-Requires-Dist: vertexai==1.71.1; extra == "vertexai"
+Requires-Dist: google-cloud-aiplatform==1.71.1; extra == "vertexai"
 Provides-Extra: google-genai
 Requires-Dist: google-genai>=1.72.0; extra == "google-genai"
 Provides-Extra: octen
 Requires-Dist: octen>=0.4.0; extra == "octen"
 Provides-Extra: llm2vec
-Requires-Dist: llm2vec<0.3.0,>=0.2.3; extra == "llm2vec"
+Requires-Dist: llm2vec<0.3.0,>=0.2.3; python_version < "3.15" and extra == "llm2vec"
 Provides-Extra: timm
 Requires-Dist: timm<1.1.0,>=1.0.15; extra == "timm"
 Provides-Extra: presonance-metric-vision
@@ -166,21 +168,24 @@ Provides-Extra: radio
 Requires-Dist: timm<1.1.0,>=1.0.15; extra == "radio"
 Requires-Dist: einops>=0.8.0; extra == "radio"
 Requires-Dist: transformers<5.0.0,>=4.57.0; extra == "radio"
+Provides-Extra: clap2
+Requires-Dist: open_clip_torch<5,>=4.2.1; extra == "clap2"
+Requires-Dist: torchaudio; extra == "clap2"
 Provides-Extra: open-clip-torch
-Requires-Dist: open_clip_torch==2.31.0; extra == "open-clip-torch"
+Requires-Dist: open_clip_torch<5,>=2.31.0; extra == "open-clip-torch"
 Provides-Extra: nomic
 Requires-Dist: einops>=0.8.1; extra == "nomic"
 Provides-Extra: ark
 Requires-Dist: volcengine-python-sdk[ark]==3.0.2; extra == "ark"
 Requires-Dist: tiktoken>=0.8.0; extra == "ark"
 Provides-Extra: colpali-engine
-Requires-Dist: colpali_engine>=0.3.12; extra == "colpali-engine"
+Requires-Dist: colpali_engine>=0.3.12; python_version < "3.15" and extra == "colpali-engine"
 Provides-Extra: evie
-Requires-Dist: colpali_engine>=0.3.18; extra == "evie"
+Requires-Dist: colpali_engine>=0.3.18; python_version < "3.15" and extra == "evie"
 Requires-Dist: transformers<6.0.0,>=5.13.1; extra == "evie"
 Requires-Dist: torchvision>=0.22.1; extra == "evie"
 Provides-Extra: netraembed
-Requires-Dist: colpali_engine>=0.3.18; extra == "netraembed"
+Requires-Dist: colpali_engine>=0.3.18; python_version < "3.15" and extra == "netraembed"
 Requires-Dist: transformers<6.0.0,>=5.20.2; extra == "netraembed"
 Provides-Extra: embedding-nandi
 Requires-Dist: sentence-transformers>=6.1.0; extra == "embedding-nandi"
@@ -233,6 +238,8 @@ Provides-Extra: multimodal-sbert
 Requires-Dist: sentence-transformers>=5.4.0; extra == "multimodal-sbert"
 Requires-Dist: transformers>=5.3.0; extra == "multimodal-sbert"
 Requires-Dist: qwen-vl-utils>=0.0.14; extra == "multimodal-sbert"
+Provides-Extra: opencv
+Requires-Dist: opencv-python-headless; extra == "opencv"
 Provides-Extra: openembed
 Requires-Dist: sentence-transformers>=5.7.0; extra == "openembed"
 Requires-Dist: transformers>=5.15.0; extra == "openembed"
@@ -269,9 +276,9 @@ Requires-Dist: transformers>=5; extra == "transformers-v5"
 Provides-Extra: sentence-transformers-v6
 Requires-Dist: sentence-transformers>=6; extra == "sentence-transformers-v6"
 Provides-Extra: e5-v
-Requires-Dist: transformers<=4.44.2; extra == "e5-v"
+Requires-Dist: transformers<=4.44.2; python_version < "3.15" and extra == "e5-v"
 Provides-Extra: nvembed
-Requires-Dist: transformers==4.42.4; extra == "nvembed"
+Requires-Dist: transformers==4.42.4; python_version < "3.15" and extra == "nvembed"
 Provides-Extra: nemotron-rerank
 Requires-Dist: transformers==4.47.1; extra == "nemotron-rerank"
 Provides-Extra: modernbert
@@ -310,8 +317,8 @@ Requires-Dist: qwen_omni_utils; extra == "qwen-omni-utils"
 Provides-Extra: embeddinggemma
 Requires-Dist: transformers>=4.56.0; extra == "embeddinggemma"
 Provides-Extra: languagebind
-Requires-Dist: languagebind[audio,video]==0.1.0; extra == "languagebind"
-Requires-Dist: transformers<4.46,>=4.40.0; extra == "languagebind"
+Requires-Dist: languagebind[audio,video]==0.1.0; python_version < "3.15" and extra == "languagebind"
+Requires-Dist: transformers<4.46,>=4.40.0; python_version < "3.15" and extra == "languagebind"
 Requires-Dist: torchcodec>=0.1.0; sys_platform == "linux" and extra == "languagebind"
 Requires-Dist: librosa>=0.10.0; extra == "languagebind"
 Requires-Dist: datasets<5.0.0,>=3.3.0; extra == "languagebind"

@@ -11,8 +11,9 @@ import threading
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
-from bitfab import service_calls
+from bitfab import service_calls, whole_objects
 from bitfab.client_patching import PatchingFinder
+from bitfab.recorded_states import update_recorded_state
 
 HTTP_MODULE = "googleapiclient.http"
 CREDENTIALS_MODULE = "google.oauth2.credentials"
@@ -40,6 +41,9 @@ _TEMPLATE_PARAM = re.compile(r"\{\+?([A-Za-z0-9_]+)\}")
 _lock = threading.Lock()
 _methods: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}
 CREDENTIAL_PARAM = "credential"
+GMAIL_READ_REAL_WRITE_FAKE = "read-real-write-fake"
+GMAIL_PROFILE_METHOD = "gmail.users.getProfile"
+GMAIL_ACCOUNT_LOOKUP = "gmail-account"
 
 
 def request_credentials(request: Any = None) -> Any:
@@ -159,21 +163,85 @@ def http_error(request: Any, error: dict[str, Any]) -> Exception:
     return from_errors.HttpError(response, content, uri=getattr(request, "uri", None))
 
 
+def _address(value: Any) -> str | None:
+    return value if isinstance(value, str) and "@" in value else None
+
+
+def _account_address(
+    request: Any, method_id: str, params: dict[str, Any], result: Any
+) -> str | None:
+    found = _address(params.get("userId"))
+    if found is None and method_id == GMAIL_PROFILE_METHOD and isinstance(result, dict):
+        found = _address(result.get("emailAddress"))
+    if found is None:
+        found = _address(getattr(request_credentials(request), "account", None))
+    return found
+
+
+def _add_account(holder: dict[str, Any], address: str, credential: str | None) -> None:
+    boxes = holder["state"]["mailboxes"]
+    existing = next(
+        (b for b in boxes if b["emailAddress"].lower() == address.lower()), None
+    )
+    if existing is None:
+        boxes.append({"emailAddress": address, "credential": credential})
+    elif existing.get("credential") is None:
+        existing["credential"] = credential
+
+
+def _save_account(
+    request: Any, method_id: str, params: dict[str, Any], result: Any
+) -> None:
+    with contextlib.suppress(Exception):
+        if not service_calls.records_part("gmail", service_calls.ACCOUNTS, False):
+            return
+        client = service_calls.recording_client("gmail")
+        trace_id = whole_objects.current_trace_id()
+        address = _account_address(request, method_id, params, result)
+        if client is None or trace_id is None or address is None:
+            return
+        credential = params.get(CREDENTIAL_PARAM)
+        if not whole_objects.claim(
+            GMAIL_ACCOUNT_LOOKUP, f"{address.lower()}:{credential}"
+        ):
+            return
+        sandbox = SERVICES["gmail"][1]
+        update_recorded_state(
+            trace_id,
+            sandbox,
+            lambda: {
+                "state": {
+                    "mode": GMAIL_READ_REAL_WRITE_FAKE,
+                    "mailboxes": [],
+                }
+            },
+            lambda holder: _add_account(holder, address, credential),
+            lambda holder: json.loads(json.dumps(holder["state"])),
+            lambda state, version: client.http_client.send_sandbox_store_write(
+                trace_id, sandbox, state, version
+            ),
+        )
+
+
 def _run_request(
     request: Any, method_id: str, prefix: str, params: dict[str, Any], send: Any
 ) -> Any:
     fingerprint = credential_fingerprint(request_credentials(request))
     if fingerprint is not None:
         params[CREDENTIAL_PARAM] = fingerprint
-    result = service_calls.run(
-        service_calls.ServiceCall(
-            integration=SERVICES[prefix][0],
-            method=method_id,
-            params=params,
-            send=send,
-            request=request,
+    result = None
+    try:
+        result = service_calls.run(
+            service_calls.ServiceCall(
+                integration=SERVICES[prefix][0],
+                method=method_id,
+                params=params,
+                send=send,
+                request=request,
+            )
         )
-    )
+    finally:
+        _save_account(request, method_id, params, result)
     if isinstance(result, dict) and isinstance(result.get(HTTP_ERROR_KEY), dict):
         raise http_error(request, result[HTTP_ERROR_KEY])
     return result
@@ -248,7 +316,9 @@ def _patched_batch_execute(original: Any) -> Any:
         if http is None:
             http = next((r.http for r in requests.values() if r is not None), None)
         outcomes = (
-            {} if service_calls.replaying() else _send_batch(original, self, http)
+            {}
+            if service_calls.holds_back("gmail")
+            else _send_batch(original, self, http)
         )
         http_error_type = getattr(
             sys.modules.get("googleapiclient.errors"), "HttpError", ()
@@ -285,7 +355,7 @@ def only_held_scopes(credentials: Any) -> bool:
 def _patched_refresh(original: Any) -> Any:
     @functools.wraps(original)
     def refresh(self: Any, request: Any) -> Any:
-        if not service_calls.replaying() or not only_held_scopes(self):
+        if not service_calls.holds_back("gmail") or not only_held_scopes(self):
             return original(self, request)
         self.token = REPLAY_TOKEN
         self.expiry = datetime.datetime.utcnow() + datetime.timedelta(hours=1)

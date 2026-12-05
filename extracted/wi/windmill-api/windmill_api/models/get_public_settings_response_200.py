@@ -32,6 +32,8 @@ class GetPublicSettingsResponse200:
         datatable (Union[Unset, GetPublicSettingsResponse200Datatable]):
         deploy_ui (Union[Unset, GetPublicSettingsResponse200DeployUi]):
         mute_critical_alerts (Union[Unset, bool]):
+        post_fork_script (Union[Unset, str]): The `script/<path>` or `flow/<path>` every new fork of this workspace runs
+            in itself, as the group `g/post_fork_script`, once its data tables are copied.
     """
 
     workspace_id: str
@@ -45,6 +47,7 @@ class GetPublicSettingsResponse200:
     datatable: Union[Unset, "GetPublicSettingsResponse200Datatable"] = UNSET
     deploy_ui: Union[Unset, "GetPublicSettingsResponse200DeployUi"] = UNSET
     mute_critical_alerts: Union[Unset, bool] = UNSET
+    post_fork_script: Union[Unset, str] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -68,6 +71,7 @@ class GetPublicSettingsResponse200:
             deploy_ui = self.deploy_ui.to_dict()
 
         mute_critical_alerts = self.mute_critical_alerts
+        post_fork_script = self.post_fork_script
 
         field_dict: Dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -95,6 +99,8 @@ class GetPublicSettingsResponse200:
             field_dict["deploy_ui"] = deploy_ui
         if mute_critical_alerts is not UNSET:
             field_dict["mute_critical_alerts"] = mute_critical_alerts
+        if post_fork_script is not UNSET:
+            field_dict["post_fork_script"] = post_fork_script
 
         return field_dict
 
@@ -144,6 +150,8 @@ class GetPublicSettingsResponse200:
 
         mute_critical_alerts = d.pop("mute_critical_alerts", UNSET)
 
+        post_fork_script = d.pop("post_fork_script", UNSET)
+
         get_public_settings_response_200 = cls(
             workspace_id=workspace_id,
             add_admins_and_developers_to_forks=add_admins_and_developers_to_forks,
@@ -156,6 +164,7 @@ class GetPublicSettingsResponse200:
             datatable=datatable,
             deploy_ui=deploy_ui,
             mute_critical_alerts=mute_critical_alerts,
+            post_fork_script=post_fork_script,
         )
 
         get_public_settings_response_200.additional_properties = d

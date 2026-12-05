@@ -9,11 +9,11 @@ import base64
 import json
 from datetime import timedelta
 
-from temporalio.exceptions import ApplicationError
+from temporalio.exceptions import ApplicationError, is_cancelled_exception
 
 import mistralai.workflows as workflows
 from mistralai.vibe_agents import session_workflow as wire
-from mistralai.workflows.core.config.config import config as workflows_config
+from mistralai.vibe_agents.sdk.sandbox.refusal import cause_chain
 from mistralai.workflows.core.temporal.context_handler_interceptor import retrieve_context
 from mistralai.workflows.core.worker_client import get_worker_client
 from mistralai.workflows.worker_client.errors import SDKError
@@ -29,7 +29,7 @@ async def resolve_session_caller() -> wire.Principal:
     if context is None or not context.execution_token or not context.on_behalf_of:
         raise _caller_unavailable("The Session's caller is attested only for an on-behalf-of Workflow execution")
     try:
-        async with get_worker_client(headers=workflows_config.worker.mistral_api_headers) as client:
+        async with get_worker_client() as client:
             response = await client.executor_identity_token_async(execution_token=context.execution_token)
     except SDKError as error:
         # A run with no user, an unknown execution token (the worker registers it before the Workflow
@@ -42,8 +42,7 @@ async def resolve_session_caller() -> wire.Principal:
 
 
 def _principal_from_identity_token(token: str) -> wire.Principal:
-    # shortcut: parses Albe's kazekit Session claim from the identity token; replace when abraxas
-    # ExecutorIdentityTokenResponse returns the identity fields.
+    # shortcut: parses the identity service's Session claim from the identity token.
     # The Workflows API handed this token to the worker's own credential, so its claims are read, not
     # verified.
     try:
@@ -52,6 +51,24 @@ def _principal_from_identity_token(token: str) -> wire.Principal:
         return wire.Principal.model_validate(claims["data"])
     except (IndexError, KeyError, TypeError, ValueError):
         raise _caller_unavailable("The executor identity token does not name a complete identity") from None
+
+
+def unanswered(error: BaseException) -> bool:
+    """Whether a caller lookup failed with no answer: neither refused for good nor cancelled.
+
+    A continued run keeps the caller its first run attested only while the lookup cannot answer: an outage
+    must not end a long Session, but a refusal is not an outage, and a cancellation still stops the Session.
+    """
+    if is_cancelled_exception(error):
+        return False
+    return not any(isinstance(cause, ApplicationError) and cause.non_retryable for cause in cause_chain(error))
+
+
+def another_caller() -> ApplicationError:
+    """The error for a continued run whose attested caller is not the one its first run attested."""
+    return _caller_unavailable(
+        "The Workflows API attests another caller than the one this Session's first run attested"
+    )
 
 
 def _caller_unavailable(message: str) -> ApplicationError:

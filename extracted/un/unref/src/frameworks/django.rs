@@ -55,9 +55,10 @@ use crate::definitions::{Definition, Kind};
 use crate::modules::resolve;
 use crate::references::ClassString;
 
-use super::{
-    Call, Context, HTTP_METHODS, Instances, Rules, Settings, has_any, is_top_level, is_uppercase,
-};
+use super::decorators::Decorators;
+use super::members::{Dotted, Members, Names};
+use super::registries::Registry;
+use super::{Call, Context, HTTP_METHODS, Rules, Settings, is_top_level, is_uppercase};
 
 /// The environment variable that names the settings module of Django, and `os.environ.setdefault`,
 /// which `startproject` sets it with.
@@ -172,8 +173,6 @@ const DJANGO_FORMS: [&str; 6] = [
     "django.forms.models.ModelForm",
 ];
 const DJANGO_MODEL_FORMS: [&str; 2] = ["django.forms.ModelForm", "django.forms.models.ModelForm"];
-/// The prefix of the methods of a form that clean a field.
-const DJANGO_CLEAN_PREFIX: &str = "clean_";
 /// The classes besides forms that read their `Media` class: widgets and the classes of the admin.
 const DJANGO_MEDIA_CLASSES: [&str; 8] = [
     "django.forms.Widget",
@@ -185,9 +184,6 @@ const DJANGO_MEDIA_CLASSES: [&str; 8] = [
     "django.contrib.admin.options.InlineModelAdmin",
     "django.contrib.admin.options.ModelAdmin",
 ];
-/// The inner classes that Django reads.
-const DJANGO_META: &str = "Meta";
-const DJANGO_MEDIA: &str = "Media";
 /// `View`, as `django.views` gives it out, and where it is defined, the package of its generic
 /// views, and the HTTP methods that it dispatches to.
 const DJANGO_VIEWS: [&str; 2] = ["django.views.View", "django.views.generic.base.View"];
@@ -411,6 +407,85 @@ const DJANGO_STORAGE_MEMBERS: &[&str] = &[
     "hashed_name",
 ];
 
+/// The lookups and expressions of Django.
+const DJANGO_EXPRESSIONS: &[Dotted] = &[
+    Dotted::Ends("django", &DJANGO_EXPRESSION_ENDS),
+    Dotted::Ends(DJANGO_EXPRESSION_MODULES[0], &[""]),
+    Dotted::Ends(DJANGO_EXPRESSION_MODULES[1], &[""]),
+    Dotted::Ends(DJANGO_EXPRESSION_MODULES[2], &[""]),
+    Dotted::Ends(DJANGO_EXPRESSION_MODULES[3], &[""]),
+];
+
+/// The members of the subclasses of Django's classes that it reads and calls, with the
+/// `clean_<field>` methods of a form.
+const DJANGO_MEMBERS: &[Members] = &[
+    Members::attributes(
+        Names::Are(&DJANGO_APP_CONFIG_ATTRIBUTES),
+        &[Dotted::Is(&DJANGO_APP_CONFIGS)],
+    ),
+    Members::methods(
+        Names::Are(&DJANGO_APP_CONFIG_METHODS),
+        &[Dotted::Is(&DJANGO_APP_CONFIGS)],
+    ),
+    Members::attributes(
+        Names::Are(&DJANGO_COMMAND_ATTRIBUTES),
+        &[Dotted::Is(&DJANGO_COMMANDS)],
+    ),
+    Members::methods(
+        Names::Are(&DJANGO_COMMAND_METHODS),
+        &[Dotted::Is(&DJANGO_COMMANDS)],
+    ),
+    Members::attributes(
+        Names::Are(&DJANGO_MIGRATION_ATTRIBUTES),
+        &[Dotted::Is(&DJANGO_MIGRATIONS)],
+    ),
+    Members::methods(
+        Names::Are(&DJANGO_MODEL_METHODS),
+        &[Dotted::Is(&DJANGO_MODELS)],
+    ),
+    Members::methods(
+        Names::Are(&DJANGO_MANAGER_METHODS),
+        &[Dotted::Is(&DJANGO_MANAGERS)],
+    ),
+    Members::methods(Names::Start(&["clean_"]), &[Dotted::Is(&DJANGO_FORMS)]),
+    Members::methods(
+        Names::Are(&HTTP_METHODS),
+        &[
+            Dotted::Is(&DJANGO_VIEWS),
+            Dotted::Ends(DJANGO_GENERIC_VIEWS, &DJANGO_VIEW_ENDS),
+        ],
+    ),
+    Members::attributes(
+        Names::Are(&DJANGO_EXPRESSION_ATTRIBUTES),
+        DJANGO_EXPRESSIONS,
+    ),
+    Members::methods(Names::Are(&DJANGO_EXPRESSION_METHODS), DJANGO_EXPRESSIONS),
+    Members::attributes(
+        Names::Are(&DJANGO_ADMIN_ATTRIBUTES),
+        &[Dotted::Is(&DJANGO_ADMINS)],
+    ),
+    // The `Meta` class of a model, a model form or a filter set, and the `Media` class of a form, a
+    // widget or a class of the admin.
+    Members::inner(
+        &["Meta"],
+        &[
+            Dotted::Is(&DJANGO_MODELS),
+            Dotted::Is(&DJANGO_MODEL_FORMS),
+            Dotted::Ends(DJANGO_FILTER, &DJANGO_FILTER_SETS),
+        ],
+    ),
+    Members::inner(
+        &["Media"],
+        &[Dotted::Is(&DJANGO_FORMS), Dotted::Is(&DJANGO_MEDIA_CLASSES)],
+    ),
+];
+
+/// The decorators that register a function, `receiver`, and a method of the admin.
+const DJANGO_DECORATORS: &[Decorators] = &[
+    Decorators::functions(Dotted::Is(&DJANGO_RECEIVERS)),
+    Decorators::methods(Dotted::Is(&DJANGO_ADMIN_DECORATORS)),
+];
+
 /// The rules of Django, with the modules that it reads by their names, by their indices.
 pub(super) struct Django {
     /// The settings modules.
@@ -420,7 +495,7 @@ pub(super) struct Django {
     /// The modules of URLs that `include` names.
     included_urls: FxHashSet<usize>,
     /// The template libraries.
-    libraries: Instances,
+    libraries: Registry,
     /// The methods that the filters of filter sets name, each with the filter sets, by their modules
     /// and their names in them.
     filter_methods: FxHashMap<String, Vec<(usize, String)>>,
@@ -439,11 +514,20 @@ pub(super) struct Django {
 }
 
 impl Rules for Django {
+    fn members(&self) -> &'static [Members] {
+        DJANGO_MEMBERS
+    }
+
+    fn decorators(&self) -> &'static [Decorators] {
+        DJANGO_DECORATORS
+    }
+
     fn new(context: &Context, settings: &Settings) -> Self {
         django_modules(
             context,
             settings.django_setting_files,
             settings.django_setting_modules,
+            Registry::new(&DJANGO_LIBRARIES, &[]),
         )
     }
 
@@ -484,10 +568,8 @@ impl Rules for Django {
         variable: &Definition,
         call: &Call,
     ) {
-        if is_top_level(variable) && has_any(call.resolved(context, module), &DJANGO_LIBRARIES) {
-            let library = context.dotted_name(module, &variable.qualified_name);
-            self.libraries.variables.insert(library);
-        }
+        self.libraries
+            .variable_call(context, module, variable, call);
     }
 
     /// Check whether Django or a server reads or calls a definition by itself.
@@ -519,13 +601,12 @@ impl Rules for Django {
                     || (name == DJANGO_COMMAND_CLASS && is_command_module(context.path(module))));
         }
         if definition.kind.is_function() {
-            return context.is_decorated(definition, module, &DJANGO_RECEIVERS)
-                || context.registers(
-                    definition,
-                    module,
-                    &self.libraries,
-                    &[&DJANGO_LIBRARY_METHODS],
-                );
+            return self.libraries.registers(
+                context,
+                definition,
+                module,
+                &[&DJANGO_LIBRARY_METHODS],
+            );
         }
         if definition.kind != Kind::Variable || definition.owner.is_some() {
             return false;
@@ -539,6 +620,7 @@ impl Rules for Django {
             || (name == DJANGO_LIBRARY_VARIABLE
                 && self
                     .libraries
+                    .instances
                     .variables
                     .contains(&context.dotted_name(module, name)))
             || definition
@@ -576,14 +658,11 @@ impl Django {
                 named_in(&self.setting_members)
                     || named_in(&self.filter_methods)
                     || named_in(&self.admin_members)
-                    || context.is_decorated(definition, module, &DJANGO_ADMIN_DECORATORS)
                     || (self.model_members.contains(name)
                         && context.inherits(module, class, &DJANGO_MODELS))
             }
             Kind::Attribute => {
                 named_in(&self.setting_members)
-                    || (DJANGO_ADMIN_ATTRIBUTES.contains(&name)
-                        && context.inherits(module, class, &DJANGO_ADMINS))
                     || named_in(&self.admin_members)
                     || (self.model_members.contains(name)
                         && context.inherits(module, class, &DJANGO_MODELS))
@@ -598,23 +677,8 @@ impl Django {
 fn uses_member(context: &Context, definition: &Definition, module: usize, class: &str) -> bool {
     let name = definition.name.as_str();
     match definition.kind {
-        Kind::Class => {
-            (name == DJANGO_META && reads_meta(context, module, class))
-                || (name == DJANGO_MEDIA && reads_media(context, module, class))
-        }
         Kind::Attribute => {
-            // An option of an inner `Meta` or `Media` class.
-            if let Some((outer, inner)) = class.rsplit_once('.')
-                && ((inner == DJANGO_META && reads_meta(context, module, outer))
-                    || (inner == DJANGO_MEDIA && reads_media(context, module, outer)))
-            {
-                return true;
-            }
-            (DJANGO_APP_CONFIG_ATTRIBUTES.contains(&name)
-                && context.inherits(module, class, &DJANGO_APP_CONFIGS))
-                || (DJANGO_COMMAND_ATTRIBUTES.contains(&name) && is_command(context, module, class))
-                || (DJANGO_MIGRATION_ATTRIBUTES.contains(&name)
-                    && context.inherits(module, class, &DJANGO_MIGRATIONS))
+            (DJANGO_COMMAND_ATTRIBUTES.contains(&name) && is_command_class(context, module, class))
                 || (context.calls_end(definition, module, "django", &DJANGO_FIELDS)
                     && (context.inherits(module, class, &DJANGO_MODELS)
                         || context.inherits(module, class, &DJANGO_FORMS)))
@@ -622,32 +686,18 @@ fn uses_member(context: &Context, definition: &Definition, module: usize, class:
                     && is_filter_set(context, module, class))
                 || (context.inherits(module, class, &DJANGO_MODELS)
                     && is_default_manager(context, definition, module))
-                || (DJANGO_EXPRESSION_ATTRIBUTES.contains(&name)
-                    && is_expression(context, module, class))
         }
         Kind::Method => {
-            (DJANGO_APP_CONFIG_METHODS.contains(&name)
-                && context.inherits(module, class, &DJANGO_APP_CONFIGS))
-                || (DJANGO_COMMAND_METHODS.contains(&name) && is_command(context, module, class))
-                || (DJANGO_MODEL_METHODS.contains(&name)
-                    && context.inherits(module, class, &DJANGO_MODELS))
-                || (DJANGO_MANAGER_METHODS.contains(&name)
-                    && context.inherits(module, class, &DJANGO_MANAGERS))
-                || (name.starts_with(DJANGO_CLEAN_PREFIX)
-                    && context.inherits(module, class, &DJANGO_FORMS))
-                || (HTTP_METHODS.contains(&name) && is_view(context, module, class))
-                || (DJANGO_EXPRESSION_METHODS.contains(&name)
-                    && is_expression(context, module, class))
+            DJANGO_COMMAND_METHODS.contains(&name) && is_command_class(context, module, class)
         }
         _ => false,
     }
 }
 
-/// Check whether a class of a module is a command: a subclass of `BaseCommand`, or the class named
-/// `Command` of a module of commands, whatever its base, such as a built-in command.
-fn is_command(context: &Context, module: usize, class: &str) -> bool {
-    context.inherits(module, class, &DJANGO_COMMANDS)
-        || (class == DJANGO_COMMAND_CLASS && is_command_module(context.path(module)))
+/// Check whether a class of a module is the class named `Command` of a module of commands, which
+/// `manage.py` runs whatever its base, such as a built-in command.
+fn is_command_class(context: &Context, module: usize, class: &str) -> bool {
+    class == DJANGO_COMMAND_CLASS && is_command_module(context.path(module))
 }
 
 /// Check whether a file is a module of commands of `manage.py`: a module of a `management/commands`
@@ -664,38 +714,9 @@ fn is_command_module(path: &Path) -> bool {
             .eq(DJANGO_COMMANDS_PACKAGES.map(|package| Some(OsStr::new(package))))
 }
 
-/// Check whether Django or `django-filter` reads the inner `Meta` class of a class of a module: that
-/// of a model, a model form or a filter set.
-fn reads_meta(context: &Context, module: usize, class: &str) -> bool {
-    context.inherits(module, class, &DJANGO_MODELS)
-        || context.inherits(module, class, &DJANGO_MODEL_FORMS)
-        || is_filter_set(context, module, class)
-}
-
-/// Check whether Django reads the inner `Media` class of a class of a module: that of a form, a
-/// widget or a class of the admin.
-fn reads_media(context: &Context, module: usize, class: &str) -> bool {
-    context.inherits(module, class, &DJANGO_FORMS)
-        || context.inherits(module, class, &DJANGO_MEDIA_CLASSES)
-}
-
 /// Check whether a class of a module is a filter set of `django-filter`.
 fn is_filter_set(context: &Context, module: usize, class: &str) -> bool {
     context.inherits_end(module, class, DJANGO_FILTER, &DJANGO_FILTER_SETS)
-}
-
-/// Check whether a class of a module is a class-based view.
-fn is_view(context: &Context, module: usize, class: &str) -> bool {
-    context.inherits(module, class, &DJANGO_VIEWS)
-        || context.inherits_end(module, class, DJANGO_GENERIC_VIEWS, &DJANGO_VIEW_ENDS)
-}
-
-/// Check whether a class of a module is a lookup or an expression of Django.
-fn is_expression(context: &Context, module: usize, class: &str) -> bool {
-    context.inherits_end(module, class, "django", &DJANGO_EXPRESSION_ENDS)
-        || DJANGO_EXPRESSION_MODULES
-            .iter()
-            .any(|package| context.inherits_end(module, class, package, &[""]))
 }
 
 /// Check whether an attribute of a model of a module is its default manager: the first attribute of
@@ -720,7 +741,12 @@ fn is_manager(context: &Context, attribute: &Definition, module: usize) -> bool 
 
 /// Find the modules that Django reads by their names, given the settings modules that are given by
 /// their resolved paths and by their dotted names.
-fn django_modules(context: &Context, given: &FxHashSet<PathBuf>, named: &[String]) -> Django {
+fn django_modules(
+    context: &Context,
+    given: &FxHashSet<PathBuf>,
+    named: &[String],
+    libraries: Registry,
+) -> Django {
     let (files, module_names, hierarchy) = (context.files, context.module_names, context.hierarchy);
     let mut by_name: FxHashMap<&str, Vec<usize>> = FxHashMap::default();
     for (module, name) in module_names.iter().enumerate() {
@@ -836,7 +862,7 @@ fn django_modules(context: &Context, given: &FxHashSet<PathBuf>, named: &[String
         settings,
         root_urls,
         included_urls,
-        libraries: Instances::default(),
+        libraries,
         filter_methods: FxHashMap::default(),
         admin_members: FxHashMap::default(),
         model_members: FxHashSet::default(),

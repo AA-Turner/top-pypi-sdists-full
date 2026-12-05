@@ -7,6 +7,7 @@ from contextlib import AbstractContextManager, nullcontext
 from importlib.metadata import version
 from typing import TYPE_CHECKING
 
+import dask.array as da
 import h5py
 import numpy as np
 import pandas as pd
@@ -22,7 +23,7 @@ from anndata.compat import _clean_uns
 from anndata.tests.helpers import jnp
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable
     from pathlib import Path
     from typing import Literal
 
@@ -76,7 +77,7 @@ def test_write_error_info(diskfmt, diskfmt_store):
         write(a)
 
 
-def test_clean_uns():
+def test_clean_uns() -> None:
     adata = ad.AnnData(
         uns=dict(species_categories=["a", "b"]),
         obs=pd.DataFrame({"species": [0, 1, 0]}, index=["a", "b", "c"]),
@@ -121,18 +122,19 @@ def test_only_child_key_reported_on_failure(tmp_path, group_fn):
 
 
 @pytest.mark.parametrize("to", [np.array, pd.Series, lambda x: x])
-def test_to_writeable_passthrough(to: Callable[[list], np.ndarray | pd.Series | list]):
+def test_to_writeable_passthrough(to: Callable[[list[int]], object]):
     x = to([1, 2, 3])
     result = to_writeable(x)
     assert result is x
 
 
-def get_gpu_devices() -> Iterator:
-    return (
+def get_gpu_devices() -> list[object]:
+    assert jnp is not None
+    return [
         d
         for d in jnp.__array_namespace_info__().devices()
         if d is not None and d.device_kind == "GPU"
-    )
+    ]
 
 
 skip_if_no_jax_gpu = pytest.mark.skipif(
@@ -144,6 +146,7 @@ skip_if_no_jax_gpu = pytest.mark.skipif(
 @skip_if_no_jax_gpu
 @pytest.mark.array_api
 def test_to_writeable_jax_gpu_array() -> None:
+    assert jnp is not None
     x = jnp.asarray([1.0, 2.0], device=get_gpu_devices()[0])
     result = to_writeable(x)
     assert isinstance(result, np.ndarray)
@@ -152,6 +155,7 @@ def test_to_writeable_jax_gpu_array() -> None:
 
 @pytest.mark.array_api
 def test_to_writeable_does_not_recurse() -> None:
+    assert jnp is not None
     x = {"a": jnp.array([1.0, 2.0])}
     result = to_writeable(x)
     # since dict is not supported, it should return unchanged
@@ -229,3 +233,19 @@ def test_zarr_context(
             assert "Fused" in zarr.config.get("codec_pipeline.path")
         else:
             assert "Batched" in zarr.config.get("codec_pipeline.path")
+
+
+@pytest.mark.parametrize("output_format", ["zarr", "h5ad"])
+def test_write_chunk_size(tmp_path, output_format):
+    pth = tmp_path / f"test.{output_format}"
+    adata = ad.AnnData(X=da.arange(36).reshape((6, 6)).rechunk((2, 2)))
+    if output_format == "zarr":
+        adata.write_zarr(pth)
+        store = zarr.open(pth, mode="r")
+        assert store["X"].chunks == adata.X.chunksize
+        np.testing.assert_array_equal(store["X"], adata.X)
+    else:
+        adata.write_h5ad(pth)
+        with h5py.File(pth, mode="r") as store:
+            assert store["X"].chunks == adata.X.chunksize
+            np.testing.assert_array_equal(store["X"], adata.X)

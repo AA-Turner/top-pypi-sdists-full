@@ -7,7 +7,7 @@ if TYPE_CHECKING:
     from trilogy.executor import Executor
     from trilogy.parser import parse
 
-__version__ = "0.3.560"
+__version__ = "0.3.563"
 
 __all__ = [
     "CONFIG",
@@ -39,7 +39,7 @@ def __getattr__(name: str) -> Any:
         raise AttributeError(f"module 'trilogy' has no attribute '{name}'")
     from importlib import import_module
 
-    value = getattr(import_module(module_path), name)
+    value = vars(import_module(module_path))[name]
     globals()[name] = value
     return value
 

@@ -66,7 +66,13 @@ EinvoiceDeliveryDocumentTypeType = Literal[
 ]
 EinvoiceDeliveryStatusType = Literal["DELIVERED", "NOT_DELIVERED"]
 InvoiceFrequencyType = Literal["ONE_TIME", "RECURRING"]
-InvoiceTypeType = Literal["CREDIT_MEMO", "INVOICE", "PAYMENT_RECEIPT"]
+InvoiceTypeType = Literal[
+    "CREDIT_MEMO",
+    "INVOICE",
+    "PAYMENT_RECEIPT",
+    "SETTLEMENT_STATEMENT",
+    "SETTLEMENT_STATEMENT_CREDIT",
+]
 ListInvoiceSummariesPaginatorName = Literal["list_invoice_summaries"]
 ListInvoiceSummariesResourceTypeType = Literal["ACCOUNT_ID", "INVOICE_ID"]
 ListInvoiceUnitsPaginatorName = Literal["list_invoice_units"]
@@ -74,7 +80,7 @@ ListProcurementPortalPreferencesPaginatorName = Literal["list_procurement_portal
 ListProcurementPortalSuppliersPaginatorName = Literal["list_procurement_portal_suppliers"]
 ListProcurementPortalsPaginatorName = Literal["list_procurement_portals"]
 ProcurementPortalEnvType = Literal["PROD", "TEST"]
-ProcurementPortalNameType = Literal["COUPA", "SAP_BUSINESS_NETWORK"]
+ProcurementPortalNameType = Literal["COUPA", "SAP_BUSINESS_NETWORK", "ZIP"]
 ProcurementPortalPreferenceStatusType = Literal[
     "ACTIVE",
     "PENDING_VERIFICATION",
@@ -84,7 +90,7 @@ ProcurementPortalPreferenceStatusType = Literal[
     "TEST_INITIALIZED",
     "VALIDATED",
 ]
-ProtocolType = Literal["CXML"]
+ProtocolType = Literal["CXML", "UBL"]
 PurchaseOrderDataSourceTypeType = Literal[
     "ASSOCIATED_PURCHASE_ORDER_REQUIRED", "PURCHASE_ORDER_NOT_REQUIRED"
 ]
@@ -408,6 +414,7 @@ ServiceName = Literal[
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
     "partnercentral-marketing",

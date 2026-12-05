@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: sqlalchemy_singlestoredb
-Version: 1.2.2
+Version: 1.2.3
 Summary: SQLAlchemy dialect for the SingleStoreDB database
 Author-email: SingleStore <support@singlestore.com>
 License-Expression: Apache-2.0

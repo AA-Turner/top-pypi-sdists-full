@@ -9,7 +9,13 @@ over-approximates those writes in one pass over the tree."""
 from __future__ import annotations
 
 import ast
+from dataclasses import dataclass
 from pathlib import Path
+from weakref import WeakKeyDictionary
+
+_MODULE_REBINDING_CACHE: WeakKeyDictionary[ast.AST, dict[str | None, tuple[bool, frozenset[str]]]] = WeakKeyDictionary()
+_ATTR_WRITE_CACHE: WeakKeyDictionary[ast.AST, tuple[frozenset[str], bool]] = WeakKeyDictionary()
+_MOCK_PATCHING_CACHE: WeakKeyDictionary[ast.AST, bool] = WeakKeyDictionary()
 
 # Reads of a namespace mapping that cannot rebind a global.
 _NAMESPACE_READ_METHODS = frozenset(
@@ -91,6 +97,14 @@ _READ_ONLY_CALLS = frozenset(
 _PASS_THROUGH = (ast.BoolOp, ast.IfExp, ast.NamedExpr)
 
 
+@dataclass(frozen=True)
+class NamespaceImports:
+    """Extra protected modules and calls proven to load other modules."""
+
+    protected: frozenset[str]
+    foreign_loads: frozenset[int]
+
+
 def module_name_for(file_path) -> str | None:
     """The importable name of the module in ``file_path`` (its last part)."""
     if not file_path:
@@ -128,6 +142,7 @@ class _Analysis:
         isolated_namespace_reads: frozenset[int] = frozenset(),
         rebound_events: dict[str, list[ast.AST]] | None = None,
         module_reads: list[tuple[ast.Call, ast.AST]] | None = None,
+        imports: NamespaceImports | None = None,
     ):
         self.tree = tree
         self.module_name = module_name
@@ -135,6 +150,8 @@ class _Analysis:
         self.isolated_namespace_reads = isolated_namespace_reads
         self.rebound_events = rebound_events
         self.module_reads = module_reads
+        self.protected_modules = imports.protected if imports else frozenset()
+        self.foreign_loads = imports.foreign_loads if imports else frozenset()
         self.parents = (
             parents
             if parents is not None
@@ -166,7 +183,7 @@ class _Analysis:
         if isinstance(node, ast.Subscript):
             return self.is_module_object(node.value)
         if isinstance(node, ast.Call):
-            if _callee(node.func) in self.loaders:
+            if _callee(node.func) in self.loaders and id(node) not in self.foreign_loads:
                 return True
             func = node.func
             return (
@@ -208,7 +225,12 @@ class _Analysis:
                     parts = alias.name.split(".")
                     if alias.name == "sys":
                         self.sys_aliases.add(alias.asname or "sys")
-                    if name is None or name in parts or alias.name == "__main__":
+                    if (
+                        name is None
+                        or name in parts
+                        or alias.name == "__main__"
+                        or parts[0] in self.protected_modules
+                    ):
                         aliases.add(alias.asname or parts[0])
             elif isinstance(node, ast.ImportFrom):
                 for alias in node.names:
@@ -219,7 +241,11 @@ class _Analysis:
                         self.loaders.add(bound)
                     if alias.name == "reload":
                         self.reloaders.add(bound)
-                    if name is None or alias.name == name:
+                    if (
+                        name is None
+                        or alias.name == name
+                        or alias.name in self.protected_modules
+                    ):
                         aliases.add(bound)
             elif isinstance(node, ast.Assign) and isinstance(
                 node.value, (ast.Name, ast.Attribute)
@@ -478,6 +504,7 @@ def module_rebinding(
     isolated_namespace_reads: frozenset[int] = frozenset(),
     rebound_events: dict[str, list[ast.AST]] | None = None,
     module_reads: list[tuple[ast.Call, ast.AST]] | None = None,
+    imports: NamespaceImports | None = None,
 ) -> tuple[bool, frozenset[str]]:
     """``(dynamic, rebound)`` for the module ``tree``.
 
@@ -501,10 +528,23 @@ def module_rebinding(
     for each rebound name; a dynamic result does not establish complete sites.
     ``module_reads`` collects ``(call, module expression)`` pairs exempted as
     read-only by spelling. A stronger consumer can check lexical receiver,
-    callable identity and effects without changing this helper's defaults."""
+    callable identity and effects without changing this helper's defaults.
+    ``imports`` adds protected module aliases and identifies calls proven to
+    load a module outside both that set and this module."""
     if tree is None:
         return False, frozenset()
-    return _Analysis(
+    cacheable = (
+        not isolated_code_calls
+        and not isolated_namespace_reads
+        and rebound_events is None
+        and module_reads is None
+        and imports is None
+    )
+    if cacheable:
+        per_tree = _MODULE_REBINDING_CACHE.get(tree)
+        if per_tree is not None and module_name in per_tree:
+            return per_tree[module_name]
+    result = _Analysis(
         tree,
         module_name,
         parents,
@@ -512,7 +552,11 @@ def module_rebinding(
         isolated_namespace_reads,
         rebound_events,
         module_reads,
+        imports,
     ).run()
+    if cacheable:
+        _MODULE_REBINDING_CACHE.setdefault(tree, {})[module_name] = result
+    return result
 
 
 def attribute_write_names(
@@ -528,9 +572,14 @@ def attribute_write_names(
     own if the module may have replaced it on the library module first.
     ``resolved_attribute_names`` optionally supplies source-proven literal keys,
     keyed by the key expression's AST identity; names alone prove nothing."""
+    if tree is None:
+        return frozenset(), False
+    cacheable = not isolated_writes and resolved_attribute_names is None
+    if cacheable and tree in _ATTR_WRITE_CACHE:
+        return _ATTR_WRITE_CACHE[tree]
     names: set[str] = set()
     computed = False
-    for node in ast.walk(tree) if tree is not None else ():
+    for node in ast.walk(tree):
         if id(node) in isolated_writes:
             continue
         if isinstance(node, ast.Attribute) and isinstance(
@@ -552,7 +601,10 @@ def attribute_write_names(
                 and node.args[0].id in {"self", "cls"}
             ):
                 computed = True
-    return frozenset(names), computed
+    result = (frozenset(names), computed)
+    if cacheable:
+        _ATTR_WRITE_CACHE[tree] = result
+    return result
 
 
 def has_mock_api_patching(tree: ast.AST | None) -> bool:
@@ -564,6 +616,8 @@ def has_mock_api_patching(tree: ast.AST | None) -> bool:
     """
     if tree is None:
         return False
+    if tree in _MOCK_PATCHING_CACHE:
+        return _MOCK_PATCHING_CACHE[tree]
     nodes = list(ast.walk(tree))
     bindings: dict[str, set[str]] = {}
     for node in nodes:
@@ -590,6 +644,7 @@ def has_mock_api_patching(tree: ast.AST | None) -> bool:
         if values & patch_paths
     }
     if not bindings:
+        _MOCK_PATCHING_CACHE[tree] = False
         return False
 
     def qualified(expr):
@@ -623,5 +678,7 @@ def has_mock_api_patching(tree: ast.AST | None) -> bool:
                 for name in qualified(node.func)
                 for prefix in ("unittest.mock.patch", "mock.patch")
             ):
+                _MOCK_PATCHING_CACHE[tree] = True
                 return True
+    _MOCK_PATCHING_CACHE[tree] = False
     return False

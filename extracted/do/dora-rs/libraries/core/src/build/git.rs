@@ -35,23 +35,34 @@ pub struct GitManager {
     /// both choose a writing arm for the same dir before it exists on disk;
     /// with a plain set the first claim to drop would strip the protection
     /// while the second writer is still going.
-    clones_in_progress: Arc<Mutex<BTreeMap<PathBuf, usize>>>,
-    // reuse_for: BTreeMap<PathBuf, PathBuf>,
+    clones_in_progress: Arc<Mutex<BTreeMap<PathBuf, DirWriters>>>,
+}
+
+/// The writers currently claiming one clone dir (see
+/// `GitManager::clones_in_progress`).
+struct DirWriters {
+    count: usize,
+    /// Never sent on; dropped together with this entry once the last writer
+    /// releases its claim. A `Reuse` of the dir subscribes to it and waits for
+    /// that before using the dir: `dora build --parallel` runs every node's
+    /// `prepare` at once, and a reuse that ran ahead of a sibling node's clone
+    /// found no directory.
+    done: tokio::sync::watch::Sender<()>,
 }
 
 /// Releases a `clones_in_progress` claim when the owning `GitFolder` is
 /// dropped, whatever the reason (clone finished, failed, or was cancelled).
 struct InProgressClaim {
     dir: PathBuf,
-    claims: Arc<Mutex<BTreeMap<PathBuf, usize>>>,
+    claims: Arc<Mutex<BTreeMap<PathBuf, DirWriters>>>,
 }
 
 impl Drop for InProgressClaim {
     fn drop(&mut self) {
         let mut claims = lock_in_progress(&self.claims);
-        if let Some(count) = claims.get_mut(&self.dir) {
-            *count -= 1;
-            if *count == 0 {
+        if let Some(writers) = claims.get_mut(&self.dir) {
+            writers.count -= 1;
+            if writers.count == 0 {
                 claims.remove(&self.dir);
             }
         }
@@ -65,8 +76,8 @@ impl Drop for InProgressClaim {
 /// leave the dir's claim permanently unreleased, exempting it from
 /// verification forever.
 fn lock_in_progress(
-    claims: &Mutex<BTreeMap<PathBuf, usize>>,
-) -> std::sync::MutexGuard<'_, BTreeMap<PathBuf, usize>> {
+    claims: &Mutex<BTreeMap<PathBuf, DirWriters>>,
+) -> std::sync::MutexGuard<'_, BTreeMap<PathBuf, DirWriters>> {
     claims
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -78,6 +89,11 @@ struct PreparedBuild {
     ///
     /// This allows subsequent nodes to reuse the dirs.
     planned_clone_dirs: BTreeSet<PathBuf>,
+    /// Previous clone dirs that a node of this build will rename away.
+    ///
+    /// A later node with the same previous clone can't rename or copy it, as
+    /// it will be gone by then (#4000).
+    renamed_prev_clone_dirs: BTreeSet<PathBuf>,
 }
 
 impl GitManager {
@@ -120,10 +136,14 @@ impl GitManager {
             // different, concurrently-running session sharing this daemon's
             // GitManager -- must never have its HEAD checked or be deleted, so I
             // skip verification and just reuse it, same as before this change.
-            let in_progress = lock_in_progress(&self.clones_in_progress).contains_key(&clone_dir);
+            // Instead, wait for those writers to finish before using it.
+            let writers = lock_in_progress(&self.clones_in_progress)
+                .get(&clone_dir)
+                .map(|writers| writers.done.subscribe());
             ReuseOptions::Reuse {
                 dir: clone_dir.clone(),
-                verify_commit: (!in_progress).then_some(commit_hash),
+                verify_commit: writers.is_none().then_some(commit_hash),
+                wait_for: writers,
             }
         } else if let Some(previous_commit_hash) = prev_commit_hash {
             // we might be able to update a previous clone
@@ -138,7 +158,19 @@ impl GitManager {
                     .get(&prev_clone_dir)
                     .map(|ids| !ids.is_empty())
                     .unwrap_or(false);
-                if still_needed || used_by_others {
+                let renamed_by_earlier_node = self
+                    .prepared_builds
+                    .get(&session_id)
+                    .is_some_and(|p| p.renamed_prev_clone_dirs.contains(&prev_clone_dir));
+                if renamed_by_earlier_node {
+                    // an earlier node of this build moves the previous clone
+                    // away -> it won't be there to rename or copy, clone anew
+                    ReuseOptions::NewClone {
+                        target_dir: clone_dir.clone(),
+                        repo_url,
+                        commit_hash,
+                    }
+                } else if still_needed || used_by_others {
                     // previous clone is still in use -> we cannot rename it, but we can copy it
                     ReuseOptions::CopyAndFetch {
                         from: prev_clone_dir,
@@ -147,6 +179,11 @@ impl GitManager {
                     }
                 } else {
                     // there is an unused previous clone that is no longer needed -> rename it
+                    self.prepared_builds
+                        .entry(session_id)
+                        .or_default()
+                        .renamed_prev_clone_dirs
+                        .insert(prev_clone_dir.clone());
                     ReuseOptions::RenameAndFetch {
                         from: prev_clone_dir,
                         target_dir: clone_dir.clone(),
@@ -181,9 +218,13 @@ impl GitManager {
                 | ReuseOptions::RenameAndFetch { .. }
         )
         .then(|| {
-            *lock_in_progress(&self.clones_in_progress)
+            lock_in_progress(&self.clones_in_progress)
                 .entry(clone_dir.clone())
-                .or_insert(0) += 1;
+                .or_insert_with(|| DirWriters {
+                    count: 0,
+                    done: tokio::sync::watch::Sender::new(()),
+                })
+                .count += 1;
             InProgressClaim {
                 dir: clone_dir,
                 claims: self.clones_in_progress.clone(),
@@ -362,7 +403,7 @@ impl GitFolder {
                         )
                         .await;
 
-                    let repository = fetch_changes(&tmp_dir, None).await?;
+                    let repository = fetch_changes(&tmp_dir, &commit_hash).await?;
                     checkout_tree(&repository, &commit_hash)?;
                     Ok(())
                     // `repository` is dropped at the end of this block, before
@@ -402,7 +443,7 @@ impl GitFolder {
                     .await;
 
                 let result: eyre::Result<()> = async {
-                    let repository = fetch_changes(&tmp_dir, None).await?;
+                    let repository = fetch_changes(&tmp_dir, &commit_hash).await?;
                     checkout_tree(&repository, &commit_hash)?;
                     Ok(())
                     // `repository` is dropped at the end of this block, before
@@ -418,7 +459,23 @@ impl GitFolder {
                     }
                 }
             }
-            ReuseOptions::Reuse { dir, verify_commit } => {
+            ReuseOptions::Reuse {
+                dir,
+                verify_commit,
+                wait_for,
+            } => {
+                if let Some(mut writers) = wait_for {
+                    // Nothing is ever sent, so this returns once the last
+                    // writer is done: finished, failed, or cancelled.
+                    let _ = writers.changed().await;
+                    if !dir.exists() {
+                        bail!(
+                            "the clone into {} that this node shares with another \
+                             node failed; see that node's build error",
+                            dir.display()
+                        );
+                    }
+                }
                 // Belt and braces for #2480: even with the cleanup above, a stale
                 // dir could still slip through if remove_dir_all itself failed or
                 // we got killed mid-checkout. So for a clone left by a prior build
@@ -506,6 +563,10 @@ enum ReuseOptions {
     Reuse {
         dir: PathBuf,
         verify_commit: Option<String>,
+        /// Set while other `GitFolder`s are still writing this dir (and then
+        /// `verify_commit` is `None`). `prepare` waits until they have all
+        /// finished before using it.
+        wait_for: Option<tokio::sync::watch::Receiver<()>>,
     },
     /// Copy an older clone of the repository and fetch changes, then reuse it.
     CopyAndFetch {
@@ -662,34 +723,37 @@ fn clone_into(repo_addr: Url, clone_dir: &Path) -> eyre::Result<git2::Repository
         .context("failed to clone repo")
 }
 
+/// Make sure an existing clone contains `commit_hash`, fetching from
+/// `origin` if it does not.
+///
+/// The fetch must get what a fresh clone would (the remote's configured
+/// refspecs, i.e. all of `refs/heads/*`), not only the default branch: the
+/// commit being checked out may only be reachable from another branch (a
+/// node with `branch: dev`, or a `rev:` on a feature branch), and a fetch of
+/// the default branch alone would leave it missing.
 async fn fetch_changes(
     repo_dir: &Path,
-    refname: Option<String>,
+    commit_hash: &str,
 ) -> Result<git2::Repository, eyre::Error> {
     let repo_dir = repo_dir.to_owned();
+    let commit_hash = commit_hash.to_owned();
     let fetch_changes = tokio::task::spawn_blocking(move || {
         let repository = git2::Repository::open(&repo_dir).context("failed to open git repo")?;
 
-        {
+        let present = repository
+            .revparse_single(&commit_hash)
+            .and_then(|object| object.peel_to_commit())
+            .is_ok();
+        if !present {
             let mut remote = repository
                 .find_remote("origin")
                 .context("failed to find remote `origin` in repo")?;
-            remote
-                .connect(git2::Direction::Fetch)
-                .context("failed to connect to remote")?;
-            let default_branch = remote
-                .default_branch()
-                .context("failed to get default branch for remote")?;
-            let fetch = match &refname {
-                Some(refname) => refname,
-                None => default_branch
-                    .as_str()
-                    .context("failed to read default branch as string")?,
-            };
             let mut fetch_options = FetchOptions::new();
             fetch_options.download_tags(git2::AutotagOption::All);
+            // An empty refspec list makes libgit2 use the remote's configured
+            // fetch refspecs.
             remote
-                .fetch(&[&fetch], Some(&mut fetch_options), None)
+                .fetch::<&str>(&[], Some(&mut fetch_options), None)
                 .context("failed to fetch from git repo")?;
         }
         Result::<_, eyre::Error>::Ok(repository)
@@ -893,6 +957,7 @@ mod tests {
                 dir: dir.clone(),
                 // Well-formed full hash that is definitely not commit A.
                 verify_commit: Some("0".repeat(40)),
+                wait_for: None,
             },
             _claim: None,
         };
@@ -913,6 +978,7 @@ mod tests {
             reuse: ReuseOptions::Reuse {
                 dir: dir.clone(),
                 verify_commit: Some(oid),
+                wait_for: None,
             },
             _claim: None,
         };
@@ -939,6 +1005,7 @@ mod tests {
             reuse: ReuseOptions::Reuse {
                 dir: dir.clone(),
                 verify_commit: Some("0".repeat(40)),
+                wait_for: None,
             },
             _claim: None,
         };
@@ -960,6 +1027,7 @@ mod tests {
             reuse: ReuseOptions::Reuse {
                 dir: dir.clone(),
                 verify_commit: Some("main".into()),
+                wait_for: None,
             },
             _claim: None,
         };
@@ -1025,6 +1093,81 @@ mod tests {
         // folder_a is still alive, holding its in-progress claim. Dropping it
         // now releases the claim, same as when its real clone finishes.
         drop(folder_a);
+    }
+
+    /// `dora build --parallel` runs every node's `prepare` at once. A node
+    /// that reuses the clone a sibling node of the same build is creating must
+    /// wait for that clone, not hand back a directory that doesn't exist yet.
+    #[tokio::test]
+    async fn parallel_reuse_waits_for_the_sibling_clone() {
+        let repo_dir = tempfile::tempdir().unwrap();
+        let repo_path = repo_dir.path().join("repo");
+        let commit = init_repo_with_commit(&repo_path);
+        let repo_url = file_url(&repo_path).to_string();
+        let target_dir = tempfile::tempdir().unwrap();
+
+        let mut manager = GitManager::default();
+        let session = SessionId::generate();
+        let mut choose = || {
+            manager
+                .choose_clone_dir(
+                    session,
+                    repo_url.clone(),
+                    commit.clone(),
+                    None,
+                    target_dir.path(),
+                )
+                .unwrap()
+        };
+        let writer = choose();
+        let reuser = choose();
+        assert!(matches!(writer.reuse, ReuseOptions::NewClone { .. }));
+        assert!(matches!(reuser.reuse, ReuseOptions::Reuse { .. }));
+
+        let (mut writer_logger, mut reuser_logger) = (TestLogger, TestLogger);
+        let (written, reused) = tokio::join!(writer.prepare(&mut writer_logger), async {
+            let dir = reuser.prepare(&mut reuser_logger).await.unwrap();
+            assert!(
+                dir.join("file.txt").exists(),
+                "reuse returned before the sibling clone was in place"
+            );
+            dir
+        });
+        assert_eq!(written.unwrap(), reused);
+    }
+
+    #[tokio::test]
+    async fn parallel_reuse_fails_when_the_sibling_clone_fails() {
+        // No such repository, so the writer's clone fails.
+        let missing = tempfile::tempdir().unwrap();
+        let repo_url = file_url(&missing.path().join("missing")).to_string();
+        let commit = "0123456789abcdef0123456789abcdef01234567".to_string();
+        let target_dir = tempfile::tempdir().unwrap();
+
+        let mut manager = GitManager::default();
+        let session = SessionId::generate();
+        let mut choose = || {
+            manager
+                .choose_clone_dir(
+                    session,
+                    repo_url.clone(),
+                    commit.clone(),
+                    None,
+                    target_dir.path(),
+                )
+                .unwrap()
+        };
+        let writer = choose();
+        let reuser = choose();
+
+        let (mut writer_logger, mut reuser_logger) = (TestLogger, TestLogger);
+        let (written, reused) = tokio::join!(
+            writer.prepare(&mut writer_logger),
+            reuser.prepare(&mut reuser_logger)
+        );
+        assert!(written.is_err());
+        let err = format!("{:?}", reused.unwrap_err());
+        assert!(err.contains("failed"), "{err}");
     }
 
     #[tokio::test]
@@ -1216,6 +1359,7 @@ mod tests {
             reuse: ReuseOptions::Reuse {
                 dir: dir.clone(),
                 verify_commit: None,
+                wait_for: None,
             },
             _claim: None,
         };
@@ -1519,6 +1663,72 @@ mod tests {
         assert!(!has_partial_leftover(&target), "temp must be gone");
     }
 
+    // Add a commit on top of `branch` in `repo` (creating the branch from HEAD
+    // if needed) without moving HEAD, and return its hash.
+    fn commit_on_branch(repo_path: &Path, branch: &str, content: &[u8]) -> String {
+        let repo = git2::Repository::open(repo_path).unwrap();
+        let parent = match repo.find_branch(branch, git2::BranchType::Local) {
+            Ok(b) => b.get().peel_to_commit().unwrap(),
+            Err(_) => repo.head().unwrap().peel_to_commit().unwrap(),
+        };
+        let blob = repo.blob(content).unwrap();
+        let mut builder = repo.treebuilder(Some(&parent.tree().unwrap())).unwrap();
+        builder.insert("file.txt", blob, 0o100644).unwrap();
+        let tree = repo.find_tree(builder.write().unwrap()).unwrap();
+        let sig = git2::Signature::now("t", "t@t").unwrap();
+        repo.commit(
+            Some(&format!("refs/heads/{branch}")),
+            &sig,
+            &sig,
+            "on branch",
+            &tree,
+            &[&parent],
+        )
+        .unwrap()
+        .to_string()
+    }
+
+    // Updating a clone of a node pinned to a non-default branch must fetch
+    // that branch too: a fresh clone gets every branch, and the reuse arms
+    // must see the same commits. They used to fetch only the remote's
+    // default branch, so the checkout failed and (for `RenameAndFetch`) the
+    // previous clone was deleted.
+    #[tokio::test]
+    async fn fetch_reuse_reaches_commits_on_non_default_branches() {
+        for rename in [false, true] {
+            let base = tempfile::tempdir().unwrap();
+            let origin = base.path().join("origin");
+            init_repo_with_commit(&origin);
+            commit_on_branch(&origin, "dev", b"dev 1");
+            let from = base.path().join("localhost").join("prev");
+            clone_from_origin(&origin, &from);
+            // A new commit lands on `dev` after the first build.
+            let commit = commit_on_branch(&origin, "dev", b"dev 2");
+
+            let target = base.path().join("localhost").join(&commit);
+            let reuse = if rename {
+                ReuseOptions::RenameAndFetch {
+                    from,
+                    target_dir: target.clone(),
+                    commit_hash: commit.clone(),
+                }
+            } else {
+                ReuseOptions::CopyAndFetch {
+                    from,
+                    target_dir: target.clone(),
+                    commit_hash: commit.clone(),
+                }
+            };
+            let folder = GitFolder {
+                reuse,
+                _claim: None,
+            };
+            let out = folder.prepare(&mut TestLogger).await.unwrap();
+            assert_eq!(out, target);
+            assert_eq!(head_commit(&target), commit, "rename = {rename}");
+        }
+    }
+
     // A `RenameAndFetch` whose fetch fails must leave nothing at `target_dir`
     // and no temp sibling behind (regression for the pre-fix in-place rename).
     #[tokio::test]
@@ -1542,5 +1752,53 @@ mod tests {
             "a failed rename+fetch must leave no target"
         );
         assert!(!has_partial_leftover(&target), "temp must be cleaned up");
+    }
+
+    // Two nodes built from the same previous clone that now move to different
+    // commits must not both rename it: the second rename finds the source gone
+    // (#4000).
+    #[tokio::test]
+    async fn two_nodes_do_not_both_rename_the_same_prev_clone() {
+        use dora_message::common::GitSource;
+
+        let base = tempfile::tempdir().unwrap();
+        let origin = base.path().join("origin");
+        let prev_commit = init_repo_with_commit(&origin);
+        let commit_a = commit_on_branch(&origin, "a", b"a");
+        let commit_b = commit_on_branch(&origin, "b", b"b");
+        let repo = file_url(&origin).to_string();
+        let target = base.path().join("git");
+
+        let mut manager = GitManager::default();
+        let session = SessionId::generate();
+        manager
+            .choose_clone_dir(session, repo.clone(), prev_commit.clone(), None, &target)
+            .unwrap()
+            .prepare(&mut TestLogger)
+            .await
+            .unwrap();
+        manager.clear_planned_builds(session);
+
+        let prev = || {
+            Some(PrevGitSource {
+                git_source: GitSource {
+                    repo: repo.clone(),
+                    commit_hash: prev_commit.clone(),
+                    subdir: None,
+                    hub: None,
+                },
+                still_needed_for_this_build: false,
+            })
+        };
+        let folder_a = manager
+            .choose_clone_dir(session, repo.clone(), commit_a.clone(), prev(), &target)
+            .unwrap();
+        let folder_b = manager
+            .choose_clone_dir(session, repo.clone(), commit_b.clone(), prev(), &target)
+            .unwrap();
+        let dir_a = folder_a.prepare(&mut TestLogger).await.unwrap();
+        let dir_b = folder_b.prepare(&mut TestLogger).await.unwrap();
+        assert_eq!(head_commit(&dir_a), commit_a);
+        assert_eq!(head_commit(&dir_b), commit_b);
     }
 }

@@ -1,6 +1,6 @@
 Metadata-Version: 2.1
 Name: agent_runtimes
-Version: 1.13.10
+Version: 1.13.26
 Summary: Agent Runtimes
 Project-URL: Homepage, https://github.com/datalayer/agent-runtimes
 Project-URL: Documentation, https://agent-runtimes.datalayer.tech
@@ -19,10 +19,10 @@ Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Requires-Python: >=3.11
-Requires-Dist: agent-codemode>=1.1.0
-Requires-Dist: agent-skills>=1.5.0
+Requires-Dist: agent-codemode>=1.2.0
+Requires-Dist: agent-skills>=1.6.0
 Requires-Dist: agent-teams<2,>=1.1.5
-Requires-Dist: agentspecs>=0.5.12
+Requires-Dist: agentspecs>=0.5.20
 Requires-Dist: code-sandboxes>=1.12.4
 Requires-Dist: croniter
 Requires-Dist: datalayer-agent-shield<0.3,>=0.2.18
@@ -187,7 +187,7 @@ npm install @datalayer/agent-runtimes   # the React components
 
 ```bash
 export ANTHROPIC_API_KEY=...              # or OPENAI_API_KEY, or AWS Bedrock credentials
-agent --local -a chat-agent               # a local server with the chat-agent agent, and a chat in the terminal
+agent --local -a assistant                # a local server with the assistant agent, and a chat in the terminal
 agent sessions ls                         # your sessions, each by its address <agent>:<session>
 agent --resume <agent>:<session>          # go on with one of them
 agent-runtimes serve local: --port 8765   # the server alone, for the web components

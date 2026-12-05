@@ -124,7 +124,7 @@ OfferSortByType = Literal[
     "Targeting",
 ]
 OfferStateStringType = Literal["Draft", "Released"]
-OfferTargetAgreementIntentStringType = Literal["Renew"]
+OfferTargetAgreementIntentStringType = Literal["Amend", "Renew"]
 OfferTargetingStringType = Literal["BuyerAccounts", "CountryCodes", "None", "ParticipatingPrograms"]
 OwnershipTypeType = Literal["SELF", "SHARED"]
 RecommendationSeverityType = Literal["ADVISORY", "BLOCKING"]
@@ -476,6 +476,7 @@ ServiceName = Literal[
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
     "partnercentral-marketing",

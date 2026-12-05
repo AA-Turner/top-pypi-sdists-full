@@ -332,11 +332,15 @@ class ChatRestClient(AsyncBaseClient):
     async def mark_channels_read(
         self,
         user_id: Optional[str] = None,
+        filter_conditions: Optional[Dict[str, object]] = None,
         read_by_channel: Optional[Dict[str, str]] = None,
         user: Optional[UserRequest] = None,
     ) -> StreamResponse[MarkReadResponse]:
         json = MarkChannelsReadRequest(
-            user_id=user_id, read_by_channel=read_by_channel, user=user
+            user_id=user_id,
+            filter_conditions=filter_conditions,
+            read_by_channel=read_by_channel,
+            user=user,
         ).to_dict()
         return await self.post(
             "/api/v2/chat/channels/read", MarkReadResponse, json=json
@@ -1103,6 +1107,8 @@ class ChatRestClient(AsyncBaseClient):
         custom_events: Optional[bool] = None,
         delivery_events: Optional[bool] = None,
         mark_messages_pending: Optional[bool] = None,
+        message_delete_window: Optional[int] = None,
+        message_edit_window: Optional[int] = None,
         message_retention: Optional[str] = None,
         mutes: Optional[bool] = None,
         partition_size: Optional[int] = None,
@@ -1127,6 +1133,7 @@ class ChatRestClient(AsyncBaseClient):
         commands: Optional[List[str]] = None,
         mark_types: Optional[List[str]] = None,
         permissions: Optional[List[PolicyRequest]] = None,
+        auto_translation: Optional[AutoTranslationConfig] = None,
         automod_thresholds: Optional[Thresholds] = None,
         chat_preferences: Optional[ChatPreferences] = None,
         grants: Optional[Dict[str, List[str]]] = None,
@@ -1143,6 +1150,8 @@ class ChatRestClient(AsyncBaseClient):
             custom_events=custom_events,
             delivery_events=delivery_events,
             mark_messages_pending=mark_messages_pending,
+            message_delete_window=message_delete_window,
+            message_edit_window=message_edit_window,
             message_retention=message_retention,
             mutes=mutes,
             partition_size=partition_size,
@@ -1167,6 +1176,7 @@ class ChatRestClient(AsyncBaseClient):
             commands=commands,
             mark_types=mark_types,
             permissions=permissions,
+            auto_translation=auto_translation,
             automod_thresholds=automod_thresholds,
             chat_preferences=chat_preferences,
             grants=grants,
@@ -1211,6 +1221,8 @@ class ChatRestClient(AsyncBaseClient):
         delivery_events: Optional[bool] = None,
         mark_messages_pending: Optional[bool] = None,
         max_message_length: Optional[int] = None,
+        message_delete_window: Optional[int] = None,
+        message_edit_window: Optional[int] = None,
         message_retention: Optional[str] = None,
         mutes: Optional[bool] = None,
         partition_size: Optional[int] = None,
@@ -1236,6 +1248,7 @@ class ChatRestClient(AsyncBaseClient):
         commands: Optional[List[str]] = None,
         mark_types: Optional[List[str]] = None,
         permissions: Optional[List[PolicyRequest]] = None,
+        auto_translation: Optional[AutoTranslationConfig] = None,
         automod_thresholds: Optional[Thresholds] = None,
         chat_preferences: Optional[ChatPreferences] = None,
         grants: Optional[Dict[str, List[str]]] = None,
@@ -1254,6 +1267,8 @@ class ChatRestClient(AsyncBaseClient):
             delivery_events=delivery_events,
             mark_messages_pending=mark_messages_pending,
             max_message_length=max_message_length,
+            message_delete_window=message_delete_window,
+            message_edit_window=message_edit_window,
             message_retention=message_retention,
             mutes=mutes,
             partition_size=partition_size,
@@ -1279,6 +1294,7 @@ class ChatRestClient(AsyncBaseClient):
             commands=commands,
             mark_types=mark_types,
             permissions=permissions,
+            auto_translation=auto_translation,
             automod_thresholds=automod_thresholds,
             chat_preferences=chat_preferences,
             grants=grants,
@@ -1727,6 +1743,19 @@ class ChatRestClient(AsyncBaseClient):
             QueryReactionsResponse,
             path_params=path_params,
             json=json,
+        )
+
+    @telemetry.operation_name("getstream.api.chat.transcribe_message")
+    async def transcribe_message(
+        self, id: str
+    ) -> StreamResponse[TranscribeMessageResponse]:
+        path_params = {
+            "id": id,
+        }
+        return await self.post(
+            "/api/v2/chat/messages/{id}/transcribe",
+            TranscribeMessageResponse,
+            path_params=path_params,
         )
 
     @telemetry.operation_name("getstream.api.chat.translate_message")

@@ -15,6 +15,7 @@ Usage::
         GetSimilarProfilesPaginator,
         ListDomainLayoutsPaginator,
         ListDomainObjectTypesPaginator,
+        ListDomainReplicaDefinitionsPaginator,
         ListEventStreamsPaginator,
         ListEventTriggersPaginator,
         ListIntentTypesPaginator,
@@ -35,6 +36,7 @@ Usage::
     get_similar_profiles_paginator: GetSimilarProfilesPaginator = client.get_paginator("get_similar_profiles")
     list_domain_layouts_paginator: ListDomainLayoutsPaginator = client.get_paginator("list_domain_layouts")
     list_domain_object_types_paginator: ListDomainObjectTypesPaginator = client.get_paginator("list_domain_object_types")
+    list_domain_replica_definitions_paginator: ListDomainReplicaDefinitionsPaginator = client.get_paginator("list_domain_replica_definitions")
     list_event_streams_paginator: ListEventStreamsPaginator = client.get_paginator("list_event_streams")
     list_event_triggers_paginator: ListEventTriggersPaginator = client.get_paginator("list_event_triggers")
     list_intent_types_paginator: ListIntentTypesPaginator = client.get_paginator("list_intent_types")
@@ -55,6 +57,7 @@ from .paginator import (
     GetSimilarProfilesPaginator,
     ListDomainLayoutsPaginator,
     ListDomainObjectTypesPaginator,
+    ListDomainReplicaDefinitionsPaginator,
     ListEventStreamsPaginator,
     ListEventTriggersPaginator,
     ListIntentTypesPaginator,
@@ -78,6 +81,7 @@ __all__ = (
     "GetSimilarProfilesPaginator",
     "ListDomainLayoutsPaginator",
     "ListDomainObjectTypesPaginator",
+    "ListDomainReplicaDefinitionsPaginator",
     "ListEventStreamsPaginator",
     "ListEventTriggersPaginator",
     "ListIntentTypesPaginator",

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: x-transformers
-Version: 2.33.1
+Version: 2.33.2
 Summary: X-Transformers
 Project-URL: Homepage, https://pypi.org/project/x-transformers/
 Project-URL: Repository, https://codeberg.org/lucidrains/x-transformers
@@ -2996,6 +2996,16 @@ ids_out, num_out, is_number_mask = model.generate(start_ids, start_nums, 17)
     archivePrefix = {arXiv},
     primaryClass  = {cs.AI},
     url           = {https://arxiv.org/abs/2607.27230}
+}
+```
+
+```bibtex
+@misc{wa2026gatedxsa,
+    title   = {hunting for headroom on modded-nanoGPT (WR \#82)},
+    author  = {Alex Wa and Andrew Xu and Ben Xu},
+    month   = {May},
+    year    = {2026},
+    url     = {https://djdumpling.github.io/2026/05/27/modded-nanoGPT-WR.html}
 }
 ```
 

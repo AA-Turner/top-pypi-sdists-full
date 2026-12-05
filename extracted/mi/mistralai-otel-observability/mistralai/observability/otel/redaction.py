@@ -11,7 +11,8 @@ type AttributeMaskCallback = Callable[[str, OperationDataValue], OperationDataVa
 
 DEFAULT_REDACTED_VALUE: Final[str] = "[REDACTED]"
 
-# Keep these policy defaults aligned with mistralai/client-python:
+# Keep these policy defaults aligned with mistralai/client-python. `EMAIL_PATTERN` differs until client-python
+# takes this linear version: at the commit below, it still has the previous, quadratic one.
 # https://github.com/mistralai/client-python/blob/68172b9acdc6c3095e9fe854c7008d9e9d61211f/src/mistralai/extra/observability/redaction_policies.py
 DEFAULT_SENSITIVE_ATTRIBUTE_KEYS: Final[frozenset[str]] = frozenset(
     {
@@ -91,6 +92,9 @@ DEFAULT_SAFE_ATTRIBUTE_KEYS: Final[frozenset[str]] = frozenset(
         "http.response.status_code",
         "mistral.connector.id",
         "mistral.conversation.parent.id",
+        "mistral.hook.ids",
+        "mistral.hook.outcome",
+        "mistral.hook.point",
         "mistral.obs.features.judge",
         "mistral.turn.id",
         "mistral.vibe_work.connector.id",
@@ -131,8 +135,20 @@ DEFAULT_TOKEN_PATTERNS: Final[tuple[re.Pattern[str], ...]] = (
     re.compile(r"https://discord(?:app)?\.com/api/webhooks/[0-9]{17,}/[A-Za-z0-9\-_]{60,}"),
     re.compile(r"https://hooks\.zapier\.com/hooks/catch/[A-Za-z0-9/]{16,}"),
 )
-EMAIL_PATTERN: Final[re.Pattern[str]] = re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b")
-CARD_NUMBER_PATTERN: Final[re.Pattern[str]] = re.compile(r"\b(?:\d[ -]?){13,16}\b")
+# A match starts only at the start of a run of local-part characters, so `re` scans each run
+# once: starting at every word boundary inside a long run with no `@` is quadratic (100 KB of
+# `a.a.a.` took seconds). Digits of any script and a space between two digits belong to the run,
+# so a card number glued before an address is hidden with it: a match that took only its last
+# digits would leave the rest too short for `CARD_NUMBER_PATTERN`. The last group takes the next
+# addresses glued in the same run (`a@x.co.b@y.org`).
+EMAIL_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r"(?<![\dA-Za-z._%+\-])(?!(?<=\d )\d)"
+    r"(?:[\dA-Za-z._%+\-]|(?<=\d) (?=\d))+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b"
+    r"(?:(?:[\dA-Za-z._%+\-]|(?<=\d) (?=\d))*@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b)*"
+)
+# 13 to 16 digits with optional spaces or dashes, not next to a letter, digit, underscore or
+# dash, so the digit-only groups of a UUID are kept.
+CARD_NUMBER_PATTERN: Final[re.Pattern[str]] = re.compile(r"(?<![\w-])(?:\d[ -]?){12,15}\d(?![\w-])")
 IPV4_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b"
 )

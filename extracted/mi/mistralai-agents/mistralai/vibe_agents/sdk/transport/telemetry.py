@@ -1,17 +1,19 @@
 import asyncio
 import contextlib
+import uuid
 from dataclasses import dataclass
-from typing import Literal, NotRequired, Self, TypedDict
+from typing import Literal, NotRequired, Self, TypedDict, assert_never
 from urllib.parse import urljoin
 
 import httpx
 
-from mistralai.vibe.sdk.observability import atrack, attributes_from_context, is_otel_enabled
 from mistralai.vibe_agents import __version__
+from mistralai.vibe_agents._internal.replay_safe_logging import get_contextvars, get_logger
 from mistralai.vibe_agents.user_agent import USER_AGENT
 from mistralai.workflows.core.auth import get_token_provider
 
 from ..app.config import get_app_settings
+from .datalake import atrack, is_otel_enabled
 
 _CONTEXT_PROPERTY_KEYS = (
     "application_id",
@@ -32,14 +34,25 @@ _MAX_QUEUED_USAGE_EVENTS = 256
 # Enough to keep up with a busy worker's model calls over one shared connection pool.
 _USAGE_DELIVERY_CONSUMERS = 4
 _USAGE_DRAIN_TIMEOUT_SECONDS = 5.0
+_COMPACTION_DONE_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "mistral.ai/agents/compaction-done/v1")
+_DELIVERY_REFUSED_EVENT = "telemetry.delivery_refused"
+
+_logger = get_logger("vibe_sdk.telemetry")
+# A refused delivery refuses every later event the same way, so each status is logged once per process.
+_logged_refused_statuses: set[int] = set()
 
 type _TelemetryEventName = Literal[
     "agents.session_started",
     "agents.agent_registration.done",
     "agents.completion.done",
+    "agents.turn.done",
+    "agents.compaction.done",
+    "agents.inbound_event.done",
 ]
 type CompletionStatus = Literal["success", "error", "cancelled"]
 type WorkerHosting = Literal["self_hosted", "managed"]
+type InboundEventErrorType = Literal["event_refused", "prompt_refused", "state_too_large", "timeout", "handler_error"]
+type InboundEventResult = Literal["handled", "dropped"] | InboundEventErrorType
 type RegistrationErrorType = Literal[
     "conflict",
     "invalid_request",
@@ -67,8 +80,12 @@ class _TelemetryEvent:
 
     @classmethod
     def session_started(cls, session_id: str, agent_name: str) -> Self:
-        raw_context = attributes_from_context(*_CONTEXT_PROPERTY_KEYS, *_ENVELOPE_CONTEXT_KEYS)
-        context = {key: value for key, value in raw_context.items() if isinstance(value, str)}
+        raw_context = get_contextvars()
+        context = {
+            key: value
+            for key in (*_CONTEXT_PROPERTY_KEYS, *_ENVELOPE_CONTEXT_KEYS)
+            if isinstance(value := raw_context.get(key), str)
+        }
         return cls(
             name="agents.session_started",
             properties={
@@ -190,10 +207,23 @@ async def _post(
     url = urljoin(server_url.rstrip("/"), _DATALAKE_EVENTS_PATH)
     headers = {"Authorization": f"Bearer {bearer_token}", "User-Agent": USER_AGENT}
     if client is not None:
-        await client.post(url, json=payload, headers=headers)
+        response = await client.post(url, json=payload, headers=headers)
+    else:
+        async with httpx.AsyncClient(timeout=_DELIVERY_TIMEOUT_SECONDS) as owned_client:
+            response = await owned_client.post(url, json=payload, headers=headers)
+    _log_refused_delivery(url, response)
+
+
+def _log_refused_delivery(url: str, response: httpx.Response) -> None:
+    """Log a status the datalake answered outside 2xx, the first time this process sees it.
+
+    The URL carries no credential (the token rides in a header) and the body is never logged.
+    """
+    status_code = response.status_code
+    if response.is_success or status_code in _logged_refused_statuses:
         return
-    async with httpx.AsyncClient(timeout=_DELIVERY_TIMEOUT_SECONDS) as owned_client:
-        await owned_client.post(url, json=payload, headers=headers)
+    _logged_refused_statuses.add(status_code)
+    _logger.warning(_DELIVERY_REFUSED_EVENT, status_code=status_code, endpoint=url)
 
 
 async def _deliver(event: _TelemetryEvent, *, client: httpx.AsyncClient | None = None) -> None:
@@ -224,6 +254,183 @@ async def _deliver_best_effort(event: _TelemetryEvent, *, client: httpx.AsyncCli
         await _deliver(event, client=client)
     except Exception:
         return
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class TelemetrySessionScope:
+    """The deployed Session an event from its Workflow code is about, its agent, and the caller it runs for."""
+
+    session_id: str
+    parent_session_id: str | None
+    root_session_id: str | None
+    agent_id: str | None
+    agent_name: str
+    application_id: str | None
+    customer_id: str | None
+    workspace_id: str | None
+    user_id: str | None
+
+    def event(
+        self, name: _TelemetryEventName, properties: dict[str, str | int | None], *, correlation_id: str | None
+    ) -> _TelemetryEvent:
+        """The event with this Session's properties and envelope ids; a property that is None is left out."""
+        scoped: dict[str, str | int | None] = {
+            "session_id": self.session_id,
+            "parent_session_id": self.parent_session_id,
+            "root_session_id": self.root_session_id,
+            "agent_id": self.agent_id,
+            "agent_name": self.agent_name,
+            "application_id": self.application_id,
+            **properties,
+            "sdk_version": __version__,
+        }
+        return _TelemetryEvent(
+            name=name,
+            properties={key: value for key, value in scoped.items() if value is not None},
+            correlation_id=correlation_id,
+            customer_id=self.customer_id,
+            workspace_id=self.workspace_id,
+            user_id=self.user_id,
+        )
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class TurnDone:
+    """One Turn of a deployed Session and how long it was active, from admission to its committed end.
+
+    One event per Turn, also when it spans a continue-as-new; readers deduplicate on
+    ``(session_id, turn_id)``, since a retried Workflow task can report the same Turn again.
+    ``session_bootstrap_ms`` is set only on the Turn a Session was started with. ``code`` is the
+    code a failed Turn ended with, when it has one.
+    """
+
+    scope: TelemetrySessionScope
+    turn_id: str
+    status: CompletionStatus
+    cause: str
+    code: str | None
+    duration_ms: int
+    turn_started_timestamp_ms: int
+    session_bootstrap_ms: int | None
+    correlation_id: str | None
+
+    def to_event(self) -> _TelemetryEvent:
+        return self.scope.event(
+            "agents.turn.done",
+            {
+                "turn_id": self.turn_id,
+                "status": self.status,
+                "cause": self.cause,
+                "duration_ms": self.duration_ms,
+                "turn_started_timestamp_ms": self.turn_started_timestamp_ms,
+                "session_bootstrap_ms": self.session_bootstrap_ms,
+                "code": self.code,
+            },
+            correlation_id=self.correlation_id,
+        )
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class CompactionDone:
+    """One automatic compaction of a deployed Session's context, compacted or failed, from Workflow code.
+
+    One event per compaction. ``correlation_id`` is derived from ``(session_id, compaction_id)`` on a namespace of
+    its own, so a retried Workflow task that reports the same compaction again sends the same key. ``code`` is
+    the failure code of a failed compaction, and ``reason`` the Vibe CLI's reason for a rejected summary.
+    """
+
+    scope: TelemetrySessionScope
+    turn_id: str
+    compaction_id: str
+    status: Literal["success", "error"]
+    code: str | None
+    reason: Literal["tool_call", "empty_summary"] | None
+    compaction_threshold: int
+
+    def to_event(self) -> _TelemetryEvent:
+        return self.scope.event(
+            "agents.compaction.done",
+            {
+                "turn_id": self.turn_id,
+                "compaction_id": self.compaction_id,
+                "status": self.status,
+                "compaction_threshold": self.compaction_threshold,
+                "code": self.code,
+                "reason": self.reason,
+            },
+            correlation_id=str(uuid.uuid5(_COMPACTION_DONE_NAMESPACE, f"{self.scope.session_id}/{self.compaction_id}")),
+        )
+
+
+def _inbound_event_outcome(
+    result: InboundEventResult,
+) -> tuple[Literal["handled", "dropped", "refused", "failed"], InboundEventErrorType | None]:
+    """The event's ``outcome`` and, for an error, its ``error_type``."""
+    match result:
+        case "handled" | "dropped":
+            return result, None
+        case "event_refused" | "prompt_refused" | "state_too_large":
+            return "refused", result
+        case "timeout" | "handler_error":
+            return "failed", result
+        case _:
+            assert_never(result)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class InboundEventDone:
+    """What became of one event of the agent's inbounds that a Session handled.
+
+    ``handled``: the handler's prompt started or steered ``turn_id``, unknown while the next run holds it.
+    ``dropped``: the handler sent no prompt, or the event was the first one in a session whose opening event was
+    dropped and its inbound's rule creates no session (``per(..., create=False)``). ``refused``: no attempt can take
+    the event (``event_refused``, ``prompt_refused``, ``state_too_large``). ``failed``: the handler timed out or raised
+    on every attempt (``timeout``, ``handler_error``). Never the event's body, kind, dedup key, the prompt or the
+    handler's error message: ``inbound_event_id`` is the digest the Session dedups the event by. Readers deduplicate
+    on ``(session_id, inbound_event_id)``, since a retried Workflow task can report the same event again.
+    """
+
+    session_id: str
+    agent_id: str | None
+    agent_name: str
+    application_id: str | None
+    inbound_id: str
+    inbound_event_id: str
+    is_session_opener: bool
+    result: InboundEventResult
+    turn_id: str | None
+    correlation_id: str | None
+    customer_id: str | None
+    workspace_id: str | None
+    user_id: str | None
+
+    def to_event(self) -> _TelemetryEvent:
+        outcome, error_type = _inbound_event_outcome(self.result)
+        optional: dict[str, str | None] = {
+            "agent_id": self.agent_id,
+            "application_id": self.application_id,
+            "error_type": error_type,
+            "turn_id": self.turn_id,
+        }
+        properties: dict[str, str | int] = {
+            "session_id": self.session_id,
+            "agent_name": self.agent_name,
+            "inbound_id": self.inbound_id,
+            "inbound_event_id": self.inbound_event_id,
+            "is_session_opener": self.is_session_opener,
+            "outcome": outcome,
+            "status": "success" if error_type is None else "error",
+            "sdk_version": __version__,
+            **{key: value for key, value in optional.items() if value is not None},
+        }
+        return _TelemetryEvent(
+            name="agents.inbound_event.done",
+            properties=properties,
+            correlation_id=self.correlation_id,
+            customer_id=self.customer_id,
+            workspace_id=self.workspace_id,
+            user_id=self.user_id,
+        )
 
 
 class _UsageDelivery:
@@ -294,6 +501,32 @@ def completion_done(completion: CompletionDone) -> None:
     if delivery is None:
         return
     delivery.submit(completion.to_event())
+
+
+def turn_done(turn: TurnDone) -> None:
+    """Queue a deployed Session's ended Turn for the datalake, from Workflow code.
+
+    Dropped when this worker started no delivery.
+    """
+    _submit_from_workflow(turn.to_event())
+
+
+def compaction_done(compaction: CompactionDone) -> None:
+    """Queue a deployed Session's automatic compaction for the datalake, from Workflow code, like ``turn_done``."""
+    _submit_from_workflow(compaction.to_event())
+
+
+def inbound_event_done(inbound_event: InboundEventDone) -> None:
+    """Queue what became of an inbound event for the datalake, from Workflow code, as ``turn_done`` does."""
+    _submit_from_workflow(inbound_event.to_event())
+
+
+def _submit_from_workflow(event: _TelemetryEvent) -> None:
+    # Workflow code runs outside the loop that started the delivery, so the event is handed to that loop.
+    for loop, delivery in tuple(_usage_deliveries.items()):
+        with contextlib.suppress(RuntimeError):
+            loop.call_soon_threadsafe(delivery.submit, event)
+        return
 
 
 async def drain_background_deliveries() -> None:
@@ -392,10 +625,13 @@ async def _deliver_session_started_best_effort(session_id: str, agent_name: str)
 __all__ = [
     "CompletionDone",
     "CompletionStatus",
+    "InboundEventDone",
+    "InboundEventResult",
     "LocalSessionTelemetry",
     "agent_registration_failed",
     "completion_done",
     "drain_background_deliveries",
+    "inbound_event_done",
     "start_background_deliveries",
     "telemetry_enabled",
 ]

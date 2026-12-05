@@ -24,12 +24,13 @@ class AgedDomain:
         currency (str):
         description (str | Unset):
         da (int | None | Unset):
-        dr (int | None | Unset):
+        dr (int | None | Unset): Ahrefs domain rating of the name itself; null for a name under a shared (PSL private)
+            zone such as `us.com`, whose feed figure is the zone's (P2b-023).
         tf (int | None | Unset):
         cf (int | None | Unset):
         rd (int | None | Unset):
         uniques (int | None | Unset):
-        tld (str | Unset):
+        tld (str | Unset): The public suffix, PSL private section included (`.us.com`, `.co.uk`).
         language (str | Unset):
         possible_use (str | Unset):
         added_year (int | None | Unset): Year the domain was first registered, or null when unknown. Never a value

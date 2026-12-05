@@ -16,28 +16,32 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: [ubuntu-24.04, windows-latest]
+        os: [ubuntu-latest, windows-latest, ubuntu-24.04-arm, windows-11-arm]
         python-version: [
             "3.10",
             "3.11",
             "3.12",
             "3.13",
             "3.14",
-            "pypy-3.10",
+            "3.15",
+            "3.15t",
+            "pypy-3.11",
         ]
         include:
           - os: macos-latest
             python-version: "3.14"
-          - os: ubuntu-24.04-arm
-            python-version: "3.13"
-          - os: windows-11-arm
-            python-version: "3.13"
         exclude:
+          - os: windows-11-arm
+            python-version: "3.10"
+          - os: windows-11-arm
+            python-version: "3.11"
           - os: windows-latest
-            python-version: 'pypy-3.10'
+            python-version: 'pypy-3.11'
+          - os: windows-11-arm
+            python-version: "pypy-3.11"
     name: Test Python ${{ matrix.python-version }} on ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 20
       - name: Setup python
@@ -46,8 +50,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Install dependencies
         run: |
-          pip install -U pip tox wheel setuptools setuptools_scm[toml]
-          pip install tox-gh-actions
-      - name: Test project with tox
+          pip install -U tox setuptools setuptools_scm[toml]
+      - name: Test project with tox, including isolated decoder tests
         run: |
-          tox
+          tox -e "${{ matrix.python-version }}"

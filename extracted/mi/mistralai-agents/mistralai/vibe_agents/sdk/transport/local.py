@@ -3,17 +3,18 @@
 import asyncio
 import atexit
 import concurrent.futures.thread  # noqa: F401  # registers the thread pools' exit hook first
+import inspect
 import os
+import signal
 import threading
 import weakref
-from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Iterator, Mapping
-from contextlib import asynccontextmanager
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
+from contextlib import asynccontextmanager, contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-import structlog
 from pydantic import JsonValue
 
 from mistralai.client import Mistral
@@ -21,19 +22,26 @@ from mistralai.vibe.harness.app_server.session import (
     CallbacksTreeParams,
     CallbacksTreeResponse,
     ClientTransportStreamItem,
+    ContentBlock,
+    ContextMessage,
     EmbeddedResourceContentBlock,
     EventsReadParams,
     HistoryImportEntry,
     InitialTurn,
+    InstructionsDeleteParams,
+    InstructionsDeleteResponse,
+    InstructionsUpsertParams,
+    InstructionsUpsertResponse,
     MaterializedSkillDefinition,
     SessionClient,
-    SessionIdempotencyConflictError,
     SessionModel,
     SessionReadParams,
     SessionReadResponse,
     SessionStartParams,
     SessionStartResponse,
     SessionTerminatedError,
+    TurnSteerParams,
+    TurnSteerResponse,
 )
 from mistralai.vibe.harness.app_server.session.file_embedding import FileEmbedder
 from mistralai.vibe.harness.app_server.session.file_upload import FileUploader
@@ -49,7 +57,9 @@ from mistralai.vibe.harness.app_server.session.local_manager import (
     LocalSessionWorkspace,
 )
 from mistralai.vibe.harness.app_server.session.local_record import (
+    LocalSessionBindingContext,
     LocalSessionEventCursorError,
+    LocalSessionPageCursorError,
     LocalSessionProcedureError,
     LocalSessionRecord,
 )
@@ -57,21 +67,30 @@ from mistralai.vibe.harness.app_server.session.models.state import ListPageReque
 from mistralai.vibe.harness.app_server.session.procedures.session import SubagentSession, SubagentsListParams
 from mistralai.vibe.harness.core import protocol as core_protocol
 from mistralai.vibe.harness.runtime.agents.control_plane import SessionControlPlaneError
-from mistralai.vibe.harness.runtime.agents.policy import SubagentPolicy
+from mistralai.vibe.harness.runtime.agents.policy import SubagentPolicy, tree_subagent_policy
+from mistralai.vibe.harness.runtime.capabilities import CallableRegistration, CapabilityRegistrationRegistry
 from mistralai.vibe.harness.runtime.capabilities.skills import SkillHost
 from mistralai.vibe.harness.runtime.completion import CompletionConfig, CompletionProvider
 from mistralai.vibe.harness.runtime.completion.config import build_completion_provider
-from mistralai.vibe.harness.runtime.configuration import build_capability_configuration_from_agent_config
+from mistralai.vibe.harness.runtime.completion.route_catalogue import CatalogueFetcherFactory, no_completion_catalogue
+from mistralai.vibe.harness.runtime.configuration import (
+    agent_bash_max_timeout,
+    build_capability_configuration_from_agent_config,
+)
 from mistralai.vibe.harness.runtime.hosts.local.journal import JsonFileSessionJournal, in_memory_journal
 from mistralai.vibe.harness.runtime.hosts.local.residency import (
     DEFAULT_LOCAL_SESSION_RESIDENCY_POLICY,
     LocalSessionResidencyPolicy,
 )
 from mistralai.vibe.harness.runtime.hosts.mcp_http import McpHttpCapabilityHost
-from mistralai.vibe.harness.runtime.hosts.workflows import (
-    WorkflowSandboxResource,
+from mistralai.vibe.harness.runtime.logging import get_logger
+from mistralai.vibe.harness.runtime.sandbox import (
+    InProcessRetry,
+    InProcessSandboxExecution,
+    SandboxCheckpoints,
+    SandboxProvisioningError,
+    SandboxResource,
 )
-from mistralai.vibe.harness.runtime.session.configuration import BASH_MAX_TIMEOUT
 from mistralai.vibe.harness.runtime.session.definition import SessionDefinition
 from mistralai.vibe.harness.runtime.session.intake import DEFAULT_SESSION_INTAKE_LIMITS, SessionIntakeLimits
 from mistralai.vibe.harness.runtime.session.model_wait import DEFAULT_MODEL_WAIT_POLICY, ModelWaitPolicy
@@ -84,13 +103,17 @@ from mistralai.vibe.harness.runtime.tools.processes import (
     build_background_process_tool_handlers,
 )
 from mistralai.vibe_agents.sdk.app import config as app_config
-from mistralai.vibe_agents.sdk.assembly import assemble, capabilities, connectors, mcp, sandbox_skills
+from mistralai.vibe_agents.sdk.app import preflight
+from mistralai.vibe_agents.sdk.assembly import assemble, capabilities, connectors, sandbox_skills
 from mistralai.vibe_agents.sdk.assembly import sandbox as sandbox_assembly
 from mistralai.vibe_agents.sdk.assembly import session_inputs as session_input_assembly
 from mistralai.vibe_agents.sdk.assembly.local_mistral import local_mistral_client
 from mistralai.vibe_agents.sdk.assembly.stateful import StateMap
 from mistralai.vibe_agents.sdk.authoring import contracts
 from mistralai.vibe_agents.sdk.authoring import errors as sdk_errors
+from mistralai.vibe_agents.sdk.authoring.channels.errors import ChannelError
+from mistralai.vibe_agents.sdk.authoring.channels.inbound import freeze_registry
+from mistralai.vibe_agents.sdk.authoring.channels.session_inbounds import SessionInboundSender, session_inbound_sender
 from mistralai.vibe_agents.sdk.authoring.errors import (
     AgentsError,
     SdkError,
@@ -98,20 +121,25 @@ from mistralai.vibe_agents.sdk.authoring.errors import (
     SessionInUseError,
     SessionNotFoundError,
     invalid_cursor,
+    invalid_page_cursor,
     public_errors,
     public_iter_errors,
 )
 from mistralai.vibe_agents.sdk.sandbox.refusal import sandbox_create_refusal
+from mistralai.vibe_agents.session_workflow.agent_settings import MAX_PROGRAM_TIMEOUT_SECONDS
+from mistralai.vibe_agents.session_workflow.session_inbounds import StoredSessionInbound
 
-from . import telemetry
+from . import completion_attribution, strict_sources, telemetry
 from .client_tools import NO_CLIENT_TOOLS, ClientToolRegistry, ClientToolSessionClient
+from .local_session_inbounds import LocalSessionInbounds, LocalSessionInboundSender
+from .local_tracing import local_genai_tracing
 from .procedures import LOCAL_PROCEDURES, AllowlistedSessionTransport
 from .session_file_manager import LocalSessionFileManager
 from .session_file_stager import SessionFileStager
 from .session_files import DEFAULT_SESSION_FILE_POLICY, SessionFilePolicy
 from .session_journal import SessionJournals, harness_journals
 
-logger = structlog.get_logger(__name__)
+logger = get_logger(__name__)
 
 
 def _completion_provider_factory(
@@ -121,6 +149,16 @@ def _completion_provider_factory(
     if provider is None:
         return build_completion_provider
     return lambda _config: provider
+
+
+def _catalogue_fetcher_factory(model_overridden: bool) -> CatalogueFetcherFactory | None:
+    """``no_completion_catalogue`` when ``agent.override(model=)`` gave the model, else ``None``.
+
+    The overriding model (a ``ScriptedModel`` in a test) is not the one the catalogue describes,
+    and a test runs offline. ``None`` keeps the Harness default, which asks the catalogue of the
+    agent's model provider.
+    """
+    return no_completion_catalogue if model_overridden else None
 
 
 def _validated_session_inputs(
@@ -171,6 +209,8 @@ def _reopen_error(session_id: str, error: SessionControlPlaneError) -> Exception
         return _LocalSessionInUseError(session_id, error)
     if error.code == "session_config_mismatch":
         return _LocalSessionConfigMismatchError(session_id, error)
+    if error.code == "session_unreadable":
+        return SdkError(str(error))
     ended = _ended_by_block_exit(session_id) if error.code == "session_not_found" else None
     if ended is not None and ended.saved_root == session_id:
         # A saved root that the Harness refuses to reopen, such as one whose read model is missing, keeps the
@@ -186,10 +226,15 @@ class _RootShare:
 
     hook_sandbox: contracts.HookSandbox
     skill_host: SkillHost | None
-    sandbox: WorkflowSandboxResource
+    sandbox: SandboxResource
     skill_files: sandbox_skills.SandboxSkillFiles | None
     completion_provider_factory: Callable[[CompletionConfig], CompletionProvider] | None = None
     files: LocalSessionFileManager | None = None
+    # The connectors whose credentials the root's effective Git bindings use.
+    credential_connector_names: tuple[str, ...] = ()
+    agent_description: str | None = None
+    # Why the tree's Sessions take no change to their own inbounds, such as an agent that acts as its user.
+    session_inbounds_refused: ChannelError | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -220,6 +265,31 @@ class _StateRelease:
 
     async def close(self) -> None:
         self._values.pop(self._session_id, None)
+
+
+class _SessionInboundsRelease:
+    """Forget a root Session's own inbounds when the Session is disposed, unless the test hub routes their events."""
+
+    def __init__(self, inbounds: dict[str, LocalSessionInbounds], session_id: str) -> None:
+        self._inbounds = inbounds
+        self._session_id = session_id
+
+    async def close(self) -> None:
+        inbounds = self._inbounds.get(self._session_id)
+        # The hub reads a routed Session's inbounds after its end, to report an event for one as inbound_removed.
+        if inbounds is not None and not inbounds.routed:
+            del self._inbounds[self._session_id]
+
+
+class _CredentialNamesRelease:
+    """Forget a Session's credential connector names when the Session is disposed."""
+
+    def __init__(self, names: dict[str, tuple[str, ...]], session_id: str) -> None:
+        self._names = names
+        self._session_id = session_id
+
+    async def close(self) -> None:
+        self._names.pop(self._session_id, None)
 
 
 @asynccontextmanager
@@ -367,6 +437,9 @@ class _TreeAttachment(LocalManagerAttachment):
             if (public := _not_found(error, session_id)) is error:
                 raise
             raise public from error
+        except LocalSessionPageCursorError as error:
+            # As on a deployment; still the LocalSessionProcedureError it was, for an except on that class.
+            raise invalid_page_cursor(error.cursor, host_class=LocalSessionProcedureError) from error
 
     @public_iter_errors
     async def read_events(self, params: EventsReadParams) -> AsyncIterator[ClientTransportStreamItem]:
@@ -444,6 +517,7 @@ class _AgentsSdkLocalRuntime:
             raise ValueError("callback_timeout must be positive")
         self._closed = False
         self._dispose_idle_trees = dispose_idle_trees
+        self._subagent_policy = subagent_policy
         self._program_policy = program_policy
         # Attached clients per root, and the task that closes a tree once nothing holds it.
         self._attached: dict[str, int] = {}
@@ -461,22 +535,35 @@ class _AgentsSdkLocalRuntime:
         self._file_policy = file_policy
         self._journals = journal_factory
         self._journal_factory = harness_journals(journal_factory) if journal_factory is not None else in_memory_journal
+        # Resolved: a later os.chdir does not split one Session tree's log across directories, and
+        # "app/../logs" and the absolute "logs" path compare equal in _process_runtime.
+        self._event_log_directory = Path(event_log_directory).resolve() if event_log_directory is not None else None
         # The reopen of each saved Session that is reopening, by Session ID; callers share it.
         self._reopens: dict[str, asyncio.Future[bool]] = {}
         self._starting: dict[str, _RootStart] = {}
         # Children run in their root's sandbox, so their Hooks reach the root's Hook sandbox
         # and their skills are read from the files the root wrote there.
         self._roots: dict[str, _RootShare] = {}
-        # Root Sessions started with an idempotency key, by key: the start's request fingerprint and task.
-        self._starts_by_key: dict[str, tuple[str, asyncio.Future[Any]]] = {}
+        # Root Sessions started with an idempotency key, by key: the start's task.
+        self._starts_by_key: dict[str, asyncio.Future[Any]] = {}
         # The saved values of each subagent Session's stateful objects (a root Session's live in its
         # assembly). A Session that is unloaded and loaded again binds again, and keeps its values.
         self._values: dict[str, StateMap] = {}
+        # The credential connectors each Session was bound with, so its children apply its policy
+        # to them. A Session that is unloaded and loaded again keeps them.
+        self._credential_connector_names: dict[str, tuple[str, ...]] = {}
+        # The own inbounds of each root Session that changed them, by Session ID: kept until the Session is disposed;
+        # for one whose events the test hub routes, for the runtime's lifetime, so that a later event for one can be
+        # told apart from one no inbound matches.
+        self._session_inbounds: dict[str, LocalSessionInbounds] = {}
+        tracing = local_genai_tracing(self._root_agent_description)
         self.manager = LocalSessionManager(
             completion_provider_factory=_completion_provider_factory(completion_provider),
-            binding_factory=self._bind,
+            contextual_binding_factory=self._bind,
             event_log_factory=(
-                JsonlSessionEventLog.in_directory(event_log_directory) if event_log_directory is not None else None
+                JsonlSessionEventLog.in_directory(self._event_log_directory)
+                if self._event_log_directory is not None
+                else None
             ),
             journal_factory=self._journal_factory,
             subagent_policy=subagent_policy,
@@ -489,7 +576,35 @@ class _AgentsSdkLocalRuntime:
             callback_timeout=(
                 callback_timeout if callback_timeout is not None else app_config.get_app_settings().callback_timeout
             ),
+            sink=tracing,
+            genai_trace_parents=tracing.trace_parent if tracing is not None else None,
         )
+
+    def _root_agent_description(self, session_id: str) -> str | None:
+        share = self._roots.get(session_id)
+        return share.agent_description if share is not None else None
+
+    def session_inbounds(self, session_id: str) -> LocalSessionInbounds:
+        """The own inbounds of the root Session ``session_id`` (``ctx.session.channels.inbounds``), and its origin,
+        created empty on first use: for a change.
+
+        Kept until the Session is disposed, or, once ``routed`` is set, past the Session's end, until the test hub
+        forgets them (``forget_session_inbounds``) or this runtime closes. A Session reopened from its journal starts
+        with none: they are not saved.
+        """
+        inbounds = self._session_inbounds.get(session_id)
+        if inbounds is None:
+            inbounds = self._session_inbounds[session_id] = LocalSessionInbounds()
+        return inbounds
+
+    def forget_session_inbounds(self, session_id: str) -> None:
+        """Forget the own inbounds of the root Session ``session_id``: for the test hub, once its block ends."""
+        self._session_inbounds.pop(session_id, None)
+
+    def session_inbounds_if_any(self, session_id: str) -> LocalSessionInbounds | None:
+        """The own inbounds of the root Session ``session_id``, as ``session_inbounds()``, or None when it holds none
+        and has changed none: a read that creates nothing."""
+        return self._session_inbounds.get(session_id)
 
     def __deepcopy__(self, memo: dict[int, object]) -> "_AgentsSdkLocalRuntime":
         # Copying an authored Agent must preserve its live application binding.
@@ -507,6 +622,7 @@ class _AgentsSdkLocalRuntime:
         initial_turn: InitialTurn | None = None,
         client_tools: ClientToolRegistry = NO_CLIENT_TOOLS,
         end_idle_tree_on_close: bool = False,
+        session_inbounds: Sequence[StoredSessionInbound] = (),
     ) -> SessionClient:
         """Start a root Session, with ``initial_turn`` as its first Turn when given, and attach a client.
 
@@ -514,10 +630,14 @@ class _AgentsSdkLocalRuntime:
         closes, or until the tree is idle and unattached when ``dispose_idle_trees`` is set. With
         ``end_idle_tree_on_close``, a tree that is idle and unattached once this client closes
         ends before the close returns (see ``end_idle_tree``). ``completion_provider`` answers
-        the model calls of the whole tree, in place of the runtime's own.
+        the model calls of the whole tree, in place of the runtime's own. The Session starts
+        holding ``session_inbounds`` as its own (see ``session_inbounds()``).
         """
         serialized_session_inputs = _validated_session_inputs(assembly, session_inputs)
-        mcp.verify_tree_credentials(assembly.config)
+        # Read before the start, so that a bad value raises before a Session exists.
+        strict = strict_sources.strict_sources()
+        if completion_provider is None:
+            preflight.require_usable_model_keys(assembly.config)
         skill_files = _prepare_skill_files(assembly)
         session_telemetry = telemetry.LocalSessionTelemetry()
         self._starting[session_id] = _RootStart(
@@ -534,6 +654,9 @@ class _AgentsSdkLocalRuntime:
         )
         attachment.hold(session_id)
         client: SessionClient | None = None
+        if session_inbounds:
+            # Before the Session exists: a Tool of its first Turn may add one.
+            self.session_inbounds(session_id).start(session_inbounds)
         try:
             response = await attachment.request(
                 "app_server/session/start",
@@ -542,6 +665,7 @@ class _AgentsSdkLocalRuntime:
                     history=list(history or ()),
                     session_inputs=serialized_session_inputs,
                     initial_turn=initial_turn,
+                    keyed_instructions=list(assembly.start_instructions),
                 ),
                 SessionStartResponse,
             )
@@ -550,6 +674,7 @@ class _AgentsSdkLocalRuntime:
                 client_tools=client_tools,
             )
             await client.adopt_session_snapshot(response.state, response.last_event_id)
+            await strict_sources.raise_if_sources_left_out(response, attachment, strict=strict)
         except BaseException as error:
             try:
                 if client is not None:
@@ -558,6 +683,9 @@ class _AgentsSdkLocalRuntime:
                     await attachment.close()
             except BaseException as cleanup_error:
                 error.add_note(f"Session client cleanup failed: {cleanup_error!r}")
+            if session_inbounds:
+                # No Session holds them.
+                self._session_inbounds.pop(session_id, None)
             raise
         finally:
             self._starting.pop(session_id, None)
@@ -573,6 +701,7 @@ class _AgentsSdkLocalRuntime:
         session_inputs: Mapping[str, contracts.SessionInput] | None = None,
         completion_provider: CompletionProvider | None = None,
         initial_turn: InitialTurn | None = None,
+        session_inbounds: Sequence[StoredSessionInbound] = (),
     ) -> str | None:
         """Start a root Session that runs until it is cancelled or this runtime closes, with no client attached.
 
@@ -592,6 +721,7 @@ class _AgentsSdkLocalRuntime:
             session_inputs=session_inputs,
             completion_provider=completion_provider,
             initial_turn=initial_turn,
+            session_inbounds=session_inbounds,
         )
         self._keep_tree(session_id)
         turns = client.state.turns.items if client.state.turns is not None else []
@@ -622,27 +752,22 @@ class _AgentsSdkLocalRuntime:
             if self._kept_tree_watches.get(root_session_id) is asyncio.current_task():
                 del self._kept_tree_watches[root_session_id]
 
-    async def start_once[T](self, idempotency_key: str, start: Callable[[], Awaitable[T]], *, fingerprint: str) -> T:
+    async def start_once[T](self, idempotency_key: str, start: Callable[[], Awaitable[T]]) -> T:
         """Return what ``start`` returned for ``idempotency_key``, and call ``start`` on first use.
 
-        ``fingerprint`` identifies the start's request. A later call with the key and the same
-        fingerprint returns the first Session; one with another fingerprint raises
-        ``agents.SessionIdempotencyConflictError``. A start that fails or is cancelled frees its key. A caller
-        that stops waiting does not stop the start, which other callers of the key share.
+        A later call with the key returns the first Session, whatever it asks for (ADR 0049). A start
+        that fails or is cancelled frees its key. A caller that stops waiting does not stop the start,
+        which other callers of the key share.
         """
-        claimed = self._starts_by_key.get(idempotency_key)
-        if claimed is not None:
-            claimed_fingerprint, started = claimed
-            if claimed_fingerprint != fingerprint:
-                raise SessionIdempotencyConflictError(idempotency_key=idempotency_key)
-        else:
+        started = self._starts_by_key.get(idempotency_key)
+        if started is None:
             started = asyncio.ensure_future(start())
-            self._starts_by_key[idempotency_key] = (fingerprint, started)
+            self._starts_by_key[idempotency_key] = started
 
             def forget_failed_start(task: asyncio.Future[Any]) -> None:
                 if (task.cancelled() or task.exception() is not None) and self._starts_by_key.get(
-                    idempotency_key, (None, None)
-                )[1] is task:
+                    idempotency_key
+                ) is task:
                     del self._starts_by_key[idempotency_key]
 
             started.add_done_callback(forget_failed_start)
@@ -739,7 +864,10 @@ class _AgentsSdkLocalRuntime:
         except ValueError:
             # The ID cannot name a journal, so no Session is saved under it.
             return False
-        saved = await journal.load()
+        try:
+            saved = await journal.load()
+        except ValueError as error:
+            raise SdkError(f"The saved local Session {session_id!r} cannot be read") from error
         if saved is None:
             return False
         assembly = reassemble()
@@ -751,6 +879,8 @@ class _AgentsSdkLocalRuntime:
             )
         except ValueError as input_error:
             raise SdkError(str(input_error)) from input_error
+        if completion_provider is None:
+            preflight.require_usable_model_keys(assembly.config)
         self._starting[session_id] = _RootStart(
             assembly,
             telemetry.LocalSessionTelemetry(),
@@ -785,6 +915,34 @@ class _AgentsSdkLocalRuntime:
             ]
         except LocalSessionClosedError:
             return []
+
+    def check_mocked_tools(self, session_id: str, mocks: Mapping[str, object]) -> None:
+        """Raise ``SdkError`` when a live Session runs with other mocks than ``mocks``, its handle's.
+
+        A Session keeps the mocks its tree started with, so a handle with other mocks, or none, would
+        call other tools than its agent declares. An ID this runtime does not know raises nothing.
+        """
+
+        try:
+            root_session_id = self.manager.record(session_id).root_session_id
+        except SessionControlPlaneError as error:
+            if error.code != "session_not_found":
+                raise
+            return
+        started_with = self.capability_resolver.mocked_tools_of(root_session_id)
+        if started_with != dict(mocks):
+            other_functions = bool(mocks) and started_with.keys() == dict(mocks).keys()
+            raise SdkError(
+                f"Session {session_id} runs with "
+                + (f"the mocked tools {sorted(started_with)}" if started_with else "no mocked tools")
+                + ", and this handle's agent has "
+                + (
+                    "other functions for them"
+                    if other_functions
+                    else (f"the mocked tools {sorted(mocks)}" if mocks else "none")
+                )
+                + ": a session keeps the mocks it started with. Use the agent that started it"
+            )
 
     def _knows(self, session_id: str) -> bool:
         try:
@@ -998,8 +1156,13 @@ class _AgentsSdkLocalRuntime:
         """The program limits of every Session of this runtime, fixed when it was built."""
         return self._program_policy
 
+    @property
+    def event_log_directory(self) -> Path | None:
+        """Where this runtime writes the event log of each Session, fixed when it was built; ``None`` writes none."""
+        return self._event_log_directory
+
     def open_sessions(self) -> dict[str, list[str]]:
-        """Per open tree that still holds its sandbox for a reason, its Sessions not yet closed.
+        """Per open tree that something still holds, its Sessions not yet closed.
 
         A tree counts while a client holds it, while ``start_kept_session`` keeps it, or while one
         of its Sessions runs a Turn. An idle tree that nothing holds does not count: it is closing
@@ -1024,6 +1187,11 @@ class _AgentsSdkLocalRuntime:
                 *(session_id for session_id in children if self._session_is_open(session_id)),
             ]
         return trees
+
+    def has_sandbox(self, root_session_id: str) -> bool:
+        """Whether the tree of ``root_session_id`` runs in a sandbox; ``False`` for ``NoSandbox``."""
+        share = self._roots.get(root_session_id)
+        return share is not None and share.sandbox.config is not None
 
     def _runs_a_turn(self, session_id: str) -> bool:
         # A failed Session runs nothing more, even with its Turn left open: its tree closes as idle.
@@ -1068,7 +1236,7 @@ class _AgentsSdkLocalRuntime:
         stopping: list[asyncio.Future[str] | asyncio.Future[None] | asyncio.Future[bool]] = [
             *self._disposals.values(),
             *self._kept_tree_watches.values(),
-            *(start for _, start in self._starts_by_key.values() if not start.done()),
+            *(start for start in self._starts_by_key.values() if not start.done()),
             *(reopen for reopen in self._reopens.values() if not reopen.done()),
         ]
         # A task of a closed loop never runs again, so it cannot be cancelled or awaited.
@@ -1119,34 +1287,74 @@ class _AgentsSdkLocalRuntime:
                 raise
             raise public from error
 
-    async def _bind(self, definition: SessionDefinition, root: LocalSessionWorkspace | None) -> LocalSessionBinding:
+    async def _bind(
+        self,
+        definition: SessionDefinition,
+        root: LocalSessionWorkspace | None,
+        context: LocalSessionBindingContext,
+    ) -> LocalSessionBinding:
         owned: list[LocalSessionResource] = []
         session_resources: list[LocalSessionResource] = []
         handlers: Mapping[core_protocol.RuntimeBuiltinToolName, BuiltinToolHandler]
+        # The manager binds each Session under its own ID.
+        session_id = definition.session_id
+        if session_id is None:
+            raise ValueError("Local definition requires a Session identity")
+        # Only a root's Runtime coordinates its sandbox; children borrow it.
+        root_sandbox: SandboxResource | None = None
         if root is None:
-            session_id = definition.session_id
-            if session_id is None:
-                raise ValueError("Local root definition requires a Session identity")
             start = self._starting[session_id]
             assembly, session_telemetry, skill_files = start.assembly, start.telemetry, start.skill_files
             completion_provider_factory = start.completion_provider_factory
-            registrations = assembly.registrations
+            credential_connector_names = assembly.credential_connector_names
+            registrations = _sending_session_calls(
+                assembly.registrations,
+                definition,
+                session_id,
+                _LocalHookSessionSender(self.manager),
+                LocalSessionInboundSender(
+                    self._session_inbounds,
+                    session_id=session_id,
+                    agent_name=assembly.agent_name,
+                    declared=assembly.declared_inbound_ids,
+                    refused=assembly.session_inbounds_refused,
+                ),
+            )
+            # The inbound classes a tool may add, built from the copy of the registry: those imported by now.
+            freeze_registry()
+            # A new Session and a saved one that reopens to continue both open their sandbox here.
+            # Without its package the create fails late: a MistralSandbox after 6 attempts, a minute in.
+            preflight.require_sandbox_package(assembly.sandbox.authored)
+            root_skills = sandbox_skills.RootSkills(skill_files) if skill_files is not None else None
             sandbox = await sandbox_assembly.open_sandbox_resource(
                 assembly.sandbox,
-                bash_max_timeout=BASH_MAX_TIMEOUT,
+                execution=_in_process_sandbox_execution(),
+                bash_max_timeout=agent_bash_max_timeout(definition.agent_config),
+                skills=root_skills.provisioning_step() if root_skills is not None else None,
+                durability=_sandbox_checkpoints(
+                    assembly.sandbox.authored,
+                    tree_subagent_policy(definition.agent_config, self._subagent_policy),
+                    session_id,
+                ),
             )
+            root_sandbox = sandbox
             # Local Sessions stay eager.
+            failure: BaseException | None = None
             try:
                 await sandbox.provision_at_open()
-            except Exception as error:
+            except SandboxProvisioningError as error:
+                # In-process, the agent gets the error that failed the sandbox, as its own code raised it.
+                failure = error.__cause__ or error
                 # A refused create raises Temporal's ApplicationError here; its message says what
                 # to fix, and a served Session ends failed with the same message.
-                refusal = sandbox_create_refusal(error)
-                if refusal is None:
-                    raise
-                raise AgentsError(refusal) from error
+                refusal = sandbox_create_refusal(failure)
+                if refusal is not None:
+                    raise AgentsError(refusal) from failure
+            if failure is not None:
+                # Raised outside the handler, so the error keeps its own context.
+                raise failure
             try:
-                skills = await _serve_root_skills(skill_files, sandbox)
+                skills = await _serve_root_skills(skill_files, root_skills, sandbox)
                 journal = self._journal_factory(session_id)
                 files = (
                     # A saved Session keeps its uploads beside its journal, so a reopen finds them.
@@ -1166,9 +1374,24 @@ class _AgentsSdkLocalRuntime:
             hook_sandbox.bind(sandbox)
             session_skill_host = skills.host
             self._roots[session_id] = _RootShare(
-                hook_sandbox, session_skill_host, sandbox, skill_files, completion_provider_factory, files
+                hook_sandbox,
+                session_skill_host,
+                sandbox,
+                skill_files,
+                completion_provider_factory,
+                files,
+                credential_connector_names,
+                assembly.agent_description,
+                session_inbounds_refused=assembly.session_inbounds_refused,
             )
-            session_resources.extend((sandbox, session_telemetry, _RootShareRelease(self._roots, session_id)))
+            session_resources.extend(
+                (
+                    sandbox,
+                    session_telemetry,
+                    _RootShareRelease(self._roots, session_id),
+                    _SessionInboundsRelease(self._session_inbounds, session_id),
+                )
+            )
             if files is not None:
                 session_resources.append(files)
             definition = definition.with_runtime_sandbox(sandbox=sandbox.config, workdir=sandbox.workspace)
@@ -1187,15 +1410,44 @@ class _AgentsSdkLocalRuntime:
             process_handler = process_composition.handler
         else:
             share = self._roots.get(root.definition.session_id) if root.definition.session_id is not None else None
+            if share is not None and root.definition.session_id == session_id:
+                # A root that reloads after an idle unload binds again over its own sandbox.
+                root_sandbox = share.sandbox
             files = share.files if share is not None else None
             hook_sandbox = share.hook_sandbox if share is not None else contracts.HookSandbox()
             completion_provider_factory = share.completion_provider_factory if share is not None else None
+            # A reload keeps the names of the Session's first bind, even once its parent is disposed.
+            bound_names = (
+                self._credential_connector_names.get(definition.session_id)
+                if definition.session_id is not None
+                else None
+            )
+            credential_connector_names = (
+                bound_names
+                if bound_names is not None
+                else _credential_connector_names(definition, share, context, self._credential_connector_names)
+            )
             definition, session_skill_host = await _serve_child_skills(definition, share)
             registrations = (
                 root.registrations
                 if root.definition.session_id == definition.session_id
-                else self.capability_resolver.build_capability_registrations(
-                    definition, sandbox=hook_sandbox, values=self._session_values(definition, session_resources)
+                else _sending_session_calls(
+                    self.capability_resolver.build_capability_registrations(
+                        definition, sandbox=hook_sandbox, values=self._session_values(definition, session_resources)
+                    ),
+                    definition,
+                    session_id,
+                    _LocalHookSessionSender(self.manager),
+                    # A subagent's Session holds no inbound: its sender refuses each change, first for its tree's
+                    # refusal, as a served Session does.
+                    LocalSessionInboundSender(
+                        None,
+                        session_id=session_id,
+                        # Never read: the sender refuses every change before it builds one.
+                        agent_name="",
+                        declared=(),
+                        refused=share.session_inbounds_refused if share is not None else None,
+                    ),
                 )
             )
             definition = definition.with_runtime_sandbox(
@@ -1228,14 +1480,30 @@ class _AgentsSdkLocalRuntime:
         try:
             slots = self.capability_resolver.build_connector_slots(definition)
             discovery = self.capability_resolver.build_connector_discovery(definition)
-            if slots or discovery is not None:
-                connector_config = build_capability_configuration_from_agent_config(definition.agent_config).connectors
-                if connector_config is None:
-                    raise ValueError("Connector resources require connector configuration")
+            if self.capability_resolver.requires_connector_host(definition, credential_connector_names):
+                connector_config = connectors.runtime_connector_configuration(
+                    build_capability_configuration_from_agent_config(definition.agent_config).connectors,
+                    credential_connector_names,
+                )
                 connector_resource = connectors.AgentsSdkConnectorResource.from_local_environment(
-                    slots, discovery=discovery, configuration=connector_config, http_mcp_host=mcp_host
+                    slots,
+                    discovery=discovery,
+                    configuration=connector_config,
+                    http_mcp_host=mcp_host,
+                    credential_connector_names=credential_connector_names,
+                    session_connectors=(
+                        _LocalSessionConnectors(self.manager, definition.session_id)
+                        if definition.session_id is not None
+                        else None
+                    ),
                 )
                 owned.append(connector_resource)
+            if definition.session_id is not None and definition.session_id not in self._credential_connector_names:
+                # Written once the first bind succeeded; the Session's disposal forgets them.
+                self._credential_connector_names[definition.session_id] = credential_connector_names
+                session_resources.append(
+                    _CredentialNamesRelease(self._credential_connector_names, definition.session_id)
+                )
             return LocalSessionBinding(
                 definition=definition,
                 message_files=files,
@@ -1244,13 +1512,22 @@ class _AgentsSdkLocalRuntime:
                 command_environment=environment,
                 large_output=large_output.policy,
                 filesystem=large_output.filesystem,
-                mcp_host=connector_resource or mcp_host,
-                connector_host=connector_resource,
+                mcp_host=self.capability_resolver.mocked_tools_host(
+                    definition.capability_provider_id, connector_resource or mcp_host
+                ),
+                connector_host=None
+                if connector_resource is None
+                else self.capability_resolver.mocked_connectors_host(
+                    definition.capability_provider_id, connector_resource
+                ),
                 skill_host=session_skill_host,
                 background_process_handler=process_handler,
                 owned_resources=tuple(owned),
                 session_resources=tuple(session_resources),
                 completion_provider_factory=completion_provider_factory,
+                catalogue_fetcher_factory=_catalogue_fetcher_factory(completion_provider_factory is not None),
+                completion_metadata=_completion_metadata(definition, context),
+                sandbox=root_sandbox,
             )
         except BaseException as error:
             for resource in reversed([*session_resources, *owned]):
@@ -1271,8 +1548,104 @@ class _AgentsSdkLocalRuntime:
         return values
 
 
-# The largest program time budget a local runtime accepts.
-_MAX_PROGRAM_TIMEOUT_SECONDS = 4 * 60 * 60
+@dataclass(frozen=True, slots=True)
+class _LocalSessionConnectors:
+    """Reads the connectors a unified search call of a loaded Session searches, from the state its Runtime holds."""
+
+    manager: LocalSessionManager
+    session_id: str
+
+    def __call__(self) -> tuple[connectors.UnifiedSearchConnector, ...] | None:
+        state = self.manager.runtime_state(self.session_id)
+
+        return None if state is None else connectors.session_unified_search_connectors(state)
+
+
+@dataclass(frozen=True, slots=True)
+class _LocalHookSessionSender:
+    """A Hook's calls to its own Session, through the Session API as any client calls it.
+
+    A subagent's Session refuses them.
+    """
+
+    manager: LocalSessionManager
+
+    async def send_context(
+        self, *, session_id: str, turn_id: str, idempotency_key: str, context: list[ContentBlock]
+    ) -> None:
+        # A steer of context only never starts or extends a Turn, so a post-agent Hook cannot loop.
+        await self.manager.request(
+            session_id,
+            "app_server/session/turn/steer",
+            TurnSteerParams(
+                session_id=session_id,
+                expected_turn_id=turn_id,
+                idempotency_key=idempotency_key,
+                context_messages=[ContextMessage(content=context)],
+            ),
+            TurnSteerResponse,
+        )
+
+    async def upsert_instructions(self, *, session_id: str, idempotency_key: str, key: str, content: str) -> None:
+        await self.manager.request(
+            session_id,
+            "app_server/session/instructions/upsert",
+            InstructionsUpsertParams(session_id=session_id, idempotency_key=idempotency_key, key=key, content=content),
+            InstructionsUpsertResponse,
+        )
+
+    async def delete_instructions(self, *, session_id: str, idempotency_key: str, key: str) -> None:
+        await self.manager.request(
+            session_id,
+            "app_server/session/instructions/delete",
+            InstructionsDeleteParams(session_id=session_id, idempotency_key=idempotency_key, key=key),
+            InstructionsDeleteResponse,
+        )
+
+
+def _sending_session_calls(
+    registrations: CapabilityRegistrationRegistry,
+    definition: SessionDefinition,
+    session_id: str,
+    hook_sender: contracts.HookSessionSender,
+    inbound_sender: SessionInboundSender,
+) -> CapabilityRegistrationRegistry:
+    """Let each Tool and Hook of ``definition`` change its Session's own inbounds with ``inbound_sender``, and each
+    Hook call its Session with ``hook_sender``, as on a worker."""
+
+    kinds = {
+        capability.binding_id: capability.kind
+        for capability in definition.capabilities
+        if capability.kind in ("tool", "hook")
+    }
+    return CapabilityRegistrationRegistry(
+        _with_session_senders(
+            registration, session_id, inbound_sender, hook_sender if kinds[reference.id] == "hook" else None
+        )
+        if isinstance(registration, CallableRegistration) and reference.id in kinds
+        else registration
+        for reference, registration in registrations.items()
+    )
+
+
+def _with_session_senders(
+    registration: CallableRegistration,
+    session_id: str,
+    inbound_sender: SessionInboundSender,
+    hook_sender: contracts.HookSessionSender | None,
+) -> CallableRegistration:
+    call = registration.callable
+
+    # A Tool takes its arguments as keywords, a Hook its invocation.
+    async def invoke(*args: object, **kwargs: object) -> object:
+        with (
+            contracts.hook_session_sender(hook_sender) if hook_sender is not None else nullcontext(),
+            session_inbound_sender(inbound_sender, session_id=session_id),
+        ):
+            result = call(*args, **kwargs)
+            return await result if inspect.isawaitable(result) else result
+
+    return CallableRegistration(reference=registration.reference, callable=invoke)
 
 
 def _program_policy(timeout_seconds: float | None) -> ProgramExecutionPolicy:
@@ -1280,12 +1653,12 @@ def _program_policy(timeout_seconds: float | None) -> ProgramExecutionPolicy:
     if timeout_seconds is None:
         return DEFAULT_PROGRAM_EXECUTION_POLICY
     # NaN fails both comparisons, and infinity is above the maximum.
-    if isinstance(timeout_seconds, bool) or not 0 < timeout_seconds <= _MAX_PROGRAM_TIMEOUT_SECONDS:
+    if isinstance(timeout_seconds, bool) or not 0 < timeout_seconds <= MAX_PROGRAM_TIMEOUT_SECONDS:
         raise SdkError(
-            f"program_timeout_seconds must be greater than 0 and at most {_MAX_PROGRAM_TIMEOUT_SECONDS} "
+            f"program_timeout_seconds must be greater than 0 and at most {MAX_PROGRAM_TIMEOUT_SECONDS} "
             f"(4 hours), got {timeout_seconds!r}"
         )
-    return ProgramExecutionPolicy(elapsed_budget_ms=max(1, round(timeout_seconds * 1000)))
+    return DEFAULT_PROGRAM_EXECUTION_POLICY.with_timeout_seconds(timeout_seconds)
 
 
 @dataclass(slots=True)
@@ -1329,10 +1702,22 @@ _ENDED_SESSIONS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, 
 _MAX_ENDED_SESSIONS_PER_LOOP = 10_000
 # How long the exit hook waits for a loop running in a daemon thread to close its runtime.
 _EXIT_CLOSE_TIMEOUT_SECONDS = 10.0
+# The closes that a loop's shutdown or the exit hook runs on runtimes already out of the registry; the
+# lock guards it. A SIGTERM during one ends the process once the last one ends, so the sandboxes go first.
+_FINAL_CLOSES = 0
+# Those of them that run in the main thread, which the SIGTERM handler would interrupt.
+_MAIN_FINAL_CLOSES = 0
+_SIGTERM_WAITING = False
+# Set by the first SIGTERM: the SDK's handler is never set again in this process, so a second SIGTERM
+# ends it at once, even in a program that runs several event loops one after the other, such as pytest.
+_SIGTERM_RECEIVED = False
 
 
 def _process_runtime(
-    *, program_policy: ProgramExecutionPolicy | None = None, journals: SessionJournals | None = None
+    *,
+    program_policy: ProgramExecutionPolicy | None = None,
+    journals: SessionJournals | None = None,
+    event_log_directory: Path | None = None,
 ) -> _AgentsSdkLocalRuntime:
     """Return the local runtime of the running event loop, and start it on first use.
 
@@ -1345,7 +1730,8 @@ def _process_runtime(
     ``program_policy`` starts the runtime with these program limits; a runtime that already runs
     with other limits raises ``SdkError``. Without it, the runtime starts with the defaults.
     ``journals`` starts the runtime saving its root Sessions there, with the same rule: a runtime
-    that already runs with other journals, or none, raises ``SdkError``.
+    that already runs with other journals, or none, raises ``SdkError``. ``event_log_directory``
+    starts it writing each Session's event log there, with the same rule.
     """
 
     loop = asyncio.get_running_loop()
@@ -1373,12 +1759,21 @@ def _process_runtime(
                     "local session, or leave the async with agents.local_runtime() block first to start a "
                     f"runtime with journal_factory={journals!r}"
                 )
+            if event_log_directory is not None and event_log_directory.resolve() != current.runtime.event_log_directory:
+                raise SdkError(
+                    "This event loop's local runtime already runs with "
+                    f"{_event_log_text(current.runtime.event_log_directory)}; set event_log_directory before the "
+                    "loop's first local session, or leave the async with agents.local_runtime() block first to "
+                    f"start a runtime with event_log_directory={str(event_log_directory)!r}"
+                )
             return current.runtime
         runtime = _AgentsSdkLocalRuntime(
             dispose_idle_trees=True,
             program_policy=program_policy or DEFAULT_PROGRAM_EXECUTION_POLICY,
             journal_factory=journals,
+            event_log_directory=event_log_directory,
         )
+        _exit_through_cleanup_on_sigterm()
         released: asyncio.Future[None] = loop.create_future()
         closer = loop.create_task(
             _close_on_loop_shutdown(loop, runtime, released), name="agents-sdk-local-runtime-close"
@@ -1402,14 +1797,19 @@ def _running_process_runtime() -> _AgentsSdkLocalRuntime | None:
 
 
 def _enter_process_runtime(
-    *, program_policy: ProgramExecutionPolicy | None = None, journals: SessionJournals | None = None
+    *,
+    program_policy: ProgramExecutionPolicy | None = None,
+    journals: SessionJournals | None = None,
+    event_log_directory: Path | None = None,
 ) -> _AgentsSdkLocalRuntime:
     """Return the running event loop's local runtime as ``_process_runtime`` does, and count one more
     open ``async with agents.local_runtime()`` block on it.
 
     From then on the runtime closes no idle tree: the outermost block's exit closes them all.
     """
-    runtime = _process_runtime(program_policy=program_policy, journals=journals)
+    runtime = _process_runtime(
+        program_policy=program_policy, journals=journals, event_log_directory=event_log_directory
+    )
     runtime.keep_idle_trees()
     loop = asyncio.get_running_loop()
     with _PROCESS_RUNTIMES_LOCK:
@@ -1440,9 +1840,10 @@ async def _close_process_runtime() -> None:
             return
         # Listed before the runtime leaves the registry, so a failing listing leaves it whole.
         sessions = current.runtime.session_roots()
-        del _PROCESS_RUNTIMES[loop]
         entry = (loop, current)
+        # Listed as closing before it leaves the registry: the SIGTERM handler reads both without the lock.
         _CLOSING_RUNTIMES.append(entry)
+        del _PROCESS_RUNTIMES[loop]
         # Remembered before the close starts: a read while it runs starts no runtime, or a new one, and
         # must already refuse these Sessions as ended rather than not found. A Session that a caller
         # holding this runtime starts from here on is not remembered: a read of it is not found.
@@ -1452,21 +1853,27 @@ async def _close_process_runtime() -> None:
     # exit hook still finds it in ``_CLOSING_RUNTIMES``, so loop shutdown and process exit close it.
     # A cancel of the block's exit (a second Ctrl-C, a timeout, a failing TaskGroup sibling) must not
     # stop the close partway: the close runs in its own task and is awaited to the end, then the cancel
-    # goes on.
+    # goes on. A SIGTERM waits for it too, as for a loop shutdown's close: its SystemExit would make
+    # ``asyncio.run`` cancel the close's task. Once the runtime left ``_CLOSING_RUNTIMES``, the end of
+    # ``_final_close`` sends that SIGTERM again, as after a loop shutdown's close.
     closing = asyncio.ensure_future(current.runtime.close())
     cancel: asyncio.CancelledError | None = None
     try:
-        while not closing.done():
+        with _final_close():
             try:
-                await asyncio.wait((closing,))
-            except asyncio.CancelledError as error:
-                cancel = error
+                while not closing.done():
+                    try:
+                        await asyncio.wait((closing,))
+                    except asyncio.CancelledError as error:
+                        cancel = error
+            finally:
+                with _PROCESS_RUNTIMES_LOCK:
+                    # The exit hook, or a reset after fork, may have taken it already.
+                    _CLOSING_RUNTIMES[:] = [other for other in _CLOSING_RUNTIMES if other is not entry]
     finally:
-        with _PROCESS_RUNTIMES_LOCK:
-            # The exit hook, or a reset after fork, may have taken it already.
-            _CLOSING_RUNTIMES[:] = [other for other in _CLOSING_RUNTIMES if other is not entry]
         if not current.released.done():
             current.released.set_result(None)
+        _restore_sigterm_when_no_runtime()
     if cancel is not None:
         # The cancel goes on; an error of the close is kept as its cause.
         raise cancel from (None if closing.cancelled() else closing.exception())
@@ -1524,6 +1931,14 @@ def _journals_text(journals: SessionJournals | None) -> str:
     return "no journal_factory, so its sessions are not saved" if journals is None else f"journal_factory={journals!r}"
 
 
+def _event_log_text(directory: Path | None) -> str:
+    return (
+        "no event_log_directory, so it writes no event log"
+        if directory is None
+        else (f"event_log_directory={str(directory)!r}")
+    )
+
+
 def _timeout_seconds(policy: ProgramExecutionPolicy) -> float:
     return policy.elapsed_budget_ms / 1000
 
@@ -1538,34 +1953,38 @@ async def _close_on_loop_shutdown(
     try:
         await released
     except asyncio.CancelledError:
-        with _PROCESS_RUNTIMES_LOCK:
-            current = _PROCESS_RUNTIMES.get(loop)
-            if current is not None and current.runtime is runtime:
-                del _PROCESS_RUNTIMES[loop]
-        _warn_about_open_sessions(runtime)
-        _warn_about_stopped_subagents(runtime)
-        await _close_quietly(runtime)
+        with _final_close():
+            with _PROCESS_RUNTIMES_LOCK:
+                current = _PROCESS_RUNTIMES.get(loop)
+                if current is not None and current.runtime is runtime:
+                    del _PROCESS_RUNTIMES[loop]
+            _warn_about_open_sessions(runtime)
+            _warn_about_stopped_subagents(runtime)
+            await _close_quietly(runtime)
+        _restore_sigterm_when_no_runtime()
         raise
 
 
 def _warn_about_open_sessions(runtime: _AgentsSdkLocalRuntime) -> None:
     # A session left open, with a client or from `agent.start_session()`, or one still running a
-    # turn nobody waits for, keeps its tree's sandbox until the loop shuts down.
+    # turn nobody waits for, stays open, with its tree's sandbox if it has one, until the loop shuts down.
     try:
         trees = runtime.open_sessions()
+        in_sandbox = sum(len(tree) for root_session_id, tree in trees.items() if runtime.has_sandbox(root_session_id))
     except Exception:
         logger.exception("agents_sdk_local_runtime_sessions_unreadable")
         return
     if not trees:
         return
     session_ids = [session_id for tree in trees.values() for session_id in tree]
+    sandboxes = f" ({in_sandbox} with a sandbox)" if in_sandbox else ""
     logger.warning(
         "agents_sdk_local_runtime_closed_open_sessions",
         open_trees=len(trees),
         root_session_ids=list(trees),
         session_ids=session_ids,
-        detail=f"the event loop shut down while {len(session_ids)} session(s) still had a sandbox, because a client "
-        "or `agent.start_session()` held them or a turn still ran, so they were closed with it: "
+        detail=f"the event loop shut down while {len(session_ids)} session(s) were still open{sandboxes}, because a "
+        "client or `agent.start_session()` held them or a turn still ran, so they were closed with it: "
         f"{', '.join(session_ids)}. Cancel each root session when you are done with it, with "
         "`await session.cancel()`, which ends its subagents too, and close each session client you opened",
     )
@@ -1617,10 +2036,22 @@ def _reset_after_fork() -> None:
     _PROCESS_RUNTIMES.clear()
     _CLOSING_RUNTIMES.clear()
     _ENDED_SESSIONS.clear()
+    global _FINAL_CLOSES, _MAIN_FINAL_CLOSES, _SIGTERM_WAITING, _SIGTERM_RECEIVED
+    _FINAL_CLOSES = 0
+    _MAIN_FINAL_CLOSES = 0
+    _SIGTERM_WAITING = False
+    _SIGTERM_RECEIVED = False
+    # The child holds no runtime, so a SIGTERM handler that the SDK set ends it as before.
+    _restore_sigterm_when_no_runtime()
 
 
 def _close_process_runtimes_at_exit() -> None:
     # A loop that is never shut down, such as a notebook's, still holds its runtime at exit.
+    with _final_close():
+        _close_runtimes_at_exit()
+
+
+def _close_runtimes_at_exit() -> None:
     with _PROCESS_RUNTIMES_LOCK:
         runtimes = [*_PROCESS_RUNTIMES.items(), *_CLOSING_RUNTIMES]
         _PROCESS_RUNTIMES.clear()
@@ -1661,6 +2092,173 @@ def _close_on_running_loop_at_exit(loop: asyncio.AbstractEventLoop, current: _Lo
 async def _cancel_closer(closer: asyncio.Task[None]) -> None:
     closer.cancel()
     await asyncio.gather(closer, return_exceptions=True)
+
+
+def _exit_through_cleanup_on_sigterm() -> None:
+    """Make SIGTERM exit the process with ``SystemExit``, as Ctrl-C does with ``KeyboardInterrupt``,
+    so the loop's shutdown and the exit hook close the local Sessions and remove their sandboxes.
+
+    SIGTERM's default action (``kill``, ``pkill``, a container or CI stop) ends the process at once:
+    no ``finally``, no loop shutdown, no ``atexit``, and each ``LocalDockerSandbox`` container keeps
+    running. Only from the main thread, which alone can set a handler, and only while SIGTERM has its
+    default action: a program, or the ``agents`` CLI, that handles SIGTERM itself keeps its handler.
+    Once the main thread holds no local runtime, ``_restore_sigterm_when_no_runtime`` gives SIGTERM its
+    default action back. Once a SIGTERM was received, the handler is never set again: a second one ends the
+    process at once.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        return
+    if _SIGTERM_RECEIVED:
+        return
+    if signal.getsignal(signal.SIGTERM) is not signal.SIG_DFL:
+        return
+    signal.signal(signal.SIGTERM, _exit_on_sigterm)
+
+
+def _restore_sigterm_when_no_runtime() -> None:
+    """Give SIGTERM its default action back when no local runtime of the main thread is open or
+    closing, if the SDK set the handler: code that runs after the main thread's last runtime closed,
+    and a forked child, end on SIGTERM at once, as before. So does a runtime that another thread
+    still runs: a ``SystemExit`` in the main thread would wait for that thread to end."""
+    if threading.current_thread() is not threading.main_thread():
+        return
+    if _main_thread_runtime_left():
+        return
+    if signal.getsignal(signal.SIGTERM) is _exit_on_sigterm:
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+
+
+def _main_thread_runtime_left() -> bool:
+    main = threading.main_thread()
+    return (
+        any(not loop.is_closed() and current.thread is main for loop, current in list(_PROCESS_RUNTIMES.items()))
+        or any(current.thread is main for _, current in list(_CLOSING_RUNTIMES))
+        or _MAIN_FINAL_CLOSES > 0
+    )
+
+
+def _local_runtime_left() -> bool:
+    # Without the lock: the SIGTERM handler calls it in the main thread, which may hold the lock already.
+    # The registry changes keep a runtime listed in one of these until its close ends.
+    return _local_runtime_open() or _FINAL_CLOSES > 0
+
+
+def _local_runtime_open() -> bool:
+    # A runtime in the registry or closing by a block's exit, not one that a final close closes.
+    return any(not loop.is_closed() for loop in list(_PROCESS_RUNTIMES)) or bool(_CLOSING_RUNTIMES)
+
+
+def _sigterm_waits_for_a_close() -> bool:
+    # A SIGTERM waits for the final closes when one runs in the main thread, which a SystemExit would
+    # stop partway, or when no other runtime is open: the process then ends by the signal after them.
+    # With a runtime open and the closes in other threads, it exits through the cleanup at once, which
+    # closes that runtime; the process still waits for the other threads, and their closes, as it exits.
+    return _MAIN_FINAL_CLOSES > 0 or (_FINAL_CLOSES > 0 and not _local_runtime_open())
+
+
+@contextmanager
+def _final_close() -> Iterator[None]:
+    """Count a close that a loop's shutdown or the exit hook runs on a runtime already out of the
+    registry. A SIGTERM that ``_sigterm_waits_for_a_close`` holds waits, with the SDK's handler set, and
+    the last one to end sends it again, from any thread: the handler, in the main thread, then exits
+    through the cleanup that closes the main thread's runtimes, or ends the process by the signal when
+    none is left."""
+    global _FINAL_CLOSES, _MAIN_FINAL_CLOSES, _SIGTERM_WAITING
+    in_main = threading.current_thread() is threading.main_thread()
+    with _PROCESS_RUNTIMES_LOCK:
+        # The main thread's count first: a SIGTERM between the two already waits for this close.
+        if in_main:
+            _MAIN_FINAL_CLOSES += 1
+        _FINAL_CLOSES += 1
+    try:
+        yield
+    finally:
+        with _PROCESS_RUNTIMES_LOCK:
+            _FINAL_CLOSES -= 1
+            if in_main:
+                _MAIN_FINAL_CLOSES -= 1
+            last = _FINAL_CLOSES == 0
+        if last and _SIGTERM_WAITING:
+            _SIGTERM_WAITING = False
+            # The handler is still set, so the signal reaches the main thread even when this close ran
+            # in another thread, and whether or not the main thread runs an event loop at that moment.
+            os.kill(os.getpid(), signal.SIGTERM)
+
+
+def _exit_on_sigterm(signum: int, frame: object) -> None:
+    """End the process through the local runtimes' cleanup, or by the signal when none is left.
+
+    The last runtime may have closed in a thread other than the main one, which cannot give SIGTERM
+    its default action back: the handler then does what the default action does. While a loop's
+    shutdown or the exit hook closes the last runtimes, that action waits until they are closed; so
+    does the exit while such a close runs in the main thread. While it waits, the handler stays set:
+    the last close sends the signal again, and a second SIGTERM meanwhile ends the process at once.
+
+    While the main thread runs its event loop, ``SystemExit`` is raised by the loop between two of its
+    callbacks, as asyncio does for Ctrl-C: each task then waits at an ``await``. Raised inside a task's
+    step instead, it can break that task's own cleanup, whose error then replaces the exit status.
+    ``asyncio.run`` then cancels each task, and the loop's shutdown closes the runtime's Sessions.
+    """
+    del frame
+    global _SIGTERM_WAITING, _SIGTERM_RECEIVED
+    _SIGTERM_RECEIVED = True
+    if _SIGTERM_WAITING:
+        # A second SIGTERM while the closes that the first one waits for run: the default action.
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        os.kill(os.getpid(), signum)
+        return
+    # A second SIGTERM while the Sessions close ends the process at once, as a second Ctrl-C does. Only
+    # while the handler is still the SDK's: a program handler that chains to it keeps its place.
+    ours = signal.getsignal(signal.SIGTERM) is _exit_on_sigterm
+    if ours:
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    if _sigterm_waits_for_a_close():
+        # A SystemExit now would stop a close partway: the last close to end sends the signal again.
+        # Set before the check below: a close ending in another thread meanwhile sees it and sends it.
+        _SIGTERM_WAITING = True
+        if _sigterm_waits_for_a_close():
+            if ours:
+                # Set again, so that signal comes back here in the main thread, even from another thread.
+                signal.signal(signal.SIGTERM, _exit_on_sigterm)
+            return
+        _SIGTERM_WAITING = False
+    if not _local_runtime_left():
+        # The default action, also under a program handler that chains to this one: sent to that
+        # handler again, the signal would come back here without end.
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        os.kill(os.getpid(), signum)
+        return
+    # 143, the status a shell reports for a process that SIGTERM ended.
+    exit_status = 128 + signum
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        raise SystemExit(exit_status) from None
+    loop.call_soon_threadsafe(_raise_system_exit, loop, exit_status, True)
+
+
+def _raise_system_exit(loop: asyncio.AbstractEventLoop, exit_status: int, first: bool) -> None:
+    """Raise the SIGTERM's ``SystemExit`` from the loop, once that cannot stop the loop's shutdown.
+
+    The first call waits one turn of the loop: a task that ended in the turn the signal landed in, such
+    as ``asyncio.run``'s main coroutine, has queued its done callbacks after this one, and the one that
+    ``run_until_complete`` waits for stops the loop. A ``SystemExit`` before it would leave that
+    callback queued, to stop the shutdown's own ``run_until_complete`` before the runtime is closed.
+    Once the shutdown cancelled the runtime's closer, it waits for the closer to start its close, which
+    then sends the signal again when it ends, as for a SIGTERM during a close.
+    """
+    global _SIGTERM_WAITING
+    if _MAIN_FINAL_CLOSES > 0:
+        _SIGTERM_WAITING = True
+        if signal.getsignal(signal.SIGTERM) is signal.SIG_DFL:
+            # The handler gave SIGTERM its default action back; the last close sends it again, here.
+            signal.signal(signal.SIGTERM, _exit_on_sigterm)
+        return
+    current = _PROCESS_RUNTIMES.get(loop)
+    if first or (current is not None and current.closer.cancelling() and not current.closer.done()):
+        loop.call_soon(_raise_system_exit, loop, exit_status, False)
+        return
+    raise SystemExit(exit_status)
 
 
 def _register_exit_close() -> None:
@@ -1707,14 +2305,58 @@ def _prepare_skill_files(assembly: assemble.AgentAssembly) -> sandbox_skills.San
 
 
 async def _serve_root_skills(
-    files: sandbox_skills.SandboxSkillFiles | None, sandbox: WorkflowSandboxResource
+    files: sandbox_skills.SandboxSkillFiles | None,
+    root: sandbox_skills.RootSkills | None,
+    sandbox: SandboxResource,
 ) -> _ServedSkills:
-    if files is None:
+    # The sandbox's skills provisioning step wrote the files and holds their catalog.
+    if files is None or root is None:
         return _ServedSkills(catalog=[], host=None)
-    catalog = await files.provision(sandbox)
+    catalog = root.catalog
     return _ServedSkills(
         catalog=catalog,
         host=sandbox_skills.SandboxSkillHost(sandbox, resolver=files.resolver, catalog=catalog, writer=sandbox),
+    )
+
+
+def _completion_metadata(definition: SessionDefinition, context: LocalSessionBindingContext) -> dict[str, str] | None:
+    """The Session ids a deployed worker puts on each model call, so usage is attributed to this Session too.
+
+    Telemetry off drops them, as it drops the worker's attribution.
+    """
+    if definition.session_id is None or not app_config.get_app_settings().telemetry_enabled:
+        return None
+    return completion_attribution.completion_attribution(
+        session_id=definition.session_id,
+        principal=None,
+        parent_session_id=context.parent_session_id,
+    ).metadata
+
+
+def _credential_connector_names(
+    definition: SessionDefinition,
+    share: _RootShare | None,
+    context: LocalSessionBindingContext,
+    bound: Mapping[str, tuple[str, ...]],
+) -> tuple[str, ...]:
+    """The credential connectors a Session bound in its root's workspace may sign in to.
+
+    A root reloading in its own workspace keeps the root's names. A child applies its parent's
+    policy, as a deployed worker does for each layer, to its parent's own names. The policy is the
+    parent's definition its spawn was prepared under, so a pending spawn keeps its restrictions
+    after the root's settings change. A child whose ancestry or parent is unknown offers no new
+    sign-in; its Git bindings and existing credentials are untouched.
+    """
+
+    if context.parent_session_id is None:
+        return share.credential_connector_names if share is not None else ()
+    parent_names = bound.get(context.parent_session_id)
+    if context.lineage is None or context.parent_definition is None or parent_names is None:
+        return ()
+    return assemble.child_credential_connector_names(
+        context.parent_definition.agent_config.connectors,
+        parent_names,
+        cleared=definition.agent_config.connectors is None,
     )
 
 
@@ -1770,3 +2412,28 @@ _SKILL_FILE_RESOLVER = sandbox_skills.SkillFileResolver(
 
 
 __all__: list[str] = []
+
+
+def _sandbox_checkpoints(
+    authored: contracts.Sandbox, subagent_policy: SubagentPolicy | None, session_id: str
+) -> SandboxCheckpoints | None:
+    """A Blokhus sandbox restores its latest checkpoint when lost, as on a worker, and for the same trees."""
+    # The coordinator sees only direct children, so a deeper tree could write while it checkpoints.
+    if not authored._checkpoints_by_default or (subagent_policy is not None and subagent_policy.children_can_spawn):
+        return None
+    return SandboxCheckpoints.from_continuation(None, session_id=session_id)
+
+
+def _in_process_sandbox_execution() -> InProcessSandboxExecution:
+    """Retry a sandbox call as the Workflows SDK retries an activity run outside a Workflow."""
+    from mistralai.workflows.core.config.config import config  # noqa: PLC0415
+
+    worker = config.worker
+    backoff = (
+        worker.local_retry_backoff_coefficient
+        if worker.local_retry_backoff_coefficient is not None
+        else worker.retry_policy_backoff_coefficient
+    )
+    return InProcessSandboxExecution(
+        InProcessRetry(attempts=worker.retry_policy_max_attempts, backoff_multiplier=backoff)
+    )

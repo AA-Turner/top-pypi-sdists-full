@@ -1,6 +1,8 @@
+import multiprocessing
 import os
 import shutil
 import subprocess
+from concurrent import futures
 from tempfile import NamedTemporaryFile
 
 from django.contrib.staticfiles import finders
@@ -24,7 +26,10 @@ class Compiler:
     def compilers(self):
         return [to_class(compiler) for compiler in settings.COMPILERS]
 
-    def compile(self, paths, compiler_options={}, force=False):
+    def compile(self, paths, compiler_options=None, force=False):
+        if compiler_options is None:
+            compiler_options = {}
+
         def _compile(input_path):
             for compiler in self.compilers:
                 compiler = compiler(verbose=self.verbose, storage=self.storage)
@@ -45,19 +50,13 @@ class Compiler:
                     )
 
                     return compiler.output_path(input_path, compiler.output_extension)
-            else:
-                return input_path
 
-        try:
-            import multiprocessing  # noqa: PLC0415
-            from concurrent import futures  # noqa: PLC0415
-        except ImportError:
-            return list(map(_compile, paths))
-        else:
-            with futures.ThreadPoolExecutor(
-                max_workers=multiprocessing.cpu_count()
-            ) as executor:
-                return list(executor.map(_compile, paths))
+            return input_path
+
+        with futures.ThreadPoolExecutor(
+            max_workers=multiprocessing.cpu_count()
+        ) as executor:
+            return list(executor.map(_compile, paths))
 
 
 class CompilerBase:
@@ -65,7 +64,7 @@ class CompilerBase:
         self.verbose = verbose
         self.storage = storage
 
-    def match_file(self, filename):
+    def match_file(self, path):
         raise NotImplementedError
 
     def compile_file(self, infile, outfile, outdated=False, force=False):
@@ -108,8 +107,9 @@ class SubProcessCompiler(CompilerBase):
         The only thing weird here is that any incoming command arg item may
         itself be a tuple. This allows compiler implementations to look clean
         while supporting historical string config settings and maintaining
-        backwards compatibility. Thus, we flatten one layer deep.
-         ((env, foocomp), infile, (-arg,)) -> (env, foocomp, infile, -arg)
+        backwards compatibility. Thus, we flatten one layer deep::
+
+            ((env, foocomp), infile, (-arg,)) -> (env, foocomp, infile, -arg)
         """
         argument_list = []
         for flattening_arg in command:

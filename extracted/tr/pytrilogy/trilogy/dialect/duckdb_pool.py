@@ -106,7 +106,8 @@ _READ_APIS = frozenset(
     }
 )
 
-_lock = threading.Lock()
+# Reentrant: GC can finalize a pooled connection (-> _release) while connect holds it.
+_lock = threading.RLock()
 _idle: list["_Instance"] = []
 # Instances inherited across a fork are never touched again: their threads
 # did not survive it, so neither using nor closing them is safe.
@@ -190,7 +191,8 @@ class _PooledCursor(CursorWrapper):
         super().executemany(statement, parameters, context)
 
     def __getattr__(self, name: str) -> Any:
-        return getattr(self._pooled, name)
+        # what the cursor lacks, the connection's instance answers, noted
+        return self._pooled.__getattr__(name)
 
 
 class PooledConnection(ConnectionWrapper):

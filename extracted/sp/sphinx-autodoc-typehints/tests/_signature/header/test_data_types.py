@@ -150,6 +150,38 @@ def test_header_type_of_an_attribute_a_base_annotates(build_text: BuildText, own
     assert f"{owner}.engine: Engine[str]" in text.splitlines()
 
 
+@mark.parametrize(
+    ("returns", "expected"),
+    [
+        param("T", "property Child.value: int", id="type-variable"),
+        param("Pair", "property Child.value: tuple[int, int]", id="generic-alias"),
+    ],
+)
+def test_header_type_binds_a_property_returning_a_module_level_name(
+    make_module: MakeModule, build_text: BuildText, returns: str, expected: str
+) -> None:
+    # evaluated eagerly, the getter's return reads as written with a module-level name, which the binding still reaches
+    make_module(
+        "legacy_generic_header",
+        dedent(f"""\
+            from typing import Generic, TypeVar
+
+            T = TypeVar("T")
+            Pair = tuple[T, T]
+
+            class Base(Generic[T]):
+                @property
+                def value(self) -> {returns}:
+                    '''The value.'''
+
+            class Child(Base[int]):
+                pass
+        """),
+    )
+
+    assert build_text(".. autoproperty:: legacy_generic_header.Child.value").splitlines()[0] == expected
+
+
 @mark.skipif(version_info < (3, 14), reason="annotations evaluate lazily from Python 3.14")
 def test_header_type_reads_a_lazy_annotation_as_guarded(  # pragma: >=3.14 cover
     make_module: MakeModule, build_text: BuildText
@@ -201,6 +233,50 @@ def test_header_type_reads_a_lazy_annotation_as_guarded(  # pragma: >=3.14 cover
 def test_header_type_links_its_names(build_doctree: BuildDoctree, rst: str, expected: list[str]) -> None:
     signature = list(build_doctree(rst).findall(addnodes.desc_signature))[-1]
     assert [ref["reftarget"] for ref in signature.findall(addnodes.pending_xref)] == expected
+
+
+@mark.parametrize("descriptor", ["property", "cached_property"])
+@mark.sphinx("dummy")
+def test_wrapped_property_header_links_the_getters_return_type(
+    make_module: MakeModule, build_doctree: BuildDoctree, descriptor: str
+) -> None:
+    make_module(
+        "header_decorator",
+        dedent("""\
+            from functools import wraps
+
+            def decorate(getter):
+                @wraps(getter)
+                def wrapper(*args, **kwargs):
+                    return getter(*args, **kwargs)
+
+                return wrapper
+        """),
+    )
+    make_module("wrapped_header_types", "class Result: pass\n")
+    make_module(
+        "wrapped_header",
+        dedent(f"""\
+            from __future__ import annotations
+
+            from functools import cached_property
+
+            from header_decorator import decorate
+            from wrapped_header_types import Result
+
+            class Service:
+                @{descriptor}
+                @decorate
+                def results(self) -> list[Result]:
+                    return []
+        """),
+    )
+
+    signature = next(build_doctree(".. autoproperty:: wrapped_header.Service.results").findall(addnodes.desc_signature))
+    assert [ref["reftarget"] for ref in signature.findall(addnodes.pending_xref)] == [
+        "list",
+        "wrapped_header_types.Result",
+    ]
 
 
 @mark.sphinx("dummy")

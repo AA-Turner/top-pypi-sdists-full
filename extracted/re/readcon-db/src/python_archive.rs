@@ -407,6 +407,19 @@ impl PyArchiveReader {
             .ok_or_else(|| PyKeyError::new_err(format!("no trajectory {traj_id}")))
     }
 
+    /// Metadata dict the writer set on ``traj_id`` (for example a run
+    /// summary), or ``None``. Raises ``KeyError`` for an unknown id.
+    fn trajectory_metadata(&self, py: Python<'_>, traj_id: u64) -> PyResult<Option<Py<PyAny>>> {
+        let corpus = self.corpus()?;
+        let meta = corpus
+            .traj_meta(traj_id)
+            .map_err(|e| self.archive_err(e))?
+            .ok_or_else(|| PyKeyError::new_err(format!("no trajectory {traj_id}")))?;
+        meta.metadata
+            .map(|v| crate::python::json_to_py(py, &v))
+            .transpose()
+    }
+
     fn __contains__(&self, key: (u64, u32)) -> PyResult<bool> {
         self.corpus()?;
         Ok(self

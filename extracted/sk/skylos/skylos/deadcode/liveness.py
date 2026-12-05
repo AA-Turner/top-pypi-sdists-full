@@ -465,35 +465,31 @@ def _python_files(root: Path, files: Iterable[str | Path] | None) -> list[Path]:
         return explicit_files
     if not root.exists():
         return []
+    return [path for path in _walk_liveness_files(root) if path.match("*.py")]
+
+
+def _walk_liveness_files(root: Path):
     ignored = {".git", ".venv", "venv", "__pycache__"}
-    python_files: list[Path] = []
-    for path in root.rglob("*.py"):
-        if _path_has_ignored_part(path, ignored):
-            continue
-        python_files.append(path)
-    return python_files
-
-
-def _path_has_ignored_part(path: Path, ignored: set[str]) -> bool:
-    for part in path.parts:
-        if part in ignored:
-            return True
-    return False
+    if ignored.intersection(root.parts):
+        return
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        dirnames[:] = [name for name in dirnames if name not in ignored]
+        base = Path(dirpath)
+        for filename in filenames:
+            yield base / filename
 
 
 def _read_public_docs(root: Path) -> str:
     if not root.exists() or not root.is_dir():
         return ""
-
-    ignored = {".git", ".venv", "venv", "__pycache__"}
     parts: list[str] = []
     seen_bytes = 0
-    for path in root.rglob("*"):
-        if not path.is_file() or _path_has_ignored_part(path, ignored):
-            continue
+    for path in _walk_liveness_files(root):
         if path.suffix.lower() not in DOC_EXTS and path.stem.upper() not in DOC_NAMES:
             continue
         try:
+            if not path.is_file():
+                continue
             size = path.stat().st_size
         except OSError:
             continue
@@ -747,9 +743,13 @@ def _sphinx_documented_method_keys(
     by_method: dict[str, set[tuple[str, str]]],
 ) -> set[tuple[str, str]]:
     referenced: set[tuple[str, str]] = set()
-    role_targets = [
+    if ":meth:`" not in text:
+        return referenced
+    role_targets = {
         match.group(1) for match in re.finditer(r"(?=:meth:`([^`]*)`)", text)
-    ]
+    }
+    if not role_targets:
+        return referenced
     for method_name, keys in by_method.items():
         if any(target.endswith(method_name) for target in role_targets):
             referenced.update(keys)

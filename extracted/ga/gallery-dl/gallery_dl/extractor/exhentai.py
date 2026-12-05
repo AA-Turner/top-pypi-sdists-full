@@ -217,8 +217,10 @@ class ExhentaiGalleryExtractor(ExhentaiExtractor):
             if self.limits:
                 self._limits_check(data)
             if "/fullimg" in url:
+                data["original"] = True
                 data["_http_validate"] = self._validate_response
             else:
+                data["original"] = (";xres=org" in url)
                 data["_http_validate"] = None
             data["_http_signature"] = self._validate_signature
             yield Message.Url, url, data

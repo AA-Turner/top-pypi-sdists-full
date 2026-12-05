@@ -26,6 +26,14 @@ else:
 # A value with no TOML representation, for rejection tests.
 _OPAQUE: Any = object()
 
+
+class _UnserializableInt(int):
+    @override
+    def __str__(self) -> str:
+        msg = "conversion failed"
+        raise ValueError(msg)
+
+
 # ---------------------------------------------------------------------------
 # Scalar set/get/del
 # ---------------------------------------------------------------------------
@@ -58,13 +66,7 @@ _OPAQUE: Any = object()
 def test_failed_inline_conversion_keeps_structural_binding(
     source: str, shape: str
 ) -> None:
-    class UnserializableInt(int):
-        @override
-        def __str__(self) -> str:
-            msg = "conversion failed"
-            raise ValueError(msg)
-
-    bad = UnserializableInt(2)
+    bad = _UnserializableInt(2)
     value = {"scalar": bad, "array": [bad], "table": {"x": bad}}[shape]
     doc = tomlrt.loads(source)
     held = doc["target"]
@@ -72,6 +74,18 @@ def test_failed_inline_conversion_keeps_structural_binding(
         doc["target"] = value
     assert doc["target"] is held
     assert tomlrt.dumps(doc) == source
+
+
+def test_failed_extend_does_not_make_the_receiver_a_stored_ancestor() -> None:
+    target, held = Array(), Array()
+    with pytest.raises(ValueError, match="conversion failed"):
+        target.extend([held, _UnserializableInt(2)])
+    held.append(target)
+    assert held.array(0) is target
+    target.append(7)
+    out = tomlrt.dumps({"held": held})
+    assert out == "held = [[7]]\n"
+    assert _reparses(out) == {"held": [[7]]}
 
 
 def test_replace_scalar_preserves_surrounding_format() -> None:
@@ -8159,15 +8173,15 @@ def test_inline_delete_head_migrates_above_comment_to_new_head() -> None:
     """)
 
 
-def test_inline_delete_dotted_prefix_removes_all_subentries() -> None:
-    doc = tomlrt.loads("obj = { a.b = 1, a.c = 2, d = 3 }\n")
+def test_inline_delete_scattered_dotted_prefix_after_an_earlier_deletion() -> None:
+    retained = ", ".join(f"k{i} = {i}" for i in range(12))
+    doc = tomlrt.loads(f"obj = {{ before = 0, a.b = 1, {retained}, a.c = 2 }}\n")
     obj = doc.table("obj")
+    del obj["before"]
     del obj["a"]
-    assert "a" not in obj
-    assert obj["d"] == 3
     out = tomlrt.dumps(doc)
-    assert out == "obj = { d = 3 }\n"
-    assert tomlrt.loads(out).table("obj").to_dict() == {"d": 3}
+    assert out == f"obj = {{ {retained} }}\n"
+    assert _reparses(out) == doc.to_dict()
 
 
 @pytest.mark.parametrize(
@@ -11168,6 +11182,34 @@ def test_sort_groups_all_mixed_leaves_before_their_structural_content() -> None:
     assert _reparses(out) == doc.to_dict()
 
 
+def test_sort_keeps_pure_and_mixed_peer_spacing_separate() -> None:
+    doc = tomlrt.loads(
+        td("""
+        [t]
+        mixed.value = 1
+
+        leaf = 2
+        [t.section]
+
+        # mixed child
+        [t.mixed.child]
+        """)
+    )
+    doc.table("t").sort()
+    out = tomlrt.dumps(doc)
+    assert out == td("""
+        [t]
+
+        leaf = 2
+        mixed.value = 1
+
+        # mixed child
+        [t.mixed.child]
+        [t.section]
+        """)
+    assert _reparses(out) == doc.to_dict()
+
+
 def test_sort_groups_mixed_parts_when_parent_header_is_already_first() -> None:
     doc = tomlrt.loads(
         td("""
@@ -11757,8 +11799,35 @@ def test_aot_pop_negative_out_of_range() -> None:
 
 def test_aot_delitem_out_of_range() -> None:
     doc = tomlrt.loads("[[a]]\nx = 1\n")
-    with pytest.raises(IndexError, match="out of range"):
+    with pytest.raises(IndexError, match="list assignment index out of range"):
         del doc.aot("a")[99]
+
+
+def test_aot_setitem_out_of_range_matches_list_error() -> None:
+    doc = tomlrt.loads("[[a]]\nx = 1\n")
+    bad: Any = "not a mapping"
+    for aot in (doc.aot("a"), AoT([{"x": 1}])):
+        with pytest.raises(IndexError, match="list assignment index out of range"):
+            aot[99] = bad
+
+
+def test_aot_slice_assignment_normalizes_slice_once() -> None:
+    class _StatefulStep:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def __index__(self) -> int:
+            self.calls += 1
+            return 1 if self.calls == 1 else 2
+
+    doc = tomlrt.loads("[[a]]\nx = 1\n\n[[a]]\nx = 2\n")
+    step = _StatefulStep()
+    doc.aot("a")[slice(0, 2, step)] = [{"x": 10}]
+    assert step.calls == 1
+    assert tomlrt.dumps(doc) == td("""
+        [[a]]
+        x = 10
+    """)
 
 
 def test_aot_self_assign_is_noop() -> None:

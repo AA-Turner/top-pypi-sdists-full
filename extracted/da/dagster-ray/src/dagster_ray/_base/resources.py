@@ -11,7 +11,7 @@ import dagster as dg
 from pydantic import Field, PrivateAttr
 
 # yes, `python-client` is actually the KubeRay package name
-# https://github.com/ray-project/kuberay/issues/2078
+# https://github.com/kuberay-project/kuberay/issues/2078
 from requests.exceptions import ConnectionError
 from tenacity import retry, retry_if_exception_type, stop_after_delay
 from typing_extensions import Self
@@ -84,7 +84,7 @@ class RayResource(dg.ConfigurableResource, ABC):
     )
     enable_tracing: bool = Field(
         default=False,
-        description="Enable tracing: inject `RAY_PROFILING=1` and `RAY_task_events_report_interval_ms=0` into the Ray cluster configuration. This allows using `ray.timeline()` to fetch recorded task events. Learn more: [KubeRay docs](https://docs.ray.io/en/latest/ray-core/api/doc/ray.timeline.html#ray-timeline)",
+        description="Enable tracing: inject `RAY_PROFILING=1` and `RAY_task_events_report_interval_ms=0` into the Ray cluster configuration. This allows using `ray.timeline()` to fetch recorded task events. Learn more: [Ray docs](https://docs.ray.io/en/latest/ray-core/api/doc/ray.timeline.html#ray.timeline)",
     )
     enable_actor_task_logging: bool = Field(
         default=False,
@@ -96,7 +96,7 @@ class RayResource(dg.ConfigurableResource, ABC):
     )
     enable_legacy_debugger: bool = Field(
         default=False,
-        description="Enable legacy debugger: inject `RAY_DEBUG=legacy` into the Ray cluster configuration. Learn more: [KubeRay docs](https://docs.ray.io/en/latest/ray-observability/user-guides/debug-apps/ray-debugging.html#using-the-ray-debugger)",
+        description="Enable legacy debugger: inject `RAY_DEBUG=legacy` into the Ray cluster configuration. KubeRay resources also set `rayStartParams.ray-debugger-external: 'true'` on every group, unless the group already sets it, so `ray debug` can reach breakpoints on other pods. Learn more: [KubeRay docs](https://docs.ray.io/en/latest/ray-observability/user-guides/debug-apps/ray-debugging.html#using-the-ray-debugger)",
     )
 
     _name: str | None = PrivateAttr(default=None)

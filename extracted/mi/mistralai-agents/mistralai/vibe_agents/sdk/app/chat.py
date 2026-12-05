@@ -8,25 +8,33 @@ The terminal is the CLI's business; this module only reads the Session's events.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
+import json
 import logging
 import signal
 import threading
 from collections.abc import Iterator
 from enum import StrEnum
 from pathlib import Path
-from typing import Protocol, TypeGuard
+from typing import Annotated, Any, Literal, Protocol, TypeGuard
 
 import httpx
-from pydantic import JsonValue, ValidationError
+from pydantic import BaseModel, Field, JsonValue, StrictStr, ValidationError
 
 from mistralai.vibe.harness.app_server import session as harness_session
+from mistralai.vibe.harness.app_server.session.models import UnknownContentBlock
+from mistralai.vibe_agents.sessions_client.rendered_session_v1 import apply_patch
 
 from .runtime_logs import terminal_safe
 
 
 class ChatError(Exception):
     pass
+
+
+class AgentUnreachableError(ChatError):
+    """The named agent cannot take a turn: no agent has that name, or no `agents serve` process runs it."""
 
 
 class ApprovalAnswer(StrEnum):
@@ -43,6 +51,9 @@ class ChatOutput(Protocol):
         """The reply entry is final."""
 
     def tool_call(self, name: str, arguments: JsonValue) -> None: ...
+
+    def tool_partial_result(self, name: str, text: str) -> None:
+        """A running tool's result so far, as text. Each one replaces the last one."""
 
     def tool_result(self, name: str, error: str | None) -> None: ...
 
@@ -66,7 +77,7 @@ async def open_session(*, agent_name: str | None, path: Path) -> harness_session
     from mistralai.vibe_agents.sdk.transport.remote import RemoteSessionStartFailedError  # noqa: PLC0415
 
     if agent_name is not None:
-        await _require_reachable(agent_name)
+        await require_reachable(agent_name)
         try:
             return await Agent.load_from(agent_name=agent_name)._create_session()
         except sdk_errors.RemoteAgentDeploymentNotFoundError as exc:
@@ -90,8 +101,12 @@ async def open_session(*, agent_name: str | None, path: Path) -> harness_session
     from . import loader, preflight  # noqa: PLC0415
 
     loaded = loader.load_app(path)
-    # The same checks `agents serve` makes: without them, a missing Koyeb token is a traceback on the first turn.
-    issues = [*preflight.sandbox_dependency_issues(loaded), *preflight.sandbox_config_issues(loaded.harness)]
+    # The checks `agents serve` makes: without them, a missing key or Koyeb token is a traceback.
+    issues = [
+        *preflight.model_key_issues(loaded.agent),
+        *preflight.sandbox_dependency_issues(loaded),
+        *preflight.sandbox_config_issues(loaded.harness),
+    ]
     if issues:
         raise ChatError("\n".join(["This agent cannot run here:", *(f"  - {issue}" for issue in issues)]))
     try:
@@ -100,11 +115,12 @@ async def open_session(*, agent_name: str | None, path: Path) -> harness_session
         raise ChatError(f"Cannot start a session with {loaded.name}: {exc}") from exc
 
 
-async def _require_reachable(agent_name: str) -> None:
+async def require_reachable(agent_name: str) -> None:
     """Fail now on a name that matches nothing, or a served agent whose worker is stopped.
 
     Otherwise the first would surface as a bare HTTP error, and the second would wait out the Session's
     whole startup budget. A deployed agent is not refused when it reads inactive: its platform starts it.
+    Those two raise `AgentUnreachableError`; a lookup that fails raises `ChatError`.
     """
     from mistralai.vibe_agents.agents_client import AgentsClient  # noqa: PLC0415
 
@@ -119,7 +135,7 @@ async def _require_reachable(agent_name: str) -> None:
             agent = await client.get_agent_by_name(agent_name)
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == httpx.codes.NOT_FOUND:
-                raise ChatError(
+                raise AgentUnreachableError(
                     f"No agent named {agent_name} in this workspace. See your agents with `agents list`."
                 ) from exc
             raise ChatError(f"Failed to look up agent {agent_name} (HTTP {exc.response.status_code})") from exc
@@ -128,7 +144,9 @@ async def _require_reachable(agent_name: str) -> None:
         except (httpx.HTTPError, ValueError) as exc:
             raise ChatError(f"Failed to look up agent {agent_name}: {exc}") from exc
     if not agent.managed and not agent.is_active:
-        raise ChatError(f"Agent {agent_name} is served, but no worker is running it. Start it with `agents serve`.")
+        raise AgentUnreachableError(
+            f"Agent {agent_name} is served, but no `agents serve` process is running it. Start it with `agents serve`."
+        )
 
 
 def hide_noticed_connector_logs() -> None:
@@ -181,17 +199,19 @@ async def run_turn(session: harness_session.SessionClient, text: str, output: Ch
     """Send ``text`` as one turn, report it to ``output`` until the turn ends, and return whether it completed.
 
     A failed or cancelled turn returns False after it is reported, so a one-shot caller can exit nonzero.
-    Cancelling the task interrupts the turn on the agent's side, which leaves the Session usable.
+    Any exception while the turn runs, such as Ctrl+C at an approval prompt or a cancelled task, interrupts
+    the turn on the agent's side and waits until it has ended, which leaves the Session usable. Only this
+    turn's events are reported: a turn interrupted before it can still be ending when the next one starts.
     """
-    completed = False
-    stream = _ReplyStream(output)
     message: list[harness_session.ContentBlock] = [harness_session.TextContentBlock(text=text)]
-    # Closing the event stream on the way out interrupts the turn on the agent's side, so an exception raised
-    # here, such as Ctrl+C at an approval prompt, ends the turn instead of leaving it running.
+    turn_id = await _start_turn(session, message)
+    stream = _ReplyStream(output)
     try:
-        async with contextlib.aclosing(session.run_turn(message)) as events:
+        async with contextlib.aclosing(session.events()) as events:
             async for event in events:
                 payload = event.payload
+                if _of_another_turn(payload, turn_id):
+                    continue
                 if isinstance(payload, harness_session.HistoryEntryAddedEvent):
                     stream.added(payload.entry)
                 elif isinstance(payload, harness_session.HistoryEntryPatchedEvent):
@@ -208,11 +228,83 @@ async def run_turn(session: harness_session.SessionClient, text: str, output: Ch
                 elif isinstance(payload, harness_session.TurnTerminatedEvent):
                     stream.close()
                     _report_termination(payload.turn.termination, output)
-                    completed = isinstance(payload.turn.termination, harness_session.CompletedTermination)
+                    return isinstance(payload.turn.termination, harness_session.CompletedTermination)
+    except harness_session.SessionEventStreamLostError:
+        # The turn runs on: the caller says so, and how to follow it.
+        raise
+    except BaseException:
+        await _stop_turn(session, turn_id)
+        raise
     finally:
         # An error mid-reply, such as a lost stream, is printed by the caller: it must start on a line of its own.
         stream.close()
-    return completed
+    raise ChatError(f"The session's events ended before its turn {turn_id} did.")
+
+
+async def _start_turn(session: harness_session.SessionClient, message: list[harness_session.ContentBlock]) -> str:
+    """Start the turn and return its id. Cancelled meanwhile, it still lets the start end, then stops the turn.
+
+    The agent may have taken the start already: left alone, the turn would run on into the next one.
+    """
+    starting = asyncio.ensure_future(session.start_turn(message))
+    try:
+        return (await asyncio.shield(starting)).turn.id
+    except asyncio.CancelledError:
+        try:
+            # Unlike a timeout around `await starting`, it never discards a start that ends as the wait gives up.
+            await asyncio.wait([starting], timeout=_INTERRUPTED_TURN_END_SECONDS)
+        finally:
+            starting.cancel()
+        # A start that failed or never came leaves no turn to stop.
+        if starting.done() and not starting.cancelled() and starting.exception() is None:
+            await _stop_turn(session, starting.result().turn.id)
+        raise
+
+
+def _of_another_turn(payload: harness_session.ClientEventPayload, turn_id: str) -> bool:
+    """Whether the event is about another turn than ``turn_id``. A patch is not: it follows an entry already shown."""
+    if isinstance(payload, harness_session.HistoryEntryAddedEvent | harness_session.HistoryEntryCompletedEvent):
+        other = payload.entry.turn_id
+    elif isinstance(payload, harness_session.CallbackOpenedEvent):
+        other = payload.callback.turn_id
+    elif isinstance(payload, harness_session.CallbackResolvedEvent):
+        other = payload.turn_id
+    elif isinstance(payload, harness_session.TurnTerminatedEvent):
+        other = payload.turn.id
+    else:
+        return False
+    return other is not None and other != turn_id
+
+
+# How long an interrupted turn may take to report its end before the chat goes on without it.
+_INTERRUPTED_TURN_END_SECONDS = 10
+
+
+async def _stop_turn(session: harness_session.SessionClient, turn_id: str) -> None:
+    """Interrupt the turn and wait until it has ended, so that it no longer writes once the chat goes on.
+
+    A served or deployed agent confirms the interrupt before its turn has ended: without the wait, the rest
+    of its reply and its end would come with the next turn's events. A turn that already ended refuses the
+    interrupt, and is not waited for.
+    """
+    try:
+        async with asyncio.timeout(_INTERRUPTED_TURN_END_SECONDS):
+            await session.interrupt_turn(turn_id)
+            # Its end may have been received already, by the stream the caller left.
+            if _has_ended(session.state, turn_id):
+                return
+            async with contextlib.aclosing(session.events()) as events:
+                async for event in events:
+                    payload = event.payload
+                    if isinstance(payload, harness_session.TurnTerminatedEvent) and payload.turn.id == turn_id:
+                        return
+    except Exception:  # noqa: BLE001 - the turn's own failure is the one to report
+        logging.getLogger(__name__).debug("agents chat could not stop turn %s", turn_id, exc_info=True)
+
+
+def _has_ended(state: harness_session.SessionState, turn_id: str) -> bool:
+    turns = [] if state.turns is None else state.turns.items
+    return any(turn.id == turn_id and turn.status == "terminated" for turn in turns)
 
 
 class _ReplyStream:
@@ -228,6 +320,9 @@ class _ReplyStream:
         self._open: str | None = None
         self._tool_names: dict[str, str] = {}
         self._finished: set[str] = set()
+        # The generating result entries of running tools, by entry id: each one's tool call id and name, the
+        # entry as its patches leave it, and the last partial result shown for it.
+        self._running_tools: dict[str, _RunningTool] = {}
 
     def added(self, entry: harness_session.HistoryEntry) -> None:
         # An entry the runtime records whole, such as a tool call, is added already complete: show it
@@ -237,8 +332,24 @@ class _ReplyStream:
             self.completed(entry)
         elif _is_assistant_message(entry):
             self._show(entry.id, _message_text(entry))
+        elif isinstance(entry, harness_session.ToolResultHistoryEntry):
+            self._running_tools[entry.id] = _RunningTool(
+                tool_call_id=entry.tool_call_id,
+                name=_display_name(entry.name or "tool"),
+                # Dumped as the canonical patch helper does, nulls kept, so a `replace` of a null field applies.
+                document=entry.model_dump(mode="json"),
+            )
+            self._show_partial_result(entry.id)
 
     def patched(self, event: harness_session.HistoryEntryPatchedEvent) -> None:
+        running = self._running_tools.get(event.entry_id)
+        if running is not None:
+            # A served or deployed Session can change the result piece by piece, so the partial result shown
+            # is read from the patched entry, not from the patches.
+            for patch in event.patches:
+                running.apply(patch)
+            self._show_partial_result(event.entry_id)
+            return
         if event.entry_id not in self._printed:
             return
         current = self._printed[event.entry_id]
@@ -266,6 +377,7 @@ class _ReplyStream:
             self._output.tool_call(name, entry.arguments)
         elif isinstance(entry, harness_session.ToolResultHistoryEntry):
             self._end_reply()
+            self._running_tools.pop(entry.id, None)
             name = self._tool_names.get(entry.tool_call_id) or _display_name(entry.name or "tool")
             self._output.tool_result(name, terminal_safe(entry.error.message) if entry.error else None)
         elif isinstance(entry, harness_session.ErrorHistoryEntry):
@@ -277,6 +389,16 @@ class _ReplyStream:
 
     def close(self) -> None:
         self._end_reply()
+
+    def _show_partial_result(self, entry_id: str) -> None:
+        running = self._running_tools[entry_id]
+        text = _partial_result_text(running.document.get("result"))
+        # A served or deployed Session can resend the whole entry: a partial result already shown is not repeated.
+        if text is None or text == running.shown:
+            return
+        running.shown = text
+        self._end_reply()
+        self._output.tool_partial_result(self._tool_names.get(running.tool_call_id) or running.name, text)
 
     def _show(self, entry_id: str, text: str) -> None:
         if self._open is not None and self._open != entry_id:
@@ -323,25 +445,80 @@ def _block_text(block: harness_session.ContentBlock) -> str:
     return ""
 
 
+class _ReplacedTextBlock(BaseModel):
+    type: Literal["text"]
+    text: StrictStr
+
+
+class _ReplacedEntry(BaseModel):
+    """A whole entry a patch replaces, read leniently: a block other than a text block is kept as it came."""
+
+    content: list[Annotated[_ReplacedTextBlock | JsonValue, Field(union_mode="left_to_right")]]
+
+
+class _RunningTool:
+    """A running tool's generating result entry, kept as the JSON document its patches change."""
+
+    def __init__(self, *, tool_call_id: str, name: str, document: dict[str, Any]) -> None:
+        self.tool_call_id = tool_call_id
+        self.name = name
+        self.document = document
+        self.shown: str | None = None
+
+    def apply(self, patch: harness_session.JsonPatchOperation) -> None:
+        operation = patch.model_dump(mode="json", by_alias=True)
+        if operation.get("path") == "" and operation.get("op") in ("add", "replace"):
+            value = operation.get("value")
+            if isinstance(value, dict):
+                self.document = value
+            return
+        apply_patch(self.document, operation)
+
+
+def _partial_result_text(value: JsonValue) -> str | None:
+    """A partial result as text: a string as it is, the text of content blocks, other values as JSON."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list) and value and all(_is_content_block(block) for block in value):
+        return "\n".join(_json_block_text(block) for block in value if isinstance(block, dict))
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def _is_content_block(value: JsonValue) -> bool:
+    # A typed object of a type the protocol does not define, such as {"type": "scene"}, is the tool's own
+    # data: the adapter keeps it as an unknown block, but it is shown as JSON.
+    try:
+        block = harness_session.ContentBlockAdapter.validate_python(value)
+    except ValidationError:
+        return False
+    return not isinstance(block, UnknownContentBlock)
+
+
+def _json_block_text(block: dict[str, JsonValue]) -> str:
+    text = block.get("text")
+    if block.get("type") == "text" and isinstance(text, str):
+        return text
+    return f"[{block.get('type')}]"
+
+
 def _text_of_entry_value(value: JsonValue, *, default: str) -> str:
-    if not isinstance(value, dict):
-        return default
-    content = value.get("content")
-    if not isinstance(content, list):
+    try:
+        entry = _ReplacedEntry.model_validate(value)
+    except ValidationError:
         return default
     texts: list[str] = []
-    for item in content:
-        if isinstance(item, dict) and item.get("type") == "text":
-            text = item.get("text")
-            if isinstance(text, str):
-                texts.append(text)
+    for block in entry.content:
+        if isinstance(block, _ReplacedTextBlock):
+            texts.append(block.text)
             continue
         try:
-            block = harness_session.ContentBlockAdapter.validate_python(item)
+            known = harness_session.ContentBlockAdapter.validate_python(block)
         except ValidationError:
             continue
-        if isinstance(block, harness_session.UnknownContentBlock):
-            texts.append(_block_text(block))
+        if isinstance(known, harness_session.UnknownContentBlock):
+            texts.append(_block_text(known))
     return "".join(texts)
 
 

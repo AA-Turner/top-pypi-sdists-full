@@ -25,12 +25,14 @@ def build_start_input_turn_command(
         blocks, context_messages = read_user_message(initial_turn)
     except ValidationError as error:
         raise InitialTurnRefusedError("rejected", str(error)) from error
-    # The first message has no ID of its own, so it uses the Turn ID as its message entry ID and idempotency key.
+    # Unless the caller named the message entry, the first message uses the Turn ID as its entry ID.
+    # The Turn ID is always its idempotency key.
+    message_entry_id = initial_turn.turn_id if initial_turn.message_entry_id is None else initial_turn.message_entry_id
     return build_initial_turn_command(
         blocks,
         turn_id=initial_turn.turn_id,
         context_messages=context_messages,
-        message_entry_id=initial_turn.turn_id,
+        message_entry_id=message_entry_id,
         idempotency_key=initial_turn.turn_id,
         genai_trace_parent=genai_trace_parent,
     )

@@ -1,42 +1,13 @@
 Metadata-Version: 2.5
 Name: mudata
-Version: 0.4.1
+Version: 0.4.2
 Summary: Multimodal data
-Project-URL: Documentation, https://mudata.readthedocs.io/
+Project-URL: Documentation, https://mudata.scverse.org/
 Project-URL: Homepage, https://muon.scverse.org
 Project-URL: Source, https://github.com/scverse/mudata
 Author: Danila Bredikhin
 Maintainer-email: Danila Bredikhin <danila@stanford.edu>, Ilia Kats <i.kats@dkfz-heidelberg.de>
-License: BSD 3-Clause License
-        
-        Copyright (c) 2020, Danila Bredikhin
-        Copyright (c) 2025, scverse®
-        All rights reserved.
-        
-        Redistribution and use in source and binary forms, with or without
-        modification, are permitted provided that the following conditions are met:
-        
-        1. Redistributions of source code must retain the above copyright notice, this
-           list of conditions and the following disclaimer.
-        
-        2. Redistributions in binary form must reproduce the above copyright notice,
-           this list of conditions and the following disclaimer in the documentation
-           and/or other materials provided with the distribution.
-        
-        3. Neither the name of the copyright holder nor the names of its
-           contributors may be used to endorse or promote products derived from
-           this software without specific prior written permission.
-        
-        THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
-        AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
-        IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-        DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
-        FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
-        DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
-        SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
-        CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
-        OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-        OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+License-Expression: BSD-3-Clause
 License-File: LICENSE
 Classifier: Intended Audience :: Science/Research
 Classifier: License :: OSI Approved :: BSD License
@@ -45,14 +16,18 @@ Classifier: Programming Language :: Python :: 3 :: Only
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Scientific/Engineering :: Bio-Informatics
+Classifier: Typing :: Typed
 Requires-Python: >=3.12
 Requires-Dist: anndata>=0.11
 Requires-Dist: h5py
+Requires-Dist: legacy-api-wrap
 Requires-Dist: numpy
+Requires-Dist: packaging>=24.2
 Requires-Dist: pandas>=1.4
 Requires-Dist: scipy
-Requires-Dist: scverse-misc[settings]>=0.1.1
+Requires-Dist: scverse-misc[settings]>=0.1.5
 Requires-Dist: session-info2
 Provides-Extra: io
 Requires-Dist: fsspec; extra == 'io'
@@ -69,7 +44,7 @@ Description-Content-Type: text/markdown
 [![Powered by NumFOCUS][badge-numfocus]][numfocus]
 
 [badge-pypi]: https://img.shields.io/pypi/v/mudata
-[badge-tests]: https://img.shields.io/github/actions/workflow/status/scverse/mudata/test.yaml?branch=main
+[badge-tests]: https://github.com/Scverse/mudata/actions/workflows/test.yaml/badge.svg
 [badge-codecov]: https://codecov.io/gh/scverse/mudata/graph/badge.svg?token=L0Gek3V26p
 [badge-docs]: https://app.readthedocs.org/projects/mudata/badge/?version=latest
 [badge-numfocus]: https://img.shields.io/badge/powered%20by-NumFOCUS-orange.svg?style=flat&colorA=E1523D&colorB=007D8A
@@ -84,7 +59,6 @@ For using `MuData` in multimodal omics applications see [muon][].
 ## Data structure
 
 In the same vein as [AnnData][] is designed to represent unimodal annotated datasets in Python, `MuData` is designed to provide functionality to load, process, and store multimodal omics data.
-
 
 ```
 MuData
@@ -116,7 +90,7 @@ MuData
 ```py
 from mudata import MuData
 
-mdata = MuData({'rna': adata_rna, 'atac': adata_atac})
+mdata = MuData({"rna": adata_rna, "atac": adata_atac})
 ```
 
 If multimodal data from 10X Genomics is to be read, convenient readers are provided by [muon][] that return a `MuData` object with AnnData objects inside, each corresponding to its own modality:
@@ -160,7 +134,7 @@ If you use `mudata` in your work, please cite the publication as follows:
 >
 > Danila Bredikhin, Ilia Kats, Oliver Stegle
 >
-> _Genome Biology_ 2022 Feb 01. doi: [10.1186/s13059-021-02577-8][muon paper].
+> *Genome Biology* 2022 Feb 01. doi: [10.1186/s13059-021-02577-8][muon paper].
 
 You can cite the scverse publication as follows:
 
@@ -168,9 +142,9 @@ You can cite the scverse publication as follows:
 >
 > Isaac Virshup, Danila Bredikhin, Lukas Heumos, Giovanni Palla, Gregor Sturm, Adam Gayoso, Ilia Kats, Mikaela Koutrouli, Scverse Community, Bonnie Berger, Dana Pe’er, Aviv Regev, Sarah A. Teichmann, Francesca Finotello, F. Alexander Wolf, Nir Yosef, Oliver Stegle & Fabian J. Theis
 >
-> _Nat Biotechnol._ 2023 Apr 10. doi: [10.1038/s41587-023-01733-8][scverse paper].
+> *Nat Biotechnol.* 2023 Apr 10. doi: [10.1038/s41587-023-01733-8][scverse paper].
 
-[//]: # (numfocus-fiscal-sponsor-attribution)
+[//]: # "numfocus-fiscal-sponsor-attribution"
 
 mudata is part of the scverse® project ([website][scverse], [governance](https://scverse.org/about/roles)) and is fiscally sponsored by [NumFOCUS][].
 If you like scverse® and want to support our mission, please consider making a tax-deductible [donation](https://numfocus.org/donate-to-scverse) to help the project pay for developer time, professional services, travel, workshops, and a variety of other needs.
@@ -180,14 +154,14 @@ If you like scverse® and want to support our mission, please consider making a 
   <img
     src="https://raw.githubusercontent.com/numfocus/templates/master/images/numfocus-logo.png"
     width="200"
-  >
+>
 </a>
 </div>
 
 [tests]: https://github.com/scverse/mudata/actions/workflows/test.yaml
 [codecov]: https://codecov.io/gh/scverse/mudata
-[documentation]: https://mudata.readthedocs.io
-[changelog]: https://mudata.readthedocs.io/latest/changelog.html
+[documentation]: https://mudata.scverse.org
+[changelog]: https://mudata.scverse.org/page/changelog.html
 [pypi]: https://pypi.org/project/mudata
 [numfocus]: https://numfocus.org
 [scverse]: https://scverse.org

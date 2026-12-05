@@ -42,7 +42,8 @@ class TestPostDataPlane(unittest.TestCase):
                     gen_ai_enabled = True, 
                     discovery_source_test = True, 
                     onboarding_analysis = True, 
-                    agent_task_sync = True, )
+                    agent_task_sync = True, 
+                    gcp_project_exclusions = True, )
             )
         else:
             return PostDataPlane(

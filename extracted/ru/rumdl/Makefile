@@ -238,6 +238,16 @@ docker-push: docker-builder
 		done; \
 	done
 
+# Propose the current Oxc releases together so downstream libraries can
+# share the same Oxc version. The rolling PR runs the usual CI checks.
+.PHONY: update-deps
+update-deps:
+	upd --apply --max-bump minor --min-age 7d --lock --no-color --format text Cargo.toml fuzz/Cargo.toml
+	upd --apply --only-bump major,minor,patch --strict-bump --package oxc_parser,oxc_allocator,oxc_span \
+		--min-age 0 --lock --no-color --format text Cargo.toml
+	# The fuzz workspace resolves Oxc through its path dependency on rumdl.
+	cargo update --workspace --manifest-path fuzz/Cargo.toml
+
 test:
 	cargo nextest run --profile dev
 
@@ -508,10 +518,22 @@ check-rule-docs:
 	python3 scripts/test_check_rule_docs.py
 	python3 scripts/check-rule-docs.py
 
+.PHONY: schemastore-source sync-schemastore-pr
+schemastore-source:
+	python3 scripts/schemastore_pr.py source
+
+sync-schemastore-pr:
+	bash scripts/sync-schemastore-pr.sh
+
+.PHONY: test-exdoc-render
+test-exdoc-render:
+	python3 scripts/exdoc_render_check_test.py
+
 # Hermetic tests for the release workflow's GitHub Release asset guard
 # (scripts/release_assets.py), which otherwise executes only when a tag is
 # released.
 test-release-scripts:
+	python3 scripts/schemastore_pr_test.py
 	python3 scripts/release_assets_test.py
 	python3 scripts/artifact_sizes_test.py
 

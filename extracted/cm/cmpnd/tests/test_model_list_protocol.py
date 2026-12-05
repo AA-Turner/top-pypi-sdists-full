@@ -18,14 +18,11 @@ import httpx
 import pytest
 
 import cmpnd
-from cmpnd import _http, _provider_types, _provider_writes
+from cmpnd import _provider_types
 from cmpnd.cli import api_client
 from cmpnd.cli.commands import provider_credentials, providers
 
 ROOT = "/api/v1/org/credentials"
-UNKNOWN_FIELD = api_client.ApiError(
-    'Request failed (400): the request body names an unknown field "model_list_protocol"', status_code=400
-)
 
 
 @pytest.fixture
@@ -153,23 +150,6 @@ class TestProvidersAdd:
         providers.handle_add(client, _providers("add", "openai", "--model-list-protocol", "none"))
         assert client.post.call_args.kwargs["json"]["model_list_protocol"] == "none"
 
-    def test_an_older_server_gets_the_implied_protocol_left_out(self, client, monkeypatch):
-        _stdin(monkeypatch)
-        client.get.return_value = {"credentials": []}
-        client.post.side_effect = [UNKNOWN_FIELD, {"name": "my-vllm"}]
-        providers.handle_add(
-            client, _providers("add", "my-vllm", "--type", "openai-compatible", "--base-url", "http://h:8000/v1")
-        )
-        assert client.post.call_count == 2
-        assert "model_list_protocol" not in client.post.call_args_list[1].kwargs["json"]
-
-    def test_an_older_server_refusing_a_stated_protocol_says_so(self, client, monkeypatch):
-        _stdin(monkeypatch)
-        client.post.side_effect = UNKNOWN_FIELD
-        with pytest.raises(api_client.CliError, match="model list protocol"):
-            providers.handle_add(client, _providers("add", "openai", "--model-list-protocol", "openai"))
-        assert client.post.call_count == 1
-
 
 class TestCredentialsCreate:
     def test_the_flag_reaches_the_body_and_the_confirmation(self, client, monkeypatch, capsys):
@@ -230,13 +210,6 @@ class TestSetTheModelListProtocol:
         assert result == {"name": "gw", "model_list_protocol": ""}
         client.put.assert_not_called()
 
-    def test_an_older_server_names_the_release(self, client):
-        client.put.side_effect = api_client.ApiError("Request failed (404): 404 page not found", status_code=404)
-        with pytest.raises(api_client.CliError, match="no route to set a credential's model list protocol"):
-            provider_credentials.handle_model_list_protocol(
-                client, _credentials("model-list-protocol", "gw", "--set", "openai")
-            )
-
 
 def _wire(monkeypatch: pytest.MonkeyPatch, answer) -> list[httpx.Request]:
     """Every request the SDK sends goes over a real ``httpx.Client`` to ``answer``."""
@@ -291,20 +264,6 @@ class TestTheClient:
         with pytest.raises(ValueError, match="model list protocol"):
             cmpnd.Client(api_key="k", endpoint="http://x").set_provider_model_list_protocol("gw", "cohere")
         assert [r for r in sent if r.method == "PUT"] == []
-
-    def test_the_seal_post_resends_without_an_implied_protocol_for_an_older_server(self, monkeypatch):
-        def older_server(request: httpx.Request) -> httpx.Response:
-            if "model_list_protocol" in _sent_json(request):
-                return httpx.Response(
-                    400, json={"error": 'the request body names an unknown field "model_list_protocol"'}
-                )
-            return httpx.Response(200, json={"name": "gw"})
-
-        sent = _wire(monkeypatch, older_server)
-        _provider_writes.post_seal(
-            _http.ApiClient("k", "http://x"), {"name": "gw", "model_list_protocol": "openai"}, implied=True
-        )
-        assert [_sent_json(r) for r in sent] == [{"name": "gw", "model_list_protocol": "openai"}, {"name": "gw"}]
 
 
 def test_models_text_names_the_set_command_when_the_answer_has_no_message(client, capsys):

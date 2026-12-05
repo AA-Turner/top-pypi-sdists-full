@@ -34,6 +34,7 @@ from .literals import (
     ProcurementPortalEnvType,
     ProcurementPortalNameType,
     ProcurementPortalPreferenceStatusType,
+    ProtocolType,
     PurchaseOrderDataSourceTypeType,
     ReceiverRoleType,
     SupplementalDocumentTypeType,
@@ -178,6 +179,7 @@ class TestEnvPreferenceInputTypeDef(TypedDict):
     SupplierIdentifier: str
     ProcurementPortalSharedSecret: NotRequired[str]
     ProcurementPortalInstanceEndpoint: NotRequired[str]
+    EinvoiceDeliveryEmail: NotRequired[str]
 
 
 class CurrencyExchangeDetailsTypeDef(TypedDict):
@@ -326,6 +328,7 @@ class TestEnvPreferenceTypeDef(TypedDict):
     ProcurementPortalSharedSecret: NotRequired[str]
     ProcurementPortalInstanceEndpoint: NotRequired[str]
     PurchaseOrderRetrievalEndpoint: NotRequired[str]
+    EinvoiceDeliveryEmail: NotRequired[str]
 
 
 class SendProcurementPortalValidationRequestTypeDef(TypedDict):
@@ -433,7 +436,7 @@ EinvoiceDeliveryPreferenceOutputTypeDef = TypedDict(
     "EinvoiceDeliveryPreferenceOutputTypeDef",
     {
         "EinvoiceDeliveryDocumentTypes": list[EinvoiceDeliveryDocumentTypeType],
-        "Protocol": Literal["CXML"],
+        "Protocol": ProtocolType,
         "PurchaseOrderDataSources": list[PurchaseOrderDataSourceTypeDef],
         "ConnectionTestingMethod": ConnectionTestingMethodType,
         "EinvoiceDeliveryActivationDate": datetime,
@@ -444,7 +447,7 @@ EinvoiceDeliveryPreferenceTypeDef = TypedDict(
     "EinvoiceDeliveryPreferenceTypeDef",
     {
         "EinvoiceDeliveryDocumentTypes": Sequence[EinvoiceDeliveryDocumentTypeType],
-        "Protocol": Literal["CXML"],
+        "Protocol": ProtocolType,
         "PurchaseOrderDataSources": Sequence[PurchaseOrderDataSourceTypeDef],
         "ConnectionTestingMethod": ConnectionTestingMethodType,
         "EinvoiceDeliveryActivationDate": TimestampTypeDef,
@@ -587,6 +590,7 @@ class ProcurementPortalPreferenceTypeDef(TypedDict):
     Version: int
     CreateDate: datetime
     LastUpdateDate: datetime
+    EinvoiceDeliveryEmail: NotRequired[str]
     Selector: NotRequired[ProcurementPortalPreferenceSelectorOutputTypeDef]
     ProcurementPortalSharedSecret: NotRequired[str]
     ProcurementPortalInstanceEndpoint: NotRequired[str]
@@ -688,6 +692,7 @@ class CreateProcurementPortalPreferenceRequestTypeDef(TypedDict):
     EinvoiceDeliveryEnabled: bool
     PurchaseOrderRetrievalEnabled: bool
     Contacts: Sequence[ContactTypeDef]
+    EinvoiceDeliveryEmail: NotRequired[str]
     Selector: NotRequired[ProcurementPortalPreferenceSelectorUnionTypeDef]
     ProcurementPortalSharedSecret: NotRequired[str]
     ProcurementPortalInstanceEndpoint: NotRequired[str]

@@ -38,9 +38,8 @@ import json
 from collections.abc import Callable
 from copy import copy, deepcopy
 from functools import partial
-from importlib import import_module
 from types import GenericAlias
-from typing import TYPE_CHECKING, Annotated, Any, cast, get_args
+from typing import Annotated, Any, cast, get_args
 
 from pydantic import (
     BaseModel,
@@ -59,12 +58,15 @@ from pydantic.json_schema import SkipJsonSchema
 from pydantic_core import CoreSchema, InitErrorDetails, PydanticCustomError, core_schema
 from pydantic_core.core_schema import ErrorType
 
-from adcp.types.base import AdCPBaseModel, NoExplicitNull, defer_model_rebuild
+from adcp.types.async_result_dispatch import install_task_type_dispatch
+from adcp.types.base import AdCPBaseModel, defer_model_rebuild
 from adcp.types.canonical_creative import CreateMediaBuyRequest as _PublicCreateMediaBuyRequest
-from adcp.types.canonical_creative import GetProductsRequest as _PublicGetProductsRequest
 from adcp.types.canonical_creative import PackageRequest as PublicPackageRequest
 from adcp.types.canonical_creative import PackageUpdate as PublicPackageUpdate
 from adcp.types.canonical_creative import UpdateMediaBuyRequest as _PublicUpdateMediaBuyRequest
+from adcp.types.domains.bundled.protocol import (
+    get_adcp_capabilities_response as _bundled_capabilities,
+)
 from adcp.types.domains.bundled.protocol.get_adcp_capabilities_response import (
     AcceptancePolicyDiscovery as BundledAcceptancePolicyDiscovery,
 )
@@ -80,6 +82,9 @@ from adcp.types.domains.bundled.protocol.get_adcp_capabilities_response import (
 from adcp.types.domains.bundled.protocol.get_adcp_capabilities_response import (
     PublisherDomain as BundledPublisherDomain,
 )
+from adcp.types.domains.core import reporting_delivery_capabilities as _reporting_capabilities
+from adcp.types.domains.core import reporting_delivery_offering as _reporting_offering
+from adcp.types.domains.core import reporting_subscription as _reporting_subscription
 from adcp.types.domains.core.canonical_product import PublisherDomain
 from adcp.types.domains.core.creative_manifest import CreativeManifest
 from adcp.types.domains.core.creative_variant import CreativeVariant
@@ -98,6 +103,7 @@ from adcp.types.domains.creative.get_creative_delivery_response import (
     GetCreativeDeliveryResponse,
 )
 from adcp.types.domains.creative.preview_creative_response import PreviewCreativeResponse3
+from adcp.types.domains.enums import reporting_dimension as _reporting_dimension
 from adcp.types.domains.media_buy.accept_proposal_request import (
     AcceptProposalRequest as _GeneratedAcceptProposalRequest,
 )
@@ -125,9 +131,6 @@ from adcp.types.domains.media_buy.package_control import PackageControl
 from adcp.types.domains.media_buy.package_request import PackageRequest
 from adcp.types.domains.media_buy.package_update import PackageUpdate
 from adcp.types.domains.media_buy.product_purchase_input import ProductPurchaseInput
-from adcp.types.domains.media_buy.update_media_buy_request import (
-    UpdateMediaBuyRequest as _GeneratedUpdateMediaBuyRequest,
-)
 from adcp.types.domains.protocol.get_adcp_capabilities_response import (
     AcceptancePolicyDiscovery,
     PrimaryCountry,
@@ -140,59 +143,16 @@ from adcp.types.domains.trusted_match.provider_context_match_response import (
     ContextMatchResponseProviderRouter,
 )
 
-_ReportingOperationId = Annotated[
-    str | None,
-    Field(
-        min_length=1,
-        max_length=255,
-        pattern="^[A-Za-z0-9_.:-]{1,255}$",
-        description=(
-            "Buyer-supplied correlation identifier for the reporting registration. "
-            "The seller MUST echo this value verbatim into every webhook payload's "
-            "`operation_id` field on each `media_buy_delivery` report sent to this "
-            "registration, and MUST NOT derive it by parsing the reporting webhook URL. "
-            "Independent of any `push_notification_config.operation_id`. Optional for "
-            "schema compatibility, but a seller MUST NOT emit `media_buy_delivery` "
-            "webhooks to a registration that omits it (fail closed). Standardized in "
-            "AdCP 3.3 (adcp#7895); on 3.2 this is an opt-in SDK extension with the "
-            "identical wire shape, so confirm seller support before relying on it."
-        ),
-    ),
-    # Optional, not nullable: a JSON null is refused, as on the generated
-    # push_notification_config.operation_id this field mirrors (#1547).
-    NoExplicitNull,
-]
-
-if TYPE_CHECKING:
-
-    class ReportingWebhook(_GeneratedReportingWebhook):
-        """Static view of the optional field patched into the original runtime class."""
-
-        operation_id: _ReportingOperationId = None
-
-    class AcceptProposalRequest(_GeneratedAcceptProposalRequest):
-        reporting_webhook: ReportingWebhook | None = None
-
-    class BuyProductsRequest(_GeneratedBuyProductsRequest):
-        reporting_webhook: ReportingWebhook | None = None
-
-    class ControlMediaBuyRequest(_GeneratedControlMediaBuyRequest):
-        reporting_webhook: ReportingWebhook | None = None
-
-    class CreateMediaBuyRequest(_PublicCreateMediaBuyRequest):
-        reporting_webhook: ReportingWebhook | None = None
-
-    class UpdateMediaBuyRequest(_PublicUpdateMediaBuyRequest):
-        reporting_webhook: ReportingWebhook | None = None
-
-else:
-    # Keep class identity across public imports and nested generated requests.
-    ReportingWebhook = _GeneratedReportingWebhook
-    AcceptProposalRequest = _GeneratedAcceptProposalRequest
-    BuyProductsRequest = _GeneratedBuyProductsRequest
-    ControlMediaBuyRequest = _GeneratedControlMediaBuyRequest
-    CreateMediaBuyRequest = _PublicCreateMediaBuyRequest
-    UpdateMediaBuyRequest = _PublicUpdateMediaBuyRequest
+# ``reporting_webhook.operation_id`` is declared by the pinned bundle since AdCP
+# 3.3 (adcp#7895) with the constraints the 3.2 forward-compat extension carried
+# (min 1, max 255, ``^[A-Za-z0-9_.:-]{1,255}$``, never null), so the patch that
+# added it is retired and these public names bind the generated classes.
+ReportingWebhook = _GeneratedReportingWebhook
+AcceptProposalRequest = _GeneratedAcceptProposalRequest
+BuyProductsRequest = _GeneratedBuyProductsRequest
+ControlMediaBuyRequest = _GeneratedControlMediaBuyRequest
+CreateMediaBuyRequest = _PublicCreateMediaBuyRequest
+UpdateMediaBuyRequest = _PublicUpdateMediaBuyRequest
 
 
 class _ManifestReadbackModel(AdCPBaseModel):
@@ -326,6 +286,8 @@ def _patch_equivalent_model_field(
 ) -> None:
     """Replace a bundled clone only after verifying the generated field shape."""
     field = model.model_fields.get(field_name)
+    if field is not None and field.annotation == canonical_annotation:
+        return  # already patched by an earlier, failed import of this module
     if field is None or not _annotation_contains(field.annotation, bundled_model):
         actual = None if field is None else field.annotation
         raise RuntimeError(
@@ -408,8 +370,20 @@ def _targeting_overlay_schema(
     )
 
 
+#: Class attribute marking a model whose ``targeting_overlay`` is already bridged.
+_TARGETING_OVERLAY_PATCHED = "__adcp_targeting_overlay_patched__"
+
+
 def _patch_targeting_overlay(model: type[BaseModel]) -> None:
-    """Bridge beta.14 objects only while the generated mutation shape is unchanged."""
+    """Bridge beta.14 objects only while the generated mutation shape is unchanged.
+
+    Idempotent per class. ``adcp.types.__getattr__`` reports an exception raised
+    while this module imports as a missing attribute, and the next access
+    imports the module again over models the first attempt already patched.
+    Re-patching must not replace that first error with a misleading one.
+    """
+    if model.__dict__.get(_TARGETING_OVERLAY_PATCHED):
+        return
     field = model.model_fields.get("targeting_overlay")
     if field is None or field.annotation != TargetingOverlayInput | None:
         actual = None if field is None else field.annotation
@@ -440,43 +414,46 @@ def _patch_targeting_overlay(model: type[BaseModel]) -> None:
             ),
         ],
     )
+    setattr(model, _TARGETING_OVERLAY_PATCHED, True)
     defer_model_rebuild(model)
 
 
-def _patch_package_forecast_targeting() -> None:
-    """Bridge the optional 3.3 package input without changing older generated trees."""
-    module_name = "adcp.types.domains.media_buy.package_forecast_input"
-    try:
-        forecast_module = import_module(module_name)
-    except ModuleNotFoundError as exc:
-        # Only the optional model itself may be absent. A broken dependency
-        # inside a present generated module must still fail the import.
-        if exc.name != module_name:
-            raise
-        return
+#: One value of the extensible ``enums/reporting-dimension.json`` vocabulary.
+#: The schema marks it ``x-extensible``: receivers MUST accept unknown values,
+#: and a selector naming a value no offering maps matches nothing. The
+#: generator closes it into an enum, so the fields that carry it are reopened
+#: to the vocabulary's ``x-pattern``.
+ReportingDimensionToken = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*$")]
 
-    forecast_model = forecast_module.PackageForecastInput
-    _patch_targeting_overlay(forecast_model)
-    request_module = import_module("adcp.types.domains.media_buy.get_products_request")
-    # Invalidate every parent that nests the forecast input -- its
-    # product-scoped union arm, then both public request parents -- so none
-    # keeps a schema built before this patch (#1694 defers the builds to first
-    # use, so at import nothing is built yet; invalidating is what keeps that
-    # true whatever ran first). Names of generated anonymous union arms change
-    # during code generation.
-    for model in vars(request_module).values():
-        if (
-            isinstance(model, type)
-            and issubclass(model, BaseModel)
-            and model.__module__ == request_module.__name__
-            and any(
-                _annotation_contains(field.annotation, forecast_model)
-                for field in model.model_fields.values()
-            )
-        ):
-            defer_model_rebuild(model)
-    defer_model_rebuild(request_module.GetProductsRequest)
-    defer_model_rebuild(_PublicGetProductsRequest)
+
+def _open_reporting_dimensions() -> None:
+    """Accept unknown ``reporting-dimension`` values wherever the vocabulary appears."""
+    for model, field_name, closed in (
+        (
+            _reporting_subscription.Selector,
+            "dimensions",
+            _reporting_dimension,
+        ),
+        (
+            _reporting_offering.ReportingDeliveryOffering,
+            "standard_dimensions",
+            _reporting_dimension,
+        ),
+        (
+            _reporting_capabilities.Subscriptions,
+            "dimensions",
+            _reporting_dimension,
+        ),
+        (_bundled_capabilities.Offering, "standard_dimensions", _bundled_capabilities),
+        (_bundled_capabilities.Subscriptions, "dimensions", _bundled_capabilities),
+    ):
+        _patch_equivalent_model_field(
+            model,
+            field_name,
+            closed.ReportingDimension,
+            list[ReportingDimensionToken] | None,
+        )
+        defer_model_rebuild(model)
 
 
 def _apply_forward_compat() -> None:
@@ -492,37 +469,10 @@ def _apply_forward_compat() -> None:
         PublicPackageUpdate,
     ):
         _patch_targeting_overlay(model)
-    _patch_package_forecast_targeting()
 
     # _ergonomic touched this legacy parent before the targeting patch.
     # Invalidate it too, so its first build nests the patched package input.
     defer_model_rebuild(_GeneratedCreateMediaBuyRequest)
-
-    # 3.2.x permits additional registration fields but does not declare this ID.
-    # Keep the extension outside generated code so a schema refresh cannot drop
-    # it again. AdCP 3.3 adds the same optional field with the same constraints
-    # (adcp#7895); once a bundle declares it, this guard makes the patch a no-op.
-    if "operation_id" not in ReportingWebhook.model_fields:
-        # Pydantic accepts annotated unions at runtime; its helper's annotation
-        # is narrower than that supported dynamic input.
-        reporting_operation_id_annotation: Any = _ReportingOperationId
-        ReportingWebhook.model_fields["operation_id"] = FieldInfo.from_annotated_attribute(
-            reporting_operation_id_annotation, None
-        )
-        ReportingWebhook.__annotations__["operation_id"] = _ReportingOperationId
-        defer_model_rebuild(ReportingWebhook)
-        # Invalidate the request parents as well: their first build must
-        # capture both the reporting extension and the patched package inputs.
-        for request in (
-            AcceptProposalRequest,
-            BuyProductsRequest,
-            ControlMediaBuyRequest,
-            CreateMediaBuyRequest,
-            UpdateMediaBuyRequest,
-            _GeneratedCreateMediaBuyRequest,
-            _GeneratedUpdateMediaBuyRequest,
-        ):
-            defer_model_rebuild(request)
 
     # Response manifests retain unknown future kinds because the field is
     # ``str`` everywhere. These patches thread the readback NODES through the
@@ -553,6 +503,14 @@ def _apply_forward_compat() -> None:
     for response in (ContextMatchResponseRouterPublisher, ContextMatchResponseProviderRouter):
         _patch_model_field(response, "offers", GenericAlias(list, _ReadbackOffer))
         defer_model_rebuild(response)
+
+    # Type the webhook ``result`` by the envelope's own ``task_type`` rather
+    # than by the shape of the payload (adcp#9302). The shared async-response
+    # union pins no discriminator and Pydantic cannot enforce the
+    # if/then/else chains some of its branches refuse a payload with, so
+    # structural selection lands a failed create_media_buy result on
+    # GetProductsResponse — whose own document refuses it.
+    install_task_type_dispatch(McpWebhookPayload)
 
     # This wrapper nests the build/preview responses patched above.
     # Invalidating it re-resolves AdcpAsyncResponseData, a union type alias,
@@ -611,6 +569,8 @@ def _apply_forward_compat() -> None:
         list[PrimaryCountry] | None,
     )
     defer_model_rebuild(BundledCapabilitiesPortfolio)
+
+    _open_reporting_dimensions()
 
 
 _apply_forward_compat()

@@ -1,13 +1,13 @@
 Metadata-Version: 2.4
 Name: tradingeconomics
-Version: 4.5.11
-Summary: Trading Economics API
+Version: 4.5.12
+Summary: PyPI client for the Trading Economics economic and financial data API.
 Home-page: https://github.com/tradingeconomics/tradingeconomics-python
 Download-URL: https://github.com/tradingeconomics/tradingeconomics-python/tree/main/dist
 Author: Trading Economics
 Author-email: support@tradingeconomics.com
 License: MIT
-Keywords: tradingeconomics,data
+Keywords: trading-economics,economic-indicators,economic-calendar,macroeconomics,markets,financials,historical-data,forecasts,news,stocks,bonds,commodities,forex,earnings,credit-ratings,api-client,rest-api,sdk
 Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3.8
 Classifier: Programming Language :: Python :: 3.9

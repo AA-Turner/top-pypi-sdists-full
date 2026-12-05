@@ -55,6 +55,8 @@ class OperationDataTransformers:
         field: str,
     ) -> OperationDataValue | None:
         """Apply the configured transformer chain, dropping on failure."""
+        if not self.transformers:
+            return value
         transformed = value
         context = OperationDataContext(operation_name=operation_name, signal=signal, field=field)
         for transformer in self.transformers:

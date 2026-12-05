@@ -25,6 +25,7 @@
 
 #include "NajaLog.h"
 #include "NajaPerf.h"
+#include "NajaTextFile.h"
 
 #include "NLLibrary.h"
 #include "NLLibraryTruthTables.h"
@@ -1167,14 +1168,22 @@ void parseTerms(
   TimingOnlyOutputInputs timingOnlyOutputInputs;
   LibertyMemoryInterface memoryInterface;
   populateMemoryInterfaceHeader(cell, memoryInterface);
+  SNLDesignModeling::PowerGroundTerms powerGroundTerms;
   for (auto child: cell->children) {
     try {
       if ((child->id == "pin" || child->id == "bus" ||
-           child->id == "bundle") && child->args.empty()) {
+           child->id == "bundle" || child->id == "pg_pin") && child->args.empty()) {
         throw SNLLibertyConstructorException(
             "The `" + child->id + "` group must specify a name.");
       }
-      if (child->id == "pin" or child->id == "bus") {
+      if (child->id == "pg_pin") {
+        auto pgTypeNode = findDirectChild(child, "pg_type");
+        if (!powerGroundTerms.emplace(
+              child->args[0], pgTypeNode ? pgTypeNode->value : std::string()).second) {
+          throw SNLLibertyConstructorException(
+              "The `pg_pin` group " + child->args[0] + " is declared more than once.");
+        }
+      } else if (child->id == "pin" or child->id == "bus") {
         auto constructedTerm = constructTerm(primitive, top, child);
         registerConstructedTermModeling(
           child,
@@ -1241,6 +1250,9 @@ void parseTerms(
       reason << ": " << e.what();
       throw SNLLibertyConstructorException(reason.str());
     }
+  }
+  if (!powerGroundTerms.empty()) {
+    SNLDesignModeling::setPowerGroundTerms(primitive, powerGroundTerms);
   }
   std::vector<SNLBitTerm*> outputs;
   for (auto term: primitive->getBitTerms()) {
@@ -1545,62 +1557,6 @@ void parseCells(
   }
 }
 
-class GzipStreamBuf final : public std::streambuf {
-  public:
-    explicit GzipStreamBuf(const std::filesystem::path& path) {
-      file_ = gzopen(path.string().c_str(), "rb");
-      if (file_ == nullptr) {
-        std::string reason("Liberty parser: failed to open gzip file: " + path.string());
-        throw SNLLibertyConstructorException(reason);
-      }
-      setg(buffer_, buffer_ + kBufferSize, buffer_ + kBufferSize);
-    }
-    ~GzipStreamBuf() override {
-      if (file_ != nullptr) {
-        gzclose(file_);
-      }
-    }
-  protected:
-    int_type underflow() override {
-      if (gptr() < egptr()) {
-        return traits_type::to_int_type(*gptr()); // LCOV_EXCL_LINE
-      }
-      if (file_ == nullptr) {
-        return traits_type::eof(); // LCOV_EXCL_LINE
-      }
-      int bytesRead = gzread(file_, buffer_, kBufferSize);
-      if (bytesRead == 0) {
-        return traits_type::eof();
-      }
-      if (bytesRead < 0) {
-        int errnum = 0;
-        const char* errorMessage = gzerror(file_, &errnum);
-        std::ostringstream reason;
-        reason << "Liberty parser: failed to read gzip file";
-        if (errorMessage != nullptr and errnum != Z_OK) {
-          reason << " (" << errorMessage << ")";
-        }
-        throw SNLLibertyConstructorException(reason.str());
-      }
-      setg(buffer_, buffer_, buffer_ + bytesRead);
-      return traits_type::to_int_type(*gptr());
-    }
-  private:
-    static constexpr int kBufferSize = 64 * 1024;
-    gzFile file_{nullptr};
-    char buffer_[kBufferSize];
-};
-
-class GzipIStream final : public std::istream {
-  public:
-    explicit GzipIStream(const std::filesystem::path& path)
-      : std::istream(nullptr), buffer_(path) {
-      rdbuf(&buffer_);
-    }
-  private:
-    GzipStreamBuf buffer_;
-};
-
 std::vector<unsigned char> readFileHeader(
   const std::filesystem::path& path,
   size_t size) {
@@ -1863,7 +1819,14 @@ std::string extractLibertyFromZip(const std::filesystem::path& path) {
 std::unique_ptr<std::istream> openLibertyStream(const std::filesystem::path& path) {
   auto header = readFileHeader(path, 4);
   if (hasGzipSignature(header)) {
-    return std::make_unique<GzipIStream>(path);
+    auto gzipStream = naja::openTextFile(path);
+    if (not gzipStream) {
+      // LCOV_EXCL_START
+      std::string reason("Liberty parser: failed to open gzip file: " + path.string());
+      throw SNLLibertyConstructorException(reason);
+      // LCOV_EXCL_STOP
+    }
+    return gzipStream;
   }
   if (hasZipSignature(header)) {
     auto zipContents = extractLibertyFromZip(path);
@@ -1931,15 +1894,27 @@ void SNLLibertyConstructor::construct(const Paths& paths) {
     try {
       if (progress_) progress_.begin("parse", path.string(), 1);
       auto inStream = openLibertyStream(path);
+      // A gzip file that failed to read ends its stream early: report that,
+      // rather than what the parser made of the text cut short.
+      auto checkRead = [&]() {
+        try {
+          naja::checkTextFile(*inStream, path);
+        } catch (const naja::NajaException& e) {
+          throw SNLLibertyConstructorException(
+            std::string("Liberty parser: ") + e.what());
+        }
+      };
       std::unique_ptr<Yosys::LibertyParser> parser;
       try {
         NajaPerf::Scope parseScope("Liberty parse AST");
         parser = std::make_unique<Yosys::LibertyParser>(
           *inStream, Yosys::LibertyParser::ParseMode::Structural);
       } catch (const naja::liberty::YosysLibertyException& e) {
+        checkRead();
         auto reason = buildParserFileErrorReason(path, e.getReason());
         throw SNLLibertyConstructorException(reason);
       }
+      checkRead();
       progress_.advance();
       progress_.finish();
       auto ast = parser->ast;

@@ -119,10 +119,11 @@ pub fn text_equal_ci(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
 }
 
-/// Fast numeric comparison matching [`cmp_for_lookup`]'s `1e-12` tolerance and `NaN` behavior.
+/// Fast bit-exact IEEE-754 numeric comparison for lookup functions (`-0.0 == +0.0`,
+/// `NaN` ordered last to match legacy behavior).
 #[inline]
 pub(crate) fn cmp_f64_lookup(x: f64, y: f64) -> i32 {
-    if (x - y).abs() < 1e-12 {
+    if x == y {
         0
     } else if x < y {
         -1
@@ -306,7 +307,7 @@ pub(crate) fn approximate_search_in_view(
                 }
                 prev = Some(val);
                 if mode == 1 {
-                    if val <= nn + 1e-12 && cmp_f64_lookup(val, nn) <= 0 {
+                    if cmp_f64_lookup(val, nn) <= 0 {
                         best = Some(idx);
                     }
                 } else if !found_exact_desc {
@@ -429,16 +430,11 @@ pub fn cmp_for_lookup(a: &LiteralValue, b: &LiteralValue, date_system: DateSyste
         value_to_f64_lenient(a, date_system),
         value_to_f64_lenient(b, date_system),
     ) {
-        if (x - y).abs() < 1e-12 {
-            return Some(0);
-        }
-        return Some(if x < y { -1 } else { 1 });
+        return Some(cmp_f64_lookup(x, y));
     }
     match (a, b) {
         (LiteralValue::Text(x), LiteralValue::Text(y)) => {
-            let xl = x.to_lowercase();
-            let yl = y.to_lowercase();
-            Some(match xl.cmp(&yl) {
+            Some(match crate::text_collation::compare(x, y) {
                 std::cmp::Ordering::Less => -1,
                 std::cmp::Ordering::Equal => 0,
                 std::cmp::Ordering::Greater => 1,
@@ -459,7 +455,7 @@ pub fn cmp_for_lookup(a: &LiteralValue, b: &LiteralValue, date_system: DateSyste
 /// dates and times, by serial) < text (case-insensitive) < FALSE < TRUE <
 /// errors, with blanks last in both directions. Keys are built once per sorted
 /// element, so a comparison never allocates: text is folded with the same
-/// `to_lowercase` the lookup comparison uses.
+/// collation the lookup comparison uses.
 ///
 /// Ties: two keys are equal when they are in the same class and have the same
 /// number (`-0` equals `0`), the same folded text or the same boolean; all
@@ -468,7 +464,7 @@ pub fn cmp_for_lookup(a: &LiteralValue, b: &LiteralValue, date_system: DateSyste
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SortKey {
     Number(f64),
-    Text(String),
+    Text(crate::text_collation::TextSortKey),
     Boolean(bool),
     Error,
     Blank,
@@ -483,7 +479,9 @@ impl SortKey {
             | LiteralValue::DateTime(_)
             | LiteralValue::Time(_)
             | LiteralValue::Duration(_) => v.as_serial_number_for(date_system),
-            LiteralValue::Text(s) => return SortKey::Text(s.to_lowercase()),
+            LiteralValue::Text(s) => {
+                return SortKey::Text(crate::text_collation::TextSortKey::new(s));
+            }
             LiteralValue::Boolean(b) => return SortKey::Boolean(*b),
             LiteralValue::Empty => return SortKey::Blank,
             LiteralValue::Error(_) | LiteralValue::Array(_) | LiteralValue::Pending => None,
@@ -586,6 +584,13 @@ impl<'a> PreparedLookupMatcher<'a> {
         if matches!(self.needle, LiteralValue::Empty) || is_numeric_exact_value(self.needle) {
             return is_numeric_exact_value(candidate)
                 && cmp_for_lookup(self.needle, candidate, self.date_system) == Some(0);
+        }
+        // A logical value finds only a logical value: TRUE is not the number
+        // 1 or the text "1". The lookup index keys logical values on their
+        // own, so the lenient comparison below made a scan and an indexed
+        // lookup of the same column disagree.
+        if let LiteralValue::Boolean(needle) = self.needle {
+            return matches!(candidate, LiteralValue::Boolean(found) if found == needle);
         }
         match (&self.text, candidate) {
             (
@@ -985,7 +990,7 @@ fn find_exact_number_in_view(
             if !cols.is_empty() {
                 let arr = &cols[0];
                 for i in 0..arr.len() {
-                    if !arr.is_null(i) && (arr.value(i) - n).abs() < 1e-12 {
+                    if !arr.is_null(i) && arr.value(i) == n {
                         return Ok(Some(row_start + i));
                     }
                 }
@@ -996,7 +1001,7 @@ fn find_exact_number_in_view(
         for res in view.numbers_slices() {
             let (_row_start, _row_len, cols) = res?;
             for (c, arr) in cols.iter().enumerate() {
-                if !arr.is_null(0) && (arr.value(0) - n).abs() < 1e-12 {
+                if !arr.is_null(0) && arr.value(0) == n {
                     return Ok(Some(c));
                 }
             }
@@ -1783,8 +1788,8 @@ mod sort_key_tests {
 pub(crate) enum LookupKey {
     /// A number, date, time or duration, as its serial number.
     Number(f64),
-    /// Text, folded with `to_lowercase` (Excel ignores case).
-    Text(String),
+    /// Text in the invariant Excel collation.
+    Text(crate::text_collation::TextSortKey),
     /// A boolean, `FALSE < TRUE`.
     Boolean(bool),
 }
@@ -1806,7 +1811,7 @@ impl LookupKey {
     pub(crate) fn for_cell(value: &LiteralValue, date_system: DateSystem) -> Option<Self> {
         match value {
             LiteralValue::Boolean(b) => Some(Self::Boolean(*b)),
-            LiteralValue::Text(s) => Some(Self::Text(s.to_lowercase())),
+            LiteralValue::Text(s) => Some(Self::Text(crate::text_collation::TextSortKey::new(s))),
             LiteralValue::Empty
             | LiteralValue::Error(_)
             | LiteralValue::Array(_)
@@ -2198,8 +2203,18 @@ mod excel_search_tests {
             )),
             Some(LookupKey::Number(45293.0))
         );
-        assert_eq!(key(&t("AbC")), Some(LookupKey::Text("abc".into())));
-        assert_eq!(key(&t("2")), Some(LookupKey::Text("2".into())));
+        assert_eq!(
+            key(&t("AbC")),
+            Some(LookupKey::Text(crate::text_collation::TextSortKey::new(
+                "abc"
+            )))
+        );
+        assert_eq!(
+            key(&t("2")),
+            Some(LookupKey::Text(crate::text_collation::TextSortKey::new(
+                "2"
+            )))
+        );
         assert_eq!(key(&Boolean(true)), Some(LookupKey::Boolean(true)));
         assert_eq!(key(&B), None);
         assert_eq!(key(&e()), None);

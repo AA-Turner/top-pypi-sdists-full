@@ -5,6 +5,7 @@ mod criteria;
 mod criteria_mask_cache;
 #[cfg(test)]
 mod criteria_mask_cache_tests;
+pub(in crate::engine) mod data_table;
 mod exact;
 mod family;
 mod kernels;
@@ -347,7 +348,86 @@ impl StagedSheet {
     }
 }
 
-type StagedFormulaMap = std::collections::HashMap<String, StagedSheet>;
+/// Staged formulas by sheet, and the preparation a stopped deferred build
+/// kept for them (#682). Reads go through `Deref`; every mutable access
+/// goes through [`Self::sheets_mut`] or [`Self::take_sheets`], which drop
+/// the kept preparation: it describes exactly these staged formulas.
+#[derive(Default)]
+struct StagedFormulaMap {
+    sheets: std::collections::HashMap<String, StagedSheet>,
+    preparation: Option<Box<StagedPreparation>>,
+}
+
+impl std::ops::Deref for StagedFormulaMap {
+    type Target = std::collections::HashMap<String, StagedSheet>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.sheets
+    }
+}
+
+impl StagedFormulaMap {
+    fn sheets_mut(&mut self) -> &mut std::collections::HashMap<String, StagedSheet> {
+        self.preparation = None;
+        &mut self.sheets
+    }
+
+    fn take_sheets(&mut self) -> std::collections::HashMap<String, StagedSheet> {
+        std::mem::take(self.sheets_mut())
+    }
+}
+
+/// What a kept preparation was computed against besides the staged
+/// formulas themselves: parsing resolves sheet names, and grouping and
+/// parse-error handling follow these settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct StagedPreparationWitness {
+    sheets: u64,
+    symbols: u64,
+    formula_compression: bool,
+    parse_policy: crate::engine::FormulaParsePolicy,
+    source_family_mode: crate::engine::SourceFamilyMode,
+}
+
+/// The prepared (parsed and grouped) part of a deferred graph build that
+/// stopped at its deadline or cancellation while preparing (#682). The
+/// graph is untouched and every formula is still staged; the next build of
+/// the same staged formulas resumes from here instead of parsing them all
+/// again, so a caller that retries with the same deadline makes progress.
+struct StagedPreparation {
+    witness: StagedPreparationWitness,
+    /// The stopped build's sheets, in its order.
+    sheets: Vec<String>,
+    share_parse_cache_across_sheets: bool,
+    /// Leading sheets of `sheets` fully prepared into the batches below.
+    done_sheets: usize,
+    ordinary: PreparedFormulaBatches,
+    compressed: Vec<CompressedReplayBatch>,
+    direct: Vec<PreparedSourceBatch>,
+    may_fail: FxHashSet<crate::engine::arena::AstNodeId>,
+    cache: rustc_hash::FxHashMap<String, Option<crate::engine::arena::AstNodeId>>,
+    /// The sheet `sheets[done_sheets]` when it stopped part way.
+    current: Option<StagedSheetPreparation>,
+    /// Parse diagnostics of the prepared formulas (withdrawn on the stop).
+    diagnostics: Vec<FormulaParseDiagnostic>,
+}
+
+/// One sheet's preparation, stopped before its formula `consumed`.
+struct StagedSheetPreparation {
+    consumed: usize,
+    n_entries: usize,
+    formulas: Vec<FormulaIngestRecord>,
+    grouper: crate::engine::FormulaFamilyGrouper,
+    /// The deferred package's replayed records not yet prepared.
+    replayed: std::vec::IntoIter<crate::engine::DeferredReplayFormula>,
+    deferred_fallback: Option<StagedDeferredFallback>,
+}
+
+type StagedDeferredFallback = (
+    crate::engine::FormulaCompressedSourceReport,
+    Vec<crate::engine::SourceFormulaFamily>,
+    Vec<crate::engine::PartitionedSourceFormulaFamily>,
+);
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct PreparationRegion {
@@ -644,6 +724,9 @@ fn buffer_layer_writes(layer: &crate::engine::scheduler::Layer) -> bool {
 /// slower).
 /// Candidate count from which schedule preparation sorts on the pool.
 const PARALLEL_SCHEDULE_MIN_CANDIDATES: usize = 16 * 1024;
+/// Staged formulas parsed between cancellation and deadline checks while a
+/// graph is built.
+const STAGED_PREPARATION_CHECK_INTERVAL: usize = 1024;
 /// Plan reuse: a schedule of more candidates than this can become the
 /// base, and a request takes the base restricted to it when the base is at
 /// most `BASE_SCHEDULE_RATIO` times the request.
@@ -1187,6 +1270,10 @@ pub struct Engine<R> {
     /// When true, RangeView resolution materializes from graph/Arrow base per-cell.
     /// This preserves correctness if we stop mirroring formula/spill outputs into computed overlays.
     pub(crate) force_materialize_range_views: bool,
+    /// Whether a loader installed a What-If data table in this workbook. The
+    /// function its cells call is internal: until a loader asks for it, the
+    /// name is `#NAME?` like any other unknown function.
+    what_if_tables: bool,
     // Pass-scoped cache for Arrow used-row bounds per column
     row_bounds_cache: std::sync::RwLock<Option<RowBoundsCache>>,
     // Snapshot-scoped final used-axis bounds for open-ended references.
@@ -1339,6 +1426,8 @@ pub struct Engine<R> {
     /// without iterating or when the vertex is deleted. Empty unless
     /// something iterated — zero cost otherwise.
     iterative_state_values: FxHashMap<VertexId, LiteralValue>,
+    source_iteration_seeds: FxHashMap<CellRef, f64>,
+    source_iteration_zero_seed: bool,
 
     /// Global function-registry semantic epoch last observed.
     function_semantic_epoch_seen: u64,
@@ -1488,6 +1577,13 @@ where
     #[inline]
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// Read access to the engine inside the action: its state includes the
+    /// edits this action has made so far.
+    #[inline]
+    pub fn engine(&self) -> &Engine<R> {
+        self.engine
     }
 
     #[inline]
@@ -2477,9 +2573,9 @@ fn schedule_probe_retained_bytes(schedule: &crate::engine::Schedule) -> usize {
 #[derive(Debug, Clone)]
 struct CachedScheduleEntry {
     topology_epoch: u64,
-    /// Authority `(store revision, rev.dyn)` the schedule was planned from
-    /// (design §8.4; always 0 without `unified_authority`).
-    authority_revision: (u64, u64),
+    /// Authority `(store revision, rev.dyn, spill_extent_epoch)` the schedule
+    /// was planned from (design §8.4; always 0 without `unified_authority`).
+    authority_revision: (u64, u64, u64),
     /// The request's vertex list as runs of consecutive ids (formula ids
     /// come in column runs, so a whole-workbook request is a few runs).
     candidate_vertices: VertexIdRuns,
@@ -2829,7 +2925,8 @@ fn fill_numeric_equality_nulls(
                             view.sheet().date_system,
                         )
                     };
-                    let equal = number.is_some_and(|x| (x - n).abs() < 1e-12);
+                    let equal =
+                        number.is_some_and(|x| crate::numeric_cmp::cmp_f64_excel_15(x, n).is_eq());
                     out.append_value(equal != ne);
                 } else {
                     out.append_value(ne);
@@ -2879,50 +2976,19 @@ fn compute_criteria_mask(
     } else {
         (view, col_in_view)
     };
-    use crate::compute_prelude::{boolean, cmp, concat_engine_arrays as concat_arrays};
+    use crate::compute_prelude::{boolean, concat_engine_arrays as concat_arrays};
     use arrow_array::{
         Array as _, ArrayRef, BooleanArray, Float64Array, StringArray, builder::BooleanBuilder,
     };
     use arrow_string::like::{ilike, nilike};
 
-    // Helper: apply a numeric predicate to a single Float64Array chunk
+    // Helper: apply a numeric predicate to a single Float64Array chunk using
+    // Excel's 15-significant-digit decimal-rounded comparator (-0.0 == +0.0).
     fn apply_numeric_pred(
         chunk: &Float64Array,
         pred: &crate::args::CriteriaPredicate,
     ) -> Option<BooleanArray> {
-        match pred {
-            crate::args::CriteriaPredicate::Gt(n) => {
-                cmp::gt(chunk, &Float64Array::new_scalar(*n)).ok()
-            }
-            crate::args::CriteriaPredicate::Ge(n) => {
-                cmp::gt_eq(chunk, &Float64Array::new_scalar(*n)).ok()
-            }
-            crate::args::CriteriaPredicate::Lt(n) => {
-                cmp::lt(chunk, &Float64Array::new_scalar(*n)).ok()
-            }
-            crate::args::CriteriaPredicate::Le(n) => {
-                cmp::lt_eq(chunk, &Float64Array::new_scalar(*n)).ok()
-            }
-            crate::args::CriteriaPredicate::Eq(v) => match v {
-                formualizer_common::LiteralValue::Number(x) => {
-                    cmp::eq(chunk, &Float64Array::new_scalar(*x)).ok()
-                }
-                formualizer_common::LiteralValue::Int(i) => {
-                    cmp::eq(chunk, &Float64Array::new_scalar(*i as f64)).ok()
-                }
-                _ => None,
-            },
-            crate::args::CriteriaPredicate::Ne(v) => match v {
-                formualizer_common::LiteralValue::Number(x) => {
-                    cmp::neq(chunk, &Float64Array::new_scalar(*x)).ok()
-                }
-                formualizer_common::LiteralValue::Int(i) => {
-                    cmp::neq(chunk, &Float64Array::new_scalar(*i as f64)).ok()
-                }
-                _ => None,
-            },
-            _ => None,
-        }
+        crate::numeric_cmp::eval_numeric_criteria_array(chunk, pred)
     }
 
     // Check if this is a numeric predicate that can be applied per-chunk
@@ -2985,6 +3051,24 @@ fn compute_criteria_mask(
             let ba = conc.as_any().downcast_ref::<BooleanArray>()?.clone();
             return Some(std::sync::Arc::new(ba));
         }
+    }
+
+    // The Arrow ilike kernel uses simple Unicode case folding. Equality
+    // with sharp S also equates it with SS, so use the shared matcher for
+    // those criteria and columns. Wildcards keep character-based matching.
+    if let crate::args::CriteriaPredicate::Eq(formualizer_common::LiteralValue::Text(target))
+    | crate::args::CriteriaPredicate::Ne(formualizer_common::LiteralValue::Text(target)) = pred
+        && (target.contains(['ß', 'ẞ'])
+            || (crate::builtins::utils::text_equality_key(target).contains("SS")
+                && view.lowered_text_slices().any(|slice| {
+                    slice.is_ok_and(|(_, _, cols)| {
+                        cols.get(col_in_view).is_some_and(|text| {
+                            text.iter().flatten().any(|text| text.contains('ß'))
+                        })
+                    })
+                })))
+    {
+        return None;
     }
 
     // Wildcards and numeric text equality can match non-text cells. The lowered
@@ -3400,6 +3484,7 @@ where
             computed_overlay_bytes_estimate: 0,
             computed_overlay_mirroring_disabled: false,
             force_materialize_range_views: false,
+            what_if_tables: false,
             row_bounds_cache: std::sync::RwLock::new(None),
             used_axis_bounds_cache: std::sync::RwLock::new(None),
             lookup_index_cache: LookupIndexCache::new(lookup_cache_max_bytes),
@@ -3408,7 +3493,7 @@ where
             source_family_mode: crate::engine::SourceFamilyMode::from_env(),
             source_family_counters: crate::engine::SourceFamilyCounters::default(),
             recalc_plan_token: Arc::new(()),
-            staged_formulas: std::collections::HashMap::new(),
+            staged_formulas: StagedFormulaMap::default(),
             staged_formula_index: StagedFormulaIndex::default(),
             blocked_pending_spills: Vec::new(),
             spill_blocker_waiters: SpillBlockerWaiters::default(),
@@ -3451,6 +3536,8 @@ where
             retained_scc_provider_revision_seen: None,
             retained_scc_dirty_at_begin: Vec::new(),
             iterative_state_values: FxHashMap::default(),
+            source_iteration_seeds: FxHashMap::default(),
+            source_iteration_zero_seed: false,
             function_semantic_epoch_seen: crate::function_registry::semantic_epoch(),
             function_provider_revision_seen,
             #[cfg(feature = "tracing")]
@@ -3592,6 +3679,7 @@ where
             computed_overlay_bytes_estimate: 0,
             computed_overlay_mirroring_disabled: false,
             force_materialize_range_views: false,
+            what_if_tables: false,
             row_bounds_cache: std::sync::RwLock::new(None),
             used_axis_bounds_cache: std::sync::RwLock::new(None),
             lookup_index_cache: LookupIndexCache::new(lookup_cache_max_bytes),
@@ -3600,7 +3688,7 @@ where
             source_family_mode: crate::engine::SourceFamilyMode::from_env(),
             source_family_counters: crate::engine::SourceFamilyCounters::default(),
             recalc_plan_token: Arc::new(()),
-            staged_formulas: std::collections::HashMap::new(),
+            staged_formulas: StagedFormulaMap::default(),
             staged_formula_index: StagedFormulaIndex::default(),
             blocked_pending_spills: Vec::new(),
             spill_blocker_waiters: SpillBlockerWaiters::default(),
@@ -3643,6 +3731,8 @@ where
             retained_scc_provider_revision_seen: None,
             retained_scc_dirty_at_begin: Vec::new(),
             iterative_state_values: FxHashMap::default(),
+            source_iteration_seeds: FxHashMap::default(),
+            source_iteration_zero_seed: false,
             function_semantic_epoch_seen: crate::function_registry::semantic_epoch(),
             function_provider_revision_seen,
             #[cfg(feature = "tracing")]
@@ -5535,6 +5625,31 @@ where
         Ok(())
     }
 
+    /// Import a relative OOXML formula name whose relative offsets are encoded
+    /// against A1 and are applied at each cell that reads the name.
+    #[doc(hidden)]
+    pub fn define_caller_relative_name(
+        &mut self,
+        name: &str,
+        ast: ASTNode,
+        scope: NameScope,
+    ) -> Result<(), ExcelError> {
+        self.ensure_not_poisoned()?;
+        self.graph.define_name_with_context(
+            name,
+            NamedDefinition::Formula {
+                ast,
+                dependencies: Vec::new(),
+                range_deps: Vec::new(),
+            },
+            scope,
+            true,
+        )?;
+        self.record_structural_change(StructuralScope::AllSheets);
+        self.mark_topology_edited();
+        Ok(())
+    }
+
     pub fn update_name(
         &mut self,
         name: &str,
@@ -5773,6 +5888,15 @@ where
                 })
             })
             .unwrap_or((0, 0, 0, 0))
+    }
+
+    /// Lets this workbook's formulas evaluate What-If data-table cells. A
+    /// loader calls it when it installs a data table; the function those
+    /// cells call is otherwise `#NAME?`, so formula text from a user cannot
+    /// reach the what-if evaluator in a workbook that has no data table.
+    #[doc(hidden)]
+    pub fn enable_what_if_tables(&mut self) {
+        self.what_if_tables = true;
     }
 
     ///
@@ -7129,6 +7253,7 @@ where
     pub fn stage_formula_text(&mut self, sheet: &str, row: u32, col: u32, text: String) {
         self.assert_not_poisoned();
         self.staged_formulas
+            .sheets_mut()
             .entry(sheet.to_string())
             .or_default()
             .stage(row, col, text);
@@ -7152,7 +7277,7 @@ where
     }
 
     fn restore_staged_sheet(&mut self, sheet: String, staged: StagedSheet) {
-        self.staged_formulas.insert(sheet, staged);
+        self.staged_formulas.sheets_mut().insert(sheet, staged);
     }
 
     #[doc(hidden)]
@@ -7204,7 +7329,11 @@ where
             self.source_cache_footprints.push(footprint);
         }
         let sheet = package.sheet_name.clone();
-        let staged = self.staged_formulas.entry(sheet.clone()).or_default();
+        let staged = self
+            .staged_formulas
+            .sheets_mut()
+            .entry(sheet.clone())
+            .or_default();
         debug_assert!(staged.deferred_package.is_none());
         staged.deferred_package = Some(package);
         staged.reconcile_attached_deferred_package();
@@ -7245,7 +7374,7 @@ where
         let mut removed = None;
         let mut remove_sheet = false;
         let mut had_package = false;
-        if let Some(entries) = self.staged_formulas.get_mut(sheet) {
+        if let Some(entries) = self.staged_formulas.sheets_mut().get_mut(sheet) {
             had_package = entries.deferred_package.is_some();
             removed = entries.remove(row, col);
             remove_sheet = entries.is_empty();
@@ -7255,7 +7384,7 @@ where
             self.staged_formula_index.touch_package(sheet);
         }
         if remove_sheet {
-            self.staged_formulas.remove(sheet);
+            self.staged_formulas.sheets_mut().remove(sheet);
             self.staged_formula_index.set_package(sheet, None);
         }
         if (ordinary_removed || had_package)
@@ -7288,7 +7417,7 @@ where
         let mut ordinary_removed = false;
         let mut package_touched = false;
         let mut remove_sheet = false;
-        if let Some(entries) = self.staged_formulas.get_mut(sheet) {
+        if let Some(entries) = self.staged_formulas.sheets_mut().get_mut(sheet) {
             let (ord, pkg) = entries.clear_rect(r0, r1, c0, c1);
             ordinary_removed = ord;
             package_touched = pkg;
@@ -7299,7 +7428,7 @@ where
             self.staged_formula_index.touch_package(sheet);
         }
         if remove_sheet {
-            self.staged_formulas.remove(sheet);
+            self.staged_formulas.sheets_mut().remove(sheet);
             self.staged_formula_index.set_package(sheet, None);
         }
         if (ordinary_removed || idx_removed || package_touched)
@@ -7330,7 +7459,7 @@ where
         let mut ordinary_removed = false;
         let mut package_touched = false;
         let mut remove_sheet = false;
-        if let Some(entries) = self.staged_formulas.get_mut(sheet) {
+        if let Some(entries) = self.staged_formulas.sheets_mut().get_mut(sheet) {
             let (ord, pkg) = entries.clear_points(points_1based, col_runs_1based);
             ordinary_removed = ord;
             package_touched = pkg;
@@ -7343,7 +7472,7 @@ where
             self.staged_formula_index.touch_package(sheet);
         }
         if remove_sheet {
-            self.staged_formulas.remove(sheet);
+            self.staged_formulas.sheets_mut().remove(sheet);
             self.staged_formula_index.set_package(sheet, None);
         }
         if (ordinary_removed || idx_removed || package_touched)
@@ -7366,7 +7495,7 @@ where
     /// See [Engine::is_poisoned] for the permanent poison refusal contract.
     pub fn clear_staged_formulas_for_sheet(&mut self, sheet: &str) {
         self.assert_not_poisoned();
-        if self.staged_formulas.remove(sheet).is_some() {
+        if self.staged_formulas.sheets_mut().remove(sheet).is_some() {
             self.staged_formula_index.clear_sheet(sheet);
             if let Some(sheet_id) = self.graph.sheet_id(sheet) {
                 self.invalidate_pending_spills(StructuralScope::Sheet(sheet_id));
@@ -7379,7 +7508,7 @@ where
     /// See [Engine::is_poisoned] for the permanent poison refusal contract.
     pub fn rename_staged_formula_sheet(&mut self, old: &str, new: &str) {
         self.assert_not_poisoned();
-        let Some(entries) = self.staged_formulas.remove(old) else {
+        let Some(entries) = self.staged_formulas.sheets_mut().remove(old) else {
             return;
         };
         self.staged_formula_index.clear_sheet(old);
@@ -10934,6 +11063,7 @@ where
         for (sheet, points) in &selected_package_points {
             let package = self
                 .staged_formulas
+                .sheets_mut()
                 .get_mut(sheet)
                 .unwrap()
                 .deferred_package
@@ -11056,6 +11186,7 @@ where
             self.clear_delta_overlay_cell(&formula.sheet, formula.lease.row, formula.lease.col);
             let removed = self
                 .staged_formulas
+                .sheets_mut()
                 .get_mut(&formula.sheet)
                 .and_then(|sheet| sheet.remove_ordinary(formula.lease.row, formula.lease.col));
             debug_assert!(removed.is_some());
@@ -11076,7 +11207,11 @@ where
                 self.clear_delta_overlay_cells_on_sheet(&package.sheet, coords);
             }
             if let Some(points) = &package.selected_points {
-                let staged = self.staged_formulas.get_mut(&package.sheet).unwrap();
+                let staged = self
+                    .staged_formulas
+                    .sheets_mut()
+                    .get_mut(&package.sheet)
+                    .unwrap();
                 let source = staged.deferred_package.as_mut().unwrap();
                 source.consumed_engine = Some(Arc::clone(&self.source_formula_token));
                 // The revision-validated graph commit establishes this exact source
@@ -11109,6 +11244,7 @@ where
             } else {
                 let removed = self
                     .staged_formulas
+                    .sheets_mut()
                     .get_mut(&package.sheet)
                     .and_then(|staged| staged.deferred_package.take());
                 debug_assert!(removed.is_some());
@@ -11118,6 +11254,7 @@ where
         for (sheet, (families, partitions)) in residual_sources {
             if let Some(source) = self
                 .staged_formulas
+                .sheets_mut()
                 .get_mut(&sheet)
                 .and_then(|staged| staged.deferred_package.as_mut())
             {
@@ -11138,7 +11275,7 @@ where
             .filter_map(|(sheet, staged)| staged.is_empty().then_some(sheet.clone()))
             .collect::<Vec<_>>();
         for sheet in empty_sheets {
-            self.staged_formulas.remove(&sheet);
+            self.staged_formulas.sheets_mut().remove(&sheet);
         }
         if committed > 0 {
             self.mark_topology_edited();
@@ -11332,11 +11469,10 @@ where
         let scratch_bytes = (selected as u64).saturating_mul(256);
         let result = self.with_request_scratch(scratch_bytes, |engine| {
             let index_snapshot = engine.staged_formula_index.clone();
-            let collected = std::mem::take(&mut engine.staged_formulas)
-                .into_iter()
-                .collect();
+            let resume = engine.take_staged_preparation();
+            let collected = engine.staged_formulas.take_sheets().into_iter().collect();
             engine.staged_formula_index.clear_all();
-            engine.build_graph_from_staged_batches(collected, false, index_snapshot)
+            engine.build_graph_from_staged_batches(collected, false, index_snapshot, resume)
         });
         self.observe_staged_preparation(selected, self.staged_formula_count(), started.elapsed());
         result
@@ -11375,17 +11511,55 @@ where
         let scratch_bytes = (selected as u64).saturating_mul(256);
         self.reserve_request_scratch(scratch_bytes)?;
         let index_snapshot = self.staged_formula_index.clone();
+        let resume = self.take_staged_preparation();
         let mut collected = Vec::new();
         for sheet in sheets {
-            if let Some(staged) = self.staged_formulas.remove(&sheet) {
+            if let Some(staged) = self.staged_formulas.sheets_mut().remove(&sheet) {
                 self.index_removed_staged_sheet(&sheet, &staged);
                 collected.push((sheet, staged));
             }
         }
-        let result = self.build_graph_from_staged_batches(collected, true, index_snapshot);
+        let result = self.build_graph_from_staged_batches(collected, true, index_snapshot, resume);
         self.release_request_scratch(scratch_bytes);
         self.observe_staged_preparation(selected, self.staged_formula_count(), started.elapsed());
         result
+    }
+
+    /// The preparation a stopped build kept, if it still describes the
+    /// staged formulas: any change to them already dropped it, and sheet,
+    /// name or setting changes since the stop drop it here.
+    fn take_staged_preparation(&mut self) -> Option<Box<StagedPreparation>> {
+        let witness = self.staged_preparation_witness();
+        self.staged_formulas
+            .preparation
+            .take()
+            .filter(|kept| kept.witness == witness)
+    }
+
+    fn staged_preparation_witness(&self) -> StagedPreparationWitness {
+        StagedPreparationWitness {
+            sheets: self.graph.sheet_reg().revision(),
+            symbols: self.graph.symbol_revision(),
+            formula_compression: self.config.formula_compression,
+            parse_policy: self.config.formula_parse_policy,
+            source_family_mode: self.source_family_mode,
+        }
+    }
+
+    /// How many staged formulas a deferred build that stopped while
+    /// preparing kept prepared for the next build (#682), if it kept any.
+    #[cfg(test)]
+    pub(crate) fn kept_staged_preparation(&self) -> Option<usize> {
+        self.staged_formulas.preparation.as_ref().map(|kept| {
+            let ordinary: usize = kept.ordinary.iter().map(FormulaIngestBatch::len).sum();
+            let compressed: usize = kept.compressed.iter().map(|(batch, _)| batch.len()).sum();
+            let direct: usize = kept.direct.iter().map(|(batch, _, _)| batch.len()).sum();
+            let current = kept
+                .current
+                .as_ref()
+                .map_or(0, |progress| progress.consumed);
+            ordinary + compressed + direct + current
+        })
     }
 
     fn build_graph_from_staged_batches(
@@ -11393,6 +11567,7 @@ where
         collected: StagedFormulaBatches,
         share_parse_cache_across_sheets: bool,
         staged_index_snapshot: StagedFormulaIndex,
+        resume: Option<Box<StagedPreparation>>,
     ) -> Result<(), formualizer_parse::ExcelError> {
         if collected.is_empty() {
             return Ok(());
@@ -11403,9 +11578,25 @@ where
 
         let diagnostics_len = self.formula_parse_diagnostics.len();
         let mut collected = collected;
-        let prepared = match self
-            .prepare_staged_formula_batches(&mut collected, share_parse_cache_across_sheets)
-        {
+        // A kept preparation resumes only a build of the same sheets, which
+        // it prepares in its own order.
+        let resume = resume.filter(|kept| {
+            kept.share_parse_cache_across_sheets == share_parse_cache_across_sheets
+                && kept.sheets.len() == collected.len()
+                && collected
+                    .iter()
+                    .all(|(sheet, _)| kept.sheets.contains(sheet))
+        });
+        if let Some(kept) = &resume {
+            collected.sort_by_key(|(sheet, _)| kept.sheets.iter().position(|name| name == sheet));
+        }
+        let mut kept = None;
+        let prepared = match self.prepare_staged_formula_batches(
+            &mut collected,
+            share_parse_cache_across_sheets,
+            resume,
+            &mut kept,
+        ) {
             Ok(prepared) => prepared,
             Err(error) => {
                 self.formula_parse_diagnostics.truncate(diagnostics_len);
@@ -11413,6 +11604,8 @@ where
                     self.restore_staged_sheet(sheet, staged);
                 }
                 self.staged_formula_index = staged_index_snapshot;
+                // After the restore, which drops any older preparation.
+                self.staged_formulas.preparation = kept;
                 return Err(error);
             }
         };
@@ -11564,97 +11757,213 @@ where
         }
     }
 
+    /// Parse and group the staged formulas of `collected` into ingest
+    /// batches, resuming from `resume`, a preparation an earlier build of
+    /// the same staged formulas kept. A stop at the request's deadline or
+    /// cancellation leaves the graph untouched and puts what was prepared
+    /// so far in `kept`, for the caller to keep with the restored staged
+    /// formulas (#682).
     fn prepare_staged_formula_batches(
         &mut self,
         collected: &mut StagedFormulaBatches,
         share_parse_cache_across_sheets: bool,
+        resume: Option<Box<StagedPreparation>>,
+        kept: &mut Option<Box<StagedPreparation>>,
     ) -> Result<PreparedStagedFormulaBatches, formualizer_parse::ExcelError> {
-        let mut ordinary = Vec::new();
-        let mut compressed = Vec::new();
-        let mut direct = Vec::new();
-        let mut may_fail = FxHashSet::default();
-        let mut cache: rustc_hash::FxHashMap<String, Option<crate::engine::arena::AstNodeId>> =
-            rustc_hash::FxHashMap::default();
-        cache.reserve(4096);
-
-        for (sheet, staged) in collected {
-            if !share_parse_cache_across_sheets {
-                cache.clear();
+        let witness = self.staged_preparation_witness();
+        let diagnostics_start = self.formula_parse_diagnostics.len();
+        let (
+            done_sheets,
+            mut ordinary,
+            mut compressed,
+            mut direct,
+            mut may_fail,
+            mut cache,
+            mut current,
+        ) = match resume {
+            Some(resume) => {
+                let resume = *resume;
+                self.formula_parse_diagnostics.extend(resume.diagnostics);
+                (
+                    resume.done_sheets,
+                    resume.ordinary,
+                    resume.compressed,
+                    resume.direct,
+                    resume.may_fail,
+                    resume.cache,
+                    resume.current,
+                )
             }
-            // Load-time family grouping, as the eager first load does:
-            // relative copies of the formula above (or to the left) become
-            // members of its family and are never interned.
-            let mut grouper = crate::engine::FormulaFamilyGrouper::new();
-            // The staged texts, then the deferred package's replayed ones,
-            // are walked once (no combined copy: a replay can be the whole
-            // sheet).
-            let mut replayed_records = Vec::new();
+            None => {
+                let mut cache: rustc_hash::FxHashMap<
+                    String,
+                    Option<crate::engine::arena::AstNodeId>,
+                > = rustc_hash::FxHashMap::default();
+                cache.reserve(4096);
+                (
+                    0,
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                    FxHashSet::default(),
+                    cache,
+                    None,
+                )
+            }
+        };
+        let sheet_names: Vec<String> = collected.iter().map(|(sheet, _)| sheet.clone()).collect();
+
+        for (sheet_index, (sheet, staged)) in collected.iter_mut().enumerate() {
+            if sheet_index < done_sheets {
+                continue;
+            }
             let deferred_source = None;
-            let mut deferred_fallback = None;
-            if let Some(package) = staged.deferred_package.as_mut() {
-                if package.sheet_name != *sheet {
-                    return Err(ExcelError::new(ExcelErrorKind::Value)
-                        .with_message("deferred formula package sheet mismatch"));
+            let (
+                mut consumed,
+                n_entries,
+                mut formulas,
+                mut grouper,
+                mut replayed,
+                deferred_fallback,
+            ) = if let Some(progress) = current.take() {
+                (
+                    progress.consumed,
+                    progress.n_entries,
+                    progress.formulas,
+                    progress.grouper,
+                    progress.replayed,
+                    progress.deferred_fallback,
+                )
+            } else {
+                if !share_parse_cache_across_sheets {
+                    cache.clear();
                 }
-                let eligible: Vec<_> = package
-                    .families
-                    .iter()
-                    .filter(|family| !package.invalidated.contains(&family.source_id))
-                    .cloned()
-                    .collect();
-                let eligible_partitions: Vec<_> = package
-                    .partitioned_families
-                    .iter()
-                    .filter(|family| !package.invalidated.contains(&family.source_id))
-                    .cloned()
-                    .collect();
+                // Load-time family grouping, as the eager first load does:
+                // relative copies of the formula above (or to the left)
+                // become members of its family and are never interned.
+                let grouper = crate::engine::FormulaFamilyGrouper::new();
+                // The staged texts, then the deferred package's replayed
+                // ones, are walked once (no combined copy: a replay can be
+                // the whole sheet).
+                let mut replayed_records = Vec::new();
+                let mut deferred_fallback = None;
+                if let Some(package) = staged.deferred_package.as_mut() {
+                    if package.sheet_name != *sheet {
+                        return Err(ExcelError::new(ExcelErrorKind::Value)
+                            .with_message("deferred formula package sheet mismatch"));
+                    }
+                    let eligible: Vec<_> = package
+                        .families
+                        .iter()
+                        .filter(|family| !package.invalidated.contains(&family.source_id))
+                        .cloned()
+                        .collect();
+                    let eligible_partitions: Vec<_> = package
+                        .partitioned_families
+                        .iter()
+                        .filter(|family| !package.invalidated.contains(&family.source_id))
+                        .cloned()
+                        .collect();
 
-                let mut replay_disposition = crate::engine::FormulaReplayDisposition::default();
-                for partition in &eligible_partitions {
+                    let mut replay_disposition = crate::engine::FormulaReplayDisposition::default();
+                    for partition in &eligible_partitions {
+                        replay_disposition
+                            .register_partition(partition, false)
+                            .map_err(|reason| {
+                                ExcelError::new(ExcelErrorKind::Value).with_message(reason)
+                            })?;
+                    }
                     replay_disposition
-                        .register_partition(partition, false)
-                        .map_err(|reason| {
-                            ExcelError::new(ExcelErrorKind::Value).with_message(reason)
+                        .extend_suppressed_excel_coords(package.suppressed.iter().copied());
+                    replay_disposition
+                        .extend_suppressed_excel_rects(package.suppressed_rects.iter().copied());
+                    let replayed = package
+                        .replay
+                        .lock()
+                        .map_err(|_| {
+                            ExcelError::new(ExcelErrorKind::Value)
+                                .with_message("deferred formula spool lock poisoned")
+                        })?
+                        .replay(&replay_disposition)
+                        .map_err(|message| {
+                            ExcelError::new(ExcelErrorKind::Value).with_message(message)
                         })?;
+                    replayed_records = replayed;
+                    let mut report = package.accounting_report();
+                    report.source_spool_replays = report.source_spool_replays.saturating_add(1);
+                    deferred_fallback =
+                        Some((report, package.families.clone(), eligible_partitions));
                 }
-                replay_disposition
-                    .extend_suppressed_excel_coords(package.suppressed.iter().copied());
-                replay_disposition
-                    .extend_suppressed_excel_rects(package.suppressed_rects.iter().copied());
-                let replayed = package
-                    .replay
-                    .lock()
-                    .map_err(|_| {
-                        ExcelError::new(ExcelErrorKind::Value)
-                            .with_message("deferred formula spool lock poisoned")
-                    })?
-                    .replay(&replay_disposition)
-                    .map_err(|message| {
-                        ExcelError::new(ExcelErrorKind::Value).with_message(message)
-                    })?;
-                replayed_records = replayed;
-                let mut report = package.accounting_report();
-                report.source_spool_replays = report.source_spool_replays.saturating_add(1);
-                deferred_fallback = Some((report, package.families.clone(), eligible_partitions));
-            }
 
-            let n_entries = staged.entries.len() + replayed_records.len();
-            let entries = staged
-                .entries
-                .iter()
-                .cloned()
-                .map(|(row, col, text)| (row, col, text, None))
-                .chain(replayed_records.into_iter().map(|record| {
-                    (
-                        record.row,
-                        record.col,
-                        record.text,
-                        Some((record.source_order, record.family, record.partition_owner)),
-                    )
-                }));
-            let mut formulas = Vec::with_capacity(n_entries);
+                let n_entries = staged.entries.len() + replayed_records.len();
+                (
+                    0,
+                    n_entries,
+                    Vec::with_capacity(n_entries),
+                    grouper,
+                    replayed_records.into_iter(),
+                    deferred_fallback,
+                )
+            };
             let staged_order_base = u64::MAX.saturating_sub(n_entries as u64);
-            for (entry_index, (row, col, txt, source_proof)) in entries.enumerate() {
+            loop {
+                if consumed >= staged.entries.len() && replayed.as_slice().is_empty() {
+                    break;
+                }
+                // Parsing is the first cost of a build and is linear in the
+                // staged formulas: stop on the request's cancellation or
+                // deadline here, where the graph is still untouched, and keep
+                // what was prepared for the next build of the same staged
+                // formulas. No work is charged: `max_work_units` budgets
+                // execution.
+                if consumed % STAGED_PREPARATION_CHECK_INTERVAL == 0
+                    && let Err(error) = self
+                        .cancellation_checkpoint("Evaluation cancelled while building the graph")
+                        .and_then(|()| self.resource_checkpoint(0))
+                {
+                    let diagnostics = self
+                        .formula_parse_diagnostics
+                        .get(diagnostics_start..)
+                        .map(<[_]>::to_vec)
+                        .unwrap_or_default();
+                    *kept = Some(Box::new(StagedPreparation {
+                        witness,
+                        sheets: sheet_names,
+                        share_parse_cache_across_sheets,
+                        done_sheets: sheet_index,
+                        ordinary,
+                        compressed,
+                        direct,
+                        may_fail,
+                        cache,
+                        current: Some(StagedSheetPreparation {
+                            consumed,
+                            n_entries,
+                            formulas,
+                            grouper,
+                            replayed,
+                            deferred_fallback,
+                        }),
+                        diagnostics,
+                    }));
+                    return Err(error);
+                }
+                let entry_index = consumed;
+                let (row, col, txt, source_proof) = match staged.entries.get(consumed) {
+                    Some((row, col, text)) => (*row, *col, text.clone(), None),
+                    None => {
+                        let Some(record) = replayed.next() else {
+                            break;
+                        };
+                        (
+                            record.row,
+                            record.col,
+                            record.text,
+                            Some((record.source_order, record.family, record.partition_owner)),
+                        )
+                    }
+                };
+                consumed += 1;
                 let key = if txt.starts_with('=') {
                     txt
                 } else {
@@ -12118,6 +12427,21 @@ where
                 .map(|state| state.is_row_hidden(row0, source))
                 .unwrap_or(false),
         )
+    }
+
+    /// Return all 1-based row indices hidden on `sheet` under `source` (sorted ascending).
+    pub fn hidden_rows(&self, sheet: &str, source: Option<RowVisibilitySource>) -> Vec<u32> {
+        let Some(sheet_id) = self.graph.sheet_id(sheet) else {
+            return Vec::new();
+        };
+        let Some(state) = self.row_visibility.get(&sheet_id) else {
+            return Vec::new();
+        };
+        state
+            .collect_hidden_rows0(source)
+            .into_iter()
+            .map(|row0| row0 + 1)
+            .collect()
     }
 
     pub fn row_visibility_version(&self, sheet: &str) -> Option<u64> {
@@ -14950,6 +15274,7 @@ where
             self.clear_spill_projection_and_mirror(anchor, None);
         }
         self.graph.set_cell_value(sheet, row, col, value.clone())?;
+        self.source_iteration_seeds.remove(&cell_ref);
         if value != LiteralValue::Empty {
             for table in self.graph.empty_tables_at(cell_ref) {
                 self.graph.resize_table(&table.name, table.range)?;
@@ -15239,6 +15564,7 @@ where
             ingested.dep_plan.volatile,
             ingested.dep_plan.dynamic,
         )?;
+        self.source_iteration_seeds.remove(&placement);
         for table in self.graph.empty_tables_at(placement) {
             self.graph.resize_table(&table.name, table.range)?;
         }
@@ -15532,7 +15858,46 @@ where
         ))
     }
 
+    /// [`Self::get_range_values`] for a rectangle the caller did not choose
+    /// (a host API argument, a manifest, a model's tool call).
+    ///
+    /// The result is dense, `height x width` values whatever the sheet
+    /// holds, so the rectangle is charged against the same budget as an array
+    /// a formula materialises
+    /// (`evaluation_budgets.scratch.materialized_array_cells`, 2^24 cells by
+    /// default). A larger rectangle is refused with `#NUM!` before anything
+    /// is allocated: the whole grid, `A1:XFD1048576`, is 17 billion cells.
+    pub fn try_get_range_values(
+        &self,
+        sheet: &str,
+        sr: u32,
+        sc: u32,
+        er: u32,
+        ec: u32,
+    ) -> Result<Vec<Vec<LiteralValue>>, ExcelError> {
+        let height = er.saturating_sub(sr).saturating_add(1) as usize;
+        let width = ec.saturating_sub(sc).saturating_add(1) as usize;
+        let budget = self
+            .config
+            .evaluation_budgets
+            .scratch
+            .materialized_array_cells
+            .unwrap_or(crate::engine::resource_ledger::DEFAULT_MATERIALIZED_ARRAY_CELLS);
+        if let Some(error) =
+            crate::engine::resource_ledger::materialized_cells_exceed(height, width, budget)
+        {
+            return Err(error.with_message(format!(
+                "range read of {height} x {width} cells exceeds the materialized-cell budget of {budget}"
+            )));
+        }
+        Ok(self.get_range_values(sheet, sr, sc, er, ec))
+    }
+
     /// Read a rectangular range through the temporal egress boundary.
+    ///
+    /// Allocates `height x width` values without a limit. Use
+    /// [`Self::try_get_range_values`] when the rectangle is not the caller's
+    /// own.
     pub fn get_range_values(
         &self,
         sheet: &str,
@@ -16311,6 +16676,9 @@ where
         vertex_id: VertexId,
         sheet_id: SheetId,
     ) -> Result<LiteralValue, ExcelError> {
+        if self.graph.is_caller_relative_name(vertex_id) {
+            return Ok(LiteralValue::Empty);
+        }
         let named_range = self.graph.named_range_by_vertex(vertex_id).ok_or_else(|| {
             ExcelError::new(ExcelErrorKind::Name)
                 .with_message("Named range metadata missing".to_string())
@@ -16369,19 +16737,10 @@ where
                 // path: refuse one computed across a stop before caching it.
                 self.live_cancellation_after_work(NAME_CANCELLED)?;
                 match evaluated {
-                    Ok(value) => match value {
-                        LiteralValue::Array(_) => {
-                            let err = ExcelError::new(ExcelErrorKind::NImpl)
-                                .with_message("Array result in scalar named range".to_string());
-                            let err_val = LiteralValue::Error(err.clone());
-                            self.graph.update_vertex_value_ref(vertex_id, &err_val);
-                            Ok(err_val)
-                        }
-                        other => {
-                            self.graph.update_vertex_value_ref(vertex_id, &other);
-                            Ok(other)
-                        }
-                    },
+                    Ok(value) => {
+                        self.graph.update_vertex_value_ref(vertex_id, &value);
+                        Ok(value)
+                    }
                     Err(err) => {
                         let err_val = LiteralValue::Error(err.clone());
                         self.graph.update_vertex_value_ref(vertex_id, &err_val);
@@ -16801,6 +17160,7 @@ where
                     break;
                 }
             }
+            cycle_errors = cycle_errors.saturating_add(self.freshness_take_direct_spill_cycles());
             let changed = self.changed_virtual_dep_vertices(&precedents_to_eval, &old_vdeps);
             self.resource_checkpoint(0)?;
             if !self.finish_target_pass_dirty(&precedents_to_eval, &changed) {
@@ -17011,6 +17371,7 @@ where
                         }
                     }
                 }
+                cycle_errors += self.freshness_take_direct_spill_cycles();
 
                 self.resource_checkpoint(0)?;
                 self.graph.clear_dirty_flags(&dirty_vertices);
@@ -17079,6 +17440,17 @@ where
         &mut self,
         cancel: Option<crate::engine::CancelToken>,
     ) -> Result<EvalResult, ExcelError> {
+        self.evaluate_snapshot_with(|engine| match cancel {
+            Some(cancel) => engine.evaluate_all_cancellable(cancel),
+            None => engine.evaluate_all(),
+        })
+    }
+
+    /// Run one full evaluation request in snapshot mode.
+    fn evaluate_snapshot_with<T>(
+        &mut self,
+        evaluate: impl FnOnce(&mut Self) -> Result<T, ExcelError>,
+    ) -> Result<T, ExcelError> {
         self.ensure_not_poisoned()?;
         // Refusal must precede the scope and its failure cleanup: redirtying
         // volatiles here would invalidate values installed by the active job.
@@ -17100,16 +17472,32 @@ where
         self.snapshot_evaluation_active = true;
         let result = {
             let scope = SnapshotScope(self);
-            match cancel {
-                Some(cancel) => scope.0.evaluate_all_cancellable(cancel),
-                None => scope.0.evaluate_all(),
-            }
+            evaluate(&mut *scope.0)
         };
         if result.is_err() {
             self.snapshot_volatile_redirty_pending = false;
             self.graph.redirty_volatiles();
         }
         result
+    }
+
+    /// [`Self::evaluate_all_for_snapshot`], also returning the cells whose
+    /// values changed as coalesced rectangles (see
+    /// [`Self::evaluate_all_with_target_delta`]). The snapshot contract is the
+    /// same: volatile vertices and their dependents stay Current at return.
+    pub fn evaluate_all_for_snapshot_with_target_delta(
+        &mut self,
+    ) -> Result<(EvalResult, crate::engine::TargetEvalDelta), ExcelError> {
+        self.evaluate_snapshot_with(Self::evaluate_all_with_target_delta)
+    }
+
+    /// [`Self::evaluate_all_for_snapshot`], also returning the changed cells
+    /// under `policy` (see [`Self::evaluate_all_with_delta_policy`]).
+    pub fn evaluate_all_for_snapshot_with_delta_policy(
+        &mut self,
+        policy: EvalDeltaCompatibilityPolicy,
+    ) -> Result<(EvalResult, EvalDelta), ExcelError> {
+        self.evaluate_snapshot_with(|engine| engine.evaluate_all_with_delta_policy(policy))
     }
 
     /// Evaluate until a soft boundary, preserving installed work for a later call.
@@ -17157,6 +17545,32 @@ where
         self.resumable.is_some()
     }
 
+    /// Supply initial values from source formula caches for the iterative
+    /// solver, including after deferred ingest. Missing caches start at zero.
+    #[doc(hidden)]
+    pub fn seed_source_iteration(
+        &mut self,
+        sheet: &str,
+        seeds: impl IntoIterator<Item = (u32, u32, f64)>,
+    ) {
+        if !matches!(self.config.cycle.policy, CyclePolicy::Iterate { .. }) {
+            return;
+        }
+        let Some(sheet_id) = self.graph.sheet_id(sheet) else {
+            return;
+        };
+        self.source_iteration_zero_seed = true;
+        for (row, col, value) in seeds {
+            if value.is_finite()
+                && value != 0.0
+                && let Ok(coord) = Coord::try_from_excel(row, col, true, true)
+            {
+                self.source_iteration_seeds
+                    .insert(CellRef::new(sheet_id, coord), value);
+            }
+        }
+    }
+
     /// Capture original values before a return or an acyclic installation can
     /// overwrite a member. Match the SCC task's overlay-first snapshot and its
     /// persistence repair for overlays cleared by structural edits.
@@ -17179,6 +17593,16 @@ where
                         self.iterative_state_values
                             .get(&vertex)
                             .cloned()
+                            .or_else(|| {
+                                self.source_iteration_seeds
+                                    .get(&cell)
+                                    .copied()
+                                    .map(LiteralValue::Number)
+                            })
+                            .or_else(|| {
+                                self.source_iteration_zero_seed
+                                    .then_some(LiteralValue::Number(0.0))
+                            })
                             .unwrap_or(current)
                     } else {
                         current
@@ -17290,6 +17714,7 @@ where
                 break;
             }
         }
+        cycle_count += self.freshness_take_direct_spill_cycles();
         Ok((computed_vertices, cycle_count))
     }
 
@@ -17481,6 +17906,7 @@ where
                 }
             }
 
+            cycle_errors += self.freshness_take_direct_spill_cycles();
             let changed_vertices = self.changed_virtual_dep_vertices(&to_evaluate, &old_vdeps);
             if let Some(t) = telemetry.as_mut() {
                 t.changed_vdeps_total += changed_vertices.len();
@@ -18249,6 +18675,14 @@ where
                 .with_message(format!("unified_authority planner: {message}"))
         };
         self.cancellation_checkpoint("Evaluation cancelled before authority planning")?;
+        // A graph build's ingestion and authority build do not stop part-way.
+        // A request whose deadline passed during them ends here, before the
+        // planner runs.
+        if let Some(ledger) = ledger.as_deref_mut() {
+            ledger
+                .checkpoint_deadline()
+                .map_err(crate::engine::ResourceLedgerError::into_excel_error)?;
+        }
         let store = self
             .graph
             .authority_plan_store()
@@ -18458,8 +18892,29 @@ where
             .as_ref()
             .and_then(|ledger| ledger.schedule_discovery_limit())
             .map(|limit| limit.saturating_sub(checkpoint));
-        let ordered = planner::plan_with_hints(store, &cover, &hints, scratch_limit, None, None)
-            .map_err(|error| failure(format!("{error:?}")))?;
+        // Refinement and topology of a large request take seconds: they stop
+        // at the request's deadline or cancellation, as the adaptation below.
+        let ordered = planner::plan_with_hints_controlled(
+            store,
+            &cover,
+            &hints,
+            scratch_limit,
+            None,
+            None,
+            &mut |_work| {
+                self.cancellation_checkpoint("Evaluation cancelled during authority planning")?;
+                if let Some(ledger) = ledger.as_deref_mut() {
+                    ledger
+                        .checkpoint_deadline()
+                        .map_err(crate::engine::ResourceLedgerError::into_excel_error)?;
+                }
+                Ok(())
+            },
+        )
+        .map_err(|error| match error.runtime() {
+            Some(stop) => stop.clone(),
+            None => failure(format!("{error:?}")),
+        })?;
         // max_work_units is an execution budget. Planning work must be capped
         // independently: charging it here changes the observable publication
         // boundary (e.g. a spill must commit before the next execution fails).
@@ -18524,13 +18979,19 @@ where
         }
     }
 
-    fn schedule_cache_authority_revision(&self) -> (u64, u64) {
-        {
-            // rev.topology is `topology_epoch`; a symbol revision rebuilds the
-            // store, so it is part of `revision`.
-            let host = self.graph.authority_host();
-            (host.revision(), host.rev_dyn())
-        }
+    pub(super) fn authority_plan_revision(&self) -> (u64, u64) {
+        // rev.topology is `topology_epoch`; a symbol revision rebuilds the
+        // store, so it is part of `revision`.
+        let host = self.graph.authority_host();
+        (host.revision(), host.rev_dyn())
+    }
+
+    fn schedule_cache_authority_revision(&self) -> (u64, u64, u64) {
+        let (revision, rev_dyn) = self.authority_plan_revision();
+        // `spill_extent_epoch` bumps whenever a spill extent is created,
+        // resized, or cleared so `freshness_extent_hints` always re-runs on
+        // the next pass instead of hitting a pre-spill cached schedule.
+        (revision, rev_dyn, self.graph.spill_extent_epoch())
     }
 
     fn start_virtual_dep_telemetry(&self) -> VirtualDepTelemetry {
@@ -18967,6 +19428,7 @@ where
                 }
             }
 
+            cycle_errors += self.freshness_take_direct_spill_cycles();
             let changed_vertices = self.changed_virtual_dep_vertices(&to_evaluate, &old_vdeps);
             if let Some(t) = telemetry.as_mut() {
                 t.changed_vdeps_total += changed_vertices.len();
@@ -19305,6 +19767,9 @@ where
                     ExcelError::new(ExcelErrorKind::Name)
                         .with_message("Named range metadata missing".to_string())
                 })?;
+                if self.graph.is_caller_relative_name(vertex_id) {
+                    return Ok(LiteralValue::Empty);
+                }
 
                 return match &named_range.definition {
                     NamedDefinition::Cell(cell_ref) => {
@@ -19927,14 +20392,22 @@ where
                             .ok_or_else(|| ExcelError::new(ExcelErrorKind::Ref))
                     })
                     .transpose()?;
-                let range = SharedRangeRef::from_parts(
-                    sheet_loc,
-                    sr.map(|idx| formualizer_common::AxisBound::new(idx, *start_row_abs)),
-                    sc.map(|idx| formualizer_common::AxisBound::new(idx, *start_col_abs)),
-                    er.map(|idx| formualizer_common::AxisBound::new(idx, *end_row_abs)),
-                    ec.map(|idx| formualizer_common::AxisBound::new(idx, *end_col_abs)),
-                )
-                .map_err(|_| ExcelError::new(ExcelErrorKind::Ref))?;
+                let mut sr = sr.map(|idx| formualizer_common::AxisBound::new(idx, *start_row_abs));
+                let mut sc = sc.map(|idx| formualizer_common::AxisBound::new(idx, *start_col_abs));
+                let mut er = er.map(|idx| formualizer_common::AxisBound::new(idx, *end_row_abs));
+                let mut ec = ec.map(|idx| formualizer_common::AxisBound::new(idx, *end_col_abs));
+                if let (Some(s), Some(e)) = (sr, er)
+                    && s.index > e.index
+                {
+                    std::mem::swap(&mut sr, &mut er);
+                }
+                if let (Some(s), Some(e)) = (sc, ec)
+                    && s.index > e.index
+                {
+                    std::mem::swap(&mut sc, &mut ec);
+                }
+                let range = SharedRangeRef::from_parts(sheet_loc, sr, sc, er, ec)
+                    .map_err(|_| ExcelError::new(ExcelErrorKind::Ref))?;
                 SharedRef::Range(range)
             }
             _ => return Err(ExcelError::new(ExcelErrorKind::Ref)),
@@ -20089,6 +20562,13 @@ impl<R> crate::traits::Resolver for Engine<R> where R: EvaluationContext {}
 
 // The Engine provides functions by delegating to its internal resolver.
 impl<R: EvaluationContext> crate::interpreter::ArenaCellResolver for Engine<R> {
+    fn three_dimensional_areas(
+        &self,
+        reference: &ReferenceType,
+    ) -> Result<Vec<ReferenceType>, ExcelError> {
+        self.graph.sheet_reg().reference_areas(reference)
+    }
+
     fn resolve_arena_range(
         &self,
         reference: &crate::engine::arena::CompactRefType,
@@ -20332,6 +20812,33 @@ impl<R> crate::traits::EvaluationContext for Engine<R>
 where
     R: EvaluationContext,
 {
+    fn named_reference(&self, name: &str, current_sheet: &str) -> Option<ReferenceType> {
+        use crate::engine::named_range::NamedDefinition;
+        let sheet = self.graph.sheet_id(current_sheet)?;
+        match &self.graph.resolve_name_entry(name, sheet)?.definition {
+            NamedDefinition::Cell(cell) => Some(ReferenceType::Cell {
+                sheet: Some(self.graph.sheet_name(cell.sheet_id).to_string()),
+                row: cell.coord.row() + 1,
+                col: cell.coord.col() + 1,
+                row_abs: true,
+                col_abs: true,
+            }),
+            NamedDefinition::Range(range) if range.start.sheet_id == range.end.sheet_id => {
+                Some(ReferenceType::Range {
+                    sheet: Some(self.graph.sheet_name(range.start.sheet_id).to_string()),
+                    start_row: Some(range.start.coord.row() + 1),
+                    start_col: Some(range.start.coord.col() + 1),
+                    end_row: Some(range.end.coord.row() + 1),
+                    end_col: Some(range.end.coord.col() + 1),
+                    start_row_abs: true,
+                    start_col_abs: true,
+                    end_row_abs: true,
+                    end_col_abs: true,
+                })
+            }
+            _ => None,
+        }
+    }
     fn named_binding_presence(&self, name: &str, current_sheet: &str) -> Option<bool> {
         let sheet = self.graph.sheet_id(current_sheet)?;
         if self.graph.resolve_name_entry(name, sheet).is_some() {
@@ -20340,10 +20847,37 @@ where
             self.resolver.named_binding_presence(name, current_sheet)
         }
     }
+
+    fn contextual_formula_name(
+        &self,
+        name: &str,
+        current_sheet: &str,
+    ) -> Option<(&ASTNode, Option<&str>, bool)> {
+        let sheet = self.graph.sheet_id(current_sheet)?;
+        let entry = self.graph.resolve_name_entry(name, sheet)?;
+        let NamedDefinition::Formula { ast, .. } = &entry.definition else {
+            return None;
+        };
+        let relative = self.graph.is_caller_relative_name(entry.vertex);
+        let scope = match entry.scope {
+            NameScope::Sheet(id) => Some(self.graph.sheet_name(id)),
+            NameScope::Workbook => None,
+        };
+        Some((ast, scope, relative))
+    }
     fn operation_diagnostic_collector(
         &self,
     ) -> Option<&crate::operation_diagnostics::OperationDiagnosticCollector> {
         self.operation_diagnostic_collector.as_deref()
+    }
+
+    fn evaluate_what_if_table(
+        &self,
+        current_sheet: &str,
+        header: &ReferenceType,
+        substitutions: &[(ReferenceType, ReferenceType)],
+    ) -> Result<LiteralValue, ExcelError> {
+        self.evaluate_what_if(current_sheet, header, substitutions, None)
     }
 
     fn clock(&self) -> &dyn crate::timezone::ClockProvider {
@@ -20379,6 +20913,14 @@ where
             .scratch
             .materialized_array_cells
             .unwrap_or(crate::engine::resource_ledger::DEFAULT_MATERIALIZED_ARRAY_CELLS)
+    }
+
+    fn materialized_array_text_bytes(&self) -> u64 {
+        self.config
+            .evaluation_budgets
+            .scratch
+            .materialized_array_text_bytes
+            .unwrap_or(crate::engine::resource_ledger::DEFAULT_MATERIALIZED_ARRAY_TEXT_BYTES)
     }
 
     fn volatile_level(&self) -> crate::traits::VolatileLevel {
@@ -20707,7 +21249,24 @@ where
         let Some((Some(ast), _)) = self.get_cell(sheet_name, row, col) else {
             return Ok(None);
         };
-        Ok(Some(formualizer_parse::pretty::canonical_formula(&ast)))
+        // Source text is unavailable for an AST-backed formula. Reconstruct it
+        // in worksheet form, preserving whitespace in literals and intersections.
+        use formualizer_parse::tokenizer::{TokenStream, TokenSubType, TokenType};
+        let text = formualizer_parse::pretty::canonical_formula(&ast);
+        let Ok(tokens) = TokenStream::new(&text) else {
+            return Ok(Some(text));
+        };
+        let mut formula = String::with_capacity(text.len());
+        formula.push('=');
+        for token in &tokens.spans {
+            let value = &text[token.start..token.end];
+            match (token.token_type, token.subtype) {
+                (TokenType::Whitespace, _) => {}
+                (_, TokenSubType::Logical) => formula.push_str(&value.to_ascii_uppercase()),
+                _ => formula.push_str(value),
+            }
+        }
+        Ok(Some(formula))
     }
 
     fn used_rows_for_columns(
@@ -20826,6 +21385,15 @@ where
         &'c self,
         reference: &ReferenceType,
         current_sheet: &str,
+    ) -> Result<RangeView<'c>, ExcelError> {
+        self.resolve_range_view_at(reference, current_sheet, None)
+    }
+
+    fn resolve_range_view_at<'c>(
+        &'c self,
+        reference: &ReferenceType,
+        current_sheet: &str,
+        current_cell: Option<crate::reference::CellRef>,
     ) -> Result<RangeView<'c>, ExcelError> {
         match reference {
             ReferenceType::External(ext) => {
@@ -21051,8 +21619,12 @@ where
                                 return self.resolve_range_view(external, current_sheet);
                             }
                             if let Some(value) = self.graph.get_value(named.vertex) {
+                                let rows = match value {
+                                    LiteralValue::Array(rows) => rows,
+                                    scalar => vec![vec![scalar]],
+                                };
                                 return Ok(RangeView::from_owned_rows(
-                                    vec![vec![value]],
+                                    rows,
                                     self.config.date_system,
                                 ));
                             }
@@ -21075,120 +21647,35 @@ where
                 Ok(RangeView::from_owned_rows(data, self.config.date_system))
             }
             ReferenceType::Table(tref) => {
-                if let Some(table) = self.graph.resolve_table_entry(&tref.name) {
+                let resolved_table = if tref.name.is_empty() {
+                    current_cell.and_then(|cell| self.graph.find_table_containing_cell(cell))
+                } else {
+                    self.graph.resolve_table_entry(&tref.name)
+                };
+                if let Some(table) = resolved_table {
                     let sheet_name = self.graph.sheet_name(table.range.start.sheet_id);
                     let asheet = self
                         .sheet_store()
                         .sheet(sheet_name)
                         .expect("Arrow sheet missing for table reference");
 
-                    let sr0 = table.range.start.coord.row() as usize;
-                    let sc0 = table.range.start.coord.col() as usize;
-                    let er0 = table.range.end.coord.row() as usize;
-                    let ec0 = table.range.end.coord.col() as usize;
-
-                    let has_totals = table.totals_row;
-                    let has_headers = table.header_row;
-                    let data_sr = if table.empty_body {
-                        er0.saturating_add(1)
-                    } else if has_headers {
-                        sr0.saturating_add(1)
-                    } else {
-                        sr0
-                    };
-                    let data_er = if has_totals {
-                        er0.saturating_sub(1)
-                    } else {
-                        er0
-                    };
-
-                    let select = |sr: usize, sc: usize, er: usize, ec: usize| {
-                        if sr > er || sc > ec {
+                    let av = match table
+                        .resolve_specifier_range(tref.specifier.as_ref(), current_cell)?
+                    {
+                        crate::engine::graph::tables::ResolvedTableRange::Empty => {
                             asheet.range_view(1, 1, 0, 0)
-                        } else {
-                            asheet.range_view(sr, sc, er, ec)
                         }
-                    };
-
-                    let av = match &tref.specifier {
-                        None => {
-                            return Err(ExcelError::new(ExcelErrorKind::NImpl).with_message(
-                                "Table reference without specifier is unsupported".to_string(),
-                            ));
-                        }
-                        Some(formualizer_parse::parser::TableSpecifier::Column(col)) => {
-                            let Some(idx) = table.col_index(col) else {
-                                return Err(ExcelError::new(ExcelErrorKind::Ref).with_message(
-                                    "Column refers to unknown table column".to_string(),
-                                ));
-                            };
-                            let c0 = sc0 + idx;
-                            select(data_sr, c0, data_er, c0)
-                        }
-                        Some(formualizer_parse::parser::TableSpecifier::ColumnRange(
-                            start,
-                            end,
-                        )) => {
-                            let Some(si) = table.col_index(start) else {
-                                return Err(ExcelError::new(ExcelErrorKind::Ref).with_message(
-                                    "Column range refers to unknown column(s)".to_string(),
-                                ));
-                            };
-                            let Some(ei) = table.col_index(end) else {
-                                return Err(ExcelError::new(ExcelErrorKind::Ref).with_message(
-                                    "Column range refers to unknown column(s)".to_string(),
-                                ));
-                            };
-                            let (mut a, mut b) = (si, ei);
-                            if a > b {
-                                std::mem::swap(&mut a, &mut b);
-                            }
-                            let c_start = sc0 + a;
-                            let c_end = sc0 + b;
-                            select(data_sr, c_start, data_er, c_end)
-                        }
-                        Some(formualizer_parse::parser::TableSpecifier::All)
-                        | Some(formualizer_parse::parser::TableSpecifier::SpecialItem(
-                            formualizer_parse::parser::SpecialItem::All,
-                        )) => select(sr0, sc0, er0, ec0),
-                        Some(formualizer_parse::parser::TableSpecifier::Data)
-                        | Some(formualizer_parse::parser::TableSpecifier::SpecialItem(
-                            formualizer_parse::parser::SpecialItem::Data,
-                        )) => select(data_sr, sc0, data_er, ec0),
-                        Some(formualizer_parse::parser::TableSpecifier::Headers)
-                        | Some(formualizer_parse::parser::TableSpecifier::SpecialItem(
-                            formualizer_parse::parser::SpecialItem::Headers,
-                        )) => {
-                            if !has_headers {
-                                asheet.range_view(1, 1, 0, 0)
-                            } else {
-                                select(sr0, sc0, sr0, ec0)
-                            }
-                        }
-                        Some(formualizer_parse::parser::TableSpecifier::Totals)
-                        | Some(formualizer_parse::parser::TableSpecifier::SpecialItem(
-                            formualizer_parse::parser::SpecialItem::Totals,
-                        )) => {
-                            if !has_totals {
-                                asheet.range_view(1, 1, 0, 0)
-                            } else {
-                                select(er0, sc0, er0, ec0)
-                            }
-                        }
-                        Some(formualizer_parse::parser::TableSpecifier::SpecialItem(
-                            formualizer_parse::parser::SpecialItem::ThisRow,
-                        )) => {
-                            return Err(ExcelError::new(ExcelErrorKind::NImpl).with_message(
-                                "@ (This Row) requires table-aware context; not yet supported"
-                                    .to_string(),
-                            ));
-                        }
-                        Some(formualizer_parse::parser::TableSpecifier::Row(_))
-                        | Some(formualizer_parse::parser::TableSpecifier::Combination(_)) => {
-                            return Err(ExcelError::new(ExcelErrorKind::NImpl).with_message(
-                                "Complex structured references not yet supported".to_string(),
-                            ));
-                        }
+                        crate::engine::graph::tables::ResolvedTableRange::Rect {
+                            sr0,
+                            sc0,
+                            er0,
+                            ec0,
+                        } => asheet.range_view(
+                            sr0 as usize,
+                            sc0 as usize,
+                            er0 as usize,
+                            ec0 as usize,
+                        ),
                     };
 
                     return Ok(av);
@@ -21617,18 +22104,30 @@ where
         // the persisted value instead of silently restarting at Empty→0.
         // (Found by the iterate edge corpus: inserting/deleting an unrelated
         // row reset accumulators, violating spec §4/§7.15.)
-        if !self.iterative_state_values.is_empty() {
+        if !self.iterative_state_values.is_empty() || self.source_iteration_zero_seed {
             let restore: Vec<(VertexId, LiteralValue)> = members
                 .iter()
                 .filter_map(|m| {
                     let cell = m.cell?;
-                    let persisted = self.iterative_state_values.get(&m.vertex)?;
+                    let source = self
+                        .source_iteration_seeds
+                        .remove(&cell)
+                        .map(LiteralValue::Number);
+                    let persisted = self
+                        .iterative_state_values
+                        .get(&m.vertex)
+                        .cloned()
+                        .or(source)
+                        .or_else(|| {
+                            self.source_iteration_zero_seed
+                                .then_some(LiteralValue::Number(0.0))
+                        })?;
                     let sheet_name = self.graph.sheet_name(cell.sheet_id);
                     let overlay = self
                         .read_cell_value(sheet_name, cell.coord.row() + 1, cell.coord.col() + 1)
                         .unwrap_or(LiteralValue::Empty);
                     if matches!(overlay, LiteralValue::Empty) {
-                        Some((m.vertex, persisted.clone()))
+                        Some((m.vertex, persisted))
                     } else {
                         None
                     }
@@ -22249,6 +22748,9 @@ where
                     ExcelError::new(ExcelErrorKind::Name)
                         .with_message("Named range metadata missing".to_string())
                 })?;
+                if self.graph.is_caller_relative_name(vertex_id) {
+                    return Ok(LiteralValue::Empty);
+                }
 
                 match &named_range.definition {
                     NamedDefinition::Formula { ast, .. } => {
@@ -22824,7 +23326,7 @@ where
         ) {
             Ok(()) => {
                 // Validate spill region is available.
-                let mut yield_effects = PlannedEffects::new();
+                let mut yielding_anchors: Option<Vec<VertexId>> = None;
                 if let Err((e, blocker)) = self
                     .graph
                     .plan_spill_region_with_blocker(vertex_id, &targets)
@@ -22835,29 +23337,7 @@ where
                         None
                     };
                     if let Some(yielding) = yielding {
-                        // A colliding spill later in (sheet, column, row)
-                        // order yields: it is cleared and replans to
-                        // `#SPILL!` with its dependents.
-                        for &other in &yielding {
-                            let (rows, cols) = self
-                                .graph
-                                .spill_extent_for_anchor(other)
-                                .map(|(first, last)| {
-                                    (
-                                        last.coord.row() - first.coord.row() + 1,
-                                        last.coord.col() - first.coord.col() + 1,
-                                    )
-                                })
-                                .unwrap_or((0, 0));
-                            yield_effects.push(Effect::SpillClear {
-                                anchor_vertex: other,
-                            });
-                            yield_effects.push(Effect::WriteCell {
-                                vertex_id: other,
-                                value: Self::spill_error_value("Spill blocked", rows, cols),
-                            });
-                        }
-                        self.graph.mark_dirty_many(&yielding);
+                        yielding_anchors = Some(yielding);
                     } else {
                         // A formula or spill blocker can go away without this
                         // anchor recomputing: remember the attempted region so
@@ -22915,6 +23395,75 @@ where
                     }
                 }
 
+                // Direct self-precedent overlap (spec §7.9): a multi-cell spill
+                // whose target rectangle intersects the anchor's own static or
+                // observed precedents forms an immediate cycle. Check after all
+                // `#SPILL!` blocking checks so occupied target cells still
+                // report `#SPILL!` first.
+                if h > 0
+                    && w > 0
+                    && (h > 1 || w > 1)
+                    && self.spill_overlaps_own_precedents(
+                        vertex_id,
+                        sheet_id,
+                        anchor.coord.row(),
+                        anchor.coord.col(),
+                        end_row,
+                        end_col,
+                    )
+                {
+                    self.spill_mgr.release_owner(vertex_id);
+                    self.blocked_pending_spills
+                        .retain(|entry| entry.0 != vertex_id);
+                    self.spill_blocker_waiters.forget(vertex_id);
+                    self.freshness_note_direct_spill_cycle();
+                    let has_prev = self
+                        .graph
+                        .spill_cells_for_anchor(vertex_id)
+                        .is_some_and(|c| !c.is_empty());
+                    let mut effects = PlannedEffects::new();
+                    if has_prev {
+                        effects.push(Effect::SpillClear {
+                            anchor_vertex: vertex_id,
+                        });
+                    }
+                    effects.push(Effect::WriteCell {
+                        vertex_id,
+                        value: LiteralValue::Error(
+                            ExcelError::new(ExcelErrorKind::Circ)
+                                .with_message("Circular dependency detected".to_string()),
+                        ),
+                    });
+                    return Ok(effects);
+                }
+
+                let mut yield_effects = PlannedEffects::new();
+                if let Some(yielding) = yielding_anchors {
+                    // A colliding spill later in (sheet, column, row)
+                    // order yields: it is cleared and replans to
+                    // `#SPILL!` with its dependents.
+                    for &other in &yielding {
+                        let (rows, cols) = self
+                            .graph
+                            .spill_extent_for_anchor(other)
+                            .map(|(first, last)| {
+                                (
+                                    last.coord.row() - first.coord.row() + 1,
+                                    last.coord.col() - first.coord.col() + 1,
+                                )
+                            })
+                            .unwrap_or((0, 0));
+                        yield_effects.push(Effect::SpillClear {
+                            anchor_vertex: other,
+                        });
+                        yield_effects.push(Effect::WriteCell {
+                            vertex_id: other,
+                            value: Self::spill_error_value("Spill blocked", rows, cols),
+                        });
+                    }
+                    self.graph.mark_dirty_many(&yielding);
+                }
+
                 let top_left = rows
                     .first()
                     .and_then(|r| r.first())
@@ -22949,6 +23498,39 @@ where
                 self.plan_spill_error_effects(vertex_id, msg, h, w)
             }
         }
+    }
+
+    /// True when a spill anchor's own static precedents (including through
+    /// named ranges) or observed dynamic reads intersect its proposed spill
+    /// rectangle.
+    fn spill_overlaps_own_precedents(
+        &self,
+        vertex_id: VertexId,
+        sheet_id: u16,
+        start_row: u32,
+        start_col: u32,
+        end_row: u32,
+        end_col: u32,
+    ) -> bool {
+        use crate::engine::authority::geom::Rect;
+        use crate::engine::authority::store::TagFilter;
+        let rect = Rect::new(start_row, start_col, end_row, end_col);
+        if let Some(anchor_cell) = self.graph.authority_cell_of_vertex(vertex_id)
+            && let Ok(store) = self.graph.authority_plan_store()
+            && store
+                .direct_grid_dependents(sheet_id, &rect, TagFilter::All)
+                .contains(anchor_cell)
+        {
+            return true;
+        }
+        if let Some(reads) = self.graph.authority_host().observed(vertex_id)
+            && reads.iter().any(|&(s, r0, c0, r1, c1)| {
+                s == sheet_id && rect.intersects(&Rect::new(r0, c0, r1, c1))
+            })
+        {
+            return true;
+        }
+        self.freshness_recorded_reads_intersect(vertex_id, sheet_id, &rect)
     }
 
     /// The `#SPILL!` value a blocked anchor holds.
@@ -23084,6 +23666,11 @@ where
                     d.record_cell(cell.sheet_id, cell.coord.row(), cell.coord.col());
                 }
             }
+        }
+        if !self.source_iteration_seeds.is_empty()
+            && let Some(cell) = self.graph.get_cell_ref_for_vertex(vertex_id)
+        {
+            self.source_iteration_seeds.remove(&cell);
         }
         self.graph.update_vertex_value_ref(vertex_id, value);
         self.record_vertex_value_to_overlay(vertex_id, value, computed_writes)
@@ -24035,6 +24622,7 @@ where
                     }
                 }
 
+                cycle_errors += self.freshness_take_direct_spill_cycles();
                 let changed_vertices = self.changed_virtual_dep_vertices(&to_evaluate, &old_vdeps);
                 if let Some(t) = telemetry.as_mut() {
                     t.changed_vdeps_total += changed_vertices.len();

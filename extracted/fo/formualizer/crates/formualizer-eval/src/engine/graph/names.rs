@@ -237,11 +237,21 @@ impl DependencyGraph {
         definition: NamedDefinition,
         scope: NameScope,
     ) -> Result<(), ExcelError> {
+        self.define_name_with_context(name, definition, scope, false)
+    }
+
+    pub(crate) fn define_name_with_context(
+        &mut self,
+        name: &str,
+        definition: NamedDefinition,
+        scope: NameScope,
+        caller_relative: bool,
+    ) -> Result<(), ExcelError> {
         self.validate_define_name(name, scope)?;
 
         let mut final_definition = definition;
         // Extract dependencies if formula
-        if let NamedDefinition::Formula { ref ast, .. } = final_definition {
+        if !caller_relative && let NamedDefinition::Formula { ref ast, .. } = final_definition {
             let (deps, range_deps, _, _) = self.extract_dependencies(
                 ast,
                 match scope {
@@ -258,6 +268,9 @@ impl DependencyGraph {
 
         // Allocate vertex only after dependency extraction succeeds
         let vertex_id = self.allocate_name_vertex(scope);
+        if caller_relative {
+            self.caller_relative_names.insert(vertex_id);
+        }
 
         let named_range = NamedRange {
             definition: final_definition,
@@ -306,6 +319,14 @@ impl DependencyGraph {
         Ok(())
     }
 
+    pub(crate) fn is_caller_relative_name(&self, vertex: VertexId) -> bool {
+        self.caller_relative_names.contains(&vertex)
+    }
+
+    pub(crate) fn has_caller_relative_names(&self) -> bool {
+        !self.caller_relative_names.is_empty()
+    }
+
     /// Iterate workbook-scoped named ranges (for bindings/testing)
     pub fn named_ranges_iter(&self) -> impl Iterator<Item = (&String, &NamedRange)> {
         self.named_ranges.iter()
@@ -330,6 +351,14 @@ impl DependencyGraph {
     /// sheet's scope - substituting the default sheet for missing context is
     /// what leaked references onto unrelated sheets in issue #110.
     pub fn resolve_name_entry_in_scope(&self, name: &str, scope: NameScope) -> Option<&NamedRange> {
+        // `Sheet2!Name` names Sheet2's own `Name` from any sheet (falling back
+        // to the workbook's), as Excel writes a sheet-scoped name used from
+        // another sheet.
+        if let Some((sheet, local)) = split_sheet_qualified_name(name)
+            && let Some(sheet_id) = self.sheet_id(&sheet)
+        {
+            return self.resolve_name_entry_in_scope(local, NameScope::Sheet(sheet_id));
+        }
         let workbook_entry = || {
             if self.config.case_sensitive_names {
                 self.named_ranges.get(name)
@@ -443,6 +472,7 @@ impl DependencyGraph {
             }
 
             if let Some((vertex, scope_value, definition_snapshot, is_range)) = update_data {
+                self.caller_relative_names.remove(&vertex);
                 self.detach_vertex_from_names(vertex);
 
                 if is_range {
@@ -499,6 +529,7 @@ impl DependencyGraph {
                 .authority_symbol_readers(named_range.vertex)
                 .into_iter()
                 .collect();
+            self.caller_relative_names.remove(&named_range.vertex);
             let formulas_to_rebuild = affected
                 .iter()
                 .filter(|&&vertex_id| self.get_cell_ref_for_vertex(vertex_id).is_some())
@@ -822,6 +853,11 @@ impl DependencyGraph {
         definition: &NamedDefinition,
         scope: NameScope,
     ) -> Result<Vec<VertexId>, ExcelError> {
+        // A relative defined name has no grid location of its own. The
+        // authority projects its references onto each formula that reads it.
+        if self.is_caller_relative_name(vertex) {
+            return Ok(Vec::new());
+        }
         let formula_dependencies = if let NamedDefinition::Formula { ast, .. } = definition {
             let current_sheet_id = match scope {
                 NameScope::Sheet(id) => id,
@@ -1075,4 +1111,24 @@ impl DependencyGraph {
         self.vertex_to_names.remove(&named_range.vertex);
         self.name_vertex_lookup.remove(&named_range.vertex);
     }
+}
+
+/// Split `Sheet!Name` or `'My Sheet'!Name` into the sheet and the name. A
+/// plain name, or text whose part after `!` is not a name, is not qualified.
+fn split_sheet_qualified_name(name: &str) -> Option<(String, &str)> {
+    let bang = name.rfind('!')?;
+    let (sheet, local) = (&name[..bang], &name[bang + 1..]);
+    if local.is_empty()
+        || !local
+            .chars()
+            .all(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '.' | '\\' | '?'))
+    {
+        return None;
+    }
+    let sheet = match sheet.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) {
+        Some(quoted) => quoted.replace("''", "'"),
+        None if !sheet.is_empty() && !sheet.contains('\'') => sheet.to_string(),
+        None => return None,
+    };
+    Some((sheet, local))
 }

@@ -10,6 +10,7 @@ from pydantic import AfterValidator, JsonValue, TypeAdapter
 from mistralai.vibe.harness.app_server.session import (
     ContentBlock,
     ContextMessage,
+    MessageSendInput,
     UserMessageInput,
 )
 from mistralai.vibe.harness.app_server.session.models.content import refuse_unsupported_blocks
@@ -21,11 +22,13 @@ _RUNNABLE_BLOCKS: TypeAdapter[list[ContentBlock]] = TypeAdapter(
 )
 
 
-def message_json(user_message: UserMessageInput) -> list[dict[str, JsonValue]]:
-    return [block.model_dump(mode="json", exclude_none=True) for block in user_message.message]
+def message_json(user_message: UserMessageInput | MessageSendInput) -> list[dict[str, JsonValue]]:
+    """Return the message's blocks; none for a ``message/send`` of context only."""
+
+    return [block.model_dump(mode="json", exclude_none=True) for block in user_message.message or []]
 
 
-def context_messages_json(user_message: UserMessageInput) -> list[dict[str, JsonValue]]:
+def context_messages_json(user_message: UserMessageInput | MessageSendInput) -> list[dict[str, JsonValue]]:
     return [context.model_dump(mode="json", exclude_none=True) for context in user_message.context_messages]
 
 
@@ -35,7 +38,8 @@ def read_user_message(user_message: WorkflowUserMessage) -> tuple[list[ContentBl
     Raise ``pydantic.ValidationError`` for a block this Worker cannot read.
     """
 
-    blocks = _RUNNABLE_BLOCKS.validate_python(user_message.message)
+    # A ``send_message`` of context only has no message.
+    blocks = _RUNNABLE_BLOCKS.validate_python(user_message.message or [])
     context_messages = [ContextMessage.model_validate(context) for context in user_message.context_messages]
     return blocks, context_messages
 

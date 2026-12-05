@@ -37,6 +37,7 @@ from typing import Any
 from weakref import ReferenceType, ref
 
 from trilogy.core.enums import Derivation, FunctionType, JoinType, Purpose
+from trilogy.core.models.author import RowsetItem, _reads_bare_aggregate
 from trilogy.core.union_find import find
 
 
@@ -931,9 +932,10 @@ def structural_domain_edge(concept: Any) -> DomainEdge | None:
         FilterItem,
         Function,
         RowsetItem,
+        SelectLineage,
     )
 
-    lineage = getattr(concept, "lineage", None)
+    lineage = concept.lineage
     if (
         isinstance(lineage, Function)
         and lineage.operator is FunctionType.ALIAS
@@ -961,17 +963,17 @@ def structural_domain_edge(concept: Any) -> DomainEdge | None:
         # key is the union of both members — a proper superset of either), so
         # neither ≡ nor ⊑ against the single content concept holds. Mint
         # nothing rather than a lying edge.
-        if getattr(body, "scoped_joins", None):
+        if isinstance(body, SelectLineage) and body.scoped_joins:
             return None
-        where = getattr(body, "where_clause", None)
-        having = getattr(body, "having_clause", None)
+        where = body.where_clause
+        having = body.having_clause
         restricting = where if where is not None else having
         # A body `limit N` truncates rows the where/having gate can't see:
         # the output is a proper subset the condition (if any) UNDERSTATES,
         # so the edge must be an UNCONDITIONED ⊑ — a conditioned edge could
         # prove same-class equality via condition_implies, and ≡ lies in the
         # ⊒ direction (the 2026-07-03 mint audit's one reachable hole).
-        limited = getattr(body, "limit", None) is not None
+        limited = body.limit is not None
         if restricting is not None:
             # a HAVING also restricts the body; the edge carries the WHERE
             # when both exist (condition completeness is a consumer concern
@@ -1009,10 +1011,9 @@ def structural_domain_edge(concept: Any) -> DomainEdge | None:
 def _unique_concepts(environment: Any) -> Iterable[Any]:
     seen: set[str] = set()
     for concept in environment.concepts.values():
-        address = getattr(concept, "address", None)
-        if address is None or address in seen:
+        if concept.address in seen:
             continue
-        seen.add(address)
+        seen.add(concept.address)
         yield concept
 
 
@@ -1028,7 +1029,7 @@ def mint_structural_edges(environment: Any) -> list[DomainEdge]:
 def mint_binding_edges(environment: Any) -> list[BindingEdge]:
     out: list[BindingEdge] = []
     for datasource in environment.datasources.values():
-        non_partial_for = getattr(datasource, "non_partial_for", None)
+        non_partial_for = datasource.non_partial_for
         for column in datasource.columns:
             complete = column.is_complete
             out.append(
@@ -1063,6 +1064,16 @@ def _row_determinants(datasource: Any) -> frozenset[str]:
     }
 
 
+def _is_alias(lineage: Any) -> bool:
+    from trilogy.core.models.author import Function
+    from trilogy.core.models.build import BuildFunction
+
+    return (
+        isinstance(lineage, (Function, BuildFunction))
+        and lineage.operator == FunctionType.ALIAS
+    )
+
+
 def derived_key_inputs(concept: Any, concepts: Any = None) -> frozenset[str]:
     """The grain of a derived key's inputs (`key cls <- case ...`): its values
     are its own grain, but it is a function of those rows, as a property is of
@@ -1078,9 +1089,7 @@ def derived_key_inputs(concept: Any, concepts: Any = None) -> frozenset[str]:
         (concepts.get(arg.address) if concepts else None) or arg
         for arg in lineage.concept_arguments
     ]
-    if getattr(lineage, "operator", None) == FunctionType.ALIAS and all(
-        arg.purpose == Purpose.KEY for arg in args
-    ):
+    if _is_alias(lineage) and all(arg.purpose == Purpose.KEY for arg in args):
         return frozenset()
     out: set[str] = set()
     for arg in args:
@@ -1089,14 +1098,42 @@ def derived_key_inputs(concept: Any, concepts: Any = None) -> frozenset[str]:
     return frozenset(out - {concept.address})
 
 
+def _bare_value(concept: Any, environment: Any, read_back: dict[str, Any]) -> bool:
+    """`max(x) - max(x) by k` read back from a rowset: the bare aggregate is
+    read at the body's grain, so `k` alone determines no value of it."""
+    return (
+        concept.address in read_back
+        and concept.derivation == Derivation.BASIC
+        and concept.lineage is not None
+        and _reads_bare_aggregate(concept.lineage, environment)
+    )
+
+
+def _declared_keys(
+    concept: Any, environment: Any, read_back: dict[str, Any]
+) -> frozenset[str]:
+    """A bare value is keyed by the grain of the select it is read in; any
+    other concept by its own keys."""
+    if _bare_value(concept, environment, read_back):
+        grain = read_back[concept.address].grain.components
+        return frozenset(grain) - {concept.address}
+    return frozenset(concept.keys or derived_key_inputs(concept, environment.concepts))
+
+
 def mint_fd_edges(environment: Any) -> list[FDEdge]:
     out: list[FDEdge] = []
-    for concept in _unique_concepts(environment):
-        keys = concept.keys or derived_key_inputs(concept, environment.concepts)
+    concepts = list(_unique_concepts(environment))
+    read_back = {
+        c.lineage.content.address: c.lineage.rowset.select
+        for c in concepts
+        if isinstance(c.lineage, RowsetItem)
+    }
+    for concept in concepts:
+        keys = _declared_keys(concept, environment, read_back)
         if keys:
             out.append(
                 FDEdge(
-                    determinants=frozenset(keys),
+                    determinants=keys,
                     dependent=concept.address,
                     provenance=EdgeProvenance.DECLARED,
                 )

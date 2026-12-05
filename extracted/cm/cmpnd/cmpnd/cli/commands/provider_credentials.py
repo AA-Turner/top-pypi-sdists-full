@@ -65,7 +65,6 @@ an owner to run it, or to enter the key on the providers page.
 from __future__ import annotations
 
 import getpass
-import re
 import sys
 import urllib.parse
 from argparse import ArgumentParser, _SubParsersAction
@@ -92,7 +91,7 @@ API_BASE_NOTICE = (
     "call."
 )
 
-#: The serve release a refusal from an older server names.
+#: The serve release the CLI names when a server's credential listing has no default.
 _SERVE_RELEASE = "a cmpnd server release that accepts credential names and protocols"
 
 
@@ -293,31 +292,6 @@ def _lm_body(args: Any) -> dict[str, Any]:
     return body
 
 
-def _older_server(err: api_client.ApiError, what: str) -> api_client.ApiError:
-    """Name the serve release a refusal from an older server needs, or return the error.
-
-    An older server's decoder refuses a field it does not know with a 400 naming the
-    field, and it has no route for the protocol and default verbs, which its mux answers
-    with a bare 404. Upgrading the server is the fix for both, so the error says so.
-    """
-    message = str(err)
-    if err.status_code == 400 and 'unknown field "model_list_protocol"' in message:
-        return api_client.CliError(
-            "this cmpnd server predates model list protocols, so it refused `model_list_protocol`. Leave out "
-            "--model-list-protocol, or upgrade the server."
-        )
-    unknown = re.search(r'unknown field "(name|preset|protocols)"', message)
-    if err.status_code == 400 and unknown:
-        return api_client.CliError(
-            f"this cmpnd server predates credential names, presets and protocols, so it refused "
-            f"`{unknown.group(1)}`. It needs {_SERVE_RELEASE}. Until then, seal with "
-            f"`--target <provider>` and `--api-base`."
-        )
-    if err.status_code in (404, 405) and ("404 page not found" in message or "Method Not Allowed" in message):
-        return api_client.CliError(f"this cmpnd server has no route to {what}. It needs {_SERVE_RELEASE}.")
-    return err
-
-
 def _mcp_body(args: Any) -> dict[str, str]:
     server = getattr(args, "server", None)
     if not server:
@@ -404,10 +378,7 @@ def handle_create(client: api_client.ApiClient, args: Any) -> Any:
         )
     body["api_key"] = secret
 
-    try:
-        answer = client.post(_ROOT, json=body)
-    except api_client.ApiError as err:
-        raise _older_server(err, "seal a credential by name") from None
+    answer = client.post(_ROOT, json=body)
     # The confirmation names what a reader wants to check, and nothing that could carry
     # the secret: the server's answer, which never holds the key.
     if kind == "lm":
@@ -498,10 +469,7 @@ def handle_protocols(client: api_client.ApiClient, args: Any) -> Any:
         body["add"] = list(add)
     if remove:
         body["remove"] = list(remove)
-    try:
-        return client.put(f"{_ROOT}/{name}/protocols", json=body)
-    except api_client.ApiError as err:
-        raise _older_server(err, "change a credential's protocols") from None
+    return client.put(f"{_ROOT}/{name}/protocols", json=body)
 
 
 def handle_model_list_protocol(client: api_client.ApiClient, args: Any) -> Any:
@@ -512,12 +480,9 @@ def handle_model_list_protocol(client: api_client.ApiClient, args: Any) -> Any:
         if "model_list_protocol" not in credential:
             raise api_client.CliError("this cmpnd server does not report model list protocols yet.")
         return {"name": name, "model_list_protocol": credential["model_list_protocol"]}
-    try:
-        return client.put(
-            f"{_ROOT}/{urllib.parse.quote(name, safe='')}/model-list-protocol", json={"model_list_protocol": chosen}
-        )
-    except api_client.ApiError as err:
-        raise _older_server(err, "set a credential's model list protocol") from None
+    return client.put(
+        f"{_ROOT}/{urllib.parse.quote(name, safe='')}/model-list-protocol", json={"model_list_protocol": chosen}
+    )
 
 
 def handle_default(client: api_client.ApiClient, args: Any) -> Any:
@@ -525,19 +490,13 @@ def handle_default(client: api_client.ApiClient, args: Any) -> Any:
     if getattr(args, "clear", False):
         if name:
             raise api_client.CliError("--clear takes no name.")
-        try:
-            return client.delete(f"{_ROOT}/default")
-        except api_client.ApiError as err:
-            raise _older_server(err, "clear the default credential") from None
+        return client.delete(f"{_ROOT}/default")
     if not name:
         payload = client.get(_ROOT)
         if not isinstance(payload, dict) or "default" not in payload:
             raise api_client.CliError(f"this cmpnd server has no default credential. It needs {_SERVE_RELEASE}.")
         return {"default": payload["default"]}
-    try:
-        return client.put(f"{_ROOT}/default", json={"name": name})
-    except api_client.ApiError as err:
-        raise _older_server(err, "set the default credential") from None
+    return client.put(f"{_ROOT}/default", json={"name": name})
 
 
 def handle_delete(client: api_client.ApiClient, args: Any) -> Any:

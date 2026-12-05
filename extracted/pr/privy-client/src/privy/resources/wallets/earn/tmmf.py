@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import httpx
 
-from ....types import WalletActionNonce
+from ....types import KyxEnvironment, WalletActionNonce
 from ...._types import Body, Omit, Query, Headers, NotGiven, omit, not_given
 from ...._utils import path_template, maybe_transform, strip_not_given, async_maybe_transform
 from ...._compat import cached_property
@@ -21,13 +21,16 @@ from ....types.wallets.earn import (
     tmmf_deposit_params,
     tmmf_register_params,
     tmmf_withdraw_params,
+    tmmf_fund_details_params,
     tmmf_list_positions_params,
 )
+from ....types.kyx_environment import KyxEnvironment
 from ....types.wallets.tmmf_fund import TmmfFund
 from ....types.wallets.tmmf_chain import TmmfChain
 from ....types.wallet_action_nonce import WalletActionNonce
 from ....types.wallets.tmmf_currency import TmmfCurrency
 from ....types.wallets.tmmf_order_type import TmmfOrderType
+from ....types.wallets.tmmf_fund_response import TmmfFundResponse
 from ....types.wallets.tmmf_decimal_amount import TmmfDecimalAmount
 from ....types.wallets.tmmf_provider_param import TmmfProviderParam
 from ....types.wallets.tmmf_wallet_response import TmmfWalletResponse
@@ -69,6 +72,7 @@ class TmmfResource(SyncAPIResource):
         deposit_asset: TmmfCurrency,
         fund: TmmfFund,
         order_type: TmmfOrderType,
+        environment: KyxEnvironment | Omit = omit,
         nonce: WalletActionNonce | Omit = omit,
         reference_id: str | Omit = omit,
         privy_authorization_signature: str | Omit = omit,
@@ -99,6 +103,8 @@ class TmmfResource(SyncAPIResource):
 
           order_type: How a tMMF order fills: `secondary` from the provider pool in minutes, or
               `primary` at the next NAV strike.
+
+          environment: Provider environment (production or sandbox).
 
           nonce: Unique caller-generated nonce used to prevent replaying a signed wallet action
               request. Must be at least 24 characters (e.g. a cuid2 or UUID).
@@ -143,6 +149,7 @@ class TmmfResource(SyncAPIResource):
                     "deposit_asset": deposit_asset,
                     "fund": fund,
                     "order_type": order_type,
+                    "environment": environment,
                     "nonce": nonce,
                     "reference_id": reference_id,
                 },
@@ -163,6 +170,7 @@ class TmmfResource(SyncAPIResource):
         order_type: TmmfOrderType,
         shares: TmmfDecimalAmount,
         withdraw_asset: TmmfCurrency,
+        environment: KyxEnvironment | Omit = omit,
         nonce: WalletActionNonce | Omit = omit,
         reference_id: str | Omit = omit,
         privy_authorization_signature: str | Omit = omit,
@@ -193,6 +201,8 @@ class TmmfResource(SyncAPIResource):
           shares: A positive decimal amount in the asset's standard unit, e.g. "1000.00".
 
           withdraw_asset: Currency symbol, e.g. "USDC". Case-insensitive.
+
+          environment: Provider environment (production or sandbox).
 
           nonce: Unique caller-generated nonce used to prevent replaying a signed wallet action
               request. Must be at least 24 characters (e.g. a cuid2 or UUID).
@@ -237,6 +247,7 @@ class TmmfResource(SyncAPIResource):
                     "order_type": order_type,
                     "shares": shares,
                     "withdraw_asset": withdraw_asset,
+                    "environment": environment,
                     "nonce": nonce,
                     "reference_id": reference_id,
                 },
@@ -248,12 +259,65 @@ class TmmfResource(SyncAPIResource):
             cast_to=TmmfWithdrawActionResponse,
         )
 
+    def fund_details(
+        self,
+        fund: TmmfFund,
+        *,
+        chain: TmmfChain | Omit = omit,
+        environment: KyxEnvironment | Omit = omit,
+        # Use the following arguments if you need to pass additional parameters to the API that aren't available via kwargs.
+        # The extra values given here take precedence over values defined on the client or passed to this method.
+        extra_headers: Headers | None = None,
+        extra_query: Query | None = None,
+        extra_body: Body | None = None,
+        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+    ) -> TmmfFundResponse:
+        """
+        Returns a fund's latest NAV, 7-day yields, expense ratios, and minimum order.
+        With `chain`, it also returns the provider's trade terms and the fund's assets.
+
+        Args:
+          fund: Fund ticker, e.g. "WTGXX". Case-insensitive.
+
+          chain: Chain to return the trade terms for. Without it, trade_terms is null.
+
+          environment: Provider environment. Defaults to sandbox.
+
+          extra_headers: Send extra headers
+
+          extra_query: Add additional query parameters to the request
+
+          extra_body: Add additional JSON properties to the request
+
+          timeout: Override the client-level default timeout for this request, in seconds
+        """
+        if not fund:
+            raise ValueError(f"Expected a non-empty value for `fund` but received {fund!r}")
+        return self._get(
+            path_template("/v1/earn/tmmf/funds/{fund}", fund=fund),
+            options=make_request_options(
+                extra_headers=extra_headers,
+                extra_query=extra_query,
+                extra_body=extra_body,
+                timeout=timeout,
+                query=maybe_transform(
+                    {
+                        "chain": chain,
+                        "environment": environment,
+                    },
+                    tmmf_fund_details_params.TmmfFundDetailsParams,
+                ),
+            ),
+            cast_to=TmmfFundResponse,
+        )
+
     def list_positions(
         self,
         wallet_id: str,
         *,
         chain: TmmfChain | Omit = omit,
         cursor: str | Omit = omit,
+        environment: KyxEnvironment | Omit = omit,
         fund: TmmfFund | Omit = omit,
         limit: int | Omit = omit,
         provider: TmmfProviderParam | Omit = omit,
@@ -274,6 +338,8 @@ class TmmfResource(SyncAPIResource):
           chain: Chain the fund is held on, e.g. "ethereum_sepolia".
 
           cursor: Cursor returned by the previous page.
+
+          environment: Provider environment. Defaults to sandbox.
 
           fund: Fund ticker, e.g. "WTGXX". Case-insensitive.
 
@@ -300,6 +366,7 @@ class TmmfResource(SyncAPIResource):
                     {
                         "chain": chain,
                         "cursor": cursor,
+                        "environment": environment,
                         "fund": fund,
                         "limit": limit,
                         "provider": provider,
@@ -316,6 +383,7 @@ class TmmfResource(SyncAPIResource):
         *,
         chain: TmmfChain,
         provider: TmmfProviderParam,
+        environment: KyxEnvironment | Omit = omit,
         # Use the following arguments if you need to pass additional parameters to the API that aren't available via kwargs.
         # The extra values given here take precedence over values defined on the client or passed to this method.
         extra_headers: Headers | None = None,
@@ -336,6 +404,8 @@ class TmmfResource(SyncAPIResource):
 
           provider: The fund provider.
 
+          environment: Provider environment (production or sandbox).
+
           extra_headers: Send extra headers
 
           extra_query: Add additional query parameters to the request
@@ -352,6 +422,7 @@ class TmmfResource(SyncAPIResource):
                 {
                     "chain": chain,
                     "provider": provider,
+                    "environment": environment,
                 },
                 tmmf_register_params.TmmfRegisterParams,
             ),
@@ -393,6 +464,7 @@ class AsyncTmmfResource(AsyncAPIResource):
         deposit_asset: TmmfCurrency,
         fund: TmmfFund,
         order_type: TmmfOrderType,
+        environment: KyxEnvironment | Omit = omit,
         nonce: WalletActionNonce | Omit = omit,
         reference_id: str | Omit = omit,
         privy_authorization_signature: str | Omit = omit,
@@ -423,6 +495,8 @@ class AsyncTmmfResource(AsyncAPIResource):
 
           order_type: How a tMMF order fills: `secondary` from the provider pool in minutes, or
               `primary` at the next NAV strike.
+
+          environment: Provider environment (production or sandbox).
 
           nonce: Unique caller-generated nonce used to prevent replaying a signed wallet action
               request. Must be at least 24 characters (e.g. a cuid2 or UUID).
@@ -467,6 +541,7 @@ class AsyncTmmfResource(AsyncAPIResource):
                     "deposit_asset": deposit_asset,
                     "fund": fund,
                     "order_type": order_type,
+                    "environment": environment,
                     "nonce": nonce,
                     "reference_id": reference_id,
                 },
@@ -487,6 +562,7 @@ class AsyncTmmfResource(AsyncAPIResource):
         order_type: TmmfOrderType,
         shares: TmmfDecimalAmount,
         withdraw_asset: TmmfCurrency,
+        environment: KyxEnvironment | Omit = omit,
         nonce: WalletActionNonce | Omit = omit,
         reference_id: str | Omit = omit,
         privy_authorization_signature: str | Omit = omit,
@@ -517,6 +593,8 @@ class AsyncTmmfResource(AsyncAPIResource):
           shares: A positive decimal amount in the asset's standard unit, e.g. "1000.00".
 
           withdraw_asset: Currency symbol, e.g. "USDC". Case-insensitive.
+
+          environment: Provider environment (production or sandbox).
 
           nonce: Unique caller-generated nonce used to prevent replaying a signed wallet action
               request. Must be at least 24 characters (e.g. a cuid2 or UUID).
@@ -561,6 +639,7 @@ class AsyncTmmfResource(AsyncAPIResource):
                     "order_type": order_type,
                     "shares": shares,
                     "withdraw_asset": withdraw_asset,
+                    "environment": environment,
                     "nonce": nonce,
                     "reference_id": reference_id,
                 },
@@ -572,12 +651,65 @@ class AsyncTmmfResource(AsyncAPIResource):
             cast_to=TmmfWithdrawActionResponse,
         )
 
+    async def fund_details(
+        self,
+        fund: TmmfFund,
+        *,
+        chain: TmmfChain | Omit = omit,
+        environment: KyxEnvironment | Omit = omit,
+        # Use the following arguments if you need to pass additional parameters to the API that aren't available via kwargs.
+        # The extra values given here take precedence over values defined on the client or passed to this method.
+        extra_headers: Headers | None = None,
+        extra_query: Query | None = None,
+        extra_body: Body | None = None,
+        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+    ) -> TmmfFundResponse:
+        """
+        Returns a fund's latest NAV, 7-day yields, expense ratios, and minimum order.
+        With `chain`, it also returns the provider's trade terms and the fund's assets.
+
+        Args:
+          fund: Fund ticker, e.g. "WTGXX". Case-insensitive.
+
+          chain: Chain to return the trade terms for. Without it, trade_terms is null.
+
+          environment: Provider environment. Defaults to sandbox.
+
+          extra_headers: Send extra headers
+
+          extra_query: Add additional query parameters to the request
+
+          extra_body: Add additional JSON properties to the request
+
+          timeout: Override the client-level default timeout for this request, in seconds
+        """
+        if not fund:
+            raise ValueError(f"Expected a non-empty value for `fund` but received {fund!r}")
+        return await self._get(
+            path_template("/v1/earn/tmmf/funds/{fund}", fund=fund),
+            options=make_request_options(
+                extra_headers=extra_headers,
+                extra_query=extra_query,
+                extra_body=extra_body,
+                timeout=timeout,
+                query=await async_maybe_transform(
+                    {
+                        "chain": chain,
+                        "environment": environment,
+                    },
+                    tmmf_fund_details_params.TmmfFundDetailsParams,
+                ),
+            ),
+            cast_to=TmmfFundResponse,
+        )
+
     async def list_positions(
         self,
         wallet_id: str,
         *,
         chain: TmmfChain | Omit = omit,
         cursor: str | Omit = omit,
+        environment: KyxEnvironment | Omit = omit,
         fund: TmmfFund | Omit = omit,
         limit: int | Omit = omit,
         provider: TmmfProviderParam | Omit = omit,
@@ -598,6 +730,8 @@ class AsyncTmmfResource(AsyncAPIResource):
           chain: Chain the fund is held on, e.g. "ethereum_sepolia".
 
           cursor: Cursor returned by the previous page.
+
+          environment: Provider environment. Defaults to sandbox.
 
           fund: Fund ticker, e.g. "WTGXX". Case-insensitive.
 
@@ -624,6 +758,7 @@ class AsyncTmmfResource(AsyncAPIResource):
                     {
                         "chain": chain,
                         "cursor": cursor,
+                        "environment": environment,
                         "fund": fund,
                         "limit": limit,
                         "provider": provider,
@@ -640,6 +775,7 @@ class AsyncTmmfResource(AsyncAPIResource):
         *,
         chain: TmmfChain,
         provider: TmmfProviderParam,
+        environment: KyxEnvironment | Omit = omit,
         # Use the following arguments if you need to pass additional parameters to the API that aren't available via kwargs.
         # The extra values given here take precedence over values defined on the client or passed to this method.
         extra_headers: Headers | None = None,
@@ -660,6 +796,8 @@ class AsyncTmmfResource(AsyncAPIResource):
 
           provider: The fund provider.
 
+          environment: Provider environment (production or sandbox).
+
           extra_headers: Send extra headers
 
           extra_query: Add additional query parameters to the request
@@ -676,6 +814,7 @@ class AsyncTmmfResource(AsyncAPIResource):
                 {
                     "chain": chain,
                     "provider": provider,
+                    "environment": environment,
                 },
                 tmmf_register_params.TmmfRegisterParams,
             ),
@@ -696,6 +835,9 @@ class TmmfResourceWithRawResponse:
         self._withdraw = to_raw_response_wrapper(
             tmmf._withdraw,
         )
+        self.fund_details = to_raw_response_wrapper(
+            tmmf.fund_details,
+        )
         self.list_positions = to_raw_response_wrapper(
             tmmf.list_positions,
         )
@@ -713,6 +855,9 @@ class AsyncTmmfResourceWithRawResponse:
         )
         self._withdraw = async_to_raw_response_wrapper(
             tmmf._withdraw,
+        )
+        self.fund_details = async_to_raw_response_wrapper(
+            tmmf.fund_details,
         )
         self.list_positions = async_to_raw_response_wrapper(
             tmmf.list_positions,
@@ -732,6 +877,9 @@ class TmmfResourceWithStreamingResponse:
         self._withdraw = to_streamed_response_wrapper(
             tmmf._withdraw,
         )
+        self.fund_details = to_streamed_response_wrapper(
+            tmmf.fund_details,
+        )
         self.list_positions = to_streamed_response_wrapper(
             tmmf.list_positions,
         )
@@ -749,6 +897,9 @@ class AsyncTmmfResourceWithStreamingResponse:
         )
         self._withdraw = async_to_streamed_response_wrapper(
             tmmf._withdraw,
+        )
+        self.fund_details = async_to_streamed_response_wrapper(
+            tmmf.fund_details,
         )
         self.list_positions = async_to_streamed_response_wrapper(
             tmmf.list_positions,

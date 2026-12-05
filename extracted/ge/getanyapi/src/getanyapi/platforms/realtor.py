@@ -254,8 +254,6 @@ class RealtorNamespace:
         beds/baths, listing-status, and keyword filters and get property records
         (price, address, beds, baths) as normalized JSON.
 
-        Price: $0.006 per request plus $0.0018 per result (maximum $0.051).
-
         Example:
             res = client.realtor.search(bedsMin=4, limit=3, location="Austin, TX", propertyTypes=["single_family"], searchStatuses=["pending"])
         """
@@ -282,8 +280,6 @@ class AsyncRealtorNamespace:
         Search Realtor.com listings by location with optional price, property-type,
         beds/baths, listing-status, and keyword filters and get property records
         (price, address, beds, baths) as normalized JSON.
-
-        Price: $0.006 per request plus $0.0018 per result (maximum $0.051).
 
         Example:
             res = client.realtor.search(bedsMin=4, limit=3, location="Austin, TX", propertyTypes=["single_family"], searchStatuses=["pending"])

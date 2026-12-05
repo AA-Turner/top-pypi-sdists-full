@@ -135,6 +135,8 @@ def check_and_sanitize_items(
         if len(vobject_items) > 1:
             raise RuntimeError("VCALENDAR collection contains %d "
                                "components" % len(vobject_items))
+        if not vobject_items:
+            raise ValueError("VCALENDAR collection contains no components")
         vobject_item = vobject_items[0]
         if vobject_item.name != "VCALENDAR":
             raise ValueError("Item type %r not supported in %r "
@@ -265,6 +267,18 @@ def check_and_sanitize_items(
                         or dtstart.tzinfo is None
                     )
                     rrule = vobject.icalendar.rrule.rrulestr(component.rrule.value, ignoretz=ignoretz)
+                # early check for unsatisfiable date-level parts (e.g. FREQ=DAILY;BYMONTH=2;BYMONTHDAY=31;COUNT=1) to avoid DoS:
+                # such a rule never yields an occurrence, so neither the COUNT nor the UNTIL heuristic below applies, and
+                # the "last resort" check below (len(list(rruleset))) would enumerate toward the far future without end
+                if hasattr(component, "dtstart"):
+                    _dtstart_probe = component.dtstart.value
+                    if isinstance(_dtstart_probe, datetime.datetime):
+                        _dtstart_probe = _dtstart_probe.date()
+                    if not radicale_filter.probe_rrule_satisfiable(component.rrule.value, _dtstart_probe):
+                        logger.error("Recurrence rule %r in %s in object %r REJECTED, rule has no occurrences (unsatisfiable date-level parts)",
+                                     component.rrule.value, component.name, component_uid)
+                        raise ValueError("Recurrence rule in %s in object %r has no occurrences"
+                                         % (component.name, component_uid))
                 # early check of maximum of COUNT to avoid DoS (workaround)
                 if hasattr(rrule, "_count") and rrule._count is not None:
                     if logger.isEnabledFor(logging.DEBUG):

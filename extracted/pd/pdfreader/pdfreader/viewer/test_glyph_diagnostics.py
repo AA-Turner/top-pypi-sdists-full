@@ -2,9 +2,10 @@ from collections import OrderedDict
 from io import BytesIO
 import unittest
 
-from pdfreader import CacheLimits, UnknownGlyphError
+from pdfreader import CacheLimits, ExtractionException, UnknownGlyphError
 
 from .simple import SimplePDFViewer
+from ..types.content import Operator
 
 
 def _object(number, body):
@@ -242,6 +243,12 @@ class ViewerGlyphDiagnosticsTests(unittest.TestCase):
         self.assertEqual(first.canvas.strings, ["first", "first"])
         self.assertEqual(second.canvas.strings, ["second", "second"])
 
+    def test_resolver_errors_keep_application_exception_types(self):
+        viewer = self.viewer(glyph_resolver=lambda info: 42)
+
+        with self.assertRaises(TypeError):
+            viewer.render()
+
     def test_diagnose_policy_preserves_legacy_output(self):
         legacy = self.viewer()
         diagnosed = self.viewer(unknown_glyph_policy="diagnose")
@@ -324,6 +331,81 @@ class ViewerGlyphDiagnosticsTests(unittest.TestCase):
 
         self.assertEqual(observed.canvas.strings, legacy.canvas.strings)
         self.assertEqual(len(observed.glyph_diagnostics), 1)
+
+    def test_malformed_actual_text_reports_current_page(self):
+        viewer = SimplePDFViewer(
+            BytesIO(actual_text_pdf()),
+            collect_glyph_diagnostics=True,
+            unknown_glyph_policy="diagnose",
+        )
+        viewer.current_page_number = 4
+        viewer._diagnostic_page_number = None
+
+        with self.assertRaises(ExtractionException) as raised:
+            viewer.on_BDC(Operator("BDC", ["Span", {"ActualText": b"\xfe\xff\x00"}]))
+
+        self.assertEqual(raised.exception.page, 4)
+        self.assertEqual(raised.exception.operator, "BDC")
+
+
+def simple_font_pdf(font_body):
+    objects = OrderedDict()
+    objects[1] = b"<< /Type /Catalog /Pages 2 0 R >>"
+    objects[2] = b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>"
+    objects[3] = (
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] "
+        b"/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>"
+    )
+    objects[4] = _stream(b"BT /F1 12 Tf (Hello) Tj ET")
+    objects[5] = font_body
+    objects[6] = _stream(b"%!PS-AdobeFont-1.0", prefix=b"/Length1 18")
+    return _pdf(objects)
+
+
+class SpecDefaultEncodingFontTests(unittest.TestCase):
+    """Fonts with a spec-defined default encoding are not unknown glyphs."""
+
+    STANDARD_14 = (
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
+    )
+    NONSYMBOLIC_TRUETYPE = (
+        b"<< /Type /Font /Subtype /TrueType /BaseFont /ArialMT "
+        b"/FontDescriptor << /Type /FontDescriptor /FontName /ArialMT "
+        b"/Flags 32 >> >>"
+    )
+    EMBEDDED_BUILTIN = (
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /ABCDEF+Custom "
+        b"/FontDescriptor << /Type /FontDescriptor /FontName /ABCDEF+Custom "
+        b"/Flags 4 /FontFile 6 0 R >> >>"
+    )
+
+    def render(self, font_body, **kwargs):
+        viewer = SimplePDFViewer(
+            BytesIO(simple_font_pdf(font_body)), **kwargs
+        )
+        viewer.render()
+        return viewer
+
+    def test_standard_font_is_not_reported_or_replaced(self):
+        for policy in ("diagnose", "replace", "escape", "raise"):
+            viewer = self.render(
+                self.STANDARD_14, unknown_glyph_policy=policy
+            )
+            self.assertEqual("Hello", "".join(viewer.canvas.strings), policy)
+            self.assertEqual(0, len(viewer.glyph_diagnostics), policy)
+
+    def test_nonsymbolic_truetype_is_not_reported_or_replaced(self):
+        viewer = self.render(
+            self.NONSYMBOLIC_TRUETYPE, unknown_glyph_policy="replace"
+        )
+        self.assertEqual("Hello", "".join(viewer.canvas.strings))
+        self.assertEqual(0, len(viewer.glyph_diagnostics))
+
+    def test_embedded_symbolic_font_is_still_reported(self):
+        viewer = self.render(
+            self.EMBEDDED_BUILTIN, collect_glyph_diagnostics=True
+        )
+        self.assertGreater(len(viewer.glyph_diagnostics), 0)
 
 
 if __name__ == "__main__":

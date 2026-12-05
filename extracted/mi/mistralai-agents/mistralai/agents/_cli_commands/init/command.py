@@ -5,8 +5,10 @@ The command only renders: `project` checks and writes the files, `uv` locks them
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
 import typer
 from rich.console import Console
@@ -16,7 +18,8 @@ from rich.syntax import Syntax
 from rich.text import Text
 
 from mistralai.agents._cli_commands import _shared as shared
-from mistralai.agents._cli_commands.init import api_key, git, project, uv
+from mistralai.agents._cli_commands.init import api_key, git, model, project, uv
+from mistralai.vibe_agents.sdk.app import config
 
 
 def init_command(
@@ -53,36 +56,52 @@ def init_command(
     try:
         project.check_name(agent_name)
         project.check_folder(folder)
+        project.check_workspace(folder)
         sdk_version = project.sdk_version()
     except project.ProjectError as exc:
         raise shared.fail(str(exc)) from exc
 
     uv_path = uv.find() or _install_uv(yes=yes)
 
-    written = project.write(folder, agent_name, sdk_version, exempt_from_exclude_newer=exempt_from_exclude_newer)
+    install = config.other_install_api_root()
+    created = not folder.exists()
+    written = project.write(
+        folder,
+        agent_name,
+        sdk_version,
+        exempt_from_exclude_newer=exempt_from_exclude_newer,
+        install_host=None if install is None else _host(install),
+    )
     _done(f"Created [bold]{folder}/[/]")
     Console().print(Padding(Text(", ".join(written), style="dim"), (0, 0, 0, 2)))
     try:
         with shared.loading_spinner("Locking dependencies with uv..."):
             uv.lock(folder, uv_path)
-    except uv.UvError as exc:
+    except BaseException as exc:
+        # A project without its lock would not deploy, and a folder left behind would stop the next `init`,
+        # whether uv failed or the user interrupted it.
+        project.discard(folder, created=created)
+        if not isinstance(exc, uv.UvError):
+            raise
         raise shared.fail(
             str(exc),
             *([exc.output] if exc.output else []),
-            f"Fix it, then run `uv lock --directory {folder}`, and commit the project.",
+            "`agents init` removed what it wrote: fix the cause, then run it again.",
         ) from exc
     _done("Locked the dependencies in uv.lock")
 
-    key = None if yes else _ask_api_key()
+    key = None if yes else _ask_api_key(install)
     try:
-        api_key.write_env(folder, key or "")
+        api_key.write_env(folder, key, api_url=install)
     except OSError as exc:
         raise shared.fail(f"Could not write {folder / api_key.ENV_FILE}: {exc.strerror}.") from exc
     if key:
         _done(f"Wrote {api_key.ENV_VARIABLE} to {api_key.ENV_FILE}")
+    if install is not None:
+        _use_a_served_model(folder, agent_name, install, key or os.environ.get(api_key.ENV_VARIABLE, "").strip())
     has_api_key = key is not None
     repository = _init_git(folder, yes=yes, no_git=no_git)
-    _print_next_steps(folder, repository, has_api_key=has_api_key)
+    _print_next_steps(folder, repository, has_api_key=has_api_key, install=install)
     raise typer.Exit(0)
 
 
@@ -107,7 +126,22 @@ def _install_uv(*, yes: bool) -> str:
         raise shared.fail(str(exc), f"To install it yourself, see {uv.INSTALL_DOCS_URL}") from exc
 
 
-def _ask_api_key() -> str | None:
+def _use_a_served_model(folder: Path, name: str, install: str, key: str) -> None:
+    served = model.served_model(install, key) if key else None
+    host = _host(install)
+    if served is None:
+        _note(f"Set the model in main.py to one that {host} serves: it may not serve {model.DEFAULT_MODEL}.")
+        return
+    if served != model.DEFAULT_MODEL:
+        (folder / "main.py").write_text(project.main_py(name, served), encoding="utf-8")
+    _done(f"The agent runs on {served}, which {host} serves")
+
+
+def _host(install: str) -> str:
+    return urlsplit(install).hostname or install
+
+
+def _ask_api_key(install: str | None) -> str | None:
     """Ask for the API key, or return None when there is no terminal or the user skips.
 
     The key is typed hidden, never passed as an option or printed in a command, so it stays out of the
@@ -115,6 +149,14 @@ def _ask_api_key() -> str | None:
     """
     if not shared.can_prompt():
         return None
+    if install is not None:
+        typer.echo(
+            f"The agent calls {_host(install)} with an API key of that install. "
+            f"`agents init` can write it to {api_key.ENV_FILE}."
+        )
+        if _choose("[p]aste a key you have, or [s]kip", ("p", "s"), default="p") == "s":
+            return None
+        return _paste_api_key()
     typer.echo(
         f"The agent calls Mistral's API with an API key from Studio. `agents init` can write it to {api_key.ENV_FILE}."
     )
@@ -123,6 +165,10 @@ def _ask_api_key() -> str | None:
         return None
     if choice == "o" and not api_key.open_studio():
         typer.echo(f"Open {api_key.STUDIO_API_KEYS_URL} to create a key.")
+    return _paste_api_key()
+
+
+def _paste_api_key() -> str:
     while True:
         try:
             return api_key.checked(typer.prompt("API key", hide_input=True))
@@ -181,11 +227,12 @@ def _commands(title: str, lines: list[str]) -> Panel:
     return Panel(code, title=f"[bold]{title}[/]", title_align="left", border_style="dim", expand=False, padding=(0, 1))
 
 
-def _print_next_steps(folder: Path, repository: _Repository, *, has_api_key: bool) -> None:
+def _print_next_steps(folder: Path, repository: _Repository, *, has_api_key: bool, install: str | None) -> None:
     # One block, from one `cd`: the git commands must run in the project, not where `init` ran.
     lines = [f"cd {folder}"]
     if not has_api_key:
-        lines.append(f"# Set {api_key.ENV_VARIABLE} in {api_key.ENV_FILE}: console.mistral.ai/api-keys")
+        source = "console.mistral.ai/api-keys" if install is None else f"an API key of {_host(install)}"
+        lines.append(f"# Set {api_key.ENV_VARIABLE} in {api_key.ENV_FILE}: {source}")
     lines += ["", "# Try the agent", "uv run --env-file .env agents chat", "", "# Deploy it"]
     if repository == "enclosing":
         lines += ['git add . && git commit -m "Add the agent"', "git push"]

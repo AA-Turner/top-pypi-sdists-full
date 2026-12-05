@@ -22,7 +22,9 @@ from pydantic import (
 from cayu._validation import (
     DURABLE_EVENT_LIMITS,
     canonical_bounded_durable_json_bytes,
+    canonical_durable_json_bytes,
     copy_bounded_durable_json_value,
+    copy_durable_json_object,
     require_durable_clean_nonblank,
     require_durable_text,
 )
@@ -209,7 +211,17 @@ def _receipt_bytes(receipt: ToolEffectReceipt) -> bytes:
 
 
 class ToolEffectReconciliationContext(BaseModel):
-    """Detached exact-call identity supplied by runtime, without executable arguments."""
+    """Detached exact-call identity supplied by runtime, for lookup only.
+
+    ``arguments`` are the call's own arguments, present only when they hash to
+    ``arguments_digest``; otherwise (redacted, changed or unavailable) they are
+    ``None``. They may hold private data: use them to find the effect, and never
+    log or echo them. ``dispatched_at`` is when the runtime's clock read the call
+    as consumed, just before the tool started, or ``None`` when the record
+    doesn't carry one: the runtime records it from the next minor release on, so
+    a deploy can still roll back to the previous one. The downstream system's
+    clock may differ from it.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
 
@@ -222,6 +234,8 @@ class ToolEffectReconciliationContext(BaseModel):
     intent_digest: StrictStr = Field(pattern=r"^[0-9a-f]{64}$")
     arguments_digest: StrictStr = Field(pattern=r"^[0-9a-f]{64}$")
     record_revision: StrictInt = Field(ge=0)
+    arguments: dict[str, Any] | None = Field(default=None, repr=False)
+    dispatched_at: AwareDatetime | None = None
 
     @field_validator("*", mode="after")
     @classmethod
@@ -236,6 +250,30 @@ class ToolEffectReconciliationContext(BaseModel):
                 identifier=True,
             )
         return value
+
+    @field_validator("arguments", mode="before")
+    @classmethod
+    def detach_arguments(cls, value):
+        return None if value is None else copy_durable_json_object(value, "effect_arguments")
+
+    @field_validator("dispatched_at")
+    @classmethod
+    def normalize_dispatch_time(cls, value):
+        return None if value is None else value.astimezone(UTC)
+
+    @model_validator(mode="after")
+    def validate_arguments(self) -> ToolEffectReconciliationContext:
+        if self.arguments is not None and (
+            tool_effect_arguments_digest(self.arguments) != self.arguments_digest
+        ):
+            raise ValueError("Reconciliation arguments differ from the call's digest.")
+        return self
+
+
+def tool_effect_arguments_digest(arguments: dict[str, Any]) -> str:
+    """The digest an external call's intent binds its arguments with."""
+
+    return sha256(canonical_durable_json_bytes(arguments, "effect_arguments")).hexdigest()
 
 
 class ToolEffectReconciliationResult(BaseModel):
@@ -299,6 +337,10 @@ class ToolEffectReconciler(Protocol):
     ) -> ToolEffectReconciliationResult: ...
 
 
+#: The longest a reconciler may be given to answer (``ToolEffectReconcilerSpec.timeout_seconds``).
+MAX_RECONCILER_TIMEOUT_SECONDS = 300.0
+
+
 class ToolEffectReconcilerSpec(BaseModel):
     """Registration-time, profile-bound contract for one external receipt schema."""
 
@@ -310,7 +352,7 @@ class ToolEffectReconcilerSpec(BaseModel):
     receipt_schema_version: StrictInt = Field(ge=1, le=2**31 - 1)
     required: StrictBool = False
     supports_lookup: StrictBool = False
-    timeout_seconds: StrictFloat = Field(default=30.0, gt=0, le=300)
+    timeout_seconds: StrictFloat = Field(default=30.0, gt=0, le=MAX_RECONCILER_TIMEOUT_SECONDS)
     result_schema: dict[str, Any]
     integrity_fields: tuple[StrictStr, ...] = ()
     resource_version_fields: tuple[StrictStr, ...] = ()

@@ -232,10 +232,9 @@ def find_table_functions(expression: Expr, dialect: str) -> t.Set[str]:
 
 
 def set_invocation_context() -> None:
-    if DBT_VERSION >= (1, 8, 0):
-        from dbt_common.context import set_invocation_context
+    from dbt_common.context import set_invocation_context
 
-        set_invocation_context(os.environ)
+    set_invocation_context(os.environ)
 
 
 def get_dbt_command_name(source: t.Any) -> t.Optional[str]:

@@ -4,9 +4,21 @@ from .codecs import (
 )
 from .cache import CacheLimits
 from .document import PDFDocument
+from .exceptions import (
+    BufferReadError, EncryptionException, ExtractionException, FilterException,
+    InvalidEncryptionObjectError, InvalidFilterError, InvalidPasswordError,
+    NavigationException,
+    ParseException, ParserException, PDFException, ResourceException,
+    EOFException, ImageConversionError, IndexFormatError,
+    PersistentIndexError, UnsupportedEncryptionError, UnsupportedFilterError,
+)
+from .index import PersistentIndex
+from .streaming import (
+    ExtractionCategories, StreamingPage, StreamingPageIterator,
+)
 from .viewer import SimplePDFViewer, PageDoesNotExist
 
 register_pdf_encodings()
 
 #: package version
-__version__ = version = '0.2.0'
+__version__ = version = '0.3.0'

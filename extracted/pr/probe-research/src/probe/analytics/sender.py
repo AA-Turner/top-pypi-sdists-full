@@ -8,6 +8,7 @@ import threading
 
 from probe.foundation.version.version import VERSION as _cli_version
 from probe.analytics import core as core
+from probe.analytics import envelope
 from probe.foundation.tls.tls import ssl_context
 from probe.analytics.outcomes import IdentityMode
 from probe.analytics.transport import _post_batch
@@ -102,12 +103,12 @@ class _Sender:
             if pinned is not None:
                 # Resolved before the credential that produced it was revoked;
                 # re-resolving here would find nothing. See pin_identity.
-                entries.extend(
+                entries.extend(_add_envelope(
                     core.build_batch(
                         [record], pinned, client_kind="cli", lib="probe-cli",
-                        client_version=_cli_version, machine=machine,
-                    )
-                )
+                        client_version=_cli_version, cli_version=_cli_version, machine=machine,
+                    ), pinned,
+                ))
                 continue
             if record.get("identity_mode") == IdentityMode.AUTHENTICATED:
                 if auth_ident is None:
@@ -122,17 +123,29 @@ class _Sender:
                 ident = anon_ident
             # Only the CLI enqueues here; the hosted MCP shares `build_batch` but has its own sender
             # (mcp/delivery/accounting.py; `cli/` is outside the MCP deploy filter). So these stay literals.
-            entries.extend(
+            entries.extend(_add_envelope(
                 core.build_batch(
                     [record],
                     ident,
                     client_kind="cli",
                     lib="probe-cli",
                     client_version=_cli_version,
+                    cli_version=_cli_version,
                     machine=machine,
-                )
-            )
+                ), ident,
+            ))
         return entries
+
+
+def _add_envelope(entries: list[dict], ident: dict) -> list[dict]:
+    """`os`, `arch` (C20) and `internal` (D13, C9: a rig, CI runner or a Probe or smoke account) on every entry."""
+    is_internal = envelope.is_internal_env() or envelope.is_internal_email(ident.get("email"))
+    for entry in entries:
+        props = entry["properties"]
+        props.setdefault("os", envelope.get_os_name())
+        props.setdefault("arch", envelope.get_arch())
+        props["internal"] = is_internal
+    return entries
 
 
 _sender: _Sender | None = None

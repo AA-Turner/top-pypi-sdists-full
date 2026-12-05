@@ -221,16 +221,22 @@ def email(
     *,
     view: str | None = None,
     attach: dict[str, Any] | None = None,
+    picture: bool = False,
 ) -> None:
     """Email ``markdown`` from a running node, as HTML and plain text, when
     the run succeeds: a daily report, an alert, a table of what changed.
 
     ``to`` is an address or a list of them (``"Data <data@example.com>"``
     works). ``view`` names a view to link to, opened at this run's
-    parameters. ``attach`` maps file names to what goes in them: a table
+    parameters; with ``picture=True`` the email also shows a picture of
+    the view as it is once the run has succeeded, drawn by the server's
+    headless browser (``EXUVIA_RENDER_URL``; without one, the link alone).
+    ``attach`` maps file names to what goes in them: a table
     (pandas, polars, pyarrow) as ``.csv``, ``.xlsx``, ``.parquet`` or
     ``.json`` by its name, text, bytes, or a JSON-able value as ``.json``.
-    :func:`exuvia.table` writes a table into the Markdown.
+    :func:`exuvia.table` writes a table into the Markdown, and
+    :func:`exuvia.chart` and :func:`exuvia.image` a picture, sent inside the
+    email.
 
     Like :func:`exuvia.post`, an email belongs to its run: a failed or
     cancelled run sends nothing, and a node served from cache sends
@@ -243,7 +249,7 @@ def email(
     unit test) the email is checked and printed and nothing is sent."""
     from .mail import MAX_EMAILS, compose
 
-    msg = compose(to, subject, markdown, view=view, attach=attach)
+    msg = compose(to, subject, markdown, view=view, attach=attach, picture=picture)
     rt = _runtime
     if rt is None:
         files = f"; attached: {', '.join(f['name'] for f in msg['attach'])}" if msg["attach"] else ""
@@ -262,6 +268,56 @@ def table(value: Any, limit: int = 20) -> str:
     from .mail import markdown_table
 
     return markdown_table(value, limit)
+
+
+def chart(
+    data: Any,
+    spec: dict[str, Any],
+    *,
+    alt: str | None = None,
+    width: int | None = None,
+    height: int | None = None,
+) -> str:
+    """A Vega-Lite chart of ``data`` (a pandas, polars or pyarrow table) as
+    a picture in the Markdown of :func:`exuvia.email`: put what it returns
+    into the email's text.
+
+    ``spec`` is Vega-Lite without ``data``, as ``@exuvia.node(chart=...)``
+    takes it: ``{"mark": "line", "encoding": {"x": {"field": "day", "type":
+    "temporal"}, "y": {"field": "pnl", "type": "quantitative"}}}``. Without
+    a ``width`` of its own the chart fills the email (``mail.CONTENT_WIDTH``
+    pixels); ``height`` defaults to 240. ``alt`` is the text shown where a
+    mail app blocks pictures (by default the spec's title). It is sent
+    inside the email (not as a link), so it shows in Gmail, Outlook and
+    Apple Mail. The server's headless browser (``EXUVIA_RENDER_URL``, render.py)
+    draws it as the email is sent, with the Vega the views use; where the
+    node has vl-convert-python (the project lists it, or ``pip install
+    'exuvia[charts]'``) it is drawn in the node instead, no browser needed.
+    With neither, the email shows ``alt`` and the run's log says why."""
+    from .mail import CONTENT_WIDTH, chart_png, chart_spec, keep_chart, keep_image
+
+    shown = min(width or CONTENT_WIDTH, CONTENT_WIDTH)
+    full = chart_spec(data, spec, width=shown, height=height)
+    title = spec.get("title") if isinstance(spec, dict) else None
+    if isinstance(title, dict):
+        title = title.get("text")
+    words = alt or (title if isinstance(title, str) else None) or "chart"
+    png = chart_png(full)
+    if png is None:
+        return keep_chart(full, words, shown)
+    return keep_image(png, words, scale=2, what="exuvia.chart")
+
+
+def image(value: Any, *, alt: str = "picture", width: int | None = None) -> str:
+    """A picture in the Markdown of :func:`exuvia.email`: PNG, JPEG or GIF
+    bytes, a matplotlib figure (drawn at twice its size, so it is sharp) or
+    a PIL image. ``width`` is how wide it shows, in pixels (at most
+    ``mail.CONTENT_WIDTH``); ``alt`` the text shown where pictures are
+    blocked. Sent inside the email, like :func:`exuvia.chart`."""
+    from .mail import keep_image, picture_bytes
+
+    data, scale = picture_bytes(value)
+    return keep_image(data, alt, width, scale)
 
 
 def param(name: str, default: Any = _MISSING) -> Any:

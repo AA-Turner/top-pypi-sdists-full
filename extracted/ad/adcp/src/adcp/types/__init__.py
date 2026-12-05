@@ -55,19 +55,10 @@ import importlib
 import importlib.util
 from typing import TYPE_CHECKING
 
-from adcp.types import _generated_poc_alias
-
-# Serves the pre-9.0 ``adcp.types.generated_poc.*`` paths from the modules they
-# moved to, as the SAME module objects, with a ``DeprecationWarning``. Removed
-# in v10. Installing a finder imports no generated module, so this costs the
-# lazy surface nothing.
-_generated_poc_alias.install()
-
 __pdoc__ = {
     "generated_poc": False,
     "mypy_plugin": False,
     "_eager": False,
-    "_generated_poc_alias": False,
 }
 
 __all__ = [
@@ -111,8 +102,16 @@ __all__ = [
     "CompatibilityPurchaseCoordinatorInput",
     "DeclineProposalsRequest",
     "DeclineProposalsResponse",
+    "ListCollectionsRequest",
+    "ListCollectionsResponse",
     "ListProductsRequest",
     "ListProductsResponse",
+    "ListProposalsRequest",
+    "ListProposalsResponse",
+    "GetMediaBuyIssueRequest",
+    "GetMediaBuyIssueResponse",
+    "ReportMediaBuyIssueRequest",
+    "ReportMediaBuyIssueResponse",
     "RefineProposalsRequest",
     "RefineProposalsResponse",
     "RequestProposalsRequest",
@@ -164,6 +163,8 @@ __all__ = [
     "ListAccountsResponse",
     "ListAccountChangesRequest",
     "ListAccountChangesResponse",
+    "RequestAccountRequest",
+    "RequestAccountResponse",
     "PaymentTerms",
     "ReportUsageRequest",
     "ReportUsageResponse",
@@ -876,6 +877,19 @@ __all__ = [
     "UrlDaastAsset",
     "UrlPreviewRender",
     "UrlVastAsset",
+    "TagUrlMacroDeclaration",
+    "InlineMarkupMacroDeclaration",
+    "PairedRedirectMacroDeclaration",
+    "UrlVastMacroDeclaration",
+    "InlineVastMacroDeclaration",
+    "UrlDaastMacroDeclaration",
+    "InlineDaastMacroDeclaration",
+    "UrlAssetMacroDeclaration",
+    "PixelTrackerMacroDeclaration",
+    "VastTrackerMacroDeclaration",
+    "DaastTrackerMacroDeclaration",
+    "macro_declaration_model",
+    "macro_declaration_variants",
     "ValidateContentDeliveryErrorResponse",
     "ValidateContentDeliveryResponse1",
     "ValidateContentDeliverySuccessResponse",
@@ -1057,9 +1071,6 @@ __all__ = [
     "ReferenceRenderer",
     "ReferenceRendererProvenance",
     "SiSponsoredContextDeclaredBy",
-    # TmpxMacro
-    "IdentityMatchTmpxMacro",
-    "ProviderRegistrationTmpxMacro",
     # Unit
     "DurationUnit",
     "OverlayUnit",
@@ -1204,7 +1215,15 @@ if not TYPE_CHECKING:
         if name not in _RESOLVABLE:
             raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
-        value = getattr(importlib.import_module("adcp.types._eager"), name)
+        try:
+            eager = importlib.import_module("adcp.types._eager")
+        except AttributeError as exc:
+            # An AttributeError escaping __getattr__ reads as "no such name", so
+            # hasattr()/getattr(default) probes would swallow a broken import and
+            # the next access would import the patch modules again over models
+            # already patched. Surface the first failure instead.
+            raise ImportError(f"adcp.types failed to import: {exc}") from exc
+        value = getattr(eager, name)
         globals()[name] = value  # cache: __getattr__ fires once per name
         return value
 
@@ -1467,6 +1486,7 @@ if TYPE_CHECKING:
         DaastFormatAsset,
         DaastFormatGroupAsset,
         DaastTrackerAsset,
+        DaastTrackerMacroDeclaration,
         DaastTrackingEvent,
         DaastVersion,
         DailyBreakdownItem,
@@ -1566,6 +1586,8 @@ if TYPE_CHECKING:
         GetMediaBuyArtifactsSuccessResponse,
         GetMediaBuyDeliveryRequest,
         GetMediaBuyDeliveryResponse,
+        GetMediaBuyIssueRequest,
+        GetMediaBuyIssueResponse,
         GetMediaBuysMediaBuy,
         GetMediaBuysRequest,
         GetMediaBuysResponse,
@@ -1617,13 +1639,15 @@ if TYPE_CHECKING:
         Identifier,
         IdentityMatchRequest,
         IdentityMatchResponse,
-        IdentityMatchTmpxMacro,
         ImageContent,
         ImageFormatAsset,
         ImageFormatGroupAsset,
         InlineAccountReference,
         InlineDaastAsset,
+        InlineDaastMacroDeclaration,
+        InlineMarkupMacroDeclaration,
         InlineVastAsset,
+        InlineVastMacroDeclaration,
         Input,
         Issue,
         JavascriptContent,
@@ -1692,6 +1716,8 @@ if TYPE_CHECKING:
         ListAccountsResponse,
         ListCollectionListsRequest,
         ListCollectionListsResponse,
+        ListCollectionsRequest,
+        ListCollectionsResponse,
         ListContentStandardsErrorResponse,
         ListContentStandardsRequest,
         ListContentStandardsResponse,
@@ -1709,6 +1735,8 @@ if TYPE_CHECKING:
         ListProductsResponse,
         ListPropertyListsRequest,
         ListPropertyListsResponse,
+        ListProposalsRequest,
+        ListProposalsResponse,
         ListTasksRequest,
         ListTasksResponse,
         ListTasksSort,
@@ -1771,6 +1799,7 @@ if TYPE_CHECKING:
         Pagination,
         PaginationRequest,
         PaginationResponse,
+        PairedRedirectMacroDeclaration,
         Parameters,
         PaymentTerms,
         PercentOfMediaVendorPricingOption,
@@ -1779,6 +1808,7 @@ if TYPE_CHECKING:
         PerUnitVendorPricingOption,
         PixelTrackerAsset,
         PixelTrackerEvent,
+        PixelTrackerMacroDeclaration,
         PixelTrackerMethod,
         Placement,
         PlacementPresentationDocument,
@@ -1854,7 +1884,6 @@ if TYPE_CHECKING:
         ProvidePerformanceFeedbackResponse,
         ProvidePerformanceFeedbackResponse1,
         ProvidePerformanceFeedbackSuccessResponse,
-        ProviderRegistrationTmpxMacro,
         PublishedPostAsset,
         PublisherDesignatedPreviewProvider,
         PublisherDomain,
@@ -1928,6 +1957,8 @@ if TYPE_CHECKING:
         ReportingWebhook,
         ReportingWebhookAuthentication,
         ReportingWriteDestination,
+        ReportMediaBuyIssueRequest,
+        ReportMediaBuyIssueResponse,
         ReportPlanAdjustmentRequest,
         ReportPlanAdjustmentResponse,
         ReportPlanOutcomeRequest,
@@ -1935,6 +1966,8 @@ if TYPE_CHECKING:
         ReportUsageRequest,
         ReportUsageResponse,
         Request,
+        RequestAccountRequest,
+        RequestAccountResponse,
         RequestProposalsProductId,
         RequestProposalsRequest,
         RequestProposalsResponse,
@@ -2047,6 +2080,7 @@ if TYPE_CHECKING:
         SyncReportingStatusRequest,
         SyncReportingStatusResponse,
         Tags,
+        TagUrlMacroDeclaration,
         TargetingOverlay,
         TargetingOverlayInput,
         TaskResult,
@@ -2089,14 +2123,17 @@ if TYPE_CHECKING:
         UpdatePropertyListResponse,
         UpdateRightsRequest,
         UpdateRightsResponse,
+        UrlAssetMacroDeclaration,
         UrlAssetType,
         UrlContent,
         UrlDaastAsset,
+        UrlDaastMacroDeclaration,
         UrlFormatAsset,
         UrlFormatGroupAsset,
         UrlPreviewRender,
         UrlType,
         UrlVastAsset,
+        UrlVastMacroDeclaration,
         V1CanonicalDimensions,
         V1CanonicalGlobPattern,
         V1CanonicalMapping,
@@ -2116,6 +2153,7 @@ if TYPE_CHECKING:
         VastFormatAsset,
         VastFormatGroupAsset,
         VastTrackerAsset,
+        VastTrackerMacroDeclaration,
         VastTrackingEvent,
         VastVersion,
         VastVersionMismatchDetails,
@@ -2158,6 +2196,8 @@ if TYPE_CHECKING:
         WholesaleFeedWebhook,
         ZipAsset,
         is_canonical_format_kind,
+        macro_declaration_model,
+        macro_declaration_variants,
         project_geo_postal_areas,
         require_canonical_format_kind,
         to_account_response,

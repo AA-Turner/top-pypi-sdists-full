@@ -15,7 +15,9 @@ T = TypeVar("T", bound="RenameDomainRequest")
 class RenameDomainRequest:
     """
     Attributes:
-        new_domain (str): A fully-qualified DNS hostname, lowercase, no trailing dot. Example: acme.example.com.
+        new_domain (str): A fully-qualified DNS hostname, lowercase, no trailing dot. Its ending must be a real top-
+            level domain (a public suffix such as com or co.uk; the reserved example, test and invalid are also accepted).
+            Example: acme.example.com.
         keep_old_as_alias (bool | Unset): Keep serving the old domain as an alias of the site after the flip. Forced
             true when the old and new names share one registrable zone (`example.com` to `www.example.com`, or two names
             under one zone): dropping the old name there would tear down the zone the site has just moved into. Default:

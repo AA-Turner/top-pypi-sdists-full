@@ -11,7 +11,23 @@ from tkv._config_parsers import (
     _spec,
 )
 
+
+def _parse_mla_decode_splits(raw, default):
+    value = _parse_int(raw, default)
+    if value is not None and value < 1:
+        raise ValueError("TKV_MLA_DECODE_SPLITS must be a positive integer")
+    return value
+
+
 MMA_FLAG_SPECS: dict[str, FlagSpec] = {
+    "mla_decode_splits": _spec(
+        "TKV_MLA_DECODE_SPLITS",
+        None,
+        "int",
+        "Fixed split count for single-token MLA decode, including CUDA graph replay. "
+        "Unset uses the geometry heuristic. An explicit kernel num_splits takes precedence.",
+        _parse_mla_decode_splits,
+    ),
     "decode_mma": _spec(
         "TKV_DECODE_MMA",
         "",

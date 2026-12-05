@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Protocol
 
+from .proxy_env_file import PROXY_RUNTIME_DIR
+from .proxy_environment import PROXY_CA_BUNDLE_FILE
 from .proxy_lifecycle import SandboxProxyIdentity
 
 SANDBOX_PROXY_TOKEN_HEADER = "X-Sandbox-Proxy-Token"
@@ -42,10 +44,8 @@ _GITHUB_REPO_SCOPE_ALL_ACCESSIBLE_REPOS = "all_accessible_repos"
 _PROVIDER_LABEL = "GitHub sandbox proxy bootstrap"
 _DEFAULT_SAFE_DIRECTORY = "/workspace"
 _SETUP_LOG_PREFIX = "sandbox-proxy github setup"
-_RUNTIME_CONFIG_DIR = "/tmp/sandbox-proxy"
 _CA_CERT_FILENAME = "sandbox-proxy-ca.crt"
-_CA_BUNDLE_PATH = f"{_RUNTIME_CONFIG_DIR}/sandbox-proxy-ca-bundle.crt"
-_GH_PROXY_CONFIG_PATH = f"{_RUNTIME_CONFIG_DIR}/github-gh-proxy"
+_GH_PROXY_CONFIG_PATH = f"{PROXY_RUNTIME_DIR}/github-gh-proxy"
 
 
 class _IdentityLike(Protocol):
@@ -180,8 +180,8 @@ def build_github_proxy_sandbox_setup(
         SANDBOX_PROXY_URL_ENV: proxy_url,
         SANDBOX_PROXY_CA_CERT_ENV: ca_cert,
         **renewal.env,
-        REQUESTS_CA_BUNDLE_ENV: _CA_BUNDLE_PATH,
-        SSL_CERT_FILE_ENV: _CA_BUNDLE_PATH,
+        REQUESTS_CA_BUNDLE_ENV: PROXY_CA_BUNDLE_FILE,
+        SSL_CERT_FILE_ENV: PROXY_CA_BUNDLE_FILE,
     }
     return dict(env), _build_setup_command(safe_directories, host)
 
@@ -293,7 +293,7 @@ def _build_setup_command(safe_directories: list[str], host: _GitHubHost) -> str:
 {_build_setup_log_command("configure-gh-wrapper")}
 {_build_gh_wrapper_command(host)}
 {_build_setup_log_command("configure-ca")}
-git config --global http.sslCAInfo {shlex.quote(_CA_BUNDLE_PATH)}
+git config --global http.sslCAInfo {shlex.quote(PROXY_CA_BUNDLE_FILE)}
 {_build_setup_log_command("complete")}
 """
 
@@ -301,7 +301,7 @@ git config --global http.sslCAInfo {shlex.quote(_CA_BUNDLE_PATH)}
 def _build_ca_setup_block(step_log_command: str) -> str:
     return f"""set -eu
 {step_log_command}
-_config_dir="{_RUNTIME_CONFIG_DIR}"
+_config_dir="{PROXY_RUNTIME_DIR}"
 _proxy_ca_path="$_config_dir/{_CA_CERT_FILENAME}"
 _proxy_ca_bundle_path="$_config_dir/sandbox-proxy-ca-bundle.crt"
 mkdir -p "$_config_dir"
@@ -424,7 +424,7 @@ export GITHUB_TOKEN="$_token"
 {chr(10).join(host_exports)}
 
 # Trust the proxy's CA; see _build_gh_wrapper_command.
-_ca_bundle={shlex.quote(_CA_BUNDLE_PATH)}
+_ca_bundle={shlex.quote(PROXY_CA_BUNDLE_FILE)}
 if [ -r "$_ca_bundle" ]; then
   export SSL_CERT_FILE="$_ca_bundle"
 fi

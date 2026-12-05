@@ -4,6 +4,7 @@
 # Authors: Abdul Fatir Ansari <ansarnd@amazon.com>
 
 
+import operator
 import warnings
 
 import numpy as np
@@ -11,12 +12,48 @@ import pandas as pd
 import pandas.api.types as ptypes
 
 __all__ = [
+    "get_series_lengths",
     "infer_freq_from_df",
     "make_future_df",
     "normalize_df",
     "validate_df",
     "validate_and_normalize_df",
 ]
+
+
+def _infer_freq(index: pd.DatetimeIndex) -> str | None:
+    """``pd.infer_freq`` as a string; pandas >= 3.1 warns that it will return an offset."""
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message=".*will return a BaseOffset object.*")
+        freq = pd.infer_freq(index)
+    return freq if freq is None or isinstance(freq, str) else freq.freqstr
+
+
+def get_series_lengths(df: pd.DataFrame, id_column: str = "item_id") -> list[int]:
+    """
+    Return the number of rows per id, in first-appearance order of the ids.
+
+    The counts always sum to ``len(df)``. For a df grouped by id (e.g. via ``normalize_df``) they
+    are the lengths of the contiguous blocks of rows. ``value_counts(sort=False)`` does not give
+    this for every id dtype: for a categorical id column it follows the category order and
+    includes categories without rows.
+    """
+    ids = df[id_column]
+    if len(ids) > 0:
+        # fast path for a grouped df: run lengths need no hashing of every row (slow for string ids)
+        # numpy compares object-backed strings fastest; arrow strings and categoricals compare natively
+        object_backed = ids.dtype == object or getattr(ids.dtype, "storage", None) == "python"
+        values = ids.to_numpy() if object_backed else ids.array
+        try:
+            starts = np.flatnonzero(np.asarray(values[1:] != values[:-1], dtype=bool)) + 1
+        except (TypeError, ValueError):  # a missing id in an NA dtype
+            starts = None
+        if starts is not None:
+            heads = ids.iloc[np.r_[0, starts]]
+            if not heads.hasnans and heads.is_unique:  # each id is one run, none missing
+                return np.diff(np.r_[0, starts, len(ids)]).tolist()
+    codes, _ = pd.factorize(ids, use_na_sentinel=False)
+    return np.bincount(codes).tolist()
 
 
 def infer_freq_from_df(
@@ -35,7 +72,7 @@ def infer_freq_from_df(
 
     Assumes ``df`` is already grouped by id (e.g. via ``normalize_df``).
     """
-    series_lengths = df[id_column].value_counts(sort=False).to_list()
+    series_lengths = get_series_lengths(df, id_column=id_column)
     item_ids = df[id_column].to_numpy()
     timestamp_index = pd.DatetimeIndex(df[timestamp_column])
 
@@ -43,7 +80,7 @@ def infer_freq_from_df(
     start_idx = 0
     for length in series_lengths:
         if length >= 3:
-            freq = pd.infer_freq(timestamp_index[start_idx : start_idx + length])
+            freq = _infer_freq(timestamp_index[start_idx : start_idx + length])
             if freq is None:
                 raise ValueError(f"Could not infer frequency for series {item_ids[start_idx]}")
             freqs.add(freq)
@@ -78,21 +115,31 @@ def make_future_df(
     by timestamp within each group, e.g. via ``normalize_df``). If ``freq`` is None, it is
     inferred via ``infer_freq_from_df``.
     """
+    prediction_length = operator.index(prediction_length)  # an int (a float raises TypeError, as in the loop below)
+    if prediction_length < 1:
+        raise ValueError(f"prediction_length must be at least 1, got {prediction_length}")
     if freq is None:
         freq = infer_freq_from_df(df, id_column=id_column, timestamp_column=timestamp_column)
 
-    series_lengths = df[id_column].value_counts(sort=False).to_list()
+    series_lengths = get_series_lengths(df, id_column=id_column)
     indptr = np.concatenate([[0], np.cumsum(series_lengths)]).astype("int64")
     last_idx = indptr[1:] - 1
     last_ts = pd.DatetimeIndex(df[timestamp_column].to_numpy()[last_idx])  # (n_series,)
     item_ids = df[id_column].to_numpy()[indptr[:-1]]  # first-appearance order
 
     offset = pd.tseries.frequencies.to_offset(freq)
-    with warnings.catch_warnings():
-        # Silence PerformanceWarning for non-vectorized offsets (e.g. BusinessDay)
-        # https://github.com/pandas-dev/pandas/blob/95624ca2e99b0/pandas/core/arrays/datetimes.py#L822
-        warnings.simplefilter("ignore", category=pd.errors.PerformanceWarning)
-        future_ts = np.stack([last_ts + step * offset for step in range(1, prediction_length + 1)], axis=1).ravel()
+    if last_ts.tz is None and isinstance(offset, (pd.offsets.Tick, pd.offsets.Day)):
+        # steps of a fixed length: the first one through pandas (it picks the unit), the others by integer arithmetic
+        first = last_ts + offset
+        _ = last_ts + prediction_length * offset  # a last step that is out of bounds raises here, as in the loop
+        step = first.asi8 - last_ts.as_unit(first.unit).asi8
+        future_ts = (first.asi8[:, None] + step[:, None] * np.arange(prediction_length)).view(first.dtype).ravel()
+    else:
+        with warnings.catch_warnings():
+            # Silence PerformanceWarning for non-vectorized offsets (e.g. BusinessDay)
+            # https://github.com/pandas-dev/pandas/blob/95624ca2e99b0/pandas/core/arrays/datetimes.py#L822
+            warnings.simplefilter("ignore", category=pd.errors.PerformanceWarning)
+            future_ts = np.stack([last_ts + step * offset for step in range(1, prediction_length + 1)], axis=1).ravel()
 
     return pd.DataFrame(
         {
@@ -186,7 +233,7 @@ def validate_df(
         if not np.array_equal(np.sort(df[id_column].unique()), np.sort(future_df[id_column].unique())):
             raise ValueError("future_df must have the same time series IDs as df")
 
-        future_sizes = future_df[id_column].value_counts(sort=False)
+        future_sizes = np.array(get_series_lengths(future_df, id_column=id_column))
         wrong_length = future_sizes[future_sizes != prediction_length]
         if len(wrong_length) > 0:
             raise ValueError(
@@ -280,17 +327,17 @@ def convert_df_input_to_list_of_dicts_input(
         freq = None
         timestamp_index = pd.DatetimeIndex(df[timestamp_column])
         start = 0
-        for length in df[id_column].value_counts(sort=False).to_list():
+        for length in get_series_lengths(df, id_column=id_column):
             if length < 3:
                 start += length
                 continue
-            freq = pd.infer_freq(timestamp_index[start : start + length])
+            freq = _infer_freq(timestamp_index[start : start + length])
             break
         assert freq is not None, "validate_inputs is False, but could not infer frequency from the dataframe"
 
     # df is now grouped by id (in first-appearance order); series_lengths follow that order.
     original_order = pd.unique(df[id_column])
-    series_lengths = df[id_column].value_counts(sort=False).to_list()
+    series_lengths = get_series_lengths(df, id_column=id_column)
     indptr = np.concatenate([[0], np.cumsum(series_lengths)]).astype("int64")
     target_array = df[target_columns].to_numpy().T  # Shape: (n_targets, len(df))
 

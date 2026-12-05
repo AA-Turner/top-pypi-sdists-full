@@ -10,8 +10,10 @@ defaults:
   blocking: true
 rules:
   - 'plugins/': '@mistralai/solution-workflows'
+  - 'plugins/agents/': '@mistralai/engineering-workflows'
   - 'plugins/crucible/': '@mistralai/cyber-ops'
   - 'plugins/evaluations/': ['@mistralai/engineering-observability', '@mistralai/engineering-workflows']
+  - 'plugins/harbor/': ['@mistralai/engineering-apps', '@mistralai/engineering-workflows']
   - 'plugins/mistralai/': '@mistralai/engineering-workflows'
   - 'plugins/search/': ['@mistralai/engineering-context-platform', '@mistralai/engineering-workflows']
   - 'plugins/sequence/': '@mistralai/engineering-workflows'

@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, TypeVar, cast
+from uuid import UUID
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -19,6 +20,7 @@ if TYPE_CHECKING:
     from ..models.site_domain_pointing_move import SiteDomainPointingMove
     from ..models.site_domain_pointing_observed import SiteDomainPointingObserved
     from ..models.site_domain_pointing_set import SiteDomainPointingSet
+    from ..models.site_domain_pointing_www_type_0 import SiteDomainPointingWwwType0
     from ..models.site_own_domain_diagnosis import SiteOwnDomainDiagnosis
     from ..models.site_own_domain_progress import SiteOwnDomainProgress
 
@@ -73,6 +75,18 @@ class SiteDomainPointing:
         holder_mix (None | SiteDomainPointingHolderMixType0 | Unset): Hostnames that publish the parking holder's
             addresses AND the site's own target, so some visitors get the holder page (s1014 DNSSTATE). Null when none.
             `POST /v1/domains/{domainId}/dns/holder-rows/remove` deletes the holder rows.
+        domain_id (None | Unset | UUID): The domain row behind this hostname (P4-033), so the screen can offer the one-
+            click nameserver update (`GET|POST /v1/domains/{domainId}/nameservers/resync`) when we, or a registrar the
+            customer connected, can move the delegation. Null when the hostname has no domain row.
+        www (None | SiteDomainPointingWwwType0 | Unset): Whether `www.<apex>` answers (P4-030 www hint). The apex alone
+            decides "live"; this is the hint beside it. `ok` resolves; `missing` resolves nowhere and the customer adds
+            `record` at their DNS provider; `adding` resolves nowhere and the zone is delegated to us, so the serving sweep
+            publishes `record` itself; `unknown` has no reading yet; `elsewhere` resolves, but not where the apex does
+            (straight at a box past the CDN the apex uses, or off the box the apex is on), so the customer replaces it with
+            `record` (a CNAME to the apex, never a box address); `correcting` is `elsewhere` in a zone delegated to us where
+            `www` answers only our own origin box, so the serving sweep replaces it with `record` itself (RECOVER r36).
+            `dns_at_zinn` says whether that change is made in our DNS editor (the zone is delegated to us) or at the
+            customer's DNS provider. Null when the name has no `www.` partner (a subdomain, or a `www.` primary).
     """
 
     hostname: str
@@ -93,10 +107,13 @@ class SiteDomainPointing:
         | Unset
     ) = UNSET
     holder_mix: None | SiteDomainPointingHolderMixType0 | Unset = UNSET
+    domain_id: None | Unset | UUID = UNSET
+    www: None | SiteDomainPointingWwwType0 | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.site_domain_pointing_holder_mix_type_0 import SiteDomainPointingHolderMixType0  # noqa: PLC0415
+        from ..models.site_domain_pointing_www_type_0 import SiteDomainPointingWwwType0  # noqa: PLC0415
 
         hostname = self.hostname
 
@@ -148,6 +165,22 @@ class SiteDomainPointing:
         else:
             holder_mix = self.holder_mix
 
+        domain_id: None | str | Unset
+        if isinstance(self.domain_id, Unset):
+            domain_id = UNSET
+        elif isinstance(self.domain_id, UUID):
+            domain_id = str(self.domain_id)
+        else:
+            domain_id = self.domain_id
+
+        www: dict[str, Any] | None | Unset
+        if isinstance(self.www, Unset):
+            www = UNSET
+        elif isinstance(self.www, SiteDomainPointingWwwType0):
+            www = self.www.to_dict()
+        else:
+            www = self.www
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -171,6 +204,10 @@ class SiteDomainPointing:
             field_dict["site_state"] = site_state
         if holder_mix is not UNSET:
             field_dict["holder_mix"] = holder_mix
+        if domain_id is not UNSET:
+            field_dict["domain_id"] = domain_id
+        if www is not UNSET:
+            field_dict["www"] = www
 
         return field_dict
 
@@ -180,6 +217,7 @@ class SiteDomainPointing:
         from ..models.site_domain_pointing_move import SiteDomainPointingMove  # noqa: PLC0415
         from ..models.site_domain_pointing_observed import SiteDomainPointingObserved  # noqa: PLC0415
         from ..models.site_domain_pointing_set import SiteDomainPointingSet  # noqa: PLC0415
+        from ..models.site_domain_pointing_www_type_0 import SiteDomainPointingWwwType0  # noqa: PLC0415
         from ..models.site_own_domain_diagnosis import SiteOwnDomainDiagnosis  # noqa: PLC0415
         from ..models.site_own_domain_progress import SiteOwnDomainProgress  # noqa: PLC0415
 
@@ -297,6 +335,40 @@ class SiteDomainPointing:
 
         holder_mix = _parse_holder_mix(d.pop("holder_mix", UNSET))
 
+        def _parse_domain_id(data: object) -> None | Unset | UUID:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                domain_id_type_0 = UUID(data)
+
+                return domain_id_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | Unset | UUID, data)
+
+        domain_id = _parse_domain_id(d.pop("domain_id", UNSET))
+
+        def _parse_www(data: object) -> None | SiteDomainPointingWwwType0 | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                www_type_0 = SiteDomainPointingWwwType0.from_dict(data)
+
+                return www_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | SiteDomainPointingWwwType0 | Unset, data)
+
+        www = _parse_www(d.pop("www", UNSET))
+
         site_domain_pointing = cls(
             hostname=hostname,
             state=state,
@@ -310,6 +382,8 @@ class SiteDomainPointing:
             diagnosis=diagnosis,
             site_state=site_state,
             holder_mix=holder_mix,
+            domain_id=domain_id,
+            www=www,
         )
 
         site_domain_pointing.additional_properties = d

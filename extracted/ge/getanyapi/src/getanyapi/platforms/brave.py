@@ -183,8 +183,6 @@ class BraveNamespace:
         searches and video results where the source has them; page deeper with page
         and pick the country Brave searches from.
 
-        Price: $0.00085 per request.
-
         Example:
             res = client.brave.search(country="US", limit=20, query="best running shoes")
         """
@@ -213,8 +211,6 @@ class AsyncBraveNamespace:
         its own independent index. Returns up to 20 results per call, with related
         searches and video results where the source has them; page deeper with page
         and pick the country Brave searches from.
-
-        Price: $0.00085 per request.
 
         Example:
             res = client.brave.search(country="US", limit=20, query="best running shoes")

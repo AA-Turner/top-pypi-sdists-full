@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from importlib import import_module
 from typing import Annotated, Any, get_args, get_origin
 
 import pytest
@@ -30,7 +29,7 @@ from adcp.types import (
     TargetingOverlay,
     UpdateMediaBuyRequest,
 )
-from adcp.types.base import is_no_explicit_null
+from adcp.types.base import is_no_explicit_null, null_admitting_fields
 from adcp.types.domains.core.targeting_input import TargetingOverlayInput as GeneratedInput
 from adcp.types.domains.media_buy.package_control import PackageControl
 from adcp.types.domains.media_buy.package_request import (
@@ -54,19 +53,6 @@ _CONTAINERS = [
     pytest.param(PackageRequest, _NEW_PACKAGE, id="public-PackageRequest"),
     pytest.param(PackageUpdate, _EXISTING_PACKAGE, id="public-PackageUpdate"),
 ]
-try:
-    _forecast_module = import_module("adcp.types.domains.media_buy.package_forecast_input")
-except ModuleNotFoundError as exc:
-    if exc.name != "adcp.types.domains.media_buy.package_forecast_input":
-        raise
-else:
-    _CONTAINERS.append(
-        pytest.param(
-            _forecast_module.PackageForecastInput,
-            {"pricing_option_id": "price-1", "budget": 1000},
-            id="PackageForecastInput",
-        )
-    )
 _REQUEST_PATHS = [
     pytest.param("create_media_buy", "packages", id="create"),
     pytest.param("update_media_buy", "packages", id="update"),
@@ -200,7 +186,12 @@ def test_subclass_null_intent_survives_request_serialization(
     request = _request(task, collection, overlay)
     assert getattr(request, collection)[0].targeting_overlay is overlay
     params = request.model_dump(mode="json", exclude_none=True)
-    assert params[collection][0]["targeting_overlay"] == {"geo_regions": ["US-NY"]}
+    # A received ``null`` on a null-admitting field is already on the default
+    # dump (SDK 10, #1615); ``preserve_explicit_nulls`` restores the rest.
+    admitted = null_admitting_fields(overlay_class)
+    assert params[collection][0]["targeting_overlay"] == {
+        key: item for key, item in dimensions.items() if item is not None or key in admitted
+    }
 
     wire = preserve_explicit_nulls(request, params, task_name=task, version="3.2.0-rc.3")
 
@@ -401,59 +392,50 @@ def test_targeting_patch_preserves_generated_field_metadata() -> None:
     assert type(model.model_validate({"targeting": {}}).targeting_overlay) is GeneratedInput
 
 
-def test_optional_forecast_bridge_only_ignores_the_absent_model(monkeypatch) -> None:
-    from adcp.types import _forward_compat
+def _fresh_interpreter(code: str) -> str:
+    import subprocess
+    import sys
 
-    def absent_module(name):
-        raise ModuleNotFoundError(name=name)
-
-    monkeypatch.setattr(_forward_compat, "import_module", absent_module)
-    _forward_compat._patch_package_forecast_targeting()
-
-    def broken_dependency(name):
-        raise ModuleNotFoundError(name="broken_generated_dependency")
-
-    monkeypatch.setattr(_forward_compat, "import_module", broken_dependency)
-    with pytest.raises(ModuleNotFoundError) as error:
-        _forward_compat._patch_package_forecast_targeting()
-    assert error.value.name == "broken_generated_dependency"
-
-
-def test_optional_forecast_bridge_refreshes_cached_refinement_parents(monkeypatch) -> None:
-    from types import ModuleType
-
-    from adcp.types import _forward_compat
-
-    forecast_module = ModuleType("adcp.types.domains.media_buy.package_forecast_input")
-    forecast_model = create_model(
-        "PackageForecastInput",
-        targeting_overlay=(GeneratedInput | None, None),
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=False
     )
-    forecast_module.PackageForecastInput = forecast_model
-    request_module = ModuleType("adcp.types.domains.media_buy.get_products_request")
-    refinement = create_model(
-        "RenumberedProductRefinement",
-        __module__=request_module.__name__,
-        package=(forecast_model, ...),
+    assert result.returncode == 0, result.stderr
+    return result.stdout.strip()
+
+
+def test_forward_compat_patches_survive_a_second_pass() -> None:
+    """A second pass over already-patched models is a no-op, not a RuntimeError.
+
+    ``adcp.types`` imports ``_forward_compat`` again when a first import failed
+    partway (the 3.3.0-beta.3 "Generate Python SDK" failure): the second pass
+    must not replace the first error with "lost its annotation".
+    """
+    out = _fresh_interpreter(
+        "from adcp.types import _forward_compat as fc\n"
+        "from adcp.types.domains.media_buy.package_request import PackageRequest\n"
+        "before = PackageRequest.model_fields['targeting_overlay'].annotation\n"
+        "fc._apply_forward_compat()\n"
+        "assert PackageRequest.model_fields['targeting_overlay'].annotation is before\n"
+        "print(type(PackageRequest.model_validate({'product_id': 'p', 'budget': 1,"
+        " 'pricing_option_id': 'o', 'targeting_overlay': {}}).targeting_overlay).__name__)\n"
     )
-    generated_request = create_model("GeneratedGetProductsRequest", refine=(list[refinement], ...))
-    public_request = create_model("PublicGetProductsRequest", __base__=generated_request)
-    request_module.Refinement = refinement
-    request_module.GetProductsRequest = generated_request
-    for request in (generated_request, public_request):
-        request.model_rebuild(force=True)
-    overlay = TargetingOverlay(geo_regions=["US-NY"])
-    payload = {"refine": [{"package": {"targeting_overlay": overlay}}]}
-    with pytest.raises(ValidationError):
-        public_request.model_validate(payload)
+    assert out == "TargetingOverlayInput"
 
-    modules = {module.__name__: module for module in (forecast_module, request_module)}
-    monkeypatch.setattr(_forward_compat, "import_module", modules.__getitem__)
-    monkeypatch.setattr(_forward_compat, "_PublicGetProductsRequest", public_request)
-    _forward_compat._patch_package_forecast_targeting()
 
-    for request in (generated_request, public_request):
-        result = request.model_validate(payload)
-        assert result.refine[0].package.targeting_overlay is overlay
-        raw = request.model_validate({"refine": [{"package": {"targeting_overlay": {}}}]})
-        assert type(raw.refine[0].package.targeting_overlay) is GeneratedInput
+def test_a_failed_eager_import_surfaces_instead_of_reading_as_a_missing_name() -> None:
+    """An AttributeError inside the eager import must not turn into ``hasattr() is False``."""
+    out = _fresh_interpreter(
+        "import importlib\n"
+        "real = importlib.import_module\n"
+        "def broken(name, package=None):\n"
+        "    if name == 'adcp.types._eager':\n"
+        "        raise AttributeError('generated module lost PriorVersion')\n"
+        "    return real(name, package)\n"
+        "importlib.import_module = broken\n"
+        "import adcp.types\n"
+        "try:\n"
+        "    hasattr(adcp.types, 'PackageRequest')\n"
+        "except ImportError as error:\n"
+        "    print(type(error.__cause__).__name__, error.__cause__)\n"
+    )
+    assert out == "AttributeError generated module lost PriorVersion"

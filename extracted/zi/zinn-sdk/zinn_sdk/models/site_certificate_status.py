@@ -9,6 +9,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.site_certificate_status_scope import SiteCertificateStatusScope
+from ..models.site_certificate_status_source import SiteCertificateStatusSource
 from ..models.site_certificate_status_state import SiteCertificateStatusState
 from ..types import UNSET, Unset
 
@@ -37,6 +38,13 @@ class SiteCertificateStatus:
         installed_at (datetime.datetime | None | Unset):
         environment (str | Unset): ⛔ Travels because a `staging` certificate is trusted by NO browser. A screen showing
             one as simply "issued" would report green for a site every visitor sees a warning on.
+        source (SiteCertificateStatusSource | Unset): P4-021. Who issued the certificate: `uploaded` is the customer's
+            own certificate (`POST .../certificate/upload`), which they renew; they are e-mailed 30, 14 and 7 days before it
+            expires, and once it lapses the site falls back to a free certificate we issue. Empty when `state` is `none`.
+        publicly_trusted (bool | None | Unset): P4-021. For an `uploaded` certificate: whether its chain verified
+            against the public root store browsers use when it was uploaded. `false` (self-signed or a private CA) means
+            visitors may see a browser warning unless a proxy in front of the site presents its own certificate. `null` for
+            a certificate we issued.
         wildcard_covered (bool | Unset): Whether subdomains are covered. A wildcard needs DNS-01, which needs a TXT
             record in the zone, so a domain whose DNS we do not manage cannot have one.
         hsts_enabled (bool | Unset): The site's "Always use HTTPS" switch (HSTS, P4-018). When on, the site sends
@@ -66,6 +74,8 @@ class SiteCertificateStatus:
     not_after: datetime.datetime | None | Unset = UNSET
     installed_at: datetime.datetime | None | Unset = UNSET
     environment: str | Unset = UNSET
+    source: SiteCertificateStatusSource | Unset = UNSET
+    publicly_trusted: bool | None | Unset = UNSET
     wildcard_covered: bool | Unset = UNSET
     hsts_enabled: bool | Unset = UNSET
     hsts_max_age: int | Unset = UNSET
@@ -111,6 +121,16 @@ class SiteCertificateStatus:
 
         environment = self.environment
 
+        source: str | Unset = UNSET
+        if not isinstance(self.source, Unset):
+            source = self.source.value
+
+        publicly_trusted: bool | None | Unset
+        if isinstance(self.publicly_trusted, Unset):
+            publicly_trusted = UNSET
+        else:
+            publicly_trusted = self.publicly_trusted
+
         wildcard_covered = self.wildcard_covered
 
         hsts_enabled = self.hsts_enabled
@@ -149,6 +169,10 @@ class SiteCertificateStatus:
             field_dict["installed_at"] = installed_at
         if environment is not UNSET:
             field_dict["environment"] = environment
+        if source is not UNSET:
+            field_dict["source"] = source
+        if publicly_trusted is not UNSET:
+            field_dict["publicly_trusted"] = publicly_trusted
         if wildcard_covered is not UNSET:
             field_dict["wildcard_covered"] = wildcard_covered
         if hsts_enabled is not UNSET:
@@ -221,6 +245,22 @@ class SiteCertificateStatus:
 
         environment = d.pop("environment", UNSET)
 
+        _source = d.pop("source", UNSET)
+        source: SiteCertificateStatusSource | Unset
+        if isinstance(_source, Unset):
+            source = UNSET
+        else:
+            source = SiteCertificateStatusSource(_source)
+
+        def _parse_publicly_trusted(data: object) -> bool | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(bool | None | Unset, data)
+
+        publicly_trusted = _parse_publicly_trusted(d.pop("publicly_trusted", UNSET))
+
         wildcard_covered = d.pop("wildcard_covered", UNSET)
 
         hsts_enabled = d.pop("hsts_enabled", UNSET)
@@ -246,6 +286,8 @@ class SiteCertificateStatus:
             not_after=not_after,
             installed_at=installed_at,
             environment=environment,
+            source=source,
+            publicly_trusted=publicly_trusted,
             wildcard_covered=wildcard_covered,
             hsts_enabled=hsts_enabled,
             hsts_max_age=hsts_max_age,

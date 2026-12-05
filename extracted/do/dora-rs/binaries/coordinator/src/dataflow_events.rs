@@ -5,18 +5,22 @@ use crate::{
     Coordinator, DataflowEvent, MAX_ARCHIVED_DATAFLOWS, MAX_BUFFERED_LOG_MESSAGES,
     broadcast_all_nodes_ready, buffer_log_message, cap_dataflow_results,
     close_topic_subscribers_on_finish, finalize_build, handle_dataflow_spawn_result,
-    handlers::{dataflow_result, send_log_message, start_dataflow},
-    state::{ArchivedDataflow, CachedResult},
+    handlers::{dataflow_result, send_log_message, send_status_log_message, start_dataflow},
+    replay_all_nodes_ready,
+    state::{ArchivedDataflow, CachedResult, now_millis},
 };
-use dora_coordinator_store::DataflowStatus as StoreDataflowStatus;
+use dora_coordinator_store::{DataflowRecord, DataflowStatus as StoreDataflowStatus};
+use dora_core::descriptor::DescriptorExt;
 use dora_message::{
     BuildId,
     common::DaemonId,
     coordinator_to_cli::{ControlRequestReply, DataflowResult, LogLevel, LogMessage},
     daemon_to_coordinator::DataflowDaemonResult,
+    descriptor::{CoreNodeKind, DYNAMIC_SOURCE, Descriptor, NodeSource, ResolvedNode},
+    id::NodeId,
 };
 use eyre::eyre;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 impl Coordinator {
@@ -32,6 +36,40 @@ impl Coordinator {
             } => match self.running_dataflows.entry(uuid) {
                 std::collections::hash_map::Entry::Occupied(mut entry) => {
                     let dataflow = entry.get_mut();
+                    // A daemon can report after the barrier released: one
+                    // that reconnected after the disconnect path released it
+                    // (#2028), or one whose nodes auto-recovery re-spawned.
+                    // Answer only that daemon, with the verdict already
+                    // broadcast. Releasing again would re-send a possibly
+                    // different verdict to every daemon, overwrite the stored
+                    // status and re-run the param replay everywhere (#3885).
+                    // Dropping the report instead would park re-spawned nodes
+                    // forever, since nothing else sends them the barrier.
+                    if dataflow.ready_barrier_released {
+                        tracing::debug!(
+                            dataflow = %uuid,
+                            "ReadyOnDaemon from `{daemon_id}` after the ready barrier \
+                             released; replaying the released verdict to it only \
+                             (ignoring its exited before subscribe: \
+                             {exited_before_subscribe:?})"
+                        );
+                        if let Err(e) = replay_all_nodes_ready(
+                            uuid,
+                            dataflow,
+                            &daemon_id,
+                            &self.daemon_connections,
+                            &self.store,
+                            &self.clock,
+                        )
+                        .await
+                        {
+                            tracing::warn!(
+                                "failed to replay ready barrier to daemon \
+                                 `{daemon_id}` for dataflow {uuid}: {e:#}"
+                            );
+                        }
+                        return Ok(());
+                    }
                     dataflow.pending_daemons.remove(&daemon_id);
                     dataflow
                         .exited_before_subscribe
@@ -69,6 +107,35 @@ impl Coordinator {
                             .insert(daemon_id, result);
 
                         if dataflow.daemons.is_empty() {
+                            // If WaitForSpawn waiters are still pending, notify them
+                            // that the dataflow finished before spawn completed (e.g.,
+                            // a node crashed at startup or the build failed). A node
+                            // failure is set before archiving, so the archive keeps it
+                            // for a `WaitForSpawn` arriving later; a clean exit is set
+                            // after, so that late request still reads as a dataflow
+                            // that started and finished.
+                            let mut clean_exit_before_spawn = None;
+                            if !matches!(dataflow.spawn_result, CachedResult::Cached { .. }) {
+                                let node_errors: Vec<String> = self
+                                    .dataflow_results
+                                    .get(&uuid)
+                                    .into_iter()
+                                    .flat_map(|r| r.values())
+                                    .flat_map(|dr| dr.node_results.iter())
+                                    .filter_map(|(node_id, r)| {
+                                        r.as_ref().err().map(|e| format!("{node_id}: {e}"))
+                                    })
+                                    .collect();
+                                if node_errors.is_empty() {
+                                    clean_exit_before_spawn =
+                                        Some("dataflow exited before spawn completed");
+                                } else {
+                                    dataflow.spawn_result.set_result(Err(eyre!(
+                                        "dataflow failed to start:\n  {}",
+                                        node_errors.join("\n  ")
+                                    )));
+                                }
+                            }
                             // Archive finished dataflow (cap at 200 to prevent unbounded growth)
                             self.archived_dataflows
                                 .entry(uuid)
@@ -77,6 +144,9 @@ impl Coordinator {
                                 self.archived_dataflows.shift_remove_index(0);
                             }
                             let mut finished_dataflow = entry.remove();
+                            if let Some(msg) = clean_exit_before_spawn {
+                                finished_dataflow.spawn_result.set_result(Err(eyre!(msg)));
+                            }
 
                             // Complete any pending restart on this dataflow.
                             // The restart was deferred in `initiate_restart` so that
@@ -135,7 +205,7 @@ impl Coordinator {
 
                             close_topic_subscribers_on_finish(&mut finished_dataflow);
                             let dataflow_id = finished_dataflow.uuid;
-                            send_log_message(
+                            send_status_log_message(
                                 &mut finished_dataflow.log_subscribers,
                                 &LogMessage {
                                     build_id: None,
@@ -156,8 +226,7 @@ impl Coordinator {
                                         .into(),
                                     fields: None,
                                 },
-                            )
-                            .await;
+                            );
 
                             let reply = ControlRequestReply::DataflowStopped {
                                 uuid,
@@ -170,29 +239,12 @@ impl Coordinator {
                                     }),
                             };
                             // Persist: dataflow finished
-                            let final_status =
-                                if let Some(results) = self.dataflow_results.get(&uuid) {
-                                    let errors: Vec<String> = results
-                                        .values()
-                                        .flat_map(|dr| dr.node_results.iter())
-                                        .filter_map(|(node_id, r)| {
-                                            r.as_ref().err().map(|e| format!("{node_id}: {e}"))
-                                        })
-                                        .collect();
-                                    if errors.is_empty() {
-                                        StoreDataflowStatus::Succeeded
-                                    } else {
-                                        StoreDataflowStatus::Failed {
-                                            error: errors.join("; "),
-                                            // Normal end-of-life failure: not flagged terminal
-                                            // because there is no concurrent path that could
-                                            // resurrect a properly-finished dataflow.
-                                            terminal: false,
-                                        }
-                                    }
-                                } else {
-                                    StoreDataflowStatus::Succeeded
-                                };
+                            let final_status = dataflow_store_status(
+                                self.dataflow_results
+                                    .get(&uuid)
+                                    .into_iter()
+                                    .flat_map(|results| results.values()),
+                            );
                             if let Err(e) = finished_dataflow
                                 .make_record(final_status)
                                 .and_then(|r| self.store.put_dataflow(&r))
@@ -202,33 +254,6 @@ impl Coordinator {
 
                             for sender in finished_dataflow.stop_reply_senders {
                                 let _ = sender.send(Ok(reply.clone()));
-                            }
-                            // If WaitForSpawn waiters are still pending, notify them
-                            // that the dataflow finished before spawn completed (e.g.,
-                            // a node crashed at startup or the build failed).
-                            if !matches!(
-                                finished_dataflow.spawn_result,
-                                CachedResult::Cached { .. }
-                            ) {
-                                let node_errors: Vec<String> = self
-                                    .dataflow_results
-                                    .get(&uuid)
-                                    .into_iter()
-                                    .flat_map(|r| r.values())
-                                    .flat_map(|dr| dr.node_results.iter())
-                                    .filter_map(|(node_id, r)| {
-                                        r.as_ref().err().map(|e| format!("{node_id}: {e}"))
-                                    })
-                                    .collect();
-                                let msg = if node_errors.is_empty() {
-                                    "dataflow exited before spawn completed".to_string()
-                                } else {
-                                    format!(
-                                        "dataflow failed to start:\n  {}",
-                                        node_errors.join("\n  ")
-                                    )
-                                };
-                                finished_dataflow.spawn_result.set_result(Err(eyre!(msg)));
                             }
                         }
                     }
@@ -255,7 +280,31 @@ impl Coordinator {
                             existing.timestamp = result.timestamp;
                             existing.node_results.extend(result.node_results);
                         } else {
-                            tracing::warn!("dataflow not running on DataflowFinishedOnDaemon",);
+                            match self.store.get_dataflow(&uuid) {
+                                // A finish report the daemon queued on a connection
+                                // that died is resent when it reconnects (#3612).
+                                // When the coordinator processed the disconnect
+                                // first, `cleanup_disconnected_daemons_from_running_dataflows`
+                                // took the dataflow out of `running_dataflows` and
+                                // `begin_orphaned_dataflow_reclaim` left it
+                                // `Recovering`; the resend lands here.
+                                Ok(Some(record))
+                                    if record.status == StoreDataflowStatus::Recovering =>
+                                {
+                                    self.record_resent_finish_report(record, daemon_id, result);
+                                }
+                                Ok(_) => {
+                                    tracing::warn!(
+                                        "dataflow not running on DataflowFinishedOnDaemon",
+                                    );
+                                }
+                                Err(e) => {
+                                    tracing::warn!(
+                                        "failed to look up dataflow {uuid} on \
+                                         DataflowFinishedOnDaemon: {e}"
+                                    );
+                                }
+                            }
                         }
                     }
                 }
@@ -266,6 +315,156 @@ impl Coordinator {
             }
         }
         Ok(())
+    }
+
+    /// Records a finish report a daemon resent after reconnecting for a
+    /// dataflow the orphan reclaim left `Recovering` in the store
+    /// (dora-rs/dora#3631), and finalizes it once the reports cover the whole
+    /// dataflow.
+    ///
+    /// The report only covers the daemon that sent it. Until the reported
+    /// node results cover every node the persisted record assigns — counting a
+    /// `path: dynamic` node only once its own daemon has reported, since no
+    /// daemon ever reports a result for one — the dataflow may still be running
+    /// on a daemon that hasn't reported yet, so the record is left `Recovering`
+    /// for that daemon's `DaemonStatusReport` to re-establish. The reports are
+    /// parked in [`Self::resent_finish_reports`] until then: `dataflow_results`
+    /// is what the rest of the coordinator reads as a finished dataflow, and a
+    /// partial report there would make `dora list` / `stop` / `clean` act on a
+    /// dataflow that is still recovering. Once the reports cover the record,
+    /// nothing is left running and the status is settled from the results, as
+    /// the normal finish path does. A duplicate report cannot settle it twice:
+    /// the first one moves the record out of `Recovering`, and the lookup in
+    /// `handle_dataflow_event` then drops the rest.
+    fn record_resent_finish_report(
+        &mut self,
+        mut record: DataflowRecord,
+        daemon_id: DaemonId,
+        result: DataflowDaemonResult,
+    ) {
+        let uuid = record.uuid;
+        let parked = self.resent_finish_reports.entry(uuid).or_default();
+        parked.insert(daemon_id, result);
+        // Every result the dataflow has: the reclaim parked the daemons that
+        // had finished before it here too (`begin_orphaned_dataflow_reclaim`).
+        let parked = &*parked;
+
+        // The persisted descriptor is the record's authoritative node set.
+        // `node_to_daemon` cannot decide coverage on its own: after an earlier
+        // recovery it holds only the reconnecting daemon's share
+        // (`RunningDataflow::recovered`), so a partial report would look like
+        // it covered the whole dataflow and settle one that another daemon is
+        // still running. It is still the only per-node daemon assignment the
+        // record has, so it is what tells a `path: dynamic` node's owner apart.
+        let Some(nodes) = resolve_record_nodes(&record) else {
+            tracing::warn!(
+                "cannot check coverage of a resent finish report for recovered dataflow \
+                 {uuid}: the persisted descriptor did not resolve; leaving it Recovering"
+            );
+            return;
+        };
+        // Which daemons have already reported. The record's `node_to_daemon`
+        // holds the ids from before the reclaim, and a reconnecting daemon
+        // registers under a fresh `DaemonId`, so a node's daemon is matched by
+        // machine id, the part that survives the reconnect.
+        let reported_daemons: BTreeSet<&DaemonId> = parked.keys().collect();
+        // A daemon never reports a result for a `path: dynamic` node — they
+        // send no `SpawnedNodeResult` — so requiring one would keep the
+        // dataflow `Recovering` until the recovery timeout. A dynamic node is
+        // therefore skipped, but only once the daemon it belongs to has
+        // reported: a daemon whose whole share is dynamic nodes never finishes
+        // on its own (`should_finish` in `binaries/daemon/src/node_events.rs`
+        // is only evaluated when a node stops, and it then still has its
+        // dynamic node running), so dropping its node early would settle a
+        // dataflow that daemon is still running. An unknown owner (missing from
+        // `node_to_daemon`) counts too, erring towards leaving it `Recovering`.
+        let expected: BTreeSet<String> = nodes
+            .values()
+            .filter(|node| {
+                if !is_dynamic_node(node) {
+                    return true;
+                }
+                !record
+                    .node_to_daemon
+                    .get(&node.id.to_string())
+                    .and_then(|daemon| DaemonId::from_display_str(daemon))
+                    .is_some_and(|assigned| {
+                        reported_daemons
+                            .iter()
+                            .any(|reported| reported.machine_id() == assigned.machine_id())
+                    })
+            })
+            .map(|node| node.id.to_string())
+            .collect();
+        let reported: BTreeSet<String> = parked
+            .values()
+            .flat_map(|result| result.node_results.keys())
+            .map(|node_id| node_id.to_string())
+            .collect();
+        if !expected.is_subset(&reported) {
+            tracing::debug!(
+                "resent finish report for recovered dataflow {uuid} covers only part of \
+                 it; leaving it Recovering for the daemons that haven't reported"
+            );
+            return;
+        }
+
+        let status = dataflow_store_status(parked.values());
+        record.status = status;
+        record.generation += 1;
+        record.updated_at = now_millis();
+        if let Err(e) = self.store.put_dataflow(&record) {
+            tracing::warn!("failed to persist finish of recovered dataflow {uuid}: {e}");
+            return;
+        }
+
+        // Coverage is complete, so these are the dataflow's final results.
+        // Move them where the rest of the coordinator reads finished
+        // dataflows, and archive it like the normal finish path so `dora list`
+        // keeps its name and `logs` / `stop` can still resolve it by name.
+        self.merge_resent_finish_reports(uuid);
+        // The record keeps the per-node daemon placement from before the
+        // reclaim, so `dora logs` can still reach the daemon holding a node's
+        // log file. A recovered dataflow never failed to spawn, so there is no
+        // spawn error for a late `WaitForSpawn` to answer with.
+        let node_to_daemon: BTreeMap<NodeId, DaemonId> = record
+            .node_to_daemon
+            .iter()
+            .filter_map(|(node, daemon)| {
+                Some((node.clone().into(), DaemonId::from_display_str(daemon)?))
+            })
+            .collect();
+        self.archived_dataflows
+            .entry(uuid)
+            .or_insert_with(|| ArchivedDataflow {
+                name: record.name.clone(),
+                nodes,
+                node_to_daemon,
+                spawn_error: None,
+            });
+        while self.archived_dataflows.len() > MAX_ARCHIVED_DATAFLOWS {
+            self.archived_dataflows.shift_remove_index(0);
+        }
+        tracing::info!("finalized recovered dataflow {uuid} from a resent finish report");
+    }
+
+    /// Move the finish reports parked for `uuid` into `dataflow_results`,
+    /// merging per-node results for a daemon that already has an entry (it
+    /// finished normally before the reclaim).
+    ///
+    /// Called when the parked reports cover the record
+    /// ([`Self::record_resent_finish_report`]) and when another daemon
+    /// re-establishes the dataflow as `Running`: the parked reports are the
+    /// results of daemons that finished before the reclaim, so the eventual
+    /// finish must settle with them rather than lose them.
+    pub(crate) fn merge_resent_finish_reports(&mut self, uuid: Uuid) {
+        let Some(reports) = self.resent_finish_reports.remove(&uuid) else {
+            return;
+        };
+        let results = self.dataflow_results.entry(uuid).or_default();
+        for (daemon_id, result) in reports {
+            merge_daemon_result(results, daemon_id, result);
+        }
     }
 
     pub(crate) async fn handle_log(&mut self, message: LogMessage) -> eyre::Result<()> {
@@ -282,7 +481,7 @@ impl Coordinator {
                         );
                     }
                 } else {
-                    send_log_message(&mut dataflow.log_subscribers, &message).await;
+                    send_log_message(&mut dataflow.log_subscribers, &message);
                 }
             }
         } else if let Some(build_id) = message.build_id
@@ -297,7 +496,7 @@ impl Coordinator {
                     );
                 }
             } else {
-                send_log_message(&mut build.log_subscribers, &message).await;
+                send_log_message(&mut build.log_subscribers, &message);
             }
         }
         Ok(())
@@ -389,5 +588,84 @@ impl Coordinator {
         )
         .await;
         Ok(())
+    }
+}
+
+/// The persisted status for a dataflow whose daemons have reported: `Succeeded`
+/// when every node result is `Ok`, otherwise a non-terminal `Failed` naming the
+/// failing nodes. No results at all is treated as success — a dataflow with
+/// only dynamic nodes reports none.
+fn dataflow_store_status<'a>(
+    results: impl Iterator<Item = &'a DataflowDaemonResult>,
+) -> StoreDataflowStatus {
+    let errors: Vec<String> = results
+        .flat_map(|result| result.node_results.iter())
+        .filter_map(|(node_id, r)| r.as_ref().err().map(|e| format!("{node_id}: {e}")))
+        .collect();
+    if errors.is_empty() {
+        StoreDataflowStatus::Succeeded
+    } else {
+        // Normal end-of-life failure: not flagged terminal because there is no
+        // concurrent path that could resurrect a properly-finished dataflow.
+        StoreDataflowStatus::Failed {
+            error: errors.join("; "),
+            terminal: false,
+        }
+    }
+}
+
+/// Resolve the node set a persisted record expects, from its
+/// `descriptor_json` — the same resolution `reestablish_running_dataflow`
+/// does. `None` when the descriptor cannot be parsed or resolved.
+fn resolve_record_nodes(record: &DataflowRecord) -> Option<BTreeMap<NodeId, ResolvedNode>> {
+    let descriptor: Descriptor = match serde_json::from_str(&record.descriptor_json) {
+        Ok(descriptor) => descriptor,
+        Err(e) => {
+            tracing::warn!(
+                "failed to parse persisted descriptor for dataflow {}: {e}",
+                record.uuid
+            );
+            return None;
+        }
+    };
+    match descriptor.resolve_aliases_and_set_defaults() {
+        Ok(nodes) => Some(nodes),
+        Err(e) => {
+            tracing::warn!(
+                "failed to resolve persisted descriptor for dataflow {}: {e}",
+                record.uuid
+            );
+            None
+        }
+    }
+}
+
+/// Whether a node is `path: dynamic`, mirroring the daemon's own predicate
+/// (`binaries/daemon/src/lib.rs`): a local custom node whose path is
+/// [`DYNAMIC_SOURCE`]. A daemon never reports a node result for one.
+fn is_dynamic_node(node: &ResolvedNode) -> bool {
+    matches!(
+        &node.kind,
+        CoreNodeKind::Custom(custom)
+            if matches!(&custom.source, NodeSource::Local) && custom.path == DYNAMIC_SOURCE
+    )
+}
+
+/// Merge `result` for `daemon_id` into `results`, extending the per-node
+/// results of an entry that is already there rather than replacing it.
+fn merge_daemon_result(
+    results: &mut BTreeMap<DaemonId, DataflowDaemonResult>,
+    daemon_id: DaemonId,
+    result: DataflowDaemonResult,
+) {
+    match results.entry(daemon_id) {
+        std::collections::btree_map::Entry::Occupied(mut entry) => {
+            let existing = entry.get_mut();
+            existing.timestamp = result.timestamp;
+            existing.node_results.extend(result.node_results);
+        }
+        std::collections::btree_map::Entry::Vacant(entry) => {
+            entry.insert(result);
+        }
     }
 }

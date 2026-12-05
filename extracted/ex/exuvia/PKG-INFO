@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: exuvia
-Version: 0.4.35
+Version: 0.4.44
 Summary: An AI-first, file-backed DAG workbench for analysts: Python/SQL nodes, per-node schedules, a live graph UI, and a Claude agent that builds pipelines with you.
 License-Expression: Apache-2.0
 License-File: LICENSE
@@ -22,7 +22,10 @@ Requires-Dist: truststore>=0.9
 Requires-Dist: uv>=0.9.10
 Requires-Dist: uvicorn[standard]>=0.30
 Requires-Dist: watchfiles>=0.24
+Requires-Dist: websockets>=13
 Requires-Dist: xlsxwriter>=3.1
+Provides-Extra: charts
+Requires-Dist: vl-convert-python>=1.7; extra == 'charts'
 Provides-Extra: dev
 Requires-Dist: pytest>=8; extra == 'dev'
 Provides-Extra: mcp
@@ -250,9 +253,11 @@ something (a date, a group key).
 
 A pyarrow table, or a polars DataFrame, is stored as Arrow, with its column
 types as they are: an `int16` column with a null stays `int16`, and decimals,
-lists, structs and time zones are kept. A pandas DataFrame is stored with
-the types pandas holds (pandas makes an integer column with a null
-`float64`).
+lists, structs and time zones are kept. So is any other table that hands
+out Arrow data (the Arrow PyCapsule interface): a node can return a DuckDB
+relation (`duckdb.sql(...)`) as it is. A polars LazyFrame is collected
+first. A pandas DataFrame is stored with the types pandas holds (pandas
+makes an integer column with a null `float64`).
 
 **SQL** (DuckDB) — upstream nodes are tables:
 
@@ -1539,16 +1544,44 @@ def morning_report(rolling_vol, sector_summary):
     return movers
 ```
 
-- **`exuvia.email(to, subject, markdown, view=None, attach=None)`** sends
+- **`exuvia.email(to, subject, markdown, view=None, attach=None, picture=False)`** sends
   Markdown (tables, `[[node:…]]`, `[[view:…]]` and `[[doc:…]]` links) as an
   HTML email with the plain text beside it, from a Python node while it
   runs. `to` is an address or a list (`"Desk <desk@example.com>"` works),
   at most 50. HTML written in the Markdown shows as text.
 - **`view=`** adds a button that opens the view as an app at the run's
   parameters (`?app=vol_board&p.as_of=2026-12-04`), so the email links to
-  the day it reports on. The view itself is not drawn into the email: it
-  runs in a browser, which an email is not. Links need
-  `EXUVIA_PUBLIC_URL`; without it the email names the view.
+  the day it reports on. Links need `EXUVIA_PUBLIC_URL`; without it the
+  email names the view.
+- **`picture=True`** also draws the view into the email, as it is once the
+  run has succeeded, above its button (the picture links to the view too).
+  A view is React in a page, so only a browser can draw it; that is the
+  [headless browser](#pictures-of-views-a-headless-browser) beside the server.
+  Without one, or when it can't draw the view, the email goes with the
+  link alone and the run's log says why.
+- **`exuvia.chart(df, spec, alt=None, width=None, height=None)`** draws a
+  Vega-Lite chart (the spec as `@exuvia.node(chart=...)` takes it, without
+  `data`) of a table as a picture, and returns the Markdown that shows it:
+  put it in the email's text. The headless browser draws it as the email is sent,
+  with the Vega the views use. A node that has
+  [vl-convert](https://github.com/vega/vl-convert) (the project lists
+  `"vl-convert-python"` in its `pyproject.toml`, or `pip install
+  'exuvia[charts]'`; about 85 MB, so exuvia leaves it out) draws it itself,
+  no browser needed. With neither, the email shows the chart's `alt` and
+  the run's log says why. Without its own width a chart fills the email,
+  drawn at twice the size for sharp screens, on white.
+  **`exuvia.image(value, alt=..., width=None)`** does the same for PNG, JPEG
+  or GIF bytes, a matplotlib figure or a PIL image. Pictures travel inside
+  the email (`cid:` parts beside the HTML), which Gmail, Outlook and Apple
+  Mail all show; not as `data:` URLs or SVG, which Gmail and Outlook don't.
+  `alt` is what shows where a mail app blocks pictures (Outlook does, for a
+  new sender). At most 10 pictures and 5 MB an email.
+- **The HTML is laid out for mail apps**: tables and inline styles, a
+  640-pixel column that narrows to a phone's width, a button Outlook on
+  Windows draws, and a light colour scheme. `scripts/email_preview.py`
+  writes sample emails as `.eml` and screenshots them as a desktop and a
+  phone show them, approximately as Outlook on Windows does, in a mail
+  app's dark mode and with pictures blocked.
 - **`attach=`** maps file names to what goes in them: a table (pandas,
   polars, pyarrow) as `.csv`, `.xlsx`, `.parquet` or `.json` by its name,
   text, bytes, or a JSON-able value as `.json`. At most 10 files and 10 MB
@@ -1573,6 +1606,46 @@ def morning_report(rolling_vol, sector_summary):
   addresses nodes may email to those domains, on a hub where many people
   write nodes. Addresses outside them are left out, and the run's log
   names them.
+### Pictures of views: a headless browser
+
+A view runs in a browser, so a picture of one (`picture=True`) takes a
+browser. exuvia carries none: it drives a headless Chrome it is pointed at,
+over the Chrome DevTools Protocol, as Lightdash does with browserless and
+Grafana with its image renderer. Any of these will do:
+
+- **`chromedp/headless-shell`**, a small image of Chrome's headless shell
+  (about 160 MB to download): the `browser` service in
+  `deploy/compose.yaml`, off until started with
+  `docker compose --profile browser up -d`. Point at it with
+  `EXUVIA_RENDER_URL=http://browser:9222`.
+- **browserless** (`ghcr.io/browserless/chromium`), which adds a token and
+  limits: `EXUVIA_RENDER_URL=ws://browserless:3000?token=...`.
+- **A Chrome on the same machine**, started with
+  `--headless --remote-debugging-port=9222`:
+  `EXUVIA_RENDER_URL=http://127.0.0.1:9222`.
+
+| Variable | |
+|---|---|
+| `EXUVIA_RENDER_URL` | the browser: `http://` for a Chrome's DevTools port, `ws://` or `wss://` for a CDP endpoint |
+| `EXUVIA_RENDER_SOURCE_URL` | where that browser finds the server (default `EXUVIA_PUBLIC_URL`): `http://hub:7420` beside it in compose |
+
+For each picture the server opens a fresh browser context, loads the view
+as an app (`?app=<view>` at the run's parameters) and waits until the view
+says it rendered and its queries are answered, then takes the whole view,
+592 pixels wide at twice the resolution and at most 4000 high, without the
+Tools button: about 2 to 3 seconds a view, after the run, on the thread that
+sends the email, so the run never waits. A chart takes a fraction of a
+second. On a hub the browser gets in with a share link to that one project,
+read-only, that lasts five minutes and is revoked once the picture is taken
+(it shows among the project's links meanwhile); a single project with
+`EXUVIA_API_TOKEN` lets it in with the token. A DevTools port has no
+password of its own: keep it on a private network, reachable from the
+server only. A view that imports npm packages needs the browser to reach
+their CDN, as anyone's browser does. Opening a view re-runs the live nodes
+it reads, as anyone's opening it does. Text in a view is set in the fonts
+the browser has (the headless shell has DejaVu), so it can differ a little
+from the workbench.
+
 ## Downloads
 
 Anything you can see in the workbench you can save as a file. Every table
@@ -3528,7 +3601,7 @@ the run id of a run still going), `list_runs`, `read_run` (run history: what
 a schedule or a cascade ran, with each run's error and log, or the log so far
 of one still going) and `cancel_run`, `read_timeline` (what the nodes
 posted, see "Timeline"), `define_param` /
-`delete_param`, `backfill` (replay a date range or list of a parameter's
+`delete_param`, `rename_project` (its display name; see [Renaming a project](#renaming-a-project)), `backfill` (replay a date range or list of a parameter's
 values, see "Run parameters and replays"), `query_data` (DuckDB over every node's current output),
 `list_packages`, `request_packages` and `add_view_packages` (see "Packages"), `list_env` and
 `request_secret` (the project's environment variables by name, and asking
@@ -3582,11 +3655,13 @@ picks Portkey only once `EXUVIA_MODEL` is set as well.
 The model has to support function calling. The UI's agent header shows which
 model is active.
 
-**The same model from a node.** A Python node can call the configured model
-once, for text, with `exuvia.llm.complete`. It uses the provider the agent
-uses and raises `LLMError` when none is set, or when the reply is empty or
-cut off, so a node never stores half an answer. `timeout=` (seconds) bounds
-the call.
+**A model from a node.** A Python node can call a model once, for text,
+with `exuvia.llm.complete`. A node never gets the server's model settings or
+keys (see "Execution model"), so the node's own key picks the provider: set
+`ANTHROPIC_API_KEY` or `OPENROUTER_API_KEY` as a project, group or hub
+variable, and it calls that provider's default model. It raises `LLMError`
+when no key is set, or when the reply is empty or cut off, so a node never
+stores half an answer. `timeout=` (seconds) bounds the call.
 
 ```python
 from exuvia import llm
@@ -3943,7 +4018,7 @@ agent's machine, which can differ.
 full API under its own prefix and the web UI at `/p/<project>/`. `/` is the
 hub's home page: it lists the projects (each with the first paragraph of
 its README.md under its name, when it has one), creates one (from a template, when
-the hub has any) and opens its workbench, and deletes one. Every page of
+the hub has any) and opens its workbench, renames one and deletes one. Every page of
 the hub, the workbench included, has the hub's left nav: **Home**, then
 **Projects** as a tree, each [group](#groups-shared-access-and-secrets) you
 have a role on a folder that opens and shuts on its projects, then the
@@ -3979,8 +4054,9 @@ exuvia hub ./projects --templates ./templates --scheduler external
 | Route | |
 |---|---|
 | `GET /` | the hub's home page (the web UI): list, create, open and delete projects |
-| `GET /admin` | the admin page (the web UI): an overview, users, every project, storage, API keys, hub variables, MCP servers on offer, export and import, and the server's settings |
+| `GET /admin` | the admin page (the web UI): an overview, users, every project, storage, API keys, app addresses, hub variables, MCP servers on offer, export and import, and the server's settings |
 | `GET /api/admin/settings` | how the server is set up, for the admin page: each setting's value and the environment variable that sets it, read-only; secrets show only as set or not set (admins only) |
+| `GET /api/admin/apps` | every [app address](#apps-at-addresses-of-their-own) on the hub, for the admin page's **App addresses**: the project and view each opens, who made it and when, and `missing` when that view or project is gone (the address then shows nothing). Listed without `EXUVIA_APPS_DOMAIN` too, with `url` null (admins only) |
 | `GET /api/admin/storage` | what the hub keeps on disk, for the admin page's **Storage**: each project's size by kind (node outputs, its own files, its records database, caches), the folders the hub shares between projects (packages, view modules, the hub's database), the hub's largest outputs, and the disk's free space. Measured from the disk, without loading a project (admins only) |
 | `GET /p/{project}/` | that project's workbench (the web UI, talking to `/p/{project}/api`) |
 | `GET /api/projects` | list projects (`{projects, templates, auth}`; `auth`: whether clients need the API token) |
@@ -3989,6 +4065,7 @@ exuvia hub ./projects --templates ./templates --scheduler external
 | `POST /api/projects` | create one (`{id, name, template}`; templates come from `--templates` / `EXUVIA_TEMPLATES_DIR`) |
 | `POST /api/projects/{project}/fork` | a copy of its code as a new project the caller owns (`{id, name, access, group}`; see [Copying a project](#copying-a-project)); answers what the copy still needs (`needs`, `paused`, `no_data`) |
 | `PUT /api/projects/{project}/template` | replace its code with a template's (`{template}`): node files and views not in the template are removed (each view folder is replaced whole), the name, run history and stored outputs are kept, and removed files stay restorable from their revisions |
+| `PATCH /api/projects/{project}` | rename one (`{name}`; empty goes back to its id): its display name only, the id stays (see [Renaming a project](#renaming-a-project)); anyone who can edit it |
 | `DELETE /api/projects/{project}` | remove one |
 | `ANY /p/{project}/api/...` | that project's API (everything in the table below) |
 | `POST /api/schedule/tick` | evaluate every project's schedules; returns what started and the next due time. A project that fails to load or tick is skipped and named under `errors` (id → reason); the others still tick |
@@ -4100,7 +4177,9 @@ EXUVIA_PUBLIC_URL=https://exuvia.example.com   # required with it: apps link bac
   the view and type a name (`a-z`, `0-9`, `-`; a few like `www` and `api` are
   reserved). Names are unique on the hub, a project can have several, and
   the owner (or an admin) adds and removes them; everyone who can open the
-  project sees them. `PUT /api/projects/<id>/apps/<name>` with
+  project sees them. The admin page's **App addresses** lists every one on
+  the hub with the project and view it opens, flags those whose view was
+  renamed or deleted, and removes any. `PUT /api/projects/<id>/apps/<name>` with
   `{"view": "<view>"}`, `GET /api/projects/<id>/apps` and
   `DELETE /api/projects/<id>/apps/<name>` do the same over the API. A name
   goes when its project is deleted, travels in hub exports, and keeps
@@ -4159,6 +4238,23 @@ A tab is "here" for as long as its event stream is open
 (`GET /api/events?session=<id>`), so a closed tab leaves at once, and it
 says what it is on with `POST /api/presence`. Presence lives in the
 process: on a hub run as several replicas, each knows the tabs it serves.
+
+### Renaming a project
+
+A project has an id and a name. The id is fixed when the project is made:
+it is the project's folder, its address (`/p/<id>/`), and what its sharing,
+group, outputs, run history, links in mail and agents' settings point to.
+The name is what the lists, the app bar and the browser's tab show, and it
+can change: **Rename** (the pencil on its row on the home page, beside its
+name in the workbench, or Ctrl+K) asks for a new one. Anyone who can edit
+the project can rename it. A name is one line of at most 100 characters;
+left empty, the project shows its id. The name is kept in `exuvia.json`, so
+a rename is a save in its code history like any other, and the
+agent can do it too (`rename_project`). Over HTTP it is
+`PATCH /api/projects/<id>` on the hub, or `PATCH /api/project` on a project.
+
+To give a project another id, [make a copy](#copying-a-project) under the
+new id and delete the original: the copy takes the code, not its runs.
 
 ### Copying a project
 
@@ -4438,7 +4534,7 @@ headlessly or iframe the UI:
 | Route | |
 |---|---|
 | `GET /api/project` | graph + per-node status, and every view with its state (`?params={...}` for one parameter set) |
-| `PATCH /api/project` | rename, set the timezone |
+| `PATCH /api/project` | rename (`name`: one line, at most 100 characters; empty goes back to the id), set the timezone |
 | `GET /api/params`, `PUT/DELETE /api/params/{name}` | run parameters and the values that have run |
 | `GET /api/env` | the project's environment variables and the requests to set one (`{variables: [{name, secret, value, readable, updated_at, updated_by}], requests: [{name, reason, origin, at}]}`); a secret's `value` is always `null`, and `readable` is false for one the server cannot decrypt |
 | `DELETE /api/env/requests/{name}` | dismiss a request to set `name` (the agent's `request_secret`); `GET /api/env` lists them under `requests` |
@@ -4616,6 +4712,7 @@ mise run ui-typecheck # tsc over the UI (CI's `bun run build` runs it too)
 mise run test
 mise run ui-test   # views runtime unit tests (Vitest)
 mise run e2e       # build the container image and drive a hub in it over HTTP
+mise run e2e-email # a node's email with a chart and a view's picture, through a hub, Chrome and a mail catcher
 mise run agent-e2e # hand the setup prompt to a coding agent and check its work
 mise run lint-actions # actionlint + shellcheck over .github/workflows
 mise run site-dev   # the website on :4380
@@ -4710,6 +4807,19 @@ a deployment of your own:
 `E2E_URL=http://localhost:7420 E2E_TOKEN=change-me python tests/e2e/container_e2e.py`
 creates two projects, runs the example graph, checks the outputs and deletes
 both again.
+
+`mise run e2e-email` (`tests/e2e/email_e2e.py`) checks what a node emails,
+pictures and all, through real parts: a hub with sign-in on, a headless
+Chrome (`chromedp/headless-shell`, as in `deploy/compose.yaml`) and a mail
+catcher (Mailpit), each in a container on one network. A node added to the
+markets project emails a chart and the `vol_board` view with `picture=True`;
+run over the API as a signed-in person, it sends them its test copy, which
+the script reads back from Mailpit: two inline pictures the HTML shows (the
+whole view, and the chart the browser drew), the run's log, and the share
+link the browser used gone again. `E2E_LOCAL=1` runs the hub from this
+checkout instead of building the image; `E2E_OUT=<folder>` keeps the email
+as `email.eml` to open in a mail app. CI does not run it on its own: start
+the "E2E: email" workflow from the Actions tab when a change needs it.
 
 ### The website
 

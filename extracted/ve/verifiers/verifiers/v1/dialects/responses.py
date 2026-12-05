@@ -19,8 +19,9 @@ from openai.types.responses.response_usage import (
 from pydantic import BaseModel, ConfigDict
 
 from verifiers.v1.configs.runtime import NetworkPolicyConfig
-from verifiers.v1.configs.sampling import Sampling, SamplingConfig
+from verifiers.v1.configs.sampling import SamplingConfig
 from verifiers.v1.dialects.base import (
+    OPENAI_REASONING_PREFIXES,
     Dialect,
     RawRequest,
     RequestFilter,
@@ -369,7 +370,7 @@ class ResponsesDialect(Dialect[OpenAIResponse]):
             "truncation",
         }
     )
-    routes = ("/v1/responses",)
+    routes = ("/v1/responses", "/responses")
     upstream_path = "/responses"
     response_type = OpenAIResponse
 
@@ -503,7 +504,7 @@ class ResponsesDialect(Dialect[OpenAIResponse]):
         # trailing `[DONE]`, so the turn-ending event is the final event, not the sentinel.
         return any(marker in chunk for marker in _TERMINAL_MARKERS)
 
-    def parse_sampling(self, body: RawRequest) -> Sampling:
+    def parse_sampling(self, body: RawRequest) -> SamplingConfig:
         settings = {k: v for k, v in body.items() if k in self.sampling_fields}
         # Lift `reasoning.effort` onto the typed knob; keep any other reasoning keys
         # (e.g. `summary`) as the wire sent them.
@@ -517,7 +518,7 @@ class ResponsesDialect(Dialect[OpenAIResponse]):
                 settings.pop("reasoning")
         if "max_output_tokens" in settings:
             settings["max_tokens"] = settings.pop("max_output_tokens")
-        return Sampling.model_validate(settings)
+        return SamplingConfig.model_validate(settings)
 
     def parse_request(self, body: RawRequest) -> Request:
         prompt: Messages = []
@@ -750,17 +751,23 @@ class ResponsesDialect(Dialect[OpenAIResponse]):
         return ResponsesStreamParser()
 
     def apply_overrides(
-        self, body: RawRequest, model: str, sampling: SamplingConfig
+        self,
+        body: RawRequest,
+        model: str,
+        sampling: SamplingConfig,
+        *,
+        authoritative: bool = True,
     ) -> RawRequest:
-        # Preserve native fields except the eval's model + sampling, mapped to the Responses shape
-        # (`max_tokens` -> `max_output_tokens`); sampling is authoritative.
+        # Preserve native fields except `model` + `sampling`, mapped to the Responses shape
+        # (`max_tokens` -> `max_output_tokens`).
         s = sampling.model_dump(exclude_none=True)
         max_tokens = s.pop("max_tokens", None)
         reasoning_effort = s.pop("reasoning_effort", None)
         sampling_reasoning = s.pop("reasoning", None)
         name = model.rsplit("/", 1)[-1]
         reasoning_model = (
-            name.startswith(("gpt-5", "o1", "o3", "o4"))
+            authoritative
+            and name.startswith(OPENAI_REASONING_PREFIXES)
             and "-chat" not in name
             and ("/" not in model or model.startswith("openai/"))
         )
@@ -782,9 +789,16 @@ class ResponsesDialect(Dialect[OpenAIResponse]):
             reasoning["effort"] = reasoning_effort
         if reasoning:
             overrides["reasoning"] = reasoning
+        drop = (
+            _SAMPLING_KEYS
+            if authoritative
+            else (
+                {"max_tokens", "max_output_tokens"}
+                if "max_output_tokens" in overrides
+                else set()
+            )
+        )
         steered = {
-            k: v
-            for k, v in body.items()
-            if k not in _SAMPLING_KEYS and k not in overrides
+            k: v for k, v in body.items() if k not in drop and k not in overrides
         }
         return {**steered, **overrides}

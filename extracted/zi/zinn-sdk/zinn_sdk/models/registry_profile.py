@@ -7,6 +7,8 @@ from typing import Any, TypeVar, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 T = TypeVar("T", bound="RegistryProfile")
 
 
@@ -44,6 +46,9 @@ class RegistryProfile:
                 published — ⛔ not `false`, for the reason in this schema's description.
             lapsed (bool): Whether the registration is in a redemption or pending-delete window right now. Worth surfacing
                 loudly: those windows are short, cost a fee to reverse, and end with the name being released.
+            registered (bool | Unset): `false` only when the registry that owns this name's extension answered that it holds
+                no record of it (the name is not registered); every published field is then `null` or empty. A registry that did
+                not answer is still a `503`, never this. Absent or `true` for every real registry record.
     """
 
     fqdn: str
@@ -58,6 +63,7 @@ class RegistryProfile:
     dnssec: bool | None
     transfer_locked: bool | None
     lapsed: bool
+    registered: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -101,6 +107,8 @@ class RegistryProfile:
 
         lapsed = self.lapsed
 
+        registered = self.registered
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -119,6 +127,8 @@ class RegistryProfile:
                 "lapsed": lapsed,
             }
         )
+        if registered is not UNSET:
+            field_dict["registered"] = registered
 
         return field_dict
 
@@ -208,6 +218,8 @@ class RegistryProfile:
 
         lapsed = d.pop("lapsed")
 
+        registered = d.pop("registered", UNSET)
+
         registry_profile = cls(
             fqdn=fqdn,
             checked_at=checked_at,
@@ -221,6 +233,7 @@ class RegistryProfile:
             dnssec=dnssec,
             transfer_locked=transfer_locked,
             lapsed=lapsed,
+            registered=registered,
         )
 
         registry_profile.additional_properties = d

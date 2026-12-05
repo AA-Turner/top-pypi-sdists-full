@@ -388,6 +388,14 @@ class Routes:
     def get_session_tasks(
         self, session_id: str, *, timeout: float | None = ...
     ) -> _types.TaskList: ...
+    def get_session_tasks_log(
+        self,
+        session_id: str,
+        task_id: str,
+        *,
+        query: Query = ...,
+        timeout: float | None = ...,
+    ) -> _types.TaskLog: ...
     def get_session_trajectory(
         self, session_id: str, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.SessionAtif: ...
@@ -407,7 +415,7 @@ class Routes:
         *,
         query: Query = ...,
         timeout: float | None = ...,
-    ) -> _types.TurnRecord: ...
+    ) -> _types.TurnRecord | _types.ClientCalls | _types.OwnerTurnWaitTimeout: ...
     def get_session_turn_attachment(
         self,
         session_id: str,
@@ -1736,6 +1744,14 @@ class AsyncRoutes:
     async def get_session_tasks(
         self, session_id: str, *, timeout: float | None = ...
     ) -> _types.TaskList: ...
+    async def get_session_tasks_log(
+        self,
+        session_id: str,
+        task_id: str,
+        *,
+        query: Query = ...,
+        timeout: float | None = ...,
+    ) -> _types.TaskLog: ...
     async def get_session_trajectory(
         self, session_id: str, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.SessionAtif: ...
@@ -1755,7 +1771,7 @@ class AsyncRoutes:
         *,
         query: Query = ...,
         timeout: float | None = ...,
-    ) -> _types.TurnRecord: ...
+    ) -> _types.TurnRecord | _types.ClientCalls | _types.OwnerTurnWaitTimeout: ...
     async def get_session_turn_attachment(
         self,
         session_id: str,

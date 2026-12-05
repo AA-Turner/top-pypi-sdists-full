@@ -29,6 +29,8 @@ from chalk._gen.chalk.server.v1.team_pb2_grpc import TeamServiceStub
 from chalk.client.client_grpc import _canonicalize_headers  # pyright: ignore[reportPrivateUsage]
 from chalk.client.client_grpc import _inject_trace_context_metadata  # pyright: ignore[reportPrivateUsage]
 from chalk.client.client_grpc import _parse_uri_for_engine  # pyright: ignore[reportPrivateUsage]
+from chalk.client.client_grpc import _shared_query_name  # pyright: ignore[reportPrivateUsage]
+from chalk.client.client_grpc import _with_query_name_header  # pyright: ignore[reportPrivateUsage]
 from chalk.client.client_grpc import get_features_feather_bytes
 from chalk.client.client_headers import (
     CHALK_DEPLOYMENT_TAG_HEADER_LOWERCASE,
@@ -909,7 +911,7 @@ class AsyncChalkGRPCClient:
             )
             if trace_context is not None:
                 headers = _inject_trace_context_metadata(headers, trace_context)
-            metadata = _canonicalize_headers(headers)
+            metadata = _with_query_name_header(headers, query_name, self._additional_headers)
 
             async def fn(stub: QueryServiceStub):
                 return await cast(Any, stub.OnlineQueryBulk(request, timeout=request_timeout, metadata=metadata))
@@ -1080,7 +1082,7 @@ class AsyncChalkGRPCClient:
         trace_context = current_or_new_trace_context() if trace else current_trace_context()
         if trace_context is not None:
             headers = _inject_trace_context_metadata(headers, trace_context)
-        metadata = _canonicalize_headers(headers)
+        metadata = _with_query_name_header(headers, query_name, self._additional_headers)
 
         async def fn(stub: QueryServiceStub):
             call = cast(Any, stub.OnlineQueryBulk(request, timeout=request_timeout, metadata=metadata))
@@ -1145,6 +1147,7 @@ class AsyncChalkGRPCClient:
             Key-value context propagated to resolvers during this query.
         """
         requests: List[GenericSingleQuery] = []
+        resolved_query_names: List[str | None] = []
         for query in queries:
             if value_metrics_tag_by_features is not None:
                 query_vmtbf = value_metrics_tag_by_features
@@ -1153,6 +1156,7 @@ class AsyncChalkGRPCClient:
             resolved_query_name, resolved_query_name_version = resolve_multi_query_query_name(
                 query, query_name, query_name_version
             )
+            resolved_query_names.append(resolved_query_name)
             request = self._make_query_bulk_request(
                 input=query.input,
                 output=query.output,
@@ -1174,7 +1178,7 @@ class AsyncChalkGRPCClient:
             )
             requests.append(GenericSingleQuery(bulk_request=request))
 
-        metadata = _canonicalize_headers(headers)
+        metadata = _with_query_name_header(headers, _shared_query_name(resolved_query_names), self._additional_headers)
 
         async def fn(stub: QueryServiceStub):
             call = cast(

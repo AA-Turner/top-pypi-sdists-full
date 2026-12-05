@@ -106,6 +106,9 @@ def _get_hooks(
 ) -> dict[str, list]:
     hooks = _ASYNC_HOOKS if is_async else _SYNC_HOOKS
     request_hooks: list = [hooks.metadata]
+    pool_wait_cap = http_transport.pool_wait_cap(is_async)
+    if pool_wait_cap is not None:
+        request_hooks.append(pool_wait_cap)
     if run_as == RunAs.AUTO:
         request_hooks.append(
             hooks.executor(

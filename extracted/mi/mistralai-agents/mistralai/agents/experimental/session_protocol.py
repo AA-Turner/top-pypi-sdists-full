@@ -8,7 +8,7 @@ and another request the host refuses (an invalid page, a ``write_config`` change
 not allow) raises an ``agents.AgentsError``; a deployment-backed session also raises a
 ``LookupError`` for a session the server does not know, a ``RuntimeError`` when it cannot tell
 whether a command took effect, and ``httpx.HTTPStatusError`` for another HTTP error. Use it for
-what the handles do not do yet: answer a client tool, upload a file to a local session, rename
+what the handles do not do yet: answer a client tool, upload a file for a session, rename
 or archive a session, list its turns, read its history page by page, or change a local session's
 configuration.
 
@@ -24,120 +24,133 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
 from typing import Protocol, Self
-
-import temporalio.workflow
+from uuid import uuid4
 
 from mistralai.agents import _silence
 
 # A direct `import mistralai.agents.experimental.session_protocol` bypasses the parent packages'
-# lazy `__getattr__`, so apply the same Temporal passthrough and log quieting here.
-with temporalio.workflow.unsafe.imports_passed_through():
-    _silence.presilence()
-    try:
-        from mistralai.vibe_agents.sdk.quiet import quiet_local_sdk_logs
-
-        quiet_local_sdk_logs()
-        from mistralai.vibe.harness.app_server import session as _protocol
-        from mistralai.vibe.harness.app_server.session import (
-            AgentConfig,
-            ApprovalCallback,
-            ArtifactCreatedEvent,
-            AudioContentBlock,
-            AuthCallback,
-            AuthRequest,
-            AuthResult,
-            CallbackKind,
-            CallbackOpenedEvent,
-            CallbackResolvedEvent,
-            CallbackResult,
-            CallbackResultResponse,
-            CatalogArchiveResponse,
-            CatalogListResponse,
-            CatalogRenameResponse,
-            ChildSessionProcedureRefusedError,
-            ClientEvent,
-            ClientHookCallback,
-            ClientToolCallback,
-            ConfigReadResponse,
-            ConfigWriteResponse,
-            ContentBlock,
-            DirectChildrenScope,
-            EmbeddedResourceContentBlock,
-            ErrorEvent,
-            Event,
-            EventBatch,
-            EventId,
-            EventsReadParams,
-            ExecuteCodeCallback,
-            HistoryEntryAddedEvent,
-            HistoryEntryCompletedEvent,
-            HistoryEntryPatchedEvent,
-            ImageContentBlock,
-            InfoParams,
-            InfoResponse,
-            ListPageRequest,
-            MessageSendResponse,
-            NoticeEvent,
-            PageRequest,
-            PromptSuggestedEvent,
-            ResourceLinkContentBlock,
-            RootsScope,
-            SessionBusyError,
-            SessionCallback,
-            SessionCallbackRejectedError,
-            SessionCallbackSettledError,
-            SessionCancelResponse,
-            SessionCatalogScope,
-            SessionEventStreamLostError,
-            SessionHistoryListResponse,
-            SessionIdempotencyConflictError,
-            SessionMessageRejectedError,
-            SessionNotAttachedError,
-            SessionReadResponse,
-            SessionTerminatedError,
-            SessionTerminatedEvent,
-            SessionTransport,
-            SessionTurnConflictError,
-            SessionTurnsListResponse,
-            SessionUpdatedEvent,
-            StartSubagentCallback,
-            SubagentsListResponse,
-            TextContentBlock,
-            TreeScope,
-            TurnId,
-            TurnInterruptResponse,
-            TurnStartedEvent,
-            TurnStartResponse,
-            TurnSteerResponse,
-            TurnTerminatedEvent,
-            TurnUpdatedEvent,
-            UnknownContentBlock,
-            UnknownEventPayload,
-            UnknownValue,
-            UnsupportedSessionProcedureError,
-            UserInputCallback,
-        )
-        from mistralai.vibe.harness.app_server.session import SessionClient as _HarnessSessionClient
-        from mistralai.vibe.harness.app_server.session.file_upload import FileUploader as _FileUploader
-        from mistralai.vibe.harness.app_server.session.local_record import (
-            LocalSessionCallbackSettledError as _LocalSessionCallbackSettledError,
-        )
-        from mistralai.vibe.harness.app_server.session.local_record import (
-            LocalSessionProcedureError as _LocalSessionProcedureError,
-        )
-        from mistralai.vibe.harness.app_server.session.models import AllowApproval, DenyApproval
-        from mistralai.vibe.harness.app_server.session.models.base import SessionModel as _SessionModel
-        from mistralai.vibe.harness.app_server.session.models.common import (
-            DEFAULT_INTERRUPT_REASON as _DEFAULT_INTERRUPT_REASON,
-        )
-        from mistralai.vibe.harness.app_server.session.models.common import HistoryEntryId
-        from mistralai.vibe_agents.sdk.authoring import errors as _errors
-        from mistralai.vibe_agents.sdk.authoring.contracts import KeepCallbackOpen
-        from mistralai.vibe_agents.sdk.authoring.errors import SdkError
-        from mistralai.vibe_agents.sdk.authoring.errors import described_value as _described
-        from mistralai.vibe_agents.sdk.client.handles import Session as _Session
-    finally:
-        _silence.restore_runtime_warning_levels()
+# lazy `__getattr__`, so it imports through `sdk_imports()` here too.
+with _silence.sdk_imports():
+    from mistralai.vibe.harness.app_server import session as _protocol
+    from mistralai.vibe.harness.app_server.session import (
+        AgentConfig,
+        ApprovalCallback,
+        ArtifactCreatedEvent,
+        AudioContentBlock,
+        AuthCallback,
+        AuthRequest,
+        AuthResult,
+        CallbackKind,
+        CallbackOpenedEvent,
+        CallbackResolvedEvent,
+        CallbackResult,
+        CallbackResultResponse,
+        CatalogArchiveResponse,
+        CatalogListResponse,
+        CatalogRenameResponse,
+        ChildSessionProcedureRefusedError,
+        ClientEvent,
+        ClientHookCallback,
+        ClientToolCallback,
+        ConfigReadResponse,
+        ConfigWriteResponse,
+        ContentBlock,
+        DirectChildrenScope,
+        EmbeddedResourceContentBlock,
+        EncryptedCallback,
+        EncryptedContentBlock,
+        EncryptedValue,
+        ErrorEvent,
+        Event,
+        EventBatch,
+        EventId,
+        EventsReadParams,
+        ExecuteCodeCallback,
+        HistoryEntryAddedEvent,
+        HistoryEntryCompletedEvent,
+        HistoryEntryPatchedEvent,
+        ImageContentBlock,
+        InfoParams,
+        InfoResponse,
+        InstructionsDeleteResponse,
+        InstructionsUpsertResponse,
+        KeyedInstructions,
+        ListPageRequest,
+        MessageSendResponse,
+        NoticeEvent,
+        PageRequest,
+        PromptSuggestedEvent,
+        ResourceLinkContentBlock,
+        RetryState,
+        RootsScope,
+        SessionBusyError,
+        SessionCallback,
+        SessionCallbackRejectedError,
+        SessionCallbackSettledError,
+        SessionCancelResponse,
+        SessionCatalogScope,
+        SessionConfigRejectedCode,
+        SessionConfigRejectedError,
+        SessionEncryptionMismatchError,
+        SessionEventStreamLostError,
+        SessionHistoryListResponse,
+        SessionIdempotencyConflictError,
+        SessionInstructionsRejectedError,
+        SessionMessageRejectedError,
+        SessionNotAttachedError,
+        SessionReadResponse,
+        SessionRetryUpdatedEvent,
+        SessionTerminatedError,
+        SessionTerminatedEvent,
+        SessionTokenUsage,
+        SessionTransport,
+        SessionTurnConflictError,
+        SessionTurnsListResponse,
+        SessionTurnUsage,
+        SessionUpdatedEvent,
+        SessionUsageUpdatedEvent,
+        StartSubagentCallback,
+        SubagentsListResponse,
+        TextContentBlock,
+        TreeScope,
+        TurnId,
+        TurnInterruptResponse,
+        TurnStartedEvent,
+        TurnStartResponse,
+        TurnSteerResponse,
+        TurnTerminatedEvent,
+        TurnUpdatedEvent,
+        UnknownContentBlock,
+        UnknownEventPayload,
+        UnknownValue,
+        UnsupportedSessionProcedureError,
+        UserInputCallback,
+    )
+    from mistralai.vibe.harness.app_server.session import (
+        BashTimeout as SessionBashTimeout,
+    )
+    from mistralai.vibe.harness.app_server.session import SessionClient as _HarnessSessionClient
+    from mistralai.vibe.harness.app_server.session.file_upload import FileUploader as _FileUploader
+    from mistralai.vibe.harness.app_server.session.local_record import (
+        LocalSessionCallbackSettledError as _LocalSessionCallbackSettledError,
+    )
+    from mistralai.vibe.harness.app_server.session.local_record import (
+        LocalSessionProcedureError as _LocalSessionProcedureError,
+    )
+    from mistralai.vibe.harness.app_server.session.models import AllowApproval, DenyApproval
+    from mistralai.vibe.harness.app_server.session.models.base import SessionModel as _SessionModel
+    from mistralai.vibe.harness.app_server.session.models.common import (
+        DEFAULT_INTERRUPT_REASON as _DEFAULT_INTERRUPT_REASON,
+    )
+    from mistralai.vibe.harness.app_server.session.models.common import HistoryEntryId
+    from mistralai.vibe.harness.app_server.session.transport import SessionEncryptionRequiredError
+    from mistralai.vibe.harness.session_values import RetryCategory
+    from mistralai.vibe_agents.sdk.authoring import errors as _errors
+    from mistralai.vibe_agents.sdk.authoring.contracts import KeepCallbackOpen
+    from mistralai.vibe_agents.sdk.authoring.errors import SdkError
+    from mistralai.vibe_agents.sdk.authoring.errors import described_value as _described
+    from mistralai.vibe_agents.sdk.client.content import refuse_empty_message as _refuse_empty_message
+    from mistralai.vibe_agents.sdk.client.handles import Session as _Session
 
 
 __all__ = [
@@ -161,15 +174,23 @@ __all__ = [
     "EventId",
     "InfoParams",
     "InfoResponse",
+    "InstructionsDeleteResponse",
+    "InstructionsUpsertResponse",
+    "KeyedInstructions",
     "ListPageRequest",
     "MessageSendResponse",
     "PageRequest",
+    "RetryCategory",
+    "RetryState",
     "RootsScope",
+    "SessionBashTimeout",
     "SessionCancelResponse",
     "SessionCatalogScope",
     "SessionHistoryListResponse",
     "SessionReadResponse",
+    "SessionTokenUsage",
     "SessionTurnsListResponse",
+    "SessionTurnUsage",
     "SubagentsListResponse",
     "TreeScope",
     "TurnId",
@@ -178,10 +199,13 @@ __all__ = [
     "TurnSteerResponse",
     # A value a newer host added to a closed set, such as a status this client does not know
     "UnknownValue",
+    # A value of an encrypted Session, sealed with a key the control plane does not hold
+    "EncryptedValue",
     # Content blocks
     "AudioContentBlock",
     "ContentBlock",
     "EmbeddedResourceContentBlock",
+    "EncryptedContentBlock",
     "ImageContentBlock",
     "ResourceLinkContentBlock",
     "TextContentBlock",
@@ -193,6 +217,7 @@ __all__ = [
     "AuthResult",
     "ClientHookCallback",
     "ClientToolCallback",
+    "EncryptedCallback",
     "ExecuteCodeCallback",
     "SessionCallback",
     "StartSubagentCallback",
@@ -207,8 +232,10 @@ __all__ = [
     "HistoryEntryPatchedEvent",
     "NoticeEvent",
     "PromptSuggestedEvent",
+    "SessionRetryUpdatedEvent",
     "SessionTerminatedEvent",
     "SessionUpdatedEvent",
+    "SessionUsageUpdatedEvent",
     "TurnStartedEvent",
     "TurnTerminatedEvent",
     "TurnUpdatedEvent",
@@ -222,10 +249,18 @@ __all__ = [
     "UnsupportedSessionProcedureError",
     # Errors of the turn commands
     "SessionBusyError",
+    "SessionConfigRejectedCode",
+    "SessionConfigRejectedError",
     "SessionIdempotencyConflictError",
     "SessionMessageRejectedError",
     "SessionTerminatedError",
     "SessionTurnConflictError",
+    # Errors of the instructions commands
+    "SessionInstructionsRejectedError",
+    # Error of any command or start whose part is not in its Session's encryption form
+    "SessionEncryptionMismatchError",
+    # Error of a plain Session's start or content where only encrypted Sessions take content
+    "SessionEncryptionRequiredError",
 ]
 
 
@@ -310,17 +345,20 @@ class SessionClient:
     """The raw Session protocol client of one session. Get one with ``attach(session)``.
 
     ``async with attach(session) as client:`` closes the client at the end of the block, also after
-    an exception. The session goes on running.
+    an exception. The session keeps running.
 
     Each method sends one Session protocol procedure, except ``upload_file``, which sends none.
     The session's host may refuse one with ``UnsupportedSessionProcedureError``: a
-    deployment-backed session refuses ``read_config``, ``write_config`` and ``upload_file``. A
-    subagent's session refuses commands and uploads with ``ChildSessionProcedureRefusedError``;
-    its parent agent drives it.
+    deployment-backed session refuses ``read_config`` and ``write_config``. A subagent's session
+    refuses commands with ``ChildSessionProcedureRefusedError``, and so does a local subagent's
+    session for uploads; its parent agent drives it.
 
     ``events()`` reads the session's event stream as the protocol sends it: from the session's
     start, or after a cursor. ``provide_callbacks`` reads the session once, to find the callbacks
     that are already open.
+
+    A malformed page cursor raises ``agents.InvalidCursorError``, on either host, and so does a
+    deployed session's page cursor of another list; the error's ``cursor`` is that page cursor.
     """
 
     __slots__ = ("_attach_lock", "_closed", "_last_event_id", "_raw", "_session_id", "_transport", "_uploads")
@@ -424,7 +462,11 @@ class SessionClient:
         )
 
     async def rename_session(self, title: str | None) -> CatalogRenameResponse:
-        """Set the session's title, or clear it with ``None``."""
+        """Set the session's title, or clear it with ``None``.
+
+        Raises:
+            SessionEncryptionMismatchError: The session is encrypted: the title would be stored in clear.
+        """
         return await self._request(
             "app_server/catalog/rename",
             _protocol.CatalogRenameParams(session_id=self._session_id, title=title),
@@ -453,14 +495,28 @@ class SessionClient:
         upload sends no message. ``source`` is a path, bytes or an async iterator of bytes; bytes
         and iterators need ``name=``. A local session without a sandbox embeds a snapshot of the
         file in the block. A local session whose sandbox has an input folder stores the file and
-        returns a link to it, which a message copies into the sandbox; a link no message sends
-        expires after an hour.
+        returns a link to it, which a message copies into the sandbox as a deployed agent's copy
+        is: write-protected (mode 444, which the agent could change), under a name of at most 255
+        bytes that keeps the extension. Such a session holds at most 100 uploaded files, and a link
+        no message sends expires after an hour. A deployment-backed session uploads the file to Mistral, as
+        ``experimental.upload_file(agent, ...)`` does, and returns an ``upload://agents/<id>`` link; a message
+        accepted by a session attaches the file to it, and a link no message sends expires after
+        24 hours.
+
+        A local sandbox and a deployment apply the same type, size and text rules: a type uploads
+        accept, 1 byte to 100 MiB, and UTF-8 text for a text type. A deployment also checks that an
+        image, PDF, Office or audio file has the signature of its format, so it refuses a text file
+        named ``chart.png``; a local sandbox, which only the caller's own agent reads, does not.
 
         Raises:
-            UnsupportedSessionProcedureError: The host takes no uploads: a deployment-backed
-                session, or a local sandbox without an input folder. Raised before reading
-                ``source``.
-            ChildSessionProcedureRefusedError: The session is a subagent's.
+            SdkError: The host refuses the file, for example a type uploads do not accept, an
+                empty file, a file over 100 MiB, text that is not UTF-8, content that does not match
+                its type, or a 101st file in a local session; or the client encrypts
+                sessions (experimental), whose files would be stored in clear. It is a ``ValueError``.
+            UnsupportedSessionProcedureError: The host takes no uploads: a local sandbox without
+                an input folder, raised before reading ``source``; or a deployment whose workspace
+                has file uploads turned off.
+            ChildSessionProcedureRefusedError: The session is a local subagent's.
             SessionTerminatedError: The client or the session is closed.
         """
         self._refuse_if_closed()
@@ -483,9 +539,10 @@ class SessionClient:
         """Start a turn when none is active, else steer the active turn.
 
         The receipt is returned once the message is durably accepted. Its ``steered`` is ``True``
-        when the message joined the running turn and ``False`` when it started one; an Agent or
-        Agent Controller deployed before the field existed leaves it ``None``. The idempotency key
-        defaults to ``message_entry_id``.
+        when the message joined the running turn and ``False`` when it started one; a server older
+        than this field leaves it ``None``. The idempotency key
+        defaults to ``message_entry_id``. An empty message, or one whose blocks are all blank text,
+        raises ``agents.SdkError`` before any request, as on the session handles.
         """
         return await self._request(
             "app_server/session/message/send",
@@ -493,9 +550,46 @@ class SessionClient:
                 idempotency_key=idempotency_key or message_entry_id,
                 session_id=self._session_id,
                 message_entry_id=message_entry_id,
-                message=message,
+                message=_refuse_empty_message(message),
             ),
             MessageSendResponse,
+        )
+
+    async def upsert_instructions(
+        self, key: str, content: str, *, idempotency_key: str | None = None
+    ) -> InstructionsUpsertResponse:
+        """Set the instructions held under ``key``, replacing any text the key held. Starts no turn.
+
+        The model reads the change at its next call. A change that does not fit raises
+        ``SessionInstructionsRejectedError`` and applies nothing. The idempotency key defaults to a new
+        one per call: the same key returns the first answer of an accepted change, whatever the change.
+        An invalid key or blank content
+        raises ``pydantic.ValidationError`` before any request.
+        """
+        return await self._request(
+            "app_server/session/instructions/upsert",
+            _protocol.InstructionsUpsertParams(
+                idempotency_key=str(uuid4()) if idempotency_key is None else idempotency_key,
+                session_id=self._session_id,
+                key=key,
+                content=content,
+            ),
+            InstructionsUpsertResponse,
+        )
+
+    async def delete_instructions(self, key: str, *, idempotency_key: str | None = None) -> InstructionsDeleteResponse:
+        """Remove the instructions held under ``key``; the model reads that they no longer apply.
+
+        A key that holds no instructions changes nothing. It raises what ``upsert_instructions`` raises.
+        """
+        return await self._request(
+            "app_server/session/instructions/delete",
+            _protocol.InstructionsDeleteParams(
+                idempotency_key=str(uuid4()) if idempotency_key is None else idempotency_key,
+                session_id=self._session_id,
+                key=key,
+            ),
+            InstructionsDeleteResponse,
         )
 
     async def start_turn(
@@ -505,14 +599,18 @@ class SessionClient:
         message_entry_id: HistoryEntryId | None = None,
         idempotency_key: str | None = None,
     ) -> TurnStartResponse:
-        """Start a turn. The idempotency key defaults to ``message_entry_id``."""
+        """Start a turn. The idempotency key defaults to ``message_entry_id``.
+
+        An empty message, or one whose blocks are all blank text, raises ``agents.SdkError`` before
+        any request, as on the session handles.
+        """
         return await self._request(
             "app_server/session/turn/start",
             _protocol.TurnStartParams(
                 idempotency_key=idempotency_key or message_entry_id,
                 session_id=self._session_id,
                 message_entry_id=message_entry_id,
-                message=message,
+                message=_refuse_empty_message(message),
             ),
             TurnStartResponse,
         )
@@ -525,7 +623,11 @@ class SessionClient:
         message_entry_id: HistoryEntryId | None = None,
         idempotency_key: str | None = None,
     ) -> TurnSteerResponse:
-        """Add a message to the running turn ``expected_turn_id``."""
+        """Add a message to the running turn ``expected_turn_id``.
+
+        An empty message, or one whose blocks are all blank text, raises ``agents.SdkError`` before
+        any request, as on the session handles.
+        """
         return await self._request(
             "app_server/session/turn/steer",
             _protocol.TurnSteerParams(
@@ -533,7 +635,7 @@ class SessionClient:
                 session_id=self._session_id,
                 expected_turn_id=expected_turn_id,
                 message_entry_id=message_entry_id,
-                message=message,
+                message=_refuse_empty_message(message),
             ),
             TurnSteerResponse,
         )
@@ -541,7 +643,10 @@ class SessionClient:
     async def interrupt_turn(
         self, expected_turn_id: TurnId, *, reason: str = _DEFAULT_INTERRUPT_REASON
     ) -> TurnInterruptResponse:
-        """End the running turn ``expected_turn_id``, and leave the session usable."""
+        """End the running turn ``expected_turn_id``, and leave the session usable.
+
+        In an encrypted session (experimental), the default reason is sent instead of ``reason``.
+        """
         return await self._request(
             "app_server/session/turn/interrupt",
             _protocol.TurnInterruptParams(
@@ -556,7 +661,10 @@ class SessionClient:
         reason: str = "cancel requested",
         idempotency_key: str | None = None,
     ) -> SessionCancelResponse:
-        """End the session and its subagents for good. A later command raises ``SessionTerminatedError``."""
+        """End the session and its subagents for good. A later command raises ``SessionTerminatedError``.
+
+        In an encrypted session (experimental), the default reason is sent instead of ``reason``.
+        """
         return await self._request(
             "app_server/session/cancel",
             _protocol.SessionCancelParams(idempotency_key=idempotency_key, session_id=self._session_id, reason=reason),
@@ -574,9 +682,25 @@ class SessionClient:
     async def write_config(self, config: AgentConfig) -> ConfigWriteResponse:
         """Replace a local session's configuration. A deployment-backed session refuses it.
 
-        Only ``tools``, ``hooks``, ``mcps``, ``connectors`` and ``subagents`` can change, and only in
-        a way that keeps the session's subagent policy. Any other change, such as the model or the
-        instructions, raises an ``agents.AgentsError``.
+        Only the model settings in ``completion``, ``auto_compact_threshold``, ``tools``, ``hooks``,
+        ``mcps``, ``connectors`` and ``subagents`` can change, and only in a way that keeps the
+        session's subagent policy. The model settings are the ``completion`` keys ``model``,
+        ``temperature``, ``top_p``, ``reasoning_effort``, ``thinking``, ``think``, ``max_tokens``,
+        ``context_window``, ``max_output_tokens`` and ``input_modalities``. The same keys can change
+        in ``compaction_completion``. To add ``compaction_completion``, copy ``completion`` from
+        ``read_config()`` and change only those keys; a write cannot remove it. The session refuses
+        with a ``SessionConfigRejectedError`` from
+        ``agents.experimental.session_protocol``, also an ``agents.AgentsError``: ``code`` is
+        ``"immutable_field"`` for a change to another field, such as the instructions, to another
+        ``completion`` key, named as a dotted field such as ``completion.base_url``, or to the
+        subagent policy, with the fields in ``fields``, and
+        ``"context_does_not_fit"`` for a model the session's context cannot move to. A host can add
+        codes. A configuration that is invalid on its own, such as an unknown model provider or a
+        compaction threshold outside the model's range, is refused as invalid input
+        instead. A refused write applies nothing. An error after the session applied the write,
+        such as a failed save of the session, does not undo it: the session keeps the new
+        configuration and reopens with it. A write that changes the model adds a
+        ``model_change`` checkpoint to the session's history.
         """
         return await self._request(
             "app_server/session/config/write",
@@ -736,7 +860,7 @@ class SessionClient:
             raise
 
     async def close(self) -> None:
-        """End the client's event streams and callback handlers. The session goes on running."""
+        """End the client's event streams and callback handlers. The session keeps running."""
         self._closed = True
         await self._raw.close()
 

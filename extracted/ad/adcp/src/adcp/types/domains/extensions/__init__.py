@@ -16,7 +16,7 @@ schema module's ``from ...<domain> import <sibling>`` from re-entering a
 half-initialized module through this package (#1784).
 
 Auto-generated from the generated domain tree. DO NOT EDIT MANUALLY.
-Generation date: 2026-11-01 23:49:37 UTC
+Generation date: 2026-11-01 23:44:03 UTC
 """
 
 # ruff: noqa: E501, I001
@@ -25,15 +25,17 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from adcp.types.domains.extensions.adcp import AdcpOwnedExtensions
     from adcp.types.domains.extensions.extension_meta import AdcpExtensionFileSchema
 
 # Explicit exports
-__all__ = ["AdcpExtensionFileSchema"]
+__all__ = ["AdcpExtensionFileSchema", "AdcpOwnedExtensions"]
 
 
 #: The schema module that declares each name, for the lazy binding below.
 _DECLARED_IN = {
     "AdcpExtensionFileSchema": "adcp.types.domains.extensions.extension_meta",
+    "AdcpOwnedExtensions": "adcp.types.domains.extensions.adcp",
 }
 
 if not TYPE_CHECKING:

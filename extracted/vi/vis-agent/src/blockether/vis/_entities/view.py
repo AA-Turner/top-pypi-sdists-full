@@ -372,10 +372,26 @@ def _views(raw: object, maker: Maker) -> list[View]:
     return maker.many(View, raw)
 
 
+def _shortcut_payload(shortcuts: object) -> object:
+    """Omit optional null fields. The gateway checks the shortcut list."""
+    if not isinstance(shortcuts, (list, tuple)):
+        return shortcuts
+    return [
+        {
+            key: value
+            for key, value in shortcut.items()
+            if value is not None or key not in {"action", "node_id", "label"}
+        }
+        if isinstance(shortcut, Mapping)
+        else shortcut
+        for shortcut in shortcuts
+    ]
+
+
 def _open_options(args: dict[str, Any]) -> None:
     options = args["options"]
-    if (shortcuts := options.get("shortcuts")) is not None:
-        options["shortcuts"] = ui._shortcut_list(shortcuts)
+    if "shortcuts" in options:
+        options["shortcuts"] = _shortcut_payload(options["shortcuts"])
 
 
 def _operator_action(args: dict[str, Any]) -> None:
@@ -564,10 +580,31 @@ class View(Entity):
     def _enqueue(self, op: dict[str, Any]) -> bool:
         if not self._is_open:
             self._refuse_closed()
-        self._coalesce(op)
+        # Outside a batch, keep the last value for each field of adjacent writes.
+        # Do not fold across other nodes or past a selection change.
+        previous = self._buffer[-1] if self._buffer else None
+        if (
+            self._batch_depth == 0
+            and previous is not None
+            and op["op"] in ("set", "set-value")
+            and previous["op"] == op["op"]
+            and previous.get("node_id") == op.get("node_id")
+            and not ({"is_selectable", "selected_ids"} & (op.keys() | previous.keys()))
+        ):
+            op = self._buffer[-1] = {**previous, **op}
+        elif (
+            previous is not None
+            and op["op"] == previous["op"] == "append"
+            and previous.get("node_id") == op.get("node_id")
+            and _merge_append(previous, op)
+        ):
+            op = previous
+        else:
+            self._buffer.append(op)
         return self._batch_depth == 0 and (
             op["op"] in ("add-node", "remove-node")
-            or self._is_full()
+            or len(self._buffer) >= _MAX_BATCH
+            or _batch_size(op) >= _MAX_BATCH
             or self._since_ms(self._last_flush) >= self._flush_ms
         )
 
@@ -585,18 +622,27 @@ class View(Entity):
 
     _push = _link_async(_push, _apush)
 
-    def _write_buffer(self, name: str = "flush") -> _Work[Self]:
+    def _take_buffer(self) -> dict[str, Any] | None:
         if not self._buffer:
-            return self
+            return None
         ops, self._buffer = self._buffer, []
-        if not self._is_open:
-            self._refuse_closed()
         body: dict[str, Any] = {"ops": ops}
         if self._validators_dirty:
             body["validators"] = list(self._validators)
             self._validators_dirty = False
-        self._settle((yield (name, body)))
+        return body
+
+    def _settle_buffer(self, reply: dict[str, Any]) -> None:
+        self._settle(reply)
         self._last_flush = time.monotonic()
+
+    def _write_buffer(self, name: str = "flush") -> _Work[Self]:
+        body = self._take_buffer()
+        if body is None:
+            return self
+        if not self._is_open:
+            self._refuse_closed()
+        self._settle_buffer((yield (name, body)))
         if not self._is_open:
             self._refuse_closed()
         return self
@@ -1013,37 +1059,6 @@ class View(Entity):
             return float("inf")
         return (time.monotonic() - stamp) * 1000.0
 
-    def _is_full(self) -> bool:
-        return len(self._buffer) >= _MAX_BATCH or any(
-            _batch_size(op) >= _MAX_BATCH for op in self._buffer
-        )
-
-    def _coalesce(self, op: dict[str, Any]) -> None:
-        """Fold this op into the last one addressing the same node, if it folds.
-
-        Only the LAST op for that node is a candidate, so nothing reorders past
-        a `clear` or a `remove` that stands between them. An `add-node` or a
-        `remove-node` ends the search: it can drop the node with its group and
-        add it again.
-        """
-        for earlier in reversed(self._buffer):
-            if earlier["op"] in ("add-node", "remove-node"):
-                break
-            if earlier.get("node_id") != op.get("node_id"):
-                continue
-            if (
-                earlier["op"] == op["op"]
-                and op["op"] in ("set", "set-value")
-                and earlier.get("is_selectable") is not False
-                and op.get("is_selectable") is not False
-            ):
-                earlier.update(op)
-                return
-            if earlier["op"] == op["op"] == "append" and _merge_append(earlier, op):
-                return
-            break
-        self._buffer.append(op)
-
     def node(self, node_id: object) -> Any:
         """Return the node handle for this id (for example, `Status` or `Table`); use `isinstance` to check its type."""
         name = str(node_id)
@@ -1308,12 +1323,6 @@ class View(Entity):
         submission_id: object = None,
     ) -> _Work[dict[str, Any]]:
         """Reply to a person in a thread of this app."""
-        from blockether.vis import _contracts
-
-        if not isinstance(body, str):
-            raise TypeError("reply body must be a string")
-        if _contracts.blank_live_text(body):
-            raise ValueError("reply body must not be blank")
 
         def optional_id(value: object) -> str | None:
             return None if value is None else str(value)
@@ -1335,7 +1344,6 @@ class View(Entity):
         self, submission_id: object, status: str, *, note: str | None = None
     ) -> _Work[dict[str, Any] | None]:
         """Advance the status of a submission."""
-        self._check_status(status)
         answer = yield from self._app_call(
             "set_status", submission_id=str(submission_id), status=status, note=note
         )
@@ -1398,7 +1406,7 @@ class View(Entity):
         return (
             yield from self._app_call(
                 "set_shortcuts",
-                ops=[{"op": "shortcuts", "shortcuts": ui._shortcut_list(shortcuts)}],
+                ops=[{"op": "shortcuts", "shortcuts": _shortcut_payload(shortcuts)}],
             )
         )
 
@@ -1417,7 +1425,7 @@ class View(Entity):
         return (
             yield from self._app_call(
                 "set_agent_note",
-                ops=[{"op": "agent-note", "text": ui._agent_note_text(text)}],
+                ops=[{"op": "agent-note", "text": text}],
             )
         )
 
@@ -1471,7 +1479,7 @@ class View(Entity):
 
 
 def _merge_append(earlier: dict[str, Any], op: dict[str, Any]) -> bool:
-    """Fold `op`'s items into `earlier`, or answer False when they do not fold."""
+    """Fold the items of `op` into the adjacent `earlier` append, or answer False."""
     if earlier.get("tone") != op.get("tone"):
         return False
     keys = [k for k in earlier if k not in ("op", "node_id", "tone")]
@@ -1495,8 +1503,8 @@ def _merge_append(earlier: dict[str, Any], op: dict[str, Any]) -> bool:
         return True
     merged = {}
     for item in list(earlier[key]) + list(op[key]):
-        # A repeated id keeps its POSITION and takes the newest values, which is
-        # exactly what the engine's upsert does.
+        # A repeated id keeps its position and takes the newest values, as the
+        # engine upsert does.
         merged[item.get("id")] = item
     earlier[key] = list(merged.values())
     return True

@@ -25,8 +25,11 @@ class TransferCandidate:
             can buy it instead"; those are different facts and the customer's next action differs. `ALREADY_ON_PLATFORM` —
             this organisation already holds it (registered here, a transfer already in hand) or has connected it with
             externally managed DNS; a connected name can be transferred in whatever runs on it (a site, mail or a DNS zone
-            here keeps its delegation through the transfer). `MAIL_LIVE_ON_NAME` — no longer produced (mail does not refuse
-            a connected name since XFERCONN, 2026-12-01); kept so older clients still render it. `NOT_PRICED` — we sell the
+            here keeps its delegation through the transfer). `NOT_TRANSFERABLE_HERE` — the name is held on the platform
+            outside this organisation, so fulfilment could never take it in; refused before payment with neutral copy that
+            names no organisation (the cart and order placement refuse it with
+            `refusal.checkout.domainNotTransferableHere`). `MAIL_LIVE_ON_NAME` — no longer produced (mail does not refuse a
+            connected name since XFERCONN, 2026-12-01); kept so older clients still render it. `NOT_PRICED` — we sell the
             TLD but hold no transfer price in this currency. Read from the registry's own record (RDAP), before payment
             (P6d-017): `LOCKED` — a client or server transfer lock is on; unlock it at the current registrar and check
             again. `TOO_NEW` — registered under 60 days ago, and `RECENTLY_TRANSFERRED` — transferred under 60 days ago;

@@ -42,7 +42,7 @@ def get(service_id: str) -> SecretStr | None:
 def put(sandbox: KoyebSandboxWithSecret) -> SecretStr:
     """Cache the secret of a sandbox that was just created or looked up."""
     if not sandbox.sandbox_secret:
-        raise SandboxSecretMissingError("Koyeb sandbox lookup returned no secret")
+        raise SandboxSecretMissingError("MistralSandbox lookup returned no secret")
     secret = SecretStr(sandbox.sandbox_secret)
     _secrets[sandbox.service_id] = secret
     return secret

@@ -6,6 +6,7 @@ from dataclasses import replace
 from functools import cached_property
 
 from dbt.adapters.base.relation import BaseRelation
+from dbt.artifacts.resources.v1.components import DeferRelation
 from dbt.config.runtime import RuntimeConfig
 from dbt.contracts.graph.manifest import Manifest, SourceDefinition
 from dbt.contracts.graph.nodes import (
@@ -15,11 +16,6 @@ from dbt.contracts.graph.nodes import (
     SeedNode,
     SnapshotNode,
 )
-
-try:
-    from dbt.artifacts.resources.v1.components import DeferRelation
-except ImportError:
-    from dbt.contracts.graph.nodes import DeferRelation  # type: ignore[no-redef]
 from query_cache_common.models import shared_models
 from query_cache_common.models.services import execution_service_models
 from sqlglot import exp
@@ -31,7 +27,7 @@ from dbt_state.config import RunCacheConfig
 from dbt_state.grpc.client import QueryCacheGrpcClient
 from dbt_state.profiles import Profiles
 from dbt_state.relation import DeferredRelationResolver
-from dbt_state.utils import DBT_VERSION, is_full_refresh
+from dbt_state.utils import is_full_refresh
 
 
 class NodeResolution:
@@ -332,19 +328,14 @@ class NodeResolution:
             schema=target_relation.schema or node.schema,
             alias=target_relation.identifier or node.alias,
             relation_name=target_relation_name,
+            resource_type=node.resource_type,
+            name=node.name,
+            description=node.description,
+            compiled_code=str(compiled_code) if compiled_code is not None else None,
+            meta=node.meta,
+            tags=node.tags,
+            config=node.config,
         )
-        if DBT_VERSION >= (1, 8, 0):
-            defer_rel_kwargs.update(
-                dict(
-                    resource_type=node.resource_type,
-                    name=node.name,
-                    description=node.description,
-                    compiled_code=str(compiled_code) if compiled_code is not None else None,
-                    meta=node.meta,
-                    tags=node.tags,
-                    config=node.config,
-                )
-            )
         defer_rel = DeferRelation(**defer_rel_kwargs)
         if self._run_cache_config.defer_logging_enabled:
             events.fire_event(

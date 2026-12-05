@@ -202,20 +202,33 @@ def _connection_error_status(exc: Exception, *, uses_http_connect_proxy: bool) -
     return HTTPStatus.INTERNAL_SERVER_ERROR
 
 
-async def create_temporal_service_client(runtime: Runtime | None = None) -> TemporalServiceClient:
+async def create_temporal_service_client(
+    runtime: Runtime | None = None,
+    *,
+    target_host: str | None = None,
+    tls: bool | None = None,
+    lazy: bool = False,
+) -> TemporalServiceClient:
+    """Connect to Temporal, by default at ``config.temporal.server_url`` with ``config.temporal.tls``.
+
+    ``target_host`` and ``tls`` connect to another frontend with the same credentials and TLS material.
+    A ``lazy`` client connects on its first call, so an unreachable frontend doesn't fail the caller's startup.
+    """
     # The worker passes its pre-built (buffered) runtime; pump-less callers get a direct-OTLP client runtime
     # (self-exporting, no drainer) — metrics for static creds / explicit endpoints, disabled under rotation.
     if runtime is None:
         runtime = build_client_runtime()
-    tls = _resolve_temporal_tls(
-        config.temporal.tls,
+    if target_host is None:
+        target_host = config.temporal.server_url
+    resolved_tls = _resolve_temporal_tls(
+        config.temporal.tls if tls is None else tls,
         config.temporal.tls_server_root_ca_cert_path,
         config.common.mtls_client_identity,
     )
     logger.info(
         "creating temporal service client",
-        url=config.temporal.server_url,
-        tls=bool(tls),
+        url=target_host,
+        tls=bool(resolved_tls),
         pinned_root_ca=config.temporal.tls_server_root_ca_cert_path is not None,
         mtls_client_cert=config.common.mtls_client_identity is not None,
         runtime=runtime,
@@ -240,12 +253,13 @@ async def create_temporal_service_client(runtime: Runtime | None = None) -> Temp
         )
 
     connect_config = ConnectConfig(
-        target_host=config.temporal.server_url,
+        target_host=target_host,
         api_key=temporal_api_key or None,
         rpc_metadata=rpc_metadata,
         runtime=runtime,
-        tls=tls,
+        tls=resolved_tls,
         http_connect_proxy_config=http_connect_proxy_config,
+        lazy=lazy,
     )
     try:
         service_client = await TemporalServiceClient.connect(connect_config)
@@ -255,7 +269,7 @@ async def create_temporal_service_client(runtime: Runtime | None = None) -> Temp
             message="Failed to connect to Temporal Service Client",
             status=_connection_error_status(exc, uses_http_connect_proxy=http_connect_proxy_config is not None),
         ) from exc
-    logger.info("connected to temporal service client", url=config.temporal.server_url)
+    logger.info("connected to temporal service client", url=target_host, lazy=lazy)
     return service_client
 
 

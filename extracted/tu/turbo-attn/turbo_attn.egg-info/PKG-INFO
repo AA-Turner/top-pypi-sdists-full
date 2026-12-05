@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: turbo-attn
-Version: 0.95.2
+Version: 0.96.0
 Summary: Optimized CUDAgraph-enabled kernels and attention backend for vLLM, SGLang and more based on TurboQuant near-lossless KV cache compression.
 Author-email: "Dmitri Evseev (Arbi City)" <dmitri.evseev@arbi.city>
 Maintainer-email: "Dmitri Evseev (Arbi City)" <dmitri.evseev@arbi.city>
@@ -38,6 +38,8 @@ Provides-Extra: store
 Requires-Dist: cryptography>=41; extra == "store"
 Provides-Extra: triton
 Requires-Dist: triton>=3.0; extra == "triton"
+Provides-Extra: kda
+Requires-Dist: fla-core<0.6,>=0.5.2; extra == "kda"
 Provides-Extra: vllm
 Requires-Dist: vllm>=0.19; extra == "vllm"
 Provides-Extra: flash-attn
@@ -66,7 +68,7 @@ Requires-Dist: pytest-timeout>=2.1; extra == "dev"
 Requires-Dist: scipy>=1.10; extra == "dev"
 Requires-Dist: triton>=3.0; extra == "dev"
 Provides-Extra: all
-Requires-Dist: turbo-attn[codebook,eval,flash-attn,store,triton,vllm]; extra == "all"
+Requires-Dist: turbo-attn[codebook,eval,flash-attn,kda,store,triton,vllm]; extra == "all"
 Dynamic: license-file
 
 # Turbo Attention (turbo-attn)
@@ -121,11 +123,12 @@ needs (there is no separate `cute` extra). Extras are optional; quote them in a 
 |---|---|---|
 | `store` | `cryptography` | verifying prebuilt kernels from the kernel store |
 | `calibrate-hf` | `transformers` | calibrating your own model without an engine |
+| `kda` | `fla-core` | indexed chunk prefill for Kimi Delta Attention models |
 | `codebook` | `scipy` | fitting codebooks |
 | `triton` | `triton` | the Triton compress path |
 | `vllm`, `flash-attn` | upstream vLLM, flash-attn | running next to upstream vLLM, the flash-attn interop example |
 | `eval` | lm-eval and friends | the accuracy harnesses |
-| `all` | `vllm`, `flash-attn`, `triton`, `codebook`, `eval`, `store` | everything except `calibrate-hf` and the benchmark-only `fa4` |
+| `all` | `vllm`, `flash-attn`, `triton`, `codebook`, `eval`, `store`, `kda` | everything except `calibrate-hf` and the benchmark-only `fa4` |
 
 Pin with `turbo-attn~=0.65` (see
 [`docs/compatibility.md`](docs/compatibility.md)). More runnable code is in

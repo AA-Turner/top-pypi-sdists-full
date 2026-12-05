@@ -96,7 +96,7 @@ def load_plugin(internal_types: Sequence[str], module_name: str,
 
 def package_version(name):
     if name == "passlib":
-        # passlib(libpass) requires special handling as module name is unchanged, but metadata has new name
+        # the distribution name is not always "passlib" (libpass on Python < 3.11), so read the version from the module
         import passlib
         return passlib.__version__
     return metadata.version(name)
@@ -508,11 +508,11 @@ def dataToSpecial(data, count):
                 result += 'C'
             elif char == '\n':
                 result += 'L'
-            elif (ord(char) & 0xf8) == 0xf0:  # assuming UTF-8
+            elif (ord(char) & 0xf8) == 0xf0:  # 11110xxx, 4-byte UTF-8 lead
                 result += '4'
-            elif (ord(char) & 0xf0) == 0xf0:  # assuming UTF-8
+            elif (ord(char) & 0xf0) == 0xe0:  # 1110xxxx, 3-byte UTF-8 lead
                 result += '3'
-            elif (ord(char) & 0xe0) == 0xe0:  # assuming UTF-8
+            elif (ord(char) & 0xe0) == 0xc0:  # 110xxxxx, 2-byte UTF-8 lead
                 result += '2'
             else:
                 result += '.'

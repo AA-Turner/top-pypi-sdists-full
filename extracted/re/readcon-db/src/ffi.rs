@@ -23,7 +23,7 @@ pub const RKRDB_NULL: c_int = -3;
 /// Breaking-change major for the public C ABI.
 pub const RKRDB_ABI_VERSION_MAJOR: u32 = 1;
 /// Additive-change minor for the public C ABI.
-pub const RKRDB_ABI_VERSION_MINOR: u32 = 3;
+pub const RKRDB_ABI_VERSION_MINOR: u32 = 4;
 /// Layout revision for exported records and the handle contract.
 pub const RKRDB_ABI_LAYOUT_REVISION: u32 = 1;
 
@@ -50,7 +50,7 @@ pub extern "C" fn rkrdb_abi_layout_revision() -> u32 {
 /// The pointer refers to static storage and must not be freed.
 #[no_mangle]
 pub extern "C" fn rkrdb_abi_stamp() -> *const c_char {
-    const STAMP: &[u8] = b"readcon-db/abi-1.3/layout-1\0";
+    const STAMP: &[u8] = b"readcon-db/abi-1.4/layout-1\0";
     STAMP.as_ptr() as *const c_char
 }
 
@@ -81,7 +81,7 @@ struct Handle {
     corpus: Arc<ConCorpus>,
     last_keys: Vec<FrameKey>,
     last_error: String,
-    /// D10 override for H5MD velocity conversion. Empty means the frame rule.
+    /// Passed to `velocity_file_time_unit`. Empty means no override.
     velocity_time_unit: Option<String>,
 }
 
@@ -675,6 +675,89 @@ pub unsafe extern "C" fn rkrdb_set_units(
             RKRDB_ERR
         }
     }
+}
+
+/// Replace the caller-defined metadata object of `traj_id` with
+/// `metadata_json` (a JSON object). `RKRDB_NOT_FOUND` when the trajectory
+/// does not exist. Added in ABI 1.4.
+#[no_mangle]
+pub unsafe extern "C" fn rkrdb_set_trajectory_metadata(
+    id: usize,
+    traj_id: u64,
+    metadata_json: *const c_char,
+) -> c_int {
+    if metadata_json.is_null() {
+        return RKRDB_NULL;
+    }
+    let text = match unsafe { CStr::from_ptr(metadata_json) }.to_str() {
+        Ok(t) => t,
+        Err(_) => return RKRDB_ERR,
+    };
+    let value: serde_json::Value = match serde_json::from_str(text) {
+        Ok(v) => v,
+        Err(e) => {
+            set_err_id(id, format!("trajectory metadata is not JSON: {e}"));
+            return RKRDB_ERR;
+        }
+    };
+    let corpus = match corpus_arc(id) {
+        Ok(c) => c,
+        Err(c) => return c,
+    };
+    match corpus.set_trajectory_metadata(traj_id, value) {
+        Ok(()) => RKRDB_OK,
+        Err(e @ crate::error::Error::MissingFrame(_)) => {
+            set_err_id(id, e);
+            RKRDB_NOT_FOUND
+        }
+        Err(e) => {
+            set_err_id(id, e);
+            RKRDB_ERR
+        }
+    }
+}
+
+/// Write the caller-defined metadata object of `traj_id` as JSON into `buf`
+/// (NUL-terminated). `out_len`, when not null, receives the JSON length
+/// without the NUL, also when `buf` is too small (then `RKRDB_ERR`), so a
+/// caller can size the buffer. `RKRDB_NOT_FOUND` when the trajectory does
+/// not exist or carries no metadata. Added in ABI 1.4.
+#[no_mangle]
+pub unsafe extern "C" fn rkrdb_trajectory_metadata(
+    id: usize,
+    traj_id: u64,
+    buf: *mut c_char,
+    buflen: usize,
+    out_len: *mut usize,
+) -> c_int {
+    let corpus = match corpus_arc(id) {
+        Ok(c) => c,
+        Err(c) => return c,
+    };
+    let text = match corpus.trajectory_metadata(traj_id) {
+        Ok(Some(v)) => v.to_string(),
+        Ok(None) => return RKRDB_NOT_FOUND,
+        Err(e @ crate::error::Error::MissingFrame(_)) => {
+            set_err_id(id, e);
+            return RKRDB_NOT_FOUND;
+        }
+        Err(e) => {
+            set_err_id(id, e);
+            return RKRDB_ERR;
+        }
+    };
+    if !out_len.is_null() {
+        unsafe { *out_len = text.len() };
+    }
+    if buf.is_null() || text.len() + 1 > buflen {
+        set_err_id(id, "trajectory_metadata buffer too small");
+        return RKRDB_ERR;
+    }
+    unsafe {
+        ptr::copy_nonoverlapping(text.as_ptr(), buf as *mut u8, text.len());
+        *buf.add(text.len()) = 0;
+    }
+    RKRDB_OK
 }
 
 /// Write the frame `units` object as JSON into `buf` (NUL-terminated).
@@ -1305,8 +1388,8 @@ fn collect_h5md_handle(
         })
 }
 
-/// Override D10 for later `rkrdb_h5md_*` calls.
-/// The same unit is the clock when a v3.1 frame has no `units.time`.
+/// Pass a time unit through to `velocity_file_time_unit` for later `rkrdb_h5md_*` calls.
+/// Below major 4 the core ignores it. At major 4 it must match `units.time`.
 /// NULL clears the override.
 ///
 /// # Safety
@@ -1833,6 +1916,61 @@ mod tests {
     }
 
     #[test]
+    fn c_abi_trajectory_metadata_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = CString::new(dir.path().to_str().unwrap()).unwrap();
+        let con = CString::new(fixture("tiny_cuh2.con").to_str().unwrap()).unwrap();
+        let summary = CString::new(r#"{"barrier_eV":1.5,"oracle_calls":12}"#).unwrap();
+        let not_object = CString::new("[1,2]").unwrap();
+        let mut id = 0usize;
+        let mut n = 0u32;
+        unsafe {
+            assert_eq!(rkrdb_open(path.as_ptr(), &mut id), RKRDB_OK);
+            assert_eq!(
+                rkrdb_append_trajectory(id, 2, con.as_ptr(), &mut n),
+                RKRDB_OK
+            );
+            let mut len = 0usize;
+            assert_eq!(
+                rkrdb_trajectory_metadata(id, 2, ptr::null_mut(), 0, &mut len),
+                RKRDB_NOT_FOUND
+            );
+            assert_eq!(
+                rkrdb_set_trajectory_metadata(id, 7, summary.as_ptr()),
+                RKRDB_NOT_FOUND
+            );
+            assert_eq!(
+                rkrdb_set_trajectory_metadata(id, 2, not_object.as_ptr()),
+                RKRDB_ERR
+            );
+            assert_eq!(
+                rkrdb_set_trajectory_metadata(id, 2, ptr::null()),
+                RKRDB_NULL
+            );
+            assert_eq!(
+                rkrdb_set_trajectory_metadata(id, 2, summary.as_ptr()),
+                RKRDB_OK
+            );
+            let mut small = vec![0i8; 4];
+            assert_eq!(
+                rkrdb_trajectory_metadata(id, 2, small.as_mut_ptr(), small.len(), &mut len),
+                RKRDB_ERR
+            );
+            let mut buf = vec![0i8; len + 1];
+            assert_eq!(
+                rkrdb_trajectory_metadata(id, 2, buf.as_mut_ptr(), buf.len(), &mut len),
+                RKRDB_OK
+            );
+            let text = CStr::from_ptr(buf.as_ptr()).to_str().unwrap();
+            assert_eq!(text.len(), len);
+            let back: serde_json::Value = serde_json::from_str(text).unwrap();
+            assert_eq!(back["barrier_eV"], 1.5);
+            assert_eq!(back["oracle_calls"], 12);
+            rkrdb_close(id);
+        }
+    }
+
+    #[test]
     fn c_abi_append_units_canonical() {
         let dir = tempfile::tempdir().unwrap();
         let path = CString::new(dir.path().to_str().unwrap()).unwrap();
@@ -2255,7 +2393,17 @@ mod tests {
                 rkrdb_h5md_times(id, 2, t0.as_mut_ptr(), t0.len(), &mut nt0),
                 RKRDB_OK
             );
-            assert!((t0[0] - 0.0125).abs() < 1e-12, "dest time fs->ps {}", t0[0]);
+            let natural = {
+                let unit =
+                    readcon_core::units::velocity_file_time_unit(3, &serde_json::Map::new(), None)
+                        .unwrap();
+                12.5 * readcon_core::units::unit_conversion_factor(&unit, "ps").unwrap()
+            };
+            assert!(
+                (t0[0] - natural).abs() < 1e-9,
+                "dest time natural->ps {}",
+                t0[0]
+            );
             let tunits =
                 CString::new(r#"{"length":"angstrom","energy":"eV","time":"ps"}"#).unwrap();
             let mut nset2 = 0u32;
@@ -2270,25 +2418,12 @@ mod tests {
                 RKRDB_OK
             );
             assert!(
-                (t1[0] - 0.0125).abs() < 1e-12,
+                (t1[0] - t0[0]).abs() < 1e-12,
                 "dest time after set_units time {}",
                 t1[0]
             );
             assert_eq!(rkrdb_close(id), RKRDB_OK);
         }
-    }
-
-    fn c_last_error(id: usize) -> String {
-        let mut buf = [0i8; 512];
-        let n = unsafe { rkrdb_last_error(id, buf.as_mut_ptr(), buf.len()) };
-        assert!(n > 0, "rkrdb_last_error -> {n}");
-        let msg = unsafe { CStr::from_ptr(buf.as_ptr()) }
-            .to_str()
-            .unwrap()
-            .to_string();
-        assert_ne!(msg, "-1", "status code replaced the message");
-        assert_ne!(msg, "-3", "status code replaced the message");
-        msg
     }
 
     fn assert_h5md_readers(id: usize, code: c_int) {
@@ -2359,36 +2494,53 @@ mod tests {
                 RKRDB_OK
             );
         }
-        assert_h5md_readers(id, RKRDB_ERR);
-        let detail = c_last_error(id);
-        assert!(detail.contains("no units.time"), "{detail}");
-        assert!(detail.contains("clock"), "{detail}");
-
-        let mut before = vec![0i8; 4096];
-        let units = CString::new(r#"{"length":"nm","time":"ps"}"#).unwrap();
-        let mut nset = 99u32;
+        let mut shape_frames = 0u32;
+        let mut shape_atoms = 0u32;
         unsafe {
-            assert!(
-                rkrdb_get_frame_text(id, 1, 0, before.as_mut_ptr(), before.len()) > 0,
-                "frame text before set_units"
+            assert_eq!(
+                rkrdb_h5md_shape(id, 1, &mut shape_frames, &mut shape_atoms),
+                RKRDB_OK
             );
-            assert_eq!(rkrdb_set_units(id, 1, units.as_ptr(), &mut nset), RKRDB_ERR);
         }
-        assert_eq!(nset, 99, "failed set_units must not report a rewrite");
-        let set_detail = c_last_error(id);
-        assert!(set_detail.contains("no units.time"), "{set_detail}");
-        assert!(set_detail.contains("clock"), "{set_detail}");
-
-        let mut after = vec![0i8; 4096];
+        assert_eq!(shape_frames, 1);
+        let mut times = [0.0f64; 4];
+        let mut nt = 0u32;
         unsafe {
-            assert!(
-                rkrdb_get_frame_text(id, 1, 0, after.as_mut_ptr(), after.len()) > 0,
-                "frame text after set_units"
+            assert_eq!(
+                rkrdb_h5md_times(id, 1, times.as_mut_ptr(), times.len(), &mut nt),
+                RKRDB_OK
             );
-            let before_s = CStr::from_ptr(before.as_ptr()).to_str().unwrap();
-            let after_s = CStr::from_ptr(after.as_ptr()).to_str().unwrap();
-            assert_eq!(before_s, after_s);
-            assert!(before_s.contains("12.5"), "{before_s}");
+        }
+        let natural = {
+            let unit =
+                readcon_core::units::velocity_file_time_unit(3, &serde_json::Map::new(), None)
+                    .unwrap();
+            12.5 * readcon_core::units::unit_conversion_factor(&unit, "ps").unwrap()
+        };
+        assert!((times[0] - natural).abs() < 1e-9, "got {}", times[0]);
+
+        let units = CString::new(r#"{"length":"nm","time":"ps"}"#).unwrap();
+        let mut nset = 0u32;
+        unsafe {
+            assert_eq!(rkrdb_set_units(id, 1, units.as_ptr(), &mut nset), RKRDB_OK);
+        }
+        assert!(nset >= 1);
+        let mut times_after = [0.0f64; 4];
+        let mut nt_after = 0u32;
+        unsafe {
+            assert_eq!(
+                rkrdb_h5md_times(
+                    id,
+                    1,
+                    times_after.as_mut_ptr(),
+                    times_after.len(),
+                    &mut nt_after
+                ),
+                RKRDB_OK
+            );
+        }
+        assert!((times_after[0] - natural).abs() < 1e-9);
+        unsafe {
             assert_eq!(rkrdb_close(id), RKRDB_OK);
             assert_eq!(rkrdb_h5md_shape(id, 1, &mut nf, &mut na), RKRDB_NULL);
         }
@@ -2477,8 +2629,8 @@ mod tests {
         };
         assert_eq!(stored.header.boxl, source.header.boxl);
         assert_eq!(stored.header.masses_per_type, source.header.masses_per_type);
-        assert_eq!(stored.atom_data[0].x(), source.atom_data[0].x());
-        assert_eq!(stored.atom_data[1].x(), source.atom_data[1].x());
+        assert_eq!(stored.x_at(0), source.x_at(0));
+        assert_eq!(stored.x_at(1), source.x_at(1));
         unsafe {
             assert_eq!(rkrdb_close(id), RKRDB_OK);
         }

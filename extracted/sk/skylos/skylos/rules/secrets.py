@@ -1061,9 +1061,36 @@ def _is_comment_or_documentation_line(line_content: str, rel_name: str) -> bool:
     return line_content.lstrip().startswith(_LINE_COMMENT_OPENERS)
 
 
+def _keyed_value_has_public_shape(key: str, value: str) -> bool:
+    # URLs are scanned for bare tokens separately. Keep URLs under a
+    # credential key in this pass too when they contain a random component.
+    return (
+        value in _PUBLIC_PROTOCOL_IDENTIFIERS
+        or bool(_IETF_PARAMS_URN.match(value))
+        or secret_shapes.is_location_value(key, value)
+        or secret_shapes.is_file_path_value(value)
+        or (
+            secret_shapes.is_public_url_value(value) and not _has_random_component(value)
+        )
+    )
+
+
+def _keyed_value_is_noncredential_in_context(
+    key: str,
+    value: str,
+    theme_context: secret_shapes.MonacoThemeContext,
+    line_number: int,
+    start: int,
+) -> bool:
+    return _keyed_value_is_not_secret(key, value) or theme_context.matches(
+        key, value, line_number, start
+    )
+
+
 def _keyed_generic_candidates(
     line_content: str,
     *,
+    theme_context: secret_shapes.MonacoThemeContext,
     rel_name: str = "",
     file_lines=None,
     line_number=0,
@@ -1076,20 +1103,7 @@ def _keyed_generic_candidates(
         keyed_start = keyed_match.start("val")
         keyed_end = keyed_match.end("val")
         key = _keyed_match_name(keyed_match)
-        if keyed_token in _PUBLIC_PROTOCOL_IDENTIFIERS or _IETF_PARAMS_URN.match(
-            keyed_token
-        ):
-            continue
-        if secret_shapes.is_location_value(key, keyed_token):
-            continue  # a URL: its own parts are scanned as bare tokens
-        if secret_shapes.is_file_path_value(keyed_token) or (
-            secret_shapes.is_public_url_value(keyed_token)
-            and not _has_random_component(keyed_token)
-        ):
-            # A file path, or a URL without credentials. A secret-named URL
-            # with a random component (a capability link) stays reported.
-            continue
-        if _keyed_value_is_reader_text(
+        if _keyed_value_has_public_shape(key, keyed_token) or _keyed_value_is_reader_text(
             key, keyed_token, message_catalog=message_catalog
         ):
             continue
@@ -1099,7 +1113,9 @@ def _keyed_generic_candidates(
             and _is_comment_or_documentation_line(line_content, rel_name)
         ):
             continue
-        if _keyed_value_is_not_secret(key, keyed_token) or (
+        if _keyed_value_is_noncredential_in_context(
+            key, keyed_token, theme_context, line_number, keyed_start
+        ) or (
             secret_shapes.describes_token_label(key, keyed_token)
             and _complete_token_label_literal(
                 line_content, keyed_match, rel_name, file_lines, line_number
@@ -1360,6 +1376,7 @@ def _find_generic_values(
     *,
     approved_structural_spans: tuple[tuple[int, int], ...],
     structural_contexts: tuple[tuple[int, int, str, str], ...],
+    theme_context: secret_shapes.MonacoThemeContext,
     rel_name: str,
     file_lines=None,
     line_number=0,
@@ -1384,6 +1401,7 @@ def _find_generic_values(
     )
     candidates, keyed_spans = _keyed_generic_candidates(
         line_content,
+        theme_context=theme_context,
         rel_name=rel_name,
         file_lines=file_lines,
         line_number=line_number,
@@ -4645,25 +4663,42 @@ def _database_property_candidates(line_content: str):
         yield match
 
 
-def _config_credential_candidates(line_content: str, *, message_catalog: bool = False):
+def _config_value_is_reference_or_text(
+    key: str, value: str, *, message_catalog: bool
+) -> bool:
+    return (
+        _is_placeholder_credential(value)
+        or secret_shapes.is_indirect_value(value)
+        or (
+            message_catalog and _keyed_value_is_reader_text(key, value, message_catalog=True)
+        )
+    )
+
+
+def _config_credential_candidates(
+    line_content: str,
+    *,
+    theme_context: secret_shapes.MonacoThemeContext,
+    message_catalog: bool = False,
+    line_number: int = 0,
+):
     stripped = line_content.lstrip()
     if stripped.startswith(("#", ";", "//")):
         return
     for match in _CONFIG_KEYED_LITERAL_RE.finditer(line_content):
         key = match.group("key")
-        generic_key = False
-        if not _is_credential_key(key):
-            if not _is_generic_key_name(key):
-                continue
-            generic_key = True
+        generic_key = not _is_credential_key(key)
+        if generic_key and not _is_generic_key_name(key):
+            continue
         raw_value = match.group("val")
         value = _unquote_config_value(raw_value)
-        if _is_placeholder_credential(value) or _keyed_value_is_not_secret(key, value):
+        if _config_value_is_reference_or_text(
+            key, value, message_catalog=message_catalog
+        ):
             continue
-        if secret_shapes.is_indirect_value(value):
-            continue
-        if message_catalog and _keyed_value_is_reader_text(
-            key, value, message_catalog=True
+        start = match.start("val") + int(raw_value != value)
+        if _keyed_value_is_noncredential_in_context(
+            key, value, theme_context, line_number, start
         ):
             continue
         if generic_key:
@@ -4671,9 +4706,6 @@ def _config_credential_candidates(line_content: str, *, message_catalog: bool = 
                 continue
         elif not _looks_like_config_credential(value, key=key):
             continue
-        start = match.start("val")
-        if raw_value != value:
-            start += 1
         yield match.group("key"), start, start + len(value), value
 
 
@@ -5220,6 +5252,7 @@ def scan_ctx(
         docstring_lines = _docstring_lines(syntax_tree)
 
     config_credential_file = _is_config_credential_file(rel_name)
+    theme_context = secret_shapes.MonacoThemeContext(rel_path, file_lines)
     database_credential_text = (
         rel_name.lower().endswith((*SECRET_TEXT_FILE_SUFFIXES, ".log", ".csv"))
         and not in_tests
@@ -5336,32 +5369,36 @@ def scan_ctx(
 
         findings.extend(_extra_private_key_findings(file_lines, line_number, rel_path))
 
-        decoded = decode_provider_views(
-            line_content,
-            provider_prefixes=_DECODE_PROVIDER_PREFIXES,
-            include_record_escapes=True,
-            max_candidates=min(128, decode_candidates_left),
-            max_decoded_bytes=min(65_536, decode_bytes_left),
-        )
-        decode_candidates_left = max(
-            0, decode_candidates_left - decoded.candidates_checked
-        )
-        decode_bytes_left = max(0, decode_bytes_left - decoded.decoded_bytes)
-        if not decoded.complete:
-            decode_diagnostics.update(decoded.diagnostics)
-            if decode_incomplete_line is None:
-                decode_incomplete_line = line_number
-        if decoded.views:
-            findings.extend(
-                _decoded_provider_findings(
-                    decoded.views,
-                    line_content=line_content,
-                    line_number=line_number,
-                    rel_path=rel_path,
-                    provider_values=provider_values,
-                    raw_findings=findings[line_finding_start:],
-                )
+        if (
+            decode_candidates_left > 0
+            or "secret_decode_candidate_count_limit" not in decode_diagnostics
+        ):
+            decoded = decode_provider_views(
+                line_content,
+                provider_prefixes=_DECODE_PROVIDER_PREFIXES,
+                include_record_escapes=True,
+                max_candidates=min(128, decode_candidates_left),
+                max_decoded_bytes=min(65_536, decode_bytes_left),
             )
+            decode_candidates_left = max(
+                0, decode_candidates_left - decoded.candidates_checked
+            )
+            decode_bytes_left = max(0, decode_bytes_left - decoded.decoded_bytes)
+            if not decoded.complete:
+                decode_diagnostics.update(decoded.diagnostics)
+                if decode_incomplete_line is None:
+                    decode_incomplete_line = line_number
+            if decoded.views:
+                findings.extend(
+                    _decoded_provider_findings(
+                        decoded.views,
+                        line_content=line_content,
+                        line_number=line_number,
+                        rel_path=rel_path,
+                        provider_values=provider_values,
+                        raw_findings=findings[line_finding_start:],
+                    )
+                )
             structured_decoded, issues = _decoded_secret_record_findings(
                 decoded.views,
                 line_number=line_number,
@@ -5499,6 +5536,7 @@ def scan_ctx(
                 approved_structural_spans=approved_structural_spans.get(
                     line_number, ()
                 ),
+                theme_context=theme_context,
                 structural_contexts=structural_context_spans.get(line_number, ()),
                 rel_name=rel_name,
                 file_lines=file_lines,
@@ -5692,7 +5730,10 @@ def scan_ctx(
                 )
         if not line_provider_only and config_credential_file:
             for key, start, end, _value in _config_credential_candidates(
-                line_content, message_catalog=message_catalog
+                line_content,
+                theme_context=theme_context,
+                message_catalog=message_catalog,
+                line_number=line_number,
             ):
                 if _credential_span_overlaps(
                     findings[line_finding_start:], start, end, "config_credential"

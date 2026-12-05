@@ -192,6 +192,11 @@ class ProviderConfigId(enum.StrEnum):
     [MOCK] Tenable Cloud
     """
 
+    CHAT_ANTHROPIC_CLAUDE = "chat_anthropic_claude"
+    """
+    Claude Enterprise
+    """
+
     CHAT_MICROSOFT_COPILOT = "chat_microsoft_copilot"
     """
     Microsoft 365 Copilot
@@ -422,6 +427,16 @@ class ProviderConfigId(enum.StrEnum):
     Secureframe
     """
 
+    IDENTITY_ANTHROPIC_CLAUDE = "identity_anthropic_claude"
+    """
+    Claude Enterprise
+    """
+
+    IDENTITY_ANTHROPIC_PLATFORM = "identity_anthropic_platform"
+    """
+    Claude Console
+    """
+
     IDENTITY_ASHBY = "identity_ashby"
     """
     Ashby Identity
@@ -572,9 +587,19 @@ class ProviderConfigId(enum.StrEnum):
     KnowBe4 Security Awareness Training (KSAT)
     """
 
+    SECURITY_AWARENESS_MIMECAST_CLOUD_GATEWAY = "securityawareness_mimecast_cloud_gateway"
+    """
+    Mimecast Cloud Gateway
+    """
+
     SIEM_AMAZON_SECURITY_LAKE = "siem_amazon_security_lake"
     """
     Amazon Security Lake
+    """
+
+    SIEM_ARTEMIS = "siem_artemis"
+    """
+    Artemis Security AI SIEM
     """
 
     SIEM_CROWDSTRIKE = "siem_crowdstrike"
@@ -600,6 +625,11 @@ class ProviderConfigId(enum.StrEnum):
     SIEM_GOOGLE_SECURITY_OPERATIONS = "siem_google_security_operations"
     """
     Google Security Operations
+    """
+
+    SIEM_HUNTRESS = "siem_huntress"
+    """
+    Huntress Managed SIEM
     """
 
     SIEM_MOCK = "siem_mock_siem"
@@ -1051,6 +1081,7 @@ class ProviderConfigId(enum.StrEnum):
         assets_tanium_cloud_mock: typing.Callable[[], T_Result],
         assets_tenable_cloud: typing.Callable[[], T_Result],
         assets_tenable_cloud_mock: typing.Callable[[], T_Result],
+        chat_anthropic_claude: typing.Callable[[], T_Result],
         chat_microsoft_copilot: typing.Callable[[], T_Result],
         chat_microsoft_teams: typing.Callable[[], T_Result],
         chat_open_ai_chat_gpt: typing.Callable[[], T_Result],
@@ -1097,6 +1128,8 @@ class ProviderConfigId(enum.StrEnum):
         endpointmanagement_ninjaone: typing.Callable[[], T_Result],
         grc_drata: typing.Callable[[], T_Result],
         grc_secureframe: typing.Callable[[], T_Result],
+        identity_anthropic_claude: typing.Callable[[], T_Result],
+        identity_anthropic_platform: typing.Callable[[], T_Result],
         identity_ashby: typing.Callable[[], T_Result],
         identity_aws_iam: typing.Callable[[], T_Result],
         identity_crowd_strike: typing.Callable[[], T_Result],
@@ -1127,12 +1160,15 @@ class ProviderConfigId(enum.StrEnum):
         notifications_slack: typing.Callable[[], T_Result],
         notifications_teams: typing.Callable[[], T_Result],
         security_awareness_know_be_4: typing.Callable[[], T_Result],
+        security_awareness_mimecast_cloud_gateway: typing.Callable[[], T_Result],
         siem_amazon_security_lake: typing.Callable[[], T_Result],
+        siem_artemis: typing.Callable[[], T_Result],
         siem_crowdstrike: typing.Callable[[], T_Result],
         siem_datadog: typing.Callable[[], T_Result],
         siem_elasticsearch: typing.Callable[[], T_Result],
         siem_google_chronicle: typing.Callable[[], T_Result],
         siem_google_security_operations: typing.Callable[[], T_Result],
+        siem_huntress: typing.Callable[[], T_Result],
         siem_mock: typing.Callable[[], T_Result],
         siem_open_search: typing.Callable[[], T_Result],
         siem_panther: typing.Callable[[], T_Result],
@@ -1287,6 +1323,8 @@ class ProviderConfigId(enum.StrEnum):
             return assets_tenable_cloud()
         if self is ProviderConfigId.ASSETS_TENABLE_CLOUD_MOCK:
             return assets_tenable_cloud_mock()
+        if self is ProviderConfigId.CHAT_ANTHROPIC_CLAUDE:
+            return chat_anthropic_claude()
         if self is ProviderConfigId.CHAT_MICROSOFT_COPILOT:
             return chat_microsoft_copilot()
         if self is ProviderConfigId.CHAT_MICROSOFT_TEAMS:
@@ -1379,6 +1417,10 @@ class ProviderConfigId(enum.StrEnum):
             return grc_drata()
         if self is ProviderConfigId.GRC_SECUREFRAME:
             return grc_secureframe()
+        if self is ProviderConfigId.IDENTITY_ANTHROPIC_CLAUDE:
+            return identity_anthropic_claude()
+        if self is ProviderConfigId.IDENTITY_ANTHROPIC_PLATFORM:
+            return identity_anthropic_platform()
         if self is ProviderConfigId.IDENTITY_ASHBY:
             return identity_ashby()
         if self is ProviderConfigId.IDENTITY_AWS_IAM:
@@ -1439,8 +1481,12 @@ class ProviderConfigId(enum.StrEnum):
             return notifications_teams()
         if self is ProviderConfigId.SECURITY_AWARENESS_KNOW_BE_4:
             return security_awareness_know_be_4()
+        if self is ProviderConfigId.SECURITY_AWARENESS_MIMECAST_CLOUD_GATEWAY:
+            return security_awareness_mimecast_cloud_gateway()
         if self is ProviderConfigId.SIEM_AMAZON_SECURITY_LAKE:
             return siem_amazon_security_lake()
+        if self is ProviderConfigId.SIEM_ARTEMIS:
+            return siem_artemis()
         if self is ProviderConfigId.SIEM_CROWDSTRIKE:
             return siem_crowdstrike()
         if self is ProviderConfigId.SIEM_DATADOG:
@@ -1451,6 +1497,8 @@ class ProviderConfigId(enum.StrEnum):
             return siem_google_chronicle()
         if self is ProviderConfigId.SIEM_GOOGLE_SECURITY_OPERATIONS:
             return siem_google_security_operations()
+        if self is ProviderConfigId.SIEM_HUNTRESS:
+            return siem_huntress()
         if self is ProviderConfigId.SIEM_MOCK:
             return siem_mock()
         if self is ProviderConfigId.SIEM_OPEN_SEARCH:

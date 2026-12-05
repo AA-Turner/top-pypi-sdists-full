@@ -356,6 +356,10 @@ class TemplateApply(BaseModel):
     template: str
 
 
+class ProjectRename(BaseModel):
+    name: str  # the display name; empty: back to the id
+
+
 @dataclass
 class Ctx:
     """One loaded project: its workspace and its agent."""
@@ -3038,6 +3042,21 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
         ctx = await hub.get(project)
         return {"id": project, "name": ctx.ws.project.name, "nodes": sorted(p.stem for p in ctx.ws.project.node_files())}
 
+    @app.patch("/api/projects/{project}", dependencies=[Depends(_origin)])
+    async def project_rename(project: str, body: ProjectRename) -> dict[str, Any]:
+        """Rename the project: its display name, which lists, the app bar and
+        mail show. Its id (its folder and URL) stays, and so do its links,
+        sharing, group and outputs. Anyone who can edit it; the change is a
+        save in its code history (``exuvia.json``)."""
+        await asyncio.to_thread(require, project, "editor")
+        ctx = await hub.get(project)
+        try:
+            await asyncio.to_thread(ctx.ws.set_settings, name=body.name)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        await asyncio.to_thread(note_use, project, "editor")
+        return {"id": project, "name": ctx.ws.project.name}
+
     @app.delete("/api/projects/{project}")
     async def project_delete(project: str) -> dict[str, Any]:
         require(project, "owner")
@@ -3133,7 +3152,7 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
 
     _sharing_routes(app, hub, require, sharing_store)
     _group_routes(app, hub, require, role_on)
-    _app_routes(app, hub, require, apps_cfg)
+    _app_routes(app, hub, require, apps_cfg, require_admin)
 
     # The UI: the hub's home page at / (list, create, delete and open
     # projects, through /api/projects) and the workbench, one per project, at
@@ -3250,10 +3269,13 @@ class AppNameReq(BaseModel):
     view: str = Field(min_length=1, max_length=100)
 
 
-def _app_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], cfg: AppsConfig | None) -> None:
+def _app_routes(
+    app: FastAPI, hub: Any, require: Callable[[str, str], str], cfg: AppsConfig | None, require_admin: Callable[[], None],
+) -> None:
     """``/api/projects/{project}/apps``: the names that open the project's
     views at hostnames of their own (apphosts.py). Anyone who can open the
-    project reads them; its owner (or an admin) sets and removes them."""
+    project reads them; its owner (or an admin) sets and removes them.
+    ``/api/admin/apps`` lists every one on the hub, for the admin page."""
 
     def answer(project: str, role: str) -> dict[str, Any]:
         rows = hub.apps.of_project(project) if cfg is not None else []
@@ -3268,6 +3290,41 @@ def _app_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], cfg:
         if cfg is None:
             raise HTTPException(404, "app addresses aren't set up on this hub: see EXUVIA_APPS_DOMAIN")
         return cfg
+
+    @app.get("/api/admin/apps")
+    def admin_apps() -> dict[str, Any]:
+        """Every app address on the hub (admins only): the project and view
+        each opens, who made it, and ``missing`` when that view (or project)
+        is gone, so the address shows nothing. Listed even without
+        EXUVIA_APPS_DOMAIN, with ``url`` null: names kept from when it was set."""
+        require_admin()
+        views: dict[str, set[str] | None] = {}  # project -> its views; None: no such project
+
+        def views_of(pid: str) -> set[str] | None:
+            if pid not in views:
+                views[pid] = set(hub.view_names(pid)) if hub.exists(pid) else None
+            return views[pid]
+
+        def person(uid: str | None) -> dict[str, Any] | None:
+            if uid is None:
+                return None
+            user = hub.users.get(uid) if hub.users is not None else None
+            return {"id": uid, "name": user.name if user else uid}
+
+        out = []
+        for r in hub.apps.all():
+            have = views_of(r["project"])
+            out.append({
+                "name": r["name"],
+                "url": cfg.url(r["name"]) if cfg is not None else None,
+                "project": r["project"],
+                "project_name": hub.project_name(r["project"]) if have is not None else None,
+                "view": r["view"],
+                "missing": have is None or r["view"] not in have,
+                "created_at": r["created_at"],
+                "created_by": person(r["created_by"]),
+            })
+        return {"domain": cfg.domain if cfg is not None else None, "apps": out}
 
     @app.get("/api/projects/{project}/apps")
     def apps_get(project: str) -> dict[str, Any]:

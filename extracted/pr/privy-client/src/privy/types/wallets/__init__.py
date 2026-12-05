@@ -9,12 +9,16 @@ from .tmmf_currency import TmmfCurrency as TmmfCurrency
 from .tmmf_position import TmmfPosition as TmmfPosition
 from .tmmf_provider import TmmfProvider as TmmfProvider
 from .failure_reason import FailureReason as FailureReason
+from .tmmf_order_fee import TmmfOrderFee as TmmfOrderFee
 from .payout_response import PayoutResponse as PayoutResponse
+from .tmmf_fund_yield import TmmfFundYield as TmmfFundYield
 from .tmmf_order_type import TmmfOrderType as TmmfOrderType
+from .tmmf_trade_terms import TmmfTradeTerms as TmmfTradeTerms
 from .action_get_params import ActionGetParams as ActionGetParams
 from .swap_quote_params import SwapQuoteParams as SwapQuoteParams
 from .aave_vault_details import AaveVaultDetails as AaveVaultDetails
 from .balance_get_params import BalanceGetParams as BalanceGetParams
+from .tmmf_fund_response import TmmfFundResponse as TmmfFundResponse
 from .tmmf_user_response import TmmfUserResponse as TmmfUserResponse
 from .veda_vault_details import VedaVaultDetails as VedaVaultDetails
 from .wallet_action_step import WalletActionStep as WalletActionStep
@@ -28,6 +32,7 @@ from .morpho_vault_details import MorphoVaultDetails as MorphoVaultDetails
 from .swap_action_response import SwapActionResponse as SwapActionResponse
 from .tmmf_wallet_response import TmmfWalletResponse as TmmfWalletResponse
 from .wallet_action_status import WalletActionStatus as WalletActionStatus
+from .tmmf_fund_trade_terms import TmmfFundTradeTerms as TmmfFundTradeTerms
 from .wallet_action_include import WalletActionInclude as WalletActionInclude
 from .earn_position_apy_type import EarnPositionApyType as EarnPositionApyType
 from .ethereum_earn_provider import EthereumEarnProvider as EthereumEarnProvider
@@ -35,6 +40,7 @@ from .tmmf_position_response import TmmfPositionResponse as TmmfPositionResponse
 from .tmmf_user_registration import TmmfUserRegistration as TmmfUserRegistration
 from .transaction_get_params import TransactionGetParams as TransactionGetParams
 from .wallet_action_response import WalletActionResponse as WalletActionResponse
+from .tmmf_market_trade_terms import TmmfMarketTradeTerms as TmmfMarketTradeTerms
 from .tmmf_registration_status import TmmfRegistrationStatus as TmmfRegistrationStatus
 from .transaction_get_response import TransactionGetResponse as TransactionGetResponse
 from .transfer_action_response import TransferActionResponse as TransferActionResponse
@@ -65,14 +71,8 @@ from .evm_user_operation_entrypoint_version import (
     EvmUserOperationEntrypointVersion as EvmUserOperationEntrypointVersion,
 )
 from .evm_user_operation_wallet_action_step import EvmUserOperationWalletActionStep as EvmUserOperationWalletActionStep
-from .wisdom_tree_settlement_received_amount import (
-    WisdomTreeSettlementReceivedAmount as WisdomTreeSettlementReceivedAmount,
-)
 from .external_transaction_wallet_action_step import (
     ExternalTransactionWalletActionStep as ExternalTransactionWalletActionStep,
-)
-from .wisdom_tree_settlement_requested_amount import (
-    WisdomTreeSettlementRequestedAmount as WisdomTreeSettlementRequestedAmount,
 )
 from .custodian_transaction_wallet_action_step import (
     CustodianTransactionWalletActionStep as CustodianTransactionWalletActionStep,

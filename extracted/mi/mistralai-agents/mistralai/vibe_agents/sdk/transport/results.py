@@ -13,7 +13,12 @@ from mistralai.vibe.harness.app_server.session import (
     MessageHistoryEntry,
     TextContentBlock,
     ToolCallHistoryEntry,
+    ToolResultHistoryEntry,
 )
+
+# The code of the result a session adds for a tool call it showed while the model wrote it, when the
+# call never ran: the model call that started it failed or was retried, or the turn ended first.
+TOOL_CALL_CANCELLED_CODE = "tool_call_cancelled"
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,6 +34,9 @@ class ToolCall:
     (``invalid_tool_call``: arguments that are not valid JSON or that the schema rejects, an unknown
     tool, ``wait`` beside other calls), or, inside ``run_typescript``, its arguments did not match the
     tool's input schema or the program's time budget stopped it before it started.
+    A call shown while the model wrote it that never ran is not listed: a session that shows tool calls
+    while the model writes them adds one, then gives it a ``ToolResultEntry`` with ``is_error`` ``True``
+    when the model call fails or is retried, or the turn ends, first.
     ``arguments`` is the call's arguments: in ``Completed.tool_calls``, the ones a ``pre_tool_call`` hook
     set, else the model's; in a hook's ``tool_calls``, the model's. Arguments that are not valid JSON are
     the raw string, and a session of a deployed agent may report any JSON value.
@@ -53,7 +61,9 @@ def turn_text(
     reads an assistant message, which is an earlier model call's text or the rejected reply: its
     text is the hook's reason from its output, or ``None`` when that reason is empty. A turn whose
     last reply was cut off at the output limit has that reply as its output; when the cut came
-    before any text, its text is ``None``, never an earlier model call's text.
+    before any text, its text is ``None``, never an earlier model call's text. A completed turn's
+    text is its last reply's only: a turn that ended with an empty reply, after a tool call or
+    after text of an earlier model call, has ``None``.
     """
     if termination is not None and isinstance(termination.output, list):
         try:
@@ -69,20 +79,33 @@ def turn_text(
         "output_limit",
     ):
         return None
+    completed = isinstance(termination, CompletedTermination)
     for entry in reversed(entries):
+        if completed and isinstance(entry, ToolCallHistoryEntry | ToolResultHistoryEntry):
+            return None  # The last reply came after this tool step and had no text.
         if isinstance(entry, MessageHistoryEntry) and entry.role == "assistant":
             text = "".join(block.text for block in entry.content if isinstance(block, TextContentBlock))
-            if text:
-                return text
+            if text or completed:
+                return text or None
     return None
 
 
 def turn_tool_calls(entries: Sequence[HistoryEntry]) -> tuple[ToolCall, ...]:
-    """A turn's own tool calls, in history order."""
+    """A turn's own tool calls, in history order, without the calls the model never finished."""
+    # A provider may reuse a call ID, so a cancelled result drops only the call entry it names.
+    cancelled = {
+        entry.error.details["call_entry_id"]
+        for entry in entries
+        if isinstance(entry, ToolResultHistoryEntry)
+        and entry.error is not None
+        and entry.error.code == TOOL_CALL_CANCELLED_CODE
+        and isinstance(entry.error.details, dict)
+        and isinstance(entry.error.details.get("call_entry_id"), str)
+    }
     return tuple(
         ToolCall(name=entry.name, arguments=entry.arguments)
         for entry in entries
-        if isinstance(entry, ToolCallHistoryEntry)
+        if isinstance(entry, ToolCallHistoryEntry) and entry.id not in cancelled
     )
 
 

@@ -894,6 +894,20 @@ impl Render for Tag {
                         }
                     } else if !target.is_none() {
                         let python_context = context.django_context(py)?;
+                        let expression = group
+                            .expression
+                            .get_or_try_init(py, || {
+                                let key = group.lookup.as_deref().unwrap_or_default().join(".");
+                                py.import("django.template.base")?
+                                    .getattr("Parser")?
+                                    .call1((PyList::empty(py),))?
+                                    .call_method1(
+                                        "compile_filter",
+                                        (format!("{}.{key}", group.asvar),),
+                                    )
+                                    .map(Bound::unbind)
+                            })?
+                            .bind(py);
                         let kwargs = PyDict::new(py);
                         kwargs.set_item("ignore_failures", true)?;
                         let grouped_result = GROUPED_RESULT.import(
@@ -906,7 +920,7 @@ impl Render for Tag {
                         for item in target.try_iter()? {
                             let item = item?;
                             python_context.set_item(&group.asvar, &item)?;
-                            let key = group.expression.bind(py).call_method(
+                            let key = expression.call_method(
                                 "resolve",
                                 (&python_context,),
                                 Some(&kwargs),
@@ -1000,15 +1014,17 @@ impl Render for Tag {
             }
             Self::Verbatim(nodes) => nodes.render(py, template, context)?,
             Self::Debug => {
-                let values = context.as_dict(py)?;
-                for name in ["True", "False", "None"] {
-                    if values.contains(name)? {
-                        values.del_item(name)?;
+                // Django prints each layer of the context, newest first.
+                let ctx = match &context.formatting_context {
+                    Some(live) => live.bind(py).clone(),
+                    None => {
+                        let ctx = DJANGO_CONTEXT
+                            .import(py, "django.template.context", "Context")?
+                            .call0()?;
+                        ctx.setattr("dicts", PyList::new(py, context.layer_dicts(py)?)?)?;
+                        ctx
                     }
-                }
-                let ctx = DJANGO_CONTEXT
-                    .import(py, "django.template.context", "Context")?
-                    .call1((values,))?;
+                };
                 Cow::Owned(
                     DEBUG_NODE
                         .import(py, "django.template.defaulttags", "DebugNode")?
@@ -2377,14 +2393,14 @@ impl Render for Lorem {
                     (val, false) if val < 0 => 0,
                     (val, _) => usize::try_from(val).unwrap_or(usize::MAX),
                 };
-                words(final_count, self.common)
+                words(py, final_count, self.common)?
             }
             LoremMethod::Paragraphs | LoremMethod::Blocks => {
                 if val <= 0 {
                     return Ok(Cow::Borrowed(""));
                 }
                 let count = usize::try_from(val).unwrap_or(usize::MAX);
-                let paras = paragraphs(count, self.common);
+                let paras = paragraphs(py, count, self.common)?;
                 if matches!(self.method, LoremMethod::Paragraphs) {
                     paras
                         .into_iter()

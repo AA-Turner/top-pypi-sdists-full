@@ -9,13 +9,14 @@ use dora_node_api::dora_core::config::{DataId, NodeId};
 use dora_node_api::merged::{MergeExternalSend, MergedEvent};
 use dora_node_api::{DataflowId, DoraNode, EventStream, TryRecvError, init_tracing};
 use dora_operator_api_python::{
-    DelayedCleanup, NodeCleanupHandle, PyEvent, datetime_module, pydict_to_metadata,
+    DelayedCleanup, ExternalEvent, NodeCleanupHandle, PyEvent, datetime_module, pydict_to_metadata,
 };
 use dora_ros2_bridge_python::Ros2Subscription;
 use eyre::{Context, ContextCompat};
 
 use futures::future::{Either, select};
-use futures::{Stream, StreamExt};
+use futures::stream::Peekable;
+use futures::{FutureExt, Stream, StreamExt};
 use futures_timer::Delay;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict};
@@ -258,6 +259,9 @@ impl Node {
     ///     print(event)
     /// ```
     ///
+    /// While another receive (such as a pending `recv_async`) holds the event
+    /// stream, this reports an empty list instead of waiting for it.
+    ///
     /// :rtype: list[dict]
     #[allow(clippy::should_implement_trait)]
     pub fn drain(&self, py: Python) -> PyResult<Vec<Py<PyDict>>> {
@@ -294,9 +298,12 @@ impl Node {
     ///     print(event)
     /// ```
     ///
+    /// While another receive (such as a pending `recv_async`) holds the event
+    /// stream, this reports `None` instead of waiting for it.
+    ///
     /// :rtype: dict
     #[allow(clippy::should_implement_trait)]
-    pub fn try_recv(&mut self, py: Python) -> Option<Py<PyDict>> {
+    pub fn try_recv(&self, py: Python) -> Option<Py<PyDict>> {
         // Release pools other nodes freed before yielding the next event.
         // Compiles away entirely without the `tensor-pool` feature.
         self.process_pending_tensor_pool_frees(py);
@@ -307,6 +314,9 @@ impl Node {
     }
 
     /// Check if there are any buffered events in the event stream.
+    ///
+    /// While another receive (such as a pending `recv_async`) holds the event
+    /// stream, this reports `True` instead of waiting for it.
     ///
     /// :rtype: bool
     #[allow(clippy::should_implement_trait)]
@@ -401,6 +411,10 @@ impl Node {
     /// node.send_output("string", b"string", {"open_telemetry_context": "7632e76"})
     /// ```
     ///
+    /// Sending 4 KiB or more of data releases the GIL, so other Python
+    /// threads keep running while it copies ``data``. Don't change ``data``
+    /// from another thread until ``send_output`` returns.
+    ///
     /// :type output_id: str
     /// :type data: pyarrow.Array
     /// :type metadata: dict, optional
@@ -474,14 +488,14 @@ impl Node {
         output_id: String,
         data_length: usize,
         metadata: Option<Bound<'_, PyDict>>,
-        _py: Python,
+        py: Python,
     ) -> eyre::Result<SampleHandler> {
         let parameters = pydict_to_metadata(metadata)?;
         let data_id = parse_output_id(&output_id)?;
-        if !self.node.get_mut().validate_output(&data_id) {
+        if !self.node.run(py, |node| node.validate_output(&data_id)) {
             eyre::bail!("Output `{data_id}` not in node's output list.")
         }
-        SampleHandler::new(data_length, data_id, parameters, self.node.clone())
+        SampleHandler::new(data_length, data_id, parameters, self.node.clone(), py)
     }
 
     /// Send a service request, automatically injecting a ``request_id`` into
@@ -588,11 +602,12 @@ impl Node {
         message: &str,
         target: Option<&str>,
         fields: Option<std::collections::HashMap<String, String>>,
+        py: Python<'_>,
     ) {
         let ordered = fields.map(|f| f.into_iter().collect::<std::collections::BTreeMap<_, _>>());
-        self.node
-            .get_mut()
-            .log_with_fields(level, message, target, ordered.as_ref());
+        self.node.run(py, |node| {
+            node.log_with_fields(level, message, target, ordered.as_ref())
+        });
     }
 
     /// Log an error message.
@@ -602,8 +617,8 @@ impl Node {
     /// :param message: The log message
     /// :type message: str
     /// :rtype: None
-    pub fn log_error(&self, message: &str) {
-        self.node.get_mut().log_error(message);
+    pub fn log_error(&self, message: &str, py: Python<'_>) {
+        self.node.run(py, |node| node.log_error(message));
     }
 
     /// Log a warning message.
@@ -613,8 +628,8 @@ impl Node {
     /// :param message: The log message
     /// :type message: str
     /// :rtype: None
-    pub fn log_warn(&self, message: &str) {
-        self.node.get_mut().log_warn(message);
+    pub fn log_warn(&self, message: &str, py: Python<'_>) {
+        self.node.run(py, |node| node.log_warn(message));
     }
 
     /// Log an info message.
@@ -624,8 +639,8 @@ impl Node {
     /// :param message: The log message
     /// :type message: str
     /// :rtype: None
-    pub fn log_info(&self, message: &str) {
-        self.node.get_mut().log_info(message);
+    pub fn log_info(&self, message: &str, py: Python<'_>) {
+        self.node.run(py, |node| node.log_info(message));
     }
 
     /// Log a debug message.
@@ -635,8 +650,8 @@ impl Node {
     /// :param message: The log message
     /// :type message: str
     /// :rtype: None
-    pub fn log_debug(&self, message: &str) {
-        self.node.get_mut().log_debug(message);
+    pub fn log_debug(&self, message: &str, py: Python<'_>) {
+        self.node.run(py, |node| node.log_debug(message));
     }
 
     /// Log a trace message.
@@ -646,27 +661,33 @@ impl Node {
     /// :param message: The log message
     /// :type message: str
     /// :rtype: None
-    pub fn log_trace(&self, message: &str) {
-        self.node.get_mut().log_trace(message);
+    pub fn log_trace(&self, message: &str, py: Python<'_>) {
+        self.node.run(py, |node| node.log_trace(message));
     }
 
     /// Returns the full dataflow descriptor that this node is part of.
     ///
-    /// This method returns the parsed dataflow YAML file.
+    /// This method returns the parsed dataflow YAML file. Its `$VAR`
+    /// references are already expanded, and an `env` string's `$` is
+    /// exactly what was in the YAML (or the expanded `$VAR` value) — not
+    /// the `$$` form dora uses internally when the same descriptor crosses
+    /// a dora-to-dora wire hop.
     ///
     /// :rtype: dict
     pub fn dataflow_descriptor(&self, py: Python) -> eyre::Result<Py<PyAny>> {
-        Ok(
-            pythonize::pythonize(py, &self.node.get_mut().dataflow_descriptor()?)
-                .map(|x| x.unbind())?,
-        )
+        let descriptor = self
+            .node
+            .run(py, |node| node.dataflow_descriptor().cloned())?;
+        let display = dora_message::descriptor::descriptor_for_display(&descriptor)?;
+        Ok(pythonize::pythonize(py, &display).map(|x| x.unbind())?)
     }
 
     /// Returns the node configuration.
     ///
     /// :rtype: dict
     pub fn node_config(&self, py: Python) -> eyre::Result<Py<PyAny>> {
-        Ok(pythonize::pythonize(py, &self.node.get_mut().node_config()).map(|x| x.unbind())?)
+        let config = self.node.run(py, |node| node.node_config().clone());
+        Ok(pythonize::pythonize(py, &config).map(|x| x.unbind())?)
     }
 
     /// Returns the dataflow id.
@@ -703,7 +724,9 @@ impl Node {
         name: Option<String>,
         py: Python,
     ) -> eyre::Result<Py<PyAny>> {
-        self.with_pool(|pool| pool.register_tensor_pool(tensor_info, device, machine, name, py))
+        self.with_pool(py, |pool| {
+            pool.register_tensor_pool(tensor_info, device, machine, name, py)
+        })
     }
 
     /// Write tensor data into an existing tensor pool.
@@ -721,7 +744,9 @@ impl Node {
         tensor_info: &Bound<'_, PyDict>,
         py: Python,
     ) -> eyre::Result<()> {
-        self.with_pool(|pool| pool.write_tensor_pool(tensor_pool_id, tensor_info, py))
+        self.with_pool(py, |pool| {
+            pool.write_tensor_pool(tensor_pool_id, tensor_info, py)
+        })
     }
 
     /// Read tensor metadata from a tensor pool (zero-copy).
@@ -737,7 +762,7 @@ impl Node {
         tensor_pool_id: Py<PyAny>,
         py: Python,
     ) -> eyre::Result<Py<PyAny>> {
-        self.with_pool(|pool| pool.read_tensor_pool(tensor_pool_id, py))
+        self.with_pool(py, |pool| pool.read_tensor_pool(tensor_pool_id, py))
     }
 
     /// Free a tensor pool, releasing it for every node that touched it.
@@ -749,7 +774,7 @@ impl Node {
     #[cfg(feature = "tensor-pool")]
     #[pyo3(signature = (tensor_pool_id))]
     pub fn free_tensor_pool(&self, tensor_pool_id: Py<PyAny>, py: Python) -> eyre::Result<()> {
-        self.with_pool(|pool| pool.free_tensor_pool(tensor_pool_id, py))
+        self.with_pool(py, |pool| pool.free_tensor_pool(tensor_pool_id, py))
     }
 
     /// Store an opaque value in the daemon's dataflow-scoped extension table.
@@ -771,14 +796,15 @@ impl Node {
     /// :type value: bytes
     /// :rtype: None
     pub fn extension_store(
-        &mut self,
+        &self,
         namespace: String,
         key: String,
         value: &Bound<'_, PyBytes>,
     ) -> eyre::Result<()> {
+        let py = value.py();
+        let value = value.as_bytes().to_vec();
         self.node
-            .get_mut()
-            .extension_store(namespace, key, value.as_bytes().to_vec())
+            .run(py, |node| node.extension_store(namespace, key, value))
     }
 
     /// Read an opaque value back, returning ``None`` if the key is absent.
@@ -792,13 +818,15 @@ impl Node {
     /// :rtype: bytes | None
     #[pyo3(signature = (namespace, key, remove=false))]
     pub fn extension_load(
-        &mut self,
+        &self,
         namespace: String,
         key: String,
         remove: bool,
         py: Python<'_>,
     ) -> eyre::Result<Option<Py<PyBytes>>> {
-        let value = self.node.get_mut().extension_load(namespace, key, remove)?;
+        let value = self
+            .node
+            .run(py, |node| node.extension_load(namespace, key, remove))?;
         Ok(value.map(|bytes| PyBytes::new(py, &bytes).unbind()))
     }
 
@@ -809,8 +837,14 @@ impl Node {
     /// :type namespace: str
     /// :type key: str
     /// :rtype: None
-    pub fn extension_drop(&mut self, namespace: String, key: String) -> eyre::Result<()> {
-        self.node.get_mut().extension_drop(namespace, key)
+    pub fn extension_drop(
+        &self,
+        namespace: String,
+        key: String,
+        py: Python<'_>,
+    ) -> eyre::Result<()> {
+        self.node
+            .run(py, |node| node.extension_drop(namespace, key))
     }
 
     /// Take the keys in ``namespace`` that have been dropped since the last
@@ -830,8 +864,8 @@ impl Node {
     /// Nodes can use this to decide whether to restore saved state or start fresh.
     ///
     /// :rtype: bool
-    pub fn is_restart(&self) -> bool {
-        self.node.get_mut().is_restart()
+    pub fn is_restart(&self, py: Python<'_>) -> bool {
+        self.node.run(py, |node| node.is_restart())
     }
 
     /// Returns how many times this node has been restarted.
@@ -839,8 +873,8 @@ impl Node {
     /// Returns 0 on the first run, 1 after the first restart, etc.
     ///
     /// :rtype: int
-    pub fn restart_count(&self) -> u32 {
-        self.node.get_mut().restart_count()
+    pub fn restart_count(&self, py: Python<'_>) -> u32 {
+        self.node.run(py, |node| node.restart_count())
     }
 
     /// Returns the current timestamp from the node's Hybrid Logical Clock
@@ -857,17 +891,13 @@ impl Node {
     /// the underlying HLC distinguishes them. For strict ordering use
     /// the Rust API (``DoraNode::timestamp() -> uhlc::Timestamp``).
     ///
-    /// **Threading** — like every other ``Node`` method, this acquires
-    /// the node's internal mutex via ``try_lock`` and will panic if
-    /// another thread is mid-call into the same ``Node`` instance. The
-    /// Python GIL serialises in-process calls, so this is only
-    /// reachable if a caller releases the GIL (e.g. via
-    /// ``allow_threads``) and another thread re-enters the same Node.
-    /// Don't do that.
+    /// **Threading** — this locks the node, so it waits while another
+    /// thread uses the same ``Node`` (for example while that thread sends
+    /// an output, which runs without the GIL).
     ///
     /// :rtype: datetime.datetime
     pub fn timestamp(&self, py: Python) -> eyre::Result<Py<PyAny>> {
-        let ts = self.node.get_mut().timestamp();
+        let ts = self.node.run(py, |node| node.timestamp());
         let system_time = ts.get_time().to_system_time();
         let duration_since_epoch = system_time
             .duration_since(std::time::UNIX_EPOCH)
@@ -885,13 +915,24 @@ impl Node {
     /// Merge an external event stream with dora main loop.
     /// This currently only work with ROS2.
     ///
+    /// Events from the subscription arrive with ``kind`` set to
+    /// ``"external"`` and ``id`` set to the given ``id``, or to the
+    /// subscription's ROS2 topic name (e.g. ``"/turtle1/pose"``) when no
+    /// ``id`` is given. Call this once per subscription to handle several
+    /// topics in one node, and use ``event["id"]`` to tell them apart.
+    ///
     /// :type subscription: dora.Ros2Subscription
+    /// :type id: str, optional
     /// :rtype: None
+    #[pyo3(signature = (subscription, id=None))]
     pub fn merge_external_events(
         &self,
         py: Python,
         subscription: &mut Ros2Subscription,
+        id: Option<String>,
     ) -> eyre::Result<()> {
+        // Validate before `into_stream`, which consumes the subscription.
+        let id = external_event_id(id, subscription.topic_name())?;
         let subscription = subscription.into_stream()?;
         let stream = futures::stream::poll_fn(move |cx| {
             let s = subscription.as_stream().map(|item| {
@@ -910,23 +951,7 @@ impl Node {
             s.poll_next_unpin(cx)
         });
 
-        // Release the GIL while blocking on the node's event mutex. Holding the
-        // GIL across `blocking_lock()` can deadlock against a suspended
-        // `recv_async` task that holds the same lock (`inner.lock().await`) and
-        // needs the GIL to make progress (dora-rs/dora#2027). Clone the `Arc` so
-        // the closure doesn't capture `&self` (keeping the `Ungil` bound clean).
-        let inner = self.events.inner.clone();
-        py.detach(move || {
-            // take out the event stream and temporarily replace it with a dummy
-            let mut guard = inner.blocking_lock();
-            let events = std::mem::replace(
-                &mut *guard,
-                EventsInner::Merged(Box::new(futures::stream::empty())),
-            );
-            // update the stream with the merged one
-            *guard = EventsInner::Merged(events.merge_external_send(Box::pin(stream)));
-        });
-
+        self.merge_external_stream(py, stream, id);
         Ok(())
     }
 }
@@ -951,6 +976,22 @@ impl Node {
              which only became part of the stable C API in 3.11. \
              Upgrade Python or use send_output() instead (1 copy)."
         )))
+    }
+}
+
+/// Resolve the `id` external events are tagged with: the caller's `id` if
+/// given, otherwise the subscription's topic name. An empty id is rejected,
+/// since it could not be told apart from a missing one in Python.
+fn external_event_id(id: Option<String>, topic_name: &str) -> eyre::Result<Arc<str>> {
+    match id {
+        Some(id) if id.is_empty() => {
+            let err = pyo3::exceptions::PyValueError::new_err(
+                "`id` must not be empty; omit it to use the topic name",
+            );
+            Err(err.into())
+        }
+        Some(id) => Ok(id.into()),
+        None => Ok(topic_name.into()),
     }
 }
 
@@ -981,9 +1022,9 @@ struct Events {
 async fn recv_merged_with_timeout<S>(
     events: &mut S,
     timeout: Option<Duration>,
-) -> Option<MergedEvent<Py<PyAny>>>
+) -> Option<MergedEvent<ExternalEvent>>
 where
-    S: Stream<Item = MergedEvent<Py<PyAny>>> + Unpin,
+    S: Stream<Item = MergedEvent<ExternalEvent>> + Unpin,
 {
     match timeout {
         Some(timeout) => match select(events.next(), Delay::new(timeout)).await {
@@ -1009,15 +1050,25 @@ impl Events {
         event.map(|event| PyEvent { event })
     }
 
+    /// Lock the stream for a non-blocking call, or `None` while another
+    /// receive holds it.
+    ///
+    /// `recv_async` keeps the lock across its await for the next event, and
+    /// that await can only make progress on the asyncio thread. Blocking on
+    /// the lock there (another task calling `is_empty`, `drain` or
+    /// `try_recv`) would deadlock the event loop for good. A pending receive
+    /// owns whatever arrives next, so to these calls the stream is empty.
+    fn try_lock_inner(&self) -> Option<tokio::sync::MutexGuard<'_, EventsInner>> {
+        self.inner.try_lock().ok()
+    }
+
     fn try_recv(&self) -> Result<PyEvent, TryRecvError> {
-        let mut inner = self.inner.blocking_lock();
+        let Some(mut inner) = self.try_lock_inner() else {
+            return Err(TryRecvError::Empty);
+        };
         let event = match &mut *inner {
             EventsInner::Dora(events) => events.try_recv().map(MergedEvent::Dora),
-            EventsInner::Merged(_events) => {
-                // try_recv is not supported on merged event streams;
-                // return Empty (stream is still open, Closed would be wrong).
-                return Err(TryRecvError::Empty);
-            }
+            EventsInner::Merged(events) => try_next_merged(events),
         };
         event.map(|event| PyEvent { event })
     }
@@ -1038,7 +1089,9 @@ impl Events {
     }
 
     fn drain(&self) -> Option<Vec<PyEvent>> {
-        let mut inner = self.inner.blocking_lock();
+        let Some(mut inner) = self.try_lock_inner() else {
+            return Some(Vec::new());
+        };
         match &mut *inner {
             EventsInner::Dora(events) => events.drain().map(|items| {
                 items
@@ -1047,39 +1100,78 @@ impl Events {
                     .map(|event| PyEvent { event })
                     .collect()
             }),
-            EventsInner::Merged(_events) => {
-                // drain is not supported on merged event streams; return
-                // empty list (stream is still open, None would signal closed).
-                Some(vec![])
+            EventsInner::Merged(events) => {
+                // Same contract as `EventStream::drain`: everything that is
+                // ready now, `Some(vec![])` if nothing is, `None` once the
+                // stream is closed and nothing was buffered.
+                let mut drained = Vec::new();
+                loop {
+                    match try_next_merged(events) {
+                        Ok(event) => drained.push(PyEvent { event }),
+                        Err(TryRecvError::Empty) => break,
+                        Err(TryRecvError::Closed) => {
+                            if drained.is_empty() {
+                                return None;
+                            }
+                            break;
+                        }
+                    }
+                }
+                Some(drained)
             }
         }
     }
 
     fn is_empty(&self) -> bool {
-        let inner = self.inner.blocking_lock();
-        match &*inner {
+        let Some(mut inner) = self.try_lock_inner() else {
+            return true;
+        };
+        match &mut *inner {
             EventsInner::Dora(events) => events.is_empty(),
-            EventsInner::Merged(_events) => {
-                // Cannot determine emptiness of a merged stream; conservatively
-                // return false so callers do not skip a recv() call.
-                false
+            // `peek` keeps the event it looks at buffered in the `Peekable`,
+            // so the next receive still returns it.
+            EventsInner::Merged(events) => {
+                let next = std::pin::Pin::new(events).peek().now_or_never();
+                !matches!(next, Some(Some(_)))
             }
         }
     }
 }
 
+/// Take the next event of a merged stream without blocking, mirroring
+/// `EventStream::try_recv`: `Empty` when nothing is ready yet, `Closed` once
+/// the stream has ended.
+fn try_next_merged(events: &mut MergedStream) -> Result<MergedEvent<ExternalEvent>, TryRecvError> {
+    match events.next().now_or_never() {
+        Some(Some(event)) => Ok(event),
+        Some(None) => Err(TryRecvError::Closed),
+        None => Err(TryRecvError::Empty),
+    }
+}
+
+/// A boxed dora event stream with one or more external streams merged in.
+type BoxedMergedStream = Box<dyn Stream<Item = MergedEvent<ExternalEvent>> + Unpin + Send + Sync>;
+
+/// [`BoxedMergedStream`] made peekable, so that `is_empty` can look at the
+/// next event without consuming it.
+type MergedStream = Peekable<BoxedMergedStream>;
+
+fn merged_stream(stream: BoxedMergedStream) -> MergedStream {
+    stream.peekable()
+}
+
 #[allow(clippy::large_enum_variant)]
 enum EventsInner {
     Dora(EventStream),
-    Merged(Box<dyn Stream<Item = MergedEvent<Py<PyAny>>> + Unpin + Send + Sync>),
+    Merged(MergedStream),
 }
 
-impl<'a> MergeExternalSend<'a, Py<PyAny>> for EventsInner {
-    type Item = MergedEvent<Py<PyAny>>;
+impl<'a> MergeExternalSend<'a, ExternalEvent> for EventsInner {
+    type Item = MergedEvent<ExternalEvent>;
 
     fn merge_external_send(
         self,
-        external_events: impl Stream<Item = Py<PyAny>> + Unpin + Send + Sync + 'a,
+        external_events: impl Stream<Item = ExternalEvent> + Unpin + Send + Sync + 'a,
     ) -> Box<dyn Stream<Item = Self::Item> + Unpin + Send + Sync + 'a> {
         match self {
             EventsInner::Dora(events) => events.merge_external_send(external_events),
@@ -1118,6 +1210,42 @@ impl Node {
         }
     }
 
+    /// Merge `stream` into this node's event loop, tagging every item with
+    /// `id` so that Python can tell merged sources apart (dora-rs/dora#2801).
+    ///
+    /// Merging again keeps the ids of earlier merges: the nested
+    /// `Either` produced by `merge_external_send` is flattened in
+    /// `EventsInner`, but each item already carries its own `id`.
+    fn merge_external_stream(
+        &self,
+        py: Python<'_>,
+        stream: impl Stream<Item = Py<PyAny>> + Send + Sync + 'static,
+        id: Arc<str>,
+    ) {
+        let stream = stream.map(move |value| ExternalEvent {
+            id: id.clone(),
+            value,
+        });
+
+        // Release the GIL while blocking on the node's event mutex. Holding the
+        // GIL across `blocking_lock()` can deadlock against a suspended
+        // `recv_async` task that holds the same lock (`inner.lock().await`) and
+        // needs the GIL to make progress (dora-rs/dora#2027). Clone the `Arc` so
+        // the closure doesn't capture `&self` (keeping the `Ungil` bound clean).
+        let inner = self.events.inner.clone();
+        py.detach(move || {
+            // take out the event stream and temporarily replace it with a dummy
+            let mut guard = inner.blocking_lock();
+            let events = std::mem::replace(
+                &mut *guard,
+                EventsInner::Merged(merged_stream(Box::new(futures::stream::empty()))),
+            );
+            // update the stream with the merged one
+            let merged = events.merge_external_send(Box::pin(stream));
+            *guard = EventsInner::Merged(merged_stream(merged));
+        });
+    }
+
     /// Dispatch a payload to `output_id`: a `PyBytes` value is sent as raw
     /// bytes, a pyarrow array is sent as an Arrow array, and anything else is an
     /// error. `bytes_context` labels a failure of the byte-path send. Shared by
@@ -1134,21 +1262,27 @@ impl Node {
         // Parse before taking the node lock: `DataId::from(String)` panics on
         // an invalid id, which surfaced in Python as an uncatchable-by-
         // `except Exception` `PanicException` and, since the panic unwound
-        // through the held `get_mut()` guard, poisoned the node for every
-        // later call.
+        // through the held node lock, poisoned the node for every later
+        // call.
         let output_id = parse_output_id(&output_id)?;
         if let Ok(py_bytes) = data.cast_bound::<PyBytes>(py) {
+            // A `bytes` object is immutable and `data` keeps it alive, so it
+            // can be read without the GIL.
             let bytes = py_bytes.as_bytes();
-            self.node
-                .get_mut()
-                .send_output_bytes(output_id, parameters, bytes.len(), bytes)
-                .wrap_err(bytes_context)?;
+            send_on(&self.node, py, bytes.len(), |node| {
+                node.send_output_bytes(output_id, parameters, bytes.len(), bytes)
+            })
+            .wrap_err(bytes_context)?;
         } else if let Ok(arrow_array) = arrow::array::ArrayData::from_pyarrow_bound(data.bind(py)) {
-            self.node.get_mut().send_output(
-                output_id,
-                parameters,
-                arrow::array::make_array(arrow_array),
-            )?;
+            let len = arrow_payload_len(&arrow_array);
+            // The send gets a clone, and `array` is dropped here, with the GIL:
+            // the array may wrap Python-owned memory, which needs the GIL to
+            // be freed (dora-rs/dora#2742).
+            let array = arrow::array::make_array(arrow_array);
+            send_on(&self.node, py, len, |node| {
+                node.send_output(output_id, parameters, array.clone())
+            })?;
+            drop(array);
         } else {
             eyre::bail!("invalid `data` type, must be `PyBytes` or arrow array")
         }
@@ -1161,10 +1295,14 @@ impl Node {
     /// `#[pymethods]` to `Node`, so the extension takes what it needs by
     /// reference and the wrappers above stay thin.
     #[cfg(feature = "tensor-pool")]
-    fn with_pool<R>(&self, f: impl FnOnce(&mut dora_tensor_pool_python::Pool<'_>) -> R) -> R {
+    fn with_pool<R>(
+        &self,
+        py: Python<'_>,
+        f: impl FnOnce(&mut dora_tensor_pool_python::Pool<'_>) -> R,
+    ) -> R {
         let node_id = self.node_id.clone();
         let dataflow_id = self.dataflow_id;
-        let mut guard = self.node.get_mut();
+        let mut guard = self.node.lock(py);
         let mut pool = dora_tensor_pool_python::Pool {
             node_id,
             dataflow_id,
@@ -1176,19 +1314,65 @@ impl Node {
     /// Release pools that other nodes freed. No-op without the extension.
     #[cfg(feature = "tensor-pool")]
     fn process_pending_tensor_pool_frees(&self, py: Python) {
-        self.with_pool(|pool| pool.process_pending_tensor_pool_frees(py));
+        self.with_pool(py, |pool| pool.process_pending_tensor_pool_frees(py));
     }
 
     #[cfg(not(feature = "tensor-pool"))]
     fn process_pending_tensor_pool_frees(&self, _py: Python) {}
 }
 
+/// Runs a send of a `len`-byte payload on `node`.
+///
+/// A payload of at least `ZERO_COPY_THRESHOLD` bytes is sent without the GIL,
+/// so other Python threads keep running while it is copied. A smaller send
+/// takes microseconds and keeps the GIL unless it has to wait for the node or
+/// for a daemon that stops reading (see `DelayedCleanup::run`): getting the
+/// GIL back can take a switch interval (5 ms) per busy Python thread.
+pub(crate) fn send_on<R: Send>(
+    node: &DelayedCleanup<DoraNode>,
+    py: Python<'_>,
+    len: usize,
+    send: impl FnOnce(&mut DoraNode) -> R + Send,
+) -> R {
+    if len < dora_node_api::ZERO_COPY_THRESHOLD {
+        node.run(py, send)
+    } else {
+        node.detached(py, send)
+    }
+}
+
+/// The bytes of array data in `data` a send copies; the IPC header, which
+/// grows with the schema, is left out. Only the part of each buffer the array
+/// uses counts, so a slice of a bigger array (pyarrow's `slice`) is small. A
+/// view array (`string_view`) keeps its strings in buffers after the views,
+/// and those count whole. A type that can't be measured counts every buffer.
+fn arrow_payload_len(data: &arrow::array::ArrayData) -> usize {
+    fn view_data_len(data: &arrow::array::ArrayData) -> usize {
+        let own = match data.data_type() {
+            arrow::datatypes::DataType::Utf8View | arrow::datatypes::DataType::BinaryView => data
+                .buffers()
+                .iter()
+                .skip(1)
+                .map(|buffer| buffer.len())
+                .sum(),
+            _ => 0,
+        };
+        own + data.child_data().iter().map(view_data_len).sum::<usize>()
+    }
+    data.get_slice_memory_size()
+        .map(|len| len + view_data_len(data))
+        .unwrap_or_else(|_| data.get_buffer_memory_size())
+}
+
 /// Start a runtime for Operators
 ///
 /// :rtype: None
 #[pyfunction]
-pub fn start_runtime() -> eyre::Result<()> {
-    dora_runtime_python::main().wrap_err("Dora Runtime raised an error.")
+pub fn start_runtime(py: Python<'_>) -> eyre::Result<()> {
+    // The runtime blocks this thread for the operator's whole life and takes
+    // the GIL only where it calls into Python, so operator threads keep running.
+    py.detach(dora_runtime_python::main)
+        .wrap_err("Dora Runtime raised an error.")
 }
 
 /// Build a Dataflow, exactly the same way as `dora build` command line tool.
@@ -1279,6 +1463,7 @@ mod tests {
     use super::*;
     use std::ffi::CString;
 
+    use dora_node_api::integration_testing::TestingOutput;
     use dora_node_api::{Event, StopCause};
     use futures::executor::block_on;
 
@@ -1298,10 +1483,14 @@ mod tests {
     }
 
     fn testing_node() -> Node {
+        let (tx, _rx) = dora_node_api::integration_testing::output_channel();
+        testing_node_with_output(TestingOutput::ToChannel(tx))
+    }
+
+    fn testing_node_with_output(output: TestingOutput) -> Node {
         use dora_node_api::integration_testing::{
-            IntegrationTestInput, TestingInput, TestingOptions, TestingOutput,
+            IntegrationTestInput, TestingInput, TestingOptions,
             integration_testing_format::{IncomingEvent, TimedIncomingEvent},
-            output_channel,
         };
 
         let inputs = TestingInput::Input(IntegrationTestInput::new(
@@ -1311,10 +1500,9 @@ mod tests {
                 event: IncomingEvent::Stop,
             }],
         ));
-        let (tx, _rx) = output_channel();
         let (node, events) = DoraNode::init_testing(
             inputs,
-            TestingOutput::ToChannel(tx),
+            output,
             TestingOptions {
                 skip_output_time_offsets: true,
             },
@@ -1366,10 +1554,10 @@ mod tests {
     // A merged stream that never yields must time out (return `None`) rather
     // than block forever — the bug this change fixes. No ROS2 or GIL needed:
     // the helper is generic over the stream and the pending stream yields no
-    // `Py<PyAny>`.
+    // `ExternalEvent`.
     #[test]
     fn merged_timeout_returns_none_when_stream_is_idle() {
-        let mut stream = futures::stream::pending::<MergedEvent<Py<PyAny>>>();
+        let mut stream = futures::stream::pending::<MergedEvent<ExternalEvent>>();
         let event = block_on(recv_merged_with_timeout(
             &mut stream,
             Some(Duration::from_millis(10)),
@@ -1393,5 +1581,687 @@ mod tests {
         let mut stream = futures::stream::iter([MergedEvent::Dora(Event::Stop(StopCause::Manual))]);
         let event = block_on(recv_merged_with_timeout(&mut stream, None));
         assert!(matches!(event, Some(MergedEvent::Dora(Event::Stop(_)))));
+    }
+
+    // `merge_external_events` tags events with the caller's `id`, falls back to
+    // the subscription's topic name, and rejects an empty id (dora-rs/dora#2801).
+    #[test]
+    fn external_event_id_defaults_to_topic_name() {
+        let topic = "/turtle1/pose";
+        assert_eq!(&*external_event_id(None, topic).unwrap(), "/turtle1/pose");
+        assert_eq!(
+            &*external_event_id(Some("pose".to_string()), topic).unwrap(),
+            "pose"
+        );
+        assert!(external_event_id(Some(String::new()), topic).is_err());
+    }
+
+    // Regression test for dora-rs/dora#2801: events from several merged
+    // external sources must stay distinguishable. Before the fix, the second
+    // merge flattened both sources into one stream and the Python event dict
+    // carried only `kind` and `value`, so every external event looked the
+    // same. No ROS2 needed: `merge_external_stream` is what
+    // `merge_external_events` uses once the subscription is turned into a
+    // stream.
+    #[test]
+    fn merged_external_events_keep_their_source_id() {
+        let node = testing_node();
+        Python::attach(|py| {
+            let values = |values: &[i64]| -> Vec<Py<PyAny>> {
+                values
+                    .iter()
+                    .map(|&v| v.into_pyobject(py).unwrap().into_any().unbind())
+                    .collect()
+            };
+            let first = futures::stream::iter(values(&[1, 2][..]));
+            let second = futures::stream::iter(values(&[10, 20][..]));
+            node.merge_external_stream(py, first, "/a".into());
+            node.merge_external_stream(py, second, "b".into());
+
+            let mut seen: Vec<(String, i64)> = Vec::new();
+            while let Some(event) = node.events.recv(Some(Duration::from_secs(2))) {
+                let dict = event.to_py_dict(py).unwrap();
+                let dict = dict.bind(py);
+                let item = |key: &str| dict.get_item(key).unwrap().unwrap();
+                if item("kind").extract::<String>().unwrap() != "external" {
+                    continue;
+                }
+                seen.push((
+                    item("id").extract::<String>().unwrap(),
+                    item("value").extract::<i64>().unwrap(),
+                ));
+            }
+
+            seen.sort();
+            let expected: Vec<(String, i64)> = vec![
+                ("/a".to_string(), 1),
+                ("/a".to_string(), 2),
+                ("b".to_string(), 10),
+                ("b".to_string(), 20),
+            ];
+            assert_eq!(seen, expected);
+        });
+    }
+
+    // Regression test: a pending `recv_async` holds the stream's lock across
+    // its await. `is_empty`, `drain` and `try_recv` blocked on that lock, so
+    // calling one from another asyncio task froze the event loop for good.
+    #[test]
+    fn non_blocking_receives_do_not_wait_for_a_pending_receive() {
+        let node = testing_node();
+        let pending_receive = node.events.inner.try_lock().unwrap();
+
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let empty = node.events.is_empty();
+                let drained = node.events.drain().map(|events| events.len());
+                let received = node.events.try_recv().err();
+                let _ = done_tx.send((empty, drained, received));
+            });
+            let result = done_rx.recv_timeout(std::time::Duration::from_secs(10));
+            drop(pending_receive);
+            let (empty, drained, received) =
+                result.expect("non-blocking receive waited on a pending receive");
+            assert!(empty);
+            assert_eq!(drained, Some(0));
+            assert!(matches!(received, Some(TryRecvError::Empty)));
+        });
+    }
+
+    // A pending `recv_async` keeps a shared borrow of the `Node` for as long
+    // as it waits. `try_recv` took `&mut self`, so calling it from another
+    // asyncio task raised "Already borrowed" instead of returning.
+    #[test]
+    fn try_recv_works_while_the_node_is_borrowed() {
+        let node = testing_node();
+        Python::attach(|py| {
+            let node = Py::new(py, node).unwrap();
+            let _pending_receive = node.borrow(py);
+            node.call_method0(py, "try_recv")
+                .expect("try_recv must not need an exclusive borrow");
+        });
+    }
+
+    // Regression test: once external events were merged in, `try_recv`,
+    // `drain` and `is_empty` were no-ops (always "empty", `[]` and `False`),
+    // so a polling loop silently received nothing.
+    #[test]
+    fn merged_stream_supports_non_blocking_receives() {
+        let node = testing_node();
+        Python::attach(|py| {
+            let values: Vec<Py<PyAny>> = [1_i64, 2, 3]
+                .iter()
+                .map(|&v| v.into_pyobject(py).unwrap().into_any().unbind())
+                .collect();
+            node.merge_external_stream(py, futures::stream::iter(values), "a".into());
+
+            // The external events are ready right away.
+            assert!(!node.events.is_empty());
+
+            // The value of an external event, `None` for a dora event.
+            let external_value = |event: PyEvent| -> Option<i64> {
+                let dict = event.to_py_dict(py).unwrap();
+                let dict = dict.bind(py);
+                let item = |key: &str| dict.get_item(key).unwrap().unwrap();
+                (item("kind").extract::<String>().unwrap() == "external")
+                    .then(|| item("value").extract::<i64>().unwrap())
+            };
+
+            // `try_recv` returns the first external event; dora events (the
+            // testing node's `Stop`) may come first and are skipped.
+            let first = loop {
+                match node.events.try_recv() {
+                    Ok(event) => {
+                        if let Some(value) = external_value(event) {
+                            break value;
+                        }
+                    }
+                    Err(err) => panic!("expected a ready event, got {err:?}"),
+                }
+            };
+            assert_eq!(first, 1);
+
+            // `drain` returns everything else that is ready, in order.
+            let rest: Vec<i64> = node
+                .events
+                .drain()
+                .expect("events were still buffered")
+                .into_iter()
+                .filter_map(&external_value)
+                .collect();
+            assert_eq!(rest, vec![2, 3]);
+        });
+    }
+
+    /// A send copies the payload and waits for the daemon's reply: it must not
+    /// hold the GIL meanwhile, or every other Python thread stops until it
+    /// returns. And a call on the node from another thread must wait for the
+    /// node instead of panicking.
+    mod send_gil {
+        use super::*;
+        use arrow::array::{Array, UInt8Array};
+        use arrow::buffer::{Buffer, ScalarBuffer};
+        use arrow::ffi::{FFI_ArrowArray, FFI_ArrowSchema};
+        use pyo3::types::{PyCFunction, PyCapsule};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+
+        /// A test that holds the GIL would also stop another test's Python
+        /// thread, so they run one at a time. Taken first thing, before
+        /// attaching: waiting for it while holding the GIL could deadlock.
+        static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+        fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+            ONE_AT_A_TIME
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+        }
+
+        /// The smallest payload whose send releases the GIL. The gate holds
+        /// each send until the Python thread has run, so a larger size would
+        /// prove nothing more.
+        const PAYLOAD_LEN: usize = dora_node_api::ZERO_COPY_THRESHOLD;
+
+        /// Opened by a Python thread, which can only run while nothing holds
+        /// the GIL.
+        #[derive(Clone)]
+        struct Gate {
+            open: SyncSender<()>,
+            opened: Arc<std::sync::Mutex<Receiver<()>>>,
+            /// Set once `call` starts: the Python thread only tries to open
+            /// the gate after that.
+            armed: Arc<AtomicBool>,
+            thread_ran: Arc<AtomicBool>,
+            waited: Arc<AtomicBool>,
+            timeout: Duration,
+        }
+
+        impl Gate {
+            fn new() -> Self {
+                Self::with_timeout(Duration::from_secs(5))
+            }
+
+            fn with_timeout(timeout: Duration) -> Self {
+                // A rendezvous channel: `try_send` only succeeds while `wait`
+                // is waiting.
+                let (open, opened) = sync_channel(0);
+                Self {
+                    open,
+                    opened: Arc::new(std::sync::Mutex::new(opened)),
+                    armed: Arc::new(AtomicBool::new(false)),
+                    thread_ran: Arc::new(AtomicBool::new(false)),
+                    waited: Arc::new(AtomicBool::new(false)),
+                    timeout,
+                }
+            }
+
+            /// Waits until the Python thread opens the gate, for at most
+            /// `timeout`.
+            fn wait(&self) {
+                let opened = self.opened.lock().unwrap().recv_timeout(self.timeout);
+                self.thread_ran.store(opened.is_ok(), Ordering::SeqCst);
+                self.waited.store(true, Ordering::SeqCst);
+            }
+
+            /// Starts a Python thread that tries to open the gate every
+            /// millisecond, runs `call`, and returns whether the thread opened
+            /// the gate while `call` waited at it.
+            fn run_with_python_thread(&self, call: impl FnOnce(Python)) -> bool {
+                Python::attach(|py| {
+                    let gate = self.clone();
+                    let poll = PyCFunction::new_closure(py, None, None, move |_, _| {
+                        gate.armed.load(Ordering::SeqCst)
+                            && (gate.open.try_send(()).is_ok()
+                                || gate.waited.load(Ordering::SeqCst))
+                    })
+                    .unwrap();
+                    let globals = PyDict::new(py);
+                    globals.set_item("poll", poll).unwrap();
+                    py.run(
+                        c"import threading, time\n\
+                          def spin():\n    \
+                              for _ in range(10000):\n        \
+                                  if poll():\n            \
+                                      return\n        \
+                                  time.sleep(0.001)\n\
+                          thread = threading.Thread(target=spin, daemon=True)\n\
+                          thread.start()",
+                        Some(&globals),
+                        None,
+                    )
+                    .unwrap();
+                    self.armed.store(true, Ordering::SeqCst);
+                    call(py);
+                    py.run(c"thread.join()", Some(&globals), None).unwrap();
+                });
+                self.thread_ran.load(Ordering::SeqCst)
+            }
+        }
+
+        /// Writes the testing node's outputs, waiting at the gate on the first
+        /// write, i.e. inside the node's first send.
+        struct GateWriter {
+            gate: Option<Gate>,
+        }
+
+        impl std::io::Write for GateWriter {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                if let Some(gate) = self.gate.take() {
+                    gate.wait();
+                }
+                Ok(buf.len())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        fn node_with_gate(gate: &Gate) -> Py<Node> {
+            let writer = GateWriter {
+                gate: Some(gate.clone()),
+            };
+            let node = testing_node_with_output(TestingOutput::ToWriter(Box::new(writer)));
+            Python::attach(|py| Py::new(py, node).unwrap())
+        }
+
+        #[test]
+        fn sending_bytes_lets_other_python_threads_run() {
+            let _serial = one_at_a_time();
+            let gate = Gate::new();
+            let node = node_with_gate(&gate);
+            let thread_ran = gate.run_with_python_thread(|py| {
+                let data = PyBytes::new(py, &[7; PAYLOAD_LEN]);
+                node.call_method1(py, "send_output", ("out", data)).unwrap();
+            });
+            assert!(thread_ran);
+        }
+
+        /// Records whether the buffer it owns was freed while the freeing
+        /// thread held the GIL. A pyarrow buffer that wraps Python memory needs
+        /// the GIL to be freed (dora-rs/dora#2742).
+        struct GilCheckedAllocation {
+            freed_with_gil: Arc<AtomicBool>,
+        }
+
+        // Not in the limited API that `pyo3::ffi` exposes under abi3, but
+        // libpython exports it.
+        unsafe extern "C" {
+            fn PyGILState_Check() -> std::ffi::c_int;
+        }
+
+        impl Drop for GilCheckedAllocation {
+            fn drop(&mut self) {
+                let with_gil = unsafe { PyGILState_Check() } == 1;
+                self.freed_with_gil.store(with_gil, Ordering::SeqCst);
+            }
+        }
+
+        /// A Python object with an `__arrow_c_array__` method returning
+        /// `array`, so `send_output` takes its Arrow branch without pyarrow
+        /// (CI runs these tests without it).
+        fn arrow_object(py: Python<'_>, array: arrow::array::ArrayData) -> Bound<'_, PyAny> {
+            // Taken on the first call, so that only the exported copy keeps
+            // the buffers alive.
+            let array = std::sync::Mutex::new(Some(array));
+            let export = PyCFunction::new_closure(py, None, None, move |args, _| {
+                let py = args.py();
+                let array = array.lock().unwrap().take().unwrap();
+                let schema = FFI_ArrowSchema::try_from(array.data_type()).unwrap();
+                let schema = PyCapsule::new_with_value(py, schema, c"arrow_schema").unwrap();
+                let array = FFI_ArrowArray::new(&array);
+                let array = PyCapsule::new_with_value(py, array, c"arrow_array").unwrap();
+                (schema.unbind(), array.unbind())
+            })
+            .unwrap();
+            let globals = PyDict::new(py);
+            globals.set_item("export", export).unwrap();
+            py.run(
+                c"import types\nobject = types.SimpleNamespace(__arrow_c_array__=export)",
+                Some(&globals),
+                None,
+            )
+            .unwrap();
+            globals.get_item("object").unwrap().unwrap()
+        }
+
+        #[test]
+        fn sending_an_arrow_array_lets_other_python_threads_run() {
+            let _serial = one_at_a_time();
+            let gate = Gate::new();
+            let node = node_with_gate(&gate);
+            let freed_with_gil = Arc::new(AtomicBool::new(false));
+            let bytes = vec![7_u8; PAYLOAD_LEN];
+            let buffer = unsafe {
+                Buffer::from_custom_allocation(
+                    std::ptr::NonNull::new(bytes.as_ptr().cast_mut()).unwrap(),
+                    bytes.len(),
+                    Arc::new(GilCheckedAllocation {
+                        freed_with_gil: freed_with_gil.clone(),
+                    }),
+                )
+            };
+            let array = UInt8Array::new(ScalarBuffer::from(buffer), None).into_data();
+            let thread_ran = gate.run_with_python_thread(|py| {
+                let data = arrow_object(py, array);
+                node.call_method1(py, "send_output", ("out", data)).unwrap();
+            });
+            assert!(thread_ran);
+            assert!(freed_with_gil.load(Ordering::SeqCst));
+            drop(bytes);
+        }
+
+        /// A string view array keeps its strings in buffers next to the
+        /// 16-byte views, and those count towards the size too.
+        #[test]
+        fn sending_a_string_view_array_lets_other_python_threads_run() {
+            let _serial = one_at_a_time();
+            let gate = Gate::new();
+            let node = node_with_gate(&gate);
+            // Views take 16 bytes each; the strings are stored after them.
+            let strings = vec!["x".repeat(PAYLOAD_LEN / 2); 2];
+            let array = arrow::array::StringViewArray::from_iter_values(&strings).into_data();
+            let thread_ran = gate.run_with_python_thread(|py| {
+                let data = arrow_object(py, array);
+                node.call_method1(py, "send_output", ("out", data)).unwrap();
+            });
+            assert!(thread_ran);
+        }
+
+        #[cfg(Py_3_11)]
+        #[test]
+        fn sending_a_sample_lets_other_python_threads_run() {
+            let _serial = one_at_a_time();
+            let gate = Gate::new();
+            let node = node_with_gate(&gate);
+            let thread_ran = gate.run_with_python_thread(|py| {
+                let sample = node
+                    .call_method1(py, "send_output_raw", ("out", PAYLOAD_LEN))
+                    .unwrap();
+                sample.call_method0(py, "send").unwrap();
+            });
+            assert!(thread_ran);
+        }
+
+        /// A send below `PAYLOAD_LEN` keeps the GIL: it takes microseconds,
+        /// while getting the GIL back can take a switch interval per busy
+        /// Python thread.
+        #[test]
+        fn small_sends_keep_the_gil() {
+            type SendFn = fn(Python<'_>, &Py<Node>);
+            let sends: [(&str, SendFn); 4] = [
+                ("bytes", |py, node| {
+                    let data = PyBytes::new(py, &[7; PAYLOAD_LEN - 1]);
+                    node.call_method1(py, "send_output", ("out", data)).unwrap();
+                }),
+                ("arrow", |py, node| {
+                    let array = UInt8Array::from(vec![7; PAYLOAD_LEN - 1]).into_data();
+                    let data = arrow_object(py, array);
+                    node.call_method1(py, "send_output", ("out", data)).unwrap();
+                }),
+                ("sliced arrow", |py, node| {
+                    // One byte at offset `2 * PAYLOAD_LEN - 1` of a bigger
+                    // buffer, as pyarrow exports `array.slice(..)`: only the
+                    // byte is sent.
+                    let array = arrow::array::ArrayData::builder(arrow::datatypes::DataType::UInt8)
+                        .len(1)
+                        .offset(2 * PAYLOAD_LEN - 1)
+                        .add_buffer(Buffer::from(vec![7u8; 2 * PAYLOAD_LEN]))
+                        .build()
+                        .unwrap();
+                    let data = arrow_object(py, array);
+                    node.call_method1(py, "send_output", ("out", data)).unwrap();
+                }),
+                ("sample", |py, node| {
+                    let sample = node
+                        .call_method1(py, "send_output_raw", ("out", PAYLOAD_LEN - 1))
+                        .unwrap();
+                    sample.call_method0(py, "send").unwrap();
+                }),
+            ];
+            let _serial = one_at_a_time();
+            for (name, send) in sends {
+                // The Python thread polls every millisecond, so if the GIL
+                // were free it would open the gate well within this time.
+                let gate = Gate::with_timeout(Duration::from_millis(200));
+                let node = node_with_gate(&gate);
+                let thread_ran = gate.run_with_python_thread(|py| send(py, &node));
+                assert!(!thread_ran, "a small {name} send released the GIL");
+            }
+        }
+
+        /// dora-rs/dora#4378: a call on the node keeps the GIL only while the
+        /// daemon reads. A write that has to wait for a daemon that stopped
+        /// reading must let the other Python threads (a signal handler, say)
+        /// run meanwhile.
+        #[test]
+        fn a_call_blocked_on_the_daemon_lets_other_python_threads_run() {
+            let _serial = one_at_a_time();
+            let gate = Gate::new();
+            let node = Python::attach(|py| Py::new(py, testing_node()).unwrap());
+            let thread_ran = gate.run_with_python_thread(|py| {
+                let gate = gate.clone();
+                // What `tcp_send` does with the rest of a write once the
+                // daemon's socket buffer is full.
+                node.borrow(py).node.run(py, move |_node| {
+                    // SAFETY: `wait` only waits on a channel.
+                    unsafe { dora_node_api::blocking_hook::run_blocking(|| gate.wait()) }
+                });
+            });
+            assert!(thread_ran);
+        }
+
+        /// The hook must only release a GIL this thread holds: a call that
+        /// already released it and then blocks on the daemon must not abort.
+        #[test]
+        fn a_blocked_write_after_the_call_released_the_gil_does_not_abort() {
+            let _serial = one_at_a_time();
+            Python::attach(|py| {
+                let node = Py::new(py, testing_node()).unwrap();
+                node.borrow(py).node.run(py, |_node| {
+                    Python::attach(|py| {
+                        // SAFETY: the closure does nothing.
+                        py.detach(|| unsafe { dora_node_api::blocking_hook::run_blocking(|| ()) })
+                    })
+                });
+            });
+        }
+
+        /// A send runs without the GIL while it holds a shared borrow of the
+        /// `Node`, so no method may need an exclusive borrow: another thread
+        /// calling it during the send would get "Already borrowed".
+        #[test]
+        fn extension_calls_work_while_the_node_is_borrowed() {
+            type Call = fn(Python<'_>, &Py<Node>) -> PyResult<Py<PyAny>>;
+            let calls: [(&str, Call); 3] = [
+                ("ExtensionStore", |py, node| {
+                    let value = PyBytes::new(py, b"x");
+                    node.call_method1(py, "extension_store", ("ns", "key", value))
+                }),
+                ("ExtensionLoad", |py, node| {
+                    node.call_method1(py, "extension_load", ("ns", "key"))
+                }),
+                ("ExtensionDrop", |py, node| {
+                    node.call_method1(py, "extension_drop", ("ns", "key"))
+                }),
+            ];
+            Python::attach(|py| {
+                for (request, call) in calls {
+                    let node = Py::new(py, testing_node()).unwrap();
+                    let _sending = node.borrow(py);
+                    let err = call(py, &node).unwrap_err().to_string();
+                    // The testing daemon has no extensions, so its refusal
+                    // shows the call reached it.
+                    let reached = format!(
+                        "RuntimeError: unsupported request in integration-testing mode: {request} {{"
+                    );
+                    assert!(err.starts_with(&reached), "{err}");
+                }
+            });
+        }
+
+        /// Taking the GIL back runs Python code: PyO3 then drops the Python
+        /// objects other threads released without the GIL, which runs their
+        /// `__del__`. A call that waited for the node must take the GIL back
+        /// before it locks the node, or a `__del__` that calls the node waits
+        /// for that thread's own lock forever.
+        #[test]
+        fn a_del_run_while_waiting_for_the_node_can_call_the_node() {
+            let _serial = one_at_a_time();
+            let gate = Gate::new();
+            let (node, held, object, called) = Python::attach(|py| {
+                let node = Py::new(py, testing_node()).unwrap();
+                let held = node.borrow(py).node.clone();
+                let globals = PyDict::new(py);
+                globals.set_item("node", node.clone_ref(py)).unwrap();
+                py.run(
+                    c"called = []\n\
+                      class CallsNode:\n    \
+                          def __del__(self):\n        \
+                              node.log_info('from __del__')\n        \
+                              called.append(True)\n\
+                      object = CallsNode()",
+                    Some(&globals),
+                    None,
+                )
+                .unwrap();
+                let object = globals.get_item("object").unwrap().unwrap().unbind();
+                // `__del__` keeps `globals` alive: leave `object` only to us.
+                globals.del_item("object").unwrap();
+                let called = globals.get_item("called").unwrap().unwrap().unbind();
+                (node, held, object, called)
+            });
+            let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+            let (done_tx, done_rx) = std::sync::mpsc::channel();
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    let guard = held.get_mut();
+                    locked_tx.send(()).unwrap();
+                    gate.wait();
+                    // Dropped without the GIL: PyO3 runs its `__del__` the
+                    // next time a thread takes the GIL.
+                    drop(object);
+                    drop(guard);
+                });
+                locked_rx.recv().unwrap();
+                // On its own thread, so that a call that hangs fails the test
+                // instead of blocking it.
+                std::thread::spawn({
+                    let gate = gate.clone();
+                    let node = Python::attach(|py| node.clone_ref(py));
+                    move || {
+                        let thread_ran = gate.run_with_python_thread(|py| {
+                            node.call_method1(py, "log_info", ("x",)).unwrap();
+                        });
+                        let _ = done_tx.send(thread_ran);
+                    }
+                });
+                let thread_ran = done_rx
+                    .recv_timeout(Duration::from_secs(10))
+                    .expect("the call waits for its own lock forever");
+                assert!(thread_ran);
+            });
+            let called: Vec<bool> = Python::attach(|py| called.extract(py).unwrap());
+            assert_eq!(called, [true]);
+        }
+
+        /// While another thread holds the node (as a send does now, without
+        /// the GIL), a call must wait for it, and wait without the GIL: the
+        /// holder may need the GIL to finish.
+        #[test]
+        fn calls_wait_for_a_node_held_by_another_thread() {
+            let _serial = one_at_a_time();
+            // Every method that locks the node, with its arguments.
+            let calls: [(&str, &std::ffi::CStr); 17] = [
+                ("send_output", c"('out', b'x')"),
+                ("send_output_raw", c"('out', 1)"),
+                ("log", c"('info', 'x')"),
+                ("log_error", c"('x',)"),
+                ("log_warn", c"('x',)"),
+                ("log_info", c"('x',)"),
+                ("log_debug", c"('x',)"),
+                ("log_trace", c"('x',)"),
+                ("dataflow_descriptor", c"()"),
+                ("node_config", c"()"),
+                ("extension_store", c"('ns', 'key', b'x')"),
+                ("extension_load", c"('ns', 'key')"),
+                ("extension_drop", c"('ns', 'key')"),
+                ("is_restart", c"()"),
+                ("restart_count", c"()"),
+                ("timestamp", c"()"),
+                ("send_service_request", c"('out', b'x')"),
+            ];
+            for (name, args) in calls {
+                let gate = Gate::new();
+                let (node, held) = Python::attach(|py| {
+                    let node = Py::new(py, testing_node()).unwrap();
+                    let held = node.borrow(py).node.clone();
+                    (node, held)
+                });
+                let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+                std::thread::scope(|scope| {
+                    let holder = scope.spawn(|| {
+                        let _guard = held.get_mut();
+                        locked_tx.send(()).unwrap();
+                        gate.wait();
+                    });
+                    locked_rx.recv().unwrap();
+                    let thread_ran = gate.run_with_python_thread(|py| {
+                        let args = py.eval(args, None, None).unwrap();
+                        let args = args.cast_into::<pyo3::types::PyTuple>().unwrap();
+                        // Some calls fail on the testing node (it has no
+                        // extensions), which is fine here. A panic, as from
+                        // the old `try_lock`, still fails the test: PyO3
+                        // resumes it when the call returns.
+                        let _ = node.call_method1(py, name, args);
+                    });
+                    holder.join().unwrap();
+                    assert!(thread_ran, "{name} waited with the GIL held");
+                });
+            }
+        }
+
+        /// The tensor-pool calls hold the node while they run Python code, here
+        /// the pool id's `__arrow_c_array__`. If that code calls the node, the
+        /// call panics as on `main`, instead of waiting for its own thread
+        /// forever.
+        #[cfg(feature = "tensor-pool")]
+        #[test]
+        fn a_tensor_pool_callback_that_calls_the_node_panics_instead_of_hanging() {
+            let _serial = one_at_a_time();
+            let node = Python::attach(|py| Py::new(py, testing_node()).unwrap());
+            let (done_tx, done_rx) = std::sync::mpsc::channel();
+            // On its own thread, so that a call that hangs fails the test
+            // instead of blocking it.
+            std::thread::spawn(move || {
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    Python::attach(|py| {
+                        let globals = PyDict::new(py);
+                        globals.set_item("node", node).unwrap();
+                        py.run(
+                            c"class PoolId:\n    \
+                                  def __arrow_c_array__(self, requested_schema=None):\n        \
+                                      node.log_info('x')\n\
+                              node.read_tensor_pool(PoolId())",
+                            Some(&globals),
+                            None,
+                        )
+                        .map_err(|error| error.to_string())
+                    })
+                }));
+                // PyO3 resumes the panic when it fetches the `PanicException`.
+                let message = result
+                    .map_err(|panic| panic.downcast_ref::<String>().cloned().unwrap_or_default());
+                let _ = done_tx.send(message);
+            });
+            let result = done_rx
+                .recv_timeout(Duration::from_secs(10))
+                .expect("the callback waits for its own thread forever");
+            assert_eq!(
+                result,
+                Err(r#"failed to lock DelayedCleanup: "WouldBlock""#.to_owned())
+            );
+        }
     }
 }

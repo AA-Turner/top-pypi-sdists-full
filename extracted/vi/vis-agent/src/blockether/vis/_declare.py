@@ -6,6 +6,7 @@ import ast
 import inspect
 import json
 import os
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
 from importlib import metadata
@@ -192,12 +193,15 @@ def _validate_extension(
         raise ValueError(
             "vis.Extension env must be a list or tuple of environment variable names"
         )
-    for name in self.env:
-        if (
+    if self.env:
+        from blockether.vis._contracts import schema
+
+        rule = schema("extension")["properties"]["env"]["items"]
+        if any(
             not isinstance(name, str)
-            or not name
-            or name[0].isdigit()
-            or not all(c.isalnum() or c == "_" for c in name)
+            or len(name) > rule["maxLength"]
+            or re.fullmatch(rule["pattern"], name) is None
+            for name in self.env
         ):
             raise ValueError(
                 "vis.Extension env entries must be environment variable names"
@@ -246,6 +250,20 @@ def _resolve_env(names: Sequence[str], resolver: Callable[[str], str]) -> None:
 _SettingValue = TypeVar("_SettingValue", bool, str)
 
 
+def _validate_setting_default(kind: object, default: object, choices: object) -> None:
+    """Check setting defaults when there is no engine."""
+    if kind == "boolean" and type(default) is not bool:
+        raise ValueError("A boolean setting requires a boolean default")
+    if kind == "enum" and (
+        not isinstance(default, str)
+        or not isinstance(choices, (list, tuple))
+        or default not in choices
+    ):
+        raise ValueError("A choice setting requires a default from its string choices")
+    if kind == "string" and not isinstance(default, str):
+        raise ValueError("A text setting requires a string default")
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class _SettingDeclaration(Generic[_SettingValue]):
     """Data shared by old and new setting declarations."""
@@ -266,9 +284,7 @@ class _SettingDeclaration(Generic[_SettingValue]):
     def __post_init__(self) -> None:
         pass  # The old API validates at construction.
 
-    def _validate(
-        self, validate: Callable[[dict[str, object]], Mapping[str, Any]]
-    ) -> None:
+    def _prepare(self) -> None:
         for name, value in (("scopes", self.scopes), ("choices", self.choices)):
             if name == "scopes" and value is None:
                 continue
@@ -277,29 +293,13 @@ class _SettingDeclaration(Generic[_SettingValue]):
             object.__setattr__(self, name, tuple(value))
         if self.on_change is not None and not callable(self.on_change):
             raise TypeError("Setting on_change must be callable")
-        if (self.read is None) != (self.write is None):
-            raise ValueError("Setting read and write must be declared together")
-        if self.read is not None and not (callable(self.read) and callable(self.write)):
+        if any(
+            callback is not None and not callable(callback)
+            for callback in (self.read, self.write)
+        ):
             raise TypeError("Setting read and write must be callable")
         if inspect.iscoroutinefunction(self.read):
             raise TypeError("Setting read must not be async: value() calls it")
-        declaration = self._spec()
-        for callback in ("on_change", "read", "write"):
-            declaration.pop(callback, None)
-        spec = validate(declaration)
-        object.__setattr__(self, "scopes", tuple(spec["scopes"]))
-        if self.type == "boolean" and type(self.default) is not bool:
-            raise ValueError("A boolean setting requires a boolean default")
-        if self.type == "enum" and (
-            not isinstance(self.default, str)
-            or self.default not in self.choices
-            or not all(isinstance(choice, str) for choice in self.choices)
-        ):
-            raise ValueError(
-                "A choice setting requires a default from its string choices"
-            )
-        if self.type == "string" and not isinstance(self.default, str):
-            raise ValueError("A text setting requires a string default")
 
     def _spec(self) -> dict[str, object]:
         spec = {
@@ -307,7 +307,6 @@ class _SettingDeclaration(Generic[_SettingValue]):
             "label": self.label,
             "default": self.default,
             "type": self.type,
-            "is_persist": True,
         }
         if self.scopes is not None:
             spec["scopes"] = list(self.scopes)
@@ -321,6 +320,7 @@ class _SettingDeclaration(Generic[_SettingValue]):
             spec["on_change"] = self.on_change
         if self.read is not None:
             spec["read"] = self.read
+        if self.write is not None:
             spec["write"] = self.write
         if self.is_secret:
             spec["is_secret"] = True
@@ -524,6 +524,7 @@ class Extension:
         }
         self._apps = {"session_app": session_app, "global_app": global_app}
         self._pending: dict[str, list[Callable[[], Any]]] = {}
+        self._compiled: tuple[object, dict[str, Any], _CompiledExtension] | None = None
         self._methods: dict[
             int,
             tuple[
@@ -536,6 +537,7 @@ class Extension:
 
     def _add(self, field: str, factory: Callable[[], Any]) -> None:
         self._pending.setdefault(field, []).append(factory)
+        self._compiled = None
 
     @overload
     def tool(
@@ -644,6 +646,7 @@ class Extension:
             # Preserve the descriptor type in the result of this decorator.
             declared = _method_function(actual)
             self._methods[id(declared)] = (declared, tag, is_hidden, activity)
+            self._compiled = None
             return actual
 
         return decorate if fn is None else decorate(fn)
@@ -813,7 +816,7 @@ class Extension:
             read=read,
             write=write,
         )
-        self._add("settings", lambda: _validate_setting(declaration))
+        self._add("settings", lambda: declaration)
         return Setting(self.name, name, default, _read=read)
 
     def grant(
@@ -862,11 +865,28 @@ class Extension:
         return tuple(symbol._spec() for symbol in symbols)
 
     def _compile(self) -> _CompiledExtension:
+        binding = _binding.current.get()
+        host = binding.backend if binding is not None else None
+        validate = getattr(host, "setting_declarations", None)
+        context = host if validate is not None else None
+        header = {
+            "name": self.name,
+            "description": self.description,
+            "alias": self.alias,
+            "version": self.version,
+            "prompt": self.prompt,
+            "env": _copy_declarations(self.env),
+            "activation": self.activation,
+            "kind": self.kind,
+            "prompt_audience": self.prompt_audience,
+            "ctx": self.ctx,
+        }
+        if self._compiled is not None:
+            owner, previous, compiled = self._compiled
+            if owner is context and header == previous:
+                return compiled
+
         members = dict(self._initial)
-        if isinstance(members["settings"], tuple):
-            members["settings"] = tuple(
-                _validate_setting(value) for value in members["settings"]
-            )
         apps = dict(self._apps)
         for field, factories in self._pending.items():
             values = tuple(factory() for factory in factories)
@@ -876,20 +896,11 @@ class Extension:
                 if len(values) != 1 or apps.get(field) is not None:
                     raise ValueError(f"An extension can declare only one {field}")
                 apps[field] = values[0]
-        return _CompiledExtension(
-            name=self.name,
-            description=self.description,
-            alias=self.alias,
-            version=self.version,
-            prompt=self.prompt,
-            env=self.env,
-            activation=self.activation,
-            kind=self.kind,
-            prompt_audience=self.prompt_audience,
-            ctx=self.ctx,
-            **members,
-            **apps,
-        )
+        if isinstance(members["settings"], tuple):
+            members["settings"] = _validate_settings(members["settings"], validate)
+        compiled = _CompiledExtension(**header, **members, **apps)
+        self._compiled = (context, header, compiled)
+        return compiled
 
     def to_declaration(self) -> dict[str, object]:
         """Build and validate the declaration that the engine reads."""
@@ -901,37 +912,62 @@ def _copy_declarations(values: Any) -> Any:
     return tuple(values) if isinstance(values, (list, tuple)) else values
 
 
-def _validate_setting(setting: Any) -> Any:
-    if not isinstance(setting, _SettingDeclaration):
-        return setting
+def _validate_settings(
+    settings: tuple[Any, ...],
+    host_validate: Callable[[list[dict[str, object]]], Sequence[Mapping[str, Any]]]
+    | None,
+) -> tuple[Any, ...]:
+    if not settings or not all(
+        isinstance(item, _SettingDeclaration) for item in settings
+    ):
+        return settings  # The extension reports the invalid declaration type.
+
+    specs = []
+    declarations = []
+    for setting in settings:
+        declaration = replace(setting)
+        declaration._prepare()
+        spec = declaration._spec()
+        spec.pop("on_change", None)
+        # The host needs only the presence of the storage callbacks.
+        for callback in ("read", "write"):
+            if callback in spec:
+                spec[callback] = True
+        specs.append(spec)
+        declarations.append(declaration)
+    if host_validate is None:
+        validated = [_local_setting_declaration(spec) for spec in specs]
+    else:
+        validated = host_validate(specs)
+    return tuple(
+        replace(declaration, scopes=tuple(spec["scopes"]))
+        for declaration, spec in zip(declarations, validated, strict=True)
+    )
+
+
+def _local_setting_declaration(spec: Mapping[str, object]) -> dict[str, object]:
     from blockether.vis import _contracts
 
-    def validate(spec: dict[str, object]) -> dict[str, Any]:
-        binding = _binding.current.get()
-        if binding is not None:
-            host_validate = getattr(binding.backend, "setting_declaration", None)
-            if host_validate is not None:
-                return host_validate(spec)
-        spec.setdefault(
-            "scopes",
-            _contracts.rule(
-                "toggle", "contribution", "properties", "scopes", "default"
-            ),
+    spec = dict(spec)
+    storage = {key: spec.pop(key) for key in ("read", "write") if key in spec}
+    for rule, value in (
+        ("setting_storage_callbacks", storage),
+        ("python_setting_choices", spec),
+    ):
+        if problems := _contracts.problems("toggle", rule, value):
+            raise ValueError(f"Invalid setting {spec.get('id')}: {' '.join(problems)}")
+    spec.setdefault(
+        "scopes",
+        _contracts.rule("toggle", "contribution", "properties", "scopes", "default"),
+    )
+    if problems := _contracts.problems("toggle", "contribution", spec):
+        name = spec.get("id")
+        label = (
+            f"Invalid setting {name}" if isinstance(name, str) else "Invalid setting"
         )
-        if problems := _contracts.problems("toggle", "contribution", spec):
-            name = spec.get("id")
-            label = (
-                f"Invalid setting {name}"
-                if isinstance(name, str)
-                else "Invalid setting"
-            )
-            raise ValueError(f"{label}: {' '.join(problems)}")
-        return spec
-
-    # Copy before setting default scopes so repeated compilation has no side effects.
-    declaration = replace(setting)
-    declaration._validate(validate)
-    return declaration
+        raise ValueError(f"{label}: {' '.join(problems)}")
+    _validate_setting_default(spec["type"], spec["default"], spec.get("choices", ()))
+    return spec
 
 
 _Loaded = WeakKeyDictionary[ModuleType, Extension]
@@ -954,7 +990,7 @@ def _load(
                     f"{module.__name__} already loaded another Extension"
                 )
             return previous
-        extension.to_declaration()
+        extension._compile()
         _resolve_env(extension.env, resolve_env)
         _loaded[module] = extension
         return extension

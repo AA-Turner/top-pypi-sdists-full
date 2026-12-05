@@ -171,7 +171,8 @@ REMOVAL_WRITES = frozenset({"pin rm"})
 #: own sync, which hooks run in the background and which the switch has never
 #: governed (see `version_check._spawn_session_maintenance`); `project use` only sets the
 #: local default project. `wandb discover` scans a local folder and `wandb key
-#: set|status` and `wandb login` store or check a local credential: none of them talks to Probe.
+#: set|status` and `wandb login` store or check a local credential, and `wandb find` lists where W&B runs and keys
+#: are here (never a key): none of them talks to Probe.
 #: `wandb key request|receive` (the W&B key drop, fixes-1107b T5) hand that local credential over from
 #: the person's browser: they write no record of the work either.
 #: `example keep` ends the live example's hold on this chat (its pins) and marks it
@@ -181,7 +182,7 @@ REMOVAL_WRITES = frozenset({"pin rm"})
 #: person asks for (`--directed` in a daemon chat; refused in a `read` or `off` one, D51).
 #: `import cancel` stops a local import the person asked to stop (fixes-1107b T6b): what came in stays.
 UNGATED_COMMANDS = frozenset(
-    {"notes sync", "project use", "wandb discover", "wandb key set", "wandb key status", "wandb login",
+    {"notes sync", "project use", "wandb discover", "wandb find", "wandb key set", "wandb key status", "wandb login",
      "wandb key request", "wandb key receive", "example keep", "import folders", "import review", "import status",
      "import question", "import cancel"}
 )
@@ -195,6 +196,20 @@ DIRECTED_ONLY = frozenset({"companion feedback"})
 #: rule for it applies: `pane push --pin` pins the pane it saves, so it is `pin add` (pinned views
 #: D12; never from a run's script, `write_gate`). The flag is matched as typed: the CLI's own gate sees the expanded argv.
 WRITES_ALSO = {"pane push": ("--pin", "pin add")}
+
+#: `set` commands that are the agent's own write when they change ONLY these flags (hide-live D1-D3):
+#: hiding, showing, muting or unmuting a run, hiding or showing an experiment, at any time. Their key
+#: is the command and its first such flag as typed (`run set --hidden`), so a refusal names it as typed.
+#: Any other option, a root option or a word the shell still changes keeps plain `run set` (refuse when unsure).
+FLAG_ONLY_WRITES = {
+    "run set": frozenset({"--hidden", "--no-hidden", "--email-alerts", "--no-email-alerts"}),
+    "experiment set": frozenset({"--hidden", "--no-hidden"}),
+}
+#: What may sit beside those flags: who wrote it (takes a value) and the researcher's ask.
+FLAG_ONLY_VALUE_OPTION = "--authored-by"
+FLAG_ONLY_ALSO = frozenset({FLAG_ONLY_VALUE_OPTION, "--directed"})
+#: Every flags-only key (`run set --hidden`): `DAEMON_AGENT_WRITES` holds them all.
+FLAG_ONLY_KEYS = frozenset(command + " " + flag for command, flags in FLAG_ONLY_WRITES.items() for flag in flags)
 
 #: Root `probe` options that take a VALUE (the root callback in `cli/main.py`).
 #: Their value is not a command word: `probe --base-url URL notes push` runs
@@ -379,11 +394,13 @@ DAEMON_AGENT_WRITES = frozenset(
         "pin add",
         "pin rm",
     }
-)
+) | FLAG_ONLY_KEYS  # a run's or experiment's hide flag, a run's mute flag (hide-live D1)
 
 #: The agent's writes (`DAEMON_AGENT_WRITES`) that name a run: inside a run (`PROBE_RUN_ID`) they are
 #: its own work only on that run (`write_gate._refuse_records`).
-AGENT_WRITES_NAMING_A_RUN = frozenset({"run send", "run expect"})
+AGENT_WRITES_NAMING_A_RUN = frozenset({"run send", "run expect"}) | frozenset(
+    key for key in FLAG_ONLY_KEYS if key.startswith("run set ")
+)
 
 #: Writes that are the run's OWN data only when a run makes them: inside a
 #: `probe exec` job or an SDK script (`PROBE_RUN_ID` set), a `probe artifact add`
@@ -481,12 +498,41 @@ def classify_probe_args(args: "list[str]") -> "tuple[str | None, str]":
     if command in READ_UNLESS_FLAGS:
         writes = _flag_writes(args, READ_UNLESS_FLAGS[command])
         return ("write" if writes else "read", "probe " + command)
+    if command in FLAG_ONLY_WRITES:
+        flag = _get_only_flag(args, command)
+        if flag is not None:
+            return ("write", "probe " + command + " " + flag)
     if group in WRITE_GROUPS:
         if verb in READ_VERBS:
             return ("read", "probe " + command)
         if verb and verb not in REMOVAL_VERBS:
             return ("write", "probe " + command)
     return (None, "probe " + head)
+
+
+def _get_only_flag(args: "list[str]", command: str) -> "str | None":
+    """The first `FLAG_ONLY_WRITES` flag of `command` when these args change nothing else, else None.
+    Every option must be one of its flags or `FLAG_ONLY_ALSO`, and no word may be one the shell still
+    changes (`$X`, `--{hidden,name}`, a glob that could match a file named `--name=x`)."""
+    flags = FLAG_ONLY_WRITES[command]
+    first = None
+    is_value = False
+    for arg in args:
+        if not (_SHELL_EXPANSION_CHARS.isdisjoint(arg) and _GLOB_CHARS.isdisjoint(arg)):
+            return None
+        if is_value:
+            if arg.startswith("-"):
+                return None
+            is_value = False
+        elif arg.startswith(FLAG_ONLY_VALUE_OPTION + "="):
+            continue
+        elif arg == FLAG_ONLY_VALUE_OPTION:
+            is_value = True
+        elif arg in flags:
+            first = first or arg
+        elif arg.startswith("-") and arg not in FLAG_ONLY_ALSO:
+            return None
+    return None if is_value else first
 
 
 def _names_flag(args: "list[str]", flag: str) -> bool:
@@ -1067,8 +1113,9 @@ def get_off_profile_refusal(args: "list[str]", session_id: "str | None" = None) 
 #: `PROBE_UPKEEP` below and `npm/upkeep.json`. Refused for agents (the plan's
 #: deny set): another server or a raw credential, capture or tracking off by
 #: flag, another update channel or context, retired or unknown options.
-#: `uninstall --discard-unsent|--force` stay: uninstall.md asks first, and an
-#: uninstall needs `--directed` anyway.
+#: `uninstall --discard-unsent|--force|--offline` stay: uninstall.md asks first,
+#: and an uninstall needs `--directed` anyway (`--offline` leaves the server's
+#: keys for the dashboard; the person's own command would too, install-audit M1).
 UPKEEP_FLAG_RULES = {
     "install": ("--agent --tracking --capture --auto-update --agent-rules --yes -y --profile --json",
                 "--no-tracking --no-capture --no-auto-update --no-agent-rules <auth_code>"),
@@ -1084,21 +1131,23 @@ UPKEEP_FLAG_RULES = {
     "doctor": ("--fix --send --bundle --out --json", ""),
     "repair": ("--json", ""),
     "update": ("--check --yes -y --plugin", "--no-plugin --channel"),
-    "status": ("--json --refresh --timeout --check --repaste-choice --past-work-choice --demo-choice", ""),
-    "uninstall": ("--yes -y --json --backup-unsent --discard-unsent --force", "--offline"),
+    "status": ("--json --refresh --timeout --check --repaste-choice --past-work-choice --demo-choice --gpus-choice "
+               "--gpus-targets", ""),
+    "uninstall": ("--yes -y --json --backup-unsent --discard-unsent --force --offline", ""),
     "import review": ("--sessions --folder --workspace --agent --wandb-project --wandb-folder --wandb-key "
                       "--skip-files-over --json --chats-agent --chats-since --chats-folder --chats-limit --chats-all "
                       "--background --renews",
                       ""),
     "import folders": ("--json", ""),
     "import status": ("--review --wait --json", ""),
-    "import question": ("--review --after-install --tutorial --wandb-only --json", ""),
+    "import question": ("--review --after-install --tutorial --wandb-only --wandb-project --json", ""),
     "import cancel": ("<job_id> --json", ""),
     "example status": ("--json", ""),
     "example keep": ("--json", ""),
     "example delete": ("--json", ""),
     "wandb login": ("", ""),
     "wandb discover": ("<root>", ""),
+    "wandb find": ("--folder --json", ""),
     "wandb key set": ("--key", ""),
     "wandb key status": ("", ""),
     "wandb key request": ("--json", ""),
@@ -1139,7 +1188,7 @@ PROBE_UPKEEP = {
     "example status": {"--json": 0},
     "import cancel": {"--json": 0, "<arguments>": 1},
     "import folders": {"--json": 0},
-    "import question": {"--after-install": 0, "--json": 0, "--review": 1, "--tutorial": 1, "--wandb-only": 0},
+    "import question": {"--after-install": 0, "--json": 0, "--review": 1, "--tutorial": 1, "--wandb-only": 0, "--wandb-project": 1},
     "import review": {"--agent": 1, "--background": 0, "--chats-agent": 1, "--chats-all": 0, "--chats-folder": 1, "--chats-limit": 1, "--chats-since": 1, "--folder": 1, "--json": 0, "--renews": 1, "--sessions": 1, "--skip-files-over": 1, "--wandb-folder": 1, "--wandb-key": 1, "--wandb-project": 1, "--workspace": 1},
     "import status": {"--json": 0, "--review": 1, "--wait": 0},
     "install": {"--agent": 1, "--agent-rules": 0, "--auto-update": 0, "--capture": 0, "--json": 0, "--profile": 1, "--tracking": 0, "--yes": 0, "-y": 0},
@@ -1152,10 +1201,11 @@ PROBE_UPKEEP = {
     "session control": {"<arguments>": 1},
     "session default": {"<arguments>": 1},
     "setup": {"--action": 1, "--agent": 1, "--agent-rules": 0, "--attempt": 1, "--auto-update": 0, "--capture": 0, "--json": 0, "--no-browser": 0, "--pending": 0, "--profile": 1, "--recommended": 0, "--reinstall": 0, "--session-control": 1, "--session-default": 1, "--tracking": 0, "--who-records": 1, "--yes": 0, "-y": 0},
-    "status": {"--check": 0, "--demo-choice": 1, "--json": 0, "--past-work-choice": 1, "--refresh": 0, "--repaste-choice": 1, "--timeout": 1},
-    "uninstall": {"--backup-unsent": 0, "--discard-unsent": 0, "--force": 0, "--json": 0, "--yes": 0, "-y": 0},
+    "status": {"--check": 0, "--demo-choice": 1, "--gpus-choice": 1, "--gpus-targets": 1, "--json": 0, "--past-work-choice": 1, "--refresh": 0, "--repaste-choice": 1, "--timeout": 1},
+    "uninstall": {"--backup-unsent": 0, "--discard-unsent": 0, "--force": 0, "--json": 0, "--offline": 0, "--yes": 0, "-y": 0},
     "update": {"--check": 0, "--plugin": 0, "--yes": 0, "-y": 0},
     "wandb discover": {"<arguments>": 1},
+    "wandb find": {"--folder": 1, "--json": 0},
     "wandb key receive": {"--json": 0, "--request": 1, "--wait": 0},
     "wandb key request": {"--json": 0},
     "wandb key set": {"--key": 1},
@@ -1773,7 +1823,10 @@ DAEMON_CONTEXT = (
     "`--project` for another, and before it is set pass one, or `probe project create <slug> --kind <kind> --name \"...\"` if "
     "none fits), "
     "the run's own data (metrics, spans, trials, files the run "
-    "itself attaches), the panes you write (`write-pane`), the views you pin or unpin (`probe pin`) "
+    "itself attaches), the panes you write (`write-pane`), the views you pin or unpin (`probe pin`), "
+    "hiding or muting a run and undoing it (`probe run set <run> --hidden`, `--no-hidden`, "
+    "`--no-email-alerts`, `--email-alerts`), hiding an experiment and its runs or showing them again "
+    "(`probe experiment set <experiment> --hidden`, `--no-hidden`) "
     "and `probe run end` when a run finishes. The daemon's: everything else, "
     "including the experiment and sweep group a run is filed in, renaming or moving projects "
     "and runs, and its notes, artifacts, papers, tags, names, descriptions and lineage, read "

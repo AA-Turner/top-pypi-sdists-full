@@ -213,8 +213,6 @@ class TechnographicsNamespace:
         last seen, and how dominant it is within its category. Billed per technology
         returned.
 
-        Price: $0 per request plus $0.1992 per result (maximum $9.96).
-
         Example:
             res = client.technographics.theirstack(companyDomain="posthog.com", limit=1)
         """
@@ -242,8 +240,6 @@ class AsyncTechnographicsNamespace:
         posts, with how many posts mention each technology, when it was first and
         last seen, and how dominant it is within its category. Billed per technology
         returned.
-
-        Price: $0 per request plus $0.1992 per result (maximum $9.96).
 
         Example:
             res = client.technographics.theirstack(companyDomain="posthog.com", limit=1)

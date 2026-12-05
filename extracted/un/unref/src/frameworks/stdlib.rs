@@ -5,6 +5,8 @@
 
 use crate::definitions::{Definition, Kind};
 
+use super::decorators::Decorators;
+use super::members::{Dotted, Members, Names};
 use super::{Context, Rules, Settings, has_any};
 
 /// `ast.NodeVisitor`, whose `visit` calls `visit_` and the name of the class of the node, and
@@ -28,12 +30,24 @@ const FINDERS: [&str; 2] = [
 /// The loaders of `importlib.abc`, whose `exec_module` the import system calls.
 const LOADERS: [&str; 1] = ["importlib.abc.Loader"];
 
-/// The builtin classes that projects subclass, with the public methods that they define. The `io`
-/// classes are those of `_io`, which is builtin, and the `pickle` classes those of `_pickle`.
-const BUILTIN_METHODS: [(&[&str], &[&str]); 12] = [
-    (
-        &["io.IOBase"],
-        &[
+/// The members of the subclasses that the standard library calls and reads, followed by the builtin
+/// classes that projects subclass, with the public methods that they define. The `io` classes are
+/// those of `_io`, which is builtin, and the `pickle` classes those of `_pickle`.
+const STDLIB_MEMBERS: &[Members] = &[
+    Members::methods(Names::Start(&["visit_"]), &[Dotted::Is(&NODE_VISITORS)]),
+    Members::methods(Names::Match(is_http_handler), &[Dotted::Is(&HTTP_HANDLERS)]),
+    Members::methods(
+        Names::Start(&["do_", "complete_", "help_"]),
+        &[Dotted::Is(&SHELLS)],
+    ),
+    Members::attributes(
+        Names::Are(&STRUCTURE_ATTRIBUTES),
+        &[Dotted::Is(&STRUCTURES)],
+    ),
+    Members::methods(Names::Are(&["find_spec"]), &[Dotted::Is(&FINDERS)]),
+    Members::methods(Names::Are(&["exec_module"]), &[Dotted::Is(&LOADERS)]),
+    Members::methods(
+        Names::Are(&[
             "close",
             "closed",
             "fileno",
@@ -48,22 +62,25 @@ const BUILTIN_METHODS: [(&[&str], &[&str]); 12] = [
             "truncate",
             "writable",
             "writelines",
-        ],
+        ]),
+        &[Dotted::Is(&["io.IOBase"])],
     ),
-    (&["io.RawIOBase"], &["read", "readall", "readinto", "write"]),
-    (
-        &["io.BufferedIOBase"],
-        &["detach", "read", "read1", "readinto", "readinto1", "write"],
+    Members::methods(
+        Names::Are(&["read", "readall", "readinto", "write"]),
+        &[Dotted::Is(&["io.RawIOBase"])],
     ),
-    (
-        &["io.TextIOBase"],
-        &[
+    Members::methods(
+        Names::Are(&["detach", "read", "read1", "readinto", "readinto1", "write"]),
+        &[Dotted::Is(&["io.BufferedIOBase"])],
+    ),
+    Members::methods(
+        Names::Are(&[
             "detach", "encoding", "errors", "newlines", "read", "readline", "write",
-        ],
+        ]),
+        &[Dotted::Is(&["io.TextIOBase"])],
     ),
-    (
-        &["dict", "builtins.dict"],
-        &[
+    Members::methods(
+        Names::Are(&[
             "clear",
             "copy",
             "fromkeys",
@@ -75,18 +92,18 @@ const BUILTIN_METHODS: [(&[&str], &[&str]); 12] = [
             "setdefault",
             "update",
             "values",
-        ],
+        ]),
+        &[Dotted::Is(&["dict", "builtins.dict"])],
     ),
-    (
-        &["list", "builtins.list"],
-        &[
+    Members::methods(
+        Names::Are(&[
             "append", "clear", "copy", "count", "extend", "index", "insert", "pop", "remove",
             "reverse", "sort",
-        ],
+        ]),
+        &[Dotted::Is(&["list", "builtins.list"])],
     ),
-    (
-        &["set", "builtins.set"],
-        &[
+    Members::methods(
+        Names::Are(&[
             "add",
             "clear",
             "copy",
@@ -104,11 +121,11 @@ const BUILTIN_METHODS: [(&[&str], &[&str]); 12] = [
             "symmetric_difference_update",
             "union",
             "update",
-        ],
+        ]),
+        &[Dotted::Is(&["set", "builtins.set"])],
     ),
-    (
-        &["int", "builtins.int"],
-        &[
+    Members::methods(
+        Names::Are(&[
             "as_integer_ratio",
             "bit_count",
             "bit_length",
@@ -120,11 +137,11 @@ const BUILTIN_METHODS: [(&[&str], &[&str]); 12] = [
             "numerator",
             "real",
             "to_bytes",
-        ],
+        ]),
+        &[Dotted::Is(&["int", "builtins.int"])],
     ),
-    (
-        &["str", "builtins.str"],
-        &[
+    Members::methods(
+        Names::Are(&[
             "capitalize",
             "casefold",
             "center",
@@ -172,21 +189,25 @@ const BUILTIN_METHODS: [(&[&str], &[&str]); 12] = [
             "translate",
             "upper",
             "zfill",
-        ],
+        ]),
+        &[Dotted::Is(&["str", "builtins.str"])],
     ),
-    (&["tuple", "builtins.tuple"], &["count", "index"]),
-    (
-        &["pickle.Pickler"],
-        &["clear_memo", "dump", "persistent_id"],
+    Members::methods(
+        Names::Are(&["count", "index"]),
+        &[Dotted::Is(&["tuple", "builtins.tuple"])],
     ),
-    (
-        &["pickle.Unpickler"],
-        &["find_class", "load", "persistent_load"],
+    Members::methods(
+        Names::Are(&["clear_memo", "dump", "persistent_id"]),
+        &[Dotted::Is(&["pickle.Pickler"])],
+    ),
+    Members::methods(
+        Names::Are(&["find_class", "load", "persistent_load"]),
+        &[Dotted::Is(&["pickle.Unpickler"])],
     ),
 ];
 
 /// The decorators that register a function to be called, as `atexit.register` does at exit.
-const REGISTERS: [&str; 1] = ["atexit.register"];
+const REGISTERS: &[Decorators] = &[Decorators::functions(Dotted::Is(&["atexit.register"]))];
 /// The functions that dispatch a call to the functions that their `register` decorates.
 const DISPATCHERS: [&str; 1] = ["functools.singledispatch"];
 /// The exit stacks of `contextlib`, with their methods that keep a function to call when they close.
@@ -202,50 +223,21 @@ impl Rules for Stdlib {
         Self
     }
 
-    /// Check whether a class of the standard library calls a method of a subclass by its name, or
-    /// defines it as a builtin class, or reads an attribute of a subclass, or whether a callable of
-    /// the standard library keeps a function that it decorates to call it.
+    fn members(&self) -> &'static [Members] {
+        STDLIB_MEMBERS
+    }
+
+    fn decorators(&self) -> &'static [Decorators] {
+        REGISTERS
+    }
+
+    /// Check whether an object of the standard library keeps a function that it decorates to call it.
     fn uses(&self, context: &Context, definition: &Definition, module: usize) -> bool {
-        if definition.kind == Kind::Function {
-            return context.is_decorated(definition, module, &REGISTERS)
-                || definition
-                    .decorators
-                    .iter()
-                    .any(|decorator| registers(context, definition, module, decorator));
-        }
-        let Some(class) = context.class_name(definition, module) else {
-            return false;
-        };
-        let name = definition.name.as_str();
-        if definition.kind == Kind::Attribute {
-            return STRUCTURE_ATTRIBUTES.contains(&name)
-                && context.inherits(module, class, &STRUCTURES);
-        }
-        if definition.kind != Kind::Method {
-            return false;
-        }
-        if name.strip_prefix("do_").is_some_and(is_http_method)
-            && context.inherits(module, class, &HTTP_HANDLERS)
-        {
-            return true;
-        }
-        let bases: &[&str] = if name.starts_with("visit_") {
-            &NODE_VISITORS
-        } else if ["do_", "complete_", "help_"]
-            .iter()
-            .any(|prefix| name.starts_with(prefix))
-        {
-            &SHELLS
-        } else if name == "find_spec" {
-            &FINDERS
-        } else if name == "exec_module" {
-            &LOADERS
-        } else {
-            return BUILTIN_METHODS.iter().any(|(bases, methods)| {
-                methods.contains(&name) && context.inherits(module, class, bases)
-            });
-        };
-        context.inherits(module, class, bases)
+        definition.kind == Kind::Function
+            && definition
+                .decorators
+                .iter()
+                .any(|decorator| registers(context, definition, module, decorator))
     }
 }
 
@@ -310,6 +302,12 @@ fn registers(context: &Context, definition: &Definition, module: usize, decorato
     calls
         .iter()
         .any(|call| context.resolves_to(module, call, classes))
+}
+
+/// Check whether a name is that of a method that `BaseHTTPRequestHandler` calls: `do_` and the method
+/// of the request, such as `do_POST`.
+fn is_http_handler(name: &str) -> bool {
+    name.strip_prefix("do_").is_some_and(is_http_method)
 }
 
 /// Check whether a name is that of a method of HTTP as it can end the name of a method of Python:

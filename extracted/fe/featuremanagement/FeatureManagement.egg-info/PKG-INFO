@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: FeatureManagement
-Version: 2.2.0
+Version: 2.3.0
 Summary: A library for enabling/disabling features at runtime.
 Author-email: Microsoft Corporation <appconfig@microsoft.com>
 License:     MIT License
@@ -41,22 +41,22 @@ Requires-Python: >=3.10
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Provides-Extra: azuremonitor
-Requires-Dist: opentelemetry-sdk~=1.20; extra == "azuremonitor"
+Requires-Dist: opentelemetry-sdk~=1.44.0; extra == "azuremonitor"
 Provides-Extra: test
-Requires-Dist: azure-monitor-opentelemetry<2.0.0; extra == "test"
+Requires-Dist: azure-monitor-opentelemetry<1.8.9; extra == "test"
 Provides-Extra: dev
-Requires-Dist: pytest<10.0.0,>=7.0.0; extra == "dev"
-Requires-Dist: pytest-cov<8.0.0,>=4.0.0; extra == "dev"
-Requires-Dist: pytest-asyncio<2.0.0,>=0.21.0; extra == "dev"
-Requires-Dist: black<27.0.0,>=23.0.0; extra == "dev"
-Requires-Dist: pylint<5.0.0,>=3.0.0; extra == "dev"
-Requires-Dist: mypy<2.0.0,>=1.0.0; extra == "dev"
-Requires-Dist: sphinx<10.0.0,>=7.0.0; extra == "dev"
-Requires-Dist: sphinx_rtd_theme<4.0.0,>=2.0.0; extra == "dev"
-Requires-Dist: sphinx-toolbox<5.0.0,>=3.0.0; extra == "dev"
-Requires-Dist: myst_parser<6.0.0,>=2.0.0; extra == "dev"
-Requires-Dist: opentelemetry-api~=1.20; extra == "dev"
-Requires-Dist: opentelemetry-sdk~=1.20; extra == "dev"
+Requires-Dist: pytest<10.0.0,>=9.1.1; extra == "dev"
+Requires-Dist: pytest-cov<8.0.0,>=7.1.0; extra == "dev"
+Requires-Dist: pytest-asyncio<2.0.0,>=1.4.0; extra == "dev"
+Requires-Dist: black<27.0.0,>=26.5.1; extra == "dev"
+Requires-Dist: pylint<5.0.0,>=4.0.7; extra == "dev"
+Requires-Dist: mypy<3.0.0,>=2.3.0; extra == "dev"
+Requires-Dist: sphinx<10.0.0,>=8.1.3; extra == "dev"
+Requires-Dist: sphinx_rtd_theme<4.0.0,>=3.1.0; extra == "dev"
+Requires-Dist: sphinx-toolbox<5.0.0,>=4.3.0; extra == "dev"
+Requires-Dist: myst_parser<6.0.0,>=4.0.1; extra == "dev"
+Requires-Dist: opentelemetry-api~=1.44.0; extra == "dev"
+Requires-Dist: opentelemetry-sdk~=1.44.0; extra == "dev"
 Dynamic: license-file
 
 # Microsoft Feature Management for Python

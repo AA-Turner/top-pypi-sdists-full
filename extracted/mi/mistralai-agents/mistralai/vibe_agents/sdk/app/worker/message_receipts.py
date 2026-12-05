@@ -2,19 +2,14 @@
 ``steer_turn``) idempotent.
 
 ``MessageReceiptLedger`` keeps, per command id, the Turn each admitted message joined, so a retry
-gets that Turn back. A ``send_message`` or ``start_turn`` receipt also keeps the content digest, so
-a reuse of its key with other content conflicts; a steer replays by command id alone (ADR 0038).
-The Harness Runtime owns admission.
+gets that Turn back. A retry replays by command id alone, whatever its content (ADR 0049). The
+Harness Runtime owns admission.
 """
 
-import hashlib
-import json
-
 from mistralai.vibe_agents.sdk.app.worker.continuation import MessageReceiptRecord
-from mistralai.vibe_agents.session_workflow.update_inputs import SendMessageInput, StartTurnInput
 
 # ponytail: FIFO past this many message receipts, stored and carried. Retries come within
-# seconds; an older retry still conflicts while the Runtime keeps its command id. Raise the
+# seconds; an older retry joins its command while the Runtime keeps the id. Raise the
 # bound if clients retry later, at about 100 bytes of continue-as-new input per receipt.
 _MAX_RECEIPTS = 100
 
@@ -32,10 +27,10 @@ class MessageReceiptLedger:
     def get(self, command_id: str) -> MessageReceiptRecord | None:
         return self._receipts.get(command_id)
 
-    def begin(self, command_id: str, *, digest: str | None) -> MessageReceiptRecord:
+    def begin(self, command_id: str) -> MessageReceiptRecord:
         """Store the receipt of a message about to be handed to the Runtime."""
 
-        receipt = MessageReceiptRecord(digest=digest)
+        receipt = MessageReceiptRecord()
         self._put(command_id, receipt)
         return receipt
 
@@ -63,25 +58,11 @@ class MessageReceiptLedger:
         if (
             receipt is not None
             and receipt.turn_id is None
-            and not (receipt.committed or receipt.refused or receipt.rejected)
+            and not (receipt.committed or receipt.refused or receipt.rejected or receipt.context_delivered)
         ):
             del self._receipts[command_id]
 
 
-def build_message_digest(message: SendMessageInput | StartTurnInput) -> str:
-    # Only the message, its entry id and its context messages decide a conflict, as Harness
-    # ``MessageSendParams`` states. Metadata carries a per-request correlation id, and the source
-    # names the sending surface, not the message. exclude_none keeps the digest stable when a
-    # Harness release adds an optional block field. Not exclude_defaults: it drops the defaulted
-    # block ``type``, so an image and an audio block with one URI would share a digest.
-    content = message.model_dump(
-        mode="json", include={"message", "message_entry_id", "context_messages"}, exclude_none=True
-    )
-    canonical = json.dumps(content, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(canonical.encode()).hexdigest()
-
-
 __all__ = [
     "MessageReceiptLedger",
-    "build_message_digest",
 ]

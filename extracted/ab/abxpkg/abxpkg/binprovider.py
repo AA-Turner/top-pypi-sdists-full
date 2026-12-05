@@ -1724,6 +1724,7 @@ class BinProvider(BaseModel):
         exec_provider: "BinProvider | None",
         run_context: str,
         loaded_version: SemVer | None = None,
+        install: bool = False,
         plan_key: str | None = None,
         runtime_providers: Iterable["BinProvider"] | None = None,
         base_env: Mapping[str, str] | None = None,
@@ -1823,6 +1824,10 @@ class BinProvider(BaseModel):
         )
         if exec_plan is None:
             return
+        # Only the caller holding the full Binary knows about overrides merged
+        # from every provider. Older/execution-only plans cannot prove that
+        # install() may reuse load(), so require an explicit positive decision.
+        exec_plan["install"] = install
         if plan_key is None:
             if record.get("exec_plan") == exec_plan:
                 return
@@ -3042,21 +3047,31 @@ class BinProvider(BaseModel):
             exec_cmd: list[str],
             *,
             env: dict[str, str],
-            preexec_fn: Callable[[], None] | None = None,
+            drop_identity: bool = False,
             sudo_abspath: str | None = None,
         ) -> subprocess.CompletedProcess:
             if replace_process:
                 os.chdir(cwd_path)
-                if preexec_fn is not None:
-                    preexec_fn()
+                if drop_identity:
+                    drop_privileges()
                 os.execvpe(exec_cmd[0], exec_cmd, env)
 
-            def start_child_group() -> None:
-                os.setsid()
-                if preexec_fn is not None:
-                    preexec_fn()
-
             popen_kwargs = kwargs.copy()
+            # Let subprocess perform session/identity changes in native code.
+            # Python callbacks after fork can deadlock on locks inherited from
+            # concurrent provider checks, even when the callback only sets IDs.
+            popen_kwargs["start_new_session"] = True
+            if drop_identity:
+                if os.getuid() == 0 and current_euid != 0:
+                    # This legacy sudo state must regain effective root before
+                    # dropping its group; subprocess applies group before user.
+                    # Discovery stays sequential in this mixed-identity state.
+                    popen_kwargs["preexec_fn"] = drop_privileges
+                elif current_euid == 0 or (
+                    run_as_uid == current_euid
+                    and run_as_gid in (os.getgid(), os.getegid())
+                ):
+                    popen_kwargs.update(user=run_as_uid, group=run_as_gid)
             capture_output = popen_kwargs.pop("capture_output", True)
             if capture_output:
                 timeout = popen_kwargs.pop("timeout", None)
@@ -3088,7 +3103,6 @@ class BinProvider(BaseModel):
                     exec_cmd,
                     cwd=str(cwd_path),
                     env=env,
-                    preexec_fn=start_child_group,
                     **popen_kwargs,
                 ) as proc:
                     try:
@@ -3219,7 +3233,6 @@ class BinProvider(BaseModel):
                 exec_cmd,
                 cwd=str(cwd_path),
                 env=env,
-                preexec_fn=start_child_group,
                 **popen_kwargs,
             )
             previous_handlers: dict[int, Any] = {}
@@ -3326,7 +3339,7 @@ class BinProvider(BaseModel):
         proc = _run_exec(
             cmd,
             env=dropped_env,
-            preexec_fn=drop_privileges,
+            drop_identity=True,
         )
         if sudo_failure_output and proc.returncode != 0:
             return subprocess.CompletedProcess(
@@ -5149,20 +5162,29 @@ class EnvProvider(BinProvider):
                         if projected_path == link_path and link_path.is_symlink()
                         else None
                     )
-                # Validate and cache the projected launcher through load()'s
-                # normal path. A version-only probe here made load() repeat the
-                # same subprocess immediately afterward. Keep external probes
-                # and custom handlers outside the mutation lock: they may
-                # resolve dependencies through another provider.
-                if (
-                    self._try_load_at_abspath(
-                        bin_name_str,
-                        projected_abspath,
-                        quiet=True,
-                        no_cache=no_cache,
+                # A forced load hashes the selected launcher after discovery.
+                # Only probe its version here so a broken projection can still
+                # fall through without hashing the same bytes twice.
+                if no_cache:
+                    usable = (
+                        self._get_version_at_abspath(
+                            bin_name_str,
+                            projected_abspath,
+                            quiet=True,
+                        )
+                        is not None
                     )
-                    is not None
-                ):
+                else:
+                    # A normal load can reuse this validated metadata.
+                    usable = (
+                        self._try_load_at_abspath(
+                            bin_name_str,
+                            projected_abspath,
+                            quiet=True,
+                        )
+                        is not None
+                    )
+                if usable:
                     return projected_abspath
                 with self.mutation_lock():
                     if (

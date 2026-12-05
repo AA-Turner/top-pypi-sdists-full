@@ -104,8 +104,9 @@ class HentaifoundryExtractor(Extractor):
             data["height"] = text.parse_int(text.extr(
                 body, "name='height' value='", "'"))
         else:
-            data["src"] = text.urljoin(self.root, text.unescape(text.extr(
-                body, 'src="', '"')))
+            data["src"] = text.urljoin(self.root, text.unescape(
+                text.extr(body, 'onClick="this.src=&#039;', '&#039;') or
+                text.extr(body, 'src="', '"')))
             data["width"] = text.parse_int(text.extr(body, 'width="', '"'))
             data["height"] = text.parse_int(text.extr(body, 'height="', '"'))
 

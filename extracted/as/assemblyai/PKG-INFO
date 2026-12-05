@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: assemblyai
-Version: 1.10.11
+Version: 1.10.14
 Summary: AssemblyAI Python SDK
 Home-page: https://github.com/AssemblyAI/assemblyai-python-sdk
 Author: AssemblyAI
@@ -130,6 +130,8 @@ See [Coding agent prompts](https://www.assemblyai.com/docs/coding-agent-prompts)
 # Documentation
 
 Visit our [AssemblyAI API Documentation](https://www.assemblyai.com/docs) to get an overview of our models!
+
+Browse the public classes and methods in the [Python SDK API reference](https://assemblyai.github.io/assemblyai-python-sdk/).
 
 # Quick Start
 

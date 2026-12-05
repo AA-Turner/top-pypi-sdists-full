@@ -39,9 +39,11 @@ def _answer(method, path, body, view):
         return {"view_id": "view", "view": view, "is_open": True, "events_cursor": 0}
     if target.path == ROOT + "/view" and method == "PATCH":
         validate("gateway", "sdk_view_update", body)
-        (patch,) = body["ops"]
-        assert patch["op"] == "append" and patch["node_id"] == "jobs"
-        view["nodes"][0]["rows"] = patch["rows"]
+        rows = {row["id"]: row for row in view["nodes"][0].get("rows", [])}
+        for patch in body["ops"]:
+            assert patch["op"] == "append" and patch["node_id"] == "jobs"
+            rows.update((row["id"], row) for row in patch["rows"])
+        view["nodes"][0]["rows"] = list(rows.values())
         view["seq"] += 1
         return {"is_open": True, "seq": view["seq"]}
     if target.path == ROOT + "/view/state":
@@ -303,7 +305,7 @@ def test_view_registers_another_watch_while_the_poller_waits(monkeypatch):
         send = recorder.live
 
         def blocked(text, listener=None):
-            if json.loads(text)["op"] == "watch-result":
+            if json.loads(text)["op"] == "watch_result":
                 entered.set()
                 assert release.wait(5)
             return send(text, listener)

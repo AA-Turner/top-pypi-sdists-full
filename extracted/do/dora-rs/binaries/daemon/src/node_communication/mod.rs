@@ -1,6 +1,7 @@
 use crate::{
-    CONTROL_EVENT_HEADROOM, DaemonNodeEvent, Event, FaultToleranceStats,
+    CONTROL_EVENT_HEADROOM, DaemonNodeEvent, Event, FaultToleranceStats, GAVE_UP_RECOVERY_ROOM,
     NODE_EVENT_CHANNEL_CAPACITY,
+    event_types::ParamReplay,
     local_delivery::{DeferredDelivery, DrainSignal},
 };
 use dora_core::{
@@ -58,11 +59,76 @@ const BACKPRESSURE_STALL_LIMIT: Duration = Duration::from_secs(60);
 /// it, not because it hung, and the health check must not kill it for that.
 const BACKPRESSURE_STALL_TICK: Duration = Duration::from_secs(1);
 
+/// Milliseconds for the daemon's liveness bookkeeping (`last_activity`,
+/// `spawned_at`, `started_at_millis`) and the watchdogs that compare them.
+///
+/// Read from the daemon's [`LivenessClock`], so a wall-clock step (NTP on
+/// a board without an RTC) cannot make every node look silent or hide a
+/// hung one.
 pub fn current_millis() -> u64 {
+    LIVENESS_CLOCK
+        .get_or_init(|| LivenessClock::anchored_at(wall_clock_since_epoch()))
+        .now_millis()
+}
+
+static LIVENESS_CLOCK: std::sync::OnceLock<LivenessClock> = std::sync::OnceLock::new();
+
+fn wall_clock_since_epoch() -> Duration {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
-        .as_millis() as u64
+}
+
+/// A millisecond clock anchored to a wall-clock reading once and then
+/// advanced by the monotonic clock.
+///
+/// Only differences between readings matter; the anchor just keeps a small
+/// stored value meaning "long ago". Readings are never `0`, the
+/// `spawned_at` "not running" sentinel. Suspended time is not counted, as
+/// for the daemon's tokio timers.
+struct LivenessClock {
+    anchor: std::time::Instant,
+    anchor_millis: u64,
+}
+
+impl LivenessClock {
+    fn anchored_at(wall_clock: Duration) -> Self {
+        Self {
+            anchor: std::time::Instant::now(),
+            anchor_millis: duration_millis(wall_clock),
+        }
+    }
+
+    fn now_millis(&self) -> u64 {
+        self.millis_at(std::time::Instant::now())
+    }
+
+    fn millis_at(&self, now: std::time::Instant) -> u64 {
+        self.anchor_millis
+            .saturating_add(duration_millis(now.saturating_duration_since(self.anchor)))
+            .max(1)
+    }
+}
+
+fn duration_millis(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// Node Zenoh listeners are advertised before the child binds them. Do not
+/// let our own IPC allocation steal one of those temporarily free ports (#4107).
+async fn avoid_reserved_listeners(
+    mut socket: TcpListener,
+    reserved_endpoints: &BTreeSet<String>,
+) -> std::io::Result<TcpListener> {
+    let mut rejected = Vec::new();
+    while reserved_endpoints.contains(&format!("tcp/{}", socket.local_addr()?)) {
+        // Hold rejected allocations until we have a usable one, otherwise the
+        // OS can keep handing back the same port. All are released on return
+        // (including errors), before the child needs its Zenoh listener.
+        rejected.push(socket);
+        socket = TcpListener::bind((LOCALHOST, 0)).await?;
+    }
+    Ok(socket)
 }
 
 /// `backpressure` names this node's outputs with at least one
@@ -78,6 +144,7 @@ pub async fn spawn_listener_loop(
     shutdown: tokio::sync::watch::Receiver<bool>,
     node_shutdown: tokio::sync::watch::Receiver<bool>,
     backpressure: Arc<BackpressureConfig>,
+    reserved_zenoh_endpoints: &BTreeSet<String>,
 ) -> eyre::Result<DaemonCommunication> {
     let socket = match TcpListener::bind((LOCALHOST, 0)).await {
         Ok(socket) => socket,
@@ -85,6 +152,9 @@ pub async fn spawn_listener_loop(
             return Err(eyre::Report::new(err).wrap_err("failed to create local TCP listener"));
         }
     };
+    let socket = avoid_reserved_listeners(socket, reserved_zenoh_endpoints)
+        .await
+        .wrap_err("failed to allocate node TCP listener outside the Zenoh peering plan")?;
     let socket_addr = socket
         .local_addr()
         .wrap_err("failed to get local addr of socket")?;
@@ -180,6 +250,7 @@ struct Listener {
     daemon_tx: mpsc::Sender<Timestamped<Event>>,
     subscribed_events: Option<Receiver<Timestamped<NodeEvent>>>,
     pending_counter: Option<Arc<AtomicU64>>,
+    param_replay: ParamReplay,
     queue: VecDeque<SizedEvent>,
     /// Sum of the exact wire lengths over `queue`, kept incrementally.
     queued_bytes: usize,
@@ -253,6 +324,7 @@ impl Listener {
                             generation: connection_generation,
                             daemon_tx,
                             subscribed_events: None,
+                            param_replay: Default::default(),
                             pending_counter: None,
                             queue: VecDeque::new(),
                             queued_bytes: 0,
@@ -270,10 +342,7 @@ impl Listener {
                             Ok(()) => {}
                             Err(err) => tracing::error!("{err:?}"),
                         }
-                        // The subscribe channel's receiver goes with this
-                        // listener: wake anyone waiting for room in it so
-                        // they see it closed.
-                        listener.drained.notify.notify_waiters();
+                        listener.close_event_stream();
                     }
                     (Err(err), _) => {
                         tracing::warn!("failed to register node {dataflow_id}/{node_id}: {err}");
@@ -343,7 +412,7 @@ impl Listener {
     }
 
     async fn handle_events(&mut self) -> eyre::Result<()> {
-        while !self.queue_saturated() {
+        while self.can_prefetch_live_events() {
             let Some(events) = &mut self.subscribed_events else {
                 break;
             };
@@ -357,6 +426,10 @@ impl Listener {
             self.enqueue(event);
         }
         Ok(())
+    }
+
+    fn can_prefetch_live_events(&self) -> bool {
+        self.param_replay.is_empty() && !self.queue_saturated()
     }
 
     fn queue_saturated(&self) -> bool {
@@ -411,6 +484,51 @@ impl Listener {
             batch.push(sized.event);
         }
         batch
+    }
+
+    /// Waits for the next subscribed event and returns the `NextEvent` reply
+    /// carrying it. The event goes through the queue, so the same
+    /// [`Self::take_queued_events_within_budget`] that bounds a queued reply
+    /// drops one that can never be framed, and the wait goes on: replying with
+    /// it would fail, leaving the node blocked on a reply that never comes.
+    async fn wait_for_next_events(&mut self) -> DaemonReply {
+        loop {
+            // Stage the snapshot in bounded batches, ahead of everything on
+            // the live channel (including AllInputsClosed at subscription).
+            while !self.queue_saturated() {
+                let Some(param) = self.param_replay.pop_front() else {
+                    break;
+                };
+                let (key, value) = param.inner;
+                self.enqueue(Timestamped {
+                    inner: NodeEvent::ParamUpdate {
+                        key,
+                        value_json: value.to_vec(),
+                    },
+                    timestamp: param.timestamp,
+                });
+            }
+            let batch = self.take_queued_events_within_budget();
+            if !batch.is_empty() {
+                return DaemonReply::NextEvents(batch);
+            }
+            if !self.param_replay.is_empty() {
+                continue; // the batch held only events too large to frame
+            }
+            let Some(events) = self.subscribed_events.as_mut() else {
+                return DaemonReply::Result(Err(
+                    "Ignoring event request because no subscribe message was sent yet".into(),
+                ));
+            };
+            let Some(event) = events.recv().await else {
+                return DaemonReply::NextEvents(vec![]);
+            };
+            if let Some(counter) = &self.pending_counter {
+                counter.fetch_sub(1, Ordering::Relaxed);
+            }
+            self.note_drained();
+            self.enqueue(event);
+        }
     }
 
     #[tracing::instrument(skip(self, connection), fields(%self.dataflow_id, %self.node_id), level = "trace")]
@@ -505,11 +623,13 @@ impl Listener {
             DaemonRequest::Subscribe => {
                 let (tx, rx) = mpsc::channel(crate::NODE_EVENT_CHANNEL_CAPACITY);
                 let pending_counter = Arc::new(AtomicU64::new(0));
+                let (param_replay, replay) = oneshot::channel();
                 let (reply_sender, reply) = oneshot::channel();
                 self.process_daemon_event(
                     DaemonNodeEvent::Subscribe {
                         event_sender: tx,
                         pending_counter: pending_counter.clone(),
+                        param_replay,
                         drained: self.drained.clone(),
                         reply_sender,
                     },
@@ -517,36 +637,12 @@ impl Listener {
                     connection,
                 )
                 .await?;
+                self.param_replay = replay.await.unwrap_or_default();
                 self.subscribed_events = Some(rx);
                 self.pending_counter = Some(pending_counter);
             }
             DaemonRequest::NextEvent => {
-                // Take queued events first, bounded by encoded size so the
-                // reply fits one frame (see `NEXT_EVENTS_REPLY_BUDGET`).
-                let queued_events = self.take_queued_events_within_budget();
-                let reply = if queued_events.is_empty() {
-                    match self.subscribed_events.as_mut() {
-                        // wait for next event
-                        Some(events) => match events.recv().await {
-                            Some(event) => {
-                                if let Some(counter) = &self.pending_counter {
-                                    counter.fetch_sub(1, Ordering::Relaxed);
-                                }
-                                self.note_drained();
-                                DaemonReply::NextEvents(vec![event])
-                            }
-                            None => DaemonReply::NextEvents(vec![]),
-                        },
-                        None => {
-                            DaemonReply::Result(Err("Ignoring event request because no subscribe \
-                                message was sent yet"
-                                .into()))
-                        }
-                    }
-                } else {
-                    DaemonReply::NextEvents(queued_events)
-                };
-
+                let reply = self.wait_for_next_events().await;
                 self.send_reply(reply, connection)
                     .await
                     .wrap_err("failed to send NextEvent reply")?;
@@ -627,13 +723,13 @@ impl Listener {
                 )
                 .await?;
             }
-            // `DaemonRequest` is `#[non_exhaustive]`: a node built against a newer
-            // dora-node-api may send a request this daemon predates. Answer with an
-            // explicit error so the node fails loudly instead of hanging on a reply
-            // that never comes.
+            // Defensive: every variant this daemon knows is matched above. A
+            // variant it predates (from a node built against a newer
+            // dora-node-api) cannot reach here: it fails to decode, and
+            // `TcpConnection::receive_message` answers it with an error.
             other => {
                 let reply = DaemonReply::Result(Err(format!(
-                    "unsupported request `{}` from node (node is likely newer than this daemon)",
+                    "unsupported request `{}` from node",
                     crate::local_listener::request_kind(&other)
                 )));
                 self.send_reply(reply, connection).await?;
@@ -711,6 +807,14 @@ impl Listener {
         }
     }
 
+    /// The subscribe channel's receiver goes with this listener: closes it
+    /// first, then wakes anyone held for room in it, so they see it closed
+    /// and end at once instead of after another stall tick.
+    fn close_event_stream(&mut self) {
+        drop(self.subscribed_events.take());
+        self.drained.notify.notify_waiters();
+    }
+
     /// Wakes a producer held for this node's full channel
     /// (`DeferredDelivery::drained`). Only worth the waiter-list lock while
     /// one could be waiting, i.e. while the channel is at or below the
@@ -720,12 +824,16 @@ impl Listener {
             return;
         };
         let room = events.capacity();
-        // Hold producers for this node again only once it has made the room
-        // a held delivery waits for. Clearing on any single take would re-arm
-        // the hold while the channel is still full, so a receiver that frees
-        // a few slots per read (large payloads) would stall its producer for
-        // another full stall limit after every read (dora-rs/dora#3601).
-        if room >= CONTROL_EVENT_HEADROOM && self.drained.gave_up.load(Ordering::Relaxed) {
+        // Hold producers for this node again only once it has drained a
+        // substantial part of its channel. The headroom a held delivery waits
+        // for is not enough: data never takes the last `CONTROL_EVENT_HEADROOM`
+        // slots, so a receiver that ran into the stall limit was given up on
+        // with 49 free, and one take would clear the mark and re-arm the hold
+        // that just stalled (dora-rs/dora#3630). Clearing on any single take
+        // would do the same while the channel is still full, so a receiver
+        // that frees a few slots per read would stall its producer for another
+        // full stall limit after every read (dora-rs/dora#3601).
+        if room >= GAVE_UP_RECOVERY_ROOM && self.drained.gave_up.load(Ordering::Relaxed) {
             self.drained.gave_up.store(false, Ordering::Release);
             tracing::info!(
                 node = %self.node_id,
@@ -758,7 +866,7 @@ impl Listener {
             // A saturated queue takes nothing more from the channel. The
             // caller recreates this future after every request, so polling
             // resumes as soon as a `NextEvent` reply has made room.
-            if queue_saturated(self.queue.len(), self.queued_bytes) {
+            if !self.can_prefetch_live_events() {
                 return Poll::Pending;
             }
             if let Some(events) = &mut self.subscribed_events {
@@ -793,7 +901,7 @@ impl Listener {
 /// waited for any longer: the event is dropped, loudly, and counted as lost,
 /// and the receiver is marked `gave_up` so that its producers are not held
 /// for it again until it drains.
-async fn deliver_when_room(
+pub(crate) async fn deliver_when_room(
     delivery: DeferredDelivery,
     last_activity: &AtomicU64,
     ft_stats: &FaultToleranceStats,
@@ -804,6 +912,9 @@ async fn deliver_when_room(
         pending,
         drained,
         mut event,
+        // Dropped on return, once the event is in or given up on: a close
+        // waiting for it goes out only then (dora-rs/dora#3619).
+        held: _held,
     } = delivery;
     let mut stalled = Duration::ZERO;
     loop {
@@ -888,7 +999,10 @@ trait Connection {
 
 #[cfg(test)]
 mod tests {
+    mod param_replay;
+
     use super::*;
+    use crate::test_tracing::TextCapture;
     use aligned_vec::AVec;
     use dora_core::config::DataId;
     use dora_message::{
@@ -898,6 +1012,34 @@ mod tests {
     use uuid::Uuid;
 
     const MIB: usize = 1024 * 1024;
+
+    #[tokio::test]
+    async fn node_listener_does_not_take_a_planned_zenoh_endpoint() {
+        // Force the allocation race: the OS handed the control listener a
+        // port that is advertised for Zenoh but not yet bound by its node.
+        let socket = TcpListener::bind((LOCALHOST, 0)).await.unwrap();
+        let reserved_addr = socket.local_addr().unwrap();
+        let reserved = BTreeSet::from([format!("tcp/{reserved_addr}")]);
+
+        let listener = avoid_reserved_listeners(socket, &reserved).await.unwrap();
+        assert_ne!(
+            listener.local_addr().unwrap(),
+            reserved_addr,
+            "node IPC must not claim a port advertised for Zenoh"
+        );
+        // The producer must still be able to bind its advertised endpoint.
+        let _zenoh_listener = TcpListener::bind(reserved_addr).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn node_listener_keeps_an_unreserved_endpoint() {
+        let socket = TcpListener::bind((LOCALHOST, 0)).await.unwrap();
+        let addr = socket.local_addr().unwrap();
+        let listener = avoid_reserved_listeners(socket, &BTreeSet::new())
+            .await
+            .unwrap();
+        assert_eq!(listener.local_addr().unwrap(), addr);
+    }
 
     /// The frame `TcpConnection::send_reply` would write for `batch`.
     fn encoded_reply_len(batch: Vec<Timestamped<NodeEvent>>) -> usize {
@@ -934,6 +1076,7 @@ mod tests {
             daemon_tx,
             subscribed_events: Some(rx),
             pending_counter: None,
+            param_replay: Default::default(),
             queue: VecDeque::new(),
             queued_bytes: 0,
             clock: Arc::new(uhlc::HLC::default()),
@@ -975,10 +1118,48 @@ mod tests {
             receiver: NodeId::from("sink".to_string()),
             channel: channel.clone(),
             pending: Some(pending.clone()),
+            held: drained.hold(&DataId::from("in".to_string())),
             drained: drained.clone(),
             event,
         };
         (delivery, pending)
+    }
+
+    /// Listener teardown closes the receiver's event channel and wakes the
+    /// deliveries held for it, so they end at once instead of waiting a
+    /// stall tick (or the stall limit) on a channel nobody reads any more.
+    /// Their waiting closes are released with them (dora-rs/dora#3619).
+    #[tokio::test(start_paused = true)]
+    async fn listener_teardown_ends_held_deliveries() {
+        let (mut listener, tx) = listener();
+        let clock = listener.clock.clone();
+        for _ in 0..NODE_EVENT_CHANNEL_CAPACITY {
+            tx.try_send(input(&clock, 0)).unwrap();
+        }
+        let (delivery, pending) = deferred(&tx, &listener.drained, input(&clock, 0));
+        let ft_stats = listener.backpressure.ft_stats.clone();
+        let deliver = tokio::spawn(async move {
+            deliver_when_room(delivery, &AtomicU64::new(0), &ft_stats).await
+        });
+        tokio::task::yield_now().await;
+        assert!(listener.drained.is_held(&DataId::from("in".to_string())));
+
+        listener.close_event_stream();
+        tokio::time::timeout(BACKPRESSURE_STALL_TICK / 2, deliver)
+            .await
+            .expect("the held delivery ends on teardown, without waiting a stall tick")
+            .unwrap();
+        assert_eq!(pending.load(Ordering::Relaxed), 0);
+        assert!(!listener.drained.is_held(&DataId::from("in".to_string())));
+        assert_eq!(
+            listener
+                .backpressure
+                .ft_stats
+                .lost_backpressure_messages
+                .load(Ordering::Relaxed),
+            1,
+            "a receiver that went away without dropping its stream lost the message"
+        );
     }
 
     /// A deferred delivery lands only once the receiver's channel has the
@@ -1191,15 +1372,20 @@ mod tests {
     /// A receiver that frees no room for the stall limit is given up on
     /// once: the held message is dropped and counted, the receiver is marked
     /// `gave_up` so later deliveries to it are not held for another stall
-    /// limit each, and the mark goes away as soon as it takes an event
-    /// again (dora-rs/dora#3601).
+    /// limit each, and the mark goes away only once the receiver has drained
+    /// a substantial part of its channel again (dora-rs/dora#3601,
+    /// dora-rs/dora#3630).
     #[tokio::test(start_paused = true)]
     async fn stall_limit_marks_the_receiver_until_it_drains() {
         let (mut listener, _tx) = listener();
         let clock = listener.clock.clone();
         // The receiver's listener shares its drain signal with the delivery.
         let (tx, rx) = mpsc::channel(NODE_EVENT_CHANNEL_CAPACITY);
-        for _ in 0..NODE_EVENT_CHANNEL_CAPACITY {
+        // Fill to the state real traffic leaves the channel in: data never
+        // takes the last `CONTROL_EVENT_HEADROOM` slots, so a receiver that
+        // ran into the stall limit was given up on with those still free, not
+        // with a full channel.
+        for _ in 0..NODE_EVENT_CHANNEL_CAPACITY - (CONTROL_EVENT_HEADROOM - 1) {
             tx.try_send(input(&clock, 0)).unwrap();
         }
         listener.subscribed_events = Some(rx);
@@ -1215,14 +1401,14 @@ mod tests {
         assert!(started.elapsed() >= BACKPRESSURE_STALL_LIMIT);
         assert_eq!(pending.load(Ordering::Relaxed), 0);
         assert!(listener.drained.gave_up.load(Ordering::Relaxed));
-        let lost = || {
+        let lost = |listener: &Listener| {
             listener
                 .backpressure
                 .ft_stats
                 .lost_backpressure_messages
                 .load(Ordering::Relaxed)
         };
-        assert_eq!(lost(), 1);
+        assert_eq!(lost(&listener), 1);
 
         // A delivery that was already waiting when the receiver was given up
         // on stops at its next tick instead of serving a stall limit of its own.
@@ -1235,23 +1421,47 @@ mod tests {
         )
         .await;
         assert!(started.elapsed() <= BACKPRESSURE_STALL_TICK);
-        assert_eq!(lost(), 2);
+        assert_eq!(lost(&listener), 2);
 
-        // One take frees one slot, which is not the room a held delivery
-        // waits for: holding a producer now would stall it for another full
-        // stall limit, so the mark stays.
-        listener
-            .subscribed_events
-            .as_mut()
-            .unwrap()
-            .try_recv()
-            .expect("a queued event");
-        listener.note_drained();
+        let room = |listener: &Listener| listener.subscribed_events.as_ref().unwrap().capacity();
+        let take = |listener: &mut Listener| {
+            listener
+                .subscribed_events
+                .as_mut()
+                .unwrap()
+                .try_recv()
+                .expect("a queued event");
+            listener.note_drained();
+        };
+
+        // One take clears the received slot only, leaving the channel as full
+        // as the hold that just stalled found it. Clearing the mark here would
+        // re-arm that hold for the producer's next message, so it has to stay.
+        take(&mut listener);
+        assert_eq!(room(&listener), CONTROL_EVENT_HEADROOM);
         assert!(listener.drained.gave_up.load(Ordering::Relaxed));
 
-        // The receiver drains up to the headroom: hold for it again.
-        listener.handle_events().await.unwrap();
+        // Still short of the room a receiver has to make to be held for again.
+        while room(&listener) < GAVE_UP_RECOVERY_ROOM - 1 {
+            take(&mut listener);
+        }
+        assert!(listener.drained.gave_up.load(Ordering::Relaxed));
+
+        // The take that leaves the channel more empty than full clears it.
+        take(&mut listener);
+        assert_eq!(room(&listener), GAVE_UP_RECOVERY_ROOM);
         assert!(!listener.drained.gave_up.load(Ordering::Relaxed));
+
+        // A recovered receiver takes deliveries again instead of dropping them.
+        let (delivery, pending) = deferred(&tx, &listener.drained, input(&clock, 0));
+        deliver_when_room(
+            delivery,
+            &listener.last_activity,
+            &listener.backpressure.ft_stats,
+        )
+        .await;
+        assert_eq!(pending.load(Ordering::Relaxed), 1);
+        assert_eq!(lost(&listener), 2);
     }
 
     /// A stalled receiver's backlog used to come back in ONE reply; past the
@@ -1360,6 +1570,66 @@ mod tests {
         assert_eq!(listener.queued_bytes, 0);
     }
 
+    /// A connection that records every reply it is asked to send, failing
+    /// one that would not fit a frame as the TCP connection does.
+    #[derive(Default)]
+    struct RecordingReplies(Vec<DaemonReply>);
+
+    impl Connection for RecordingReplies {
+        async fn receive_message(&mut self) -> eyre::Result<Option<Timestamped<DaemonRequest>>> {
+            Ok(None)
+        }
+        async fn send_reply(&mut self, message: DaemonReply) -> eyre::Result<()> {
+            let len = dora_message::encode_presized(&message, message.encode_size_hint())?.len();
+            eyre::ensure!(
+                len <= dora_message::MAX_MESSAGE_BYTES,
+                "reply of {len} bytes exceeds the frame limit"
+            );
+            self.0.push(message);
+            Ok(())
+        }
+    }
+
+    /// The same undeliverable event, arriving while the node is already
+    /// waiting in `NextEvent` (the common case for an idle consumer), used to
+    /// be sent as-is: the oversized reply failed to frame, nothing was sent,
+    /// and the node blocked forever on its reply.
+    #[tokio::test]
+    async fn an_undeliverable_event_received_while_waiting_is_dropped() {
+        let (mut listener, tx) = listener();
+        let clock = listener.clock.clone();
+        tx.try_send(metadata_heavy_input(
+            &clock,
+            dora_message::MAX_MESSAGE_BYTES,
+        ))
+        .unwrap();
+        tx.try_send(input(&clock, 0)).unwrap();
+
+        let mut connection = RecordingReplies::default();
+        listener
+            .handle_message(
+                Timestamped {
+                    inner: DaemonRequest::NextEvent,
+                    timestamp: clock.new_timestamp(),
+                },
+                &mut connection,
+            )
+            .await
+            .expect("the NextEvent reply must be sent");
+
+        let [DaemonReply::NextEvents(events)] = connection.0.as_slice() else {
+            panic!(
+                "expected one NextEvents reply, got {} replies",
+                connection.0.len()
+            );
+        };
+        assert_eq!(events.len(), 1);
+        assert!(
+            encoded_reply_len(events.clone()) < MIB,
+            "the small event went out"
+        );
+    }
+
     #[test]
     fn saturation_is_by_event_count_or_payload_bytes() {
         assert!(!queue_saturated(LISTENER_QUEUE_MAX_EVENTS - 1, 0));
@@ -1402,39 +1672,6 @@ mod tests {
         assert_eq!(listener.queue.len(), 5, "room again: the channel drains");
     }
 
-    /// Records the text of every tracing event's fields.
-    #[derive(Clone, Default)]
-    struct TextCapture(Arc<std::sync::Mutex<Vec<String>>>);
-
-    impl tracing::Subscriber for TextCapture {
-        fn enabled(&self, _metadata: &tracing::Metadata<'_>) -> bool {
-            true
-        }
-        fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
-            tracing::span::Id::from_u64(1)
-        }
-        fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
-        fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
-        fn event(&self, event: &tracing::Event<'_>) {
-            struct Text<'a>(&'a mut String);
-            impl tracing::field::Visit for Text<'_> {
-                fn record_debug(
-                    &mut self,
-                    _field: &tracing::field::Field,
-                    value: &dyn std::fmt::Debug,
-                ) {
-                    use std::fmt::Write;
-                    let _ = write!(self.0, "{value:?}");
-                }
-            }
-            let mut text = String::new();
-            event.record(&mut Text(&mut text));
-            self.0.lock().unwrap().push(text);
-        }
-        fn enter(&self, _span: &tracing::span::Id) {}
-        fn exit(&self, _span: &tracing::span::Id) {}
-    }
-
     /// A connection that yields one request, then reports a disconnect.
     struct OneRequest(Option<Timestamped<DaemonRequest>>);
 
@@ -1456,7 +1693,7 @@ mod tests {
     /// hundred MB.
     #[test]
     fn non_register_first_request_is_logged_by_kind() {
-        let capture = TextCapture::default();
+        let capture = TextCapture::new();
         let rt = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();
@@ -1499,5 +1736,58 @@ mod tests {
             "the payload must not be logged ({} bytes)",
             line.len()
         );
+    }
+}
+
+#[cfg(test)]
+mod clock_tests {
+    use super::*;
+
+    #[test]
+    fn liveness_clock_advances_with_the_monotonic_clock() {
+        let clock = LivenessClock::anchored_at(Duration::from_millis(1_000));
+        let anchor = clock.anchor;
+        assert_eq!(clock.millis_at(anchor), 1_000);
+        assert_eq!(clock.millis_at(anchor + Duration::from_secs(30)), 31_000);
+        // A reading before the anchor (cannot happen for a monotonic clock,
+        // but must not underflow) reads as the anchor itself.
+        let later = LivenessClock {
+            anchor: anchor + Duration::from_secs(30),
+            anchor_millis: 1_000,
+        };
+        assert_eq!(later.millis_at(anchor), 1_000);
+        // Never the `spawned_at` "not running" sentinel.
+        assert_eq!(
+            LivenessClock::anchored_at(Duration::ZERO).millis_at(anchor),
+            1
+        );
+    }
+
+    /// After anchoring, readings follow elapsed time and ignore the wall
+    /// clock. Anchoring at a "stale" wall clock (1970 plus 1000 s, as on a
+    /// board without an RTC before NTP sync) and reading it now must not
+    /// jump to today's date, which is the step that used to make every
+    /// connected node look silent to the health check.
+    #[test]
+    fn liveness_clock_ignores_a_wall_clock_step_after_anchoring() {
+        let stale = Duration::from_secs(1_000);
+        let clock = LivenessClock::anchored_at(stale);
+        std::thread::sleep(Duration::from_millis(20));
+        let elapsed = clock.now_millis() - duration_millis(stale);
+        assert!(
+            (20..60_000).contains(&elapsed),
+            "reading moved by {elapsed} ms over a 20 ms sleep"
+        );
+    }
+
+    /// `current_millis()` must read the shared [`LivenessClock`]; a body
+    /// that reads the wall clock again would leave it uninitialised.
+    #[test]
+    fn current_millis_reads_the_liveness_clock() {
+        let reading = current_millis();
+        let clock = LIVENESS_CLOCK
+            .get()
+            .expect("current_millis initialises the liveness clock");
+        assert!(clock.anchor_millis <= reading && reading <= clock.now_millis());
     }
 }

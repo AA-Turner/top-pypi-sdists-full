@@ -4,19 +4,17 @@ import time
 from typing import Literal
 
 import temporalio.workflow
-from pydantic import JsonValue
+from pydantic import BaseModel, Field, JsonValue
 
 import mistralai.workflows as workflows
 from mistralai.vibe.harness.runtime.content import to_model_json_text
-from mistralai.vibe.harness.runtime.hosts.workflows import session_events as workflow_events
+from mistralai.vibe.harness.runtime.content_encryption import seal_v1_entry, sealed_termination
+from mistralai.vibe.harness.runtime.hosts.workflows.content_encryption import session_content_sealed
+from mistralai.vibe.harness.session_values import Termination
 from mistralai.vibe_agents import session_workflow as wire
+from mistralai.vibe_agents.sdk.app.worker import events
 from mistralai.vibe_agents.sdk.transport import annotation_keys
 from mistralai.vibe_agents.session_workflow import message_context, session_v1_wire
-
-# Reporting a start with no initial command as idle adds lifecycle activity calls to the Workflow
-# history. A Session already running when this shipped has none of them, so replaying it under the
-# new code would diverge. The marker keeps those runs on the path their history records.
-_IDLE_START_WAITING_STATUS_PATCH = "vibe_agents_sdk.idle_start_waiting_status.v1"
 
 
 def _now_ms() -> int:
@@ -25,14 +23,18 @@ def _now_ms() -> int:
     return int(time.time() * 1000)
 
 
-async def emit_session_started(params: wire.SessionWorkflowStartInput) -> None:
-    """Publish stable product rows for a newly opened Harness Session."""
+async def emit_session_started(params: wire.SessionWorkflowStartInput, *, first_task_accepted: bool = False) -> None:
+    """Publish stable product rows for a newly opened Harness Session.
 
-    starts_idle = _starts_idle(params)
+    ``first_task_accepted``: a child accepted its first task while it opened, so the Session does
+    not start idle, though its start input names no message: the task's Turn runs next.
+    """
+
+    starts_idle = _starts_idle(params) and not first_task_accepted
     if params.session_protocol == "session_v1":
         # v1 has no state entry kind, so the initialized row is dropped. The idle status still has to
         # go out: an idle start runs no turn, so this is the only event telling a client the session
-        # is up and waiting. Its readers are the vibe_agents projection, code-server and this SDK's
+        # is up and waiting. Its readers are the control plane, Mistral's own clients and this SDK's
         # remote transport.
         if starts_idle:
             await _emit_v1_waiting_status(str(params.session_id))
@@ -129,11 +131,14 @@ async def emit_v1_message_receipt(
         role="user",
         content=content,
     )
-    state = session_v1_wire.WorkflowSessionV1TaskState(session_id=session_id, entry=entry).model_dump(
+    published: session_v1_wire.WorkflowHistoryEntry = entry
+    if session_content_sealed():
+        published = seal_v1_entry(entry)
+    state = session_v1_wire.WorkflowSessionV1TaskState(session_id=session_id, entry=published).model_dump(
         mode="json",
         exclude_none=True,
     )
-    await workflow_events.emit_workflow_task_lifecycle(
+    await events.emit_workflow_task_lifecycle(
         task_id=task_id,
         task_type=wire.SESSION_V1_EVENT_TASK_TYPE,
         initial_state=state,
@@ -155,7 +160,7 @@ async def _emit_v1_waiting_status(session_id: str) -> None:
             )
         ),
     ).model_dump(mode="json", exclude_none=True)
-    await workflow_events.emit_workflow_task_lifecycle(
+    await events.emit_workflow_task_lifecycle(
         task_id=f"{session_id}:initial-status",
         task_type=wire.SESSION_V1_STATUS_EVENT_TASK_TYPE,
         initial_state=state,
@@ -170,6 +175,9 @@ async def emit_v1_turn_refused(session_id: str, *, turn_id: str, error: session_
     learns that it will never run.
     """
 
+    termination: Termination | None = session_v1_wire.FailedTermination(error=error)
+    if session_content_sealed():
+        termination = sealed_termination(termination)
     state = session_v1_wire.WorkflowSessionV1TurnTaskState(
         session_id=session_id,
         root_session_id=session_id,
@@ -178,12 +186,12 @@ async def emit_v1_turn_refused(session_id: str, *, turn_id: str, error: session_
                 id=turn_id,
                 status="terminated",
                 completed_at=_now_ms(),
-                termination=session_v1_wire.FailedTermination(error=error),
+                termination=termination,
             )
         ),
     ).model_dump(mode="json", exclude_none=True)
     # Started-only, like the Runtime's own Turn events: the controller reads no completed Turn event.
-    await workflow_events.emit_workflow_task_lifecycle(
+    await events.emit_workflow_task_lifecycle(
         task_id=f"{turn_id}:refused",
         task_type=wire.SESSION_V1_TURN_EVENT_TASK_TYPE,
         initial_state=state,
@@ -210,6 +218,17 @@ def _v1_message_content(command: wire.MessageCommand) -> list[session_v1_wire.Co
     return blocks
 
 
+class _CommandOutcomeContent(BaseModel):
+    """A legacy command-outcome row; ``turnId`` and ``reason`` are written even when null."""
+
+    command_id: str = Field(serialization_alias="commandId")
+    outcome: Literal["accepted", "rejected"]
+    turn_id: str | None = Field(serialization_alias="turnId")
+    reason: str | None
+    # Written only on a rejection the sender may resend under the same command id.
+    retryable: bool = Field(default=False, exclude_if=lambda retryable: not retryable)
+
+
 async def emit_command_outcome(
     command_id: str,
     *,
@@ -224,20 +243,19 @@ async def emit_command_outcome(
     # A command outcome is a legacy state row with no v1 entry kind.
     if session_v1:
         return
-    content: dict[str, JsonValue] = {
-        "commandId": command_id,
-        "outcome": outcome,
-        "turnId": turn_id,
-        "reason": reason,
-    }
-    if retryable:
-        content["retryable"] = True
+    content = _CommandOutcomeContent(
+        command_id=command_id,
+        outcome=outcome,
+        turn_id=turn_id,
+        reason=reason,
+        retryable=retryable,
+    )
     await emit_history_entry(
         wire.StateHistoryEntry(
             generation_status=wire.GenerationStatus.COMPLETE,
             payload=wire.StateHistoryEntryPayload(
                 type=annotation_keys.HARNESS_COMMAND_OUTCOME_STATE,
-                content=content,
+                content=content.model_dump(mode="json", by_alias=True),
             ),
         ),
         task_id=command_id,
@@ -254,7 +272,7 @@ async def emit_history_entry(
         by_alias=True,
         exclude_none=True,
     )
-    await workflow_events.emit_workflow_task_lifecycle(
+    await events.emit_workflow_task_lifecycle(
         task_id=task_id or str(workflows.workflow.uuid4()),
         task_type=wire.SESSION_EVENT_TASK_TYPE,
         initial_state=state,
@@ -280,7 +298,7 @@ async def _emit_legacy_waiting_status(session_id: str) -> None:
         status=wire.WorkflowSessionStatus.WAITING,
         reason=reason,
     ).model_dump(mode="json", by_alias=True, exclude_none=True)
-    await workflow_events.emit_workflow_task_lifecycle(
+    await events.emit_workflow_task_lifecycle(
         task_id=f"{task_id}:session-status",
         task_type=wire.SESSION_EVENT_TASK_TYPE,
         initial_state=status,
@@ -302,11 +320,7 @@ def _starts_idle(params: wire.SessionWorkflowStartInput) -> bool:
     command = params.initial_command
     if isinstance(command, wire.SystemCommand):
         return command.action == "resume" and command.reason == "empty_session"
-    if command is not None:
-        return False
-    if not temporalio.workflow.in_workflow():
-        return True
-    return temporalio.workflow.patched(_IDLE_START_WAITING_STATUS_PATCH)
+    return command is None
 
 
 def message_content(command: wire.MessageCommand) -> list[wire.MessageContentBlock]:
@@ -395,6 +409,19 @@ def _message_turn_id(command: wire.MessageCommand) -> str | None:
     return _command_task_id(command)
 
 
+def public_final_message(reason: wire.TerminationReason, end_cause: wire.SessionLimitCause | None = None) -> str:
+    """What a session that ended says to the people of its channel or console, whatever ended it."""
+    if end_cause is wire.SessionLimitCause.LIFETIME_LIMIT:
+        return "This session ended after reaching its maximum duration. Feel free to start a new one!"
+    if end_cause is wire.SessionLimitCause.IDLE_LIMIT:
+        return "This session ended after being inactive."
+    if reason == wire.TerminationReason.STOPPED:
+        return "This session has ended. Feel free to start a new one!"
+    if reason == wire.TerminationReason.FAILED:
+        return "This session failed. Please start a new one."
+    return "This session completed."
+
+
 __all__ = [
     "build_history_entry_for_command",
     "build_message_history_entry",
@@ -405,4 +432,5 @@ __all__ = [
     "emit_v1_message_receipt",
     "emit_v1_turn_refused",
     "message_text",
+    "public_final_message",
 ]

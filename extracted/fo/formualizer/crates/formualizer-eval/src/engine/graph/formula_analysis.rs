@@ -174,10 +174,11 @@ fn collect_graph_reference(
             Ok(())
         }
         SemanticReference::FiniteRange(range) => {
+            let range = range.normalized();
             let (sr, sc, er, ec) = range
                 .finite_bounds()
                 .expect("finite reference must have all bounds");
-            if range.is_reversed() {
+            if sr == 0 || sc == 0 || er == 0 || ec == 0 {
                 return Err(ExcelError::new(ExcelErrorKind::Ref));
             }
             let area = range.saturating_area().expect("finite area");
@@ -268,7 +269,32 @@ fn collect_graph_reference(
             }
             Ok(())
         }
-        SemanticReference::ThreeDimensional(_) | SemanticReference::Unsupported(_) => Ok(()),
+        SemanticReference::ThreeDimensional(reference) => {
+            match context.graph.sheet_reg().reference_areas(reference) {
+                Ok(areas) => {
+                    for area in &areas {
+                        collect_graph_reference(context, crate::engine::refs::classify(area))?;
+                    }
+                }
+                Err(_) if context.unresolved_name_policy == UnresolvedNamePolicy::Collect => {
+                    for name in crate::engine::refs::three_dimensional_sheets(reference)
+                        .into_iter()
+                        .flatten()
+                    {
+                        if context.graph.sheet_id(name).is_none()
+                            && !DependencyGraph::is_tombstone_sheet(name)
+                        {
+                            context
+                                .unresolved_names
+                                .insert(DependencyGraph::unbound_symbol_key("sheet", name));
+                        }
+                    }
+                }
+                Err(_) => {}
+            }
+            Ok(())
+        }
+        SemanticReference::Unsupported(_) => Ok(()),
     }
 }
 impl DependencyGraph {

@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import datetime
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from attrs import define as _attrs_define
 
@@ -10,6 +11,7 @@ from ..models.site_scheduled_task_list_unavailable_reason import SiteScheduledTa
 
 if TYPE_CHECKING:
     from ..models.site_scheduled_task import SiteScheduledTask
+    from ..models.site_scheduled_task_list_app_tasks_item import SiteScheduledTaskListAppTasksItem
     from ..models.vendor_allowance import VendorAllowance
 
 
@@ -41,6 +43,11 @@ class SiteScheduledTaskList:
         used_in_org (int):
         kinds (list[SiteScheduledTaskListKindsItem]): What this site may run.
         min_interval_minutes (int):  Example: 5.
+        app_tasks (list[SiteScheduledTaskListAppTasksItem]): The tasks the platform set up for the site's app (e.g.
+            WordPress's scheduler), read-only, one five-field UTC schedule each. They run on a trial too (owner A265), so
+            they are listed whether or not `permitted` is true. Empty when there are none or the server could not be read.
+        app_tasks_last_ran_at (datetime.datetime | None): When one of `app_tasks` last ran (stamped by the task itself
+            on the server), or null when it has not been recorded yet.
     """
 
     data: list[SiteScheduledTask]
@@ -54,6 +61,8 @@ class SiteScheduledTaskList:
     used_in_org: int
     kinds: list[SiteScheduledTaskListKindsItem]
     min_interval_minutes: int
+    app_tasks: list[SiteScheduledTaskListAppTasksItem]
+    app_tasks_last_ran_at: datetime.datetime | None
 
     def to_dict(self) -> dict[str, Any]:
         data = []
@@ -84,6 +93,17 @@ class SiteScheduledTaskList:
 
         min_interval_minutes = self.min_interval_minutes
 
+        app_tasks = []
+        for app_tasks_item_data in self.app_tasks:
+            app_tasks_item = app_tasks_item_data.to_dict()
+            app_tasks.append(app_tasks_item)
+
+        app_tasks_last_ran_at: None | str
+        if isinstance(self.app_tasks_last_ran_at, datetime.datetime):
+            app_tasks_last_ran_at = self.app_tasks_last_ran_at.isoformat()
+        else:
+            app_tasks_last_ran_at = self.app_tasks_last_ran_at
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -99,6 +119,8 @@ class SiteScheduledTaskList:
                 "used_in_org": used_in_org,
                 "kinds": kinds,
                 "min_interval_minutes": min_interval_minutes,
+                "app_tasks": app_tasks,
+                "app_tasks_last_ran_at": app_tasks_last_ran_at,
             }
         )
 
@@ -107,6 +129,7 @@ class SiteScheduledTaskList:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.site_scheduled_task import SiteScheduledTask  # noqa: PLC0415
+        from ..models.site_scheduled_task_list_app_tasks_item import SiteScheduledTaskListAppTasksItem  # noqa: PLC0415
         from ..models.vendor_allowance import VendorAllowance  # noqa: PLC0415
 
         d = dict(src_dict)
@@ -142,6 +165,28 @@ class SiteScheduledTaskList:
 
         min_interval_minutes = d.pop("min_interval_minutes")
 
+        app_tasks = []
+        _app_tasks = d.pop("app_tasks")
+        for app_tasks_item_data in _app_tasks:
+            app_tasks_item = SiteScheduledTaskListAppTasksItem.from_dict(app_tasks_item_data)
+
+            app_tasks.append(app_tasks_item)
+
+        def _parse_app_tasks_last_ran_at(data: object) -> datetime.datetime | None:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                app_tasks_last_ran_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return app_tasks_last_ran_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None, data)
+
+        app_tasks_last_ran_at = _parse_app_tasks_last_ran_at(d.pop("app_tasks_last_ran_at"))
+
         site_scheduled_task_list = cls(
             data=data,
             limit=limit,
@@ -154,6 +199,8 @@ class SiteScheduledTaskList:
             used_in_org=used_in_org,
             kinds=kinds,
             min_interval_minutes=min_interval_minutes,
+            app_tasks=app_tasks,
+            app_tasks_last_ran_at=app_tasks_last_ran_at,
         )
 
         return site_scheduled_task_list

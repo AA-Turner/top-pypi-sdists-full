@@ -9,7 +9,7 @@ from typing import Any, Literal, cast, get_args
 from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
 
 from mistralai.vibe.harness.app_server import session as harness_session
-from mistralai.vibe.harness.core import protocol as core_protocol
+from mistralai.vibe_agents.sdk.authoring.errors import SdkError, UnsupportedAgentFeatureError
 from mistralai.vibe_agents.sdk.authoring.tool import ClientTool, ClientToolDefinition, PythonTool
 from mistralai.vibe_agents.sdk.authoring.tool_definition import ToolAnnotations, ToolDefinition
 from mistralai.vibe_agents.sdk.client.unknown_values import UnknownValue, read_value
@@ -123,7 +123,7 @@ def approval_tool(callback: harness_session.ApprovalCallback, tools: Mapping[str
     return ApprovalTool(
         id=tool_id,
         name=name,
-        kind=_tool_kind(callback.tool_kind, tool_id, tools),
+        kind=_tool_kind(callback.tool_kind, tool_id),
         description=callback.tool_description,
         input_schema=callback.input_schema,
         output_schema=callback.output_schema,
@@ -167,18 +167,24 @@ def _annotations(declared: harness_session.ToolAnnotations | None) -> ToolAnnota
 
 
 def _tool_kind(
-    host_kind: harness_session.ToolKind | harness_session.UnknownValue | None, tool_id: str, tools: Mapping[str, _Tool]
+    host_kind: harness_session.ToolKind | harness_session.UnknownValue | None, tool_id: str
 ) -> ApprovalToolKind | UnknownValue:
+    """The kind the host sent. The host sends one on every approval; the SDK does not guess one."""
+    if host_kind is None:
+        # Only an Agent deployed with an older SDK version sends an approval without a kind.
+        raise UnsupportedAgentFeatureError(
+            "approval_tool_kind",
+            f"the host sent an approval for {tool_id!r} without the tool's kind; "
+            "deploy the Agent again with this SDK version",
+        )
     if isinstance(host_kind, harness_session.UnknownValue):
         return read_value(host_kind, "ApprovalTool.kind")
-    if host_kind in _KINDS:
-        return cast(ApprovalToolKind, host_kind)
-    # A host that does not say, or names "local", a kind the SDK does not have.
-    if tool_id in core_protocol.RUNTIME_BUILTIN_TOOL_NAMES:
-        return "builtin"
-    if tool_id.startswith("client.") or tool_id in tools:
-        return "client"
-    return "plugin"
+    if host_kind not in _KINDS:
+        # A kind of the Session API that no approval has, such as "local".
+        raise SdkError(
+            f"The host sent an approval for {tool_id!r} with the tool kind {host_kind!r}, which approvals do not have"
+        )
+    return cast(ApprovalToolKind, host_kind)
 
 
 def _tool_id(tool: _Tool) -> str:

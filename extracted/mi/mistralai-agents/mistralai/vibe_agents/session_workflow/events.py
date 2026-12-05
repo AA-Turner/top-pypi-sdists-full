@@ -3,8 +3,7 @@
 Each Mistral runtime implementing the SessionWorkflow contract emits durable public
 session-history rows via `Task(SESSION_EVENT_TASK_TYPE, state=...)`, where
 `state` is a serialized concrete workflow-session event variant. Those events
-land on NATS + Abraxas Postgres through the Workflows platform and are lazily
-read by vibe_agents via the workflow_sdk client.
+are stored by the Workflows platform and read by the control plane.
 
 This module only exposes the types for the envelope. Emitting is just a
 one-liner `workflows.task(...)` call, so we don't ship a helper here and
@@ -32,6 +31,8 @@ SESSION_V1_CALLBACK_EVENT_TASK_TYPE = "vibe_agents.session_event.v1.callback"
 SESSION_V1_COMMAND_ACK_TASK_TYPE = "vibe_agents.session_event.v1.command_ack"
 SESSION_V1_PROMPT_SUGGESTION_TASK_TYPE = "vibe_agents.session_event.v1.prompt_suggestion"
 SESSION_V1_ARTIFACT_TASK_TYPE = "vibe_agents.session_event.v1.artifact"
+# Live tool call arguments: in-progress updates only, never stored.
+SESSION_V1_TOOL_CALL_ARGUMENTS_TASK_TYPE = "vibe_agents.session_event.v1.tool_call_arguments"
 # Carries a ``SubscriptionUpdateStateContent``. The control plane applies it to the session's
 # subscriptions and stores no session event.
 SESSION_SUBSCRIPTION_UPDATE_TASK_TYPE = "vibe_agents.session_subscription_update"
@@ -120,6 +121,7 @@ __all__ = [
     "SESSION_V1_EVENT_TASK_TYPE",
     "SESSION_V1_PROMPT_SUGGESTION_TASK_TYPE",
     "SESSION_V1_STATUS_EVENT_TASK_TYPE",
+    "SESSION_V1_TOOL_CALL_ARGUMENTS_TASK_TYPE",
     "SESSION_V1_TURN_EVENT_TASK_TYPE",
     "WorkflowSessionEventType",
     "WorkflowSessionStatus",

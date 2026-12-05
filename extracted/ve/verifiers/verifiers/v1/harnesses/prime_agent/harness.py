@@ -2,12 +2,12 @@
 
 import hashlib
 import json
-import logging
 from typing import Literal
 
 from verifiers.v1.acp import ACPConfig, ACPHarness, ACPTurn
 from verifiers.v1.clients import ModelContext
 from verifiers.v1.configs.harness import DialectName, HarnessConfig, skill_destination
+from verifiers.v1.dialects.base import OPENAI_REASONING_PREFIXES
 from verifiers.v1.harnesses.utils.install import ensure_installed, remove_dir
 from verifiers.v1.harnesses.utils.replay import drop_blank_text
 from verifiers.v1.runtimes import Runtime
@@ -15,19 +15,19 @@ from verifiers.v1.runtimes.base import _ENSURE_UV
 from verifiers.v1.task import TaskData
 from verifiers.v1.trace import Trace
 from verifiers.v1.types import Message
+from verifiers.v1.utils.logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 GITHUB_RELEASE_URL = (
     "https://github.com/PrimeIntellect-ai/prime-agent/releases/download"
 )
-PRIME_AGENT_COMMIT: Literal["ea9d9602ec0938d9e454e8963107cd85af1565c6"] = (
-    "ea9d9602ec0938d9e454e8963107cd85af1565c6"
+PRIME_AGENT_COMMIT: Literal["e955fba0803be8450ade01644e3d8082052ae763"] = (
+    "e955fba0803be8450ade01644e3d8082052ae763"
 )
-PRIME_AGENT_VERSION = "0.10.2"
+PRIME_AGENT_VERSION = "0.10.7"
 PRIME_AGENT_DIR = "/var/tmp/vf-prime-agent"
 STATE_ROOT = "/tmp/vf-prime-agent-runs"
-PROVIDER = "intercept"
 LIFECYCLE_META_NAMESPACE = "ai.primeintellect.prime-agent"
 KEY_VAR = "PRIME_AGENT_INTERCEPT_KEY"
 ENV_AGENT_DIR = "PRIME_AGENT_CODING_AGENT_DIR"
@@ -37,19 +37,20 @@ INSTALL = (
     "set -e\n"
     + _ENSURE_UV
     + r"""
-prefix="$VF_PRIME_AGENT_DIR/$PRIME_AGENT_COMMIT"
+prefix="$AGENT_PRIME_AGENT_DIR/$PRIME_AGENT_COMMIT"
+rm -f "$prefix/.ready"
 if [ ! -x "$prefix/bin/prime-agent" ]; then
     case "$(uname -s)-$(uname -m)" in
-        Linux-x86_64) platform=linux-x64; sha=09659961dfde201cc39f1e69b607385d708da3e591f267a4fea04970afb8b005 ;;
-        Linux-aarch64|Linux-arm64) platform=linux-arm64; sha=cd31de3a52dac3bdee44b723f10341cc5255f135acbcde8894575e324fa852b7 ;;
-        Darwin-x86_64) platform=darwin-x64; sha=32683ec045940093f6fea66ad234894f0361fd7c466932365c09097edf97499a ;;
-        Darwin-arm64) platform=darwin-arm64; sha=2f0894811f8ba047eb1874cc1d7392f45c0d6135be6090e7601983de17a6d1d7 ;;
+        Linux-x86_64) platform=linux-x64; sha=a14141f82aebc88c98f0bc9c78a3def758c5c9d8851acdddcacae1ea337bd600 ;;
+        Linux-aarch64|Linux-arm64) platform=linux-arm64; sha=2fdaff57954552d3d638b6ca5fc832af7b336aed1b34a680758844cf93203167 ;;
+        Darwin-x86_64) platform=darwin-x64; sha=81067d60469593395e73ad17ef64292cab736db676f932ddfb1bcd3e8f672c76 ;;
+        Darwin-arm64) platform=darwin-arm64; sha=704e23ec7d18336b1e7bf581f7b6445d34f7c80ad91a5690e58f5353f3f07f64 ;;
         *) echo "unsupported prime-agent platform: $(uname -s)-$(uname -m)" >&2; exit 1 ;;
     esac
     command -v curl >/dev/null || { apt-get update -qq && apt-get install -y -qq curl ca-certificates; } || apk add --no-cache curl ca-certificates
-    release_url="$VF_PRIME_AGENT_GITHUB_RELEASE_URL/v$PRIME_AGENT_RELEASE_VERSION"
+    release_url="$AGENT_PRIME_AGENT_GITHUB_RELEASE_URL/v$PRIME_AGENT_RELEASE_VERSION"
     tarball="prime-agent-$PRIME_AGENT_RELEASE_VERSION-$platform.tar.gz"
-    download_dir="$(mktemp -d "$VF_PRIME_AGENT_DIR/install.XXXXXX")"
+    download_dir="$(mktemp -d "$AGENT_PRIME_AGENT_DIR/install.XXXXXX")"
     trap 'rm -rf "$download_dir"' EXIT
     curl -fsSL --retry 5 --retry-all-errors "$release_url/$tarball" -o "$download_dir/$tarball"
     printf '%s  %s\n' "$sha" "$tarball" > "$download_dir/SHA256SUMS"
@@ -72,18 +73,22 @@ for pyproject in "$prefix/bin/skills/"*/pyproject.toml; do
     set -- "$@" --editable "${pyproject%/pyproject.toml}"
 done
 uv pip install --python "$PRIME_AGENT_KERNEL_VENV/bin/python" "$@"
+touch "$prefix/.ready"
 """
 )
 
 
 class PrimeAgentHarnessConfig(HarnessConfig):
-    commit: Literal["ea9d9602ec0938d9e454e8963107cd85af1565c6"] = PRIME_AGENT_COMMIT
+    commit: Literal["e955fba0803be8450ade01644e3d8082052ae763"] = PRIME_AGENT_COMMIT
     """Prime Agent release commit to install."""
 
     autonomous: bool = False
     """Enable Prime Agent's autonomous continuation loop."""
-    # Over Responses it replays an earlier turn without its reasoning.
-    dialect: Literal["chat_completions", "anthropic_messages"] = "chat_completions"
+    api: str | None = None
+    """The API Prime Agent speaks to the model's provider, e.g. `openai-completions` for an
+    OpenAI-compatible endpoint that serves only chat completions. Unset, Prime Agent picks the
+    provider's native API (Responses for `openai`)."""
+    dialect: Literal["auto"] = "auto"
 
 
 class PrimeAgentHarness(ACPHarness[PrimeAgentHarnessConfig]):
@@ -92,7 +97,7 @@ class PrimeAgentHarness(ACPHarness[PrimeAgentHarnessConfig]):
     SUPPORTS_SKILLS = True
 
     # Its chat-completions provider drops whitespace-only assistant text on replay. Recheck on bumps:
-    # https://github.com/PrimeIntellect-ai/prime-agent/blob/v0.10.2/crates/pa-ai/src/providers/openai_completions/convert.rs#L106
+    # https://github.com/PrimeIntellect-ai/prime-agent/blob/v0.10.7/crates/pa-ai/src/providers/openai_completions/convert.rs#L106
     def replay_view(self, message: Message, dialect: DialectName | None) -> Message:
         return drop_blank_text(message)
 
@@ -151,15 +156,23 @@ class PrimeAgentHarness(ACPHarness[PrimeAgentHarnessConfig]):
         statuses.append(status)
 
     async def setup(self, runtime: Runtime) -> None:
-        logger.info("prime-agent: ensuring commit %s is installed", self.config.commit)
+        logger.debug("Ensuring prime-agent %s is installed", self.config.commit)
+        ready = f"{PRIME_AGENT_DIR}/{self.config.commit}/.ready"
         await ensure_installed(
             runtime,
             directory=PRIME_AGENT_DIR,
+            # A finished install skips the script: its skills install resolves against
+            # the package index on every run, which a runtime reused after its network
+            # is restricted can no longer reach.
+            ready=(
+                f"[ -f {ready} ] && [ -x {self._bin()} ] "
+                f"&& [ -x {self._kernel_venv()}/bin/python ]"
+            ),
             install=INSTALL,
             env={
                 **self.config.resolved_env,
-                "VF_PRIME_AGENT_DIR": PRIME_AGENT_DIR,
-                "VF_PRIME_AGENT_GITHUB_RELEASE_URL": GITHUB_RELEASE_URL,
+                "AGENT_PRIME_AGENT_DIR": PRIME_AGENT_DIR,
+                "AGENT_PRIME_AGENT_GITHUB_RELEASE_URL": GITHUB_RELEASE_URL,
                 "PRIME_AGENT_COMMIT": self.config.commit,
                 "PRIME_AGENT_RELEASE_VERSION": PRIME_AGENT_VERSION,
                 "PRIME_AGENT_KERNEL_VENV": self._kernel_venv(),
@@ -207,23 +220,22 @@ class PrimeAgentHarness(ACPHarness[PrimeAgentHarnessConfig]):
         reasoning = ctx.sampling.reasoning_effort not in (
             None,
             "none",
-        ) or ctx.model.rsplit("/", 1)[-1].startswith(("gpt-5", "o1", "o3", "o4"))
+        ) or ctx.model.rsplit("/", 1)[-1].startswith(OPENAI_REASONING_PREFIXES)
+        provider, separator, model = ctx.model.partition("/")
+        if not separator:
+            provider, model = "openai", ctx.model
+        elif provider in ("internal", "dev"):
+            provider, model = "prime-inference", ctx.model
         models = {
             "providers": {
-                PROVIDER: {
-                    # Its Anthropic provider appends `/v1/messages` to the base URL.
-                    "baseUrl": endpoint.removesuffix("/v1")
-                    if self.config.dialect == "anthropic_messages"
-                    else endpoint,
-                    "api": {
-                        "chat_completions": "openai-completions",
-                        "responses": "openai-responses",
-                        "anthropic_messages": "anthropic-messages",
-                    }[self.config.dialect],
+                provider: {
+                    # The native provider owns its API path, including any version prefix.
+                    "baseUrl": endpoint.removesuffix("/v1"),
                     "apiKey": KEY_VAR,
+                    **({"api": self.config.api} if self.config.api else {}),
                     "models": [
                         {
-                            "id": ctx.model,
+                            "id": model,
                             "reasoning": reasoning,
                             "input": ["text", "image"],
                         }
@@ -246,9 +258,9 @@ class PrimeAgentHarness(ACPHarness[PrimeAgentHarnessConfig]):
             "acp",
             "--no-session",  # The ACP connection owns the session's lifetime.
             "--provider",
-            PROVIDER,
+            provider,
             "--model",
-            ctx.model,
+            model,
             "--daemon-socket",
             f"{root}/daemon.sock",
             "--offline",
@@ -258,7 +270,11 @@ class PrimeAgentHarness(ACPHarness[PrimeAgentHarnessConfig]):
         for skill in self.config.skills:
             args += ["--skill", skill_destination(skill, skills_dir)]
         if system_prompt:
-            args += ["--append-system-prompt", system_prompt]
+            # prime-agent reads a path argument as the file's contents when it
+            # builds a session, so the file stays until cleanup.
+            path = f"{agent_dir}/system-prompt.md"
+            await runtime.write(path, system_prompt.encode())
+            args += ["--append-system-prompt", path]
         if mcp_urls:
             # ACP servers need discovery guidance; importing the SDK shadows the REPL helper.
             args += [

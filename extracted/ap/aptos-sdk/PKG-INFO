@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: aptos-sdk
-Version: 0.12.3
+Version: 0.13.0
 Summary: Aptos SDK
 Project-URL: Homepage, https://aptos.dev/en/build/sdks/python-sdk
 Project-URL: Repository, https://github.com/aptos-labs/aptos-python-sdk
@@ -77,25 +77,28 @@ Classifier: License :: Other/Proprietary License
 Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3.12
 Requires-Python: >=3.12
-Requires-Dist: aiohttp<4,>=3.14.3
-Requires-Dist: bip-utils<3,>=2.9
-Requires-Dist: cryptography<51,>=50.0.0
+Requires-Dist: aiohttp<4,>=3.14.5
+Requires-Dist: bip-utils<3,>=2.12.3
+Requires-Dist: cryptography<51,>=50.0.2
 Requires-Dist: h11<0.17,>=0.16.0
 Requires-Dist: h2<5,>=4.4.1
-Requires-Dist: httpx[http2]<0.29,>=0.28.0
+Requires-Dist: httpx[http2]<0.29,>=0.28.1
 Requires-Dist: pynacl<2,>=1.6.2
 Requires-Dist: python-graphql-client<0.5,>=0.4.3
-Requires-Dist: requests<3,>=2.32.5
-Requires-Dist: tomli<3,>=2.4.0
-Requires-Dist: typing-extensions<5,>=4.15.0
-Requires-Dist: urllib3<3,>=2.6.3
+Requires-Dist: requests<3,>=2.34.2
+Requires-Dist: tomli<3,>=2.5.0
+Requires-Dist: typing-extensions<5,>=4.16.0
+Requires-Dist: urllib3<3,>=2.8.0
 Provides-Extra: dev
-Requires-Dist: behave<2,>=1.2.6; extra == 'dev'
-Requires-Dist: coverage<8,>=7.6.12; extra == 'dev'
-Requires-Dist: mypy-extensions<2,>=1.1.0; extra == 'dev'
-Requires-Dist: mypy<2,>=1.16.0; extra == 'dev'
-Requires-Dist: ruff==0.14.14; extra == 'dev'
-Requires-Dist: types-six>=1.17.0.20250515; extra == 'dev'
+Requires-Dist: behave<2,>=1.3.3; extra == 'dev'
+Requires-Dist: coverage<8,>=7.17.4; extra == 'dev'
+Requires-Dist: mypy-extensions<2,>=1.2.0; extra == 'dev'
+Requires-Dist: mypy<3,>=2.4.1; extra == 'dev'
+Requires-Dist: pqcrypto<1.1,>=1.0.0; extra == 'dev'
+Requires-Dist: ruff==0.17.6; extra == 'dev'
+Requires-Dist: types-six>=1.17.0.20261008; extra == 'dev'
+Provides-Extra: slh-dsa-sha2-128s
+Requires-Dist: pqcrypto<1.1,>=1.0.0; extra == 'slh-dsa-sha2-128s'
 Description-Content-Type: text/markdown
 
 # Aptos Python SDK

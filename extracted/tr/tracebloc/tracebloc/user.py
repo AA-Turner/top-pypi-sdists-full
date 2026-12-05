@@ -1,5 +1,6 @@
 import getpass
 import logging
+from collections.abc import Callable
 from typing import Any, cast
 
 from .compat.deprecation import UNSET, resolve_renamed_kwarg
@@ -12,6 +13,7 @@ from .client import TraceblocClient
 from .console.logger import say, show_rich
 from .config import RetiredStageError, TraceblocConfig
 from .auth.env_login import TOKEN_ENV_VAR, read_environment_login
+from .auth.two_factor import code_source
 from .exceptions import AuthenticationError
 from .fetch import fetch_model, fetch_zoo_template
 from .inference import user_run_inference  # pyright: ignore[reportUnknownVariableType] - see run_inference
@@ -41,6 +43,7 @@ class User(UserUploadMethods, UserLinkMethods):
         self, stage: str | object = UNSET, username: str | None = None,
         password: str | None = None, *, environment: str | object = UNSET,
         account: str | int | None = None,
+        two_factor_code: "str | Callable[[], str] | None" = None,
     ) -> None:
         """Open an authenticated tracebloc session.
 
@@ -64,6 +67,10 @@ class User(UserUploadMethods, UserLinkMethods):
                 It wins over the account the tracebloc CLI works in; with
                 neither, your default account applies. Not a positive id:
                 ``ValueError``, before anything is asked for.
+            two_factor_code: With two-factor authentication on: the 6-digit
+                code from the authenticator app, a recovery code, or a callable
+                returning one per try. Omitted, it is asked for where someone can
+                type it, else sign-in raises ``TwoFactorRequiredError``.
         """
         stage = resolve_renamed_kwarg(
             new_name="stage",
@@ -106,17 +113,24 @@ class User(UserUploadMethods, UserLinkMethods):
         self.__client = TraceblocClient(self.__config, account=account)
         self.__username = username
         self.__password = password
-        if not self.__env_login.supersedes_prompt(username, password):
-            # With a token in the environment there is
-            # nothing to prompt for. Anywhere else, ask for whatever the
-            # caller left out. Either way ``login()`` below does the
-            # authenticating — it is the one place that does.
-            if not self.__username:
-                self.__username = input("Enter your email address : ")
-            if not self.__password:
-                self.__password = getpass.getpass("Enter your password : ")
+        self.__two_factor_code = two_factor_code
+        self.__prompted = self._ask_for_missing_credentials()
         self.__token = self.login()
         self._init_model_state()
+
+    def _ask_for_missing_credentials(self) -> bool:
+        """Prompt for whichever of email and password the caller left out, and
+        say whether anything was asked. With a token in the environment there
+        is nothing to ask for. Either way ``login()`` does the authenticating:
+        it is the one place that does."""
+        if self.__env_login.supersedes_prompt(self.__username, self.__password):
+            return False
+        prompted = not (self.__username and self.__password)
+        if not self.__username:
+            self.__username = input("Enter your email address : ")
+        if not self.__password:
+            self.__password = getpass.getpass("Enter your password : ")
+        return prompted
 
     def _init_model_state(self) -> None:
         """The per-model defaults ``__init__`` sets after login. Split out so
@@ -194,11 +208,17 @@ class User(UserUploadMethods, UserLinkMethods):
         current one would hand back ``None`` while claiming a live
         session, leaving every ``@require_login`` method to no-op.
 
+        A live session that needed a two-factor code is kept rather than signed
+        in again, which would need another code. A given code is spent after one
+        sign-in, so after ``logout()`` the next one asks for a code where it can.
+
         Raises:
-            AuthenticationError: The credentials were rejected (HTTP 401/403).
-                Credential path only — the environment path sends nothing,
-                so an unusable ``TRACEBLOC_TOKEN`` instead surfaces as a 401
-                from the first API call that uses it.
+            AuthenticationError: The credentials were rejected (HTTP 401/403),
+                or the two-factor code was (``TwoFactorRequiredError`` when
+                none was given and none could be asked for). Credential path
+                only — the environment path sends nothing, so an unusable
+                ``TRACEBLOC_TOKEN`` instead surfaces as a 401 from the first
+                API call that uses it.
             APIError: The API returned a non-2xx response other than 401/403,
                 or the request never reached the server (network failure,
                 surfaced as ``APIError`` with ``status_code=0``). Credential
@@ -208,8 +228,19 @@ class User(UserUploadMethods, UserLinkMethods):
             self.__token = self.__env_login.authenticate(self.__client)
             say(f"\nLogged in with {TOKEN_ENV_VAR} from the environment.")
             return self.__token
+        live = self.__client.token
+        if self.__client.signed_in_with_two_factor and live is not None:
+            # Signing in again would need another code: keep the live session.
+            self.__token = live
+            say(f"\nLogged in as {self.__username}")
+            return live
         # The constructor prompted for whichever of the two the caller left out.
-        token = self.__client.login(cast(str, self.__username), cast(str, self.__password))
+        token = self.__client.login(
+            cast(str, self.__username), cast(str, self.__password),
+            two_factor_code=code_source(self.__two_factor_code, prompted=self.__prompted),
+        )
+        if self.__client.signed_in_with_two_factor and isinstance(self.__two_factor_code, str):
+            self.__two_factor_code = None  # spent: a later sign-in asks, or says one is needed
         self.__token = token  # keep mirror in sync; see docstring
         say(f"\nLogged in as {self.__username}")
         return token

@@ -670,6 +670,9 @@ class PremiumMarketingComponentProperties(_message.Message):
         DISMISSIBLE_CONTENT_ECLAIR_ANNOUNCEMENT: PremiumMarketingComponentProperties._DismissibleContent.ValueType  # 917
         DISMISSIBLE_CONTENT_ECLAIR_UPSELL: PremiumMarketingComponentProperties._DismissibleContent.ValueType  # 918
         DISMISSIBLE_CONTENT_STREAM_DRAWING_VIEWER_EDUCATION_POPOVER: PremiumMarketingComponentProperties._DismissibleContent.ValueType  # 919
+        DISMISSIBLE_CONTENT_STREAM_DRAWING_STREAMER_EDUCATION_POPOVER: PremiumMarketingComponentProperties._DismissibleContent.ValueType  # 920
+        DISMISSIBLE_CONTENT_SOUNDBOARD_MOBILE_COACHMARK_NUX: PremiumMarketingComponentProperties._DismissibleContent.ValueType  # 921
+        DISMISSIBLE_CONTENT_ORB_WALLET_ORBS_ARCADE_CTA_CARD_MOBILE: PremiumMarketingComponentProperties._DismissibleContent.ValueType  # 922
 
     class DismissibleContent(_DismissibleContent, metaclass=_DismissibleContentEnumTypeWrapper): ...
     DISMISSIBLE_CONTENT_UNSPECIFIED: PremiumMarketingComponentProperties.DismissibleContent.ValueType  # 0
@@ -1236,6 +1239,9 @@ class PremiumMarketingComponentProperties(_message.Message):
     DISMISSIBLE_CONTENT_ECLAIR_ANNOUNCEMENT: PremiumMarketingComponentProperties.DismissibleContent.ValueType  # 917
     DISMISSIBLE_CONTENT_ECLAIR_UPSELL: PremiumMarketingComponentProperties.DismissibleContent.ValueType  # 918
     DISMISSIBLE_CONTENT_STREAM_DRAWING_VIEWER_EDUCATION_POPOVER: PremiumMarketingComponentProperties.DismissibleContent.ValueType  # 919
+    DISMISSIBLE_CONTENT_STREAM_DRAWING_STREAMER_EDUCATION_POPOVER: PremiumMarketingComponentProperties.DismissibleContent.ValueType  # 920
+    DISMISSIBLE_CONTENT_SOUNDBOARD_MOBILE_COACHMARK_NUX: PremiumMarketingComponentProperties.DismissibleContent.ValueType  # 921
+    DISMISSIBLE_CONTENT_ORB_WALLET_ORBS_ARCADE_CTA_CARD_MOBILE: PremiumMarketingComponentProperties.DismissibleContent.ValueType  # 922
 
     class _AssetVariant:
         ValueType = _typing.NewType("ValueType", _builtins.int)

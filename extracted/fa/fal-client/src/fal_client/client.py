@@ -24,6 +24,7 @@ from typing import (
     Awaitable,
     Dict,
     Iterator,
+    Mapping,
     TYPE_CHECKING,
     Optional,
     Literal,
@@ -52,6 +53,7 @@ from fal_client._headers import (
     add_priority_header,
     add_timeout_header,
     add_hint_header,
+    add_tags_header,
     add_fal_app_context_headers,
     handle_response_headers,
     REQUEST_TIMEOUT_TYPE_HEADER,
@@ -1099,6 +1101,7 @@ def _connect_sync_ws(
 
     with client.connect(
         url,
+        ssl=(httpx.create_ssl_context() if url.lower().startswith("wss://") else None),
         additional_headers=headers,
         open_timeout=REALTIME_OPEN_TIMEOUT,
         max_size=None,
@@ -1114,6 +1117,7 @@ async def _connect_async_ws(
 
     async with websockets.connect(
         url,
+        ssl=httpx.create_ssl_context() if url.lower().startswith("wss://") else None,
         additional_headers=headers,
         open_timeout=REALTIME_OPEN_TIMEOUT,
         max_size=None,
@@ -1150,6 +1154,42 @@ INGRESS_ERROR_CODES = [502, 503, 504]
 # The backup transport caps connect further on the mapped domains; server-supplied
 # hosts keep the 30s below.
 QUEUE_POLL_TIMEOUT = httpx.Timeout(120.0, connect=30.0)
+
+
+@dataclass(frozen=True)
+class PollBackoff:
+    """Exponential backoff between queue status checks. All times are in seconds.
+
+    The delay starts at ``initial`` and grows by ``multiplier`` after each
+    unfinished check, capped at ``maximum``. Each delay is varied by
+    ``+/- jitter`` and capped again.
+    Requires ``0 < initial <= maximum < inf``, ``multiplier >= 1`` and ``0 <= jitter <= 1``.
+    """
+
+    initial: float = 0.25
+    multiplier: float = 1.05
+    maximum: float = 10.0
+    jitter: float = 0.2
+
+    def __post_init__(self) -> None:
+        if not 0 < self.initial <= self.maximum < math.inf:
+            raise ValueError("PollBackoff requires 0 < initial <= maximum < inf")
+        if not self.multiplier >= 1:
+            raise ValueError("PollBackoff requires multiplier >= 1")
+        if not 0 <= self.jitter <= 1:
+            raise ValueError("PollBackoff requires 0 <= jitter <= 1")
+
+    def delays(self) -> Iterator[float]:
+        base = self.initial
+        while True:
+            factor = random.uniform(1 - self.jitter, 1 + self.jitter)
+            yield min(self.maximum, base * factor)
+            base = min(self.maximum, base * self.multiplier)
+
+
+DEFAULT_POLL_BACKOFF = PollBackoff()
+# Deprecated: polling no longer uses a fixed interval. Kept at its historical
+# value so existing imports keep working.
 DEFAULT_QUEUE_POLL_INTERVAL = 0.1
 
 
@@ -1570,23 +1610,44 @@ class SyncRequestHandle(_BaseRequestHandle):
         return self._parse_status(response.json())
 
     def iter_events(
-        self, *, with_logs: bool = False, interval: float = DEFAULT_QUEUE_POLL_INTERVAL
+        self,
+        *,
+        with_logs: bool = False,
+        interval: float | None = None,
+        backoff: PollBackoff | None = None,
     ) -> Iterator[Status]:
-        """Continuously poll for the status of the request and yield it at each interval till
-        the request is completed. If `with_logs` is True, logs will be included in the response.
+        """Poll until completed, including logs if `with_logs` is True.
+
+        `interval` fixes the delay in seconds between checks. Otherwise the delay
+        follows `backoff`, which defaults to `PollBackoff()` and resets when
+        the status changes.
         """
 
+        polling_backoff = backoff or DEFAULT_POLL_BACKOFF
+        delays = polling_backoff.delays()
+        previous_status_type: type[Status] | None = None
         while True:
             status = self.status(with_logs=with_logs)
             yield status
             if isinstance(status, Completed):
                 break
 
-            time.sleep(interval)
+            # Don't let a long queue wait slow completion detection once running.
+            # Completed exits above without another sleep.
+            if interval is None and type(status) is not previous_status_type:
+                delays = polling_backoff.delays()
+            previous_status_type = type(status)
+            delay = interval if interval is not None else next(delays)
+            time.sleep(delay)
 
-    def get(self, *, interval: float = DEFAULT_QUEUE_POLL_INTERVAL) -> AnyJSON:
-        """Wait till the request is completed and return the result of the inference call."""
-        for _ in self.iter_events(with_logs=False, interval=interval):
+    def get(
+        self,
+        *,
+        interval: float | None = None,
+        backoff: PollBackoff | None = None,
+    ) -> AnyJSON:
+        """Wait for the result. See `iter_events` for `interval` and `backoff`."""
+        for _ in self.iter_events(with_logs=False, interval=interval, backoff=backoff):
             continue
 
         response = _maybe_retry_request(
@@ -1647,23 +1708,46 @@ class AsyncRequestHandle(_BaseRequestHandle):
         return self._parse_status(response.json())
 
     async def iter_events(
-        self, *, with_logs: bool = False, interval: float = DEFAULT_QUEUE_POLL_INTERVAL
+        self,
+        *,
+        with_logs: bool = False,
+        interval: float | None = None,
+        backoff: PollBackoff | None = None,
     ) -> AsyncIterator[Status]:
-        """Continuously poll for the status of the request and yield it at each interval till
-        the request is completed. If `with_logs` is True, logs will be included in the response.
+        """Poll until completed, including logs if `with_logs` is True.
+
+        `interval` fixes the delay in seconds between checks. Otherwise the delay
+        follows `backoff`, which defaults to `PollBackoff()` and resets when
+        the status changes.
         """
 
+        polling_backoff = backoff or DEFAULT_POLL_BACKOFF
+        delays = polling_backoff.delays()
+        previous_status_type: type[Status] | None = None
         while True:
             status = await self.status(with_logs=with_logs)
             yield status
             if isinstance(status, Completed):
                 break
 
-            await asyncio.sleep(interval)
+            # Don't let a long queue wait slow completion detection once running.
+            # Completed exits above without another sleep.
+            if interval is None and type(status) is not previous_status_type:
+                delays = polling_backoff.delays()
+            previous_status_type = type(status)
+            delay = interval if interval is not None else next(delays)
+            await asyncio.sleep(delay)
 
-    async def get(self, *, interval: float = DEFAULT_QUEUE_POLL_INTERVAL) -> AnyJSON:
-        """Wait till the request is completed and return the result."""
-        async for _ in self.iter_events(with_logs=False, interval=interval):
+    async def get(
+        self,
+        *,
+        interval: float | None = None,
+        backoff: PollBackoff | None = None,
+    ) -> AnyJSON:
+        """Wait for the result. See `iter_events` for `interval` and `backoff`."""
+        async for _ in self.iter_events(
+            with_logs=False, interval=interval, backoff=backoff
+        ):
             continue
 
         response = await _async_maybe_retry_request(
@@ -1752,6 +1836,7 @@ class AsyncClient:
         timeout: Optional[Union[int, float]] = None,
         start_timeout: Optional[Union[int, float]] = None,
         hint: str | None = None,
+        tags: Optional[Mapping[str, str]] = None,
         headers: dict[str, str] = {},
     ) -> AnyJSON:
         """Run an application with the given arguments (which will be JSON serialized). The path parameter can be used to
@@ -1764,6 +1849,9 @@ class AsyncClient:
                 primary and backup domains are still capped at 5 seconds.
             start_timeout: Server-side request timeout in seconds. Limits total time spent
                 waiting before processing starts. Does not apply once the application begins processing.
+            tags: Tags to attach to the request, as a key to value mapping. Sent
+                as one packed X-Fal-Tags header; invalid or over-limit tags raise,
+                as do reserved values ('*' and values wrapped in parentheses).
         """
 
         client = await self._client
@@ -1779,6 +1867,9 @@ class AsyncClient:
 
         if start_timeout is not None:
             add_timeout_header(start_timeout, _headers)
+
+        if tags is not None:
+            add_tags_header(tags, _headers)
 
         add_fal_app_context_headers(_headers)
 
@@ -1804,6 +1895,7 @@ class AsyncClient:
         hint: str | None = None,
         webhook_url: str | None = None,
         priority: Optional[Priority] = None,
+        tags: Optional[Mapping[str, str]] = None,
         headers: dict[str, str] = {},
         start_timeout: Optional[Union[int, float]] = None,
     ) -> AsyncRequestHandle:
@@ -1818,6 +1910,9 @@ class AsyncClient:
             start_timeout: Server-side request timeout in seconds. Limits total time spent
                 waiting before processing starts (includes queue wait, retries, and
                 routing). Does not apply once the application begins processing.
+            tags: Tags to attach to the request, as a key to value mapping. Sent
+                as one packed X-Fal-Tags header; invalid or over-limit tags raise,
+                as do reserved values ('*' and values wrapped in parentheses).
         """
 
         client = await self._client
@@ -1839,6 +1934,9 @@ class AsyncClient:
 
         if start_timeout is not None:
             add_timeout_header(start_timeout, _headers)
+
+        if tags is not None:
+            add_tags_header(tags, _headers)
 
         add_fal_app_context_headers(_headers)
 
@@ -1870,10 +1968,12 @@ class AsyncClient:
         path: str = "",
         hint: str | None = None,
         with_logs: bool = False,
-        interval: float = DEFAULT_QUEUE_POLL_INTERVAL,
+        interval: float | None = None,
+        backoff: PollBackoff | None = None,
         on_enqueue: Optional[Callable[[str], None | Awaitable[None]]] = None,
         on_queue_update: Optional[Callable[[Status], None | Awaitable[None]]] = None,
         priority: Optional[Priority] = None,
+        tags: Optional[Mapping[str, str]] = None,
         headers: dict[str, str] = {},
         start_timeout: Optional[Union[int, float]] = None,
         client_timeout: Optional[Union[int, float]] = None,
@@ -1881,7 +1981,10 @@ class AsyncClient:
         """Subscribe to an application and wait for the result.
 
         Args:
-            interval: Polling interval in seconds while waiting for request updates.
+            interval: Fixed delay in seconds between status checks. If omitted,
+                the delay follows `backoff`.
+            backoff: Exponential backoff between status checks. Defaults to
+                `PollBackoff()`. Ignored when `interval` is set.
             start_timeout: Server-side request timeout in seconds. Limits total time spent
                 waiting before processing starts (includes queue wait, retries, and
                 routing). Does not apply once the application begins processing.
@@ -1909,6 +2012,7 @@ class AsyncClient:
                 path=path,
                 hint=hint,
                 priority=priority,
+                tags=tags,
                 headers=headers,
                 start_timeout=start_timeout,
             )
@@ -1921,13 +2025,13 @@ class AsyncClient:
 
             if on_queue_update is not None:
                 async for event in handle.iter_events(
-                    with_logs=with_logs, interval=interval
+                    with_logs=with_logs, interval=interval, backoff=backoff
                 ):
                     result = on_queue_update(event)
                     if inspect.isawaitable(result):
                         await result
 
-            return await handle.get(interval=interval)
+            return await handle.get(interval=interval, backoff=backoff)
 
         if client_timeout is None:
             return await _do_subscribe()
@@ -1972,6 +2076,7 @@ class AsyncClient:
         *,
         path: str = "/stream",
         timeout: float | None = None,
+        tags: Optional[Mapping[str, str]] = None,
         headers: dict[str, str] = {},
     ) -> AsyncIterator[dict[str, Any]]:
         """Stream the output of an application with the given arguments (which will be JSON serialized). This is only supported
@@ -1987,6 +2092,10 @@ class AsyncClient:
             url += "/" + path.lstrip("/")
 
         _headers: dict[str, str] = {**headers}
+
+        if tags is not None:
+            add_tags_header(tags, _headers)
+
         add_fal_app_context_headers(_headers)
 
         async with aconnect_sse(
@@ -2289,6 +2398,7 @@ class SyncClient:
         timeout: Optional[Union[int, float]] = None,
         start_timeout: Optional[Union[int, float]] = None,
         hint: str | None = None,
+        tags: Optional[Mapping[str, str]] = None,
         headers: dict[str, str] = {},
     ) -> AnyJSON:
         """Run an application with the given arguments (which will be JSON serialized).
@@ -2300,6 +2410,9 @@ class SyncClient:
                 primary and backup domains are still capped at 5 seconds.
             start_timeout: Server-side request timeout in seconds. Limits total time spent
                 waiting before processing starts. Does not apply once the application begins processing.
+            tags: Tags to attach to the request, as a key to value mapping. Sent
+                as one packed X-Fal-Tags header; invalid or over-limit tags raise,
+                as do reserved values ('*' and values wrapped in parentheses).
         """
 
         url = RUN_URL_FORMAT + application
@@ -2312,6 +2425,9 @@ class SyncClient:
 
         if start_timeout is not None:
             add_timeout_header(start_timeout, _headers)
+
+        if tags is not None:
+            add_tags_header(tags, _headers)
 
         add_fal_app_context_headers(_headers)
 
@@ -2337,6 +2453,7 @@ class SyncClient:
         hint: str | None = None,
         webhook_url: str | None = None,
         priority: Optional[Priority] = None,
+        tags: Optional[Mapping[str, str]] = None,
         headers: dict[str, str] = {},
         start_timeout: Optional[Union[int, float]] = None,
     ) -> SyncRequestHandle:
@@ -2349,6 +2466,9 @@ class SyncClient:
             start_timeout: Server-side request timeout in seconds. Limits total time spent
                 waiting before processing starts (includes queue wait, retries, and
                 routing). Does not apply once the application begins processing.
+            tags: Tags to attach to the request, as a key to value mapping. Sent
+                as one packed X-Fal-Tags header; invalid or over-limit tags raise,
+                as do reserved values ('*' and values wrapped in parentheses).
         """
 
         url = QUEUE_URL_FORMAT + application
@@ -2368,6 +2488,9 @@ class SyncClient:
 
         if start_timeout is not None:
             add_timeout_header(start_timeout, _headers)
+
+        if tags is not None:
+            add_tags_header(tags, _headers)
 
         add_fal_app_context_headers(_headers)
 
@@ -2399,10 +2522,12 @@ class SyncClient:
         path: str = "",
         hint: str | None = None,
         with_logs: bool = False,
-        interval: float = DEFAULT_QUEUE_POLL_INTERVAL,
+        interval: float | None = None,
+        backoff: PollBackoff | None = None,
         on_enqueue: Optional[Callable[[str], None]] = None,
         on_queue_update: Optional[Callable[[Status], None]] = None,
         priority: Optional[Priority] = None,
+        tags: Optional[Mapping[str, str]] = None,
         headers: dict[str, str] = {},
         start_timeout: Optional[Union[int, float]] = None,
         client_timeout: Optional[Union[int, float]] = None,
@@ -2410,7 +2535,10 @@ class SyncClient:
         """Subscribe to an application and wait for the result.
 
         Args:
-            interval: Polling interval in seconds while waiting for request updates.
+            interval: Fixed delay in seconds between status checks. If omitted,
+                the delay follows `backoff`.
+            backoff: Exponential backoff between status checks. Defaults to
+                `PollBackoff()`. Ignored when `interval` is set.
             start_timeout: Server-side request timeout in seconds. Limits total time spent
                 waiting before processing starts (includes queue wait, retries, and
                 routing). Does not apply once the application begins processing.
@@ -2438,6 +2566,7 @@ class SyncClient:
                 path=path,
                 hint=hint,
                 priority=priority,
+                tags=tags,
                 headers=headers,
                 start_timeout=start_timeout,
             )
@@ -2447,10 +2576,12 @@ class SyncClient:
                 on_enqueue(handle.request_id)
 
             if on_queue_update is not None:
-                for event in handle.iter_events(with_logs=with_logs, interval=interval):
+                for event in handle.iter_events(
+                    with_logs=with_logs, interval=interval, backoff=backoff
+                ):
                     on_queue_update(event)
 
-            return handle.get(interval=interval)
+            return handle.get(interval=interval, backoff=backoff)
 
         if client_timeout is None:
             return _do_subscribe()
@@ -2494,6 +2625,7 @@ class SyncClient:
         *,
         path: str = "/stream",
         timeout: float | None = None,
+        tags: Optional[Mapping[str, str]] = None,
         headers: dict[str, str] = {},
     ) -> Iterator[dict[str, Any]]:
         """Stream the output of an application with the given arguments (which will be JSON serialized). This is only supported
@@ -2508,6 +2640,10 @@ class SyncClient:
             url += "/" + path.lstrip("/")
 
         _headers: dict[str, str] = {**headers}
+
+        if tags is not None:
+            add_tags_header(tags, _headers)
+
         add_fal_app_context_headers(_headers)
 
         with connect_sse(

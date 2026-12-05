@@ -5,7 +5,11 @@ from textwrap import dedent
 import pytest
 
 from configupdater import ConfigUpdater
-from configupdater.block import AlreadyAttachedError, NotAttachedError
+from configupdater.block import (
+    AlreadyAttachedError,
+    AssignMultilineValueError,
+    NotAttachedError,
+)
 from configupdater.parser import Parser
 
 
@@ -40,6 +44,32 @@ def test_clear_detaches_all_section_blocks(body):
         other["target"].add_option(option)
         assert option.container is other["target"]
     assert other["target"].to_dict() == original_values
+
+
+@pytest.mark.parametrize("method", ["del", "pop", "remove_option"])
+def test_removed_option_is_detached(method):
+    config = "[source]\na = 1\nb = 2\n[target]\n"
+    updater = ConfigUpdater().read_string(config)
+    source = updater["source"]
+    option = source["a"]
+    reference = ConfigParser()
+    reference.read_string(config)
+    reference.remove_option("source", "a")
+
+    if method == "del":
+        del source["a"]
+    elif method == "pop":
+        assert source.pop("a") is option
+    else:
+        assert updater.remove_option("source", "a") is True
+
+    assert not option.has_container()
+    assert source.options() == list(reference["source"]) == ["b"]
+    assert str(updater) == "[source]\nb = 2\n[target]\n"
+    updater["target"]["a"] = option
+    assert option.container is updater["target"]
+    assert str(updater) == "[source]\nb = 2\n[target]\na = 1\n"
+    updater.validate_format()
 
 
 def test_add_before_skip_comments():
@@ -124,6 +154,39 @@ def test_set():
 
     section.set("testing", ["pyscaffoldext-markdown", "rst-to-myst"])
     assert section["testing"].value == "\n    pyscaffoldext-markdown\n    rst-to-myst"
+
+
+def test_set_does_not_insert_option_when_multiline_string_is_rejected():
+    original = "[section]\nexisting = 1"
+    doc = ConfigUpdater().read_string(original)
+    section = doc["section"]
+
+    with pytest.raises(AssignMultilineValueError, match="multi-line value"):
+        section.set("new", "one\ntwo")
+
+    assert section.options() == ["existing"]
+    assert str(doc) == original
+    assert section.set("new", ["one", "two"]) is section
+    assert ConfigUpdater().read_string(str(doc))["section"]["new"].as_list() == [
+        "one",
+        "two",
+    ]
+
+
+def test_set_does_not_insert_option_when_value_iterator_fails():
+    original = "[section]\nexisting = 1"
+    doc = ConfigUpdater().read_string(original)
+    section = doc["section"]
+
+    def values():
+        yield "one"
+        raise RuntimeError("value iterator failed")
+
+    with pytest.raises(RuntimeError, match="value iterator failed"):
+        section.set("new", values())
+
+    assert section.options() == ["existing"]
+    assert str(doc) == original
 
 
 def test_deepcopy():
@@ -272,3 +335,62 @@ def test_append_detached_option_without_trailing_newline(copy_option):
     assert updater["s"]["new_key"] is option
     assert option.container is updater["s"]
     assert str(updater) == "[s]\nkey : value\nnew_key = v"
+
+
+@pytest.mark.parametrize("source_document", [False, True])
+def test_replacing_with_attached_option_keeps_existing_option(source_document):
+    updater = ConfigUpdater().read_string("[s]\nkey : original\n[other]\nkey = other\n")
+    source = (
+        ConfigUpdater().read_string("[other]\nkey = other\n")
+        if source_document
+        else updater
+    )
+    section = updater["s"]
+    original_option = section["key"]
+    option = source["other"]["key"]
+    original = str(updater)
+    original_source = str(source)
+    blocks = tuple(section.structure)
+
+    with pytest.raises(AlreadyAttachedError, match="already attached"):
+        section["key"] = option
+
+    assert str(updater) == original
+    assert str(source) == original_source
+    assert section["key"] is original_option
+    assert original_option.container is section
+    assert option.container is source["other"]
+    assert len(section.structure) == len(blocks)
+    assert all(a is b for a, b in zip(section.structure, blocks, strict=True))
+
+
+def test_replacing_option_with_itself_keeps_parent():
+    updater = ConfigUpdater().read_string("[s]\nkey : original\n")
+    section = updater["s"]
+    option = section["key"]
+    original = str(updater)
+
+    section["key"] = option
+
+    assert str(updater) == original
+    assert section["key"] is option
+    assert option.container is section
+    assert option.container_idx == 0
+
+
+def test_replacing_option_with_another_option_of_same_section():
+    # Unlike `Document.__setitem__`, the key check already prevented the option from
+    # ending up twice in the section
+    cfg = "[s]\na = 1\nb = 2\n"
+    updater = ConfigUpdater().read_string(cfg)
+    section = updater["s"]
+    blocks = tuple(section.structure)
+
+    with pytest.raises(ValueError, match="does not equal option key `b`"):
+        section["a"] = section["b"]
+
+    assert str(updater) == cfg
+    assert section.options() == ["a", "b"]
+    assert len(section.structure) == len(blocks)
+    assert all(a is b for a, b in zip(section.structure, blocks, strict=True))
+    assert all(block.container is section for block in blocks)

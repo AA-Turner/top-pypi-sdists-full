@@ -30,7 +30,8 @@ class JobDequeueParameters(BaseModel):
     discovery_source_test: Optional[StrictBool] = None
     onboarding_analysis: Optional[StrictBool] = None
     agent_task_sync: Optional[StrictBool] = None
-    __properties: ClassVar[List[str]] = ["memory_limit_mb", "discovery_source_test", "onboarding_analysis", "agent_task_sync"]
+    gcp_project_exclusions: Optional[StrictBool] = None
+    __properties: ClassVar[List[str]] = ["memory_limit_mb", "discovery_source_test", "onboarding_analysis", "agent_task_sync", "gcp_project_exclusions"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -86,6 +87,11 @@ class JobDequeueParameters(BaseModel):
         if self.agent_task_sync is None and "agent_task_sync" in self.model_fields_set:
             _dict['agent_task_sync'] = None
 
+        # set to None if gcp_project_exclusions (nullable) is None
+        # and model_fields_set contains the field
+        if self.gcp_project_exclusions is None and "gcp_project_exclusions" in self.model_fields_set:
+            _dict['gcp_project_exclusions'] = None
+
         return _dict
 
     @classmethod
@@ -101,7 +107,8 @@ class JobDequeueParameters(BaseModel):
             "memory_limit_mb": obj.get("memory_limit_mb"),
             "discovery_source_test": obj.get("discovery_source_test"),
             "onboarding_analysis": obj.get("onboarding_analysis"),
-            "agent_task_sync": obj.get("agent_task_sync")
+            "agent_task_sync": obj.get("agent_task_sync"),
+            "gcp_project_exclusions": obj.get("gcp_project_exclusions")
         })
         return _obj
 

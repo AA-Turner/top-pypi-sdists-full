@@ -1,6 +1,6 @@
-"""Resolve Workflow capability bindings without importing Nuage."""
+"""Resolve Workflow capability bindings."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 from mistralai.vibe.harness.runtime.capabilities import (
@@ -9,20 +9,34 @@ from mistralai.vibe.harness.runtime.capabilities import (
     CapabilityBindingReference,
     CapabilityRegistration,
     CapabilityRegistrationRegistry,
+    McpCapabilityHost,
+    MistralConnectorHost,
 )
 from mistralai.vibe.harness.runtime.hosts.workflows.harness_definition import (
     WorkflowCapabilityDefinition,
+    WorkflowConnectorDefinition,
     WorkflowHarnessDefinition,
 )
+from mistralai.vibe_agents.sdk.assembly.activity_inputs import (
+    CallableActivityInput,
+    ConnectorActivityInput,
+    HookActivityInput,
+    ToolActivityInput,
+    callable_activity_inputs,
+    declared_rows,
+    missing_activity_input,
+)
+from mistralai.vibe_agents.sdk.assembly.mocked_tools import MockedConnectorsHost, MockedTool, MockedToolsHost
 from mistralai.vibe_agents.sdk.assembly.stateful import StateMap
 from mistralai.vibe_agents.sdk.authoring import connector_selection, contracts
+from mistralai.vibe_agents.sdk.authoring.tool_errors import ToolErrors
 from mistralai.workflows.plugins.mistralai.connectors import decorator as connector_decorator
 
 # A tool builder gets the Session sandbox, for a tool that takes a ToolCallbackContext.
-type CallableRegistrationBuilder = Callable[[WorkflowHarnessDefinition, contracts.HookSandbox], CallableRegistration]
+type CallableRegistrationBuilder = Callable[[ToolActivityInput, contracts.HookSandbox], CallableRegistration]
 # A Hook builder gets the Session's saved values; a stateful Hook reads and updates its own key there.
 type HookCallableRegistrationBuilder = Callable[
-    [WorkflowHarnessDefinition, contracts.HookSandbox, StateMap], CallableRegistration
+    [HookActivityInput, contracts.HookSandbox, StateMap], CallableRegistration
 ]
 
 
@@ -35,6 +49,12 @@ class CapabilityRegistrationConflictError(ValueError):
 
 
 @dataclass(frozen=True, slots=True)
+class _RegisteredMocks:
+    mocks: dict[str, MockedTool]
+    tool_errors: ToolErrors
+
+
+@dataclass(frozen=True, slots=True)
 class RegisteredBuilder[Builder]:
     builder: Builder
     # Compared with ``==`` to tell the same authored function from a different one; ``None``
@@ -42,6 +62,12 @@ class RegisteredBuilder[Builder]:
     fingerprint: object | None
     # Where the row keeps its saved value in a ``StateMap``; ``None`` for a row without state.
     state_key: str | None = None
+    # Whether the row's durable activity gets the Session sandbox connection, as a Hook's does.
+    reaches_sandbox: bool = False
+    # Whether the row is the SDK's ``materialize_resource``, which copies only the skills the user linked.
+    materializes_resources: bool = False
+    # A tool call Hook row's ``match_tools``: the calls it runs for; ``None`` for every call.
+    match_tools: tuple[str, ...] | None = None
 
 
 class WorkflowCapabilityResolver:
@@ -50,6 +76,7 @@ class WorkflowCapabilityResolver:
     def __init__(self) -> None:
         self._callable_builders: dict[tuple[str, str], RegisteredBuilder[CallableRegistrationBuilder]] = {}
         self._hook_callable_builders: dict[tuple[str, str], RegisteredBuilder[HookCallableRegistrationBuilder]] = {}
+        self._mocked_tools: dict[str, _RegisteredMocks] = {}
 
     def register_callable(
         self,
@@ -122,6 +149,49 @@ class WorkflowCapabilityResolver:
         for builders in (self._callable_builders, self._hook_callable_builders):
             for key in [key for key in builders if key[0] == capability_provider_id]:
                 del builders[key]
+        self._mocked_tools.pop(capability_provider_id, None)
+
+    def register_mocked_tools(
+        self, capability_provider_id: str, mocks: Mapping[str, MockedTool], *, tool_errors: ToolErrors
+    ) -> None:
+        """Register the MCP and connector tools this provider's Sessions answer with a mock.
+
+        Raises ``CapabilityRegistrationConflictError`` when the provider already has other mocks, or has
+        mocks and gets none: a Session of the provider would call other tools than its agent declared.
+        """
+
+        incoming = _RegisteredMocks(dict(mocks), tool_errors) if mocks else None
+        known = self._mocked_tools.get(capability_provider_id)
+        if known is not None and known != incoming:
+            raise CapabilityRegistrationConflictError(
+                f"Capability provider {capability_provider_id!r} already registered other mocked tools in this "
+                "process; give the mocked agent its own Session"
+            )
+        if incoming is not None:
+            self._mocked_tools[capability_provider_id] = incoming
+
+    def mocked_tools_host(self, capability_provider_id: str | None, host: McpCapabilityHost) -> McpCapabilityHost:
+        """``host`` as a Session of this provider calls it: wrapped when the provider mocks tools."""
+
+        mocks = self._mocks_of(capability_provider_id)
+        return MockedToolsHost(host, mocks.mocks, tool_errors=mocks.tool_errors) if mocks else host
+
+    def mocked_connectors_host(
+        self, capability_provider_id: str | None, host: MistralConnectorHost
+    ) -> MistralConnectorHost:
+        """The connector ``host`` as a Session of this provider lists it: checked when the provider mocks tools."""
+
+        mocks = self._mocks_of(capability_provider_id)
+        return MockedConnectorsHost(host, mocks.mocks) if mocks else host
+
+    def mocked_tools_of(self, capability_provider_id: str) -> dict[str, MockedTool]:
+        """The mocks this provider's Sessions answer with, by tool ID; empty when it mocks none."""
+
+        mocks = self._mocks_of(capability_provider_id)
+        return dict(mocks.mocks) if mocks else {}
+
+    def _mocks_of(self, capability_provider_id: str | None) -> _RegisteredMocks | None:
+        return self._mocked_tools.get(capability_provider_id) if capability_provider_id is not None else None
 
     def build_capability_registrations(
         self,
@@ -137,51 +207,94 @@ class WorkflowCapabilityResolver:
         """
 
         active = _active_binding_ids(definition)
+        inputs = callable_activity_inputs(definition)
         hook_sandbox = sandbox or contracts.HookSandbox()
         session_values = values if values is not None else StateMap()
-        return CapabilityRegistrationRegistry(
-            [
-                self._build_registration(definition, capability, hook_sandbox, session_values)
-                for capability in definition.capabilities
-                if capability.binding_id in active
-            ]
-        )
+        registrations: list[CapabilityRegistration] = []
+        for capability in definition.capabilities:
+            if capability.binding_id not in active:
+                continue
+            if capability.kind == "callback":
+                registrations.append(
+                    CallbackRegistration(reference=CapabilityBindingReference(id=capability.binding_id))
+                )
+                continue
+            if capability.kind not in {"tool", "hook"}:
+                raise AssertionError(f"Unhandled capability kind {capability.kind!r}")
+            if (row := inputs.get(capability.binding_id)) is None:
+                raise missing_activity_input(definition, capability)
+            registrations.append(self.build_capability_registration(row, sandbox=hook_sandbox, values=session_values))
+        return CapabilityRegistrationRegistry(registrations)
 
     def build_capability_registration(
         self,
-        definition: WorkflowHarnessDefinition,
-        binding_id: str,
+        row: CallableActivityInput,
         *,
         sandbox: contracts.HookSandbox | None = None,
         values: StateMap | None = None,
-    ) -> CapabilityRegistration | None:
-        """Build the registration of one active capability row, or None when the definition has none.
+    ) -> CallableRegistration:
+        """Build the registration of the one tool or Hook row ``row`` describes.
 
         Only the requested row is built, so a row whose function this worker lacks cannot fail a
-        call to another one. Raises ``CapabilityNotRegisteredError`` when the requested row itself
-        has no builder in this worker. A stateful row reads and updates its value in ``values``.
+        call to another one. Raises ``CapabilityNotRegisteredError`` when the row has no builder
+        in this worker. A stateful row reads and updates its value in ``values``.
         """
 
-        if binding_id not in _active_binding_ids(definition):
-            return None
-        for capability in definition.capabilities:
-            if capability.binding_id == binding_id:
-                return self._build_registration(
-                    definition,
-                    capability,
-                    sandbox or contracts.HookSandbox(),
-                    values if values is not None else StateMap(),
-                )
-        return None
+        # The builder is picked by ``binding_id`` and built from the row: they must name the same row.
+        row_binding = row.hook if isinstance(row, HookActivityInput) else row.tool
+        if row_binding.binding_reference.id != row.binding_id:
+            raise ValueError(f"binding_id {row.binding_id!r} does not name the input's row")
+        key = (row.capability_provider_id, row.binding_id)
+        hook_sandbox = sandbox or contracts.HookSandbox()
+        if isinstance(row, HookActivityInput) and (hook_builder := self._hook_callable_builders.get(key)) is not None:
+            registration = hook_builder.builder(row, hook_sandbox, values if values is not None else StateMap())
+        elif isinstance(row, ToolActivityInput) and (tool_builder := self._callable_builders.get(key)) is not None:
+            registration = tool_builder.builder(row, hook_sandbox)
+        else:
+            raise CapabilityNotRegisteredError(
+                f"Capability {row.binding_id!r} is not registered for "
+                f"provider {row.capability_provider_id!r} in this worker process"
+            )
+        if registration.reference.id != row.binding_id:
+            raise ValueError(f"Capability builder registered {registration.reference.id!r} for {row.binding_id!r}")
+        return registration
 
-    def state_key(self, definition: WorkflowHarnessDefinition, binding_id: str) -> str | None:
+    def state_key(self, capability_provider_id: str | None, binding_id: str) -> str | None:
         """Return where the row bound to ``binding_id`` keeps its saved value, or None without state."""
+
+        if capability_provider_id is None:
+            return None
+        key = (capability_provider_id, binding_id)
+        registered = self._hook_callable_builders.get(key) or self._callable_builders.get(key)
+        return registered.state_key if registered is not None else None
+
+    def hook_match_tools(self, definition: WorkflowHarnessDefinition, binding_id: str) -> tuple[str, ...] | None:
+        """The ``match_tools`` of the tool call Hook row bound to ``binding_id``; ``None`` for every call."""
 
         if definition.capability_provider_id is None:
             return None
-        key = (definition.capability_provider_id, binding_id)
-        registered = self._hook_callable_builders.get(key) or self._callable_builders.get(key)
-        return registered.state_key if registered is not None else None
+        registered = self._hook_callable_builders.get((definition.capability_provider_id, binding_id))
+        return registered.match_tools if registered is not None else None
+
+    def reaches_sandbox(self, definition: WorkflowHarnessDefinition, binding_id: str) -> bool:
+        """Whether the tool bound to ``binding_id`` runs with the Session sandbox; Hooks always do.
+
+        Only tools marked with ``resources.tools._mark_reaches_sandbox`` do: any other authored tool
+        keeps an unbound ``ctx.sandbox`` on the durable host.
+        """
+
+        if definition.capability_provider_id is None:
+            return False
+        registered = self._callable_builders.get((definition.capability_provider_id, binding_id))
+        return registered is not None and registered.reaches_sandbox
+
+    def materializes_resources(self, definition: WorkflowHarnessDefinition, binding_id: str) -> bool:
+        """Whether the tool bound to ``binding_id`` is the SDK's ``materialize_resource``."""
+
+        if definition.capability_provider_id is None:
+            return False
+        registered = self._callable_builders.get((definition.capability_provider_id, binding_id))
+        return registered is not None and registered.materializes_resources
 
     def bound_capabilities(self, definition: WorkflowHarnessDefinition) -> tuple[WorkflowCapabilityDefinition, ...]:
         """Return the active capability rows, checking only what the definition itself decides.
@@ -201,39 +314,28 @@ class WorkflowCapabilityResolver:
                 raise AssertionError(f"Unhandled capability kind {capability.kind!r}")
         return rows
 
-    def _build_registration(
+    def requires_connector_host(
         self,
-        definition: WorkflowHarnessDefinition,
-        capability: WorkflowCapabilityDefinition,
-        sandbox: contracts.HookSandbox,
-        values: StateMap,
-    ) -> CapabilityRegistration:
-        if capability.kind == "callback":
-            return CallbackRegistration(reference=CapabilityBindingReference(id=capability.binding_id))
-        if capability.kind in {"tool", "hook"}:
-            return self._build_registered_callable(definition, capability, sandbox, values)
-        raise AssertionError(f"Unhandled capability kind {capability.kind!r}")
+        definition: WorkflowHarnessDefinition | ConnectorActivityInput,
+        credential_connector_names: Sequence[str] = (),
+    ) -> bool:
+        """Whether authored, discovered or HTTP connectors need a host."""
+
+        return bool(
+            definition.connector_resources or definition.connector_discovery is not None or credential_connector_names
+        )
 
     def build_connector_slots(
         self,
-        definition: WorkflowHarnessDefinition,
+        definition: WorkflowHarnessDefinition | ConnectorActivityInput,
     ) -> tuple[connector_decorator.ConnectorSlot, ...]:
         """Build connector slots from their Vibe-owned durable fields."""
 
-        return tuple(
-            connector_decorator.connector(
-                resource.connector_name,
-                run_as=resource.run_as,
-                auto_auth=resource.auto_auth,
-                credentials_name=resource.credentials_name,
-                allow_mcp_ui=resource.allow_mcp_ui,
-            )
-            for resource in definition.connector_resources
-        )
+        return tuple(_connector_slot(resource) for resource in definition.connector_resources)
 
     def build_connector_discovery(
         self,
-        definition: WorkflowHarnessDefinition,
+        definition: WorkflowHarnessDefinition | ConnectorActivityInput,
     ) -> connector_selection.AllConnectors | None:
         """Build the run-time connector selection from its durable fields."""
 
@@ -247,38 +349,11 @@ class WorkflowCapabilityResolver:
             allow_mcp_ui=discovery.allow_mcp_ui,
         )
 
-    def _build_registered_callable(
-        self,
-        definition: WorkflowHarnessDefinition,
-        capability: WorkflowCapabilityDefinition,
-        sandbox: contracts.HookSandbox,
-        values: StateMap,
-    ) -> CallableRegistration:
-        if definition.capability_provider_id is None:
-            raise _missing_provider_id()
-        key = (definition.capability_provider_id, capability.binding_id)
-        if (hook_builder := self._hook_callable_builders.get(key)) is not None:
-            registration = hook_builder.builder(definition, sandbox, values)
-        elif (tool_builder := self._callable_builders.get(key)) is not None:
-            registration = tool_builder.builder(definition, sandbox)
-        else:
-            raise CapabilityNotRegisteredError(
-                f"Capability {capability.binding_id!r} is not registered for "
-                f"provider {definition.capability_provider_id!r} in this worker process"
-            )
-        if registration.reference.id != capability.binding_id:
-            raise ValueError(
-                f"Capability builder registered {registration.reference.id!r} for {capability.binding_id!r}"
-            )
-        return registration
-
 
 def _active_binding_ids(definition: WorkflowHarnessDefinition) -> set[str]:
     # Rows a layer does not declare belong to other agents of the tree and are never bound here.
-    config = definition.agent_config
-    return {tool.binding_reference.id for tool in config.tools} | {
-        hook.binding_reference.id for hook in (*config.guardrails, *config.hooks)
-    }
+    tools, hooks = declared_rows(definition)
+    return {*tools, *hooks}
 
 
 def _missing_provider_id() -> ValueError:
@@ -313,3 +388,16 @@ __all__ = [
     "WorkflowCapabilityResolver",
     "workflow_capability_resolver",
 ]
+
+
+def _connector_slot(resource: WorkflowConnectorDefinition) -> connector_decorator.ConnectorSlot:
+    slot = connector_decorator.connector(
+        resource.connector_name,
+        run_as=resource.run_as,
+        auto_auth=resource.auto_auth,
+        credentials_name=resource.credentials_name,
+        allow_mcp_ui=resource.allow_mcp_ui,
+    )
+    if resource.gateway:
+        setattr(slot, "gateway", True)
+    return slot

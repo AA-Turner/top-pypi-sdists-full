@@ -368,8 +368,6 @@ class WalmartNamespace:
         Fetch a Walmart product page by URL and get full product details (title,
         price, availability, ratings, images, and specs) in one normalized response.
 
-        Price: $0.001 per request.
-
         Example:
             res = client.walmart.product(url="https://www.walmart.com/ip/Apple-AirPods-Pro-2/5689919121")
         """
@@ -391,8 +389,6 @@ class WalmartNamespace:
         reviewer, plus the verified-purchase badge and helpful votes where the
         source has them (name them in requireFields to get them).
 
-        Price: $0.00085 per request.
-
         Example:
             res = client.walmart.reviews(url="https://www.walmart.com/ip/Apple-AirPods-Pro-2/5689919121")
         """
@@ -412,8 +408,6 @@ class WalmartNamespace:
         Search Walmart by keyword with optional sort, price-range, facet, and page
         filters and get title, price, rating, seller, and availability for each
         product in one normalized response.
-
-        Price: $0.0009 per request.
 
         Example:
             res = client.walmart.search(query="airpods", sort="best_seller")
@@ -441,8 +435,6 @@ class AsyncWalmartNamespace:
         Fetch a Walmart product page by URL and get full product details (title,
         price, availability, ratings, images, and specs) in one normalized response.
 
-        Price: $0.001 per request.
-
         Example:
             res = client.walmart.product(url="https://www.walmart.com/ip/Apple-AirPods-Pro-2/5689919121")
         """
@@ -464,8 +456,6 @@ class AsyncWalmartNamespace:
         reviewer, plus the verified-purchase badge and helpful votes where the
         source has them (name them in requireFields to get them).
 
-        Price: $0.00085 per request.
-
         Example:
             res = client.walmart.reviews(url="https://www.walmart.com/ip/Apple-AirPods-Pro-2/5689919121")
         """
@@ -485,8 +475,6 @@ class AsyncWalmartNamespace:
         Search Walmart by keyword with optional sort, price-range, facet, and page
         filters and get title, price, rating, seller, and availability for each
         product in one normalized response.
-
-        Price: $0.0009 per request.
 
         Example:
             res = client.walmart.search(query="airpods", sort="best_seller")

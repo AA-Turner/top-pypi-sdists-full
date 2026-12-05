@@ -8,6 +8,7 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.site_clone_failure_code import SiteCloneFailureCode
 from ..models.site_clone_step import SiteCloneStep
 from ..types import UNSET, Unset
 
@@ -27,7 +28,12 @@ class SiteClone:
         site_status (str): The new site's status, or `deleted` when it no longer exists.
         step (SiteCloneStep): `copying` — the copy of the original is being taken; `waiting` — the new site is still
             being built; `restoring` — the copy is being put onto it; `done`; `failed`.
-        message (str): Why it failed, or what still needs attention. English; shown verbatim.
+        message (str): Why it failed (the English sentence for `failure_code`), or what still needs attention on a
+            finished copy. Never the internal diagnosis.
+        failure_code (SiteCloneFailureCode): Empty unless `step` is `failed`. `copy_not_made`: the copy of the original
+            site could not be taken. `target_not_built`: the new site never came up. `app_copy_unavailable`: copying this
+            kind of app is temporarily off. `not_compatible`: the two sites run different software. `unknown`: a fault on
+            our side. Clients translate the code; `message` is its English.
         can_retry (bool): Whether `retrySiteClone` will accept this row.
         created_at (datetime.datetime):
         finished_at (datetime.datetime | None | Unset):
@@ -41,6 +47,7 @@ class SiteClone:
     site_status: str
     step: SiteCloneStep
     message: str
+    failure_code: SiteCloneFailureCode
     can_retry: bool
     created_at: datetime.datetime
     finished_at: datetime.datetime | None | Unset = UNSET
@@ -62,6 +69,8 @@ class SiteClone:
         step = self.step.value
 
         message = self.message
+
+        failure_code = self.failure_code.value
 
         can_retry = self.can_retry
 
@@ -87,6 +96,7 @@ class SiteClone:
                 "site_status": site_status,
                 "step": step,
                 "message": message,
+                "failure_code": failure_code,
                 "can_retry": can_retry,
                 "created_at": created_at,
             }
@@ -114,6 +124,8 @@ class SiteClone:
         step = SiteCloneStep(d.pop("step"))
 
         message = d.pop("message")
+
+        failure_code = SiteCloneFailureCode(d.pop("failure_code"))
 
         can_retry = d.pop("can_retry")
 
@@ -145,6 +157,7 @@ class SiteClone:
             site_status=site_status,
             step=step,
             message=message,
+            failure_code=failure_code,
             can_retry=can_retry,
             created_at=created_at,
             finished_at=finished_at,

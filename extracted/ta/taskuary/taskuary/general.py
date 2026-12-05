@@ -286,16 +286,16 @@ def retry_ask(tid: int) -> str:
 def let_go_retry(store, tid: int) -> None:
     "A turn answered, or failed some other way: the queued try is no longer owed."
     if (store.get_dispatch(tid) or {}).get('Turn') == RETRY_TURN: store.clear_dispatch(tid)
-def say_failure(store, tid: int, trace: list, why: str, down: bool = False) -> None:
+def say_failure(store, tid: int, trace: list, why: str, down: bool = False, drawn: bool = True) -> None:
     """A failed turn filed where it happened (file_turn) - EACH TRY ITS OWN DATED LINE (design round 5, I3: "trying again at 5:11" was
     rewritten to "5:24" in place, and each try's working bubble went with it - the history no longer said what happened). A line once said is
-    never changed: the next try that fails says its own, under it."""
+    never changed: the next try that fails says its own, under it. Not `drawn` (a card waits on him): no line, only its event for the agent."""
     from . import conversation
     conversation.failed_try(store, tid)
-    file_turn(store, tid, trace, FAILED_MARK + why)
+    file_turn(store, tid, trace, FAILED_MARK + why if drawn else '', why=why)
 
 
-def file_turn(store, tid: int, trace: list, line: str) -> int:
+def file_turn(store, tid: int, trace: list, line: str, why: str = '') -> int:
     """A TURN THAT ENDED WITHOUT ITS ANSWER - cut by a restart, or failed under its CLI - filed as its answer: what it said, its steps (its
     trace's), its files, and one closing line. One road for both: the chat draws it where it stood, and the agent reads it next turn."""
     from . import sessionrecord
@@ -313,7 +313,8 @@ def file_turn(store, tid: int, trace: list, line: str) -> int:
         except Exception as e: logger.debug(f'task {tid}: the files of the cut turn were not kept with it - {e}')
     # ...AND IT IS AN EVENT ON THE TASK (events.py): the turn after it hears that its ask is still owed, why it stopped, what it did and made
     from . import events
-    try: events.add(store, tid, 'stopped', f'stopped:{rid}', why=failed_line(line)[1] or 'Taskuary restarted', did=sessionrecord.account_of(tid, rid), made=made_line(tid), cut=not failed_line(line)[1])
+    why = why or failed_line(line)[1]
+    try: events.add(store, tid, 'stopped', f'stopped:{rid}', why=why or 'Taskuary restarted', did=sessionrecord.account_of(tid, rid), made=made_line(tid), cut=not why)
     except Exception as e: logger.warning(f'task {tid}: the stopped turn was not written as an event - {e}')
     return rid
 def run_kept(store, tid: int) -> bool:
@@ -548,7 +549,13 @@ def coding_brief(store, tid: int, stranger: bool = False, opening: bool = True) 
 
 def provider_options(store) -> list:
     """Every connected CLI tool first - one each, by the tool's own key - then the API/local-model connectors. Never a profile:
-    a profile is instructions on whichever brain runs it (the owner, 2026-10-15: "it's models or cli tools only")."""
+    a profile is instructions on whichever brain runs it (the owner, 2026-10-15: "it's models or cli tools only"). Worked out once per page
+    read (readonce: a task open asked it 31 times) - a copy each time, callers edit what they get."""
+    from .readonce import kept
+    return [dict(o) for o in kept(('provider_options', id(store)), lambda: _provider_options(store))]
+
+
+def _provider_options(store) -> list:
     out = []
     from .clis import name_of
     from . import agents as hub_agents
@@ -848,11 +855,12 @@ JOINED = ("SELECT m.*, MAX(m.CreatedAt, IFNULL((SELECT MAX(r.CreatedAt) FROM rou
 
 def went_from_here(store, tid: int):
     "A test for a message on task `tid`: is it a reply Taskuary sent on the owner's press, come back from their Sent folder? (its opening words)"
-    from .channels import _same_words, by_card
+    from .channels import own_words, by_card
     # ...the row a card's send wrote is its card's by its mark (channels.record_sent), whatever the card's kind (walk 15: an agent's email card,
     # a slot, is no sent_reply - its send drew twice); an older copy by the receipts it is filed by (channels.ingest_own_message's `ours`)
-    sent = [str(x.get('FinalText') or x.get('DraftText') or '') for x in store.sent_replies(task_id=int(tid))]
-    return lambda x: by_card(x) or any(_same_words(x.get('OwnText') or x.get('BodyText') or '', t) for t in sent)
+    # ...each reply's opening words read once (channels._same_words), never again for every message it is held against
+    sent = {own_words(str(x.get('FinalText') or x.get('DraftText') or '')) for x in store.sent_replies(task_id=int(tid))}
+    return lambda x: by_card(x) or (w := own_words(x.get('OwnText') or x.get('BodyText') or '')) != '' and w in sent
 def _quote(x, n) -> str: return '"' + _cut(' '.join(str(x or '').split()), n) + '"'
 
 # THE OWNER'S HAND-OFF (Hand it to a person, server.handoff) is his send card - the agent's next turn hears it went as every send is heard
@@ -2606,6 +2614,11 @@ class GeneralSession:
             r = brainroute.choose(self.store, 'general', self.store.get_task(self.task_id), want_pick=self.pick)
             if r.off != self.pick: return
             to, model, line, back = r.pick, r.model or None, f'Running on {say(r.pick)} - {say(self.pick)} {no}.', back or self.pick
+        # ...AND A TASK WHOSE LEVEL MOVED RUNS ON THAT LEVEL'S AI FROM ITS NEXT TURN (set_level, a later mail's triage, his correction): a session
+        # on the AI one level is set to moves to the one its level now names - an AI no level names is his own pick, and stays
+        elif self.pick in {v['pick'] for v in brainroute.by_level(self.store).values()} and \
+                (r := brainroute.choose(self.store, 'general', self.store.get_task(self.task_id))).level and r.pick != self.pick:
+            to, model, line = r.pick, r.model or None, f'Running on {say(r.pick)} - this task is {r.level} work now.'
         else: return
         if to != self.pick: self.select_provider(pick=to, model=model)
         self.stood_for = '' if to == back else back
@@ -3367,7 +3380,12 @@ class GeneralSession:
             if stopped and _unfinished(e): said = 'stopped'
             # ...AN AI THAT COULD NOT ANSWER NOW is queued to try again (queue_retry) and said in its one line
             # ...and one whose AI went off under it (its budget, its address) is tried again at once where another AI stands in (_moved_off)
-            quiet = stopped or timed is not None or is_dock(self.store.get_task(self.task_id))
+            # ...A TURN THAT DIES WHILE ITS CARD WAITS ON HIM (the walk of 0.4.6.43: the call held at its card cut, "It stopped without saying why"
+            # and Try again drawn UNDER the card): the card is the way on - his press wakes the agent once (locked rules 3, 10) - so nothing more
+            # is drawn under it or tried again; the agent hears why it stopped (file_turn's event) at that wake
+            from .card import waiting_row
+            waits = not stopped and waiting_row(self.store, self.task_id) is not None
+            quiet = stopped or waits or timed is not None or is_dock(self.store.get_task(self.task_id))
             # ...the dock's chat has no queue to wait in: its card's line asks him again once the harness runs (harness.CHAT)
             from . import harness
             if is_dock(self.store.get_task(self.task_id)) and (nr := next((x for x in _chain(e) if isinstance(x, harness.NotReady)), None)):
@@ -3382,7 +3400,7 @@ class GeneralSession:
                 else: let_go_retry(self.store, self.task_id)
             except Exception as skipped: logger.warning(f'task {self.task_id}: the try again was not queued - {skipped}')
             # ...his stop is said by its own line in the chat (the press): marked so the chat's log never also draws it as an error step (feed)
-            self._remember_trace('error', 'assistant', {'result': said, 'is_error': True, **({'stop': True} if stopped else {})})
+            self._remember_trace('error', 'assistant', {'result': said, 'is_error': True, **({'stop': True} if stopped or waits else {})})
             self._emit(f'\x1b[1;31merror>\x1b[0m {said}\r\n\r\n')
             self._unusable(e)
             # A TURN THAT DIED IS NOT A TURN STILL RUNNING. The turn opened with a `working`
@@ -3414,7 +3432,7 @@ class GeneralSession:
                 from . import funnel
                 try:
                     kept, why = [x for x in self.trace if x.get('type') != 'error'], said if down else funnel.failure(said[:4000], self.task_id)['sentence']
-                    say_failure(self.store, self.task_id, kept, why, bool(down)); e.filed = True       # ...said: a door behind it says nothing more
+                    say_failure(self.store, self.task_id, kept, why, bool(down), drawn=not waits); e.filed = True       # ...said: a door behind it says nothing more
                 except Exception as skipped: logger.warning(f'task {self.task_id}: the failed turn was not filed - {skipped}')
             from . import turnend
             turnend.cut(self.store, self.task_id, self.sid, 'api', said, failed=not stopped)

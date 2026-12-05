@@ -289,10 +289,8 @@ class GoogleFlightsNamespace:
         normalized JSON. Choose cabin class, adults and currency. Prices are the
         total for all passengers; dates with no fare are left out.
 
-        Price: $0.00085 per request.
-
         Example:
-            res = client.google_flights.calendar(departureDateFrom="2027-01-03", departureDateTo="2027-02-01", destination="LHR", origin="JFK")
+            res = client.google_flights.calendar(departureDateFrom="2027-01-04", departureDateTo="2027-02-02", destination="LHR", origin="JFK")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "google_flights.calendar", dict(input), options
@@ -317,10 +315,8 @@ class GoogleFlightsNamespace:
         trip that starts with it (priceType round_trip_starting); the return flights
         are not included.
 
-        Price: $0.00085 per request.
-
         Example:
-            res = client.google_flights.search(departureDate="2027-01-03", destination="LHR", origin="JFK")
+            res = client.google_flights.search(departureDate="2027-01-04", destination="LHR", origin="JFK")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "google_flights.search", dict(input), options
@@ -349,10 +345,8 @@ class AsyncGoogleFlightsNamespace:
         normalized JSON. Choose cabin class, adults and currency. Prices are the
         total for all passengers; dates with no fare are left out.
 
-        Price: $0.00085 per request.
-
         Example:
-            res = client.google_flights.calendar(departureDateFrom="2027-01-03", departureDateTo="2027-02-01", destination="LHR", origin="JFK")
+            res = client.google_flights.calendar(departureDateFrom="2027-01-04", departureDateTo="2027-02-02", destination="LHR", origin="JFK")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "google_flights.calendar", dict(input), options
@@ -377,10 +371,8 @@ class AsyncGoogleFlightsNamespace:
         trip that starts with it (priceType round_trip_starting); the return flights
         are not included.
 
-        Price: $0.00085 per request.
-
         Example:
-            res = client.google_flights.search(departureDate="2027-01-03", destination="LHR", origin="JFK")
+            res = client.google_flights.search(departureDate="2027-01-04", destination="LHR", origin="JFK")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "google_flights.search", dict(input), options

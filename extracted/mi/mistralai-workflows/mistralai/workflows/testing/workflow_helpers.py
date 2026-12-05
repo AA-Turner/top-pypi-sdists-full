@@ -28,6 +28,15 @@ _MAX_CONSECUTIVE_POLL_ERRORS = 5
 
 _TERMINAL_STATUSES = frozenset({"COMPLETED", "FAILED", "TERMINATED", "TIMED_OUT", "CANCELED"})
 
+_TERMINAL_EVENT_TYPES = frozenset(
+    {
+        WorkflowEventType.WORKFLOW_EXECUTION_COMPLETED,
+        WorkflowEventType.WORKFLOW_EXECUTION_FAILED,
+        WorkflowEventType.WORKFLOW_EXECUTION_CANCELED,
+        WorkflowEventType.WORKFLOW_EXECUTION_CONTINUED_AS_NEW,
+    }
+)
+
 sse_payload_adapter: TypeAdapter[StreamEventSsePayload] = TypeAdapter(StreamEventSsePayload)
 sse_stream_data_adapter: TypeAdapter[StreamEventSsePayload | StreamEventSseErrorData] = TypeAdapter(
     StreamEventSsePayload | StreamEventSseErrorData
@@ -528,11 +537,12 @@ async def stream_workflow_events(
     *,
     include_child_workflows: bool = False,
 ) -> list[dict[str, Any]]:
-    """Stream events until the requested execution completes.
+    """Stream events until the requested execution reaches a terminal state.
 
-    When ``include_child_workflows`` is set, events are scoped by root execution so
-    child workflow events are included without treating a child's completion as the
-    end of the stream.
+    Returns when the execution itself completes, fails, is canceled, or continues
+    as new. When ``include_child_workflows`` is set, events are scoped by root
+    execution so child workflow events are included without treating a child's
+    terminal event as the end of the stream.
     """
     async with asyncio.timeout(timeout_seconds):
         received_events: list[dict[str, Any]] = []
@@ -562,7 +572,7 @@ async def stream_workflow_events(
                                 break
                             received_events.append(event)
                             if (
-                                payload.data.event_type == WorkflowEventType.WORKFLOW_EXECUTION_COMPLETED
+                                payload.data.event_type in _TERMINAL_EVENT_TYPES
                                 and payload.data.workflow_exec_id == execution_id
                             ):
                                 return received_events

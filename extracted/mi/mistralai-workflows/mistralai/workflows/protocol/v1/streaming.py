@@ -1,8 +1,8 @@
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict, Literal
+from typing import Any, Dict, Literal, Self
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from mistralai.workflows.protocol.v1.events import WorkflowEvent, WorkflowEventType
 
@@ -66,11 +66,18 @@ class StreamEventsQueryParams(BaseModel):
 
 class StreamEventSsePayload(BaseModel):
     stream: str
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    timestamp_unix_nano: int = Field(default_factory=time.time_ns)
+    timestamp: datetime | None = None
     data: WorkflowEvent
     workflow_context: StreamEventWorkflowContext
     metadata: Dict[str, Any] = Field(default_factory=dict)
     broker_sequence: int
+
+    @model_validator(mode="after")
+    def _derive_timestamp(self) -> Self:
+        if self.timestamp is None:
+            self.timestamp = datetime.fromtimestamp(self.timestamp_unix_nano / 1e9, tz=timezone.utc)
+        return self
 
 
 class StreamEventSseErrorData(BaseModel):

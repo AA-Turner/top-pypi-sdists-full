@@ -1,0 +1,129 @@
+"""Pictures for emails drawn by a real headless Chrome over CDP
+(exuvia/render.py): a chart by the Vega the views use, a view drawn whole
+once it says it rendered, one that failed or was turned away not drawn.
+
+Needs a Chrome or Chromium binary, named by EXUVIA_TEST_CHROME (CI uses the
+runner's google-chrome), and the chart script the UI build writes
+(exuvia/static/chart/chart.js); skipped without them."""
+
+import http.server
+import os
+import re
+import shutil
+import struct
+import subprocess
+import tempfile
+import threading
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from exuvia import mail, render
+
+CHART_JS = Path(__file__).parent.parent / "exuvia" / "static" / "chart" / "chart.js"
+
+PAGE = """<!doctype html><meta charset="utf-8">
+<style>body{margin:0} iframe{border:0;width:100%;height:100vh;display:block}</style>
+<div data-view-phase="loading">
+  <iframe sandbox="allow-scripts" srcdoc="<body style='margin:0'><div style='height:1500px;background:linear-gradient(#fff,#ddd)'>view</div></body>"></iframe>
+  <div data-view-tools style="position:fixed;right:0;bottom:0;width:80px;height:80px;background:red"></div>
+</div>
+<script>setTimeout(() => document.querySelector('[data-view-phase]').setAttribute('data-view-phase', PHASE), 300)</script>
+"""
+
+
+@pytest.fixture(scope="module")
+def chrome():
+    """A headless Chrome with its DevTools on a free port, as EXUVIA_RENDER_URL."""
+    exe = os.environ.get("EXUVIA_TEST_CHROME", "")
+    exe = shutil.which(exe) or exe if exe else ""
+    if not exe or not Path(exe).exists():
+        pytest.skip("no Chrome to drive: EXUVIA_TEST_CHROME names one")
+    profile = tempfile.mkdtemp(prefix="exuvia-chrome-")
+    proc = subprocess.Popen(
+        [exe, "--headless", "--no-sandbox", "--disable-gpu", "--remote-debugging-port=0", f"--user-data-dir={profile}",
+         "about:blank"],
+        stderr=subprocess.PIPE, text=True,
+    )
+    port = None
+    assert proc.stderr is not None
+    for line in proc.stderr:
+        m = re.search(r"DevTools listening on ws://[^:]+:(\d+)/", line)
+        if m:
+            port = m.group(1)
+            break
+    if port is None:
+        proc.kill()
+        pytest.skip(f"{exe} did not open its DevTools")
+    threading.Thread(target=proc.stderr.read, daemon=True).start()  # keep its pipe drained
+    yield f"http://127.0.0.1:{port}"
+    proc.kill()
+    proc.wait()
+    shutil.rmtree(profile, ignore_errors=True)
+
+
+@pytest.fixture
+def browser(chrome, monkeypatch):
+    monkeypatch.setenv("EXUVIA_RENDER_URL", chrome)
+    return chrome
+
+
+@pytest.fixture(scope="module")
+def site():
+    asked: list[dict] = []
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            asked.append(dict(self.headers))
+            phase = "'rendered'" if self.path.startswith("/fine") else "'runtime'"
+            out = PAGE.replace("PHASE", phase).encode()
+            self.send_response(401 if self.path.startswith("/locked") else 200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+
+        def log_message(self, *a):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_address[1]}", asked
+    server.shutdown()
+
+
+def size(png: bytes) -> tuple[int, int]:
+    assert png[:8] == b"\x89PNG\r\n\x1a\n"
+    return struct.unpack(">II", png[16:24])
+
+
+@pytest.mark.skipif(not CHART_JS.exists(), reason="the chart script is not built (cd ui && bun run build)")
+def test_a_chart_is_drawn_by_vega(browser):
+    desks = pd.DataFrame({"desk": ["Rates", "FX", "Credit"], "pnl": [12.5, -3.0, 7.25]})
+    spec = mail.chart_spec(desks, {"mark": "bar", "encoding": {
+        "x": {"field": "desk", "type": "nominal"}, "y": {"field": "pnl", "type": "quantitative"}}}, height=200)
+    w, h = size(render.render_chart(spec))
+    assert w == 2 * mail.CONTENT_WIDTH and 380 <= h <= 520  # twice over, the plot and its axes
+
+
+def test_a_view_is_drawn_whole_once_it_rendered(browser, site):
+    base, asked = site
+    png = render.render_view(f"{base}/fine", {"X-Exuvia-Link": "exs_x"}, 592)
+    assert size(png) == (2 * 592, 2 * 1500)  # as tall as the view inside its frame
+    assert asked[-1]["X-Exuvia-Link"] == "exs_x"  # the page opened with the headers it was given
+    assert size(render.render_view(f"{base}/fine", {}, 400, max_height=600)) == (800, 1200)
+
+
+def test_a_view_that_failed_or_was_turned_away_is_not_drawn(browser, site):
+    base, _ = site
+    with pytest.raises(RuntimeError, match=r"did not render \(runtime error\)"):
+        render.render_view(f"{base}/fail", {}, 592)
+    with pytest.raises(RuntimeError, match="the page answered 401"):
+        render.render_view(f"{base}/locked", {}, 592)
+
+
+def test_the_browser_address_forms():
+    assert render._endpoint("ws://browserless:3000?token=t") == ("ws://browserless:3000?token=t", None)
+    with pytest.raises(ValueError, match="ws://, wss:// or http://"):
+        render._endpoint("chrome:9222")

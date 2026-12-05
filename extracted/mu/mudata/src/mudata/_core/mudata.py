@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import warnings
-from collections import Counter, abc
-from collections.abc import ItemsView, Mapping, MutableMapping, Sequence, ValuesView
+from collections import Counter
+from collections.abc import ItemsView, Iterable, Iterator, Mapping, MutableMapping, Sequence, ValuesView
 from contextlib import suppress
 from copy import copy, deepcopy
 from functools import reduce
@@ -12,20 +12,25 @@ from numbers import Integral
 from random import choices
 from string import ascii_letters, digits
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, Self, cast, overload
 
 import numpy as np
 import pandas as pd
 from anndata import AnnData
-from anndata._core.aligned_mapping import AlignedView, AxisArrays, AxisArraysBase, PairwiseArrays
+from anndata._core.aligned_mapping import AxisArrays, AxisArraysView, PairwiseArrays
+from anndata._core.index import _normalize_indices
 from anndata._core.views import DataFrameView
+from anndata.typing import Index
 from anndata.utils import convert_to_dict
-from scverse_misc import Deprecation, deprecated
+from legacy_api_wrap import legacy_api
+from packaging.version import Version
+from scverse_misc import Deprecation, arg_alias, deprecated
 
 from .file_backing import AnnDataFileManager, MuDataFileManager
 from .repr import MUDATA_CSS, block_matrix, details_block_table
 from .settings import settings
 from .utils import (
+    AD_VERSION,
     MetadataColumn,
     _make_index_unique,
     _restore_index,
@@ -38,42 +43,58 @@ if TYPE_CHECKING:
     from os import PathLike
     from pathlib import Path
 
-    import zarr
+    from anndata.acc import (
+        AdAcc,
+        AdRef,
+        Array,
+        DataFrameLike,
+        DFAcc,
+        GraphAcc,
+        ItemAcc,
+        LayerAcc,
+        MapAcc,
+        MultiAcc,
+        RefAcc,
+    )
+    from anndata.typing import AlignedAny, AlignedArray, Index
+    from zarr.abc.store import Store as ZarrStore
+
+    from ..acc import ModAcc, MultiModAcc
 
 
 class ModalityMapItemsView(ItemsView):
-    def __iter__(self):
+    def __iter__(self) -> Iterator[tuple[str, np.ndarray[tuple[int], np.dtype[np.unsignedinteger]]]]:
         for k, v in super().__iter__():
             yield k, v.ravel()
 
 
 class ModalityMapValuesView(ValuesView):
-    def __iter__(self):
+    def __iter__(self) -> Iterator[np.ndarray[tuple[int], np.dtype[np.unsignedinteger]]]:
         for v in super().__iter__():
             yield v.ravel()
 
 
-class ModalityMapAxisArraysView(AlignedView, AxisArraysBase):
-    def __getitem__(self, key: str):
-        return super().__getitem__(key).ravel()
+class ModalityMapAxisArraysView(AxisArraysView):
+    def __getitem__(self, key: str) -> np.ndarray[tuple[int], np.dtype[np.unsignedinteger]]:
+        return cast(np.ndarray, super().__getitem__(key)).ravel()
 
-    def items(self):
+    def items(self) -> ModalityMapItemsView:
         return ModalityMapItemsView(self)
 
-    def values(self):
+    def values(self) -> ModalityMapValuesView:
         return ModalityMapValuesView(self)
 
 
 class ModalityMapAxisArrays(AxisArrays):
     _view_class = ModalityMapAxisArraysView
 
-    def __getitem__(self, key: str):
-        return super().__getitem__(key).ravel()
+    def __getitem__(self, key: str) -> np.ndarray[tuple[int], np.dtype[np.unsignedinteger]]:
+        return cast(np.ndarray, super().__getitem__(key)).ravel()
 
-    def items(self):
+    def items(self) -> ModalityMapItemsView:
         return ModalityMapItemsView(self)
 
-    def values(self):
+    def values(self) -> ModalityMapValuesView:
         return ModalityMapValuesView(self)
 
 
@@ -108,7 +129,7 @@ class ModDict(dict):
                     levels = [nest_level] + active_levels
                 else:
                     levels = [level for level in active_levels if level != nest_level]
-                descr += v.mod._repr_hierarchy(nest_level=nest_level + 1, active_levels=levels)
+                descr += cast(Self, v.mod)._repr_hierarchy(nest_level=nest_level + 1, active_levels=levels)
             elif isinstance(v, AnnData):
                 descr += f"\n{indent}{k} AnnData ({v.n_obs} x {v.n_vars}){backed_at}{is_view}"
             else:
@@ -136,115 +157,123 @@ class ModDict(dict):
 
 class MuData:
     """
-    Multimodal data object
+    A multimodal data object.
 
-    MuData represents modalities as collections of AnnData objects
-    as well as includes multimodal annotations
-    such as embeddings and neighbours graphs learned jointly
-    on multiple modalities and generalised sample
+    MuData represents modalities as collections of AnnData objects and includes multimodal annotations
+    such as embeddings and neighbours graphs learned jointly on multiple modalities and generalised sample
     and feature metadata tables.
 
     Parameters
     ----------
     data
-        AnnData object or dictionary with AnnData objects as values.
-        If a dictionary is passed, the keys will be used as modality names.
-        If None, creates an empty MuData object.
+        :class:`~anndata.AnnData` object or dictionary with :class:`~anndata.AnnData` objects as values.
+        If a dictionary is passed, the keys will be used as modality names. If `None`, creates an empty
+        MuData object.
     feature_types_names
         Dictionary to map feature types encoded in data.var["feature_types"] to modality names.
-        Only relevant when data is an AnnData object.
-        Default: {"Gene Expression": "rna", "Peaks": "atac", "Antibody Capture": "prot"}
-    as_view
-        Create a view of the MuData object.
-    index
-        Index to slice the MuData object when creating the view.
-    **kwargs
-        Additional arguments to create a MuData object.
+        Only relevant when data is an :class:`~anndata.AnnData` object.
+    axis
+        Axis of the object. The axis defines how the individual :class:`~anndata.AnnData` objects are aligned.
+        See also :doc:`/notebooks/axes`.
+
+        - `0` or `"obs"`: Observations are shared, variables are stacked (multimodal data).
+        - `1` or `"var"`: Observations are stacked, variables are shared (multidataset mode).
+        - `-1` or `"both"`: Both observations and variables are shared (different views of one modality).
+    obs
+        Key-indexed one-dimensional observations annotation of length #observations.
+    var
+        Key-indexed one-dimensional variables annotation of length #variables.
+    obsm
+        Key-indexed multi-dimensional observations annotation of length #observations.
+    varm
+        Key-indexed multi-dimensional observations annotation of length #variables.
+    obsp
+        Key-indexed multi-dimensional observations annotation of shape (#observations, #observations).
+    varp
+        Key-indexed multi-dimensional variables annotation of shape (#variables, #variables).
+    uns
+        Key-indexed unstructured annotations.
     """
 
+    @arg_alias("axis")
+    @legacy_api("feature_types_names", "as_view", "index")
     def __init__(
         self,
-        data: AnnData | Mapping[str, AnnData] | MuData | None = None,
+        data: AnnData | Mapping[str, AnnData | MuData] | MuData | None = None,
+        *,
         feature_types_names: Mapping[str, str] | None = MappingProxyType(
             {"Gene Expression": "rna", "Peaks": "atac", "Antibody Capture": "prot"}
         ),
+        axis: Literal[0, "obs"] | Literal[1, "var"] | Literal[-1, "both"] = 0,
+        obs: pd.DataFrame | pd.Series | pd.Index | Mapping[str, Iterable[Any]] | None = None,
+        var: pd.DataFrame | pd.Series | pd.Index | Mapping[str, Iterable[Any]] | None = None,
+        obsm: np.ndarray | Mapping[str, Sequence[Any]] | None = None,
+        varm: np.ndarray | Mapping[str, Sequence[Any]] | None = None,
+        obsp: np.ndarray | Mapping[str, Sequence[Any]] | None = None,
+        varp: np.ndarray | Mapping[str, Sequence[Any]] | None = None,
+        uns: Mapping[str, Any] | None = None,
+        obsmap: Mapping[str, np.ndarray[tuple[int], np.dtype[np.unsignedinteger]]] | None = None,
+        varmap: Mapping[str, np.ndarray[tuple[int], np.dtype[np.unsignedinteger]]] | None = None,
         as_view: bool = False,
-        index: tuple[slice | int, slice | int] | slice | int | None = None,
-        **kwargs,
+        index: Index | None = None,
     ):
         self._init_common()
         if as_view:
+            assert isinstance(data, type(self))
+            assert index is not None
             self._init_as_view(data, index)
             return
 
-        # Add all modalities to a MuData object
         self._mod = ModDict()
-        if data is None:
-            # Initialize an empty MuData object
-            pass
-        elif isinstance(data, abc.Mapping):
+        if isinstance(data, Mapping):
             self._mod.update(data)
         elif isinstance(data, AnnData):
-            # Get the list of modalities
             if "feature_types" in data.var.columns:
-                if data.var.feature_types.dtype.name == "category:":
-                    mod_names = data.var.feature_types.cat.categories.values
+                if data.var["feature_types"].dtype == "category":
+                    mod_names = data.var["feature_types"].cat.categories.values
                 else:
-                    mod_names = data.var.feature_types.unique()
+                    mod_names = data.var["feature_types"].unique()
 
                 for name in mod_names:
                     alias = name
                     if feature_types_names is not None:
                         if name in feature_types_names.keys():
                             alias = feature_types_names[name]
-                    self._mod[alias] = data[:, data.var.feature_types == name].copy()
+                    self._mod[alias] = data[:, data.var["feature_types"] == name].copy()
             else:
                 self._mod["data"] = data
-        else:
-            raise TypeError("Expected AnnData object or dictionary with AnnData objects as values")
+        elif data is not None:
+            raise TypeError(f"Expected AnnData object or dictionary with AnnData objects as values, got {type(data)}.")
 
         self._check_duplicated_names()
 
-        # Initialize global observations
-        self._obs = pd.DataFrame(kwargs.get("obs"))
+        self._obs = pd.DataFrame(obs)
+        self._var = pd.DataFrame(var)
 
-        # Initialize global variables
-        self._var = pd.DataFrame(kwargs.get("var"))
+        self._obsm = AxisArrays(self, axis=0, store=convert_to_dict(obsm))  # type: ignore[arg-type]
+        self._obsp = PairwiseArrays(self, axis=0, store=convert_to_dict(obsp))  # type: ignore[arg-type]
+        self._obsmap = ModalityMapAxisArrays(self, axis=0, store=convert_to_dict(obsmap))  # type: ignore[arg-type]
 
-        # Make obs map for each modality
-        self._obsm = AxisArrays(self, axis=0, store=convert_to_dict(kwargs.get("obsm")))
-        self._obsp = PairwiseArrays(self, axis=0, store=convert_to_dict(kwargs.get("obsp")))
-        self._obsmap = ModalityMapAxisArrays(self, axis=0, store=convert_to_dict(kwargs.get("obsmap")))
+        self._varm = AxisArrays(self, axis=1, store=convert_to_dict(varm))  # type: ignore[arg-type]
+        self._varp = PairwiseArrays(self, axis=1, store=convert_to_dict(varp))  # type: ignore[arg-type]
+        self._varmap = ModalityMapAxisArrays(self, axis=1, store=convert_to_dict(varmap))  # type: ignore[arg-type]
 
-        # Make var map for each modality
-        self._varm = AxisArrays(self, axis=1, store=convert_to_dict(kwargs.get("varm")))
-        self._varp = PairwiseArrays(self, axis=1, store=convert_to_dict(kwargs.get("varp")))
-        self._varmap = ModalityMapAxisArrays(self, axis=1, store=convert_to_dict(kwargs.get("varmap")))
+        self._uns: MutableMapping = convert_to_dict(uns)
 
-        self._uns = convert_to_dict(kwargs.get("uns", {}))
+        self._axis = cast(Literal[0, 1, -1], axis)
 
-        self._axis = kwargs.get("axis", 0)
-
-        # Only call update() if there are modalities
         self.update()
 
-    def _init_common(self):
-        self._mudata_ref = None
-
-        # Unstructured annotations
-        self._uns = {}
+    def _init_common(self) -> None:
+        self._mudata_ref: MuData | None = None
 
         # For compatibility with calls requiring AnnData slots
         self.raw = None
         self.X = None
         self.layers = None
         self.file = MuDataFileManager()
-        self._is_view = False
 
-    def _init_as_view(self, mudata_ref: MuData, index):
-        from anndata._core.index import _normalize_indices
-        from anndata._core.views import _resolve_idxs
-
+    def _init_as_view(self, mudata_ref: MuData, index: Index) -> None:
         obsidx, varidx = _normalize_indices(index, mudata_ref.obs.index, mudata_ref.var.index)
 
         # to handle single-element subsets, otherwise when subsetting a Dataframe
@@ -256,45 +285,23 @@ class MuData:
 
         self._mod = ModDict()
         for m, a in mudata_ref.mod.items():
-            cobsidx, cvaridx = mudata_ref.obsmap[m][obsidx], mudata_ref.varmap[m][varidx]
+            cobsidx: slice | np.ndarray[tuple[int]]
+            cvaridx: slice | np.ndarray[tuple[int]]
+            cobsidx, cvaridx = mudata_ref.obsmap[m][obsidx], mudata_ref.varmap[m][varidx]  # type: ignore[index]
             cobsidx, cvaridx = cobsidx[cobsidx > 0] - 1, cvaridx[cvaridx > 0] - 1
             if len(cobsidx) > 0 and len(cvaridx) > 0:
-                if np.all(np.diff(cobsidx) == 1):
-                    if a.is_view:
-                        if (
-                            isinstance(a, MuData)
-                            and len(cobsidx) == a._mudata_ref.n_obs
-                            or isinstance(a, AnnData)
-                            and len(cobsidx) == a._adata_ref.n_obs
-                        ):
-                            cobsidx = slice(None)
-                    elif len(cobsidx) == a.n_obs:
-                        cobsidx = slice(None)
-                if np.all(np.diff(cvaridx) == 1):
-                    if a.is_view:
-                        if (
-                            isinstance(a, MuData)
-                            and len(cvaridx) == a._mudata_ref.n_vars
-                            or isinstance(a, AnnData)
-                            and len(cvaridx) == a._adata_ref.n_vars
-                        ):
-                            cvaridx = slice(None)
-                    elif len(cvaridx) == a.n_vars:
-                        cvaridx = slice(None)
-            if a.is_view:
-                if isinstance(a, MuData):
-                    self._mod[m] = a._mudata_ref[_resolve_idxs((a._oidx, a._vidx), (cobsidx, cvaridx), a._mudata_ref)]
-                else:
-                    self._mod[m] = a._adata_ref[_resolve_idxs((a._oidx, a._vidx), (cobsidx, cvaridx), a._adata_ref)]
-            else:
-                self._mod[m] = a[cobsidx, cvaridx]
+                if len(cobsidx) == a.n_obs and np.all(np.diff(cobsidx) == 1):
+                    cobsidx = slice(None)
+                if len(cvaridx) == a.n_vars and np.all(np.diff(cvaridx) == 1):
+                    cvaridx = slice(None)
+            self._mod[m] = a[cobsidx, cvaridx]
 
-        self._obs = DataFrameView(mudata_ref.obs.iloc[obsidx, :], view_args=(self, "obs"))
-        self._obsm = mudata_ref.obsm._view(self, (obsidx,))
-        self._obsp = mudata_ref.obsp._view(self, (obsidx, obsidx))
-        self._var = DataFrameView(mudata_ref.var.iloc[varidx, :], view_args=(self, "var"))
-        self._varm = mudata_ref.varm._view(self, (varidx,))
-        self._varp = mudata_ref.varp._view(self, (varidx, varidx))
+        self._obs = DataFrameView(mudata_ref.obs.iloc[obsidx, :], view_args=(self, "obs"))  # type: ignore[arg-type, index]
+        self._obsm = mudata_ref.obsm._view(self, (obsidx,))  # type: ignore[attr-defined]
+        self._obsp = mudata_ref.obsp._view(self, (obsidx, obsidx))  # type: ignore[attr-defined]
+        self._var = DataFrameView(mudata_ref.var.iloc[varidx, :], view_args=(self, "var"))  # type: ignore[arg-type, index]
+        self._varm = mudata_ref.varm._view(self, (varidx,))  # type: ignore[attr-defined]
+        self._varp = mudata_ref.varp._view(self, (varidx, varidx))  # type: ignore[attr-defined]
 
         for axis, attr, idx in ((0, "obs", obsidx), (1, "var", varidx)):
             posmap = {}
@@ -304,9 +311,8 @@ class MuData:
                 cidx = mapping[idx] > 0
                 cposmap[cidx > 0] = np.arange(cidx.sum()) + 1
                 posmap[mod] = cposmap
-            setattr(self, "_" + attr + "map", ModalityMapAxisArrays(self, axis=axis, store=posmap))
+            setattr(self, "_" + attr + "map", ModalityMapAxisArrays(self, axis=axis, store=posmap))  # type: ignore[arg-type]
 
-        self._is_view = True
         self.file = mudata_ref.file
         self._axis = mudata_ref._axis
         self._uns = copy(mudata_ref._uns)
@@ -318,21 +324,21 @@ class MuData:
         else:
             self._mudata_ref = mudata_ref
 
-    def _init_as_actual(self, data: MuData):
+    def _init_as_actual(self, data: MuData) -> None:
         self._init_common()
-        self._mod = data.mod
+        self._mod = cast(ModDict, data.mod)
         self._obs = data.obs
         self._var = data.var
-        self._obsm = AxisArrays(self, axis=0, store=convert_to_dict(data.obsm))
-        self._obsp = PairwiseArrays(self, axis=0, store=convert_to_dict(data.obsp))
-        self._obsmap = ModalityMapAxisArrays(self, axis=0, store=convert_to_dict(data.obsmap))
-        self._varm = AxisArrays(self, axis=1, store=convert_to_dict(data.varm))
-        self._varp = PairwiseArrays(self, axis=1, store=convert_to_dict(data.varp))
-        self._varmap = ModalityMapAxisArrays(self, axis=1, store=convert_to_dict(data.varmap))
+        self._obsm = AxisArrays(self, axis=0, store=convert_to_dict(data.obsm))  # type: ignore[arg-type]
+        self._obsp = PairwiseArrays(self, axis=0, store=convert_to_dict(data.obsp))  # type: ignore[arg-type]
+        self._obsmap = ModalityMapAxisArrays(self, axis=0, store=convert_to_dict(data.obsmap))  # type: ignore[arg-type]
+        self._varm = AxisArrays(self, axis=1, store=convert_to_dict(data.varm))  # type: ignore[arg-type]
+        self._varp = PairwiseArrays(self, axis=1, store=convert_to_dict(data.varp))  # type: ignore[arg-type]
+        self._varmap = ModalityMapAxisArrays(self, axis=1, store=convert_to_dict(data.varmap))  # type: ignore[arg-type]
         self._uns = data._uns
         self._axis = data._axis
 
-    def _check_duplicated_attr_names(self, attr: str):
+    def _check_duplicated_attr_names(self, attr: str) -> bool:
         if any(not getattr(self._mod[mod_i], attr + "_names").astype(str).is_unique for mod_i in self._mod):
             # If there are non-unique attr_names, we can only handle outer joins
             # under the condition the duplicated values are restricted to one modality
@@ -355,11 +361,11 @@ class MuData:
             return True
         return False
 
-    def _check_duplicated_names(self):
+    def _check_duplicated_names(self) -> None:
         self._check_duplicated_attr_names("obs")
         self._check_duplicated_attr_names("var")
 
-    def _check_intersecting_attr_names(self, attr: str):
+    def _check_intersecting_attr_names(self, attr: str) -> bool:
         for mod_i, mod_j in combinations(self._mod, 2):
             mod_i_attr_index = getattr(self._mod[mod_i], attr + "_names")
             mod_j_attr_index = getattr(self._mod[mod_j], attr + "_names")
@@ -369,13 +375,14 @@ class MuData:
                 return True
         return False
 
-    def _check_changed_attr_names(self, attr: str, columns: bool = False):
+    def _check_changed_attr_names(self, attr: str, columns: bool = False) -> tuple[bool, bool]:
         attrhash = f"_{attr}hash"
-        attr_names_changed, attr_columns_changed = False, False
+        attr_names_changed: bool = False
+        attr_columns_changed: bool = False
         if not hasattr(self, attrhash):
             attr_names_changed, attr_columns_changed = True, True
         elif len(self._mod) < len(getattr(self, attrhash)):
-            attr_names_changed, attr_columns_changed = True, None
+            attr_names_changed, attr_columns_changed = True, False
         else:
             for m in self._mod.keys():
                 if m in getattr(self, attrhash):
@@ -387,13 +394,13 @@ class MuData:
                     if cached_hash[0] != new_hash[0]:
                         attr_names_changed = True
                         if not attr_columns_changed:
-                            attr_columns_changed = None
+                            attr_columns_changed = False
                         break
                     if columns:
                         if cached_hash[1] != new_hash[1]:
                             attr_columns_changed = True
                 else:
-                    attr_names_changed, attr_columns_changed = True, None
+                    attr_names_changed, attr_columns_changed = True, False
                     break
         return (attr_names_changed, attr_columns_changed)
 
@@ -410,17 +417,17 @@ class MuData:
             mod = {}
             for k, v in self._mod.items():
                 mod[k] = v.copy()
-            return __class__(
+            return type(self)(
                 data=mod,
-                obs=self.obs.copy(),
-                var=self.var.copy(),
+                obs=self.obs.copy(),  # type: ignore[attr-defined]
+                var=self.var.copy(),  # type: ignore[attr-defined]
                 uns=deepcopy(self.uns),  # this should always be an empty dict
-                obsm=self.obsm.copy(),
-                varm=self.varm.copy(),
-                obsp=self.obsp.copy(),
-                varp=self.varp.copy(),
-                obsmap=self.obsmap.copy(),
-                varmap=self.varmap.copy(),
+                obsm=self.obsm.copy(),  # type: ignore[attr-defined]
+                varm=self.varm.copy(),  # type: ignore[attr-defined]
+                obsp=self.obsp.copy(),  # type: ignore[attr-defined]
+                varp=self.varp.copy(),  # type: ignore[attr-defined]
+                obsmap=self.obsmap.copy(),  # type: ignore[attr-defined]
+                varmap=self.varmap.copy(),  # type: ignore[attr-defined]
                 axis=self.axis,
             )
         else:
@@ -442,70 +449,117 @@ class MuData:
             If `None`, modifies :attr:`var` and :attr:`obs` attributes of the :class:`MuData` object as well as
             each modality. Otherwise, modifies the dataframe in-place and returns it.
         """
-        AnnData.strings_to_categoricals(self, df)
+        AnnData.strings_to_categoricals(self, df)  # type: ignore[arg-type]
 
         # Call the same method on each modality
         if df is None:
             for k in self._mod:
                 self._mod[k].strings_to_categoricals()
+            return None
         else:
             return df
 
     # To increase compatibility with scanpy methods
     _sanitize = strings_to_categoricals
 
-    def __getitem__(self, index) -> AnnData | MuData:
-        if isinstance(index, str):
+    # same order as `anndata.types.AnnDataLikeMetadataOnly`: mypy matches protocol overloads in order
+    @overload
+    def __getitem__(self, index: DFAcc) -> DataFrameLike: ...
+    @overload
+    def __getitem__(self, index: ItemAcc) -> object: ...
+    @overload
+    def __getitem__(self, index: LayerAcc | MultiAcc | GraphAcc) -> AlignedArray: ...
+    @overload
+    def __getitem__(self, index: AdRef) -> Array: ...
+    @overload
+    def __getitem__(self, index: str) -> AnnData | MuData: ...  # type: ignore[overload-overlap]
+    @overload
+    def __getitem__(self, index: AdAcc) -> AnnData | MuData: ...
+    @overload
+    def __getitem__(self, index: Index) -> MuData: ...
+    def __getitem__(
+        self, index: str | Index | AdRef | RefAcc | MapAcc | ModAcc | AdAcc
+    ) -> AnnData | MuData | AlignedArray | Array:
+        if isinstance(index, str) and index in self._mod:
             return self._mod[index]
 
         with suppress(ImportError):
-            from anndata.acc import AdRef, MapAcc, RefAcc
+            from anndata.acc import AdAcc, AdRef, MapAcc, MetaAcc, RefAcc
+
+            from ..acc import ModAcc
 
             if isinstance(index, AdRef):
                 try:
                     return index.acc.get(self, index.idx)
                 except KeyError as e:
-                    if index.acc.dim in ("obs", "var"):
+                    if isinstance(index.acc, MetaAcc) and index.acc.dim in ("obs", "var"):
                         for modname, mod in self._mod.items():
                             if index in mod:
                                 raise KeyError(
                                     f"There is no key {index.idx} in MuData .{index.acc.dim} but there is one in {modname} .{index.acc.dim}. Consider running `pull_{index.acc.dim}()` to update global .{index.acc.dim}."
                                 ) from e
                     raise
-            elif isinstance(index, RefAcc):
-                return index.get(self)
-            elif isinstance(index, MapAcc):
-                raise IndexError(f"Cannot index with {index} because this is not a path to an array-like structure.")
-        return MuData(self, as_view=True, index=index)
+            elif isinstance(index, ModAcc):
+                return self.mod[index.mod]
+            elif isinstance(index, RefAcc | AdAcc | MapAcc):
+                return AnnData.__getitem__(self, index)  # type: ignore[call-overload]
+        return MuData(self, as_view=True, index=cast(Index, index))
 
-    def __contains__(self, key) -> bool:
+    def __contains__(self, key: str | AdRef | RefAcc | MapAcc | ModAcc | MultiModAcc) -> bool:
         if isinstance(key, str):
             return key in self._mod
         with suppress(ImportError):
-            from anndata.acc import AdRef, MapAcc, RefAcc
+            from anndata.acc import AdAcc, AdRef, MapAcc, RefAcc
 
-            from ..acc import ModAcc, MultiModAcc, _ModalityMapAcc, _ModalityMixin
+            from ..acc import ModAcc, MultiModAcc
 
-            if isinstance(key, ModAcc | _ModalityMapAcc):
+            if AD_VERSION < Version("0.14dev0"):
+                from ..acc._anndata_013 import _ModalityMapAcc, _ModalityMixin  # type:ignore[attr-defined]
+
+                if isinstance(key, ModAcc | _ModalityMapAcc):
+                    return key.isin(self)
+                elif isinstance(key, _ModalityMixin):
+                    return key in self.mod[key.mod]
+
+            if isinstance(key, ModAcc):
                 return key.isin(self)
-            elif isinstance(key, _ModalityMixin):
-                return key in self.mod[key.mod]
             elif isinstance(key, MultiModAcc):
                 return bool(self.mod)
-            elif isinstance(key, AdRef | RefAcc | MapAcc):
-                return AnnData.__contains__(self, key)
+            elif isinstance(key, AdAcc | AdRef | RefAcc | MapAcc):
+                return AnnData.__contains__(self, key)  # type: ignore[operator]
 
         raise TypeError(f"Unexpected key {key!r}.")
 
+    def __setitem__(self, index: str | AdRef | RefAcc | AdAcc, value: object) -> None:
+        if isinstance(index, str) and isinstance(value, AnnData | MuData):
+            self._mod[index] = value
+
+        with suppress(ImportError):
+            from anndata.acc import AdAcc, AdRef, MapAcc, RefAcc
+
+            from ..acc import ModAcc
+
+            if AD_VERSION < Version("0.14dev0") and isinstance(index, AdRef | RefAcc | ModAcc | MapAcc):
+                raise ValueError("Using accessors to set values requires anndata>=0.14.")
+
+            if isinstance(index, ModAcc):
+                if not isinstance(value, AnnData | MuData):
+                    raise TypeError(f"Cannot set a modality to an object of type {type(value)}.")
+                index.set(self, value)
+            elif isinstance(index, AdRef | RefAcc | AdAcc | MapAcc):
+                AnnData.__setitem__(self, index, value)  # type: ignore[index]
+            else:
+                raise TypeError(f"Unknown index {index!r}.")
+
     @property
-    def mod(self) -> Mapping[str, AnnData | MuData]:
+    def mod(self) -> MutableMapping[str, AnnData | MuData]:
         """Dictionary of modalities."""
         return self._mod
 
     @property
     def is_view(self) -> bool:
         """Whether the object is a view of another :class:`MuData` object."""
-        return self._is_view
+        return self._mudata_ref is not None
 
     @property
     def shape(self) -> tuple[int, int]:
@@ -518,10 +572,10 @@ class MuData:
 
     def _update_attr(
         self,
-        attr: str,
+        attr: Literal["obs", "var"],
         axis: int,
         **kwargs,  # for _pull_attr()
-    ):
+    ) -> None:
         """
         Update global observations/variables with observations/variables for each modality.
 
@@ -642,8 +696,8 @@ class MuData:
                         modmask.sum() == getattr(amod, attr).shape[0]
                         and (getattr(amod, attr).index[modmap[modmask] - 1] == prev_index[modmask]).all()
                     ):
-                        data_mod.set_index(colname, append=True, inplace=True)
-                        data_global.set_index(attrmap[mod].reshape(-1), append=True, inplace=True)
+                        data_mod = data_mod.set_index(colname, append=True)
+                        data_global = data_global.set_index(attrmap[mod].reshape(-1), append=True)
                         data_global.index.set_names(colname, level=-1, inplace=True)
 
             if data_global.shape[0] > 0:
@@ -652,7 +706,9 @@ class MuData:
                         f"{attr}_names is not unique, global {attr} is present, and {attr}map is empty. The update() is not well-defined, verify if global {attr} map to the correct modality-specific {attr}.",
                         stacklevel=2,
                     )
-                    data_mod.reset_index(data_mod.index.names.difference(data_global.index.names), inplace=True)
+                    data_mod = data_mod.reset_index(
+                        pd.Index(data_mod.index.names).difference(data_global.index.names).to_list()
+                    )
                 # after inserting a new modality with duplicates, but no duplicates before:
                 # data_mod.index is not unique
                 # after deleting a modality with duplicates: data_global.index is not unique, but
@@ -671,8 +727,8 @@ class MuData:
                     data_mod = _restore_index(data_mod)
                     data_global = _restore_index(data_global)
 
-            data_mod.reset_index(level=list(range(1, data_mod.index.nlevels)), inplace=True)
-            data_global.reset_index(level=list(range(1, data_global.index.nlevels)), inplace=True)
+            data_mod = data_mod.reset_index(level=list(range(1, data_mod.index.nlevels)))
+            data_global = data_global.reset_index(level=list(range(1, data_global.index.nlevels)))
             data_mod.index.set_names(prev_index_name, inplace=True)
 
         # get adata positions and remove columns from the data frame
@@ -680,7 +736,7 @@ class MuData:
         for m in self._mod.keys():
             colname = m + ":" + rowcol
             mdict[m] = data_mod[colname].to_numpy()
-            data_mod.drop(colname, axis=1, inplace=True)
+            data_mod = data_mod.drop(colname, axis=1)
 
         if not data_mod.index.is_unique:
             warnings.warn(
@@ -703,7 +759,7 @@ class MuData:
         if index_order is not None:
             if can_update:
                 update_mask = index_order == -1
-                need_missing = update_mask.sum() > 0
+                need_missing = update_mask.any()
                 for mx_key, mx in attrm.items():
                     if mx_key not in self._mod.keys():  # not a modality name
                         if isinstance(mx, pd.DataFrame):
@@ -775,13 +831,13 @@ class MuData:
         return self.file.filename
 
     @filename.setter
-    def filename(self, filename: str | PathLike | None):
+    def filename(self, filename: str | PathLike | None) -> None:
         if self.isbacked:
             if filename is None:
                 self.file._to_memory_mode()
             elif self.filename != filename:
                 self.write()
-                self.filename.rename(filename)
+                self.filename.rename(filename)  # type: ignore[union-attr]
                 self.file.open(filename, "r+")
         elif filename is not None:
             self.write(filename)
@@ -836,12 +892,12 @@ class MuData:
         """
         return self._attr_vector(key, "obs")
 
-    def update_obs(self):
+    def update_obs(self) -> None:
         """Update :attr:`obs` indices of the object with the data from all the modalities."""
         join_common = self.axis == 1
         self._update_attr("obs", axis=0, join_common=join_common)
 
-    def _names_make_unique(self, attr: Literal["obs", "var"]):
+    def _names_make_unique(self, attr: Literal["obs", "var"]) -> None:
         axis = 0 if attr == "obs" else 1
         if self.axis != 1 - axis:
             raise TypeError(
@@ -884,7 +940,7 @@ class MuData:
                 [getattr(mod, namesattr) for mod in self._mod.values()]
             )
 
-    def obs_names_make_unique(self):
+    def obs_names_make_unique(self) -> None:
         """
         Call :meth:`AnnData.obs_names_make_unique <anndata.AnnData.obs_names_make_unique>` on each modality.
 
@@ -892,7 +948,7 @@ class MuData:
         """
         self._names_make_unique("obs")
 
-    def _set_names(self, attr: str, axis: int, names: Sequence[str]):
+    def _set_names(self, attr: Literal["obs", "var"], axis: int, names: Sequence[str] | pd.Index[str]) -> None:
         if isinstance(names, pd.Index):
             if not isinstance(names.name, str | type(None)):
                 raise ValueError(
@@ -901,8 +957,8 @@ class MuData:
                 )
         else:
             names = pd.Index(names)
-            if not isinstance(names.name, str | type(None)):
-                names.name = None
+            if not isinstance(names.name, str | type(None)):  # type: ignore[attr-defined]
+                names.name = None  # type: ignore[attr-defined]
 
         if axis != self.axis and self.axis != -1:
             mod_shape_sum = np.sum([a.shape[axis] for a in self._mod.values()])
@@ -936,7 +992,7 @@ class MuData:
         return self.obs.index
 
     @obs_names.setter
-    def obs_names(self, names: Sequence[str]):
+    def obs_names(self, names: pd.Index | Sequence[str]) -> None:
         self._set_names("obs", 0, names)
 
     @property
@@ -982,12 +1038,12 @@ class MuData:
         """
         return self._attr_vector(key, "var")
 
-    def update_var(self):
+    def update_var(self) -> None:
         """Update :attr:`var` indices of the object with the data from all the modalities."""
         join_common = self.axis == 0
         self._update_attr("var", axis=1, join_common=join_common)
 
-    def var_names_make_unique(self):
+    def var_names_make_unique(self) -> None:
         """
         Call :meth:`AnnData.var_names_make_unique <anndata.AnnData.var_names_make_unique>` on each modality.
 
@@ -1001,13 +1057,13 @@ class MuData:
         return self.var.index
 
     @var_names.setter
-    def var_names(self, names: Sequence[str]):
+    def var_names(self, names: pd.Index | Sequence[str]) -> None:
         self._set_names("var", 1, names)
 
     # Multi-dimensional annotations (.obsm and .varm)
 
     @property
-    def obsm(self) -> MutableMapping[str]:
+    def obsm(self) -> MutableMapping[str, AlignedAny]:
         """Multi-dimensional annotation of observations.
 
         Stores for each key a two- or higher-dimensional :class:`~numpy.ndarray` or :class:`~pandas.DataFrame` of length :attr:`n_obs`.
@@ -1016,18 +1072,18 @@ class MuData:
         return self._obsm
 
     @obsm.setter
-    def obsm(self, value: Mapping[str]):
-        obsm = AxisArrays(self, axis=0, store=convert_to_dict(value))
+    def obsm(self, value: Mapping[str, AlignedAny]) -> None:
+        obsm = AxisArrays(self, axis=0, store=convert_to_dict(value))  # type: ignore[arg-type]
         if self.is_view:
             self._init_as_actual(self.copy())
         self._obsm = obsm
 
     @obsm.deleter
-    def obsm(self):
+    def obsm(self) -> None:
         self.obsm = {}
 
     @property
-    def obsp(self) -> MutableMapping[str]:
+    def obsp(self) -> MutableMapping[str, AlignedArray]:
         """Pairwise annotatation of observations.
 
         Stores for each key a two- or higher-dimensional :class:`~numpy.ndarray` whose first two dimensions are of liength `n_obs`.
@@ -1036,28 +1092,28 @@ class MuData:
         return self._obsp
 
     @obsp.setter
-    def obsp(self, value: Mapping[str]):
-        obsp = PairwiseArrays(self, axis=0, store=convert_to_dict(value))
+    def obsp(self, value: Mapping[str, AlignedArray]) -> None:
+        obsp = PairwiseArrays(self, axis=0, store=convert_to_dict(value))  # type: ignore[arg-type]
         if self.is_view:
             self._init_as_actual(self.copy())
         self._obsp = obsp
 
     @obsp.deleter
-    def obsp(self):
+    def obsp(self) -> None:
         self.obsp = {}
 
     @property
-    def obsmap(self) -> Mapping[str]:
+    def obsmap(self) -> MutableMapping[str, np.ndarray[tuple[int], np.dtype[np.unsignedinteger]]]:
         """Mapping of observation indices in the object to indices in individual modalities.
 
         Contains an entry for each modality. Each entry is an :class:`~numpy.ndarray` with shape `(n_obs, 1)`. Each element
         in the array contains the numerical index of the observation in the respective modality corresponding to the :class:`MuData`
         observation in that position. The index is 1-based, 0 indicates that the observation is missing in the modality.
         """
-        return self._obsmap
+        return cast(MutableMapping[str, np.ndarray[tuple[int], np.dtype[np.unsignedinteger]]], self._obsmap)
 
     @property
-    def varm(self) -> MutableMapping[str]:
+    def varm(self) -> MutableMapping[str, AlignedAny]:
         """Multi-dimensional annotation of variables.
 
         Stores for each key a two- or higher-dimensional :class:`~numpy.ndarray` or :class:`~pandas.DataFrame` of length :attr:`n_vars`.
@@ -1066,18 +1122,18 @@ class MuData:
         return self._varm
 
     @varm.setter
-    def varm(self, value: Mapping[str]):
-        varm = AxisArrays(self, axis=1, store=convert_to_dict(value))
+    def varm(self, value: Mapping[str, AlignedAny]) -> None:
+        varm = AxisArrays(self, axis=1, store=convert_to_dict(value))  # type: ignore[arg-type]
         if self.is_view:
             self._init_as_actual(self.copy())
         self._varm = varm
 
     @varm.deleter
-    def varm(self):
+    def varm(self) -> None:
         self.varm = {}
 
     @property
-    def varp(self) -> MutableMapping[str]:
+    def varp(self) -> MutableMapping[str, AlignedArray]:
         """Pairwise annotatation of variables.
 
         Stores for each key a two- or higher-dimensional :class:`~numpy.ndarray` whose first two dimensions are of liength `n_obs`.
@@ -1086,25 +1142,25 @@ class MuData:
         return self._varp
 
     @varp.setter
-    def varp(self, value: Mapping[str]):
-        varp = PairwiseArrays(self, axis=0, store=convert_to_dict(value))
+    def varp(self, value: Mapping[str, AlignedArray]) -> None:
+        varp = PairwiseArrays(self, axis=0, store=convert_to_dict(value))  # type: ignore[arg-type]
         if self.is_view:
             self._init_as_actual(self.copy())
         self._varp = varp
 
     @varp.deleter
-    def varp(self):
+    def varp(self) -> None:
         self.varp = {}
 
     @property
-    def varmap(self) -> Mapping[str]:
+    def varmap(self) -> MutableMapping[str, np.ndarray[tuple[int], np.dtype[np.unsignedinteger]]]:
         """Mapping of feature indices in the object to indices in individual modalities.
 
         Contains an entry for each modality. Each entry is an :class:`~numpy.ndarray` with shape `(n_obs, 1)`. Each element
         in the array contains the numerical index of the feature in the respective modality corresponding to the :class:`MuData`
         feature in that position. The index is 1-based, 0 indicates that the feature is missing in the modality.
         """
-        return self._varmap
+        return cast(MutableMapping[str, np.ndarray[tuple[int], np.dtype[np.unsignedinteger]]], self._varmap)
 
     # Unstructured annotations
 
@@ -1113,11 +1169,11 @@ class MuData:
         """Unstructured annotation (ordered dictionary)."""
         uns = self._uns
         if self.is_view:
-            uns = DictView(uns, view_args=(self, "_uns"))
+            uns = DictView(uns, view_args=(self, "_uns"))  # type: ignore[arg-type]
         return uns
 
     @uns.setter
-    def uns(self, value: MutableMapping):
+    def uns(self, value: MutableMapping) -> None:
         if not isinstance(value, MutableMapping):
             raise ValueError("Only mutable mapping types (e.g. dict) are allowed for `.uns`.")
         if isinstance(value, DictView):
@@ -1127,7 +1183,7 @@ class MuData:
         self._uns = value
 
     @uns.deleter
-    def uns(self):
+    def uns(self) -> None:
         self.uns = {}
 
     # _keys methods to increase compatibility
@@ -1158,7 +1214,7 @@ class MuData:
         """List keys of unstructured annotation."""
         return list(self._uns.keys())
 
-    def update(self):
+    def update(self) -> None:
         """Update both :attr:`obs` and :attr:`var` indices of the object with the data from all the modalities."""
         if len(self._mod) > 0:
             self.update_var()
@@ -1193,7 +1249,7 @@ class MuData:
         prefix_unique: bool = True,
         drop: bool = False,
         only_drop: bool = False,
-    ):
+    ) -> None:
         """
         Copy the data from the modalities to the global .obs/.var, existing columns to be overwritten.
 
@@ -1260,7 +1316,7 @@ class MuData:
         cols: dict[str, list[MetadataColumn]] = {}
 
         # get all columns from all modalities and count how many times each column is present
-        derived_name_counts = Counter()
+        derived_name_counts: Counter[str] = Counter()
         for prefix, mod in self._mod.items():
             modcols = getattr(mod, attr).columns
             ccols = []
@@ -1347,11 +1403,11 @@ class MuData:
 
             mod_df = getattr(mod, attr)[[col.derived_name for col in modcols]]
             if drop:
-                getattr(mod, attr).drop(columns=mod_df.columns, inplace=True)
+                setattr(mod, attr, getattr(mod, attr).drop(columns=mod_df.columns))
 
             # prepend modality prefix to column names if requested via arguments and there are no skipped modalities with
             # the same column name (prefixing those columns may cause problems with future pulls or pushes)
-            mod_df.rename(
+            mod_df = mod_df.rename(
                 columns={
                     col.derived_name: col.name
                     for col in modcols
@@ -1366,8 +1422,7 @@ class MuData:
                         )
                         and derived_name_count[col.derived_name] == col.count
                     )
-                },
-                inplace=True,
+                }
             )
 
             # reorder modality DF to conform to global order
@@ -1400,7 +1455,7 @@ class MuData:
         prefix_unique: bool = True,
         drop: bool = False,
         only_drop: bool = False,
-    ):
+    ) -> None:
         """
         Copy data from the :attr:`~anndata.AnnData.obs` of the modalities to the global :attr:`obs`
 
@@ -1446,7 +1501,7 @@ class MuData:
             If True, drop the columns but do not actually pull them.
             Forces drop=True.
         """
-        return self._pull_attr(
+        self._pull_attr(
             "obs",
             columns=columns,
             mods=mods,
@@ -1472,7 +1527,7 @@ class MuData:
         prefix_unique: bool = True,
         drop: bool = False,
         only_drop: bool = False,
-    ):
+    ) -> None:
         """
         Copy data from the :attr:`~anndata.AnnData.var` of the modalities to the global :attr:`var`
 
@@ -1518,7 +1573,7 @@ class MuData:
             If True, drop the columns but do not actually pull them.
             Forces drop=True.
         """
-        return self._pull_attr(
+        self._pull_attr(
             "var",
             columns=columns,
             mods=mods,
@@ -1541,7 +1596,7 @@ class MuData:
         prefixed: bool | None = None,
         drop: bool = False,
         only_drop: bool = False,
-    ):
+    ) -> None:
         """
         Copy the data from the global .obs/.var to the modalities, existing columns to be overwritten.
 
@@ -1655,8 +1710,7 @@ class MuData:
                 setattr(mod, attr, mod_df)
 
         if drop:
-            for col in cols:
-                getattr(self, attr).drop(col.name, axis=1, inplace=True)
+            setattr(self, attr, getattr(self, attr).drop(columns=[col.name for col in cols]))
 
     def push_obs(
         self,
@@ -1666,7 +1720,7 @@ class MuData:
         prefixed: bool | None = None,
         drop: bool = False,
         only_drop: bool = False,
-    ):
+    ) -> None:
         """
         Copy the data from :attr:`obs` to the :attr:`~anndata.AnnData.obs` of the modalities.
 
@@ -1695,7 +1749,7 @@ class MuData:
             If True, drop the columns but do not actually pull them.
             Forces drop=True. False by default.
         """
-        return self._push_attr(
+        self._push_attr(
             "obs", columns=columns, mods=mods, common=common, prefixed=prefixed, drop=drop, only_drop=only_drop
         )
 
@@ -1707,7 +1761,7 @@ class MuData:
         prefixed: bool | None = None,
         drop: bool = False,
         only_drop: bool = False,
-    ):
+    ) -> None:
         """
         Copy the data from :attr:`var` to the :attr:`~anndata.AnnData.var` of the modalities.
 
@@ -1736,11 +1790,11 @@ class MuData:
             If True, drop the columns but do not actually pull them.
             Forces drop=True. False by default.
         """
-        return self._push_attr(
+        self._push_attr(
             "var", columns=columns, mods=mods, common=common, prefixed=prefixed, drop=drop, only_drop=only_drop
         )
 
-    def write_h5mu(self, filename: str | PathLike | None = None, **kwargs):
+    def write_h5mu(self, filename: str | PathLike | None = None, **kwargs) -> None:
         """Write the object to an HDF5 file.
 
         Parameters
@@ -1767,7 +1821,7 @@ class MuData:
 
     write = write_h5mu
 
-    def write_zarr(self, store: MutableMapping | str | PathLike | zarr.abc.store.Store, **kwargs):
+    def write_zarr(self, store: MutableMapping | str | PathLike | ZarrStore, **kwargs) -> None:
         """Write the object to a Zarr store.
 
         Parameters
@@ -1852,7 +1906,7 @@ class MuData:
     def __repr__(self) -> str:
         return self._gen_repr(self.n_obs, self.n_vars, extensive=True)
 
-    def _repr_html_(self, expand=None) -> str:
+    def _repr_html_(self, expand=None) -> str | None:
         """
         HTML formatter for MuData objects for rich display in notebooks.
 

@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Union
 
 from bitfab.github_sandbox import GITHUB_SANDBOX_NAME, github_sandbox
 from bitfab.github_sandbox import READ_WHOLE_OBJECT as GITHUB_READ_WHOLE_OBJECT
@@ -12,6 +13,7 @@ from bitfab.gmail_live import (
     LiveGmail,
     Transport,
     answer_live_gmail_call,
+    load_live_state,
     start_live,
 )
 from bitfab.gmail_sandbox import (
@@ -38,6 +40,7 @@ from bitfab.sandbox import (
     is_sandbox_off,
     without_sandbox,
 )
+from bitfab.service_calls import ACCOUNTS, REPLIES, WHOLE_OBJECTS
 from bitfab.slack_calls import install as install_slack_interception
 from bitfab.slack_sandbox import (
     SLACK_SANDBOX_NAME,
@@ -45,6 +48,7 @@ from bitfab.slack_sandbox import (
     urllib_transport,
 )
 from bitfab.slack_sandbox import Transport as SlackTransport
+from bitfab.warn_once import warn_once
 
 RECORDED = "recorded"
 SandboxModeSetting = bool | str
@@ -66,9 +70,9 @@ def _refuse_other_mode(value: Any, mode: str) -> None:
         )
 
 
-def _load_live(_ctx: SandboxStartCtx, value: Any) -> Any:
+def _load_live(ctx: SandboxStartCtx, value: Any) -> Any:
     _refuse_other_mode(value, READ_REAL_WRITE_FAKE)
-    return value
+    return load_live_state(ctx, value)
 
 
 def _load_recorded(ctx: SandboxStartCtx, value: Any) -> Any:
@@ -90,8 +94,9 @@ def gmail_sandbox(
     sandbox for the rest of the replay item, along with trashed, deleted
     and relabeled messages and threads. It is on by default in
     ``"recorded"`` mode; pass it to change its mode or where its mailbox
-    comes from, or turn its mode on with
-    ``replay(sandbox_modes={"gmail": True})``.
+    comes from, or pick its mode by name with
+    ``Bitfab(sandboxes={"gmail": "read-real-write-fake"})`` or a replay's
+    ``sandboxes``.
 
     Args:
         start: ``"recorded"`` mode only. Builds the mailbox for one replay
@@ -230,7 +235,7 @@ def slack_sandbox(
     replayed code catches the error.
 
     It is off until a replay asks for it, with
-    ``replay(sandbox_modes={"slack": True})`` or by passing
+    ``sandboxes={"slack": True}`` on the client or the replay, or by passing
     ``slack_sandbox(...)`` in ``sandboxes``.
 
     Args:
@@ -298,7 +303,7 @@ def linear_sandbox(
     Issue creates, updates, label changes, archives and deletes, and comment
     creates, edits and deletes stay in the sandbox and show on later reads.
     A mutation it does not know is refused. It is on by default; turn it off
-    with ``replay(sandbox_modes={"linear": False})``.
+    with ``sandboxes={"linear": False}`` on the client or the replay.
 
     Args:
         mode: ``"test-read-whole-object"`` (default) answers a read the saved
@@ -338,7 +343,7 @@ class ServiceModes:
 SERVICE_MODES: dict[str, ServiceModes] = {
     "gmail": ServiceModes(
         sandbox_name=GMAIL_SANDBOX_NAME,
-        default_mode=READ_REAL_WRITE_FAKE,
+        default_mode=RECORDED,
         modes={
             READ_REAL_WRITE_FAKE: lambda: gmail_sandbox(mode=READ_REAL_WRITE_FAKE),
             RECORDED: lambda: gmail_sandbox(mode=RECORDED),
@@ -402,7 +407,7 @@ def postgres_sandbox(
 
         client.replay(fn, sandboxes=[postgres_sandbox(min_cu=4, max_cu=4)])
 
-    With no settings, ``sandbox_modes={"postgres": True}`` does the same.
+    With no settings, ``sandboxes={"postgres": True}`` does the same.
     Inside the replayed function, build your database client from
     :func:`bitfab.postgres_sandbox_url`.
 
@@ -442,20 +447,20 @@ def _owns_postgres_name(sandbox: Sandbox) -> bool:
 
 def postgres_sandbox_request(
     sandboxes: Sequence[Sandbox] | None,
-    sandbox_modes: Mapping[str, SandboxModeSetting] | None,
+    service_settings: Mapping[str, SandboxModeSetting] | None,
 ) -> tuple[bool, Mapping[str, Any]] | None:
     passed = [s for s in sandboxes or [] if _owns_postgres_name(s)]
-    from_modes = postgres_sandbox_setting(sandbox_modes)
+    from_settings = postgres_sandbox_setting(service_settings)
     if len(passed) > 1:
         raise ValueError(
             f"sandboxes has more than one sandbox named {POSTGRES_SANDBOX_NAME}."
         )
     if not passed:
-        return None if from_modes is None else (from_modes, {})
-    if from_modes is not None:
+        return None if from_settings is None else (from_settings, {})
+    if from_settings is not None:
         raise ValueError(
-            f"The {POSTGRES_SANDBOX_NAME} sandbox is set in both sandboxes and "
-            "sandbox_modes; set it in one of them."
+            f"The {POSTGRES_SANDBOX_NAME} sandbox is set twice in sandboxes; "
+            "set it once."
         )
     sandbox = passed[0]
     if is_sandbox_off(sandbox):
@@ -464,18 +469,19 @@ def postgres_sandbox_request(
 
 
 def postgres_sandbox_setting(
-    sandbox_modes: Mapping[str, SandboxModeSetting] | None,
+    service_settings: Mapping[str, SandboxModeSetting] | None,
+    where: str = "sandboxes",
 ) -> bool | None:
-    if not sandbox_modes or POSTGRES_SANDBOX_NAME not in sandbox_modes:
+    if not service_settings or POSTGRES_SANDBOX_NAME not in service_settings:
         return None
-    setting: Any = sandbox_modes[POSTGRES_SANDBOX_NAME]
+    setting: Any = service_settings[POSTGRES_SANDBOX_NAME]
     if setting is True or setting == NEON_BRANCH:
         return True
     if setting is False:
         return False
     if not isinstance(setting, str):
         raise TypeError(
-            f"sandbox_modes[{POSTGRES_SANDBOX_NAME!r}] must be True, False, or a "
+            f"{where}[{POSTGRES_SANDBOX_NAME!r}] must be True, False, or a "
             f"mode name, not {type(setting).__name__}."
         )
     raise ValueError(
@@ -488,11 +494,11 @@ def default_sandboxes() -> list[Sandbox]:
     return [gmail_sandbox(), github_sandbox(), linear_sandbox()]
 
 
-def _configured(service: str, setting: Any) -> Sandbox:
+def _configured(service: str, setting: Any, where: str = "sandboxes") -> Sandbox:
     found = SERVICE_MODES.get(service)
     if found is None:
         raise ValueError(
-            f"sandbox_modes has no service {service!r}. Its services are "
+            f"{where} has no service {service!r}. Its services are "
             f"{', '.join(repr(s) for s in [*SERVICE_MODES, POSTGRES_SANDBOX_NAME])}."
         )
     if setting is False:
@@ -501,7 +507,7 @@ def _configured(service: str, setting: Any) -> Sandbox:
         return found.modes[found.default_mode]()
     if not isinstance(setting, str):
         raise TypeError(
-            f"sandbox_modes[{service!r}] must be True, False, or a mode name, "
+            f"{where}[{service!r}] must be True, False, or a mode name, "
             f"not {type(setting).__name__}."
         )
     build = found.modes.get(setting)
@@ -515,19 +521,406 @@ def _configured(service: str, setting: Any) -> Sandbox:
 
 def resolve_sandboxes(
     sandboxes: Sequence[Sandbox] | None,
-    sandbox_modes: Mapping[str, SandboxModeSetting] | None,
+    service_settings: Mapping[str, Any] | None,
 ) -> list[Sandbox]:
     sandboxes = [s for s in sandboxes or [] if not _owns_postgres_name(s)]
     configured = [
         _configured(service, setting)
-        for service, setting in (sandbox_modes or {}).items()
+        for service, setting in (service_settings or {}).items()
         if service != POSTGRES_SANDBOX_NAME
     ]
     passed = {sandbox.name for sandbox in sandboxes or []}
     both = sorted(passed & {sandbox.name for sandbox in configured})
     if both:
         raise ValueError(
-            f"The {', '.join(both)} sandbox is set in both sandboxes and "
-            "sandbox_modes; set it in one of them."
+            f"The {', '.join(both)} sandbox is set twice in sandboxes; set it once."
         )
     return combine_sandboxes([*(sandboxes or []), *configured], default_sandboxes())
+
+
+SANDBOXES_ENV = "BITFAB_SANDBOXES"
+SANDBOX_RECORDING_CONTEXT_KEY = "__bitfabSandboxRecording"
+RECORD_MODE = "mode"
+RECORD_EVERY_MODE = "every-mode"
+RECORD_SETTINGS = (RECORD_MODE, RECORD_EVERY_MODE)
+SandboxSetting = Union[bool, str, Sandbox, Mapping[str, Any]]
+
+
+@dataclass(frozen=True)
+class ModeRecording:
+    needs: frozenset[str]
+    replays_in: tuple[str, ...]
+    missing: str
+
+
+@dataclass(frozen=True)
+class ServiceRecording:
+    widest: str
+    modes: Mapping[str, ModeRecording]
+
+
+SERVICE_RECORDINGS: dict[str, ServiceRecording] = {
+    "gmail": ServiceRecording(
+        widest=RECORDED,
+        modes={
+            RECORDED: ModeRecording(
+                frozenset({REPLIES}),
+                (RECORDED, READ_REAL_WRITE_FAKE),
+                "Gmail replies",
+            ),
+            READ_REAL_WRITE_FAKE: ModeRecording(
+                frozenset({ACCOUNTS}), (READ_REAL_WRITE_FAKE,), "Gmail account list"
+            ),
+        },
+    ),
+    "slack": ServiceRecording(
+        widest=RECORDED,
+        modes={
+            RECORDED: ModeRecording(
+                frozenset({REPLIES}),
+                (RECORDED, READ_REAL_WRITE_FAKE),
+                "Slack replies",
+            ),
+            READ_REAL_WRITE_FAKE: ModeRecording(
+                frozenset(), (READ_REAL_WRITE_FAKE,), "start time"
+            ),
+        },
+    ),
+    "linear": ServiceRecording(
+        widest=LINEAR_READ_WHOLE_OBJECT,
+        modes={
+            LINEAR_READ_WHOLE_OBJECT: ModeRecording(
+                frozenset({REPLIES, WHOLE_OBJECTS}),
+                (LINEAR_READ_WHOLE_OBJECT, RECORDED),
+                "whole Linear issues",
+            ),
+            RECORDED: ModeRecording(
+                frozenset({REPLIES}), (RECORDED,), "Linear replies"
+            ),
+        },
+    ),
+    "github": ServiceRecording(
+        widest=GITHUB_READ_WHOLE_OBJECT,
+        modes={
+            GITHUB_READ_WHOLE_OBJECT: ModeRecording(
+                frozenset({WHOLE_OBJECTS}),
+                (GITHUB_READ_WHOLE_OBJECT, READ_REAL_WRITE_FAKE),
+                "whole pull requests",
+            ),
+            READ_REAL_WRITE_FAKE: ModeRecording(
+                frozenset(), (READ_REAL_WRITE_FAKE,), "GitHub snapshot"
+            ),
+        },
+    ),
+}
+
+
+@dataclass(frozen=True)
+class SandboxRecording:
+    mode: str
+    record: str
+
+    def recorded(self, service: str) -> ModeRecording:
+        found = SERVICE_RECORDINGS[service]
+        return found.modes[
+            found.widest if self.record == RECORD_EVERY_MODE else self.mode
+        ]
+
+    def needs(self, service: str) -> frozenset[str]:
+        return self.recorded(service).needs
+
+    def note(self, service: str) -> dict[str, Any]:
+        return {
+            "modes": list(self.recorded(service).replays_in),
+            "record": self.record,
+        }
+
+
+@dataclass(frozen=True)
+class ClientSandboxes:
+    replay: dict[str, Any]
+    recording: dict[str, SandboxRecording]
+
+    def recording_needs(self) -> dict[str, frozenset[str]]:
+        return {
+            service: recording.needs(service)
+            for service, recording in self.recording.items()
+        }
+
+    def note(self) -> dict[str, Any]:
+        return {
+            service: recording.note(service)
+            for service, recording in self.recording.items()
+        }
+
+
+def _services() -> str:
+    return ", ".join(repr(s) for s in [*SERVICE_MODES, POSTGRES_SANDBOX_NAME])
+
+
+def _sandbox_name_of(service: str) -> str:
+    found = SERVICE_MODES.get(service)
+    return found.sandbox_name if found is not None else POSTGRES_SANDBOX_NAME
+
+
+def _checked_mode(where: str, service: str, mode: Any) -> str:
+    if service == POSTGRES_SANDBOX_NAME:
+        modes: Sequence[str] = (NEON_BRANCH,)
+        default = NEON_BRANCH
+    else:
+        modes = tuple(SERVICE_MODES[service].modes)
+        default = SERVICE_MODES[service].default_mode
+    if mode is True:
+        return default
+    if not isinstance(mode, str):
+        raise TypeError(
+            f"{where}[{service!r}] must be True, False, a mode name, a Sandbox, "
+            f'or {{"mode": ..., "record": "{RECORD_EVERY_MODE}"}}, not '
+            f"{type(mode).__name__}."
+        )
+    if mode not in modes:
+        raise ValueError(
+            f"The {_sandbox_name_of(service)} sandbox has no mode {mode!r}. Its "
+            f"modes are {', '.join(repr(m) for m in modes)}."
+        )
+    return mode
+
+
+def _parsed_setting(
+    where: str, service: str, setting: Any
+) -> tuple[Any, SandboxRecording | None]:
+    if service not in SERVICE_MODES and service != POSTGRES_SANDBOX_NAME:
+        raise ValueError(
+            f"{where} has no service {service!r}. Its services are {_services()}."
+        )
+    if setting is False:
+        return False, None
+    if isinstance(setting, Sandbox):
+        if setting.name != _sandbox_name_of(service):
+            raise ValueError(
+                f"{where}[{service!r}] is the {setting.name} sandbox; pass the "
+                f"{_sandbox_name_of(service)} sandbox for {service!r}."
+            )
+        if is_sandbox_off(setting) or setting.mode is None:
+            return setting, None
+        return setting, SandboxRecording(setting.mode, RECORD_MODE)
+    if isinstance(setting, Mapping):
+        unknown = sorted(set(setting) - {"mode", "record"})
+        if unknown or "mode" not in setting:
+            raise ValueError(
+                f'{where}[{service!r}] takes {{"mode": ..., "record": ...}}; got '
+                f"{dict(setting)!r}."
+            )
+        record = setting.get("record", RECORD_MODE)
+        if record not in RECORD_SETTINGS:
+            raise ValueError(
+                f"{where}[{service!r}] record must be "
+                f"{' or '.join(repr(r) for r in RECORD_SETTINGS)}; got {record!r}."
+            )
+        mode = _checked_mode(where, service, setting["mode"])
+        return mode, SandboxRecording(mode, record)
+    mode = _checked_mode(where, service, setting)
+    return mode, SandboxRecording(mode, RECORD_MODE)
+
+
+def _skip_from_env(part: str, reason: str) -> None:
+    warn_once(
+        f"bad-sandboxes-env:{part}",
+        f"{SANDBOXES_ENV} entry {part!r} is skipped: {reason}",
+    )
+
+
+def _sandboxes_from_env(
+    in_code: Mapping[str, Any], turned_off: Sequence[str]
+) -> dict[str, tuple[Any, SandboxRecording | None]]:
+    raw = os.environ.get(SANDBOXES_ENV, "")
+    found: dict[str, tuple[Any, SandboxRecording | None]] = {}
+    for part in (p.strip() for p in raw.split(",")):
+        if not part:
+            continue
+        service, separator, value = (piece.strip() for piece in part.partition("="))
+        service = service.lower()
+        if not separator or not service or not value:
+            _skip_from_env(
+                part,
+                "it takes service=mode pairs separated by commas, such as "
+                "gmail=recorded,slack=read-real-write-fake.",
+            )
+            continue
+        if service in in_code:
+            continue
+        lowered = value.lower()
+        setting = True if lowered == "true" else False if lowered == "false" else value
+        try:
+            parsed = _parsed_setting(SANDBOXES_ENV, service, setting)
+        except (TypeError, ValueError) as error:
+            _skip_from_env(part, str(error))
+            continue
+        if parsed[1] is not None and service in turned_off:
+            _skip_from_env(
+                part,
+                f"Bitfab(integrations={{{service!r}: False}}) turns {service} "
+                "recording off.",
+            )
+            continue
+        found[service] = parsed
+    return found
+
+
+def resolve_client_sandboxes(
+    sandboxes: Mapping[str, SandboxSetting] | None,
+    turned_off: Sequence[str] = (),
+) -> ClientSandboxes:
+    if sandboxes is not None and not isinstance(sandboxes, Mapping):
+        raise TypeError(
+            "Bitfab(sandboxes=...) takes a dict keyed by service, such as "
+            '{"gmail": "recorded"}.'
+        )
+    in_code = dict(sandboxes or {})
+    parsed: dict[str, tuple[Any, SandboxRecording | None]] = {}
+    for service, setting in in_code.items():
+        value, recorded = _parsed_setting("Bitfab(sandboxes=...)", service, setting)
+        if (
+            recorded is not None
+            and service in turned_off
+            and service != POSTGRES_SANDBOX_NAME
+        ):
+            raise ValueError(
+                f"Bitfab(integrations={{{service!r}: False}}) turns {service} "
+                f"recording off, and Bitfab(sandboxes=...) sets a {service} "
+                f"mode, which records what that mode needs. Drop one of them."
+            )
+        parsed[service] = (value, recorded)
+    parsed.update(_sandboxes_from_env(in_code, turned_off))
+    return ClientSandboxes(
+        {service: value for service, (value, _recorded) in parsed.items()},
+        {
+            service: recorded
+            for service, (_value, recorded) in parsed.items()
+            if recorded is not None and service != POSTGRES_SANDBOX_NAME
+        },
+    )
+
+
+def _owns_name(sandbox: Sandbox, service: str) -> bool:
+    if service == POSTGRES_SANDBOX_NAME:
+        return _owns_postgres_name(sandbox)
+    return sandbox.name == _sandbox_name_of(service)
+
+
+def _check_deprecated_sandbox_modes(
+    sandboxes: Sequence[Sandbox] | Mapping[str, SandboxSetting] | None,
+    sandbox_modes: Mapping[str, Any] | None,
+) -> None:
+    # Errors about a value passed through the deprecated alias name the alias,
+    # so they are raised here, before its dict merges with sandboxes.
+    for service, setting in (sandbox_modes or {}).items():
+        if service == POSTGRES_SANDBOX_NAME:
+            postgres_sandbox_setting({service: setting}, "sandbox_modes")
+        else:
+            _configured(service, setting, "sandbox_modes")
+    if sandboxes is None or isinstance(sandboxes, Mapping):
+        return
+    both = sorted(
+        service
+        for service in sandbox_modes or {}
+        if any(_owns_name(sandbox, service) for sandbox in sandboxes)
+    )
+    if both:
+        raise ValueError(
+            f"{', '.join(both)} is set in both sandboxes and sandbox_modes; "
+            "set it in sandboxes only."
+        )
+
+
+def replay_sandbox_settings(
+    client_sandboxes: Mapping[str, Any] | None,
+    sandboxes: Sequence[Sandbox] | Mapping[str, SandboxSetting] | None,
+    sandbox_modes: Mapping[str, Any] | None,
+) -> tuple[list[Sandbox], dict[str, Any]]:
+    if sandbox_modes is not None:
+        warn_once(
+            "deprecated-sandbox-modes",
+            "replay(sandbox_modes=...) is deprecated; pass the same dict as "
+            "replay(sandboxes=...) instead.",
+        )
+    _check_deprecated_sandbox_modes(sandboxes, sandbox_modes)
+    listed: list[Sandbox] = []
+    modes: dict[str, Any] = {}
+    if isinstance(sandboxes, Mapping):
+        both = sorted(set(sandboxes) & set(sandbox_modes or {}))
+        if both:
+            raise ValueError(
+                f"{', '.join(both)} is set in both sandboxes and sandbox_modes; "
+                "set it in sandboxes only."
+            )
+        for service, setting in sandboxes.items():
+            value, _recorded = _parsed_setting("sandboxes", service, setting)
+            if isinstance(value, Sandbox):
+                listed.append(value)
+            else:
+                modes[service] = value
+    else:
+        listed = list(sandboxes or [])
+    modes.update(sandbox_modes or {})
+    for service, value in (client_sandboxes or {}).items():
+        if service in modes or any(_owns_name(s, service) for s in listed):
+            continue
+        if isinstance(value, Sandbox):
+            listed.append(value)
+        else:
+            modes[service] = value
+    return listed, modes
+
+
+def _service_of(sandbox: Sandbox) -> str | None:
+    return next(
+        (s for s, found in SERVICE_MODES.items() if found.sandbox_name == sandbox.name),
+        None,
+    )
+
+
+def sandbox_recording_of(contexts: Any) -> dict[str, Any] | None:
+    if not isinstance(contexts, list):
+        return None
+    for context in contexts:
+        if isinstance(context, dict) and isinstance(
+            context.get(SANDBOX_RECORDING_CONTEXT_KEY), dict
+        ):
+            return dict(context[SANDBOX_RECORDING_CONTEXT_KEY])
+    return None
+
+
+def refuse_unrecorded_modes(
+    sandbox_recording: Mapping[str, Any] | None, sandboxes: Sequence[Sandbox] | None
+) -> None:
+    if not sandbox_recording:
+        return
+    for sandbox in sandboxes or []:
+        service = _service_of(sandbox)
+        entry = sandbox_recording.get(service) if service else None
+        if (
+            service is None
+            or not isinstance(entry, Mapping)
+            or not isinstance(entry.get("modes"), list)
+            or is_sandbox_off(sandbox)
+            or sandbox.mode is None
+        ):
+            continue
+        recorded_modes = [m for m in entry["modes"] if isinstance(m, str)]
+        if sandbox.mode in recorded_modes:
+            continue
+        found = SERVICE_RECORDINGS[service].modes.get(sandbox.mode)
+        missing = found.missing if found else f"{sandbox.name} recording"
+        replay_in = (
+            f"Replay {sandbox.name} in {recorded_modes[0]}, or record"
+            if recorded_modes
+            else "Record"
+        )
+        raise ValueError(
+            f"This trace recorded {sandbox.name} for "
+            f"{' and '.join(recorded_modes)} only, so it has no {missing} to "
+            f"replay in {sandbox.mode} mode. {replay_in} with "
+            f'sandboxes={{"{service}": {{"mode": "{sandbox.mode}", '
+            f'"record": "{RECORD_EVERY_MODE}"}}}}.'
+        )

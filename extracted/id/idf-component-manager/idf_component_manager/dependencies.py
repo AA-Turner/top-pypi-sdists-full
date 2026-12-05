@@ -24,6 +24,7 @@ from idf_component_tools.errors import (
 )
 from idf_component_tools.hash_tools.constants import CHECKSUMS_FILENAME, HASH_FILENAME
 from idf_component_tools.hash_tools.errors import (
+    ChecksumsParseError,
     HashNotEqualError,
     HashNotFoundError,
     HashNotSHA256Error,
@@ -147,7 +148,7 @@ def is_solve_required(project_requirements: ProjectRequirements, solution: Solve
         notice("Dependencies lock doesn't exist, solving dependencies.")
         return True
 
-    if project_requirements.manifest_hash != solution.manifest_hash:
+    if not project_requirements.matches_manifest_hash(solution.manifest_hash):
         notice('Manifest files have changed, solving dependencies.')
         return True
 
@@ -455,7 +456,7 @@ def dependency_validate(component: SolvedComponent, download_path: t.Optional[st
 
     try:
         validate_hashfile_eq_hashdir(download_path)
-    except ValidatingHashError as e:
+    except (ValidatingHashError, ChecksumsParseError) as e:
         raise FetchingError(
             f'The downloaded component "{component.name}" is corrupted. Please try running the command again.\n{e}'
         )

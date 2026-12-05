@@ -331,7 +331,9 @@ inline TqDecodeKernels tq_decode_kernel_table()
         tq_decode_unified_splitk_mtp_kernel<MlaDecodeLoader, ActiveRangePolicy, Policy>;
 #endif
     t.k[kTqMtpReduce] =
-        (const void*)tq_splitk_reduce_kernel_split_mtp<TQ_HEAD_DIM, REDUCE_NWARPS, EMIT_LSE>;
+        (const void*)tq_splitk_reduce_kernel_split_mtp<TQ_HEAD_DIM, REDUCE_NWARPS, false>;
+    t.k[kTqMtpReduceLse] =
+        (const void*)tq_splitk_reduce_kernel_split_mtp<TQ_HEAD_DIM, REDUCE_NWARPS, true>;
 #if TQ_TABLE_CODEC
     t.k[kTqOscarRows] = (const void*)tq_oscar_rotate_rows_kernel<TQ_HEAD_DIM>;
     if constexpr (TQ_HEAD_DIM <= 256)
@@ -354,6 +356,10 @@ inline TqDecodeKernels tq_decode_kernel_table()
         (const void*)tq_decode_unified_splitk_kernel<BypassDecodeLoader, ActiveRangePolicy>;
 #endif
 #if TQ_TABLE_MLA
+    t.k[kTqReduceMlaRoundedFloat] = (const void*)tq_splitk_reduce_kernel_split<
+        TQ_HEAD_DIM, false, TQ_REDUCE_NCHUNK, kTqRoundedFloatStore>;
+    t.k[kTqReduceMlaRoundedFloatLse] = (const void*)tq_splitk_reduce_kernel_split<
+        TQ_HEAD_DIM, true, TQ_REDUCE_NCHUNK, kTqRoundedFloatStore>;
     t.k[kTqAttendMla] =
         (const void*)tq_decode_unified_splitk_kernel<MlaDecodeLoader, ActiveRangePolicy>;
 #endif
@@ -364,12 +370,18 @@ inline TqDecodeKernels tq_decode_kernel_table()
 #if TQ_TABLE_CODEC || TQ_TABLE_BYPASS
     // The shared-latent entries reduce with the block kernels alone.
     t.k[kTqReduceWarp] = (const void*)tq_splitk_reduce_kernel_warp<
-        TQ_HEAD_DIM, EMIT_LSE, TQ_HEAD_DIM / 32, kTqWarpReduceMaxSplits>;
+        TQ_HEAD_DIM, false, TQ_HEAD_DIM / 32, kTqWarpReduceMaxSplits>;
     t.k[kTqReduceWarpChunked] = (const void*)tq_splitk_reduce_kernel_warp<
-        TQ_HEAD_DIM, EMIT_LSE, TQ_HEAD_DIM / 32 / TQ_REDUCE_NCHUNK, kTqWarpReduceMaxSplits>;
+        TQ_HEAD_DIM, false, TQ_HEAD_DIM / 32 / TQ_REDUCE_NCHUNK, kTqWarpReduceMaxSplits>;
+    t.k[kTqReduceWarpLse] = (const void*)tq_splitk_reduce_kernel_warp<
+        TQ_HEAD_DIM, true, TQ_HEAD_DIM / 32, kTqWarpReduceMaxSplits>;
+    t.k[kTqReduceWarpChunkedLse] = (const void*)tq_splitk_reduce_kernel_warp<
+        TQ_HEAD_DIM, true, TQ_HEAD_DIM / 32 / TQ_REDUCE_NCHUNK, kTqWarpReduceMaxSplits>;
 #endif
-    t.k[kTqReduceSplit] = (const void*)tq_splitk_reduce_kernel_split<TQ_HEAD_DIM, EMIT_LSE, 1>;
-    t.k[kTqReduceSplitChunked] = (const void*)tq_splitk_reduce_kernel_split<TQ_HEAD_DIM, EMIT_LSE>;
+    t.k[kTqReduceSplit] = (const void*)tq_splitk_reduce_kernel_split<TQ_HEAD_DIM, false, 1>;
+    t.k[kTqReduceSplitChunked] = (const void*)tq_splitk_reduce_kernel_split<TQ_HEAD_DIM, false>;
+    t.k[kTqReduceSplitLse] = (const void*)tq_splitk_reduce_kernel_split<TQ_HEAD_DIM, true, 1>;
+    t.k[kTqReduceSplitChunkedLse] = (const void*)tq_splitk_reduce_kernel_split<TQ_HEAD_DIM, true>;
     t.k[kTqReduceGroup] = (const void*)tq_splitk_reduce_kernel_split<TQ_HEAD_DIM, false, 1, true>;
 #endif  // TQ_TABLE_SINGLE
     return t;

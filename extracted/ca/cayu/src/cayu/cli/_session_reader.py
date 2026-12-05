@@ -13,7 +13,7 @@ overview), because the API withholds private parts of messages a store would ret
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any, Protocol
 
 from cayu.budgets.pricing import PriceBook
@@ -38,6 +38,7 @@ from cayu.sessions.queries import SessionQuery
 from cayu.sessions.records import EventRecord, Session, SessionStatus
 from cayu.sessions.store import SessionStore
 from cayu.sessions.transcript_queries import TranscriptQuery
+from cayu.storage._event_chain import event_chain_document
 
 #: The most inbox item ids `session show` lists for one session's pending actions.
 MAX_SHOWN_INBOX_ITEMS = 50
@@ -160,6 +161,18 @@ class SessionReader(Protocol):
     async def query_events(self, query: EventQuery) -> list[EventRecord]: ...
 
     async def query_transcript(self, query: TranscriptQuery) -> TranscriptView: ...
+
+    async def event_chain(self, session_id: str, *, through_sequence: int | None) -> dict[str, Any]:
+        """The `GET /api/sessions/{id}/chain` verification; raises like `require_session`."""
+        ...
+
+    async def event_chain_head(self, session_id: str) -> dict[str, Any]:
+        """`GET /api/sessions/{id}/chain/head`; raises like `require_session`."""
+        ...
+
+    async def event_chain_heads(self, *, after: str | None, limit: int) -> dict[str, Any]:
+        """`GET /api/event-chains`: sessions whose latest chain hash changed after ``after``."""
+        ...
 
     async def close(self) -> None: ...
 
@@ -496,6 +509,31 @@ class StoreSessionReader:
 
     async def query_events(self, query: EventQuery) -> list[EventRecord]:
         return await self.store.query_events(query)
+
+    async def event_chain(self, session_id: str, *, through_sequence: int | None) -> dict[str, Any]:
+        verify = getattr(self.store, "verify_event_chain", None)
+        if verify is None:
+            raise ValueError("This session store keeps no event chain.")
+        try:
+            result = await verify(session_id, through_sequence=through_sequence)
+        except KeyError:
+            raise ValueError(f"Session not found: {session_id}") from None
+        return event_chain_document(result)
+
+    async def event_chain_head(self, session_id: str) -> dict[str, Any]:
+        read = getattr(self.store, "read_event_chain_head", None)
+        if read is None:
+            raise ValueError("This session store keeps no event chain.")
+        try:
+            return asdict(await read(session_id))
+        except KeyError:
+            raise ValueError(f"Session not found: {session_id}") from None
+
+    async def event_chain_heads(self, *, after: str | None, limit: int) -> dict[str, Any]:
+        listing = getattr(self.store, "list_event_chain_heads", None)
+        if listing is None:
+            raise ValueError("This session store keeps no event chain.")
+        return asdict(await listing(after=after, limit=limit))
 
     async def query_transcript(self, query: TranscriptQuery) -> TranscriptView:
         page = await self.store.query_transcript(query)

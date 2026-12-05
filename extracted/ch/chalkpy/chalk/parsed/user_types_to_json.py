@@ -321,16 +321,19 @@ def get_registered_types(scope_to: Path, failed: List[FailedImport]) -> UpsertGr
 
 
 def get_lsp_gql() -> LspGQL:
-    return LspGQL(
-        diagnostics=[
-            PublishDiagnosticsParams(
-                uri=filename,
-                diagnostics=diagnostics,
-            )
-            for filename, diagnostics in LSPErrorBuilder.all_errors.items()
-        ],
-        actions=LSPErrorBuilder.all_edits,
-    )
+    bundles: list[PublishDiagnosticsParams] = []
+    for filename, diagnostics in LSPErrorBuilder.all_errors.items():
+        unique: list[DiagnosticGQL] = []
+        seen: set[str] = set()
+        for diagnostic in diagnostics:
+            # Keys include all fields after builders finish adding context. Set membership avoids
+            # pairwise comparisons while the output retains the first diagnostic for each key.
+            key = json.dumps(dataclasses.asdict(diagnostic), sort_keys=True)
+            if key not in seen:
+                seen.add(key)
+                unique.append(diagnostic)
+        bundles.append(PublishDiagnosticsParams(uri=filename, diagnostics=unique))
+    return LspGQL(diagnostics=bundles, actions=LSPErrorBuilder.all_edits)
 
 
 def build_failed_import(error: Union[Exception, str], description: str) -> FailedImport:

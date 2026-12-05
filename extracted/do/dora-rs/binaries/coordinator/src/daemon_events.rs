@@ -3,9 +3,10 @@
 
 use crate::{
     Coordinator, DaemonRequest, apply_disconnect_actions, build_result_timeout,
-    check_build_timeouts, check_spawn_timeouts, cleanup_disconnected_daemons_from_running_builds,
+    catch_up_daemon_behind_pruned_log, check_build_timeouts, check_spawn_timeouts,
+    cleanup_disconnected_daemons_from_running_builds,
     cleanup_disconnected_daemons_from_running_dataflows, expire_stopped_nodes,
-    handle_pruned_state_catchup_fallback, notify_daemons_about_disconnected_peers,
+    notify_daemons_about_disconnected_peers, params::spawn_param_replay_to_daemon,
     reestablish_running_dataflow, replay_all_nodes_ready, restore_topic_debug_streams_for_daemon,
     send_heartbeat_with_timeout, state, status_report_should_stop_orphan,
     stop_orphaned_dataflow_on_daemon,
@@ -86,12 +87,6 @@ impl Coordinator {
                 match version_check_result.map_err(|e| eyre!(e)).and(send_result) {
                     Ok(()) => {
                         let _ = daemon_id_tx.send(daemon_id.clone());
-                        if let Some(peer_addr) = connection.peer_addr {
-                            self.daemon_peer_addrs
-                                .write()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .insert(daemon_id.to_string(), peer_addr);
-                        }
                         self.daemon_connections.add(daemon_id.clone(), connection);
                         if let Err(e) =
                             self.store
@@ -160,6 +155,9 @@ impl Coordinator {
                     tracing::warn!("failed to persist daemon unregistration: {e}");
                 }
             }
+            // While the dataflows are still running: the disconnect below can
+            // take one out of `running_dataflows` (#4161).
+            self.commit_answered_topology_changes(&disconnected).await;
             let disconnect_actions = cleanup_disconnected_daemons_from_running_dataflows(
                 &mut self.running_dataflows,
                 &disconnected,
@@ -168,7 +166,12 @@ impl Coordinator {
             apply_disconnect_actions(
                 disconnect_actions,
                 &mut self.running_dataflows,
+                &mut self.reclaimed_launches,
                 &mut self.daemon_connections,
+                &mut self.archived_dataflows,
+                &mut self.dataflow_results,
+                &mut self.resent_finish_reports,
+                &mut self.pending_restarts,
                 &self.store,
                 &self.clock,
             )
@@ -189,12 +192,10 @@ impl Coordinator {
         // stuck waiting for one or more `spawn_result` reports and
         // release `wait_for_spawn` waiters with a clear error rather
         // than letting them hang on the client-side RPC deadline.
-        // Triggers on either failure mode:
-        //   1. A daemon accepted the spawn RPC but its internal flow
-        //      is hung (still heartbeating, never reports back).
-        //   2. Pending daemons all disconnected; the disconnect path
-        //      above cleared their entries from `pending_spawn_results`
-        //      but does not itself fire `spawn_result`.
+        // Triggers when a daemon accepted the spawn RPC but its internal
+        // flow is hung (still heartbeating, never reports back). A daemon
+        // that disconnects mid-spawn is handled by the disconnect path
+        // above, which fails the spawn right away (#3736).
         // Rescue of #1593 (issue #1592).
         //
         // SAFETY net only: 60 s is well above realistic per-daemon
@@ -230,6 +231,13 @@ impl Coordinator {
         let now_ms = state::now_millis();
         match self.store.list_dataflows() {
             Ok(records) => {
+                // A launch context is only worth keeping while a daemon may
+                // still reclaim its dataflow.
+                self.reclaimed_launches.retain(|uuid, _| {
+                    records
+                        .iter()
+                        .any(|r| r.uuid == *uuid && r.status == StoreDataflowStatus::Recovering)
+                });
                 for mut record in records {
                     if record.status == StoreDataflowStatus::Recovering {
                         let age_ms = now_ms.saturating_sub(record.updated_at);
@@ -251,6 +259,11 @@ impl Coordinator {
                             };
                             record.generation += 1;
                             record.updated_at = now_ms;
+                            // Parked partial resent reports are for a dataflow
+                            // the coordinator has now terminally given up on;
+                            // nothing can settle it, so drop them rather than
+                            // let them accumulate.
+                            self.resent_finish_reports.remove(&record.uuid);
                             if let Err(e) = self.store.put_dataflow(&record) {
                                 tracing::warn!("failed to mark dataflow as Failed: {e}");
                             }
@@ -329,6 +342,9 @@ impl Coordinator {
                 tracing::warn!("failed to persist daemon unregistration: {e}");
             }
             let disconnected = BTreeSet::from([daemon_id]);
+            // While the dataflows are still running: the disconnect below can
+            // take one out of `running_dataflows` (#4161).
+            self.commit_answered_topology_changes(&disconnected).await;
             let disconnect_actions = cleanup_disconnected_daemons_from_running_dataflows(
                 &mut self.running_dataflows,
                 &disconnected,
@@ -337,7 +353,12 @@ impl Coordinator {
             apply_disconnect_actions(
                 disconnect_actions,
                 &mut self.running_dataflows,
+                &mut self.reclaimed_launches,
                 &mut self.daemon_connections,
+                &mut self.archived_dataflows,
+                &mut self.dataflow_results,
+                &mut self.resent_finish_reports,
+                &mut self.pending_restarts,
                 &self.store,
                 &self.clock,
             )
@@ -372,6 +393,7 @@ impl Coordinator {
     pub(crate) async fn handle_node_metrics(
         &mut self,
         dataflow_id: Uuid,
+        daemon_id: DaemonId,
         metrics: BTreeMap<NodeId, NodeMetrics>,
         network: Option<NetworkMetrics>,
     ) -> eyre::Result<()> {
@@ -398,7 +420,7 @@ impl Coordinator {
                     .insert(node_id.clone(), node_metrics.clone());
             }
             if let Some(net) = network {
-                dataflow.network_metrics = Some(net);
+                dataflow.network_metrics.insert(daemon_id, net);
             }
 
             #[cfg(feature = "metrics")]
@@ -447,6 +469,89 @@ impl Coordinator {
         Ok(())
     }
 
+    /// Re-establish the live entry of a dataflow a reconnecting daemon reports
+    /// as running (`reestablish_running_dataflow`), and bring the daemon up to
+    /// date with what it missed. Returns whether the persisted-param replay
+    /// was started.
+    ///
+    /// If the barrier released while the daemon was gone, replay it, which
+    /// also replays the params (#2998). Otherwise, a single-daemon dataflow
+    /// whose entry was rebuilt from the store (coordinator restart, orphan
+    /// reclaim) still needs the param replay: its barrier is local to the
+    /// daemon, so `ready_barrier_released` is never set, and the rebuilt
+    /// entry has an empty state log, so the state catch-up sends nothing. A
+    /// param persisted but not forwarded before the rebuild, including one
+    /// set while the dataflow was `Recovering`, would never reach the node.
+    ///
+    /// Best-effort, like every other step in this reconciliation: a failed
+    /// send must not take down the coordinator and every other dataflow.
+    pub(crate) async fn reestablish_reported_dataflow(
+        &mut self,
+        record: &dora_coordinator_store::DataflowRecord,
+        daemon_id: &DaemonId,
+        running_nodes: &[NodeId],
+    ) -> bool {
+        let rebuilt = !self.running_dataflows.contains_key(&record.uuid);
+        let barrier_released = reestablish_running_dataflow(
+            &mut self.running_dataflows,
+            &mut self.reclaimed_launches,
+            record,
+            daemon_id,
+            running_nodes,
+        );
+        if !self.running_dataflows.contains_key(&record.uuid) {
+            return false;
+        }
+        // A daemon that finished before an orphan reclaim may have parked its
+        // resent finish report (`record_resent_finish_report`), and the
+        // reclaim's `Recovering` write can fail and leave the record
+        // `Running`. The dataflow is running again, so fold those results into
+        // `dataflow_results`; otherwise the eventual finish would settle
+        // without them.
+        self.merge_resent_finish_reports(record.uuid);
+        let Some(df) = self.running_dataflows.get(&record.uuid) else {
+            return false;
+        };
+        if barrier_released {
+            match replay_all_nodes_ready(
+                record.uuid,
+                df,
+                daemon_id,
+                &self.daemon_connections,
+                &self.store,
+                &self.clock,
+            )
+            .await
+            {
+                Ok(started) => started,
+                Err(e) => {
+                    tracing::warn!(
+                        "failed to replay ready barrier to daemon `{daemon_id}` \
+                         for dataflow {}: {e:#}",
+                        record.uuid
+                    );
+                    false
+                }
+            }
+        } else if rebuilt && df.single_daemon() {
+            tracing::info!(
+                "replaying persisted params of rebuilt single-daemon dataflow {} \
+                 to daemon `{daemon_id}`",
+                record.uuid
+            );
+            spawn_param_replay_to_daemon(
+                record.uuid,
+                df,
+                daemon_id,
+                &self.daemon_connections,
+                &self.store,
+                &self.clock,
+            )
+        } else {
+            false
+        }
+    }
+
     pub(crate) async fn handle_daemon_status_report(
         &mut self,
         daemon_id: DaemonId,
@@ -456,6 +561,12 @@ impl Coordinator {
             "daemon {daemon_id} reports {} running dataflow(s)",
             reported_dataflows.len()
         );
+        // Dataflows whose persisted params are already being replayed to this
+        // daemon, along with the ready barrier it missed.
+        let mut params_replay_started = BTreeSet::new();
+        if let Some(connection) = self.daemon_connections.get_mut(&daemon_id) {
+            connection.status_reported = true;
+        }
         // Reconcile: if daemon reports a dataflow as running and it exists in
         // the store as Pending/Failed/Recovering, update it to Running.
         //
@@ -520,36 +631,15 @@ impl Coordinator {
                         // surviving nodes are visible + manageable again
                         // (#2029 P1) — store status alone doesn't drive
                         // `dora list` / `stop` / `logs`.
-                        if reestablish_running_dataflow(
-                            &mut self.running_dataflows,
-                            &record,
-                            &daemon_id,
-                            &entry.running_nodes,
-                        ) && let Some(df) = self.running_dataflows.get(&record.uuid)
-                        {
-                            // Barrier released while this daemon was
-                            // gone; nothing else will tell it (#2998).
-                            // Best-effort, like every other step in
-                            // this reconciliation: a failed send here
-                            // means one daemon's nodes stay parked,
-                            // which must not take down the coordinator
-                            // and every other dataflow with it.
-                            if let Err(e) = replay_all_nodes_ready(
-                                record.uuid,
-                                df,
+                        if self
+                            .reestablish_reported_dataflow(
+                                &record,
                                 &daemon_id,
-                                &mut self.daemon_connections,
-                                &self.store,
-                                &self.clock,
+                                &entry.running_nodes,
                             )
                             .await
-                            {
-                                tracing::warn!(
-                                    "failed to replay ready barrier to daemon \
-                                             `{daemon_id}` for dataflow {}: {e:#}",
-                                    record.uuid
-                                );
-                            }
+                        {
+                            params_replay_started.insert(record.uuid);
                         }
                     }
                     StoreDataflowStatus::Running => {
@@ -557,36 +647,15 @@ impl Coordinator {
                         // missing from the live map (e.g. a later report,
                         // or a coordinator restart that loaded the record
                         // but not the in-memory entry). Idempotent.
-                        if reestablish_running_dataflow(
-                            &mut self.running_dataflows,
-                            &record,
-                            &daemon_id,
-                            &entry.running_nodes,
-                        ) && let Some(df) = self.running_dataflows.get(&record.uuid)
-                        {
-                            // Barrier released while this daemon was
-                            // gone; nothing else will tell it (#2998).
-                            // Best-effort, like every other step in
-                            // this reconciliation: a failed send here
-                            // means one daemon's nodes stay parked,
-                            // which must not take down the coordinator
-                            // and every other dataflow with it.
-                            if let Err(e) = replay_all_nodes_ready(
-                                record.uuid,
-                                df,
+                        if self
+                            .reestablish_reported_dataflow(
+                                &record,
                                 &daemon_id,
-                                &mut self.daemon_connections,
-                                &self.store,
-                                &self.clock,
+                                &entry.running_nodes,
                             )
                             .await
-                            {
-                                tracing::warn!(
-                                    "failed to replay ready barrier to daemon \
-                                             `{daemon_id}` for dataflow {}: {e:#}",
-                                    record.uuid
-                                );
-                            }
+                        {
+                            params_replay_started.insert(record.uuid);
                         }
                     }
                     status if status_report_should_stop_orphan(&status) => {
@@ -678,6 +747,11 @@ impl Coordinator {
                 continue;
             }
             df.last_recovery_attempt.insert(daemon_id.clone(), now);
+            // These nodes run again, so they constrain `dora node add`
+            // placement again (#3672).
+            for node in &spawn_nodes {
+                df.exited_nodes.remove(node);
+            }
             tracing::info!(
                 "auto-recovery: re-spawning {} node(s) for dataflow {uuid} on daemon {daemon_id}",
                 spawn_nodes.len()
@@ -728,9 +802,7 @@ impl Coordinator {
                     // Everything this daemon missed targets other daemons'
                     // nodes: it is current, so record that and let the log
                     // prune instead of re-checking these entries forever.
-                    df.daemon_ack_sequence
-                        .insert(daemon_id.clone(), df.state_log_sequence);
-                    df.prune_state_log();
+                    df.mark_daemon_caught_up(&daemon_id);
                 }
                 Some(entries) => {
                     tracing::info!(
@@ -752,24 +824,15 @@ impl Coordinator {
                         tracing::warn!("failed to send state catch-up to daemon {daemon_id}: {e}");
                     }
                 }
-                None => {
-                    // Log was pruned past this daemon's ack — fall back to full
-                    // param replay from the store.
-                    tracing::info!(
-                        "state catch-up: log pruned for dataflow {uuid}, \
-                                 falling back to full param replay for daemon {daemon_id}"
-                    );
-                    handle_pruned_state_catchup_fallback(
-                        *uuid,
-                        df,
-                        &daemon_id,
-                        self.store.clone(),
-                        &mut self.daemon_connections,
-                        self.clock.clone(),
-                        now,
-                    )
-                    .await;
-                }
+                None => catch_up_daemon_behind_pruned_log(
+                    *uuid,
+                    df,
+                    &daemon_id,
+                    params_replay_started.contains(uuid),
+                    &self.daemon_connections,
+                    &self.store,
+                    &self.clock,
+                ),
             }
         }
         Ok(())
@@ -805,6 +868,12 @@ impl Coordinator {
         node_id: NodeId,
         clean_stop: bool,
     ) -> eyre::Result<()> {
+        if self
+            .topology
+            .park_node_stop(&dataflow_id, &daemon_id, &node_id, clean_stop)
+        {
+            return Ok(());
+        }
         // Daemon reports a node has stopped and will not be
         // restarted. Mark the cached metrics so `dora node list`
         // shows `Stopped` (clean exit) or `Failed` (final-failure
@@ -869,6 +938,7 @@ impl Coordinator {
             // in-flight metrics pushes overwriting the row, for
             // BOTH Stopped and Failed.
             dataflow.node_finalized.insert(node_id.clone());
+            dataflow.exited_nodes.insert(node_id.clone());
             // Only arm the auto-expire side-band for clean Stopped
             // rows. Failed rows must stay visible until the dataflow
             // is stopped/destroyed — otherwise a crashed node would

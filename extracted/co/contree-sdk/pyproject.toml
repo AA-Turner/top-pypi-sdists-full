@@ -1,6 +1,6 @@
 [project]
 name = "contree-sdk"
-version = "0.5.4"
+version = "0.5.6"
 readme = "README.md"
 description = "SDK for ConTree container runtime with versioned filesystem state"
 license = { text = "Apache-2.0" }
@@ -18,7 +18,7 @@ classifiers = [
 ]
 
 dependencies = [
-    "contree-client>=0.6.0",
+    "contree-client~=0.6.2",
     "typing-extensions; python_version < '3.11'",
 ]
 

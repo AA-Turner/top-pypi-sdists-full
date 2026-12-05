@@ -41,7 +41,7 @@ import json
 import logging
 import warnings
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from math import degrees, log10, pi, prod, radians
+from math import copysign, degrees, log10, pi, prod, radians
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -77,6 +77,7 @@ from OCP.gp import (
     gp_Pnt,
     gp_Quaternion,
     gp_Trsf,
+    gp_TrsfForm,
     gp_Vec,
     gp_XYZ,
 )
@@ -205,6 +206,10 @@ class Vector:
 
     @overload
     def __init__(self, v: gp_Vec | gp_Pnt | gp_Dir | gp_XYZ):  # pragma: no cover
+        ...
+
+    @overload
+    def __init__(self, v: Vertex):  # pragma: no cover
         ...
 
     @overload
@@ -387,7 +392,7 @@ class Vector:
         based on this math: angle = atan2((Va × Vb) ⋅ Vn, Va ⋅ Vb)
 
         Args:
-            v (Vector): Second Vector
+            vec (Vector): Second Vector
             normal (Vector, optional): normal direction. Defaults to None.
 
         Returns:
@@ -398,6 +403,74 @@ class Vector:
         else:
             gp_normal = normal.wrapped
         return self.wrapped.AngleWithRef(vec.wrapped, gp_normal) * RAD2DEG
+
+    def is_normal(self, other: VectorLike, angular_tolerance: float = 1e-5) -> bool:
+        """are vectors normal
+
+        Returns True if this and another vector are normal to each other. That is, if
+        the angle between the two vectors is equal to 90° within the angular_tolerance.
+
+        Args:
+            other (VectorLike): vector to compare to
+            angular_tolerance (float, optional): max angular deviation in degrees.
+                Defaults to 1e-5.
+
+        Raises:
+            ValueError: vectors must be non null
+
+        Returns:
+            bool: vectors are normal
+        """
+        other = Vector(other)
+        if self.length == 0 or other.length == 0:
+            raise ValueError("vectors must be non null")
+        return self.wrapped.IsNormal(other.wrapped, radians(angular_tolerance))
+
+    def is_opposite(self, other: VectorLike, angular_tolerance: float = 1e-5) -> bool:
+        """are vectors opposite
+
+        Returns True if this and another vector are parallel with opposite directions.
+        That is, if the angle between the two vectors is equal to 180° within the
+        angular_tolerance.
+
+        Args:
+            other (VectorLike): vector to compare to
+            angular_tolerance (float, optional): max angular deviation in degrees.
+                Defaults to 1e-5.
+
+        Raises:
+            ValueError: vectors must be non null
+
+        Returns:
+            bool: vectors are opposite
+        """
+        other = Vector(other)
+        if self.length == 0 or other.length == 0:
+            raise ValueError("vectors must be non null")
+        return self.wrapped.IsOpposite(other.wrapped, radians(angular_tolerance))
+
+    def is_parallel(self, other: VectorLike, angular_tolerance: float = 1e-5) -> bool:
+        """are vectors parallel
+
+        Returns True if this and another vector are parallel with same orientation or
+        opposite orientation. That is, if the angle between the two vectors is equal
+        to 0° or 180° within the angular_tolerance.
+
+        Args:
+            other (VectorLike): vector to compare to
+            angular_tolerance (float, optional): max angular deviation in degrees.
+                Defaults to 1e-5.
+
+        Raises:
+            ValueError: vectors must be non null
+
+        Returns:
+            bool: vectors are parallel
+        """
+        other = Vector(other)
+        if self.length == 0 or other.length == 0:
+            raise ValueError("vectors must be non null")
+        return self.wrapped.IsParallel(other.wrapped, radians(angular_tolerance))
 
     def project_to_line(self, line: Vector) -> Vector:
         """Returns a new vector equal to the projection of this Vector onto the line
@@ -426,13 +499,10 @@ class Vector:
         """Vector is projected onto the plane provided as input.
 
         Args:
-          args: Plane object
-
-        Returns the projected vector.
-          plane: Plane:
+            plane (Plane): plane to project onto
 
         Returns:
-
+            Vector: the projected vector
         """
         base = plane.origin
         normal = plane.z_dir
@@ -517,28 +587,32 @@ class Vector:
         return gp_Dir(self.wrapped.XYZ())
 
     def transform(self, affine_transform: Matrix, is_direction: bool = False) -> Vector:
-        """Apply affine transformation
+        """Multiply this vector by a transformation matrix
+
+        Returns ``affine_transform @ self``: the vector rotated, scaled, sheared
+        and translated as the matrix prescribes. Any affine matrix is accepted,
+        not only rotations, translations and uniform scales.
 
         Args:
             affine_transform (Matrix): affine transformation matrix
-            is_direction (bool, optional): Should self be transformed as a vector or direction?
-                Defaults to False (vector)
+            is_direction (bool, optional): treat self as a direction: turned by
+                the matrix but not translated, and returned with unit length.
+                Defaults to False (a point, which is translated).
 
         Returns:
             Vector: transformed vector
         """
-        if not is_direction:
-            # to gp_Pnt to obey build123d transformation convention (in OCP.vectors do not
-            # translate)
-            pnt = self.to_pnt()
-            pnt_t = pnt.Transformed(affine_transform.wrapped.Trsf())
-            return_value = Vector(gp_Vec(pnt_t.XYZ()))
-        else:
-            # to gp_Dir for transformation of "direction vectors" (no translation or scaling)
-            gp_dir = self.to_dir()
-            dir_t = gp_dir.Transformed(affine_transform.wrapped.Trsf())
-            return_value = Vector(gp_Vec(dir_t.XYZ()))
-        return return_value
+        # gp_GTrsf.Transforms applies the general transform directly; converting
+        # to a gp_Trsf first would reject every matrix that is not a similarity
+        coords = self.wrapped.XYZ()
+        affine_transform.wrapped.Transforms(coords)
+        if is_direction:
+            # a direction has no position: remove the translation by
+            # subtracting where the origin lands
+            origin = gp_XYZ(0.0, 0.0, 0.0)
+            affine_transform.wrapped.Transforms(origin)
+            return Vector(coords - origin).normalized()
+        return Vector(coords)
 
     def rotate(self, axis: Axis, angle: float) -> Vector:
         """Rotate about axis
@@ -1145,6 +1219,15 @@ class BoundBox:
         return prod([x for x in self.size if x > TOLERANCE])
 
     @property
+    def is_empty(self) -> bool:
+        """True for the bounding box of nothing
+
+        An empty box has zero size at the origin, adds nothing to another box,
+        and contains, covers, touches and intersects nothing.
+        """
+        return self.wrapped is None
+
+    @property
     def diagonal(self) -> float:
         """body diagonal length (i.e. object maximum size)"""
         if self.wrapped is None:
@@ -1488,7 +1571,7 @@ class Color:
                                     alpha = int(hex_a, 16) / 0xFF
                             except ValueError as ex:
                                 raise ValueError(
-                                    f"Invald alpha hex string: {hex_a}"
+                                    f"Invalid alpha hex string: {hex_a}"
                                 ) from ex
                     case int():
                         color_code, alpha = fill_defaults(args, (color_code, alpha))
@@ -1508,7 +1591,7 @@ class Color:
 
         if name:
             color_format = (name, alpha)
-        elif color_code:
+        elif color_code is not None:
             color_format = (color_code, alpha)
         else:
             color_format = (red, green, blue, alpha)
@@ -1548,6 +1631,20 @@ class Color:
     def __deepcopy__(self, _memo) -> Color:
         """Return deepcopy of self"""
         return Color(*tuple(self))
+
+    def __eq__(self, other: object) -> bool:
+        """Colors equal operator ==: the same red, green, blue and alpha"""
+        if not isinstance(other, Color):
+            return NotImplemented
+        return self._key() == other._key()
+
+    def __hash__(self) -> int:
+        """Hash of Color"""
+        return hash(self._key())
+
+    def _key(self) -> tuple[float, ...]:
+        """Canonical key used for equality and hashing."""
+        return tuple(self)
 
     def __str__(self) -> str:
         """Generate string"""
@@ -2248,6 +2345,11 @@ class OrientedBoundBox:
         return self._wrapped
 
     @property
+    def is_empty(self) -> bool:
+        """True for the oriented bounding box of nothing, which has no size or axes"""
+        return self.wrapped.IsVoid()
+
+    @property
     def corners(self) -> list[Vector]:
         """
         Compute and return the unique corner points of the oriented bounding box
@@ -2313,6 +2415,8 @@ class OrientedBoundBox:
             Plane: The coordinate system defined by the center and primary
                    (X) and tertiary (Z) directions of the bounding box.
         """
+        if self.is_empty:
+            return Plane.XY  # nothing has no axes of its own
         return Plane(
             origin=self.center(), x_dir=self.x_direction, z_dir=self.z_direction
         )
@@ -2325,6 +2429,8 @@ class OrientedBoundBox:
         Returns:
             Vector: The oriented size (full dimensions) of the box.
         """
+        if self.is_empty:
+            return Vector(0, 0, 0)
         return (
             Vector(self.wrapped.XHSize(), self.wrapped.YHSize(), self.wrapped.ZHSize())
             * 2.0
@@ -2685,14 +2791,55 @@ class Matrix:
                     f"Expected the last row to be [0,0,0,1], but got: {repr(matrix[3])}"
                 )
 
-            # Assign values to matrix
-            for i, row in enumerate(matrix[:3]):
-                for j, element in enumerate(row):
+            for row in matrix[:3]:
+                for element in row:
                     if not isinstance(element, (int, float)):
                         raise TypeError("Only float or int are valid in the matrix")
-                    trsf.SetValue(i + 1, j + 1, element)
+            rows = [[float(element) for element in row] for row in matrix[:3]]
+
+            if Matrix._is_similarity(rows):
+                # A rotation, translation, uniform scale or mirror, or any
+                # product of them: build it as a gp_Trsf so that OCCT records
+                # its form and scale factor and it converts back to a gp_Trsf
+                # wherever one is needed. Filling a gp_GTrsf value by value
+                # marks it gp_Other whatever the values are, and gp_GTrsf.Trsf()
+                # then refuses it.
+                similarity = gp_Trsf()
+                similarity.SetValues(*(value for row in rows for value in row))
+                trsf = gp_GTrsf(similarity)
+            else:
+                # A general affine transformation (non-uniform scale, shear,
+                # projection) is legitimately gp_Other.
+                for i, row in enumerate(rows):
+                    for j, value in enumerate(row):
+                        trsf.SetValue(i + 1, j + 1, value)
 
         self.wrapped = trsf  #: the OCP transformation function
+
+    @staticmethod
+    def _is_similarity(rows: list[list[float]]) -> bool:
+        """Is the 3x3 part a rotation or reflection times a uniform scale?
+
+        ``rows`` are the three rows of the 3x4 matrix as floats. Checked as
+        (M / s)ᵀ (M / s) = I with s the cube root of the determinant.
+        gp_Trsf.SetValues would orthogonalise any matrix it is given without
+        complaint, so this decides whether it may be used.
+        """
+        m = [row[:3] for row in rows]
+        det = (
+            m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+            - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+            + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
+        )
+        if abs(det) < TOLERANCE**3:
+            return False  # singular: a projection, which no gp_Trsf can hold
+        scale = copysign(abs(det) ** (1.0 / 3.0), det)
+        for i in range(3):
+            for j in range(3):
+                dot = sum(m[k][i] * m[k][j] for k in range(3)) / (scale * scale)
+                if abs(dot - (1.0 if i == j else 0.0)) > 1e-9:
+                    return False
+        return True
 
     def rotate(self, axis: Axis, angle: float):
         """General rotate about axis by angle in degrees"""
@@ -2713,11 +2860,27 @@ class Matrix:
         ...
 
     def multiply(self, other):
-        """Matrix multiplication"""
+        """Matrix multiplication
+
+        With a ``Vector``, the vector transformed; with a ``Matrix``, the
+        product that applies ``other`` first and then this matrix.
+        """
         if isinstance(other, Vector):
             return other.transform(self)
 
-        return Matrix(self.wrapped.Multiplied(other.wrapped))
+        # OCCT's gp_GTrsf product mixes the bare rotation of a similarity with
+        # its scale factor kept aside, so a mirror or a uniform scale times a
+        # general affine matrix loses that factor; multiply the values instead
+        return Matrix(
+            [
+                [
+                    sum(self[row, k] * other[k, col] for k in range(3))
+                    + (self[row, 3] if col == 3 else 0.0)
+                    for col in range(4)
+                ]
+                for row in range(3)
+            ]
+        )
 
     def transposed_list(self) -> Sequence[float]:
         """Needed by the cqparts gltf exporter"""
@@ -2729,13 +2892,60 @@ class Matrix:
 
         return [data[j][i] for i in range(4) for j in range(4)]
 
+    def svd(self) -> tuple[Matrix, Vector, Matrix]:
+        """Singular value decomposition of the linear part
+
+        Factors the 3x3 linear part of the transform as
+        ``left @ diag(scales) @ right``: read from the right, ``right`` turns
+        space, the scales stretch it along the three axes, and ``left`` turns
+        it again. Any affine matrix can be read this way, which is what makes
+        the decomposition useful: the scales say how much a transform stretches
+        and whether it mirrors, ``left`` gives the directions it stretches
+        along, and the image of a circle under the transform is an ellipse
+        with the scales as semi-axes and the columns of ``left`` as axes.
+
+        Both ``left`` and ``right`` are proper rotations. When the transform
+        mirrors, the last scale is negative. Scales come in descending order
+        of magnitude, so a transform that acts only in a plane, with a zero
+        scale across it, has its two in-plane axes as the first two columns
+        of ``left`` and the first two rows of ``right``.
+
+        Returns:
+            tuple[Matrix, Vector, Matrix]: ``left``, the scales, ``right``
+        """
+        linear = np.array([[self[row, col] for col in range(3)] for row in range(3)])
+        left, scales, right = np.linalg.svd(linear)
+        if np.linalg.det(left) < 0:
+            left[:, 2] *= -1
+            scales[2] *= -1
+        if np.linalg.det(right) < 0:
+            right[2, :] *= -1
+            scales[2] *= -1
+
+        def as_matrix(rows: np.ndarray) -> Matrix:
+            return Matrix([[*rows[row], 0.0] for row in range(3)])
+
+        return as_matrix(left), Vector(*scales), as_matrix(right)
+
     def __copy__(self) -> Matrix:
         """Return copy of self"""
-        return Matrix(self.wrapped.Trsf())
+        return Matrix(self._copied_trsf())
 
     def __deepcopy__(self, _memo) -> Matrix:
         """Return deepcopy of self"""
-        return Matrix(self.wrapped.Trsf())
+        return Matrix(self._copied_trsf())
+
+    def _copied_trsf(self) -> gp_GTrsf:
+        """An independent copy of the OCP transform
+
+        ``gp_GTrsf`` has no copy constructor in OCP. A similarity is copied
+        through its ``gp_Trsf``, which keeps OCCT's record of its form and
+        scale; a general affine transform, which ``Trsf()`` refuses, is copied
+        from its matrix and translation, which hold everything it has.
+        """
+        if self.wrapped.Form() != gp_TrsfForm.gp_Other:
+            return gp_GTrsf(self.wrapped.Trsf())
+        return gp_GTrsf(self.wrapped.VectorialPart(), self.wrapped.TranslationPart())
 
     def __getitem__(self, row_col: tuple[int, int]) -> float:
         """Provide Matrix[r, c] syntax for accessing individual values. The row
@@ -3191,6 +3401,9 @@ class Plane(metaclass=PlaneMeta):
             return Location(self) * other
         if isinstance(other, Plane):
             return Location(self) * other.location
+        if callable(getattr(other, "moved", None)):
+            # a shape, iterable or not, is moved as a whole by its own __rmul__
+            return NotImplemented
         try:
             others = list(other)
             if all(isinstance(other, Location | Plane) for other in others):
@@ -3283,12 +3496,16 @@ class Plane(metaclass=PlaneMeta):
     def shift_origin(self, locator: Axis | VectorLike | Vertex) -> Plane:
         """shift plane origin
 
-        Creates a new plane with the origin moved within the plane to the point of intersection
-        of the axis or at the given Vertex. The plane's x_dir and z_dir are unchanged.
+        Creates a new plane with the origin moved within the plane to the given point
+        or the intersection with an axis. The plane's x_dir and z_dir are unchanged.
 
         Args:
-            locator (Axis | VectorLike | Vertex): Either Axis that intersects the new
-                plane origin or Vertex within Plane.
+            locator (Axis | VectorLike | Vertex): A two-tuple specifies local x and y
+                coordinates relative to this plane's origin. A three-tuple, Vector, or
+                Vertex specifies a global point within the plane. An Axis specifies its
+                intersection with the plane. A two-tuple was previously read as the
+                global point (x, y, 0); for a transition period a FutureWarning is
+                issued where that reading was valid and differs from the local one.
 
         Raises:
             ValueError: Vertex isn't within plane
@@ -3304,6 +3521,24 @@ class Plane(metaclass=PlaneMeta):
             new_origin = Vector(geom_point.X(), geom_point.Y(), geom_point.Z())
             if not self.contains(new_origin):
                 raise ValueError(f"{locator} is not located within plane")
+        elif isinstance(locator, tuple) and len(locator) == 2:
+            new_origin = self.from_local_coords(locator)
+            # A two-tuple used to mean the global point (x, y, 0). Warn where
+            # that reading was valid and lands somewhere else, so existing code
+            # is told rather than silently moved. Remove after a release or two.
+            global_point = Vector(locator)
+            if (
+                self.contains(global_point)
+                and (global_point - new_origin).length > TOLERANCE
+            ):
+                warnings.warn(
+                    f"shift_origin({locator}) now moves the origin in the plane's "
+                    "local coordinates; it previously meant the global point "
+                    f"{tuple(global_point)}. Pass a Vector or a three-tuple for a "
+                    "global point.",
+                    FutureWarning,
+                    stacklevel=2,
+                )
         elif isinstance(locator, (tuple, Vector)):
             new_origin = Vector(locator)
             if not self.contains(locator):
@@ -3322,17 +3557,22 @@ class Plane(metaclass=PlaneMeta):
         rotation: VectorLike = (0, 0, 0),
         ordering: Extrinsic | Intrinsic | None = None,
     ) -> Plane:
-        """Returns a copy of this plane, rotated about the specified axes
+        """Returns a copy of this plane, rotated about its own axes
 
-        The origin of the workplane is unaffected by the rotation.
+        The angles are about the plane's own x, y and z directions, not the
+        world axes: ``Plane.XZ.rotated((0, 0, 90))`` turns the plane about its
+        normal and leaves it in the XZ plane, with its x direction now along
+        world Z. For a plane whose axes coincide with the world's, such as
+        ``Plane.XY``, the two readings are the same. The origin of the plane is
+        unaffected by the rotation.
 
         Rotations are done in order x, y, z. If you need a different order,
         specify ordering. e.g. Intrinsic.ZYX changes rotation to
         (z angle, y angle, x angle) and rotates in that order.
 
         Args:
-            rotation (VectorLike, optional): (x angle, y angle, z angle).
-                Defaults to (0, 0, 0)
+            rotation (VectorLike, optional): (x angle, y angle, z angle), each
+                about the plane's own direction of that name. Defaults to (0, 0, 0)
             ordering (Intrinsic |  Extrinsic, optional): order of rotations in
                 Intrinsic or Extrinsic rotation mode. Defaults to Intrinsic.XYZ
 
@@ -3343,16 +3583,10 @@ class Plane(metaclass=PlaneMeta):
         if ordering is None:
             ordering = Intrinsic.XYZ
 
-        # Note: this is not a geometric Vector
-        a1, a2, a3 = map(radians, Vector(rotation))
-        quaternion = gp_Quaternion()
-        quaternion.SetEulerAngles(Location._rot_order_dict[ordering], a1, a2, a3)
-        trsf_rotation = gp_Trsf()
-        trsf_rotation.SetRotation(quaternion)
-
-        ax = self.to_gp_ax2().Transformed(trsf_rotation)
-        ax.SetLocation(self.wrapped.Location())
-        return Plane(gp_Pln(gp_Ax3(ax)))
+        # A rotation applied after the plane's own location acts in the
+        # plane's frame, about its origin
+        x_angle, y_angle, z_angle = Vector(rotation)  # not a geometric vector
+        return Plane(self.location * Rotation((x_angle, y_angle, z_angle), ordering))
 
     def moved(self, loc: Location | Plane) -> Plane:
         """Change the position & orientation of a copy of self by applying a relative location
@@ -3434,15 +3668,11 @@ class Plane(metaclass=PlaneMeta):
         if isinstance(obj, (tuple, Vector)):
             return Vector(obj).transform(transform_matrix)
         if isinstance(obj, BoundBox):
-            global_bottom_left = Vector(obj.min.X, obj.min.Y, obj.min.Z)
-            global_top_right = Vector(obj.max.X, obj.max.Y, obj.max.Z)
-            local_bottom_left = global_bottom_left.transform(transform_matrix)
-            local_top_right = global_top_right.transform(transform_matrix)
-            local_bbox = Bnd_Box(
-                gp_Pnt(*local_bottom_left),
-                gp_Pnt(*local_top_right),
-            )
-            return BoundBox(local_bbox)
+            if obj.wrapped is None:
+                return BoundBox(Bnd_Box())
+            # the corners holding the extremes differ between the two frames,
+            # so the box is transformed as a whole and not corner by corner
+            return BoundBox(obj.wrapped.Transformed(transform_matrix.wrapped.Trsf()))
         if hasattr(obj, "wrapped") and isinstance(obj.wrapped, TopoDS_Shape):  # Shapes
             # return_value = obj.transform_shape(transform_matrix)
             downcast_lut: dict[

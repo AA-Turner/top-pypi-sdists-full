@@ -9,6 +9,7 @@ if TYPE_CHECKING:
     from ..models.workspace_roles_overrides_additional_property_capabilities import (
         WorkspaceRolesOverridesAdditionalPropertyCapabilities,
     )
+    from ..models.workspace_roles_overrides_additional_property_mcp import WorkspaceRolesOverridesAdditionalPropertyMcp
 
 
 T = TypeVar("T", bound="WorkspaceRolesOverridesAdditionalProperty")
@@ -21,10 +22,13 @@ class WorkspaceRolesOverridesAdditionalProperty:
         label (Union[Unset, str]):
         capabilities (Union[Unset, WorkspaceRolesOverridesAdditionalPropertyCapabilities]): A partial RoleCapabilities;
             an unset key falls through to the layer below.
+        mcp (Union[Unset, WorkspaceRolesOverridesAdditionalPropertyMcp]): The most a role's members may do through MCP,
+            whatever their token grants. Unset falls through to the layer below.
     """
 
     label: Union[Unset, str] = UNSET
     capabilities: Union[Unset, "WorkspaceRolesOverridesAdditionalPropertyCapabilities"] = UNSET
+    mcp: Union[Unset, "WorkspaceRolesOverridesAdditionalPropertyMcp"] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -33,6 +37,10 @@ class WorkspaceRolesOverridesAdditionalProperty:
         if not isinstance(self.capabilities, Unset):
             capabilities = self.capabilities.to_dict()
 
+        mcp: Union[Unset, Dict[str, Any]] = UNSET
+        if not isinstance(self.mcp, Unset):
+            mcp = self.mcp.to_dict()
+
         field_dict: Dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
@@ -40,6 +48,8 @@ class WorkspaceRolesOverridesAdditionalProperty:
             field_dict["label"] = label
         if capabilities is not UNSET:
             field_dict["capabilities"] = capabilities
+        if mcp is not UNSET:
+            field_dict["mcp"] = mcp
 
         return field_dict
 
@@ -47,6 +57,9 @@ class WorkspaceRolesOverridesAdditionalProperty:
     def from_dict(cls: Type[T], src_dict: Dict[str, Any]) -> T:
         from ..models.workspace_roles_overrides_additional_property_capabilities import (
             WorkspaceRolesOverridesAdditionalPropertyCapabilities,
+        )
+        from ..models.workspace_roles_overrides_additional_property_mcp import (
+            WorkspaceRolesOverridesAdditionalPropertyMcp,
         )
 
         d = src_dict.copy()
@@ -59,9 +72,17 @@ class WorkspaceRolesOverridesAdditionalProperty:
         else:
             capabilities = WorkspaceRolesOverridesAdditionalPropertyCapabilities.from_dict(_capabilities)
 
+        _mcp = d.pop("mcp", UNSET)
+        mcp: Union[Unset, WorkspaceRolesOverridesAdditionalPropertyMcp]
+        if isinstance(_mcp, Unset):
+            mcp = UNSET
+        else:
+            mcp = WorkspaceRolesOverridesAdditionalPropertyMcp.from_dict(_mcp)
+
         workspace_roles_overrides_additional_property = cls(
             label=label,
             capabilities=capabilities,
+            mcp=mcp,
         )
 
         workspace_roles_overrides_additional_property.additional_properties = d

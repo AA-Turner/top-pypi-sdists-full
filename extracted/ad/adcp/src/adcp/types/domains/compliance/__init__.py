@@ -16,7 +16,7 @@ schema module's ``from ...<domain> import <sibling>`` from re-entering a
 half-initialized module through this package (#1784).
 
 Auto-generated from the generated domain tree. DO NOT EDIT MANUALLY.
-Generation date: 2026-11-01 23:49:37 UTC
+Generation date: 2026-11-05 09:51:36 UTC
 """
 
 # ruff: noqa: E501, I001
@@ -27,15 +27,20 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from adcp.types.domains.compliance.comply_test_controller_request import (
         Account,
+        Action,
         AdvanceTo,
+        AllowedTask,
         Arm,
         ComplyTestControllerRequest,
+        InstallmentDeliveryItem,
+        InstallmentPropertyDeliveryItem,
         Kind,
         Metric,
         NotYetMeasurableVendorMetric,
         NotYetMeasurableVendorMetricsByPackageItem,
         Operation,
         Params,
+        PropertyDeliveryItem,
         PurgeKind,
         ReachWindow,
         ReportedSpend,
@@ -61,6 +66,7 @@ if TYPE_CHECKING:
         RecordedCalls,
         RecordedCalls1,
         RecordedCalls2,
+        SetAccountTimezoneResult,
     )
     from adcp.types.domains.compliance.get_creative_features_completion import (
         GetCreativeFeaturesComplianceCompletion,
@@ -70,7 +76,9 @@ if TYPE_CHECKING:
 # Explicit exports
 __all__ = [
     "Account",
+    "Action",
     "AdvanceTo",
+    "AllowedTask",
     "Arm",
     "AttestationMode",
     "ComplianceTaskCompletionData",
@@ -89,6 +97,8 @@ __all__ = [
     "Forced",
     "GetCreativeFeaturesComplianceCompletion",
     "IdentifierMatchProof",
+    "InstallmentDeliveryItem",
+    "InstallmentPropertyDeliveryItem",
     "Kind",
     "Method",
     "Metric",
@@ -96,6 +106,7 @@ __all__ = [
     "NotYetMeasurableVendorMetricsByPackageItem",
     "Operation",
     "Params",
+    "PropertyDeliveryItem",
     "PurgeKind",
     "Purpose",
     "ReachWindow",
@@ -103,6 +114,7 @@ __all__ = [
     "RecordedCalls1",
     "RecordedCalls2",
     "ReportedSpend",
+    "SetAccountTimezoneResult",
     "TargetHealth",
 ]
 
@@ -110,7 +122,9 @@ __all__ = [
 #: The schema module that declares each name, for the lazy binding below.
 _DECLARED_IN = {
     "Account": "adcp.types.domains.compliance.comply_test_controller_request",
+    "Action": "adcp.types.domains.compliance.comply_test_controller_request",
     "AdvanceTo": "adcp.types.domains.compliance.comply_test_controller_request",
+    "AllowedTask": "adcp.types.domains.compliance.comply_test_controller_request",
     "Arm": "adcp.types.domains.compliance.comply_test_controller_request",
     "AttestationMode": "adcp.types.domains.compliance.comply_test_controller_response",
     "ComplianceTaskCompletionData": "adcp.types.domains.compliance.task_completion_data",
@@ -129,6 +143,8 @@ _DECLARED_IN = {
     "Forced": "adcp.types.domains.compliance.comply_test_controller_response",
     "GetCreativeFeaturesComplianceCompletion": "adcp.types.domains.compliance.get_creative_features_completion",
     "IdentifierMatchProof": "adcp.types.domains.compliance.comply_test_controller_response",
+    "InstallmentDeliveryItem": "adcp.types.domains.compliance.comply_test_controller_request",
+    "InstallmentPropertyDeliveryItem": "adcp.types.domains.compliance.comply_test_controller_request",
     "Kind": "adcp.types.domains.compliance.comply_test_controller_request",
     "Method": "adcp.types.domains.compliance.comply_test_controller_response",
     "Metric": "adcp.types.domains.compliance.comply_test_controller_request",
@@ -136,6 +152,7 @@ _DECLARED_IN = {
     "NotYetMeasurableVendorMetricsByPackageItem": "adcp.types.domains.compliance.comply_test_controller_request",
     "Operation": "adcp.types.domains.compliance.comply_test_controller_request",
     "Params": "adcp.types.domains.compliance.comply_test_controller_request",
+    "PropertyDeliveryItem": "adcp.types.domains.compliance.comply_test_controller_request",
     "PurgeKind": "adcp.types.domains.compliance.comply_test_controller_request",
     "Purpose": "adcp.types.domains.compliance.comply_test_controller_response",
     "ReachWindow": "adcp.types.domains.compliance.comply_test_controller_request",
@@ -143,6 +160,7 @@ _DECLARED_IN = {
     "RecordedCalls1": "adcp.types.domains.compliance.comply_test_controller_response",
     "RecordedCalls2": "adcp.types.domains.compliance.comply_test_controller_response",
     "ReportedSpend": "adcp.types.domains.compliance.comply_test_controller_request",
+    "SetAccountTimezoneResult": "adcp.types.domains.compliance.comply_test_controller_response",
     "TargetHealth": "adcp.types.domains.compliance.comply_test_controller_request",
 }
 

@@ -133,6 +133,10 @@ SPEC_ROUTES_WITHOUT_SDK = {
     "/api/v2/mounts/{mount_id}/import": "Remote → workspace import",
     "/api/v2/mounts/{mount_id}/preview-bytes": "Mount file preview byte stream",
     "/api/v2/relationships/query": "Relationship query (count body or ndjson edge stream)",
+    # v2 Monitoring (admin only)
+    "/api/v2/monitoring/storage/stores": "Used and free space of each store, for platform admins (no SDK flow)",
+    "/api/v2/monitoring/storage/workspaces": "Records and file bytes of the largest workspaces, for platform admins (no SDK flow)",
+    "/api/v2/monitoring/storage/workspaces/{workspace}": "Records and file bytes of one workspace, for platform admins (no SDK flow)",
     # v2 Ontology read surface — the v1 wrappers (get_ontologies, fetch_ontology_data)
     # stay the SDK path until the localized labels in TEAM-6928 give v2 something v1 lacks.
     "/api/v2/ontologies": "Ontology listing with active/default flags",
@@ -161,12 +165,10 @@ SPEC_ROUTES_WITHOUT_SDK = {
     "/api/v1/pipeline/stats": "Pipeline statistics",
     "/api/v1/pipeline/totals": "Pipeline totals",
     "/api/v1/pipeline/health": "Pipeline health",
-    # Pipeline operator console (admin observability + control, not SDK-suitable)
+    # Pipeline operator console (admin observability, not SDK-suitable)
     "/api/v1/pipeline/console/snapshot": "Operator console snapshot (admin UI)",
     "/api/v1/pipeline/console/issues": "Operator console issues report (admin UI)",
     "/api/v1/pipeline/console/timing": "Operator console timing report (admin UI)",
-    "/api/v1/pipeline/control/stop": "Operator console: stop workflows (admin UI)",
-    "/api/v1/pipeline/control/restart": "Operator console: restart workflows (admin UI)",
     # Search API
     "/api/v1/search_api/get_filter_workspaces": "Search filter workspaces",
     "/api/v1/search_api/get_filters": "Search filters",

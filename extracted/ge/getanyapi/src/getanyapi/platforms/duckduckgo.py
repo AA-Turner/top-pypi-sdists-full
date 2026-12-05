@@ -149,8 +149,6 @@ class DuckduckgoNamespace:
         up to 10 results per call; page deeper with page and pick the country
         DuckDuckGo searches from.
 
-        Price: $0.00085 per request.
-
         Example:
             res = client.duckduckgo.search(country="US", limit=10, query="best running shoes")
         """
@@ -178,8 +176,6 @@ class AsyncDuckduckgoNamespace:
         snippet, position, display URL, domain) as clean JSON, ads left out. Returns
         up to 10 results per call; page deeper with page and pick the country
         DuckDuckGo searches from.
-
-        Price: $0.00085 per request.
 
         Example:
             res = client.duckduckgo.search(country="US", limit=10, query="best running shoes")

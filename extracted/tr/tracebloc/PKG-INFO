@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: tracebloc
-Version: 7.1.6
+Version: 7.1.8
 Summary: Build AI with anyone. On data that can't move. SDK for the tracebloc collaborative AI workspace.
 Author-email: tracebloc <lukas@tracebloc.io>
 License-Expression: MIT
@@ -144,6 +144,22 @@ training_plan.start()
 ```
 
 For a full walkthrough in your own notebook, follow [Start training](https://docs.tracebloc.io/join-use-case/start-training) with the [quickstart notebook](https://github.com/tracebloc/quickstart/blob/main/notebooks/traceblocTrainingGuide.ipynb).
+
+### Two-factor authentication
+
+When two-factor authentication is on for your account, `User()` asks for the
+6-digit code from your authenticator app after your password. One of your
+recovery codes works in its place. A script that holds the code passes it, or
+a callable that returns one for each try:
+
+```python
+user = User(username=..., password=..., two_factor_code="123456")
+```
+
+Where no one can type a code — credentials passed in and no terminal, as in a
+scheduled job — `User()` does not wait at a prompt: it raises
+`TwoFactorRequiredError` (an `AuthenticationError`). Pass `two_factor_code`, or
+use the tracebloc CLI (`tb login`), which signs in through your browser.
 
 ### Logging in from the environment
 

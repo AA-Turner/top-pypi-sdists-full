@@ -87,6 +87,51 @@ def merge_builtins(
         raise SdkError(f"Subagent {'/'.join(path)!r} builtins: {error}") from error
 
 
+def refuse_connectors_without_programmatic_tool_calling(
+    builtins: BuiltinsConfig, *, has_connectors: bool, subagents: Sequence[Subagent]
+) -> None:
+    """Refuse connectors on the agent, or on a Subagent, whose programmatic tool calling is off.
+
+    A Subagent resolves against the session that starts it, as the harness resolves it: it inherits that
+    session's connectors when it leaves ``connectors`` unset, its built-ins merge over that session's, and
+    it offers that session's catalog when it leaves ``subagents`` unset. So a child is checked in every
+    session that can start it, including through an inherited catalog. ``Agent()`` and assembly both call
+    this, since an agent copied with other subagents reaches assembly without ``Agent()``.
+    """
+
+    checked: set[tuple[int, int, bool, str]] = set()
+
+    def check(catalog: Sequence[Subagent], path: tuple[str, ...], has_connectors: bool, parent: BuiltinsConfig) -> None:
+        # Check every child of this catalog before descending, so an error names the shortest path.
+        descend: list[tuple[Sequence[Subagent], tuple[str, ...], bool, BuiltinsConfig]] = []
+        for layer in catalog:
+            key = (id(layer), id(catalog), has_connectors, parent.model_dump_json())
+            if key in checked:
+                continue
+            checked.add(key)
+            child_path = (*path, layer.name)
+            child_builtins = merge_builtins(parent, subagent_builtins_layer(layer), child_path)
+            child_has_connectors = (
+                has_connectors
+                if layer.connectors is None
+                else bool(layer.connectors) or layer.connector_discovery is not None
+            )
+            if child_has_connectors and not child_builtins.programmatic_enabled:
+                raise contracts.connectors_need_programmatic_tool_calling(
+                    f"Subagent {'/'.join(child_path)!r}", subagent=True
+                )
+            if not child_builtins.subagents:
+                continue
+            child_catalog = catalog if layer.subagents is None else layer.subagents
+            descend.append((child_catalog, child_path, child_has_connectors, child_builtins))
+        for child in descend:
+            check(*child)
+
+    if has_connectors and not builtins.programmatic_enabled:
+        raise contracts.connectors_need_programmatic_tool_calling("Agent")
+    check(subagents, (), has_connectors, builtins)
+
+
 def _message(owner: str, declared: Sequence[str], builtin: str, *, inherited: bool = False) -> str:
     fields = " and ".join(f"{name}=" for name in declared)
     if inherited:

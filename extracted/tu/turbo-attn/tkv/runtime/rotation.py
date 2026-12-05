@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import collections
+import importlib.util
 from typing import Any
 
 import torch
@@ -25,6 +27,48 @@ def _invariant_rotation() -> bool:
     return bool(f.accept_invariant or f.decode_batch_invariant or f.tile_width_invariant)
 
 
+#: How each ``rotate_q`` call was served, by route: ``rows_kernel`` or ``matmul_<reason>``. A route is chosen when the
+#: call runs, so a captured graph counts once at capture, not once per replay.
+ROTATE_Q_ROUTES: collections.Counter[str] = collections.Counter()
+
+
+def _rotate_q_route(x: torch.Tensor, *, accum_matches: bool = True, out_ok: bool = True) -> str:
+    """The route ``rotate_q`` takes for ``x`` and why, counted in :data:`ROTATE_Q_ROUTES`.
+
+    The kernel multiplies by the matrix the rotation state holds (the shared scaled Hadamard-basis matrix, or the
+    OSCAR per-head one); a call it does not cover keeps the library GEMM under a named reason."""
+    if not tkv_flags().rotate_q_rows_kernel:
+        route = "matmul_flag_off"
+    elif not x.is_cuda:
+        route = "matmul_cpu"
+    elif importlib.util.find_spec("triton") is None:
+        route = "matmul_no_triton"
+    elif not accum_matches:
+        route = "matmul_fp32_accum"
+    elif not out_ok:
+        route = "matmul_out_not_contiguous"
+    else:
+        route = "rows_kernel"
+    ROTATE_Q_ROUTES[route] += 1
+    return route
+
+
+def _owned_rotation(x: torch.Tensor) -> bool:
+    "Whether the query rotation of ``x`` runs our row-wise kernel (``TKV_ROTATE_Q_ROWS_KERNEL``), not counted."
+    return (
+        bool(tkv_flags().rotate_q_rows_kernel)
+        and x.is_cuda
+        and importlib.util.find_spec("triton") is not None
+    )
+
+
+def _rows_mm(x: torch.Tensor, w: torch.Tensor, out: torch.Tensor | None = None) -> torch.Tensor:
+    "``x @ w`` by :func:`tkv.runtime._rows_matmul.rows_matmul` (imported here: it needs the optional triton)."
+    from tkv.runtime._rows_matmul import rows_matmul
+
+    return rows_matmul(x, w, out=out)
+
+
 def _mm(x: torch.Tensor, w: torch.Tensor) -> torch.Tensor:
     """``x @ w``; row-wise batch-invariant under the invariance flags."""
     if x.is_cuda and _invariant_rotation():
@@ -35,15 +79,21 @@ def _mm(x: torch.Tensor, w: torch.Tensor) -> torch.Tensor:
 
 
 def _oscar_matmul(
-    x: torch.Tensor, mats: torch.Tensor, out: torch.Tensor | None = None
+    x: torch.Tensor,
+    mats: torch.Tensor,
+    out: torch.Tensor | None = None,
+    *,
+    rows_kernel: bool = False,
 ) -> torch.Tensor:
     """Compute per-head matrix products for an (N, H, D) batch, into ``out`` if given.
 
     ``out`` must not overlap ``x``; the cuBLAS product writes it directly.
     """
-    if x.is_cuda and _invariant_rotation():
+    if x.is_cuda and (rows_kernel or _invariant_rotation()):
         from tkv.runtime._rows_matmul import rows_matmul
 
+        if rows_kernel and out is not None and out.is_contiguous():
+            return rows_matmul(x, mats, out=out)
         y = rows_matmul(x, mats)
         return y if out is None else out.copy_(y)
     if x.stride(-1) != 1:
@@ -61,7 +111,12 @@ def _oscar_matmul(
 
 
 def oscar_matmul_captured(
-    bufs: dict[str, torch.Tensor], slot: str, x: torch.Tensor, mats: torch.Tensor
+    bufs: dict[str, torch.Tensor],
+    slot: str,
+    x: torch.Tensor,
+    mats: torch.Tensor,
+    *,
+    rows_kernel: bool = False,
 ) -> torch.Tensor:
     """:func:`_oscar_matmul` into ``bufs[slot]``, a persistent per-slot buffer a
     captured graph can bake (grown, never shrunk)."""
@@ -78,7 +133,7 @@ def oscar_matmul_captured(
     ):
         buf = torch.empty(max(n, 64), h, d, dtype=x.dtype, device=x.device)
         bufs[slot] = buf
-    return _oscar_matmul(x, mats, out=buf[:n])
+    return _oscar_matmul(x, mats, out=buf[:n], rows_kernel=rows_kernel)
 
 
 class RotationState:
@@ -282,8 +337,10 @@ class RotationState:
 
         return persistent_cast(self._oscar_mats_by_dtype, key, build)
 
-    def _oscar_rotate(self, slot: str, x: torch.Tensor, mats_f32: torch.Tensor) -> torch.Tensor:
-        "Rotate each head of an (N, H, D) tensor."
+    def _oscar_rotate(
+        self, slot: str, x: torch.Tensor, mats_f32: torch.Tensor, *, rows_kernel: bool = False
+    ) -> torch.Tensor:
+        "Rotate each head of an (N, H, D) tensor; ``rows_kernel`` runs the owned kernel on the matching dtype."
         accum = _rotation_accum_dtype(x.dtype)
         mats = self._oscar_mats(slot, accum, mats_f32, x.shape[1])
         if accum != x.dtype:
@@ -291,8 +348,8 @@ class RotationState:
         # A CPU tensor is never captured; asking CUDA on a build with no
         # visible device raises instead of answering.
         if not x.is_cuda or not torch.cuda.is_current_stream_capturing():
-            return _oscar_matmul(x, mats)
-        return oscar_matmul_captured(self._oscar_bufs, slot, x, mats)
+            return _oscar_matmul(x, mats, rows_kernel=rows_kernel)
+        return oscar_matmul_captured(self._oscar_bufs, slot, x, mats, rows_kernel=rows_kernel)
 
     def _oscar_rotate_inplace(self, slot: str, x: torch.Tensor, mats_f32: torch.Tensor):
         "Rotate each head of a tensor in place."
@@ -386,13 +443,17 @@ class RotationState:
     def rotate_q(self, q_actual: torch.Tensor) -> torch.Tensor:
         "Return the pre-rotated query tensor."
         n = q_actual.shape[0]
+        accum_matches = _rotation_accum_dtype(q_actual.dtype) == q_actual.dtype
         if self._oscar_q is not None:
-            return self._oscar_rotate("q", q_actual, self._oscar_q)
-        accum = _rotation_accum_dtype(q_actual.dtype)
-        if accum != q_actual.dtype:
+            route = _rotate_q_route(q_actual, accum_matches=accum_matches)
+            return self._oscar_rotate(
+                "q", q_actual, self._oscar_q, rows_kernel=route == "rows_kernel"
+            )
+        if not accum_matches:
             # Diagnostic fp32-accum path: allocating, no CUDAGraph support
             # (see the docstring on ``_oscar_rotate``'s equivalent branch).
-            return _mm(q_actual.float(), self._k_R_fwd(accum)).to(q_actual.dtype)
+            _rotate_q_route(q_actual, accum_matches=False)
+            return _mm(q_actual.float(), self._k_R_fwd(torch.float32)).to(q_actual.dtype)
         k_R = self._k_R_fwd(q_actual.dtype)
 
         if q_actual.is_cuda and torch.cuda.is_current_stream_capturing():
@@ -414,11 +475,16 @@ class RotationState:
                     cap, self._num_heads, self._d_pad, dtype=q_actual.dtype, device=q_actual.device
                 )
             q_rot = self._q_rot_buf[:n]
-            if _invariant_rotation():
+            route = _rotate_q_route(q_actual, out_ok=q_rot.is_contiguous())
+            if route == "rows_kernel":
+                _rows_mm(q_actual, k_R, out=q_rot)
+            elif _invariant_rotation():
                 q_rot.copy_(_mm(q_actual, k_R))
             else:
                 torch.matmul(q_actual, k_R, out=q_rot)
             return q_rot
+        if _rotate_q_route(q_actual) == "rows_kernel":
+            return _rows_mm(q_actual, k_R)
         return _mm(q_actual, k_R)
 
     def rotate_output_from(self, rotated: torch.Tensor, out_3d: torch.Tensor) -> torch.Tensor:

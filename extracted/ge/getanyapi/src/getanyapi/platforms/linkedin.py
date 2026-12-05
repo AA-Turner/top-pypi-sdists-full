@@ -5643,7 +5643,8 @@ class LinkedinSearchLeadsItem(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
     about: str | None = Field(
-        default=None, description="Profile summary text, when the member wrote one."
+        default=None,
+        description="Profile summary text, when the source serving the request provides it.",
     )
     current_positions: list[LinkedinSearchLeadsCurrentPosition] | None = Field(
         default=None,
@@ -6292,8 +6293,6 @@ class LinkedinNamespace:
         headline, creative text, format, CTA, run dates, and impressions as clean
         JSON.
 
-        Price: $0.0012 per request.
-
         Example:
             res = client.linkedin.ad(url="https://www.linkedin.com/ad-library/detail/1487405616")
         """
@@ -6312,8 +6311,6 @@ class LinkedinNamespace:
 
         Search the LinkedIn Ad Library by search URL and list the matching ads
         (advertiser, creative text, format).
-
-        Price: $0.00012 per request plus $0.00066 per result (maximum $0.0134).
 
         Example:
             res = client.linkedin.ads(limit=3, url="https://www.linkedin.com/company/stripe")
@@ -6334,8 +6331,6 @@ class LinkedinNamespace:
         Search the LinkedIn Ad Library by company or keyword and list matching ads
         (advertiser, headline, creative text, format, CTA, and run dates) with
         pagination.
-
-        Price: $0.00119 per request.
 
         Example:
             res = client.linkedin.ads_search(company="microsoft")
@@ -6379,8 +6374,6 @@ class LinkedinNamespace:
         Read a public LinkedIn article or newsletter issue by URL, including its
         full body text, author, publication time, and engagement counts.
 
-        Price: $0.00616 per request plus $0 per result (maximum $0.00616).
-
         Example:
             res = client.linkedin.article(url="https://www.linkedin.com/pulse/artificial-intelligence-primer-stephen-dover")
         """
@@ -6399,8 +6392,6 @@ class LinkedinNamespace:
 
         List who reacted to a comment on a LinkedIn post - reactor name, profile
         URL, job title, and reaction type, 100 per page.
-
-        Price: $0.0026 per request.
 
         Example:
             res = client.linkedin.comment_reactions(url="https://www.linkedin.com/feed/update/urn:li:activity:7510715600319467520?commentUrn=urn%3Ali%3Acomment%3A%28activity%3A7510715600319467520%2C7510768837462745088%29&dashCommentUrn=urn%3Ali%3Afsd_comment%3A%287510768837462745088%2Curn%3Ali%3Aactivity%3A7510715600319467520%29")
@@ -6421,8 +6412,6 @@ class LinkedinNamespace:
         List up to the 10 newest replies to a comment on a LinkedIn post - reply
         text, replier name/URL/job title, timestamps, and likes.
 
-        Price: $0.0026 per request.
-
         Example:
             res = client.linkedin.comment_replies(url="https://www.linkedin.com/feed/update/urn:li:activity:7510715600319467520?commentUrn=urn%3Ali%3Acomment%3A%28activity%3A7510715600319467520%2C7510749329649725442%29&dashCommentUrn=urn%3Ali%3Afsd_comment%3A%287510749329649725442%2Curn%3Ali%3Aactivity%3A7510715600319467520%29")
         """
@@ -6439,11 +6428,8 @@ class LinkedinNamespace:
     ) -> RunResult[LinkedinCompanyData]:
         """LinkedIn Company
 
-        Fetch a full LinkedIn company page by URL: name, description, industry,
-        employee count and range, follower count, founded year, headquarters and
-        office locations, funding data, tagline, logo, website, and specialities.
-
-        Price: $0.00101 per request.
+        Look up a company on LinkedIn by company page URL: industry, employee count,
+        headquarters, founded year, website, and description.
 
         Example:
             res = client.linkedin.company(url="https://www.linkedin.com/company/stripe")
@@ -6463,8 +6449,6 @@ class LinkedinNamespace:
 
         List the employees of a LinkedIn company by name or company URL, with
         optional job-title filtering.
-
-        Price: $0.006 per request.
 
         Example:
             res = client.linkedin.company_employees(company="stripe", limit=3)
@@ -6486,8 +6470,6 @@ class LinkedinNamespace:
         link, publish date, author, engagement counts with a per-reaction breakdown,
         and attached media.
 
-        Price: $0.00386 per request.
-
         Example:
             res = client.linkedin.company_posts(limit=10, url="https://www.linkedin.com/company/stripe")
         """
@@ -6506,8 +6488,6 @@ class LinkedinNamespace:
 
         Post text and link only. No engagement counts, author details, media, or
         reaction breakdown - for those use linkedin.company_posts.
-
-        Price: $0.00113 per request.
 
         Example:
             res = client.linkedin.company_posts_thin(url="https://www.linkedin.com/company/stripe")
@@ -6529,8 +6509,6 @@ class LinkedinNamespace:
         tagline, plus follower count and founded year when available. No office
         locations or funding data - for those use linkedin.company.
 
-        Price: $0.00076 per request.
-
         Example:
             res = client.linkedin.company_thin(url="https://www.linkedin.com/company/stripe")
         """
@@ -6550,8 +6528,6 @@ class LinkedinNamespace:
         Find the deliverability-validated work email behind a LinkedIn profile URL
         or public ID. Returns each discovered email with its deliverability,
         validation status, and quality score, plus the person's name and headline.
-
-        Price: $0.012 per request plus $0 per result (maximum $0.012).
 
         Example:
             res = client.linkedin.email(profileUrl="https://www.linkedin.com/in/satyanadella")
@@ -6573,8 +6549,6 @@ class LinkedinNamespace:
         count, logo and cover image, creation date, visibility and join settings,
         and its admins.
 
-        Price: $0.0013 per request.
-
         Example:
             res = client.linkedin.group(url="https://www.linkedin.com/groups/1898033")
         """
@@ -6595,8 +6569,6 @@ class LinkedinNamespace:
         canonical link, publish date, author, engagement counts with a per-reaction
         breakdown, and attached media. One call returns a page of about 100 posts;
         pass page to go further back.
-
-        Price: $0.0026 per request.
 
         Example:
             res = client.linkedin.group_posts(url="https://www.linkedin.com/groups/1898033")
@@ -6620,8 +6592,6 @@ class LinkedinNamespace:
         hiring team, the applicant tracking system behind it, and the hiring company
         with its size, follower count, website and description.
 
-        Price: $0.00145 per request.
-
         Example:
             res = client.linkedin.job(url="https://www.linkedin.com/jobs/view/4431721875/")
         """
@@ -6638,11 +6608,9 @@ class LinkedinNamespace:
     ) -> RunResult[LinkedinJobsData]:
         """LinkedIn Jobs
 
-        Search LinkedIn job listings by title and location - full records with
-        description, salary, applicant count, seniority, company details, and
-        benefits. Up to 25 jobs per request.
-
-        Price: $0.0312 per request plus $0 per result (maximum $0.0312).
+        Search LinkedIn jobs by title and location: full job listings with
+        description, salary, seniority, applicant count, and company, up to 25 per
+        call.
 
         Example:
             res = client.linkedin.jobs(limit=3, location="United States", query="software engineer", workplaceType="remote")
@@ -6686,8 +6654,6 @@ class LinkedinNamespace:
         Cheap job index: title, company, location, posted date, URL. No description,
         salary, applicant counts, or seniority - for those use linkedin.jobs.
 
-        Price: $0.00041 per request.
-
         Example:
             res = client.linkedin.jobs_thin(limit=3, location="United States", query="software engineer", workplaceType="remote")
         """
@@ -6730,8 +6696,6 @@ class LinkedinNamespace:
         Fetch a single LinkedIn post or article by URL (title, text, author, like
         and comment counts, publish date).
 
-        Price: $0.00054 per request.
-
         Example:
             res = client.linkedin.post(url="https://www.linkedin.com/posts/stripe_last-week-agent-traffic-surpassed-human-activity-7470882737390940160-2Nxs")
         """
@@ -6750,8 +6714,6 @@ class LinkedinNamespace:
 
         List comments on a LinkedIn post - full text, commenter name/URL/job title,
         timestamps, and engagement.
-
-        Price: $0.00225 per request.
 
         Example:
             res = client.linkedin.post_comments(limit=10, url="https://www.linkedin.com/posts/stripe_philip-kl%C3%B6ckner-in-conversation-with-conor-activity-7477791740645564416-tIbZ")
@@ -6772,8 +6734,6 @@ class LinkedinNamespace:
         List who reacted to a LinkedIn post - reactor name, profile URL, job title,
         and reaction type. Lead-gen grade.
 
-        Price: $0.00386 per request.
-
         Example:
             res = client.linkedin.post_reactions(limit=5, url="https://www.linkedin.com/posts/satyanadella_today-were-bringing-skills-to-copilot-for-activity-7475945433668694017--kvG")
         """
@@ -6792,8 +6752,6 @@ class LinkedinNamespace:
 
         Get the spoken transcript of a LinkedIn video post by URL.
 
-        Price: $0.0012 per request.
-
         Example:
             res = client.linkedin.post_transcript(url="https://www.linkedin.com/posts/artificial-analysis_gemini-35-flash-is-a-step-forward-for-google-activity-7465082408409870337-4Pm-")
         """
@@ -6810,14 +6768,8 @@ class LinkedinNamespace:
     ) -> RunResult[LinkedinProfileData]:
         """LinkedIn Profile
 
-        Fetch a rich LinkedIn member profile by URL: name, headline, avatar,
-        location, connections and followers, current position, and full work
-        experience with job titles, descriptions, dates, employment/workplace type,
-        and per-role skills, plus education, skills, certifications, honors and
-        awards, languages, projects, publications, and verified/premium/open-to-work
-        flags.
-
-        Price: $0.0017 per request.
+        Get a LinkedIn profile by URL: name, headline, location, current job, full
+        work experience, education, and skills for any LinkedIn member.
 
         Example:
             res = client.linkedin.profile(url="https://www.linkedin.com/in/patrickcollison")
@@ -6839,8 +6791,6 @@ class LinkedinNamespace:
         comment text, its permalink and timestamp, plus the post it was left on and
         that post's author and engagement.
 
-        Price: $0.00386 per request.
-
         Example:
             res = client.linkedin.profile_comments(limit=10, url="https://www.linkedin.com/in/jeffweiner08")
         """
@@ -6859,8 +6809,6 @@ class LinkedinNamespace:
 
         Fetch recent public LinkedIn profile posts with enriched author, engagement,
         article, newsletter, media, annotation, repost, and social activity details.
-
-        Price: $0.005 per request.
 
         Example:
             res = client.linkedin.profile_posts_full(limit=10, url="https://www.linkedin.com/in/williamhgates/")
@@ -6904,8 +6852,6 @@ class LinkedinNamespace:
         Fetch recent public LinkedIn profile posts with portable identity, author,
         engagement, article, image, video, and repost fields.
 
-        Price: $0.005 per request.
-
         Example:
             res = client.linkedin.profile_posts_thin(limit=10, url="https://www.linkedin.com/in/williamhgates/")
         """
@@ -6948,8 +6894,6 @@ class LinkedinNamespace:
         List the posts a LinkedIn member has reacted to - the reaction, its
         timestamp, and the full post it was made on with author and engagement.
 
-        Price: $0.00386 per request.
-
         Example:
             res = client.linkedin.profile_reactions(limit=10, url="https://www.linkedin.com/in/williamhgates")
         """
@@ -6976,8 +6920,6 @@ class LinkedinNamespace:
         full work history, skills, certifications, and verified flags use
         linkedin.profile.
 
-        Price: $0.00059 per request.
-
         Example:
             res = client.linkedin.profile_thin(url="https://www.linkedin.com/in/williamhgates")
         """
@@ -7003,8 +6945,6 @@ class LinkedinNamespace:
         keyword use linkedin.search_companies; to find people at matching companies
         use linkedin.search_leads.
 
-        Price: $0.06 per request.
-
         Example:
             res = client.linkedin.search_accounts(companyHeadcount=["D"], industry=["Software Development"], location="United States")
         """
@@ -7024,8 +6964,6 @@ class LinkedinNamespace:
         Search LinkedIn companies by keyword with optional location filtering,
         returning normalized company records.
 
-        Price: $0.005 per request.
-
         Example:
             res = client.linkedin.search_companies(limit=3, query="fintech")
         """
@@ -7044,8 +6982,6 @@ class LinkedinNamespace:
 
         Search LinkedIn groups by keyword, 10 per page: group name, URL, member
         count, summary, and logo.
-
-        Price: $0.0013 per request.
 
         Example:
             res = client.linkedin.search_groups(query="python")
@@ -7068,11 +7004,9 @@ class LinkedinNamespace:
         lead filters (location, job title, current and past company, school,
         seniority, function, company size, and more), or the results of a Sales
         Navigator lead-search URL you built yourself. Each lead comes with name,
-        current positions, location, summary, and photo, and its url opens the
-        profile and can be passed to linkedin.profile for the full record. For full
-        profiles in one call use linkedin.search_profiles.
-
-        Price: $0.06 per request.
+        current positions, location, and photo, and its url opens the profile and
+        can be passed to linkedin.profile for the full record. For full profiles in
+        one call use linkedin.search_profiles.
 
         Example:
             res = client.linkedin.search_leads(currentCompanies=["Google"], query="engineer")
@@ -7093,8 +7027,6 @@ class LinkedinNamespace:
         Search public LinkedIn posts by keyword (text, link, publish date). Results
         come from search-engine matches over public LinkedIn posts and work best
         with English keywords.
-
-        Price: $0.0012 per request.
 
         Example:
             res = client.linkedin.search_posts(datePosted="last-week", query="hiring")
@@ -7138,8 +7070,6 @@ class LinkedinNamespace:
         Search public LinkedIn posts with rich author, engagement, attachment, and
         poll details.
 
-        Price: $0.004 per request.
-
         Example:
             res = client.linkedin.search_posts_full(datePosted="last-week", limit=10, query="artificial intelligence", sort="relevance")
         """
@@ -7162,8 +7092,6 @@ class LinkedinNamespace:
         URL, handle, and id. For a cheaper name/headline/URL-only search use
         linkedin.search_profiles_thin; add emails with
         linkedin.search_profiles_email.
-
-        Price: $0.095 per request.
 
         Example:
             res = client.linkedin.search_profiles(currentCompanies=["Google"], limit=3, query="engineer")
@@ -7196,8 +7124,6 @@ class LinkedinNamespace:
         for a cheaper name/headline/URL-only search use
         linkedin.search_profiles_thin.
 
-        Price: $0.096 per request plus $0.0108 per result (maximum $0.366).
-
         Example:
             res = client.linkedin.search_profiles_email(companyHeadcount=["B"], limit=5, query="founder")
         """
@@ -7217,8 +7143,6 @@ class LinkedinNamespace:
         Cheap people search: name/handle, headline, VANITY profile URL, location. No
         full profile or email - for full profiles per hit use
         linkedin.search_profiles, add emails with linkedin.search_profiles_email.
-
-        Price: $0.032 per request.
 
         Example:
             res = client.linkedin.search_profiles_thin(query="recruiter")
@@ -7265,8 +7189,6 @@ class LinkedinNamespace:
         profile URL, service page URL, and the list of services they offer. The
         profile URL can be passed to linkedin.profile for the full record.
 
-        Price: $0.0026 per request.
-
         Example:
             res = client.linkedin.search_services(location="Australia", query="Web Development")
         """
@@ -7291,8 +7213,6 @@ class AsyncLinkedinNamespace:
         headline, creative text, format, CTA, run dates, and impressions as clean
         JSON.
 
-        Price: $0.0012 per request.
-
         Example:
             res = client.linkedin.ad(url="https://www.linkedin.com/ad-library/detail/1487405616")
         """
@@ -7311,8 +7231,6 @@ class AsyncLinkedinNamespace:
 
         Search the LinkedIn Ad Library by search URL and list the matching ads
         (advertiser, creative text, format).
-
-        Price: $0.00012 per request plus $0.00066 per result (maximum $0.0134).
 
         Example:
             res = client.linkedin.ads(limit=3, url="https://www.linkedin.com/company/stripe")
@@ -7333,8 +7251,6 @@ class AsyncLinkedinNamespace:
         Search the LinkedIn Ad Library by company or keyword and list matching ads
         (advertiser, headline, creative text, format, CTA, and run dates) with
         pagination.
-
-        Price: $0.00119 per request.
 
         Example:
             res = client.linkedin.ads_search(company="microsoft")
@@ -7378,8 +7294,6 @@ class AsyncLinkedinNamespace:
         Read a public LinkedIn article or newsletter issue by URL, including its
         full body text, author, publication time, and engagement counts.
 
-        Price: $0.00616 per request plus $0 per result (maximum $0.00616).
-
         Example:
             res = client.linkedin.article(url="https://www.linkedin.com/pulse/artificial-intelligence-primer-stephen-dover")
         """
@@ -7398,8 +7312,6 @@ class AsyncLinkedinNamespace:
 
         List who reacted to a comment on a LinkedIn post - reactor name, profile
         URL, job title, and reaction type, 100 per page.
-
-        Price: $0.0026 per request.
 
         Example:
             res = client.linkedin.comment_reactions(url="https://www.linkedin.com/feed/update/urn:li:activity:7510715600319467520?commentUrn=urn%3Ali%3Acomment%3A%28activity%3A7510715600319467520%2C7510768837462745088%29&dashCommentUrn=urn%3Ali%3Afsd_comment%3A%287510768837462745088%2Curn%3Ali%3Aactivity%3A7510715600319467520%29")
@@ -7420,8 +7332,6 @@ class AsyncLinkedinNamespace:
         List up to the 10 newest replies to a comment on a LinkedIn post - reply
         text, replier name/URL/job title, timestamps, and likes.
 
-        Price: $0.0026 per request.
-
         Example:
             res = client.linkedin.comment_replies(url="https://www.linkedin.com/feed/update/urn:li:activity:7510715600319467520?commentUrn=urn%3Ali%3Acomment%3A%28activity%3A7510715600319467520%2C7510749329649725442%29&dashCommentUrn=urn%3Ali%3Afsd_comment%3A%287510749329649725442%2Curn%3Ali%3Aactivity%3A7510715600319467520%29")
         """
@@ -7438,11 +7348,8 @@ class AsyncLinkedinNamespace:
     ) -> RunResult[LinkedinCompanyData]:
         """LinkedIn Company
 
-        Fetch a full LinkedIn company page by URL: name, description, industry,
-        employee count and range, follower count, founded year, headquarters and
-        office locations, funding data, tagline, logo, website, and specialities.
-
-        Price: $0.00101 per request.
+        Look up a company on LinkedIn by company page URL: industry, employee count,
+        headquarters, founded year, website, and description.
 
         Example:
             res = client.linkedin.company(url="https://www.linkedin.com/company/stripe")
@@ -7462,8 +7369,6 @@ class AsyncLinkedinNamespace:
 
         List the employees of a LinkedIn company by name or company URL, with
         optional job-title filtering.
-
-        Price: $0.006 per request.
 
         Example:
             res = client.linkedin.company_employees(company="stripe", limit=3)
@@ -7485,8 +7390,6 @@ class AsyncLinkedinNamespace:
         link, publish date, author, engagement counts with a per-reaction breakdown,
         and attached media.
 
-        Price: $0.00386 per request.
-
         Example:
             res = client.linkedin.company_posts(limit=10, url="https://www.linkedin.com/company/stripe")
         """
@@ -7505,8 +7408,6 @@ class AsyncLinkedinNamespace:
 
         Post text and link only. No engagement counts, author details, media, or
         reaction breakdown - for those use linkedin.company_posts.
-
-        Price: $0.00113 per request.
 
         Example:
             res = client.linkedin.company_posts_thin(url="https://www.linkedin.com/company/stripe")
@@ -7528,8 +7429,6 @@ class AsyncLinkedinNamespace:
         tagline, plus follower count and founded year when available. No office
         locations or funding data - for those use linkedin.company.
 
-        Price: $0.00076 per request.
-
         Example:
             res = client.linkedin.company_thin(url="https://www.linkedin.com/company/stripe")
         """
@@ -7549,8 +7448,6 @@ class AsyncLinkedinNamespace:
         Find the deliverability-validated work email behind a LinkedIn profile URL
         or public ID. Returns each discovered email with its deliverability,
         validation status, and quality score, plus the person's name and headline.
-
-        Price: $0.012 per request plus $0 per result (maximum $0.012).
 
         Example:
             res = client.linkedin.email(profileUrl="https://www.linkedin.com/in/satyanadella")
@@ -7572,8 +7469,6 @@ class AsyncLinkedinNamespace:
         count, logo and cover image, creation date, visibility and join settings,
         and its admins.
 
-        Price: $0.0013 per request.
-
         Example:
             res = client.linkedin.group(url="https://www.linkedin.com/groups/1898033")
         """
@@ -7594,8 +7489,6 @@ class AsyncLinkedinNamespace:
         canonical link, publish date, author, engagement counts with a per-reaction
         breakdown, and attached media. One call returns a page of about 100 posts;
         pass page to go further back.
-
-        Price: $0.0026 per request.
 
         Example:
             res = client.linkedin.group_posts(url="https://www.linkedin.com/groups/1898033")
@@ -7619,8 +7512,6 @@ class AsyncLinkedinNamespace:
         hiring team, the applicant tracking system behind it, and the hiring company
         with its size, follower count, website and description.
 
-        Price: $0.00145 per request.
-
         Example:
             res = client.linkedin.job(url="https://www.linkedin.com/jobs/view/4431721875/")
         """
@@ -7637,11 +7528,9 @@ class AsyncLinkedinNamespace:
     ) -> RunResult[LinkedinJobsData]:
         """LinkedIn Jobs
 
-        Search LinkedIn job listings by title and location - full records with
-        description, salary, applicant count, seniority, company details, and
-        benefits. Up to 25 jobs per request.
-
-        Price: $0.0312 per request plus $0 per result (maximum $0.0312).
+        Search LinkedIn jobs by title and location: full job listings with
+        description, salary, seniority, applicant count, and company, up to 25 per
+        call.
 
         Example:
             res = client.linkedin.jobs(limit=3, location="United States", query="software engineer", workplaceType="remote")
@@ -7685,8 +7574,6 @@ class AsyncLinkedinNamespace:
         Cheap job index: title, company, location, posted date, URL. No description,
         salary, applicant counts, or seniority - for those use linkedin.jobs.
 
-        Price: $0.00041 per request.
-
         Example:
             res = client.linkedin.jobs_thin(limit=3, location="United States", query="software engineer", workplaceType="remote")
         """
@@ -7729,8 +7616,6 @@ class AsyncLinkedinNamespace:
         Fetch a single LinkedIn post or article by URL (title, text, author, like
         and comment counts, publish date).
 
-        Price: $0.00054 per request.
-
         Example:
             res = client.linkedin.post(url="https://www.linkedin.com/posts/stripe_last-week-agent-traffic-surpassed-human-activity-7470882737390940160-2Nxs")
         """
@@ -7749,8 +7634,6 @@ class AsyncLinkedinNamespace:
 
         List comments on a LinkedIn post - full text, commenter name/URL/job title,
         timestamps, and engagement.
-
-        Price: $0.00225 per request.
 
         Example:
             res = client.linkedin.post_comments(limit=10, url="https://www.linkedin.com/posts/stripe_philip-kl%C3%B6ckner-in-conversation-with-conor-activity-7477791740645564416-tIbZ")
@@ -7771,8 +7654,6 @@ class AsyncLinkedinNamespace:
         List who reacted to a LinkedIn post - reactor name, profile URL, job title,
         and reaction type. Lead-gen grade.
 
-        Price: $0.00386 per request.
-
         Example:
             res = client.linkedin.post_reactions(limit=5, url="https://www.linkedin.com/posts/satyanadella_today-were-bringing-skills-to-copilot-for-activity-7475945433668694017--kvG")
         """
@@ -7791,8 +7672,6 @@ class AsyncLinkedinNamespace:
 
         Get the spoken transcript of a LinkedIn video post by URL.
 
-        Price: $0.0012 per request.
-
         Example:
             res = client.linkedin.post_transcript(url="https://www.linkedin.com/posts/artificial-analysis_gemini-35-flash-is-a-step-forward-for-google-activity-7465082408409870337-4Pm-")
         """
@@ -7809,14 +7688,8 @@ class AsyncLinkedinNamespace:
     ) -> RunResult[LinkedinProfileData]:
         """LinkedIn Profile
 
-        Fetch a rich LinkedIn member profile by URL: name, headline, avatar,
-        location, connections and followers, current position, and full work
-        experience with job titles, descriptions, dates, employment/workplace type,
-        and per-role skills, plus education, skills, certifications, honors and
-        awards, languages, projects, publications, and verified/premium/open-to-work
-        flags.
-
-        Price: $0.0017 per request.
+        Get a LinkedIn profile by URL: name, headline, location, current job, full
+        work experience, education, and skills for any LinkedIn member.
 
         Example:
             res = client.linkedin.profile(url="https://www.linkedin.com/in/patrickcollison")
@@ -7838,8 +7711,6 @@ class AsyncLinkedinNamespace:
         comment text, its permalink and timestamp, plus the post it was left on and
         that post's author and engagement.
 
-        Price: $0.00386 per request.
-
         Example:
             res = client.linkedin.profile_comments(limit=10, url="https://www.linkedin.com/in/jeffweiner08")
         """
@@ -7858,8 +7729,6 @@ class AsyncLinkedinNamespace:
 
         Fetch recent public LinkedIn profile posts with enriched author, engagement,
         article, newsletter, media, annotation, repost, and social activity details.
-
-        Price: $0.005 per request.
 
         Example:
             res = client.linkedin.profile_posts_full(limit=10, url="https://www.linkedin.com/in/williamhgates/")
@@ -7903,8 +7772,6 @@ class AsyncLinkedinNamespace:
         Fetch recent public LinkedIn profile posts with portable identity, author,
         engagement, article, image, video, and repost fields.
 
-        Price: $0.005 per request.
-
         Example:
             res = client.linkedin.profile_posts_thin(limit=10, url="https://www.linkedin.com/in/williamhgates/")
         """
@@ -7947,8 +7814,6 @@ class AsyncLinkedinNamespace:
         List the posts a LinkedIn member has reacted to - the reaction, its
         timestamp, and the full post it was made on with author and engagement.
 
-        Price: $0.00386 per request.
-
         Example:
             res = client.linkedin.profile_reactions(limit=10, url="https://www.linkedin.com/in/williamhgates")
         """
@@ -7975,8 +7840,6 @@ class AsyncLinkedinNamespace:
         full work history, skills, certifications, and verified flags use
         linkedin.profile.
 
-        Price: $0.00059 per request.
-
         Example:
             res = client.linkedin.profile_thin(url="https://www.linkedin.com/in/williamhgates")
         """
@@ -8002,8 +7865,6 @@ class AsyncLinkedinNamespace:
         keyword use linkedin.search_companies; to find people at matching companies
         use linkedin.search_leads.
 
-        Price: $0.06 per request.
-
         Example:
             res = client.linkedin.search_accounts(companyHeadcount=["D"], industry=["Software Development"], location="United States")
         """
@@ -8023,8 +7884,6 @@ class AsyncLinkedinNamespace:
         Search LinkedIn companies by keyword with optional location filtering,
         returning normalized company records.
 
-        Price: $0.005 per request.
-
         Example:
             res = client.linkedin.search_companies(limit=3, query="fintech")
         """
@@ -8043,8 +7902,6 @@ class AsyncLinkedinNamespace:
 
         Search LinkedIn groups by keyword, 10 per page: group name, URL, member
         count, summary, and logo.
-
-        Price: $0.0013 per request.
 
         Example:
             res = client.linkedin.search_groups(query="python")
@@ -8067,11 +7924,9 @@ class AsyncLinkedinNamespace:
         lead filters (location, job title, current and past company, school,
         seniority, function, company size, and more), or the results of a Sales
         Navigator lead-search URL you built yourself. Each lead comes with name,
-        current positions, location, summary, and photo, and its url opens the
-        profile and can be passed to linkedin.profile for the full record. For full
-        profiles in one call use linkedin.search_profiles.
-
-        Price: $0.06 per request.
+        current positions, location, and photo, and its url opens the profile and
+        can be passed to linkedin.profile for the full record. For full profiles in
+        one call use linkedin.search_profiles.
 
         Example:
             res = client.linkedin.search_leads(currentCompanies=["Google"], query="engineer")
@@ -8092,8 +7947,6 @@ class AsyncLinkedinNamespace:
         Search public LinkedIn posts by keyword (text, link, publish date). Results
         come from search-engine matches over public LinkedIn posts and work best
         with English keywords.
-
-        Price: $0.0012 per request.
 
         Example:
             res = client.linkedin.search_posts(datePosted="last-week", query="hiring")
@@ -8137,8 +7990,6 @@ class AsyncLinkedinNamespace:
         Search public LinkedIn posts with rich author, engagement, attachment, and
         poll details.
 
-        Price: $0.004 per request.
-
         Example:
             res = client.linkedin.search_posts_full(datePosted="last-week", limit=10, query="artificial intelligence", sort="relevance")
         """
@@ -8161,8 +8012,6 @@ class AsyncLinkedinNamespace:
         URL, handle, and id. For a cheaper name/headline/URL-only search use
         linkedin.search_profiles_thin; add emails with
         linkedin.search_profiles_email.
-
-        Price: $0.095 per request.
 
         Example:
             res = client.linkedin.search_profiles(currentCompanies=["Google"], limit=3, query="engineer")
@@ -8195,8 +8044,6 @@ class AsyncLinkedinNamespace:
         for a cheaper name/headline/URL-only search use
         linkedin.search_profiles_thin.
 
-        Price: $0.096 per request plus $0.0108 per result (maximum $0.366).
-
         Example:
             res = client.linkedin.search_profiles_email(companyHeadcount=["B"], limit=5, query="founder")
         """
@@ -8216,8 +8063,6 @@ class AsyncLinkedinNamespace:
         Cheap people search: name/handle, headline, VANITY profile URL, location. No
         full profile or email - for full profiles per hit use
         linkedin.search_profiles, add emails with linkedin.search_profiles_email.
-
-        Price: $0.032 per request.
 
         Example:
             res = client.linkedin.search_profiles_thin(query="recruiter")
@@ -8263,8 +8108,6 @@ class AsyncLinkedinNamespace:
         of up to 10 people, each with name, headline, location, about text, photo,
         profile URL, service page URL, and the list of services they offer. The
         profile URL can be passed to linkedin.profile for the full record.
-
-        Price: $0.0026 per request.
 
         Example:
             res = client.linkedin.search_services(location="Australia", query="Web Development")

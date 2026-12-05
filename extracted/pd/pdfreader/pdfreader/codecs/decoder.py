@@ -14,7 +14,7 @@ from ..cache import create_cache, mapping_cache_statistics
 from ..codecs.differences import DifferencesCodec
 from ..constants import DEFAULT_ENCODING, predefined_cmap_names
 from ..parsers.cmap import CMapParser
-from ..types.native import HexString, Name
+from ..types.native import HexString, IndirectReference, Name
 from . import register_pdf_encodings
 from .glyphs import (
     GlyphDiagnostics, GlyphInfo, UnknownGlyphError, escaped_glyph_code,
@@ -291,7 +291,13 @@ class EncodingDecoder(BaseDecoder):
             except LookupError:
                 log.debug("Unsupported encoding {}. Using default {}".format(self.encoding, DEFAULT_ENCODING))
                 codec = codecs.lookup(DEFAULT_ENCODING)
-                reliable_encoding = False
+                # A guessed name for a font whose default encoding the spec
+                # defines (e.g. non-embedded Helvetica) still decodes Latin
+                # text correctly, so its codes are not unknown glyphs.
+                reliable_encoding = (
+                    self._font.get("Encoding") is None
+                    and _has_spec_default_encoding(self._font)
+                )
         elif isinstance(self.encoding, DictBasedObject):
             # Encoding object - See PDF spec PDF32000_2008.pdf p.255 sec 9.6.1
             # Base encoding with differences
@@ -336,6 +342,49 @@ class UnmappedSimpleFontDecoder(EncodingDecoder):
 default_decoder = EncodingDecoder(dict(Encoding="latin1"))
 
 
+_STANDARD_14_LATIN = frozenset([
+    "Helvetica", "Helvetica-Bold", "Helvetica-Oblique",
+    "Helvetica-BoldOblique", "Times-Roman", "Times-Bold", "Times-Italic",
+    "Times-BoldItalic", "Courier", "Courier-Bold", "Courier-Oblique",
+    "Courier-BoldOblique",
+])
+_FONT_FILE_KEYS = ("FontFile", "FontFile2", "FontFile3")
+_FLAG_SYMBOLIC = 4
+_FLAG_NONSYMBOLIC = 32
+
+
+def _has_spec_default_encoding(font):
+    """Return whether a simple font without ``/Encoding`` has a defined base.
+
+    Non-embedded standard-14 Latin fonts and nonsymbolic TrueType fonts use a
+    Latin base encoding when no ``/Encoding`` is given, so their codes are
+    resolvable and must not be reported as unknown glyphs. Fonts that rely on
+    an embedded font program's built-in encoding stay reportable.
+    """
+    try:
+        descriptor = font.get("FontDescriptor")
+        embedded = descriptor is not None and any(
+            descriptor.get(key) is not None for key in _FONT_FILE_KEYS
+        )
+        base_font = str(font.get("BaseFont") or "")
+        if len(base_font) > 7 and base_font[6] == "+" \
+                and base_font[:6].isalpha() and base_font[:6].isupper():
+            base_font = base_font[7:]
+        if not embedded and base_font in _STANDARD_14_LATIN:
+            return True
+        if font.get("Subtype") == "TrueType" and descriptor is not None:
+            flags = descriptor.get("Flags")
+            return isinstance(flags, int) \
+                and bool(flags & _FLAG_NONSYMBOLIC) \
+                and not flags & _FLAG_SYMBOLIC
+    except (AttributeError, TypeError):
+        return False
+    return False
+
+
+_DIRECT_FONT_KEY_LIMIT = 256
+
+
 class DecoderCache(object):
     """Document-local cache of font decoders and parsed ``ToUnicode`` maps.
 
@@ -376,6 +425,7 @@ class DecoderCache(object):
             unknown_glyph_policy
         )
         self.unknown_glyph_replacement = unknown_glyph_replacement
+        self._direct_font_keys = {}
         self.glyph_diagnostics = glyph_diagnostics
         if self.glyph_diagnostics is None:
             self.glyph_diagnostics = GlyphDiagnostics(
@@ -420,7 +470,8 @@ class DecoderCache(object):
         decoder = _build_decoder(font, cmap_resolver=self.get_cmap)
         if decoder is default_decoder \
                 and self.handles_unmapped \
-                and font.get("Subtype") != "Type0":
+                and font.get("Subtype") != "Type0" \
+                and not _has_spec_default_encoding(font):
             decoder = UnmappedSimpleFontDecoder(
                 dict(Encoding="latin1")
             )
@@ -430,6 +481,7 @@ class DecoderCache(object):
     def clear(self):
         self.decoders.clear()
         self.cmaps.clear()
+        self._direct_font_keys.clear()
 
     def record_unmapped(
         self,
@@ -455,6 +507,22 @@ class DecoderCache(object):
         )
         return self.glyph_diagnostics.record(info)
 
+    def _font_key(self, font, reference):
+        # Direct (non-indirect) fonts are keyed by a digest of their whole
+        # dictionary, which is expensive to rebuild for every occurrence.
+        # Memoize per font object; the entry keeps the font alive so its id
+        # cannot be reused.
+        if isinstance(reference, IndirectReference):
+            return font_key(font, reference=reference)
+        entry = self._direct_font_keys.get(id(font))
+        if entry is not None and entry[0] is font:
+            return entry[1]
+        key = font_key(font)
+        if len(self._direct_font_keys) >= _DIRECT_FONT_KEY_LIMIT:
+            self._direct_font_keys.clear()
+        self._direct_font_keys[id(font)] = (font, key)
+        return key
+
     def glyph_info(
         self,
         font,
@@ -468,7 +536,7 @@ class DecoderCache(object):
         """Build structured context for an unresolved font code."""
         font_name, font_subtype, font_encoding = font_metadata(font)
         return GlyphInfo(
-            font_key(font, reference=reference),
+            self._font_key(font, reference),
             raw_code,
             font_name=font_name,
             font_subtype=font_subtype,

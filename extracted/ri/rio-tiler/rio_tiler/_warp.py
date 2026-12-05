@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import numpy
 from rasterio.crs import CRS
 from rasterio.dtypes import dtype_ranges
@@ -9,6 +11,8 @@ from rasterio.enums import Resampling
 from rasterio.transform import from_bounds
 from rasterio.warp import calculate_default_transform, reproject, transform_bounds
 
+from rio_tiler.constants import MAX_ARRAY_SIZE
+from rio_tiler.errors import MaxArraySizeError
 from rio_tiler.models import ImageData
 from rio_tiler.types import BBox, RIOResampling, WarpResampling
 from rio_tiler.utils import resize_array
@@ -71,7 +75,9 @@ def warp(  # noqa: C901
 
     elif dst_width is None or dst_height is None:
         if img.crs == dst_crs:
-            x_res, y_res = abs(img.transform.a), abs(img.transform.e)
+            # NOTE: pixel size along the X/Y axes, valid for rotated transforms
+            x_res = math.hypot(img.transform.a, img.transform.b)
+            y_res = math.hypot(img.transform.d, img.transform.e)
         else:
             x_res, y_res = abs(w_res), abs(h_res)
 
@@ -80,6 +86,11 @@ def warp(  # noqa: C901
 
     native_width = max(1, round((e - w) / w_res))
     native_height = max(1, round((s - n) / h_res))
+
+    if img.count * dst_height * dst_width * img.array.dtype.itemsize > MAX_ARRAY_SIZE:
+        raise MaxArraySizeError(
+            f"Maximum array limit {MAX_ARRAY_SIZE} reached, trying to put Array of {(img.count, dst_height, dst_width)} in memory."
+        )
 
     # Allocate output arrays at the final size (never the full intermediate size)
     dst_data = numpy.zeros((img.count, dst_height, dst_width), dtype=img.array.dtype)

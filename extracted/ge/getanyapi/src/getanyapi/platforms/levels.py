@@ -158,8 +158,6 @@ class LevelsNamespace:
         per call, grouped by company; filter by location and sort by relevance, date
         or pay.
 
-        Price: $0.00085 per request.
-
         Example:
             res = client.levels.jobs(limit=10, location="united-states", query="software engineer")
         """
@@ -185,8 +183,6 @@ class AsyncLevelsNamespace:
         plus company, location, posting date and apply link. Returns up to 20 jobs
         per call, grouped by company; filter by location and sort by relevance, date
         or pay.
-
-        Price: $0.00085 per request.
 
         Example:
             res = client.levels.jobs(limit=10, location="united-states", query="software engineer")

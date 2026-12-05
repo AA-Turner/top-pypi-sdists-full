@@ -331,6 +331,7 @@ pub(super) fn detect_jsx_and_mdx_comments(
     lines: &mut [LineInfo],
     flavor: MarkdownFlavor,
     code_blocks: &[(usize, usize)],
+    body_start: usize,
 ) -> (ByteRanges, ByteRanges) {
     // Only process MDX files
     if !flavor.supports_jsx() {
@@ -341,12 +342,12 @@ pub(super) fn detect_jsx_and_mdx_comments(
     let mut mdx_comment_ranges: Vec<(usize, usize)> = Vec::new();
 
     // Quick check - if no braces, no JSX expressions or MDX comments
-    if !content.contains('{') {
+    if !content[body_start..].contains('{') {
         return (jsx_expression_ranges, mdx_comment_ranges);
     }
 
     let bytes = content.as_bytes();
-    let mut i = 0;
+    let mut i = body_start;
 
     while i < bytes.len() {
         if bytes[i] == b'{' {
@@ -360,11 +361,14 @@ pub(super) fn detect_jsx_and_mdx_comments(
 
             // Check if it's an MDX comment: {/* ... */}
             if i + 2 < bytes.len() && &bytes[i + 1..i + 3] == b"/*" {
-                // Find the closing */}
+                // Find the end of the comment and the expression's closing brace.
                 let mut j = i + 3;
                 while j + 2 < bytes.len() {
-                    if &bytes[j..j + 2] == b"*/" && j + 2 < bytes.len() && bytes[j + 2] == b'}' {
-                        let end = j + 3;
+                    if &bytes[j..j + 2] == b"*/"
+                        && let after_comment = bytes[j + 2..].trim_ascii_start()
+                        && after_comment.starts_with(b"}")
+                    {
+                        let end = bytes.len() - after_comment.len() + 1;
                         mdx_comment_ranges.push((start, end));
 
                         // Mark lines as in MDX comment
@@ -592,9 +596,12 @@ pub(super) fn detect_container_lines(
     let mut markdown_html_tracker = MarkdownHtmlTracker::new();
     let mut html_markdown_fence = FencedCodeTracker::new();
 
+    let admonition_openers =
+        std::cell::LazyCell::new(|| mkdocs_admonitions::opener_lines(content_lines, in_fenced_code));
+
     // Admonition context
     let mut in_admonition = false;
-    let mut admonition_indent = 0;
+    let mut admonition_indents = Vec::new();
     let mut admonition_fence = FencedCodeTracker::new();
 
     // Content tab context
@@ -700,31 +707,33 @@ pub(super) fn detect_container_lines(
         // Admonition markers are recognized even on lines the parser called code:
         // a nested admonition sits at a 4-space indent, which is exactly what the
         // parser mistook for an indented code block.
-        if mkdocs_admonitions::is_admonition_start(line) {
-            in_admonition = true;
-            admonition_indent = mkdocs_admonitions::get_admonition_indent(line).unwrap_or(0);
-            containers.in_admonition[i] = true;
-            containers.is_container_body[i] = true;
-            containers.opens_container[i] = true;
-            containers.owner_indent[i] = admonition_indent;
-            admonition_fence.reset();
-        } else if in_admonition {
-            let in_fenced = admonition_fence.process_line(line.trim());
-
-            if line.trim().is_empty() || mkdocs_admonitions::is_admonition_content(line, admonition_indent) {
-                containers.in_admonition[i] = true;
-                containers.owner_indent[i] = admonition_indent;
-                containers.body_indent[i] = containers.body_indent[i].max(admonition_indent);
-                if !in_fenced {
-                    containers.is_container_body[i] = true;
-                }
-            } else {
-                in_admonition = false;
+        let indent = leading_columns(line).0;
+        if !line.trim().is_empty() {
+            while admonition_indents.last().is_some_and(|&parent| indent < parent + 4) {
+                admonition_indents.pop();
                 admonition_fence.reset();
             }
         }
+        let inside_fence = admonition_fence.in_fenced_code
+            || (tab_fence.in_fenced_code && mkdocs_tabs::is_tab_content(line, tab_indent));
+        if !inside_fence && admonition_openers[i] {
+            admonition_indents.push(indent);
+            containers.in_admonition[i] = true;
+            containers.is_container_body[i] = true;
+            containers.opens_container[i] = true;
+            containers.owner_indent[i] = indent;
+            admonition_fence.reset();
+        } else if let Some(&parent) = admonition_indents.last() {
+            containers.in_admonition[i] = true;
+            containers.owner_indent[i] = parent;
+            containers.body_indent[i] = containers.body_indent[i].max(parent);
+            if !admonition_fence.process_line(line.trim()) {
+                containers.is_container_body[i] = true;
+            }
+        }
+        in_admonition = !admonition_indents.is_empty();
 
-        if mkdocs_tabs::is_tab_marker(line) {
+        if !inside_fence && mkdocs_tabs::is_tab_marker(line) {
             in_tab = true;
             tab_indent = mkdocs_tabs::get_tab_indent(line).unwrap_or(0);
             containers.in_content_tab[i] = true;

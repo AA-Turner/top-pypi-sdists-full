@@ -2541,7 +2541,7 @@ if TYPE_CHECKING:
         GuardrailPolicyAssignmentStateTypedDict,
     )
     from .imageconfig import ImageConfig, ImageConfigTypedDict
-    from .imageendpoint import ImageEndpoint, ImageEndpointTypedDict
+    from .imageendpoint import ImageEndpoint, ImageEndpointTypedDict, InputImageRole
     from .imagegencallcompletedevent import (
         ImageGenCallCompletedEvent,
         ImageGenCallCompletedEventType,
@@ -4941,6 +4941,7 @@ if TYPE_CHECKING:
         SpeechRequestProviderTypedDict,
         SpeechRequestResponseFormat,
         SpeechRequestTypedDict,
+        StreamFormat,
         TimestampGranularity,
     )
     from .speechsupportedparameters import (
@@ -7451,6 +7452,7 @@ __all__ = [
     "InputImageDetail",
     "InputImageMask",
     "InputImageMaskTypedDict",
+    "InputImageRole",
     "InputImageType",
     "InputImageTypedDict",
     "InputMessageItem",
@@ -9125,6 +9127,7 @@ __all__ = [
     "StreamEventsResponseOutputItemDoneType",
     "StreamEventsResponseOutputItemDoneTypedDict",
     "StreamEventsTypedDict",
+    "StreamFormat",
     "StreamLogprob",
     "StreamLogprobTopLogprob",
     "StreamLogprobTopLogprobTypedDict",
@@ -11445,6 +11448,7 @@ _dynamic_imports: dict[str, str] = {
     "ImageConfigTypedDict": ".imageconfig",
     "ImageEndpoint": ".imageendpoint",
     "ImageEndpointTypedDict": ".imageendpoint",
+    "InputImageRole": ".imageendpoint",
     "ImageGenCallCompletedEvent": ".imagegencallcompletedevent",
     "ImageGenCallCompletedEventType": ".imagegencallcompletedevent",
     "ImageGenCallCompletedEventTypedDict": ".imagegencallcompletedevent",
@@ -13259,6 +13263,7 @@ _dynamic_imports: dict[str, str] = {
     "SpeechRequestProviderTypedDict": ".speechrequest",
     "SpeechRequestResponseFormat": ".speechrequest",
     "SpeechRequestTypedDict": ".speechrequest",
+    "StreamFormat": ".speechrequest",
     "TimestampGranularity": ".speechrequest",
     "SpeechSupportedParameters": ".speechsupportedparameters",
     "SpeechSupportedParametersTypedDict": ".speechsupportedparameters",

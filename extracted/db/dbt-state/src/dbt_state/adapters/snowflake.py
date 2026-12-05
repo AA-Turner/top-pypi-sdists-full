@@ -95,11 +95,11 @@ class SnowflakeAdapterExtension(BaseAdapterExtension):
             # views, CTE's, external etc are unimplemented
             return None
 
-        # note: we can't utilize relation.get_ddl_prefix_for_create() because it doesnt exist in the dbt-snowflake version that dbt 1.7 resolves
         config = node.config
 
         transient_explicitly_set_true: bool = config.get("transient", False)
-        is_iceberg = hasattr(relation, "is_iceberg_format") and relation.is_iceberg_format
+        # older dbt-snowflake (e.g. 1.8.x) relations lack is_iceberg_format
+        is_iceberg = getattr(relation, "is_iceberg_format", False)
 
         if relation.type == SnowflakeRelationType.DynamicTable:
             if is_iceberg:

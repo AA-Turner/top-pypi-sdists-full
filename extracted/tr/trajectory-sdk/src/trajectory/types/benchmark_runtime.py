@@ -25,4 +25,7 @@ class BenchmarkRuntime(BaseModel):
 
   build_status: str
 
+  build_error: str | None = None
+  """Safe provider failure summary when requested and available."""
+
   created_at: datetime

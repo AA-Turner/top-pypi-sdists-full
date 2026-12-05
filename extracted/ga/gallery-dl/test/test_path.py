@@ -394,6 +394,43 @@ class TestPathOptions(TestPath):
         pfmt = self._pfmt(kwdict=True)
         self.assertEqual(pfmt.realdirectory, "baz/012345/999/")
 
+    def test_option_pathsubl_default(self):
+        config.setg("directory", ["{foo}", "{foolist:I}"])
+        config.setg("base-directory", "")
+
+        data = {"foo": "..", "foolist": ["bar", "..", ".", "baz"]}
+        pfmt = self._pfmt(data, kwdict=True)
+        self.assertNotEqual(pfmt.realdirectory, "../bar/.././baz/")
+        self.assertEqual(pfmt.realdirectory, "../bar/․․/․/baz/")
+
+    def test_option_pathsubl_custom(self):
+        config.setg("directory", ["{foo}", "{foolist:I}"])
+        config.setg("base-directory", "")
+        config.setg("path-subl", {"..": "ddot", "baz": "ABC"})
+
+        data = {"foo": "..", "foolist": ["bar", "..", ".", "baz"]}
+        pfmt = self._pfmt(data, kwdict=True)
+        self.assertEqual(pfmt.realdirectory, "../bar/ddot/./ABC/")
+
+    def test_option_pathsubl_default_sub(self):
+        config.setg("directory", ["{foo}", "{foolist:I}"])
+        config.setg("base-directory", "")
+        config.setg("path-sub", {"..": "ddot"})
+
+        data = {"foo": "..", "foolist": ["bar", "..", ".", "baz"]}
+        pfmt = self._pfmt(data, kwdict=True)
+        self.assertEqual(pfmt.realdirectory, "ddot/bar/ddot/․/baz/")
+
+    def test_option_pathsubl_custom_sub(self):
+        config.setg("directory", ["{foo}", "{foolist:I}"])
+        config.setg("base-directory", "")
+        config.setg("path-sub", {"..": "ddot", "baz": "ABC"})
+        config.setg("path-subl", {"..": "dotdot", ".": "dot"})
+
+        data = {"foo": "..", "foolist": ["bar", "..", ".", "baz"]}
+        pfmt = self._pfmt(data, kwdict=True)
+        self.assertEqual(pfmt.realdirectory, "ddot/bar/dotdot/dot/ABC/")
+
 
 if __name__ == "__main__":
     unittest.main()

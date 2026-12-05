@@ -35,6 +35,10 @@ pub(crate) const PLAN_DIFF_INSERT_ROWS: usize = 200;
 
 /// The plan document's field holding how long each planning step took.
 pub(crate) const PLAN_TIMINGS_KEY: &str = "timings";
+/// A group plan's field listing each member's plan, in the group's order.
+pub const PLAN_MEMBERS_KEY: &str = "members";
+/// Between a group plan member's name and a model's in the key its diff is stored under; a job name never holds it.
+pub const PLAN_MEMBER_DIFF_SEPARATOR: char = '\t';
 
 /// How long a location may hold a plan before another instance may claim it.
 pub(crate) const PLAN_LEASE_SECONDS: i64 = 300;
@@ -106,6 +110,9 @@ pub(crate) const SINK_PROVIDERS: &str = "sink providers";
 pub const SINK_DELIVERIES_REQUEST: &str = "sink_deliveries";
 /// The runtime request for one pass of copying finished server runs' Recall into the target's store; the reply's `health` is null when the target records no Recall.
 pub const RECALL_DELIVERY_REQUEST: &str = "recall_delivery";
+
+/// The longest a location's Recall delivery pass may take to reply: its copy budget, plus listing and the store's own checks. A pass lists the runs it vouches for no earlier than this before its report arrives.
+pub const RECALL_DELIVERY_REPLY_SECONDS: u32 = 5 * 60;
 
 /// The kind a location's sink delivery health report is stored under.
 pub(crate) const LOCATION_SINK_KIND: &str = "sink_deliveries";

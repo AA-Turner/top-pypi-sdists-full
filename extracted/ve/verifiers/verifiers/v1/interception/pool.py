@@ -14,7 +14,6 @@ least-loaded.
 
 import asyncio
 import contextlib
-import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -29,8 +28,9 @@ from verifiers.v1.interception.base import Interception, Slot
 from verifiers.v1.interception.server import InterceptionServer
 from verifiers.v1.session import RolloutSession
 from verifiers.v1.utils.aio import run_shielded
+from verifiers.v1.utils.logging import get_logger, isolated
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class StaticInterceptionPool(Interception):
@@ -44,7 +44,7 @@ class StaticInterceptionPool(Interception):
         requires_tunnel: bool = False,
         state_service_secrets: tuple[str, ...] = (),
     ) -> None:
-        super().__init__()
+        super().__init__(requires_tunnel=requires_tunnel)
         self.config = config
         self.servers = [
             InterceptionServer(server, requires_tunnel, state_service_secrets)
@@ -80,9 +80,8 @@ class ElasticInterceptionPool(Interception):
         requires_tunnel: bool = False,
         state_service_secrets: tuple[str, ...] = (),
     ) -> None:
-        super().__init__()
+        super().__init__(requires_tunnel=requires_tunnel)
         self.config = config or ElasticInterceptionPoolConfig()
-        self.requires_tunnel = requires_tunnel
         self.state_service_secrets = state_service_secrets
         self.servers: list[InterceptionServer] = []
         self._lock = asyncio.Lock()
@@ -100,38 +99,51 @@ class ElasticInterceptionPool(Interception):
 
     async def _free_retired(self) -> None:
         """Stop retired servers whose rollouts have left. A rollout still on one is using
-        its client, so that server waits for a later call. Shielded: an acquire cancelled
-        mid-stop would leave the listener open, with nothing left to close it."""
-        for server in [s for s in self.servers if not s.healthy and s.load == 0]:
+        its client, so that server waits for a later call. Claimed one at a time and
+        shielded: cancelling mid-stop finishes the claimed server without orphaning
+        the rest or racing concurrent acquires."""
+        while (
+            server := next(
+                (s for s in self.servers if not s.healthy and s.load == 0), None
+            )
+        ) is not None:
             self.servers.remove(server)
             try:
                 await run_shielded(server.stop())
             except Exception:
                 logger.warning(
-                    "interception pool: retired server cleanup failed", exc_info=True
+                    "Failed to stop a retired interception server", exc_info=True
                 )
 
-    async def _server(self) -> InterceptionServer:
-        """A server with spare capacity — reuse one under `multiplex`, else bring up a new
-        one (its own tunnel, on `stack`, torn down with the pool). Acquires hold `_lock`;
-        the warm task runs before they reach this path."""
-        await self._free_retired()
+    def _pick(self) -> InterceptionServer | None:
         for server in self.servers:
             if server.healthy and server.load < self.config.multiplex:
                 return server
+        return None
+
+    async def _server(self) -> InterceptionServer:
+        """A server with spare capacity — reuse one under `multiplex`, else bring up a new
+        one (its own tunnel, on `stack`, torn down with the pool). Acquires hold `_lock`
+        only when growing; the warm task runs before they reach this path."""
+        await self._free_retired()
+        if (server := self._pick()) is not None:
+            return server
         # Pin prime explicitly — the only tunnel kind that can be minted on demand.
         server = InterceptionServer(
             InterceptionServerConfig(tunnel=PrimeTunnelConfig()),
             self.requires_tunnel,
             self.state_service_secrets,
         )
-        await self.stack.enter_async_context(server)
-        self.servers.append(server)
-        logger.info(
-            "interception pool: %d server(s), multiplex=%d",
-            len(self.servers),
-            self.config.multiplex,
-        )
+        # The pool outlives the rollout that grows it: its server (and the tasks the
+        # server starts) log without that rollout's scope.
+        with isolated():
+            await self.stack.enter_async_context(server)
+            self.servers.append(server)
+            logger.info(
+                "Grew interception pool to %d server(s) multiplex=%d",
+                len(self.servers),
+                self.config.multiplex,
+            )
         return server
 
     @asynccontextmanager
@@ -140,10 +152,16 @@ class ElasticInterceptionPool(Interception):
             with contextlib.suppress(Exception):
                 await asyncio.shield(self._warm_task)
             self._warm_task = None
-        # Register under the lock so concurrent acquires see each other's load.
-        async with self._lock:
-            server = await self._server()
+        await self._free_retired()
+        # Fast path: register synchronously on a healthy server with spare capacity,
+        # without waiting behind another rollout bringing up a new tunnel.
+        if (server := self._pick()) is not None:
             model_secret, state_secret = server.register(session)
+        else:
+            # Register under the lock so concurrent grows see each other's load.
+            async with self._lock:
+                server = await self._server()
+                model_secret, state_secret = server.register(session)
         try:
             yield server.base_url, model_secret, state_secret
         finally:

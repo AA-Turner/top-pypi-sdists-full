@@ -145,7 +145,15 @@ def _save_whole_issue(issue_id: str, output: Any) -> None:
         )
 
 
+def _records_whole_issues() -> bool:
+    return service_calls.records_part(
+        LINEAR_INTEGRATION, service_calls.WHOLE_OBJECTS, True
+    )
+
+
 def _capture_whole_issues(ids: list[str], fetch: Any) -> None:
+    if not _records_whole_issues():
+        return
     for issue_id in ids:
         _save_whole_issue(
             issue_id,
@@ -296,6 +304,8 @@ def _patched_httpx_send(original: Any, module: Any) -> Any:
 
 
 async def _capture_whole_issues_async(ids: list[str], fetch: Any) -> None:
+    if not _records_whole_issues():
+        return
     for issue_id in ids:
         if not whole_objects.claim(ISSUE, issue_id):
             continue

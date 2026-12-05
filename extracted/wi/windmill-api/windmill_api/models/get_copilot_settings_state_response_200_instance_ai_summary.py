@@ -31,6 +31,7 @@ class GetCopilotSettingsStateResponse200InstanceAiSummary:
         default_model (Union[Unset, GetCopilotSettingsStateResponse200InstanceAiSummaryDefaultModel]):
         metadata_model (Union[Unset, GetCopilotSettingsStateResponse200InstanceAiSummaryMetadataModel]):
         code_completion_model (Union[Unset, GetCopilotSettingsStateResponse200InstanceAiSummaryCodeCompletionModel]):
+        workspace_models_in_flows_disabled (Union[Unset, bool]):
     """
 
     providers: List["GetCopilotSettingsStateResponse200InstanceAiSummaryProvidersItem"]
@@ -39,6 +40,7 @@ class GetCopilotSettingsStateResponse200InstanceAiSummary:
     code_completion_model: Union[
         Unset, "GetCopilotSettingsStateResponse200InstanceAiSummaryCodeCompletionModel"
     ] = UNSET
+    workspace_models_in_flows_disabled: Union[Unset, bool] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -60,6 +62,8 @@ class GetCopilotSettingsStateResponse200InstanceAiSummary:
         if not isinstance(self.code_completion_model, Unset):
             code_completion_model = self.code_completion_model.to_dict()
 
+        workspace_models_in_flows_disabled = self.workspace_models_in_flows_disabled
+
         field_dict: Dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -73,6 +77,8 @@ class GetCopilotSettingsStateResponse200InstanceAiSummary:
             field_dict["metadata_model"] = metadata_model
         if code_completion_model is not UNSET:
             field_dict["code_completion_model"] = code_completion_model
+        if workspace_models_in_flows_disabled is not UNSET:
+            field_dict["workspace_models_in_flows_disabled"] = workspace_models_in_flows_disabled
 
         return field_dict
 
@@ -124,11 +130,14 @@ class GetCopilotSettingsStateResponse200InstanceAiSummary:
                 _code_completion_model
             )
 
+        workspace_models_in_flows_disabled = d.pop("workspace_models_in_flows_disabled", UNSET)
+
         get_copilot_settings_state_response_200_instance_ai_summary = cls(
             providers=providers,
             default_model=default_model,
             metadata_model=metadata_model,
             code_completion_model=code_completion_model,
+            workspace_models_in_flows_disabled=workspace_models_in_flows_disabled,
         )
 
         get_copilot_settings_state_response_200_instance_ai_summary.additional_properties = d

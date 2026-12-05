@@ -269,6 +269,7 @@ class ModerationRestClient(AsyncBaseClient):
     @telemetry.operation_name("getstream.api.moderation.query_appeals")
     async def query_appeals(
         self,
+        include_count: Optional[bool] = None,
         limit: Optional[int] = None,
         next: Optional[str] = None,
         prev: Optional[str] = None,
@@ -278,6 +279,7 @@ class ModerationRestClient(AsyncBaseClient):
         user: Optional[UserRequest] = None,
     ) -> StreamResponse[QueryAppealsResponse]:
         json = QueryAppealsRequest(
+            include_count=include_count,
             limit=limit,
             next=next,
             prev=prev,
@@ -327,8 +329,10 @@ class ModerationRestClient(AsyncBaseClient):
         ban_from_future_channels: Optional[bool] = None,
         banned_by_id: Optional[str] = None,
         channel_cid: Optional[str] = None,
+        channel_type: Optional[str] = None,
         delete_messages: Optional[str] = None,
         delete_reactions: Optional[bool] = None,
+        feed_fid: Optional[str] = None,
         ip_ban: Optional[bool] = None,
         reason: Optional[str] = None,
         shadow: Optional[bool] = None,
@@ -340,8 +344,10 @@ class ModerationRestClient(AsyncBaseClient):
             ban_from_future_channels=ban_from_future_channels,
             banned_by_id=banned_by_id,
             channel_cid=channel_cid,
+            channel_type=channel_type,
             delete_messages=delete_messages,
             delete_reactions=delete_reactions,
+            feed_fid=feed_fid,
             ip_ban=ip_ban,
             reason=reason,
             shadow=shadow,
@@ -1332,6 +1338,8 @@ class ModerationRestClient(AsyncBaseClient):
         channel_cid: Optional[str] = None,
         created_by: Optional[str] = None,
         remove_future_channels_ban: Optional[bool] = None,
+        channel_type: Optional[str] = None,
+        feed_fid: Optional[str] = None,
         unbanned_by_id: Optional[str] = None,
         unbanned_by: Optional[UserRequest] = None,
     ) -> StreamResponse[UnbanResponse]:
@@ -1341,6 +1349,8 @@ class ModerationRestClient(AsyncBaseClient):
                 "channel_cid": channel_cid,
                 "created_by": created_by,
                 "remove_future_channels_ban": remove_future_channels_ban,
+                "channel_type": channel_type,
+                "feed_fid": feed_fid,
             }
         )
         json = UnbanRequest(

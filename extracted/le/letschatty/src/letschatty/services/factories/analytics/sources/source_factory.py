@@ -4,7 +4,7 @@ import logging
 
 from letschatty.models.company.empresa import EmpresaModel
 
-from .....models.analytics.sources import GoogleAdUtmSource, PureAdUtmSource, SourceBase, WhatsAppDefaultSource, TopicDefaultSource, PureAd, Source, TemplateSource, OtherSource, ContactImportSource, CoexistenceEchoSource, MetaPostSource, MetaAdInferredSource, InstagramOrganicSource, InstagramBusinessEchoSource
+from .....models.analytics.sources import GoogleAdUtmSource, PureAdUtmSource, SourceBase, WhatsAppDefaultSource, TopicDefaultSource, PureAd, Source, TemplateSource, OtherSource, ContactImportSource, CoexistenceEchoSource, MetaPostSource, MetaAdInferredSource
 from .....models.analytics.sources.topic_default_source import TOPIC_DEFAULT_SOURCE_DESCRIPTION
 from .....models.company.assets.ai_agents_v2.chatty_ai_agent_config_for_automation import ChattyAIConfigForAutomation
 from .....models.company.assets.ai_agents_v2.chatty_ai_agent_config_for_automation import ChattyAIMode
@@ -64,26 +64,6 @@ class SourceFactory:
     @staticmethod
     def create_meta_ad_inferred_source(company_id: str, account_id: Optional[str]) -> MetaAdInferredSource:
         return MetaAdInferredSource(
-            company_id=company_id,
-            account_id=account_id,
-            created_at=datetime.now(ZoneInfo("UTC")),
-            updated_at=datetime.now(ZoneInfo("UTC")),
-            )
-
-    @staticmethod
-    def create_instagram_organic_source(company_id: str, account_id: str) -> InstagramOrganicSource:
-        """The organic source of an Instagram account: always that account's (one per account)."""
-        return InstagramOrganicSource(
-            company_id=company_id,
-            account_id=account_id,
-            created_at=datetime.now(ZoneInfo("UTC")),
-            updated_at=datetime.now(ZoneInfo("UTC")),
-            )
-
-    @staticmethod
-    def create_instagram_business_echo_source(company_id: str, account_id: str) -> InstagramBusinessEchoSource:
-        """The source of a chat the business started from the Instagram app (one per account)."""
-        return InstagramBusinessEchoSource(
             company_id=company_id,
             account_id=account_id,
             created_at=datetime.now(ZoneInfo("UTC")),

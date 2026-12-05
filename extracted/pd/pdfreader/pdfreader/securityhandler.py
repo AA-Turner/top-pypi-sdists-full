@@ -8,14 +8,68 @@ from hashlib import md5
 from Crypto.Cipher import ARC4, AES
 from Crypto.Hash import SHA256
 
+from .exceptions import (
+    EncryptionException,
+    InvalidEncryptionObjectError,
+    InvalidPasswordError,
+    UnsupportedEncryptionError,
+)
 from .types.native import HexString, Stream, String
 
 
+def _strip_pkcs7(data):
+    """ Removes PKCS#7 padding (ISO 32000-1, 7.6.2) from AES-CBC decrypted data.
+
+        Data is left unchanged when the padding is not valid, so slightly broken files keep working.
+    """
+    if data and len(data) % 16 == 0:
+        n = bytearray(data[-1:])[0]
+        if 1 <= n <= 16 and data[-n:] == data[-1:] * n:
+            return data[:-n]
+    return data
+
+
+def normalize_password(password):
+    """ Returns the password as bytes, the form the PDF algorithms work on.
+
+        ``str`` is encoded as UTF-8, ``bytes`` is used as is and ``None`` means no password.
+        Any other type raises :class:`TypeError`; a ``str`` that cannot be encoded raises :class:`ValueError`.
+    """
+    if password is None:
+        return b''
+    if isinstance(password, bytes):
+        return password
+    if isinstance(password, str):
+        try:
+            return password.encode('utf-8')
+        except UnicodeEncodeError as error:
+            raise ValueError(
+                "password cannot be encoded as UTF-8; pass it as bytes instead"
+            ) from error
+    raise TypeError(
+        "password must be str, bytes or None, not {}".format(type(password).__name__)
+    )
+
+
 def security_handler_factory(docid, encrypt, password=''):
-    version = encrypt.get('V', 0)
-    if version not in SECURITY_HANDLERS_BY_VERSION:
-        raise ValueError("Unsupported security handler version: {}".format(version))
-    return SECURITY_HANDLERS_BY_VERSION[version](docid, encrypt, password)
+    password = normalize_password(password)
+    try:
+        version = encrypt.get('V', 0)
+        if version not in SECURITY_HANDLERS_BY_VERSION:
+            raise UnsupportedEncryptionError(
+                "PDF encryption version {} is not supported.".format(version),
+                recovery_action="open the PDF with a supported encryption revision",
+            )
+        return SECURITY_HANDLERS_BY_VERSION[version](docid, encrypt, password)
+    except EncryptionException:
+        raise
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError, struct.error) as error:
+        # The password was normalized above, so these come from the dictionary
+        # itself (a missing /CF, a non-dictionary entry, a short /O or /U, ...).
+        raise EncryptionException(
+            "The PDF encryption dictionary is invalid.",
+            recovery_action="repair the encryption dictionary or use another PDF",
+        ) from error
 
 
 class StandardSecurityHandler(object):
@@ -39,14 +93,17 @@ class StandardSecurityHandler(object):
     def __init__(self, docid, encrypt, password=''):
         self.docid = bytes(bytearray.fromhex(docid[0]))
         self.encrypt = encrypt
-        self.password = password.encode("utf-8")
+        self.password = normalize_password(password)
         self.init()
         return
 
     def init(self):
         self.init_params()
         if self.r not in self.supported_revisions:
-            raise ValueError('Unsupported revision: param={}'.format(self.encrypt))
+            raise UnsupportedEncryptionError(
+                "PDF encryption revision {} is not supported.".format(self.r),
+                recovery_action="open the PDF with a supported encryption revision",
+            )
         self.init_key()
         return
 
@@ -67,7 +124,10 @@ class StandardSecurityHandler(object):
     def init_key(self):
         self.key = self.authenticate(self.password)
         if self.key is None:
-            raise ValueError("Incorrect password")
+            raise InvalidPasswordError(
+                "The PDF password is incorrect or access is not permitted.",
+                recovery_action="check the password and document permissions",
+            )
         return
 
     def is_printable(self):
@@ -161,16 +221,29 @@ class StandardSecurityHandler(object):
 
         :return:  :class:`~pdfreader.types.native.IndirectObject` containing decrypted data.
         """
-        if isinstance(obj.val, Stream):
-            obj.val.stream = self.decrypt_rc4(obj.num, obj.gen, obj.val.stream)
-            obj.val.dictionary["Length"] = len(obj.val.stream)
-        elif isinstance(obj.val, String):
-            obj = String(self.decrypt_rc4(obj.num, obj.gen, obj.val))
-        elif isinstance(obj.val, HexString):
-            # ToDo: clarify if we need to convert String to HexString here
-            obj = String(self.decrypt_rc4(obj.num, obj.gen, obj.val.to_bytes))
-        else:
-            raise TypeError("Can't decrypt object of type {}".format(type(obj.val)))
+        try:
+            if isinstance(obj.val, Stream):
+                obj.val.stream = self.decrypt_rc4(obj.num, obj.gen, obj.val.stream)
+                obj.val.dictionary["Length"] = len(obj.val.stream)
+            elif isinstance(obj.val, String):
+                obj = String(self.decrypt_rc4(obj.num, obj.gen, obj.val))
+            elif isinstance(obj.val, HexString):
+                # ToDo: clarify if we need to convert String to HexString here
+                obj = String(self.decrypt_rc4(obj.num, obj.gen, obj.val.to_bytes()))
+            else:
+                raise InvalidEncryptionObjectError(
+                    "Cannot decrypt the referenced PDF object.",
+                    object_ref=obj.id,
+                    recovery_action="inspect the referenced object's PDF type",
+                )
+        except EncryptionException:
+            raise
+        except (KeyError, TypeError, UnicodeError, ValueError, struct.error) as error:
+            raise InvalidEncryptionObjectError(
+                "Cannot decrypt the referenced PDF object.",
+                object_ref=obj.id,
+                recovery_action="inspect the referenced object's PDF type",
+            ) from error
         return obj
 
     def decrypt_rc4(self, num, gen, data):
@@ -209,13 +282,25 @@ class StandardSecurityHandlerV4(StandardSecurityHandler):
         for k, v in self.cf.items():
             f = self.get_cfm(v['CFM'])
             if f is None:
-                raise ValueError('Unknown crypt filter method: Encrypt=%r' % self.encrypt)
+                raise UnsupportedEncryptionError(
+                    "PDF crypt filter method {!r} is not supported.".format(v['CFM']),
+                    filter=k,
+                    recovery_action="open the PDF with a supported crypt filter",
+                )
             self.cfm[k] = f
         self.cfm['Identity'] = self.decrypt_identity
         if self.strf not in self.cfm:
-            raise ValueError('StrF {} not listed on CF'.format(self.strf))
+            raise UnsupportedEncryptionError(
+                "PDF string encryption filter {!r} is not available.".format(self.strf),
+                filter=self.strf,
+                recovery_action="repair the encryption dictionary or use another PDF",
+            )
         if self.stmf not in self.cfm:
-            raise ValueError('StmF {} not listed on CF'.format(self.stmf))
+            raise UnsupportedEncryptionError(
+                "PDF stream encryption filter {!r} is not available.".format(self.stmf),
+                filter=self.stmf,
+                recovery_action="repair the encryption dictionary or use another PDF",
+            )
 
     def get_cfm(self, name):
         res = None
@@ -233,21 +318,34 @@ class StandardSecurityHandlerV4(StandardSecurityHandler):
 
             :return:  :class:`~pdfreader.types.native.IndirectObject` containing decrypted data.
         """
-        if isinstance(obj.val, Stream):
-            if obj.val.Type != 'Metadata' or self.encrypt_metadata:
-                # metadata remains unchanged if EncryptMetadata is false
-                decryptor = self.cfm[self.stmf]
-                obj.val.stream = decryptor(obj.num, obj.gen, obj.val.stream)
-                obj.val.dictionary["Length"] = len(obj.val.stream)
-        elif isinstance(obj.val, String):
-            decryptor = self.cfm[self.strf]
-            obj = String(decryptor(obj.num, obj.gen, obj.val))
-        elif isinstance(obj.val, HexString):
-            # ToDo: clarify if we need to convert String to HexString here
-            decryptor = self.cfm[self.strf]
-            obj = String(decryptor(obj.num, obj.gen, obj.val.to_bytes))
-        else:
-            raise TypeError("Can't decrypt object of type {}".format(type(obj.val)))
+        try:
+            if isinstance(obj.val, Stream):
+                if obj.val.Type != 'Metadata' or self.encrypt_metadata:
+                    # metadata remains unchanged if EncryptMetadata is false
+                    decryptor = self.cfm[self.stmf]
+                    obj.val.stream = decryptor(obj.num, obj.gen, obj.val.stream)
+                    obj.val.dictionary["Length"] = len(obj.val.stream)
+            elif isinstance(obj.val, String):
+                decryptor = self.cfm[self.strf]
+                obj = String(decryptor(obj.num, obj.gen, obj.val))
+            elif isinstance(obj.val, HexString):
+                # ToDo: clarify if we need to convert String to HexString here
+                decryptor = self.cfm[self.strf]
+                obj = String(decryptor(obj.num, obj.gen, obj.val.to_bytes()))
+            else:
+                raise InvalidEncryptionObjectError(
+                    "Cannot decrypt the referenced PDF object.",
+                    object_ref=obj.id,
+                    recovery_action="inspect the referenced object's PDF type",
+                )
+        except EncryptionException:
+            raise
+        except (KeyError, TypeError, UnicodeError, ValueError, struct.error) as error:
+            raise InvalidEncryptionObjectError(
+                "Cannot decrypt the referenced PDF object.",
+                object_ref=obj.id,
+                recovery_action="inspect the referenced object's PDF type",
+            ) from error
         return obj
 
     def decrypt_identity(self, objid, genno, data):
@@ -257,7 +355,7 @@ class StandardSecurityHandlerV4(StandardSecurityHandler):
         key = self.key + struct.pack('<L', objid)[:3] + struct.pack('<L', genno)[:2] + b'sAlT'
         hash = md5(key)
         key = hash.digest()[:min(len(key), 16)]
-        return AES.new(key, mode=AES.MODE_CBC, IV=data[:16]).decrypt(data[16:])
+        return _strip_pkcs7(AES.new(key, mode=AES.MODE_CBC, IV=data[:16]).decrypt(data[16:]))
 
 
 class StandardSecurityHandlerV5(StandardSecurityHandlerV4):
@@ -321,7 +419,7 @@ class StandardSecurityHandlerV5(StandardSecurityHandlerV4):
         return super(StandardSecurityHandlerV5, self).decrypt(obj)
 
     def decrypt_aes256(self, objid, genno, data):
-        return AES.new(self.key, mode=AES.MODE_CBC, IV=data[:16]).decrypt(data[16:])
+        return _strip_pkcs7(AES.new(self.key, mode=AES.MODE_CBC, IV=data[:16]).decrypt(data[16:]))
 
 
 SECURITY_HANDLERS_BY_VERSION = {

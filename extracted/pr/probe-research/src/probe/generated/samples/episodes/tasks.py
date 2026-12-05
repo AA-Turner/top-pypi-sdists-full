@@ -61,3 +61,6 @@ class EpisodeTaskPage(BaseModel):
     next_cursor: str | None
     #: Set only when a search matches nothing at this step: the other steps where it matches a task name or key.
     other_steps: list[EpisodeStepCount] | None = None
+    #: Each scored step of this page's tasks and `selected_task`, as `episode-task-coverage` answers for them (a task
+    #: left out scored at none), so opening the tab skips that read. None when no built coverage was at hand: ask it.
+    scored_steps: dict[str, list[int]] | None = None

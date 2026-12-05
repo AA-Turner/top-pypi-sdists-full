@@ -14,7 +14,8 @@ A user who stays on an older release on purpose silences the warning with
 The check runs as an httpx response hook (:func:`event_hooks`) on every client
 the SDK builds, so no call site has to remember it. It compares against the
 installed ``cmpnd`` distribution and does nothing when ``cmpnd`` is not
-installed, because the floor is about ``cmpnd``.
+installed, because the floor is about ``cmpnd``. It also does nothing for a source
+tree, whose version ``0.0.0+source`` names no release.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ from collections.abc import Awaitable, Callable
 
 import httpx
 
-from . import process_local
+from . import process_local, sdk_release
 
 HEADER = "X-Cmpnd-Minimum-Client-Version"
 
@@ -83,8 +84,11 @@ def check_client_floor(response: httpx.Response) -> None:
     if not floor or os.environ.get(SILENCE_ENV) == "1":
         return
     mine = _installed_version()
+    if mine is None or not sdk_release.is_release(mine):
+        # A source tree reports 0.0.0+source. No release built it, so no upgrade fits it.
+        return
     floor_release = _release(floor)
-    mine_release = _release(mine) if mine else None
+    mine_release = _release(mine)
     if floor_release is None or mine_release is None or mine_release >= floor_release:
         return
     with _lock():

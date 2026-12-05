@@ -8,10 +8,9 @@ from adcp.types.base import AdcpResponse
 
 from typing import Annotated, Any, TypeAlias
 
-from adcp.types.base import WireDatetime
-from pydantic import ConfigDict, Field
+from adcp.types.base import NoExplicitNull, WireDatetime
+from pydantic import ConfigDict, Field, StringConstraints
 
-from ..core.version_envelope import AdcpVersionEnvelope
 from . import rights_terms as rights_terms_1
 from ..core import context as context_1
 from ..core import error as error_1
@@ -20,25 +19,25 @@ from ..core import generation_credential as generation_credential_1
 from ..core.protocol_envelope import ProtocolEnvelope
 
 
-class UpdateRightsResponse1(AdcpResponse, AdcpVersionEnvelope, ProtocolEnvelope):
+class UpdateRightsResponse1(AdcpResponse, ProtocolEnvelope):
     model_config = ConfigDict(extra='allow')
-    rights_id: str
+    rights_id: Annotated[str, StringConstraints(max_length=255)]
     terms: rights_terms_1.RightsTerms
     generation_credentials: list[generation_credential_1.GenerationCredential] = Field(
         default_factory=list
     )
     rights_constraint: Any | None = None
-    paused: bool | None = None
+    paused: Annotated[bool | None, NoExplicitNull] = None
     implementation_date: WireDatetime | None = None
-    context: context_1.ContextObject | None = None
-    ext: ext_1.ExtensionObject | None = None
+    context: Annotated[context_1.ContextObject | None, NoExplicitNull] = None
+    ext: Annotated[ext_1.ExtensionObject | None, NoExplicitNull] = None
 
 
-class UpdateRightsResponse2(AdcpResponse, AdcpVersionEnvelope, ProtocolEnvelope):
+class UpdateRightsResponse2(AdcpResponse, ProtocolEnvelope):
     model_config = ConfigDict(extra='allow')
-    errors: Annotated[list[error_1.Error], Field(min_length=1)]
-    context: context_1.ContextObject | None = None
-    ext: ext_1.ExtensionObject | None = None
+    errors: Annotated[list[error_1.Error], Field(min_length=1, max_length=100)]
+    context: Annotated[context_1.ContextObject | None, NoExplicitNull] = None
+    ext: Annotated[ext_1.ExtensionObject | None, NoExplicitNull] = None
 
 
 UpdateRightsResponse: TypeAlias = UpdateRightsResponse1 | UpdateRightsResponse2

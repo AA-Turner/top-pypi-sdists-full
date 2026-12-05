@@ -6,8 +6,10 @@ from __future__ import annotations
 
 import re
 from contextlib import ExitStack, nullcontext
+from dataclasses import dataclass
 from importlib.metadata import version
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
 import h5py
@@ -22,7 +24,8 @@ from zarr.storage import MemoryStore
 import anndata as ad
 from anndata._io.specs import _REGISTRY, IOSpec, get_spec
 from anndata._io.specs.registry import IORegistryError
-from anndata.compat import CSArray, CSMatrix, _read_attr
+from anndata.acc import A, AdAcc, MetaAcc
+from anndata.compat import CSArray, CSMatrix, DaskArray, _read_attr
 from anndata.experimental import read_elem_lazy
 from anndata.io import read_elem, write_elem
 from anndata.tests.helpers import (
@@ -38,7 +41,7 @@ from anndata.tests.helpers import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Callable, Generator
     from pathlib import Path
     from typing import Literal
 
@@ -49,7 +52,7 @@ PANDAS_3 = Version(version("pandas")) >= Version("3rc0")
 
 
 @pytest.fixture
-def exit_stack() -> Generator[ExitStack, None, None]:
+def exit_stack() -> Generator[ExitStack]:
     with ExitStack() as stack:
         yield stack
 
@@ -57,7 +60,8 @@ def exit_stack() -> Generator[ExitStack, None, None]:
 @pytest.fixture
 def store(
     diskfmt: Literal["h5ad", "zarr"], tmp_path: Path
-) -> Generator[h5py.Group | zarr.Group, None, None]:
+) -> Generator[h5py.Group | zarr.Group]:
+    store: h5py.Group | zarr.Group
     if diskfmt == "h5ad":
         file = h5py.File(tmp_path / "test.h5ad", "w")
         store = cast("h5py.Group", file["/"])
@@ -92,7 +96,7 @@ def create_dense_store(
     return store
 
 
-def create_sparse_store[G: (h5py.Group, zarr.Group)](
+def create_sparse_store[G: h5py.Group | zarr.Group](
     sparse_format: Literal["csc", "csr"], store: G, shape=DEFAULT_SHAPE
 ) -> G:
     """Returns a store
@@ -260,6 +264,113 @@ def test_io_spec_compressed_scalars(
     assert_equal(value, from_disk)
 
 
+@pytest.mark.parametrize(
+    "ref",
+    [
+        A.obsm["pca"][0],
+        A.obsm["pca"],
+        A.X[:, "gene-5"],
+        A.obs["ct"],
+        A.obs.index,
+        A.uns["a"]["b"],
+        A.obsm["df"].DF["c"],
+        A.uns["n"].AD.uns["m"].AD.obs["x"],
+        A.uns["n"].AD,
+    ],
+    ids=str,
+)
+def test_accessor_roundtrip(store: _GroupStorageType, ref: object) -> None:
+    """`anndata.acc` accessors round-trip via their `to_json` form."""
+    write_elem(store, "ref", ref, compat="0.14")
+    assert _read_attr(store["ref"].attrs, "encoding-type") == "accessor"
+    assert _read_attr(store["ref"].attrs, "accessor-project") == "anndata"
+    assert read_elem(store["ref"]) == ref
+
+
+@pytest.mark.parametrize(
+    "elem", [pd.DataFrame({"a": [1, 2]}), {"x": np.zeros(2)}], ids=["df", "dict"]
+)
+def test_write_child_into_indexed_warns(
+    store: _GroupStorageType, elem: pd.DataFrame | dict[str, np.ndarray]
+) -> None:
+    """Writing a child directly bypasses the names array, so readers ignore it."""
+    write_elem(store, "elem", elem, compat="0.14")
+    with pytest.warns(ad.WriteWarning, match=r"readers will ignore it"):
+        write_elem(cast("_GroupStorageType", store["elem"]), "new", np.ones(2))
+
+
+@dataclass(frozen=True)
+class ExtMetaAcc(MetaAcc):
+    """A third-party accessor that `A.to_json` would serialize lossily."""
+
+
+@dataclass(frozen=True)
+class ExtAcc(AdAcc):
+    meta_cls: type[MetaAcc] = ExtMetaAcc
+
+    def to_json(self, ref):
+        if isinstance(ref, ExtMetaAcc):  # whole `obs`/`var`, unlike `A`
+            return ["ext", ref.dim]
+        return ["ext", *super().to_json(ref)]
+
+    def from_json(self, data, *, vec=None):
+        assert data[0] == "ext"
+        if len(data) == 2 and data[1] in {"obs", "var"}:
+            return getattr(self, data[1])
+        return super().from_json(data[1:], vec=vec)
+
+
+@pytest.fixture
+def registered_acc(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> AdAcc:
+    """Pretend that the project `ext` defining `ExtMetaAcc` registered an `AdAcc`.
+
+    Override `adacc` (default: `ExtAcc()`) or the project name `dist` via indirect parametrization.
+    """
+    from anndata.acc import _entry_points
+
+    params = getattr(request, "param", {})
+    adacc = cast("AdAcc", params.get("adacc", ExtAcc()))
+    ep = SimpleNamespace(name="ext", module=ExtMetaAcc.__module__, load=lambda: adacc)
+    dist = params.get("dist", "ext")
+    monkeypatch.setattr(_entry_points, "_entry_points", lambda: [(ep, dist)])
+    return adacc
+
+
+# `obs` has no writer of its own, so like mudata’s `ModMapAcc`, it dispatches via `RefAcc`
+@pytest.mark.parametrize(
+    "get_ref", [lambda a: a.obs["ct"], lambda a: a.obs], ids=["AdRef", "RefAcc"]
+)
+def test_accessor_ext_roundtrip(
+    store: _GroupStorageType, registered_acc: AdAcc, get_ref: Callable[[AdAcc], object]
+) -> None:
+    ref = get_ref(registered_acc)
+    write_elem(store, "ref", ref, compat="0.14")
+    assert _read_attr(store["ref"].attrs, "accessor-project") == "ext"
+    assert read_elem(store["ref"]) == ref
+
+
+def test_accessor_ext_unregistered(store: _GroupStorageType) -> None:
+    with pytest.raises(TypeError, match=r"no 'anndata\.acc' entry point"):
+        write_elem(store, "ref", ExtAcc().obs["ct"], compat="0.14")
+
+
+@pytest.mark.parametrize("registered_acc", [dict(adacc=A)], indirect=True)
+@pytest.mark.usefixtures("registered_acc")
+def test_accessor_ext_lossy(store: _GroupStorageType) -> None:
+    """A project whose `AdAcc` drops information (here: the subclass) can’t write."""
+    with pytest.raises(TypeError, match=r"lossily"):
+        write_elem(store, "ref", ExtAcc().obs["ct"], compat="0.14")
+
+
+@pytest.mark.parametrize("registered_acc", [dict(dist="other")], indirect=True)
+def test_accessor_ext_misnamed(store: _GroupStorageType, registered_acc: AdAcc) -> None:
+    """Entry points must be named after their project."""
+    with pytest.raises(ValueError, match=r"named after the project.*'other'"):
+        write_elem(store, "ref", registered_acc.obs["ct"], compat="0.14")
+
+
 # Can't instantiate cupy types at the top level, so converting them within the test
 @pytest.mark.gpu
 @pytest.mark.parametrize(
@@ -292,6 +403,9 @@ def test_io_spec_cupy(store, value, encoding_type, as_dask):
     from_disk = as_cupy(read_elem(store[key]))
     assert_equal(value, from_disk)
     assert get_spec(store[key]) == _REGISTRY.get_spec(value)
+    if as_dask and isinstance(store, zarr.Group):
+        with zarr.config.set({"ndbuffer": "zarr.buffer.gpu.NDBuffer"}):
+            assert type(read_elem_lazy(store[key])._meta) is type(from_disk)
 
 
 def test_dask_write_sparse(sparse_format, store):
@@ -351,13 +465,20 @@ def test_read_lazy_subsets_nd_dask(
     arr_store = create_dense_store(store, shape=DEFAULT_SHAPE[:n_dims])
     X_dask_from_disk = read_elem_lazy(arr_store["X"], chunks=chunks)
     X_from_disk = read_elem(arr_store["X"])
+    assert isinstance(X_from_disk, np.ndarray)
+    assert isinstance(X_dask_from_disk, DaskArray)
     assert_equal(X_from_disk, X_dask_from_disk)
 
     random_int_indices = np.random.randint(0, SIZE, (SIZE // 10,))
     random_int_indices.sort()
     random_bool_mask = np.random.randn(SIZE) > 0
     index_slice = slice(0, SIZE // 10)
-    for index in [random_int_indices, index_slice, random_bool_mask]:
+    indices: list[np.ndarray | slice] = [
+        random_int_indices,
+        index_slice,
+        random_bool_mask,
+    ]
+    for index in indices:
         assert_equal(X_from_disk[index], X_dask_from_disk[index])
 
 
@@ -383,6 +504,7 @@ def test_undersized_shape_to_default(store: h5py.Group | zarr.Group) -> None:
     shape = (1000, 50)
     arr_store = create_dense_store(store, shape=shape)
     X_dask_from_disk = read_elem_lazy(arr_store["X"])
+    assert isinstance(X_dask_from_disk, DaskArray)
     assert all(c <= s for c, s in zip(X_dask_from_disk.chunksize, shape, strict=True))
     assert X_dask_from_disk.shape == shape
 
@@ -417,6 +539,7 @@ def test_read_lazy_2d_chunk_kwargs(
     else:
         arr_store = create_sparse_store(arr_type, store)
         X_dask_from_disk = read_elem_lazy(arr_store["X"], chunks=chunks)
+    assert isinstance(X_dask_from_disk, DaskArray)
     assert X_dask_from_disk.chunksize == expected_chunksize
     X_from_disk = read_elem(arr_store["X"])
     assert_equal(X_from_disk, X_dask_from_disk)
@@ -450,6 +573,49 @@ def test_write_indptr_dtype_override(store, sparse_format):
     assert store["X/indptr"].dtype == np.int64
     assert X.indptr.dtype == np.int32
     np.testing.assert_array_equal(store["X/indptr"][...], X.indptr)
+
+
+@pytest.fixture(params=["indices-data", "shape"])
+def bad_sparray(request: pytest.FixtureRequest):
+    m = sparse.random_array((100, 100), format="csr", density=0.1)
+    match request.param:
+        case "indices-data":
+            m.indices = np.zeros(len(m.indices) * 2, dtype=m.indices.dtype)
+        case "shape":
+            m._shape = (10**11, m.shape[1])  # type: ignore[attr-defined]
+        case _:
+            pytest.fail(f"Unknown matrix type: {request.param}")
+    return m
+
+
+def test_write_bad_sparray(
+    diskfmt_store: Path | MemoryStore, bad_sparray: sparse.csr_array
+) -> None:
+    f = open_store(diskfmt_store)
+
+    with pytest.raises(
+        ValueError, match=r"index pointer size|should have the same size"
+    ):
+        ad.io.write_elem(f, "mtx", bad_sparray)
+
+
+def test_read_bad_sparray(
+    diskfmt_store: Path | MemoryStore, bad_sparray: sparse.csr_array
+) -> None:
+    f = open_store(diskfmt_store)
+    x = f.create_group("mtx")
+    x.attrs["encoding-type"] = "csr_matrix"
+    x.attrs["encoding-version"] = "0.1.0"
+    x.attrs["shape"] = bad_sparray.shape
+    c = x.create_dataset if isinstance(x, h5py.Group) else x.create_array
+    c("data", data=bad_sparray.data)
+    c("indices", data=bad_sparray.indices)
+    c("indptr", data=bad_sparray.indptr)
+
+    with pytest.raises(
+        ValueError, match=r"index pointer size|should have the same size"
+    ):
+        ad.io.read_elem(f["mtx"])
 
 
 @pytest.mark.parametrize(
@@ -542,9 +708,12 @@ def test_write_indices_min(
     with ad.settings.override(write_csr_csc_indices_with_min_possible_dtype=True):
         write_elem(store, "X", X)
 
-    assert store["X/indices"].dtype == expected_dtype
+    indices = store["X/indices"]
+    assert isinstance(indices, h5py.Dataset | zarr.Array)
+    assert indices.dtype == expected_dtype
     with ad.settings.override(use_sparse_array_on_read=True):
         result = read_elem(store["X"])
+    assert isinstance(result, CSArray)
     assert_equal(result.data, X.data)
     assert_equal(result.indices, X.indices)
     assert_equal(result.indptr, X.indptr)
@@ -577,7 +746,7 @@ def test_write_anndata_to_root(store):
     write_elem(store, "/", adata)
     # TODO: see https://github.com/zarr-developers/zarr-python/issues/2716
     if isinstance(store, zarr.Group):
-        store = zarr.open(store.store)
+        store = zarr.open_group(store.store)
     from_disk = read_elem(store)
 
     assert _read_attr(store.attrs, "encoding-type") == "anndata"
@@ -622,6 +791,9 @@ def test_write_io_error(store, obj):
 
 
 PAT_IMPLICIT = r"allow_write_nullable_strings.*None.*future\.infer_string.*False"
+ALWAYS_INFER_STRING = pytest.mark.skipif(
+    PANDAS_3, reason="Can’t disable `future.infer_string` in pandas 3+."
+)
 
 
 @pytest.mark.parametrize(
@@ -636,6 +808,7 @@ PAT_IMPLICIT = r"allow_write_nullable_strings.*None.*future\.infer_string.*False
                 (ValueError, r"missing values.*allow_write_nullable_strings.*False"),
                 "string-array",
                 id=f"off-explicit-{int(pd_ignored)}",
+                marks=() if pd_ignored else ALWAYS_INFER_STRING,
             )
             for pd_ignored in [False, True]
         ),
@@ -646,10 +819,17 @@ PAT_IMPLICIT = r"allow_write_nullable_strings.*None.*future\.infer_string.*False
             (RuntimeError, PAT_IMPLICIT),
             (RuntimeError, PAT_IMPLICIT),
             id="off-implicit",
+            marks=ALWAYS_INFER_STRING,
         ),
         # when enabled, we expect arrays to be written in the nullable format
         pytest.param(None, True, *(["nullable-string-array"] * 2), id="on-implicit"),
-        pytest.param(True, False, *(["nullable-string-array"] * 2), id="on-explicit-0"),
+        pytest.param(
+            True,
+            False,
+            *(["nullable-string-array"] * 2),
+            id="on-explicit-0",
+            marks=ALWAYS_INFER_STRING,
+        ),
         pytest.param(True, True, *(["nullable-string-array"] * 2), id="on-explicit-1"),
     ],
 )
@@ -666,7 +846,11 @@ def test_write_nullable_string(
     expected = expected_missing if missing else expected_no_missing
     with (
         ad.settings.override(allow_write_nullable_strings=ad_setting),
-        pd.option_context("future.infer_string", pd_setting),
+        (  # `future.infer_string` defaults to True in pandas 3, and setting it is deprecated in pandas 3.1
+            nullcontext()
+            if PANDAS_3
+            else pd.option_context("future.infer_string", pd_setting)
+        ),
         (
             nullcontext()
             if isinstance(expected, str)
@@ -691,7 +875,7 @@ def test_categorical_order_type(store):
     assert read_elem(store["unordered"]).ordered is False
 
 
-def test_override_specification():
+def test_override_specification() -> None:
     """Test that trying to overwrite an existing encoding raises an error."""
     from copy import deepcopy
 
@@ -751,7 +935,7 @@ def test_write_to_root(store: _GroupStorageType, value):
     write_elem(store, "/", value)
     # See: https://github.com/zarr-developers/zarr-python/issues/2716
     if isinstance(store, zarr.Group):
-        store = zarr.open(store.store)
+        store = zarr.open_group(store.store)
     result = read_elem(store)
 
     assert_equal(result, value)
@@ -850,12 +1034,21 @@ def test_read_sparse_array(
     ad.settings.use_sparse_array_on_read = True
     mtx = ad.io.read_elem(f["mtx"])
     assert issubclass(type(mtx), CSArray)
+    assert type(cast("DaskArray", read_elem_lazy(f["mtx"]))._meta) is type(mtx)
 
 
 @pytest.mark.parametrize(
     ("chunks", "expected_chunks"),
-    [((1,), (1,)), ((-1,), (120,)), (None, (25,))],
-    ids=["small", "minus_one_uses_full", "none_uses_ondisk_chunking"],
+    [
+        ((1,), lambda s: (1,)),
+        ((-1,), lambda s: (120,)),
+        (None, lambda s: s.chunks if isinstance(s, h5py.Dataset) else s.shards),
+    ],
+    ids=[
+        "small",
+        "minus_one_uses_full",
+        "none_uses_ondisk_sharding_if_zarr_else_chunks",
+    ],
 )
 @pytest.mark.parametrize(
     "arr", [np.arange(120), np.array(["a"] * 120)], ids=["numeric", "string"]
@@ -864,32 +1057,35 @@ def test_chunking_1d_array(
     store: h5py.Group | zarr.Group,
     arr: np.ndarray,
     chunks: tuple[int] | None,
-    expected_chunks: tuple[int],
+    expected_chunks: Callable[[h5py.Dataset | zarr.Array], tuple[int]],
 ):
     write_elem(store, "foo", arr, dataset_kwargs={"chunks": (25,)})
-    arr = read_elem_lazy(store["foo"], chunks=chunks)
-    assert arr.chunksize == expected_chunks
+    lazy_arr = read_elem_lazy(store["foo"], chunks=chunks)
+    assert isinstance(lazy_arr, DaskArray)
+    assert lazy_arr.chunksize == expected_chunks(
+        cast("h5py.Dataset | zarr.Array", store["foo"])
+    )
 
 
 @pytest.mark.parametrize(
     ("chunks", "expected_chunks"),
     [
-        ((1, 50), (1, 50)),
-        ((10, -1), (10, 50)),
-        ((10, None), (10, 50)),
-        (None, (25, 25)),
+        ((1, 50), lambda s: (1, 50)),
+        ((10, -1), lambda s: (10, 50)),
+        ((10, None), lambda s: (10, 50)),
+        (None, lambda s: s.chunks if isinstance(s, h5py.Dataset) else s.shards),
     ],
     ids=[
         "small",
         "minus_one_uses_full",
         "none_on_axis_uses_full",
-        "none_uses_ondisk_chunking",
+        "none_uses_ondisk_sharding_if_zarr_else_chunks",
     ],
 )
 def test_chunking_2d_array(
     store: h5py.Group | zarr.Group,
     chunks: tuple[int] | None,
-    expected_chunks: tuple[int],
+    expected_chunks: Callable[[h5py.Dataset | zarr.Array], tuple[int, int]],
 ):
     write_elem(
         store,
@@ -898,7 +1094,10 @@ def test_chunking_2d_array(
         dataset_kwargs={"chunks": (25, 25)},
     )
     arr = read_elem_lazy(store["foo"], chunks=chunks)
-    assert arr.chunksize == expected_chunks
+    assert isinstance(arr, DaskArray)
+    assert arr.chunksize == expected_chunks(
+        cast("h5py.Dataset | zarr.Array", store["foo"])
+    )
 
 
 @pytest.mark.parametrize(
@@ -918,17 +1117,18 @@ def test_h5_unchunked(
             np.arange(shape[0] * shape[1]).reshape(shape),
         )
         arr = read_elem_lazy(f["foo"])
+    assert isinstance(arr, DaskArray)
     assert arr.chunksize == expected_chunks
 
 
 @pytest.mark.zarr_io
-def test_write_auto_sharded():
+def test_write_auto_sharded() -> None:
     store = MemoryStore()
     adata = gen_adata((100, 10), **GEN_ADATA_NO_XARRAY_ARGS)
     with ad.settings.override(auto_shard_zarr_v3=True):
         adata.write_zarr(store)
 
-    check_all_sharded(zarr.open(store))
+    check_all_sharded(zarr.open_group(store))
 
 
 @pytest.mark.zarr_io
@@ -936,21 +1136,24 @@ def test_write_auto_sharded():
     Version(version("zarr")) < Version("3.1.4"),
     reason="autosharding with chosen size was not available",
 )
-def test_write_auto_sharded_size():
-    z = zarr.open(MemoryStore())
+def test_write_auto_sharded_size() -> None:
+    z = zarr.open_group(MemoryStore())
     ad.io.write_elem(z, "two_shards", np.arange(101), dataset_kwargs={"chunks": (7,)})
+    two_shards = z["two_shards"]
+    assert isinstance(two_shards, zarr.Array)
+    assert two_shards.shards is not None
     # i.e., there are at most two shards since one shard will contain two chunks,
     # and the other the last elements, since the target size is 1GB uncompressed.
-    assert (z["two_shards"].shape[0] / z["two_shards"].shards[0]) < 2
+    assert (two_shards.shape[0] / two_shards.shards[0]) < 2
 
 
 @pytest.mark.zarr_io
-def test_write_shards_by_default():
+def test_write_shards_by_default() -> None:
     store = MemoryStore()
     adata = gen_adata((100, 10), **GEN_ADATA_NO_XARRAY_ARGS)
     ad.settings.reset("auto_shard_zarr_v3")
     adata.write_zarr(store)
-    check_all_sharded(zarr.open(store))
+    check_all_sharded(zarr.open_group(store))
 
 
 @pytest.mark.zarr_io
@@ -958,19 +1161,21 @@ def test_write_shards_by_default():
     Version(version("zarr")) < Version("3.1.4"),
     reason="autosharding with chosen size was not available",
 )
-def test_write_auto_sharded_size_sparse():
-    z = zarr.open(MemoryStore())
+def test_write_auto_sharded_size_sparse() -> None:
+    z = zarr.open_group(MemoryStore())
     mat = sparse.random(
         1000, 1000, density=0.5, format="csr", random_state=np.random.default_rng(42)
     )
     ad.io.write_elem(z, "two_shards_per_sub_element", mat)
+    group = z["two_shards_per_sub_element"]
+    assert isinstance(group, zarr.Group)
     # i.e., there are at most two shards since one shard will contain two chunks,
     # and the other the last elements, since the target size is 1GB uncompressed.
     for sub_element in ["indices", "data", "indptr"]:
-        assert (
-            z["two_shards_per_sub_element"][sub_element].shape[0]
-            / z["two_shards_per_sub_element"][sub_element].shards[0]
-        ) < 2, sub_element
+        arr = group[sub_element]
+        assert isinstance(arr, zarr.Array)
+        assert arr.shards is not None
+        assert (arr.shape[0] / arr.shards[0]) < 2, sub_element
 
 
 @pytest.mark.zarr_io
@@ -980,8 +1185,12 @@ def test_write_auto_sharded_does_not_override():
         100, 100, density=0.1, format="csr", random_state=np.random.default_rng(42)
     )
     ad.io.write_elem(z, "X_default", X)
-    shards_default = z["X_default"]["indices"].shards
-    new_shards = shards_default[0] // 2
+    x_default = z["X_default"]
+    assert isinstance(x_default, zarr.Group)
+    indices_default = x_default["indices"]
+    assert isinstance(indices_default, zarr.Array)
+    assert indices_default.shards is not None
+    new_shards = indices_default.shards[0] // 2
     new_shards = int(new_shards - new_shards % 2)
     ad.io.write_elem(
         z,
@@ -993,7 +1202,25 @@ def test_write_auto_sharded_does_not_override():
         },
     )
 
-    def visitor(key: str, array: zarr.Array):
+    def visitor(key: str, array: zarr.Group | zarr.Array) -> None:
+        assert isinstance(array, zarr.Array)
         assert array.shards == (new_shards,)
 
-    visititems_zarr(z["X_manually_set"], visitor)
+    x_manually_set = z["X_manually_set"]
+    assert isinstance(x_manually_set, zarr.Group)
+    visititems_zarr(x_manually_set, visitor)
+
+
+@pytest.mark.parametrize("col", ["new", "a"], ids=["append", "overwrite"])
+def test_write_dataframe_column_updates_order(
+    store: _GroupStorageType, col: str
+) -> None:
+    df = pd.DataFrame({"a": [1, 2], "b": ["x", "y"]}, index=["c0", "c1"])
+    write_elem(store, "df", df)
+    group = cast("_GroupStorageType", store["df"])
+    write_elem(group, col, np.array([3, 4]))
+    expected = df.assign(**{col: [3, 4]})
+    assert list(cast("list[str]", group.attrs["column-order"])) == list(
+        expected.columns
+    )
+    pd.testing.assert_frame_equal(cast("pd.DataFrame", read_elem(group)), expected)

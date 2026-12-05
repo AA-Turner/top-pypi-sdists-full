@@ -15450,6 +15450,7 @@ class PnpmWorkspaceYaml(
         force_legacy_deploy: typing.Optional[builtins.bool] = None,
         frozen_lockfile: typing.Optional[builtins.bool] = None,
         frozen_store: typing.Optional[builtins.bool] = None,
+        gh_release_tools: typing.Optional[typing.Mapping[builtins.str, typing.Union["PnpmWorkspaceYamlSchemaGhReleaseTools", typing.Dict[builtins.str, typing.Any]]]] = None,
         git_branch_lockfile: typing.Optional[builtins.bool] = None,
         git_checks: typing.Optional[builtins.bool] = None,
         git_shallow_hosts: typing.Optional[typing.Sequence[builtins.str]] = None,
@@ -15657,6 +15658,7 @@ class PnpmWorkspaceYaml(
         :param force_legacy_deploy: (experimental) By default, pnpm deploy will try creating a dedicated lockfile from a shared lockfile for deployment. If this setting is set to true, the legacy deploy behavior will be used.
         :param frozen_lockfile: (experimental) When true, installation fails if the lockfile is missing or needs to be updated.
         :param frozen_store: (experimental) Makes pnpm install work against a read-only package store (such as a Nix store or OCI image layer). When enabled, pnpm opens the store's SQLite database in immutable mode and never writes to the store. Works best together with --offline and --frozen-lockfile; incompatible with --force. Added in pnpm v11.7.0.
+        :param gh_release_tools: (experimental) Describes the releases of a repository that a gh-release: tool is installed from. Use it when pnpm picks the wrong asset or command, or cannot pick one. Each key is the / of the specifier. pnpm ignores this setting in the global configuration file; set it in pnpm-workspace.yaml. Added in pnpm v12.27.0.
         :param git_branch_lockfile: (experimental) When set to true, the generated lockfile name after installation will be named based on the current branch name to completely avoid merge conflicts.
         :param git_checks: (experimental) Check if current branch is your publish branch, clean, and up-to-date with remote.
         :param git_shallow_hosts: (experimental) When fetching dependencies that are Git repositories, if the host is listed in this setting, pnpm will use shallow cloning to fetch only the needed commit, not all the history.
@@ -15696,7 +15698,7 @@ class PnpmWorkspaceYaml(
         :param max_tarball_unpacked_size: (experimental) Caps the total number of bytes the files of one package may unpack to. Added in pnpm v12.15.0.
         :param merge_git_branch_lockfiles_branch_pattern: (experimental) This configuration matches the current branch name to determine whether to merge all git branch lockfile files.
         :param minimum_release_age: (experimental) minimumReleaseAge defines the minimum number of minutes that must pass after a version is published before pnpm will install it. This applies to all dependencies, including transitive ones. The age is counted back from referenceTime when that setting is set.
-        :param minimum_release_age_exclude: (experimental) If you set ``minimumReleaseAge`` but need certain dependencies to always install the newest version immediately, you can list them under ``minimumReleaseAgeExclude``. The exclusion works by ``package name`` and applies to all versions of that package.
+        :param minimum_release_age_exclude: (experimental) If you set ``minimumReleaseAge`` but need certain dependencies to always install the newest version immediately, you can list them under ``minimumReleaseAgeExclude``. A bare name or name pattern (@myorg/*) applies to all versions of the package. Versioned entries (name@1.2.3, or a disjunction name@4.47.0 || 5.102.1) exempt specific versions, and since pnpm v12.26.0 a scoped name pattern with an exact version (@myorg/tool-*@1.2.3) exempts matching packages only at that version.
         :param minimum_release_age_exclude_prune: (experimental) When set to true, pnpm add, pnpm update, and pnpm remove prune the entries of minimumReleaseAgeExclude in pnpm-workspace.yaml that the freshly written lockfile no longer resolves: a version that is gone is dropped (an entry is removed once none of its versions remain), and an entry for a package that is no longer in the lockfile is removed too. Name patterns (@myorg/*) are always kept.
         :param minimum_release_age_ignore_missing_time: (experimental) When ``true``, pnpm skips the ``minimumReleaseAge`` check for a package whose registry metadata does not include the time field (some private registries and mirrors omit it). Set to ``false`` to fail resolution in that case instead of installing the package.
         :param minimum_release_age_strict: (experimental) Controls how pnpm behaves when no version of a dependency satisfies the minimumReleaseAge constraint within the requested range. https://pnpm.io/settings#minimumreleaseagestrict
@@ -15775,7 +15777,7 @@ class PnpmWorkspaceYaml(
         :param strict_peer_dependencies: (experimental) If this is enabled, commands will fail if there is a missing or invalid peer dependency in the tree.
         :param strict_ssl: (experimental) Whether or not to do SSL key validation when making requests to the registry via HTTPS.
         :param strict_store_pkg_content_check: (experimental) Some registries allow the exact same content to be published under different package names and/or versions.
-        :param supported_architectures: (experimental) Specifies architectures for which you'd like to install optional dependencies, even if they don't match the architecture of the system running the install. Either a mapping of os, cpu, and libc lists, or a list of exact platform tags to prepare.
+        :param supported_architectures: (experimental) Specifies architectures for which you'd like to install optional dependencies, even if they don't match the architecture of the system running the install. Either a mapping of os, cpu, and libc lists, or a list of exact platform tags to prepare. Since pnpm v12.26.0, the object form also accepts resolve, fetch, and required lists of platform tags, for a lockfile that covers more platforms than each machine downloads.
         :param symlink: (experimental) When symlink is set to false, pnpm creates a virtual store directory without any symlinks. It is a useful setting together with nodeLinker=pnp.
         :param sync_injected_deps_after_scripts: (experimental) Injected workspace dependencies are collections of hardlinks, which don't add or remove the files when their sources change.
         :param tag: (experimental) If you pnpm add a package and you don't provide a specific version, then it will install the package at the version registered under the tag from this setting. Since pnpm v12.23.0, pnpm publish also reads it from pnpm-workspace.yaml, the global config.yaml, or PNPM_CONFIG_TAG when --tag is not passed.
@@ -15783,7 +15785,7 @@ class PnpmWorkspaceYaml(
         :param test_pattern: (experimental) Glob patterns of test files. When the changed files of a project all match them, the "changed since" filter leaves out the projects that depend on it.
         :param trust_lockfile: (experimental) A new trustLockfile setting controls whether pnpm install re-applies the ``minimumReleaseAge`` / ``trustPolicy: 'no-downgrade'`` checks to every entry in the loaded lockfile. When true, the install treats the lockfile as already-trusted and skips the verification pass — useful for closed-source projects where every commit comes from a trusted author. The default is false, so verification stays on by default.
         :param trust_policy: (experimental) When set to no-downgrade, pnpm will fail if a package's trust level has decreased compared to previous releases. For example, if a package was previously published by a trusted publisher but now only has provenance or no trust evidence, installation will fail. This helps prevent installing potentially compromised versions.
-        :param trust_policy_exclude: (experimental) You can now list one or more specific packages or versions that pnpm should allow to install, even if those packages don't satisfy the trust policy requirement.
+        :param trust_policy_exclude: (experimental) You can now list one or more specific packages or versions that pnpm should allow to install, even if those packages don't satisfy the trust policy requirement. Versioned name patterns follow the same rules as minimumReleaseAgeExclude; since pnpm v12.26.0 a scoped name pattern with an exact version (@myorg/tool-*@1.2.3) exempts matching packages only at that version.
         :param trust_policy_exclude_prune: (experimental) When set to ``true``, ``pnpm add``, ``pnpm update``, and ``pnpm remove`` prune the entries of ```trustPolicyExclude`` <#trustpolicyexclude>`_ in ``pnpm-workspace.yaml`` that the freshly written lockfile no longer resolves: a version that is gone is dropped (an entry is removed once none of its versions remain), and an entry for a package that is no longer in the lockfile is removed too. Name patterns (``@myorg/*``) are always kept.
         :param trust_policy_ignore_after: (experimental) Allows ignoring the trust policy check for packages published more than the specified number of minutes ago. This is useful when enabling strict trust policies, as it allows older versions of packages (which may lack a process for publishing with signatures or provenance) to be installed without manual exclusion, assuming they are safe due to their age. The age is counted back from referenceTime when that setting is set.
         :param unsafe_perm: (experimental) Set to true to enable UID/GID switching when running package scripts. If set explicitly to false, then installing as a non-root user will fail.
@@ -15868,6 +15870,7 @@ class PnpmWorkspaceYaml(
             force_legacy_deploy=force_legacy_deploy,
             frozen_lockfile=frozen_lockfile,
             frozen_store=frozen_store,
+            gh_release_tools=gh_release_tools,
             git_branch_lockfile=git_branch_lockfile,
             git_checks=git_checks,
             git_shallow_hosts=git_shallow_hosts,
@@ -16107,6 +16110,7 @@ class PnpmWorkspaceYaml(
         "force_legacy_deploy": "forceLegacyDeploy",
         "frozen_lockfile": "frozenLockfile",
         "frozen_store": "frozenStore",
+        "gh_release_tools": "ghReleaseTools",
         "git_branch_lockfile": "gitBranchLockfile",
         "git_checks": "gitChecks",
         "git_shallow_hosts": "gitShallowHosts",
@@ -16317,6 +16321,7 @@ class PnpmWorkspaceYamlSchema:
         force_legacy_deploy: typing.Optional[builtins.bool] = None,
         frozen_lockfile: typing.Optional[builtins.bool] = None,
         frozen_store: typing.Optional[builtins.bool] = None,
+        gh_release_tools: typing.Optional[typing.Mapping[builtins.str, typing.Union["PnpmWorkspaceYamlSchemaGhReleaseTools", typing.Dict[builtins.str, typing.Any]]]] = None,
         git_branch_lockfile: typing.Optional[builtins.bool] = None,
         git_checks: typing.Optional[builtins.bool] = None,
         git_shallow_hosts: typing.Optional[typing.Sequence[builtins.str]] = None,
@@ -16524,6 +16529,7 @@ class PnpmWorkspaceYamlSchema:
         :param force_legacy_deploy: (experimental) By default, pnpm deploy will try creating a dedicated lockfile from a shared lockfile for deployment. If this setting is set to true, the legacy deploy behavior will be used.
         :param frozen_lockfile: (experimental) When true, installation fails if the lockfile is missing or needs to be updated.
         :param frozen_store: (experimental) Makes pnpm install work against a read-only package store (such as a Nix store or OCI image layer). When enabled, pnpm opens the store's SQLite database in immutable mode and never writes to the store. Works best together with --offline and --frozen-lockfile; incompatible with --force. Added in pnpm v11.7.0.
+        :param gh_release_tools: (experimental) Describes the releases of a repository that a gh-release: tool is installed from. Use it when pnpm picks the wrong asset or command, or cannot pick one. Each key is the / of the specifier. pnpm ignores this setting in the global configuration file; set it in pnpm-workspace.yaml. Added in pnpm v12.27.0.
         :param git_branch_lockfile: (experimental) When set to true, the generated lockfile name after installation will be named based on the current branch name to completely avoid merge conflicts.
         :param git_checks: (experimental) Check if current branch is your publish branch, clean, and up-to-date with remote.
         :param git_shallow_hosts: (experimental) When fetching dependencies that are Git repositories, if the host is listed in this setting, pnpm will use shallow cloning to fetch only the needed commit, not all the history.
@@ -16563,7 +16569,7 @@ class PnpmWorkspaceYamlSchema:
         :param max_tarball_unpacked_size: (experimental) Caps the total number of bytes the files of one package may unpack to. Added in pnpm v12.15.0.
         :param merge_git_branch_lockfiles_branch_pattern: (experimental) This configuration matches the current branch name to determine whether to merge all git branch lockfile files.
         :param minimum_release_age: (experimental) minimumReleaseAge defines the minimum number of minutes that must pass after a version is published before pnpm will install it. This applies to all dependencies, including transitive ones. The age is counted back from referenceTime when that setting is set.
-        :param minimum_release_age_exclude: (experimental) If you set ``minimumReleaseAge`` but need certain dependencies to always install the newest version immediately, you can list them under ``minimumReleaseAgeExclude``. The exclusion works by ``package name`` and applies to all versions of that package.
+        :param minimum_release_age_exclude: (experimental) If you set ``minimumReleaseAge`` but need certain dependencies to always install the newest version immediately, you can list them under ``minimumReleaseAgeExclude``. A bare name or name pattern (@myorg/*) applies to all versions of the package. Versioned entries (name@1.2.3, or a disjunction name@4.47.0 || 5.102.1) exempt specific versions, and since pnpm v12.26.0 a scoped name pattern with an exact version (@myorg/tool-*@1.2.3) exempts matching packages only at that version.
         :param minimum_release_age_exclude_prune: (experimental) When set to true, pnpm add, pnpm update, and pnpm remove prune the entries of minimumReleaseAgeExclude in pnpm-workspace.yaml that the freshly written lockfile no longer resolves: a version that is gone is dropped (an entry is removed once none of its versions remain), and an entry for a package that is no longer in the lockfile is removed too. Name patterns (@myorg/*) are always kept.
         :param minimum_release_age_ignore_missing_time: (experimental) When ``true``, pnpm skips the ``minimumReleaseAge`` check for a package whose registry metadata does not include the time field (some private registries and mirrors omit it). Set to ``false`` to fail resolution in that case instead of installing the package.
         :param minimum_release_age_strict: (experimental) Controls how pnpm behaves when no version of a dependency satisfies the minimumReleaseAge constraint within the requested range. https://pnpm.io/settings#minimumreleaseagestrict
@@ -16642,7 +16648,7 @@ class PnpmWorkspaceYamlSchema:
         :param strict_peer_dependencies: (experimental) If this is enabled, commands will fail if there is a missing or invalid peer dependency in the tree.
         :param strict_ssl: (experimental) Whether or not to do SSL key validation when making requests to the registry via HTTPS.
         :param strict_store_pkg_content_check: (experimental) Some registries allow the exact same content to be published under different package names and/or versions.
-        :param supported_architectures: (experimental) Specifies architectures for which you'd like to install optional dependencies, even if they don't match the architecture of the system running the install. Either a mapping of os, cpu, and libc lists, or a list of exact platform tags to prepare.
+        :param supported_architectures: (experimental) Specifies architectures for which you'd like to install optional dependencies, even if they don't match the architecture of the system running the install. Either a mapping of os, cpu, and libc lists, or a list of exact platform tags to prepare. Since pnpm v12.26.0, the object form also accepts resolve, fetch, and required lists of platform tags, for a lockfile that covers more platforms than each machine downloads.
         :param symlink: (experimental) When symlink is set to false, pnpm creates a virtual store directory without any symlinks. It is a useful setting together with nodeLinker=pnp.
         :param sync_injected_deps_after_scripts: (experimental) Injected workspace dependencies are collections of hardlinks, which don't add or remove the files when their sources change.
         :param tag: (experimental) If you pnpm add a package and you don't provide a specific version, then it will install the package at the version registered under the tag from this setting. Since pnpm v12.23.0, pnpm publish also reads it from pnpm-workspace.yaml, the global config.yaml, or PNPM_CONFIG_TAG when --tag is not passed.
@@ -16650,7 +16656,7 @@ class PnpmWorkspaceYamlSchema:
         :param test_pattern: (experimental) Glob patterns of test files. When the changed files of a project all match them, the "changed since" filter leaves out the projects that depend on it.
         :param trust_lockfile: (experimental) A new trustLockfile setting controls whether pnpm install re-applies the ``minimumReleaseAge`` / ``trustPolicy: 'no-downgrade'`` checks to every entry in the loaded lockfile. When true, the install treats the lockfile as already-trusted and skips the verification pass — useful for closed-source projects where every commit comes from a trusted author. The default is false, so verification stays on by default.
         :param trust_policy: (experimental) When set to no-downgrade, pnpm will fail if a package's trust level has decreased compared to previous releases. For example, if a package was previously published by a trusted publisher but now only has provenance or no trust evidence, installation will fail. This helps prevent installing potentially compromised versions.
-        :param trust_policy_exclude: (experimental) You can now list one or more specific packages or versions that pnpm should allow to install, even if those packages don't satisfy the trust policy requirement.
+        :param trust_policy_exclude: (experimental) You can now list one or more specific packages or versions that pnpm should allow to install, even if those packages don't satisfy the trust policy requirement. Versioned name patterns follow the same rules as minimumReleaseAgeExclude; since pnpm v12.26.0 a scoped name pattern with an exact version (@myorg/tool-*@1.2.3) exempts matching packages only at that version.
         :param trust_policy_exclude_prune: (experimental) When set to ``true``, ``pnpm add``, ``pnpm update``, and ``pnpm remove`` prune the entries of ```trustPolicyExclude`` <#trustpolicyexclude>`_ in ``pnpm-workspace.yaml`` that the freshly written lockfile no longer resolves: a version that is gone is dropped (an entry is removed once none of its versions remain), and an entry for a package that is no longer in the lockfile is removed too. Name patterns (``@myorg/*``) are always kept.
         :param trust_policy_ignore_after: (experimental) Allows ignoring the trust policy check for packages published more than the specified number of minutes ago. This is useful when enabling strict trust policies, as it allows older versions of packages (which may lack a process for publishing with signatures or provenance) to be installed without manual exclusion, assuming they are safe due to their age. The age is counted back from referenceTime when that setting is set.
         :param unsafe_perm: (experimental) Set to true to enable UID/GID switching when running package scripts. If set explicitly to false, then installing as a non-root user will fail.
@@ -16760,6 +16766,7 @@ class PnpmWorkspaceYamlSchema:
             check_type(argname="argument force_legacy_deploy", value=force_legacy_deploy, expected_type=type_hints["force_legacy_deploy"])
             check_type(argname="argument frozen_lockfile", value=frozen_lockfile, expected_type=type_hints["frozen_lockfile"])
             check_type(argname="argument frozen_store", value=frozen_store, expected_type=type_hints["frozen_store"])
+            check_type(argname="argument gh_release_tools", value=gh_release_tools, expected_type=type_hints["gh_release_tools"])
             check_type(argname="argument git_branch_lockfile", value=git_branch_lockfile, expected_type=type_hints["git_branch_lockfile"])
             check_type(argname="argument git_checks", value=git_checks, expected_type=type_hints["git_checks"])
             check_type(argname="argument git_shallow_hosts", value=git_shallow_hosts, expected_type=type_hints["git_shallow_hosts"])
@@ -17023,6 +17030,8 @@ class PnpmWorkspaceYamlSchema:
             self._values["frozen_lockfile"] = frozen_lockfile
         if frozen_store is not None:
             self._values["frozen_store"] = frozen_store
+        if gh_release_tools is not None:
+            self._values["gh_release_tools"] = gh_release_tools
         if git_branch_lockfile is not None:
             self._values["git_branch_lockfile"] = git_branch_lockfile
         if git_checks is not None:
@@ -17943,6 +17952,20 @@ class PnpmWorkspaceYamlSchema:
         return typing.cast(typing.Optional[builtins.bool], result)
 
     @builtins.property
+    def gh_release_tools(
+        self,
+    ) -> typing.Optional[typing.Mapping[builtins.str, "PnpmWorkspaceYamlSchemaGhReleaseTools"]]:
+        '''(experimental) Describes the releases of a repository that a gh-release: tool is installed from.
+
+        Use it when pnpm picks the wrong asset or command, or cannot pick one. Each key is the / of the specifier. pnpm ignores this setting in the global configuration file; set it in pnpm-workspace.yaml. Added in pnpm v12.27.0.
+
+        :stability: experimental
+        :schema: PnpmWorkspaceYamlSchema#ghReleaseTools
+        '''
+        result = self._values.get("gh_release_tools")
+        return typing.cast(typing.Optional[typing.Mapping[builtins.str, "PnpmWorkspaceYamlSchemaGhReleaseTools"]], result)
+
+    @builtins.property
     def git_branch_lockfile(self) -> typing.Optional[builtins.bool]:
         '''(experimental) When set to true, the generated lockfile name after installation will be named based on the current branch name to completely avoid merge conflicts.
 
@@ -18372,7 +18395,7 @@ class PnpmWorkspaceYamlSchema:
     def minimum_release_age_exclude(self) -> typing.Optional[typing.List[builtins.str]]:
         '''(experimental) If you set ``minimumReleaseAge`` but need certain dependencies to always install the newest version immediately, you can list them under ``minimumReleaseAgeExclude``.
 
-        The exclusion works by ``package name`` and applies to all versions of that package.
+        A bare name or name pattern (@myorg/*) applies to all versions of the package. Versioned entries (name@1.2.3, or a disjunction name@4.47.0 || 5.102.1) exempt specific versions, and since pnpm v12.26.0 a scoped name pattern with an exact version (@myorg/tool-*@1.2.3) exempts matching packages only at that version.
 
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#minimumReleaseAgeExclude
@@ -19240,7 +19263,7 @@ class PnpmWorkspaceYamlSchema:
     def supported_architectures(self) -> typing.Any:
         '''(experimental) Specifies architectures for which you'd like to install optional dependencies, even if they don't match the architecture of the system running the install.
 
-        Either a mapping of os, cpu, and libc lists, or a list of exact platform tags to prepare.
+        Either a mapping of os, cpu, and libc lists, or a list of exact platform tags to prepare. Since pnpm v12.26.0, the object form also accepts resolve, fetch, and required lists of platform tags, for a lockfile that covers more platforms than each machine downloads.
 
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#supportedArchitectures
@@ -19337,6 +19360,8 @@ class PnpmWorkspaceYamlSchema:
     @builtins.property
     def trust_policy_exclude(self) -> typing.Optional[typing.List[builtins.str]]:
         '''(experimental) You can now list one or more specific packages or versions that pnpm should allow to install, even if those packages don't satisfy the trust policy requirement.
+
+        Versioned name patterns follow the same rules as minimumReleaseAgeExclude; since pnpm v12.26.0 a scoped name pattern with an exact version (@myorg/tool-*@1.2.3) exempts matching packages only at that version.
 
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#trustPolicyExclude
@@ -20009,6 +20034,638 @@ class PnpmWorkspaceYamlSchemaExecutionEnv:
         return "PnpmWorkspaceYamlSchemaExecutionEnv(%s)" % ", ".join(
             k + "=" + repr(v) for k, v in self._values.items()
         )
+
+
+@jsii.data_type(
+    jsii_type="projen.javascript.PnpmWorkspaceYamlSchemaGhReleaseTools",
+    jsii_struct_bases=[],
+    name_mapping={
+        "append_ext": "appendExt",
+        "asset": "asset",
+        "complete_windows_ext": "completeWindowsExt",
+        "files": "files",
+        "format": "format",
+        "overrides": "overrides",
+        "replacements": "replacements",
+        "supported_envs": "supportedEnvs",
+        "version_prefix": "versionPrefix",
+    },
+)
+class PnpmWorkspaceYamlSchemaGhReleaseTools:
+    def __init__(
+        self,
+        *,
+        append_ext: typing.Optional[builtins.bool] = None,
+        asset: typing.Optional[builtins.str] = None,
+        complete_windows_ext: typing.Optional[builtins.bool] = None,
+        files: typing.Optional[typing.Sequence[typing.Union["PnpmWorkspaceYamlSchemaGhReleaseToolsFiles", typing.Dict[builtins.str, typing.Any]]]] = None,
+        format: typing.Optional["PnpmWorkspaceYamlSchemaGhReleaseToolsFormat"] = None,
+        overrides: typing.Optional[typing.Sequence[typing.Union["PnpmWorkspaceYamlSchemaGhReleaseToolsOverrides", typing.Dict[builtins.str, typing.Any]]]] = None,
+        replacements: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
+        supported_envs: typing.Optional[typing.Sequence[builtins.str]] = None,
+        version_prefix: typing.Optional[builtins.str] = None,
+    ) -> None:
+        '''
+        :param append_ext: (experimental) false keeps asset as written. Otherwise, when format is set, pnpm appends it to an asset name that has no archive extension.
+        :param asset: (experimental) The template of the asset's file name. Without it, pnpm picks the asset by its name.
+        :param complete_windows_ext: (experimental) false keeps the names of a Windows asset and its programs as written. Otherwise pnpm appends .exe to one that has no extension.
+        :param files: (experimental) The tool's commands. Each has a name, and a src template when its program is not at the top of the archive under that name. Without files, the command is the dependency's alias, and pnpm downloads each archive to find its program.
+        :param format: (experimental) The archive format. Without it, the asset's extension gives the format. When several assets fit a platform, pnpm takes the one in this format.
+        :param overrides: (experimental) The other fields for single platforms. An item applies to the platforms its goos and goarch name. The first item that applies is used.
+        :param replacements: (experimental) What {{.OS}} and {{.Arch}} render in place of linux, darwin, windows, amd64, and arm64.
+        :param supported_envs: (experimental) The platforms the tool is installed on: operating systems, architectures, / pairs, or all.
+        :param version_prefix: (experimental) What a release tag has before its version, such as widget- for widget-1.2.3. pnpm skips the tags without it.
+
+        :stability: experimental
+        :schema: PnpmWorkspaceYamlSchemaGhReleaseTools
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__472a20dca7cee1d87e6908de19da4c05587774021d8976525a8ba4f13c6fb6e2)
+            check_type(argname="argument append_ext", value=append_ext, expected_type=type_hints["append_ext"])
+            check_type(argname="argument asset", value=asset, expected_type=type_hints["asset"])
+            check_type(argname="argument complete_windows_ext", value=complete_windows_ext, expected_type=type_hints["complete_windows_ext"])
+            check_type(argname="argument files", value=files, expected_type=type_hints["files"])
+            check_type(argname="argument format", value=format, expected_type=type_hints["format"])
+            check_type(argname="argument overrides", value=overrides, expected_type=type_hints["overrides"])
+            check_type(argname="argument replacements", value=replacements, expected_type=type_hints["replacements"])
+            check_type(argname="argument supported_envs", value=supported_envs, expected_type=type_hints["supported_envs"])
+            check_type(argname="argument version_prefix", value=version_prefix, expected_type=type_hints["version_prefix"])
+        self._values: typing.Dict[builtins.str, typing.Any] = {}
+        if append_ext is not None:
+            self._values["append_ext"] = append_ext
+        if asset is not None:
+            self._values["asset"] = asset
+        if complete_windows_ext is not None:
+            self._values["complete_windows_ext"] = complete_windows_ext
+        if files is not None:
+            self._values["files"] = files
+        if format is not None:
+            self._values["format"] = format
+        if overrides is not None:
+            self._values["overrides"] = overrides
+        if replacements is not None:
+            self._values["replacements"] = replacements
+        if supported_envs is not None:
+            self._values["supported_envs"] = supported_envs
+        if version_prefix is not None:
+            self._values["version_prefix"] = version_prefix
+
+    @builtins.property
+    def append_ext(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) false keeps asset as written.
+
+        Otherwise, when format is set, pnpm appends it to an asset name that has no archive extension.
+
+        :stability: experimental
+        :schema: PnpmWorkspaceYamlSchemaGhReleaseTools#append_ext
+        '''
+        result = self._values.get("append_ext")
+        return typing.cast(typing.Optional[builtins.bool], result)
+
+    @builtins.property
+    def asset(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The template of the asset's file name.
+
+        Without it, pnpm picks the asset by its name.
+
+        :stability: experimental
+        :schema: PnpmWorkspaceYamlSchemaGhReleaseTools#asset
+        '''
+        result = self._values.get("asset")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def complete_windows_ext(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) false keeps the names of a Windows asset and its programs as written.
+
+        Otherwise pnpm appends .exe to one that has no extension.
+
+        :stability: experimental
+        :schema: PnpmWorkspaceYamlSchemaGhReleaseTools#complete_windows_ext
+        '''
+        result = self._values.get("complete_windows_ext")
+        return typing.cast(typing.Optional[builtins.bool], result)
+
+    @builtins.property
+    def files(
+        self,
+    ) -> typing.Optional[typing.List["PnpmWorkspaceYamlSchemaGhReleaseToolsFiles"]]:
+        '''(experimental) The tool's commands.
+
+        Each has a name, and a src template when its program is not at the top of the archive under that name. Without files, the command is the dependency's alias, and pnpm downloads each archive to find its program.
+
+        :stability: experimental
+        :schema: PnpmWorkspaceYamlSchemaGhReleaseTools#files
+        '''
+        result = self._values.get("files")
+        return typing.cast(typing.Optional[typing.List["PnpmWorkspaceYamlSchemaGhReleaseToolsFiles"]], result)
+
+    @builtins.property
+    def format(self) -> typing.Optional["PnpmWorkspaceYamlSchemaGhReleaseToolsFormat"]:
+        '''(experimental) The archive format.
+
+        Without it, the asset's extension gives the format. When several assets fit a platform, pnpm takes the one in this format.
+
+        :stability: experimental
+        :schema: PnpmWorkspaceYamlSchemaGhReleaseTools#format
+        '''
+        result = self._values.get("format")
+        return typing.cast(typing.Optional["PnpmWorkspaceYamlSchemaGhReleaseToolsFormat"], result)
+
+    @builtins.property
+    def overrides(
+        self,
+    ) -> typing.Optional[typing.List["PnpmWorkspaceYamlSchemaGhReleaseToolsOverrides"]]:
+        '''(experimental) The other fields for single platforms.
+
+        An item applies to the platforms its goos and goarch name. The first item that applies is used.
+
+        :stability: experimental
+        :schema: PnpmWorkspaceYamlSchemaGhReleaseTools#overrides
+        '''
+        result = self._values.get("overrides")
+        return typing.cast(typing.Optional[typing.List["PnpmWorkspaceYamlSchemaGhReleaseToolsOverrides"]], result)
+
+    @builtins.property
+    def replacements(
+        self,
+    ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
+        '''(experimental) What {{.OS}} and {{.Arch}} render in place of linux, darwin, windows, amd64, and arm64.
+
+        :stability: experimental
+        :schema: PnpmWorkspaceYamlSchemaGhReleaseTools#replacements
+        '''
+        result = self._values.get("replacements")
+        return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
+
+    @builtins.property
+    def supported_envs(self) -> typing.Optional[typing.List[builtins.str]]:
+        '''(experimental) The platforms the tool is installed on: operating systems, architectures, / pairs, or all.
+
+        :stability: experimental
+        :schema: PnpmWorkspaceYamlSchemaGhReleaseTools#supported_envs
+        '''
+        result = self._values.get("supported_envs")
+        return typing.cast(typing.Optional[typing.List[builtins.str]], result)
+
+    @builtins.property
+    def version_prefix(self) -> typing.Optional[builtins.str]:
+        '''(experimental) What a release tag has before its version, such as widget- for widget-1.2.3. pnpm skips the tags without it.
+
+        :stability: experimental
+        :schema: PnpmWorkspaceYamlSchemaGhReleaseTools#version_prefix
+        '''
+        result = self._values.get("version_prefix")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    def __eq__(self, rhs: typing.Any) -> builtins.bool:
+        return isinstance(rhs, self.__class__) and rhs._values == self._values
+
+    def __ne__(self, rhs: typing.Any) -> builtins.bool:
+        return not (rhs == self)
+
+    def __repr__(self) -> str:
+        return "PnpmWorkspaceYamlSchemaGhReleaseTools(%s)" % ", ".join(
+            k + "=" + repr(v) for k, v in self._values.items()
+        )
+
+
+@jsii.data_type(
+    jsii_type="projen.javascript.PnpmWorkspaceYamlSchemaGhReleaseToolsFiles",
+    jsii_struct_bases=[],
+    name_mapping={"name": "name", "src": "src"},
+)
+class PnpmWorkspaceYamlSchemaGhReleaseToolsFiles:
+    def __init__(
+        self,
+        *,
+        name: builtins.str,
+        src: typing.Optional[builtins.str] = None,
+    ) -> None:
+        '''
+        :param name: (experimental) The command's name.
+        :param src: (experimental) The template of the program's path inside the archive.
+
+        :stability: experimental
+        :schema: PnpmWorkspaceYamlSchemaGhReleaseToolsFiles
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__9dc92581b181a44e128959df83aa2a406e8cce3ba3d1c255bb41d3751745418c)
+            check_type(argname="argument name", value=name, expected_type=type_hints["name"])
+            check_type(argname="argument src", value=src, expected_type=type_hints["src"])
+        self._values: typing.Dict[builtins.str, typing.Any] = {
+            "name": name,
+        }
+        if src is not None:
+            self._values["src"] = src
+
+    @builtins.property
+    def name(self) -> builtins.str:
+        '''(experimental) The command's name.
+
+        :stability: experimental
+        :schema: PnpmWorkspaceYamlSchemaGhReleaseToolsFiles#name
+        '''
+        result = self._values.get("name")
+        assert result is not None, "Required property 'name' is missing"
+        return typing.cast(builtins.str, result)
+
+    @builtins.property
+    def src(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The template of the program's path inside the archive.
+
+        :stability: experimental
+        :schema: PnpmWorkspaceYamlSchemaGhReleaseToolsFiles#src
+        '''
+        result = self._values.get("src")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    def __eq__(self, rhs: typing.Any) -> builtins.bool:
+        return isinstance(rhs, self.__class__) and rhs._values == self._values
+
+    def __ne__(self, rhs: typing.Any) -> builtins.bool:
+        return not (rhs == self)
+
+    def __repr__(self) -> str:
+        return "PnpmWorkspaceYamlSchemaGhReleaseToolsFiles(%s)" % ", ".join(
+            k + "=" + repr(v) for k, v in self._values.items()
+        )
+
+
+@jsii.enum(jsii_type="projen.javascript.PnpmWorkspaceYamlSchemaGhReleaseToolsFormat")
+class PnpmWorkspaceYamlSchemaGhReleaseToolsFormat(enum.Enum):
+    '''(experimental) The archive format.
+
+    Without it, the asset's extension gives the format. When several assets fit a platform, pnpm takes the one in this format.
+
+    :stability: experimental
+    :schema: PnpmWorkspaceYamlSchemaGhReleaseToolsFormat
+    '''
+
+    TAR_PERIOD_GZ = "TAR_PERIOD_GZ"
+    '''(experimental) tar.gz.
+
+    :stability: experimental
+    '''
+    TAR_PERIOD_XZ = "TAR_PERIOD_XZ"
+    '''(experimental) tar.xz.
+
+    :stability: experimental
+    '''
+    ZIP = "ZIP"
+    '''(experimental) zip.
+
+    :stability: experimental
+    '''
+    GZ = "GZ"
+    '''(experimental) gz.
+
+    :stability: experimental
+    '''
+    RAW = "RAW"
+    '''(experimental) raw.
+
+    :stability: experimental
+    '''
+
+
+@jsii.data_type(
+    jsii_type="projen.javascript.PnpmWorkspaceYamlSchemaGhReleaseToolsOverrides",
+    jsii_struct_bases=[],
+    name_mapping={
+        "append_ext": "appendExt",
+        "asset": "asset",
+        "complete_windows_ext": "completeWindowsExt",
+        "files": "files",
+        "format": "format",
+        "goarch": "goarch",
+        "goos": "goos",
+        "replacements": "replacements",
+        "supported_envs": "supportedEnvs",
+        "version_prefix": "versionPrefix",
+    },
+)
+class PnpmWorkspaceYamlSchemaGhReleaseToolsOverrides:
+    def __init__(
+        self,
+        *,
+        append_ext: typing.Optional[builtins.bool] = None,
+        asset: typing.Optional[builtins.str] = None,
+        complete_windows_ext: typing.Optional[builtins.bool] = None,
+        files: typing.Optional[typing.Sequence[typing.Union["PnpmWorkspaceYamlSchemaGhReleaseToolsOverridesFiles", typing.Dict[builtins.str, typing.Any]]]] = None,
+        format: typing.Optional["PnpmWorkspaceYamlSchemaGhReleaseToolsOverridesFormat"] = None,
+        goarch: typing.Optional["PnpmWorkspaceYamlSchemaGhReleaseToolsOverridesGoarch"] = None,
+        goos: typing.Optional["PnpmWorkspaceYamlSchemaGhReleaseToolsOverridesGoos"] = None,
+        replacements: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
+        supported_envs: typing.Optional[typing.Sequence[builtins.str]] = None,
+        version_prefix: typing.Optional[builtins.str] = None,
+    ) -> None:
+        '''
+        :param append_ext: 
+        :param asset: 
+        :param complete_windows_ext: 
+        :param files: 
+        :param format: 
+        :param goarch: (experimental) The architecture the override applies to.
+        :param goos: (experimental) The operating system the override applies to.
+        :param replacements: 
+        :param supported_envs: 
+        :param version_prefix: 
+
+        :stability: experimental
+        :schema: PnpmWorkspaceYamlSchemaGhReleaseToolsOverrides
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__7a628d434526a969dfb0b72da1c17910656c54c104db1b56a843c089a8e0b93b)
+            check_type(argname="argument append_ext", value=append_ext, expected_type=type_hints["append_ext"])
+            check_type(argname="argument asset", value=asset, expected_type=type_hints["asset"])
+            check_type(argname="argument complete_windows_ext", value=complete_windows_ext, expected_type=type_hints["complete_windows_ext"])
+            check_type(argname="argument files", value=files, expected_type=type_hints["files"])
+            check_type(argname="argument format", value=format, expected_type=type_hints["format"])
+            check_type(argname="argument goarch", value=goarch, expected_type=type_hints["goarch"])
+            check_type(argname="argument goos", value=goos, expected_type=type_hints["goos"])
+            check_type(argname="argument replacements", value=replacements, expected_type=type_hints["replacements"])
+            check_type(argname="argument supported_envs", value=supported_envs, expected_type=type_hints["supported_envs"])
+            check_type(argname="argument version_prefix", value=version_prefix, expected_type=type_hints["version_prefix"])
+        self._values: typing.Dict[builtins.str, typing.Any] = {}
+        if append_ext is not None:
+            self._values["append_ext"] = append_ext
+        if asset is not None:
+            self._values["asset"] = asset
+        if complete_windows_ext is not None:
+            self._values["complete_windows_ext"] = complete_windows_ext
+        if files is not None:
+            self._values["files"] = files
+        if format is not None:
+            self._values["format"] = format
+        if goarch is not None:
+            self._values["goarch"] = goarch
+        if goos is not None:
+            self._values["goos"] = goos
+        if replacements is not None:
+            self._values["replacements"] = replacements
+        if supported_envs is not None:
+            self._values["supported_envs"] = supported_envs
+        if version_prefix is not None:
+            self._values["version_prefix"] = version_prefix
+
+    @builtins.property
+    def append_ext(self) -> typing.Optional[builtins.bool]:
+        '''
+        :stability: experimental
+        :schema: PnpmWorkspaceYamlSchemaGhReleaseToolsOverrides#append_ext
+        '''
+        result = self._values.get("append_ext")
+        return typing.cast(typing.Optional[builtins.bool], result)
+
+    @builtins.property
+    def asset(self) -> typing.Optional[builtins.str]:
+        '''
+        :stability: experimental
+        :schema: PnpmWorkspaceYamlSchemaGhReleaseToolsOverrides#asset
+        '''
+        result = self._values.get("asset")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def complete_windows_ext(self) -> typing.Optional[builtins.bool]:
+        '''
+        :stability: experimental
+        :schema: PnpmWorkspaceYamlSchemaGhReleaseToolsOverrides#complete_windows_ext
+        '''
+        result = self._values.get("complete_windows_ext")
+        return typing.cast(typing.Optional[builtins.bool], result)
+
+    @builtins.property
+    def files(
+        self,
+    ) -> typing.Optional[typing.List["PnpmWorkspaceYamlSchemaGhReleaseToolsOverridesFiles"]]:
+        '''
+        :stability: experimental
+        :schema: PnpmWorkspaceYamlSchemaGhReleaseToolsOverrides#files
+        '''
+        result = self._values.get("files")
+        return typing.cast(typing.Optional[typing.List["PnpmWorkspaceYamlSchemaGhReleaseToolsOverridesFiles"]], result)
+
+    @builtins.property
+    def format(
+        self,
+    ) -> typing.Optional["PnpmWorkspaceYamlSchemaGhReleaseToolsOverridesFormat"]:
+        '''
+        :stability: experimental
+        :schema: PnpmWorkspaceYamlSchemaGhReleaseToolsOverrides#format
+        '''
+        result = self._values.get("format")
+        return typing.cast(typing.Optional["PnpmWorkspaceYamlSchemaGhReleaseToolsOverridesFormat"], result)
+
+    @builtins.property
+    def goarch(
+        self,
+    ) -> typing.Optional["PnpmWorkspaceYamlSchemaGhReleaseToolsOverridesGoarch"]:
+        '''(experimental) The architecture the override applies to.
+
+        :stability: experimental
+        :schema: PnpmWorkspaceYamlSchemaGhReleaseToolsOverrides#goarch
+        '''
+        result = self._values.get("goarch")
+        return typing.cast(typing.Optional["PnpmWorkspaceYamlSchemaGhReleaseToolsOverridesGoarch"], result)
+
+    @builtins.property
+    def goos(
+        self,
+    ) -> typing.Optional["PnpmWorkspaceYamlSchemaGhReleaseToolsOverridesGoos"]:
+        '''(experimental) The operating system the override applies to.
+
+        :stability: experimental
+        :schema: PnpmWorkspaceYamlSchemaGhReleaseToolsOverrides#goos
+        '''
+        result = self._values.get("goos")
+        return typing.cast(typing.Optional["PnpmWorkspaceYamlSchemaGhReleaseToolsOverridesGoos"], result)
+
+    @builtins.property
+    def replacements(
+        self,
+    ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
+        '''
+        :stability: experimental
+        :schema: PnpmWorkspaceYamlSchemaGhReleaseToolsOverrides#replacements
+        '''
+        result = self._values.get("replacements")
+        return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
+
+    @builtins.property
+    def supported_envs(self) -> typing.Optional[typing.List[builtins.str]]:
+        '''
+        :stability: experimental
+        :schema: PnpmWorkspaceYamlSchemaGhReleaseToolsOverrides#supported_envs
+        '''
+        result = self._values.get("supported_envs")
+        return typing.cast(typing.Optional[typing.List[builtins.str]], result)
+
+    @builtins.property
+    def version_prefix(self) -> typing.Optional[builtins.str]:
+        '''
+        :stability: experimental
+        :schema: PnpmWorkspaceYamlSchemaGhReleaseToolsOverrides#version_prefix
+        '''
+        result = self._values.get("version_prefix")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    def __eq__(self, rhs: typing.Any) -> builtins.bool:
+        return isinstance(rhs, self.__class__) and rhs._values == self._values
+
+    def __ne__(self, rhs: typing.Any) -> builtins.bool:
+        return not (rhs == self)
+
+    def __repr__(self) -> str:
+        return "PnpmWorkspaceYamlSchemaGhReleaseToolsOverrides(%s)" % ", ".join(
+            k + "=" + repr(v) for k, v in self._values.items()
+        )
+
+
+@jsii.data_type(
+    jsii_type="projen.javascript.PnpmWorkspaceYamlSchemaGhReleaseToolsOverridesFiles",
+    jsii_struct_bases=[],
+    name_mapping={"name": "name", "src": "src"},
+)
+class PnpmWorkspaceYamlSchemaGhReleaseToolsOverridesFiles:
+    def __init__(
+        self,
+        *,
+        name: builtins.str,
+        src: typing.Optional[builtins.str] = None,
+    ) -> None:
+        '''
+        :param name: 
+        :param src: 
+
+        :stability: experimental
+        :schema: PnpmWorkspaceYamlSchemaGhReleaseToolsOverridesFiles
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__cbe8d66b5b32a9168d4ef94104d9b56b3ad03da1926fc38931f151c489bb4d91)
+            check_type(argname="argument name", value=name, expected_type=type_hints["name"])
+            check_type(argname="argument src", value=src, expected_type=type_hints["src"])
+        self._values: typing.Dict[builtins.str, typing.Any] = {
+            "name": name,
+        }
+        if src is not None:
+            self._values["src"] = src
+
+    @builtins.property
+    def name(self) -> builtins.str:
+        '''
+        :stability: experimental
+        :schema: PnpmWorkspaceYamlSchemaGhReleaseToolsOverridesFiles#name
+        '''
+        result = self._values.get("name")
+        assert result is not None, "Required property 'name' is missing"
+        return typing.cast(builtins.str, result)
+
+    @builtins.property
+    def src(self) -> typing.Optional[builtins.str]:
+        '''
+        :stability: experimental
+        :schema: PnpmWorkspaceYamlSchemaGhReleaseToolsOverridesFiles#src
+        '''
+        result = self._values.get("src")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    def __eq__(self, rhs: typing.Any) -> builtins.bool:
+        return isinstance(rhs, self.__class__) and rhs._values == self._values
+
+    def __ne__(self, rhs: typing.Any) -> builtins.bool:
+        return not (rhs == self)
+
+    def __repr__(self) -> str:
+        return "PnpmWorkspaceYamlSchemaGhReleaseToolsOverridesFiles(%s)" % ", ".join(
+            k + "=" + repr(v) for k, v in self._values.items()
+        )
+
+
+@jsii.enum(
+    jsii_type="projen.javascript.PnpmWorkspaceYamlSchemaGhReleaseToolsOverridesFormat"
+)
+class PnpmWorkspaceYamlSchemaGhReleaseToolsOverridesFormat(enum.Enum):
+    '''
+    :stability: experimental
+    :schema: PnpmWorkspaceYamlSchemaGhReleaseToolsOverridesFormat
+    '''
+
+    TAR_PERIOD_GZ = "TAR_PERIOD_GZ"
+    '''(experimental) tar.gz.
+
+    :stability: experimental
+    '''
+    TAR_PERIOD_XZ = "TAR_PERIOD_XZ"
+    '''(experimental) tar.xz.
+
+    :stability: experimental
+    '''
+    ZIP = "ZIP"
+    '''(experimental) zip.
+
+    :stability: experimental
+    '''
+    GZ = "GZ"
+    '''(experimental) gz.
+
+    :stability: experimental
+    '''
+    RAW = "RAW"
+    '''(experimental) raw.
+
+    :stability: experimental
+    '''
+
+
+@jsii.enum(
+    jsii_type="projen.javascript.PnpmWorkspaceYamlSchemaGhReleaseToolsOverridesGoarch"
+)
+class PnpmWorkspaceYamlSchemaGhReleaseToolsOverridesGoarch(enum.Enum):
+    '''(experimental) The architecture the override applies to.
+
+    :stability: experimental
+    :schema: PnpmWorkspaceYamlSchemaGhReleaseToolsOverridesGoarch
+    '''
+
+    AMD64 = "AMD64"
+    '''(experimental) amd64.
+
+    :stability: experimental
+    '''
+    ARM64 = "ARM64"
+    '''(experimental) arm64.
+
+    :stability: experimental
+    '''
+
+
+@jsii.enum(
+    jsii_type="projen.javascript.PnpmWorkspaceYamlSchemaGhReleaseToolsOverridesGoos"
+)
+class PnpmWorkspaceYamlSchemaGhReleaseToolsOverridesGoos(enum.Enum):
+    '''(experimental) The operating system the override applies to.
+
+    :stability: experimental
+    :schema: PnpmWorkspaceYamlSchemaGhReleaseToolsOverridesGoos
+    '''
+
+    LINUX = "LINUX"
+    '''(experimental) linux.
+
+    :stability: experimental
+    '''
+    DARWIN = "DARWIN"
+    '''(experimental) darwin.
+
+    :stability: experimental
+    '''
+    WINDOWS = "WINDOWS"
+    '''(experimental) windows.
+
+    :stability: experimental
+    '''
 
 
 @jsii.enum(jsii_type="projen.javascript.PnpmWorkspaceYamlSchemaHoistingLimits")
@@ -29212,6 +29869,7 @@ class NodeConfigFileOptions(NodeConfigSchema):
         "force_legacy_deploy": "forceLegacyDeploy",
         "frozen_lockfile": "frozenLockfile",
         "frozen_store": "frozenStore",
+        "gh_release_tools": "ghReleaseTools",
         "git_branch_lockfile": "gitBranchLockfile",
         "git_checks": "gitChecks",
         "git_shallow_hosts": "gitShallowHosts",
@@ -29422,6 +30080,7 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
         force_legacy_deploy: typing.Optional[builtins.bool] = None,
         frozen_lockfile: typing.Optional[builtins.bool] = None,
         frozen_store: typing.Optional[builtins.bool] = None,
+        gh_release_tools: typing.Optional[typing.Mapping[builtins.str, typing.Union["PnpmWorkspaceYamlSchemaGhReleaseTools", typing.Dict[builtins.str, typing.Any]]]] = None,
         git_branch_lockfile: typing.Optional[builtins.bool] = None,
         git_checks: typing.Optional[builtins.bool] = None,
         git_shallow_hosts: typing.Optional[typing.Sequence[builtins.str]] = None,
@@ -29629,6 +30288,7 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
         :param force_legacy_deploy: (experimental) By default, pnpm deploy will try creating a dedicated lockfile from a shared lockfile for deployment. If this setting is set to true, the legacy deploy behavior will be used.
         :param frozen_lockfile: (experimental) When true, installation fails if the lockfile is missing or needs to be updated.
         :param frozen_store: (experimental) Makes pnpm install work against a read-only package store (such as a Nix store or OCI image layer). When enabled, pnpm opens the store's SQLite database in immutable mode and never writes to the store. Works best together with --offline and --frozen-lockfile; incompatible with --force. Added in pnpm v11.7.0.
+        :param gh_release_tools: (experimental) Describes the releases of a repository that a gh-release: tool is installed from. Use it when pnpm picks the wrong asset or command, or cannot pick one. Each key is the / of the specifier. pnpm ignores this setting in the global configuration file; set it in pnpm-workspace.yaml. Added in pnpm v12.27.0.
         :param git_branch_lockfile: (experimental) When set to true, the generated lockfile name after installation will be named based on the current branch name to completely avoid merge conflicts.
         :param git_checks: (experimental) Check if current branch is your publish branch, clean, and up-to-date with remote.
         :param git_shallow_hosts: (experimental) When fetching dependencies that are Git repositories, if the host is listed in this setting, pnpm will use shallow cloning to fetch only the needed commit, not all the history.
@@ -29668,7 +30328,7 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
         :param max_tarball_unpacked_size: (experimental) Caps the total number of bytes the files of one package may unpack to. Added in pnpm v12.15.0.
         :param merge_git_branch_lockfiles_branch_pattern: (experimental) This configuration matches the current branch name to determine whether to merge all git branch lockfile files.
         :param minimum_release_age: (experimental) minimumReleaseAge defines the minimum number of minutes that must pass after a version is published before pnpm will install it. This applies to all dependencies, including transitive ones. The age is counted back from referenceTime when that setting is set.
-        :param minimum_release_age_exclude: (experimental) If you set ``minimumReleaseAge`` but need certain dependencies to always install the newest version immediately, you can list them under ``minimumReleaseAgeExclude``. The exclusion works by ``package name`` and applies to all versions of that package.
+        :param minimum_release_age_exclude: (experimental) If you set ``minimumReleaseAge`` but need certain dependencies to always install the newest version immediately, you can list them under ``minimumReleaseAgeExclude``. A bare name or name pattern (@myorg/*) applies to all versions of the package. Versioned entries (name@1.2.3, or a disjunction name@4.47.0 || 5.102.1) exempt specific versions, and since pnpm v12.26.0 a scoped name pattern with an exact version (@myorg/tool-*@1.2.3) exempts matching packages only at that version.
         :param minimum_release_age_exclude_prune: (experimental) When set to true, pnpm add, pnpm update, and pnpm remove prune the entries of minimumReleaseAgeExclude in pnpm-workspace.yaml that the freshly written lockfile no longer resolves: a version that is gone is dropped (an entry is removed once none of its versions remain), and an entry for a package that is no longer in the lockfile is removed too. Name patterns (@myorg/*) are always kept.
         :param minimum_release_age_ignore_missing_time: (experimental) When ``true``, pnpm skips the ``minimumReleaseAge`` check for a package whose registry metadata does not include the time field (some private registries and mirrors omit it). Set to ``false`` to fail resolution in that case instead of installing the package.
         :param minimum_release_age_strict: (experimental) Controls how pnpm behaves when no version of a dependency satisfies the minimumReleaseAge constraint within the requested range. https://pnpm.io/settings#minimumreleaseagestrict
@@ -29747,7 +30407,7 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
         :param strict_peer_dependencies: (experimental) If this is enabled, commands will fail if there is a missing or invalid peer dependency in the tree.
         :param strict_ssl: (experimental) Whether or not to do SSL key validation when making requests to the registry via HTTPS.
         :param strict_store_pkg_content_check: (experimental) Some registries allow the exact same content to be published under different package names and/or versions.
-        :param supported_architectures: (experimental) Specifies architectures for which you'd like to install optional dependencies, even if they don't match the architecture of the system running the install. Either a mapping of os, cpu, and libc lists, or a list of exact platform tags to prepare.
+        :param supported_architectures: (experimental) Specifies architectures for which you'd like to install optional dependencies, even if they don't match the architecture of the system running the install. Either a mapping of os, cpu, and libc lists, or a list of exact platform tags to prepare. Since pnpm v12.26.0, the object form also accepts resolve, fetch, and required lists of platform tags, for a lockfile that covers more platforms than each machine downloads.
         :param symlink: (experimental) When symlink is set to false, pnpm creates a virtual store directory without any symlinks. It is a useful setting together with nodeLinker=pnp.
         :param sync_injected_deps_after_scripts: (experimental) Injected workspace dependencies are collections of hardlinks, which don't add or remove the files when their sources change.
         :param tag: (experimental) If you pnpm add a package and you don't provide a specific version, then it will install the package at the version registered under the tag from this setting. Since pnpm v12.23.0, pnpm publish also reads it from pnpm-workspace.yaml, the global config.yaml, or PNPM_CONFIG_TAG when --tag is not passed.
@@ -29755,7 +30415,7 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
         :param test_pattern: (experimental) Glob patterns of test files. When the changed files of a project all match them, the "changed since" filter leaves out the projects that depend on it.
         :param trust_lockfile: (experimental) A new trustLockfile setting controls whether pnpm install re-applies the ``minimumReleaseAge`` / ``trustPolicy: 'no-downgrade'`` checks to every entry in the loaded lockfile. When true, the install treats the lockfile as already-trusted and skips the verification pass — useful for closed-source projects where every commit comes from a trusted author. The default is false, so verification stays on by default.
         :param trust_policy: (experimental) When set to no-downgrade, pnpm will fail if a package's trust level has decreased compared to previous releases. For example, if a package was previously published by a trusted publisher but now only has provenance or no trust evidence, installation will fail. This helps prevent installing potentially compromised versions.
-        :param trust_policy_exclude: (experimental) You can now list one or more specific packages or versions that pnpm should allow to install, even if those packages don't satisfy the trust policy requirement.
+        :param trust_policy_exclude: (experimental) You can now list one or more specific packages or versions that pnpm should allow to install, even if those packages don't satisfy the trust policy requirement. Versioned name patterns follow the same rules as minimumReleaseAgeExclude; since pnpm v12.26.0 a scoped name pattern with an exact version (@myorg/tool-*@1.2.3) exempts matching packages only at that version.
         :param trust_policy_exclude_prune: (experimental) When set to ``true``, ``pnpm add``, ``pnpm update``, and ``pnpm remove`` prune the entries of ```trustPolicyExclude`` <#trustpolicyexclude>`_ in ``pnpm-workspace.yaml`` that the freshly written lockfile no longer resolves: a version that is gone is dropped (an entry is removed once none of its versions remain), and an entry for a package that is no longer in the lockfile is removed too. Name patterns (``@myorg/*``) are always kept.
         :param trust_policy_ignore_after: (experimental) Allows ignoring the trust policy check for packages published more than the specified number of minutes ago. This is useful when enabling strict trust policies, as it allows older versions of packages (which may lack a process for publishing with signatures or provenance) to be installed without manual exclusion, assuming they are safe due to their age. The age is counted back from referenceTime when that setting is set.
         :param unsafe_perm: (experimental) Set to true to enable UID/GID switching when running package scripts. If set explicitly to false, then installing as a non-root user will fail.
@@ -29865,6 +30525,7 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
             check_type(argname="argument force_legacy_deploy", value=force_legacy_deploy, expected_type=type_hints["force_legacy_deploy"])
             check_type(argname="argument frozen_lockfile", value=frozen_lockfile, expected_type=type_hints["frozen_lockfile"])
             check_type(argname="argument frozen_store", value=frozen_store, expected_type=type_hints["frozen_store"])
+            check_type(argname="argument gh_release_tools", value=gh_release_tools, expected_type=type_hints["gh_release_tools"])
             check_type(argname="argument git_branch_lockfile", value=git_branch_lockfile, expected_type=type_hints["git_branch_lockfile"])
             check_type(argname="argument git_checks", value=git_checks, expected_type=type_hints["git_checks"])
             check_type(argname="argument git_shallow_hosts", value=git_shallow_hosts, expected_type=type_hints["git_shallow_hosts"])
@@ -30128,6 +30789,8 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
             self._values["frozen_lockfile"] = frozen_lockfile
         if frozen_store is not None:
             self._values["frozen_store"] = frozen_store
+        if gh_release_tools is not None:
+            self._values["gh_release_tools"] = gh_release_tools
         if git_branch_lockfile is not None:
             self._values["git_branch_lockfile"] = git_branch_lockfile
         if git_checks is not None:
@@ -31048,6 +31711,20 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
         return typing.cast(typing.Optional[builtins.bool], result)
 
     @builtins.property
+    def gh_release_tools(
+        self,
+    ) -> typing.Optional[typing.Mapping[builtins.str, "PnpmWorkspaceYamlSchemaGhReleaseTools"]]:
+        '''(experimental) Describes the releases of a repository that a gh-release: tool is installed from.
+
+        Use it when pnpm picks the wrong asset or command, or cannot pick one. Each key is the / of the specifier. pnpm ignores this setting in the global configuration file; set it in pnpm-workspace.yaml. Added in pnpm v12.27.0.
+
+        :stability: experimental
+        :schema: PnpmWorkspaceYamlSchema#ghReleaseTools
+        '''
+        result = self._values.get("gh_release_tools")
+        return typing.cast(typing.Optional[typing.Mapping[builtins.str, "PnpmWorkspaceYamlSchemaGhReleaseTools"]], result)
+
+    @builtins.property
     def git_branch_lockfile(self) -> typing.Optional[builtins.bool]:
         '''(experimental) When set to true, the generated lockfile name after installation will be named based on the current branch name to completely avoid merge conflicts.
 
@@ -31477,7 +32154,7 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
     def minimum_release_age_exclude(self) -> typing.Optional[typing.List[builtins.str]]:
         '''(experimental) If you set ``minimumReleaseAge`` but need certain dependencies to always install the newest version immediately, you can list them under ``minimumReleaseAgeExclude``.
 
-        The exclusion works by ``package name`` and applies to all versions of that package.
+        A bare name or name pattern (@myorg/*) applies to all versions of the package. Versioned entries (name@1.2.3, or a disjunction name@4.47.0 || 5.102.1) exempt specific versions, and since pnpm v12.26.0 a scoped name pattern with an exact version (@myorg/tool-*@1.2.3) exempts matching packages only at that version.
 
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#minimumReleaseAgeExclude
@@ -32345,7 +33022,7 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
     def supported_architectures(self) -> typing.Any:
         '''(experimental) Specifies architectures for which you'd like to install optional dependencies, even if they don't match the architecture of the system running the install.
 
-        Either a mapping of os, cpu, and libc lists, or a list of exact platform tags to prepare.
+        Either a mapping of os, cpu, and libc lists, or a list of exact platform tags to prepare. Since pnpm v12.26.0, the object form also accepts resolve, fetch, and required lists of platform tags, for a lockfile that covers more platforms than each machine downloads.
 
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#supportedArchitectures
@@ -32442,6 +33119,8 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
     @builtins.property
     def trust_policy_exclude(self) -> typing.Optional[typing.List[builtins.str]]:
         '''(experimental) You can now list one or more specific packages or versions that pnpm should allow to install, even if those packages don't satisfy the trust policy requirement.
+
+        Versioned name patterns follow the same rules as minimumReleaseAgeExclude; since pnpm v12.26.0 a scoped name pattern with an exact version (@myorg/tool-*@1.2.3) exempts matching packages only at that version.
 
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#trustPolicyExclude
@@ -32741,6 +33420,14 @@ __all__ = [
     "PnpmWorkspaceYamlSchemaCatalogMode",
     "PnpmWorkspaceYamlSchemaColor",
     "PnpmWorkspaceYamlSchemaExecutionEnv",
+    "PnpmWorkspaceYamlSchemaGhReleaseTools",
+    "PnpmWorkspaceYamlSchemaGhReleaseToolsFiles",
+    "PnpmWorkspaceYamlSchemaGhReleaseToolsFormat",
+    "PnpmWorkspaceYamlSchemaGhReleaseToolsOverrides",
+    "PnpmWorkspaceYamlSchemaGhReleaseToolsOverridesFiles",
+    "PnpmWorkspaceYamlSchemaGhReleaseToolsOverridesFormat",
+    "PnpmWorkspaceYamlSchemaGhReleaseToolsOverridesGoarch",
+    "PnpmWorkspaceYamlSchemaGhReleaseToolsOverridesGoos",
     "PnpmWorkspaceYamlSchemaHoistingLimits",
     "PnpmWorkspaceYamlSchemaLinkWorkspacePackages",
     "PnpmWorkspaceYamlSchemaLoglevel",
@@ -34317,6 +35004,7 @@ def _typecheckingstub__2098b1b8773738a237232b163e5af035f5b36bc50fe697693830c7eef
     force_legacy_deploy: typing.Optional[builtins.bool] = None,
     frozen_lockfile: typing.Optional[builtins.bool] = None,
     frozen_store: typing.Optional[builtins.bool] = None,
+    gh_release_tools: typing.Optional[typing.Mapping[builtins.str, typing.Union[PnpmWorkspaceYamlSchemaGhReleaseTools, typing.Dict[builtins.str, typing.Any]]]] = None,
     git_branch_lockfile: typing.Optional[builtins.bool] = None,
     git_checks: typing.Optional[builtins.bool] = None,
     git_shallow_hosts: typing.Optional[typing.Sequence[builtins.str]] = None,
@@ -34533,6 +35221,7 @@ def _typecheckingstub__8c0d18b78abd4d7d7b8c60a5b9e4c40e284c9830427750e4fc61011e0
     force_legacy_deploy: typing.Optional[builtins.bool] = None,
     frozen_lockfile: typing.Optional[builtins.bool] = None,
     frozen_store: typing.Optional[builtins.bool] = None,
+    gh_release_tools: typing.Optional[typing.Mapping[builtins.str, typing.Union[PnpmWorkspaceYamlSchemaGhReleaseTools, typing.Dict[builtins.str, typing.Any]]]] = None,
     git_branch_lockfile: typing.Optional[builtins.bool] = None,
     git_checks: typing.Optional[builtins.bool] = None,
     git_shallow_hosts: typing.Optional[typing.Sequence[builtins.str]] = None,
@@ -34720,6 +35409,53 @@ def _typecheckingstub__e8396f6bd46b753c1c0b657081fb75f3c235c71399fa6ca7dfd718d9b
 def _typecheckingstub__a5ba0b46cbeb325f9d0799aa3a684fb7c1a6be2573a717cbd2b73abbba17a579(
     *,
     node_version: typing.Optional[builtins.str] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__472a20dca7cee1d87e6908de19da4c05587774021d8976525a8ba4f13c6fb6e2(
+    *,
+    append_ext: typing.Optional[builtins.bool] = None,
+    asset: typing.Optional[builtins.str] = None,
+    complete_windows_ext: typing.Optional[builtins.bool] = None,
+    files: typing.Optional[typing.Sequence[typing.Union[PnpmWorkspaceYamlSchemaGhReleaseToolsFiles, typing.Dict[builtins.str, typing.Any]]]] = None,
+    format: typing.Optional[PnpmWorkspaceYamlSchemaGhReleaseToolsFormat] = None,
+    overrides: typing.Optional[typing.Sequence[typing.Union[PnpmWorkspaceYamlSchemaGhReleaseToolsOverrides, typing.Dict[builtins.str, typing.Any]]]] = None,
+    replacements: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
+    supported_envs: typing.Optional[typing.Sequence[builtins.str]] = None,
+    version_prefix: typing.Optional[builtins.str] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__9dc92581b181a44e128959df83aa2a406e8cce3ba3d1c255bb41d3751745418c(
+    *,
+    name: builtins.str,
+    src: typing.Optional[builtins.str] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__7a628d434526a969dfb0b72da1c17910656c54c104db1b56a843c089a8e0b93b(
+    *,
+    append_ext: typing.Optional[builtins.bool] = None,
+    asset: typing.Optional[builtins.str] = None,
+    complete_windows_ext: typing.Optional[builtins.bool] = None,
+    files: typing.Optional[typing.Sequence[typing.Union[PnpmWorkspaceYamlSchemaGhReleaseToolsOverridesFiles, typing.Dict[builtins.str, typing.Any]]]] = None,
+    format: typing.Optional[PnpmWorkspaceYamlSchemaGhReleaseToolsOverridesFormat] = None,
+    goarch: typing.Optional[PnpmWorkspaceYamlSchemaGhReleaseToolsOverridesGoarch] = None,
+    goos: typing.Optional[PnpmWorkspaceYamlSchemaGhReleaseToolsOverridesGoos] = None,
+    replacements: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
+    supported_envs: typing.Optional[typing.Sequence[builtins.str]] = None,
+    version_prefix: typing.Optional[builtins.str] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__cbe8d66b5b32a9168d4ef94104d9b56b3ad03da1926fc38931f151c489bb4d91(
+    *,
+    name: builtins.str,
+    src: typing.Optional[builtins.str] = None,
 ) -> None:
     """Type checking stubs"""
     pass
@@ -35627,6 +36363,7 @@ def _typecheckingstub__8b43c6e9a1feb513673408cec48906696415a56b44bbb2d9306ac7cbb
     force_legacy_deploy: typing.Optional[builtins.bool] = None,
     frozen_lockfile: typing.Optional[builtins.bool] = None,
     frozen_store: typing.Optional[builtins.bool] = None,
+    gh_release_tools: typing.Optional[typing.Mapping[builtins.str, typing.Union[PnpmWorkspaceYamlSchemaGhReleaseTools, typing.Dict[builtins.str, typing.Any]]]] = None,
     git_branch_lockfile: typing.Optional[builtins.bool] = None,
     git_checks: typing.Optional[builtins.bool] = None,
     git_shallow_hosts: typing.Optional[typing.Sequence[builtins.str]] = None,

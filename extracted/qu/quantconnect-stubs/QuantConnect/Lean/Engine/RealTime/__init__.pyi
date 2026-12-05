@@ -303,9 +303,7 @@ class LiveTradingRealTimeHandler(QuantConnect.Lean.Engine.RealTime.BacktestingRe
 
     def reset_market_hours_database(self) -> None:
         """
-        Resets the market hours database, forcing a reload when reused.
-        Called in tests where multiple algorithms are run sequentially,
-        and we need to guarantee that every test starts with the same environment.
+        Updates the market hours database with what its file holds now
         
         
         This Class is protected.

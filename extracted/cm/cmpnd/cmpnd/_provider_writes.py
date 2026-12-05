@@ -17,7 +17,7 @@ import difflib
 import typing
 import urllib.parse
 
-from . import _http, _provider_types, credentials
+from . import _provider_types, credentials
 
 _ROUTE = "/api/v1/org/credentials"
 
@@ -63,7 +63,6 @@ def add(
         )
     except _provider_types.ProviderTypeError as err:
         raise ValueError(f"{where}: {err}") from None
-    implied = not model_list_protocol and "model_list_protocol" in body
     body["api_key"] = _key(api_key, where)
     if force is not True and force is not False:
         raise TypeError(f"{where} takes force=True or force=False")
@@ -74,23 +73,8 @@ def add(
         )
     if not force:
         body["create_only"] = True
-    post_seal(transport, body, implied=implied)
+    transport.post(_ROUTE, json=body)
     return credentials._get(body["name"], lambda: transport, where)
-
-
-def post_seal(transport: typing.Any, body: dict[str, typing.Any], *, implied: bool) -> typing.Any:
-    """Post a seal body and answer serve's answer.
-
-    A server that predates model list protocols refuses the field by name. When the SDK
-    implied the field rather than the caller stating it, the seal goes again without it,
-    so adding an OpenAI-compatible provider still works against that server.
-    """
-    try:
-        return transport.post(_ROUTE, json=body)
-    except _http.ApiError as err:
-        if not (implied and err.status_code == 400 and 'unknown field "model_list_protocol"' in str(err)):
-            raise
-    return transport.post(_ROUTE, json={k: v for k, v in body.items() if k != "model_list_protocol"})
 
 
 def set_model_list_protocol(transport: typing.Any, provider: object, protocol: object) -> dict[str, typing.Any]:

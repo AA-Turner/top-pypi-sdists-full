@@ -41,6 +41,7 @@ from .django.constance import ConstanceConfig, ConstanceField
 from .django.currency import CurrencyConfig
 from .django.payments import PaymentsConfig
 from .django.admin_access import AdminAccessConfig
+from .django.operator_access import OperatorAccessConfig
 from .django.ai_agents import AIAgentPolicy
 from .django.edge import EdgeConfig
 from .django.visitor_geo import GeoOverride, VisitorGeoConfig
@@ -52,7 +53,8 @@ from .django.environment import EnvironmentConfig
 from .django.geo import GeoConfig
 from .django.indexnow import IndexNowConfig, IndexNowSite
 from .django.analytics import AnalyticsConfig
-from .django.chat import AttachmentsConfig, ChatConfig, ChatProviderConfig
+from .django.chat import AttachmentsConfig, ChatConfig, ChatProviderConfig, ChatSpendConfig, ChatSpendRate
+from .django.knowledge import KnowledgeBindingConfig, KnowledgeConfig, KnowledgeEmbeddingConfig
 from .django.openapi import OpenAPIClientConfig
 from .django.simple_history import SimpleHistoryConfig
 from .infrastructure.cache import CacheConfig
@@ -95,6 +97,7 @@ __all__ = [
     "CurrencyConfig",
     "PaymentsConfig",
     "AdminAccessConfig",
+    "OperatorAccessConfig",
     "AIAgentPolicy",
     "EdgeConfig",
     "GeoOverride",
@@ -106,7 +109,7 @@ __all__ = [
     "IndexNowConfig", "IndexNowSite",
     "AnalyticsConfig",
     "AttachmentsConfig",
-    "ChatConfig", "ChatProviderConfig",
+    "ChatConfig", "ChatProviderConfig", "ChatSpendConfig", "ChatSpendRate", "KnowledgeConfig", "KnowledgeBindingConfig", "KnowledgeEmbeddingConfig",
     "SimpleHistoryConfig",
     "StorageConfig",
     "FileCleanupConfig",

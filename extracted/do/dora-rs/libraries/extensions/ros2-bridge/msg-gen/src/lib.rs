@@ -99,6 +99,9 @@ fn detect_ros_service_mapping_ident_from(
 
 #[allow(clippy::cognitive_complexity)]
 pub fn generate_package(package: &Package, create_cxx_bridge: bool) -> proc_macro2::TokenStream {
+    let mut package = package.clone();
+    package.sort_messages();
+    let package = &package;
     let mut shared_type_defs = Vec::new();
     let mut message_struct_impls = Vec::new();
     let mut message_topic_defs = Vec::new();
@@ -536,85 +539,149 @@ fn generate_default_impls(create_cxx_bridge: bool) -> proc_macro2::TokenStream {
             }
         }
 
+        /// Bounds on unanswered service requests, shared by the generated service
+        /// clients and servers. The same values as the Python bridge and the
+        /// YAML bridge (`binaries/ros2-bridge-node`) use.
+        pub const SERVICE_RESPONSE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+        pub const MAX_PENDING_REQUESTS: usize = 64;
+
+        /// Bounds of a generated action server: goals past
+        /// `ACTION_MAX_CONCURRENT_GOALS` in flight are rejected, and a goal
+        /// still running `ACTION_GOAL_TIMEOUT` (the daemon's
+        /// ACTION_RESULT_TIMEOUT) after it was accepted is aborted when the
+        /// next goal comes in, so abandoned goals can't wedge the server at
+        /// the cap.
+        pub const ACTION_MAX_CONCURRENT_GOALS: usize = 16;
+        pub const ACTION_GOAL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+
+        /// Largest feedback or status message a generated action client
+        /// accepts on native Zenoh.
+        #[cfg(feature = "rmw-zenoh")]
+        pub const ZENOH_ACTION_MAX_PAYLOAD: usize = 64 * 1024 * 1024;
+
+        /// The transport's id for a request a generated service server handed to
+        /// C++ under an opaque `u64` token.
+        pub enum PendingRequestId {
+            Dds(ros2_client::service::RmwRequestId),
+            #[cfg(feature = "rmw-zenoh")]
+            Zenoh(dora_ros2_bridge::transport::RequestId),
+        }
+
+        /// Records `id` under `token`, bounding the map: an entry whose C++
+        /// handler never calls `send_response` (crash, early return, dropped
+        /// request) is evicted, so a misbehaving server cannot leak unboundedly.
+        pub fn record_request(
+            requests: &std::sync::Mutex<std::collections::HashMap<u64, (PendingRequestId, std::time::Instant)>>,
+            token: u64,
+            id: PendingRequestId,
+        ) {
+            if let Ok(mut map) = requests.lock() {
+                let now = std::time::Instant::now();
+                // Evict entries whose response never came.
+                map.retain(|_, (_, t)| now.duration_since(*t) < SERVICE_RESPONSE_TIMEOUT);
+                // If still at capacity, drop the oldest (smallest token) to make room.
+                if map.len() >= MAX_PENDING_REQUESTS
+                    && let Some(&oldest) = map.keys().min()
+                {
+                    map.remove(&oldest);
+                }
+                map.insert(token, (id, now));
+            }
+        }
+
+        /// The C++ QoS as backend-neutral policies, shared by the DDS and Zenoh
+        /// paths. Durations are f64 seconds (a non-finite lease is infinite); an
+        /// unknown liveliness value falls back to automatic.
+        pub(crate) fn ros2_qos(value: &ffi::Ros2QosPolicies, durability: dora_ros2_bridge::transport::Durability) -> dora_ros2_bridge::transport::Ros2Qos {
+            use dora_ros2_bridge::transport::{dds::duration_from_secs_f64, History, Liveliness, Reliability, Ros2Qos};
+            let lease_duration = value.lease_duration.is_finite().then(|| duration_from_secs_f64(value.lease_duration));
+            Ros2Qos {
+                reliability: if value.reliable {
+                    Reliability::Reliable { max_blocking_time: duration_from_secs_f64(value.max_blocking_time) }
+                } else { Reliability::BestEffort },
+                durability,
+                history: if value.keep_all { History::KeepAll } else { History::KeepLast { depth: value.keep_last } },
+                liveliness: match value.liveliness {
+                    ffi::Ros2Liveliness::ManualByParticipant => Liveliness::ManualByParticipant { lease_duration },
+                    ffi::Ros2Liveliness::ManualByTopic => Liveliness::ManualByTopic { lease_duration },
+                    _ => Liveliness::Automatic { lease_duration },
+                },
+            }
+        }
+
         #[cfg(feature = "rmw-zenoh")]
         pub fn neutral_qos(value: &ffi::Ros2QosPolicies) -> eyre::Result<dora_ros2_bridge::transport::Ros2Qos> {
-            use dora_ros2_bridge::transport::{Durability, History, Liveliness, Reliability, Ros2Qos};
-            let lease = value.lease_duration.is_finite().then(|| std::time::Duration::from_secs_f64(value.lease_duration.max(0.0)));
+            use dora_ros2_bridge::transport::Durability;
             let durability = match value.durability {
                 ffi::Ros2Durability::Volatile => Durability::Volatile,
                 ffi::Ros2Durability::TransientLocal => Durability::TransientLocal,
                 _ => eyre::bail!("native Zenoh supports volatile and transient-local durability"),
             };
-            let liveliness = match value.liveliness {
-                ffi::Ros2Liveliness::Automatic => Liveliness::Automatic { lease_duration: lease },
-                ffi::Ros2Liveliness::ManualByParticipant => Liveliness::ManualByParticipant { lease_duration: lease },
-                ffi::Ros2Liveliness::ManualByTopic => Liveliness::ManualByTopic { lease_duration: lease },
-                _ => eyre::bail!("unknown ROS2 liveliness policy"),
+            if !matches!(
+                value.liveliness,
+                ffi::Ros2Liveliness::Automatic | ffi::Ros2Liveliness::ManualByParticipant | ffi::Ros2Liveliness::ManualByTopic
+            ) {
+                eyre::bail!("unknown ROS2 liveliness policy");
+            }
+            Ok(ros2_qos(value, durability))
+        }
+
+        /// `name` as the generated topic, service and action endpoints use it on
+        /// native Zenoh: a relative name is under the node's namespace, as rcl
+        /// resolves it (and DDS, via ros2-client `Name::to_dds_name`, except
+        /// that it writes `//` under the root namespace).
+        #[cfg(feature = "rmw-zenoh")]
+        pub fn zenoh_full_name(node: &dora_ros2_bridge::transport::zenoh::Node, name: String) -> String {
+            if name.starts_with('/') {
+                name
+            } else {
+                format!("{}/{}", node.namespace().trim_end_matches('/'), name)
+            }
+        }
+
+        /// Data key and graph token for a service endpoint on native Zenoh,
+        /// shared by the generated service clients and servers.
+        #[cfg(feature = "rmw-zenoh")]
+        pub fn zenoh_service_endpoint(
+            node: &dora_ros2_bridge::transport::zenoh::Node,
+            compatibility: dora_ros2_bridge::dora_message::descriptor::RmwZenohCompatibility,
+            package: &str,
+            service: &str,
+            name: String,
+            qos: &ffi::Ros2QosPolicies,
+        ) -> eyre::Result<(dora_ros2_bridge::transport::zenoh::keyexpr::DataKey, dora_ros2_bridge::transport::zenoh::keyexpr::TopicToken)> {
+            let name = zenoh_full_name(node, name);
+            let identity = dora_ros2_bridge::transport::zenoh::compatibility::resolve_service(
+                compatibility,
+                package,
+                service,
+                &dora_ros2_bridge::transport::zenoh::compatibility::TypeDescriptionResolver::from_ament_prefix_path(),
+            )?;
+            let neutral = neutral_qos(qos)?;
+            let key = dora_ros2_bridge::transport::zenoh::keyexpr::DataKey::new(node.domain(), &name, &identity)?;
+            let token = dora_ros2_bridge::transport::zenoh::keyexpr::TopicToken {
+                name,
+                type_name: identity.dds_name.clone(),
+                type_hash: identity.key_hash_component(),
+                qos: dora_ros2_bridge::transport::zenoh::qos::ZenohQosMapping::from_ros_qos(&neutral).to_string(),
             };
-            Ok(Ros2Qos {
-                reliability: if value.reliable {
-                    Reliability::Reliable { max_blocking_time: std::time::Duration::from_secs_f64(value.max_blocking_time.max(0.0)) }
-                } else { Reliability::BestEffort },
-                durability,
-                history: if value.keep_all { History::KeepAll } else { History::KeepLast { depth: value.keep_last } },
-                liveliness,
-            })
+            Ok((key, token))
         }
 
-        impl From<ffi::Ros2QosPolicies> for rustdds::QosPolicies {
+        /// The C++ QoS as the `ros2-client` DDS profile, through the same neutral
+        /// conversion as the Zenoh path and the YAML and Python bridges.
+        impl From<ffi::Ros2QosPolicies> for crate::ros2_client::QosProfile {
             fn from(value: ffi::Ros2QosPolicies) -> Self {
-                rustdds::QosPolicyBuilder::new()
-                    .durability(value.durability.into())
-                    .liveliness(value.liveliness.convert(value.lease_duration))
-                    .reliability(if value.reliable {
-                        rustdds::policy::Reliability::Reliable {
-                            max_blocking_time: rustdds::Duration::from_frac_seconds(
-                                value.max_blocking_time,
-                            ),
-                        }
-                    } else {
-                        rustdds::policy::Reliability::BestEffort
-                    })
-                    .history(if value.keep_all {
-                        rustdds::policy::History::KeepAll
-                    } else {
-                        rustdds::policy::History::KeepLast {
-                            depth: value.keep_last,
-                        }
-                    })
-                    .build()
-            }
-        }
-
-
-
-        impl From<ffi::Ros2Durability> for rustdds::policy::Durability {
-            fn from(value: ffi::Ros2Durability) -> Self {
-                match value {
-                    ffi::Ros2Durability::Volatile => rustdds::policy::Durability::Volatile,
-                    ffi::Ros2Durability::TransientLocal => rustdds::policy::Durability::TransientLocal,
-                    ffi::Ros2Durability::Transient => rustdds::policy::Durability::Transient,
-                    ffi::Ros2Durability::Persistent => rustdds::policy::Durability::Persistent,
-                    _ => unreachable!(), // required because enums are represented as integers in bridge
-                }
-            }
-        }
-
-
-        impl ffi::Ros2Liveliness {
-            fn convert(self, lease_duration: f64) -> rustdds::policy::Liveliness {
-                let lease_duration = if lease_duration.is_infinite() {
-                    rustdds::Duration::INFINITE
-                } else {
-                    rustdds::Duration::from_frac_seconds(lease_duration)
+                use dora_ros2_bridge::transport::{dds, Durability};
+                // The neutral durability has no TRANSIENT/PERSISTENT, so it is set here.
+                let durability = match value.durability {
+                    ffi::Ros2Durability::Volatile => crate::ros2_client::qos::Durability::Volatile,
+                    ffi::Ros2Durability::TransientLocal => crate::ros2_client::qos::Durability::TransientLocal,
+                    _ => dds::transient_local_for_unsupported_durability(),
                 };
-                match self {
-                    ffi::Ros2Liveliness::Automatic => rustdds::policy::Liveliness::Automatic { lease_duration },
-                    ffi::Ros2Liveliness::ManualByParticipant => {
-                        rustdds::policy::Liveliness::ManualByParticipant { lease_duration }
-                    }
-                    ffi::Ros2Liveliness::ManualByTopic => rustdds::policy::Liveliness::ManualByTopic { lease_duration },
-                    _ => unreachable!(), // required because enums are represented as integers in bridge
+                crate::ros2_client::QosProfile {
+                    durability,
+                    ..dds::to_qos_profile(&ros2_qos(&value, Durability::Volatile))
                 }
             }
         }
@@ -737,10 +804,16 @@ fn generate_package_rust_imports_for_cxx() -> proc_macro2::TokenStream {
     quote! {
         #common
         #[allow(unused_imports)]
-        use crate::ros2::default_impl::GeneratedNode;
+        use crate::ros2::default_impl::{
+            ACTION_GOAL_TIMEOUT, ACTION_MAX_CONCURRENT_GOALS, GeneratedNode, MAX_PENDING_REQUESTS,
+            PendingRequestId, SERVICE_RESPONSE_TIMEOUT, record_request,
+        };
         #[cfg(feature = "rmw-zenoh")]
         #[allow(unused_imports)]
-        use crate::ros2::default_impl::neutral_qos;
+        use crate::ros2::default_impl::{ZENOH_ACTION_MAX_PAYLOAD, neutral_qos};
+        #[cfg(feature = "rmw-zenoh")]
+        #[allow(unused_imports)]
+        use crate::ros2::default_impl::{zenoh_full_name, zenoh_service_endpoint};
     }
 }
 

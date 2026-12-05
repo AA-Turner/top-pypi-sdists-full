@@ -3,7 +3,7 @@
 
 # Agent Specification: A Kagent Agent
 #
-# The same agent as chat-agent, run by Kagent (`runtime_engine: kagent`)
+# The same agent as `assistant` (Assistant), run by Kagent (`runtime_engine: kagent`)
 # rather than on a Datalayer runtime. How it runs:
 #
 # - In Kagent (https://kagent.dev, 1.0) it is an `Agent` that pairs an
@@ -52,6 +52,8 @@ model: "bedrock:us.anthropic.claude-sonnet-5-5"
 model_additionals:
   - "bedrock:us.anthropic.claude-sonnet-4-6"
   - "alibaba:qwen-max"
+  - "bedrock:us.amazon.ergo-1.0"
+  - "bedrock:us.anthropic.claude-haiku-5-5"
 harness: pydantic-ai
 runtime_engine: kagent
 identity: datalayer-acting-agent

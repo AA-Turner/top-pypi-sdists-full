@@ -100,6 +100,7 @@ def devtools_clipboard_query(
     """Execute LLM-generated code against the virtual clipboard. Shares pool."""
     reps = clipboard_store.to_reps()
     try:
+        _net._ensure_worker()
         future = _net._executor.submit(_run_clipboard_worker, code, reps)
         tag, val = future.result(timeout=timeout_sec)
     except concurrent.futures.TimeoutError:

@@ -41,37 +41,6 @@ class TestAutomaticOptimization:
         # Fast path should be <0.2 ms, slow path would be ~1-2 ms
         assert avg_time < 0.2, f"Fast path not working! Time: {avg_time:.3f} ms"
 
-    def test_full_path_with_logging_enabled(self):
-        """When logging is enabled, should use full path (array copy + hash)."""
-        import tempfile
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            factory = RequestMetricsFactory(
-                request_log_enabled=True,
-                request_log_hash_salt="test-salt",
-                request_log_output_dir=tmpdir,
-                block_size=64,  # Small block size to ensure hashing happens
-            )
-
-            size = 100_000
-            tokens = np.arange(size, dtype=np.uint32)
-
-            # Warmup
-            for _ in range(5):
-                factory.new_request(tokens, REQUEST_FEATURE_NONE)
-
-            # Benchmark - should be slower (~1-2 ms)
-            times = []
-            for _ in range(50):
-                start = time.perf_counter()
-                factory.new_request(tokens, REQUEST_FEATURE_NONE)
-                end = time.perf_counter()
-                times.append((end - start) * 1000)
-
-            avg_time = np.mean(times)
-            # Full path should be >0.5 ms (much slower than fast path)
-            assert avg_time > 0.5, f"Full path not working! Time: {avg_time:.3f} ms"
-
     def test_with_list_vs_numpy(self):
         """Both list and NumPy should work with the fast path."""
         factory = RequestMetricsFactory(
@@ -148,28 +117,15 @@ class TestEdgeCases:
             len(hashes) == 0
         ), f"Expected 0 hashes with large block_size, got {len(hashes)}"
 
-    def test_small_block_size_with_hashing(self):
-        """With small block_size, hashing should occur."""
-        import tempfile
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            factory = RequestMetricsFactory(
-                request_log_enabled=True,
-                request_log_hash_salt="test-salt",
-                request_log_output_dir=tmpdir,
-                block_size=100,  # Small blocks
-            )
-
-            size = 1000
-            tokens = np.arange(size, dtype=np.uint32)
-            req = factory.new_request(tokens, REQUEST_FEATURE_NONE)
-
-            # With small block size, hashes should be generated
-            hashes = req.total_hashes()
-            expected_hashes = (size + 99) // 100  # Ceiling division
-            assert (
-                len(hashes) >= expected_hashes - 1
-            ), f"Expected ~{expected_hashes} hashes, got {len(hashes)}"
+    def test_numpy_tokens_are_hashed_when_logging_is_enabled(self, s3_log):
+        factory = RequestMetricsFactory(
+            request_log_enabled=True,
+            request_log_hash_salt="test-salt",
+            block_size=64,
+            **s3_log.options,
+        )
+        request = factory.new_request(np.arange(128, dtype=np.uint32))
+        assert len(request.total_hashes()) == 2
 
 
 if __name__ == "__main__":

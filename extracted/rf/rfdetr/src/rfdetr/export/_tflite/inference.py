@@ -31,10 +31,12 @@ from rfdetr.export._runtime.adapters import (
     _input_array,
     _runtime_options,
     _single_input,
+    _thread_count_option,
 )
 from rfdetr.export._runtime.decode import decode_detections
 from rfdetr.export._runtime.metadata import ExportMetadata
 from rfdetr.export._runtime.preprocess import preprocess_to_nchw
+from rfdetr.utilities.exif import exif_orientation, upright_image
 from rfdetr.utilities.logger import get_logger
 
 if TYPE_CHECKING:
@@ -110,12 +112,7 @@ def _run_interpreter_raw(
 def load_export_runtime(path: Path, metadata: ExportMetadata, device: str, options: Mapping[str, Any]) -> ExportRuntime:
     """Load a TFLite or LiteRT artifact through the shared interpreter; it reads the ``num_threads`` runtime option."""
     format_name = "TFLite" if metadata.format.lower() == "tflite" else "LiteRT"
-    settings = _runtime_options(format_name, options, ("num_threads",))
-    num_threads = settings.get("num_threads")
-    if num_threads is not None and (
-        isinstance(num_threads, bool) or not isinstance(num_threads, int) or num_threads < 1
-    ):
-        raise ValueError(f"{format_name} runtime_options num_threads must be a positive integer, got {num_threads!r}.")
+    num_threads = _thread_count_option(format_name, _runtime_options(format_name, options, ("num_threads",)))
     if device not in {"auto", "cpu"}:
         raise ValueError("TFLite inference supports cpu or auto only.")
 
@@ -255,7 +252,8 @@ def _run_inference(
 
     Returns:
         A tuple of ``(detections, pil_img)`` where ``detections`` contains pixel-space ``xyxy`` boxes (and ``mask`` for
-        segmentation models) and ``pil_img`` is the original PIL image at its original resolution.
+        segmentation models) and ``pil_img`` is the decoded PIL image at its original resolution, upright for its EXIF
+        orientation, in the frame of the boxes.
 
     Raises:
         ValueError: If *rank4_output* is neither ``None`` nor one of ``"masks"``/``"keypoints"``, if the model's
@@ -276,7 +274,8 @@ def _run_inference(
             "Export the model with float32 quantization or implement input quantization manually."
         )
 
-    with PILImage.open(image_path) as pil_img:
+    with PILImage.open(image_path) as opened:
+        pil_img = upright_image(opened, exif_orientation(opened))
         inp_tensor = _preprocess_image(pil_img, (int(height), int(width)), int(channels))
 
     out_det, raw_outputs = _run_interpreter_raw(interp, inp_det[0]["index"], inp_tensor)

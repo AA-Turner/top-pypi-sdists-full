@@ -17,6 +17,7 @@ from contextlib import ExitStack, asynccontextmanager
 from contextvars import Context
 from pathlib import Path
 
+import httpx
 import pytest
 from blockether import vis
 from blockether.vis import (
@@ -1080,6 +1081,112 @@ def test_real_gateway_watch_keeps_patch_before_close(
             asyncio.run(exercise())
         finally:
             session.delete()
+
+
+def test_shortcuts_omit_optional_nulls_at_the_real_gateway(
+    tmp_path, monkeypatch, engines
+):
+    with sdk_fixture(tmp_path, monkeypatch, "http", engines=engines) as (
+        client,
+        work,
+        _,
+    ):
+        session = Session.create(root=str(work))
+        shortcut = {"key": "r", "action": "refresh", "node_id": None, "label": None}
+        try:
+            with client.bind(session=session):
+                view = View.open(
+                    "Shortcuts",
+                    [ui.status("now", "Ready")],
+                    placement="attachment",
+                    shortcuts=[shortcut],
+                )
+                try:
+                    view.set_shortcuts([shortcut])
+                    with pytest.raises(errors.GatewayError, match="invalid-request"):
+                        view.set_shortcuts([{**shortcut, "label": 3}])
+                finally:
+                    view.close()
+        finally:
+            session.delete()
+
+
+@pytest.mark.parametrize("flavor", ["sync", "async"])
+@pytest.mark.parametrize("failure", ["invalid_field", "project_conflict"])
+def test_rejected_client_manifest_does_not_leave_a_session(
+    tmp_path, monkeypatch, engines, flavor, failure
+):
+    if failure == "invalid_field":
+        extension = vis.Extension(
+            "bad-manifest",
+            description="An invalid client extension.",
+            env=["PRIVATE_SETTING"],
+        )
+        message = r"invalid_client_extension\): A client extension cannot declare env\."
+    else:
+        extension = vis.Extension("sdk-fixture", description="A conflicting extension.")
+        message = "client_extension_conflict"
+
+    def read() -> None:
+        """Read the fixture."""
+
+    extension.tool(read, activity=vis.activity.Activity(label="Read"))
+    with sdk_fixture(tmp_path, monkeypatch, "http", engines=engines) as (
+        client,
+        work,
+        _,
+    ):
+
+        def session_ids():
+            return {
+                session.id for session in Session.list(include_empty=True)["sessions"]
+            }
+
+        _, stream_options = client._backend._options(None, None, 30, stream=True)
+        with httpx.stream(
+            "GET",
+            f"{client._backend._url}/v1/events?scope=fleet",
+            **stream_options,
+        ) as stream:
+            stream.raise_for_status()
+            events = (
+                json.loads(line[5:])
+                for line in stream.iter_lines()
+                if line.startswith("data:")
+            )
+            assert next(events)["type"] == "subscription.ready"
+            before = session_ids()
+            with pytest.raises(errors.GatewayError, match=message):
+                if flavor == "sync":
+                    with vis.Agent(work, client=client, extensions=[extension]):
+                        pytest.fail("The gateway accepted the manifest")
+                else:
+
+                    async def exercise():
+                        async with AsyncClient.gateway(
+                            client._backend._url, token="sdk-fixture-token"
+                        ) as async_client:
+                            async with vis.AsyncAgent(
+                                work, client=async_client, extensions=[extension]
+                            ):
+                                pytest.fail("The gateway accepted the manifest")
+
+                    asyncio.run(exercise())
+            assert session_ids() == before
+            # A successful create marks the end of the assertion window.
+            sentinel = Session.create(root=str(work))
+            try:
+                event = next(
+                    event
+                    for event in events
+                    if event["type"] in {"session.created", "session.deleted"}
+                )
+                assert (event["type"], event["session_id"]) == (
+                    "session.created",
+                    sentinel.id,
+                )
+            finally:
+                sentinel.delete()
 
 
 async def _script_shell(api, call):

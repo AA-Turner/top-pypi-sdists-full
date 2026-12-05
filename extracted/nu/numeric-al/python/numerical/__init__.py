@@ -97,7 +97,7 @@ def _beside(ours, theirs):
                 {"__module__": ours.__module__, "__doc__": ours.__doc__, "__reduce__": reduce})
 
 
-__version__ = "2026.12.2"
+__version__ = "2026.12.3"
 
 def set_num_threads(n):
     """Cap the threads a kernel uses at `n`, the caller's included; ``0`` lifts the cap. At ``1`` no thread is
@@ -3890,6 +3890,12 @@ Tensor.__mul__ = _arithmetic("*")
 Tensor.__rmul__ = _arithmetic("*", reflected=True)
 Tensor.__truediv__ = _arithmetic("/")
 Tensor.__rtruediv__ = _arithmetic("/", reflected=True)
+# + - * /, their reflections and the comparisons as methods in C: two Tensors, or a Tensor and a Python float or int, go
+# to _fast_binary or _fast_compare without the Python method's frame (a third of t + t of 81 doubles); anything else to
+# the Python methods (above, and _comparison's).
+_numerical._fast_operators(Tensor, {name: Tensor.__dict__[name] for name in (
+    "__add__", "__radd__", "__sub__", "__rsub__", "__mul__", "__rmul__", "__truediv__", "__rtruediv__", "__lt__",
+    "__le__", "__eq__", "__ne__", "__gt__", "__ge__")})
 Tensor.__pow__ = _arithmetic("^")
 Tensor.__rpow__ = _arithmetic("^", reflected=True)
 Tensor.__floordiv__ = _arithmetic("|")
@@ -8672,7 +8678,10 @@ def _borrowed_arithmetic(op, x1, x2):
             raise _ShapeError(*caught.args) from None
         if fast is not NotImplemented or (kind1 is Tensor and kind2 is Tensor):
             return fast
-    if (kind1 is Tensor and kind2 is Tensor) or not (_array_like(x1) or _array_like(x2)):
+    # _ARRAY_LIKE_TYPES read here first: an array's type is known after its first call, and _array_like's call cost
+    # a small add of two NumPy arrays 2 x 30 ns.
+    if (kind1 is Tensor and kind2 is Tensor) or not (_ARRAY_LIKE_TYPES.get(kind1) or _ARRAY_LIKE_TYPES.get(kind2)
+                                                     or _array_like(x1) or _array_like(x2)):
         return NotImplemented
     if not _numpy_loops_measured and op in "*/":
         _numpy_loops()

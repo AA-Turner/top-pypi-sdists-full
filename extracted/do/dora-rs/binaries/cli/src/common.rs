@@ -1,4 +1,8 @@
-use crate::{LOCALHOST, formatting::FormatDataflowError, ws_client::WsSession};
+use crate::{
+    LOCALHOST,
+    formatting::FormatDataflowError,
+    ws_client::{CoordinatorRejected, WsSession},
+};
 use dora_core::{
     descriptor::{Descriptor, source_is_url},
     topics::DORA_COORDINATOR_PORT_WS_DEFAULT,
@@ -18,6 +22,17 @@ use std::{
 };
 use tokio::runtime::Builder;
 use uuid::Uuid;
+
+/// Whether `key` should leave one of the CLI's TUIs: `q`, `Esc`, or Ctrl-C.
+///
+/// Raw mode turns off the terminal's signal generation, so Ctrl-C arrives as
+/// a `'c'` key event with the CONTROL modifier rather than as SIGINT. Check
+/// this before any plain `'c'` binding, which would otherwise swallow it.
+pub(crate) fn is_quit_key(key: &crossterm::event::KeyEvent) -> bool {
+    use crossterm::event::{KeyCode, KeyModifiers};
+    matches!(key.code, KeyCode::Char('q') | KeyCode::Esc)
+        || (key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c'))
+}
 
 /// Monomorphic wrapper around `duration_str::parse` for use as a clap
 /// `value_parser` (the generic signature of `parse` in duration-str 0.21+
@@ -67,8 +82,8 @@ pub(crate) fn send_control_request(
     session: &WsSession,
     request: &ControlRequest,
 ) -> eyre::Result<ControlRequestReply> {
-    let request_bytes =
-        serde_json::to_vec(request).wrap_err("failed to serialize control request")?;
+    let request_bytes = serde_json::to_vec(&request.to_wire_value()?)
+        .wrap_err("failed to serialize control request")?;
     let reply_raw = session
         .request(&request_bytes)
         .wrap_err("failed to send control request")?;
@@ -128,6 +143,33 @@ pub(crate) use expect_reply;
 pub(crate) fn query_running_dataflows(session: &WsSession) -> eyre::Result<DataflowList> {
     let reply = send_control_request(session, &ControlRequest::List)?;
     expect_reply!(reply, DataflowList(list))
+}
+
+/// The dataflow a `stop`/`restart`-style command should act on.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum DataflowTarget {
+    Uuid(Uuid),
+    Name(String),
+    /// Neither an identifier nor `--name` was given.
+    Interactive,
+}
+
+impl DataflowTarget {
+    /// Pick the target from a positional `NAME_OR_UUID` and an explicit
+    /// `-n/--name`. A positional value that parses as a UUID is a UUID;
+    /// anything else, and every `--name` value, is a name. `--name` never
+    /// goes through UUID parsing, so a dataflow started with a UUID-shaped
+    /// `--name` can still be addressed by that name.
+    pub(crate) fn from_args(identifier: Option<String>, name: Option<String>) -> Self {
+        match (identifier, name) {
+            (Some(ident), _) => match Uuid::parse_str(&ident) {
+                Ok(uuid) => Self::Uuid(uuid),
+                Err(_) => Self::Name(ident),
+            },
+            (None, Some(name)) => Self::Name(name),
+            (None, None) => Self::Interactive,
+        }
+    }
 }
 
 pub(crate) fn resolve_dataflow_identifier_interactive(
@@ -199,7 +241,23 @@ pub(crate) fn connect_to_coordinator(coordinator_addr: SocketAddr) -> eyre::Resu
     WsSession::connect(coordinator_addr)
 }
 
+/// Whether a [`connect_to_coordinator`] error came from a coordinator that is
+/// running but turned this CLI away (rejected `--auth` token or version
+/// handshake), as opposed to no coordinator answering at all.
+///
+/// A command that starts a coordinator, or builds locally, when none is
+/// reachable must surface this error instead: a second coordinator cannot
+/// start on the same port, and a local build skips the `deploy:` targets.
+/// `dora logs` still falls back to the local `out/` logs, with a warning,
+/// because the refusing coordinator may not be the one that ran the dataflow.
+pub(crate) fn coordinator_rejected(err: &eyre::Report) -> bool {
+    err.downcast_ref::<CoordinatorRejected>().is_some()
+}
+
 /// Try to connect to the coordinator, retrying for `timeout` before giving up.
+///
+/// A rejection is returned at once: retrying cannot fix a wrong token or a
+/// version mismatch.
 pub(crate) fn connect_with_retry(
     addr: SocketAddr,
     timeout: std::time::Duration,
@@ -208,7 +266,7 @@ pub(crate) fn connect_with_retry(
     loop {
         match connect_to_coordinator(addr) {
             Ok(session) => return Ok(session),
-            Err(_) if std::time::Instant::now() < deadline => {
+            Err(err) if !coordinator_rejected(&err) && std::time::Instant::now() < deadline => {
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
             Err(err) => return Err(err),
@@ -307,10 +365,71 @@ pub(crate) fn write_events_to() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// A loopback address whose connections are refused, for tests of the
+/// "coordinator not running" path. Keep the returned guard alive for the
+/// whole test: it holds the port so no other test in the binary can bind it.
+///
+/// The port is the local end of an established loopback connection. No
+/// socket listens on it, so a connect gets a RST, i.e. a refusal, on every
+/// OS. Two simpler ways to get such a port fail (#4026):
+/// - binding a `TcpListener` and dropping it frees the port, and a test
+///   running in parallel can take it before the connect, turning the
+///   refusal into a reset or a reply;
+/// - a bound but non-listening socket holds the port, but macOS drops the
+///   SYN to it silently, so the connect times out after ~75 s instead.
+#[cfg(test)]
+pub(crate) fn refused_port() -> (RefusedPortGuard, std::net::SocketAddr) {
+    use std::net::{TcpListener, TcpStream};
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (server, _) = listener.accept().unwrap();
+    let addr = client.local_addr().unwrap();
+    (
+        RefusedPortGuard {
+            _client: client,
+            _server: server,
+        },
+        addr,
+    )
+}
+
+/// Holds the port returned by [`refused_port`]; see there.
+#[cfg(test)]
+pub(crate) struct RefusedPortGuard {
+    _client: std::net::TcpStream,
+    _server: std::net::TcpStream,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn dataflow_target_name_flag_skips_uuid_parsing() {
+        let uuid_shaped = "0123456789abcdef0123456789abcdef".to_string();
+        assert_eq!(
+            DataflowTarget::from_args(None, Some(uuid_shaped.clone())),
+            DataflowTarget::Name(uuid_shaped)
+        );
+    }
+
+    #[test]
+    fn dataflow_target_positional_uuid_or_name() {
+        let uuid = Uuid::new_v4();
+        assert_eq!(
+            DataflowTarget::from_args(Some(uuid.to_string()), None),
+            DataflowTarget::Uuid(uuid)
+        );
+        assert_eq!(
+            DataflowTarget::from_args(Some("my-flow".into()), None),
+            DataflowTarget::Name("my-flow".into())
+        );
+        assert_eq!(
+            DataflowTarget::from_args(None, None),
+            DataflowTarget::Interactive
+        );
+    }
 
     #[test]
     fn working_dir_or_parent_prefers_override() {
@@ -431,5 +550,150 @@ mod tests {
         let mut only_labels = deploy_with(None);
         only_labels.labels = BTreeMap::from([("gpu".to_owned(), "true".to_owned())]);
         assert!(deploy_pins_daemon(Some(&only_labels)));
+    }
+}
+
+/// [`coordinator_rejected`] separates "a coordinator refused us" from "no
+/// coordinator answered". Commands that fall back to local data or spawn a
+/// coordinator depend on it, so a 401 must not look like a closed port.
+#[cfg(test)]
+mod coordinator_rejected_tests {
+    use super::{connect_to_coordinator, connect_with_retry, coordinator_rejected};
+    use std::io::{Read, Write};
+    use std::net::{SocketAddr, TcpListener};
+    use std::time::{Duration, Instant};
+
+    /// Answers every WS upgrade on a fresh port with `401 Unauthorized`, like
+    /// a coordinator started with `--auth` given a wrong token. Returns the
+    /// address and a counter of the connections it saw.
+    fn unauthorized_server() -> (SocketAddr, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let seen = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = seen.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf);
+                let _ = stream.write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n");
+            }
+        });
+        (addr, seen)
+    }
+
+    #[test]
+    fn auth_failure_is_a_rejection() {
+        let (addr, _) = unauthorized_server();
+        let err = connect_to_coordinator(addr)
+            .err()
+            .expect("401 must fail the connection");
+        assert!(coordinator_rejected(&err), "{err:#}");
+        assert!(
+            format!("{err:#}").contains("authentication failed"),
+            "{err:#}"
+        );
+    }
+
+    /// The hint must point at the file the token is really in. The config
+    /// copy goes to the platform's config directory, which is `~/.config`
+    /// only on Linux, so a hardcoded `~/.config/dora/.dora-token` sent macOS
+    /// and Windows users to a file that does not exist.
+    #[test]
+    fn auth_failure_names_the_real_token_locations() {
+        let (addr, _) = unauthorized_server();
+        let err = connect_to_coordinator(addr)
+            .err()
+            .expect("401 must fail the connection");
+        let msg = format!("{err:#}");
+        assert!(msg.contains("DORA_AUTH_TOKEN"), "{msg}");
+        assert!(
+            msg.contains(".dora-token in the current directory"),
+            "{msg}"
+        );
+        if let Some(config) = dora_message::auth::config_token_path() {
+            assert!(msg.contains(&config.display().to_string()), "{msg}");
+        }
+        assert!(!msg.contains("~/.config/dora/.dora-token"), "{msg}");
+    }
+
+    /// The helper's whole contract: a prompt refusal, not a reset or a
+    /// timeout. The callers' assertions can pass on a timeout too, which is
+    /// how a macOS-only timeout stayed hidden in all but one of them (#4026).
+    #[test]
+    fn refused_port_refuses_promptly() {
+        let (_port, addr) = super::refused_port();
+        let start = Instant::now();
+        let err = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(10))
+            .expect_err("nothing listens on the port");
+        assert_eq!(err.kind(), std::io::ErrorKind::ConnectionRefused, "{err}");
+        assert!(start.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn refused_connection_is_not_a_rejection() {
+        let (_port, addr) = super::refused_port();
+        let err = connect_to_coordinator(addr)
+            .err()
+            .expect("closed port must fail the connection");
+        assert!(!coordinator_rejected(&err), "{err:#}");
+    }
+
+    #[test]
+    fn handshake_rejection_is_a_rejection() {
+        // A coordinator from another release accepts the WS upgrade but
+        // answers the `Hello` with an error.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(async move {
+                use futures::{SinkExt, StreamExt};
+                use tokio_tungstenite::tungstenite::Message;
+                listener.set_nonblocking(true).unwrap();
+                let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+                while let Some(Ok(msg)) = ws.next().await {
+                    if let Message::Text(text) = msg {
+                        let req: dora_message::ws_protocol::WsRequest =
+                            serde_json::from_str(&text).unwrap();
+                        let reply = serde_json::json!({
+                            "id": req.id,
+                            "error": "incompatible CLI version 0.0.1",
+                        });
+                        ws.send(Message::Text(reply.to_string().into()))
+                            .await
+                            .unwrap();
+                    }
+                }
+            });
+        });
+
+        let err = connect_to_coordinator(addr)
+            .err()
+            .expect("a rejected Hello must fail the connection");
+        assert!(coordinator_rejected(&err), "{err:#}");
+        assert!(
+            format!("{err:#}").contains("coordinator rejected CLI"),
+            "{err:#}"
+        );
+    }
+
+    #[test]
+    fn retry_gives_up_at_once_on_a_rejection() {
+        let (addr, seen) = unauthorized_server();
+        let start = Instant::now();
+        let err = connect_with_retry(addr, Duration::from_secs(5))
+            .err()
+            .expect("401 must fail the connection");
+        assert!(coordinator_rejected(&err), "{err:#}");
+        // Before the fix this retried every 50 ms for the whole 5 s.
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(start.elapsed() < Duration::from_secs(2));
     }
 }

@@ -327,8 +327,8 @@ class InstagramExtractor(Extractor):
             if not self._static_video and \
                     (manifest := item.get("video_dash_manifest")) and \
                     (framerate := text.extr(manifest, 'frameRate="', '"')):
-                num, _, den = framerate.partition("/")
-                if num == den:
+                numerator, _, denominator = framerate.partition("/")
+                if numerator == denominator:
                     item.pop("video_versions", None)
                     item["original_width"] = image["width"]
                     item["original_height"] = image["height"]
@@ -964,7 +964,7 @@ class InstagramAPI():
         if len(shortcode) > 28:
             shortcode = shortcode[:-28]
         endpoint = f"/v1/media/{id_from_shortcode(shortcode)}/info/"
-        return self._pagination(endpoint)
+        return self._pagination(endpoint, cursor=False)
 
     def tags_media(self, tag):
         for section in self.tags_sections(tag):
@@ -1309,11 +1309,12 @@ class InstagramAPI():
         result = extr.request(extr.root + "/api/graphql", **kwargs).text
         return self._load_graphql(result)
 
-    def _pagination(self, endpoint, params=None, media=False):
+    def _pagination(self, endpoint, params=None, media=False, cursor=True):
         if params is None:
             params = {}
         extr = self.extractor
-        params["max_id"] = extr._init_cursor()
+        if cursor:
+            params["max_id"] = extr._init_cursor()
 
         while True:
             data = self._call(endpoint, params=params)
@@ -1325,8 +1326,9 @@ class InstagramAPI():
                 yield from data["items"]
 
             if not data.get("more_available"):
-                return extr._update_cursor(None)
-            params["max_id"] = extr._update_cursor(data["next_max_id"])
+                return extr._update_cursor(None) if cursor else None
+            params["max_id"] = (extr._update_cursor(data["next_max_id"])
+                                if cursor else data["next_max_id"])
 
     def _pagination_sections(self, endpoint, params):
         extr = self.extractor

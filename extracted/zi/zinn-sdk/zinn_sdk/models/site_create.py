@@ -25,8 +25,9 @@ class SiteCreate:
         product_line (str):  Example: footprint_free.
         org_id (None | Unset | UUID): The organization to create the site under. Defaults to the caller's org; the
             caller must hold `sites.create` in the target org.
-        primary_domain (str | Unset): A fully-qualified DNS hostname, lowercase, no trailing dot. Example:
-            acme.example.com.
+        primary_domain (str | Unset): A fully-qualified DNS hostname, lowercase, no trailing dot. Its ending must be a
+            real top-level domain (a public suffix such as com or co.uk; the reserved example, test and invalid are also
+            accepted). Example: acme.example.com.
         parent_site_id (None | Unset | UUID): Create this site as a STANDALONE SUBDOMAIN of one of the organisation's
             own sites (master 1105#32 C, the V1 model). `primary_domain` must end in `.<parent primary_domain>`; the parent
             must be a live site in the same organisation and must not itself be a subdomain site (one level deep). It is a

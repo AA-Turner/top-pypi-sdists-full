@@ -9,6 +9,7 @@ from attrs import field as _attrs_field
 from ..models.partner_payment_direction import PartnerPaymentDirection
 from ..models.partner_payment_rails_item import PartnerPaymentRailsItem
 from ..models.partner_payment_status import PartnerPaymentStatus
+from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.partner_payment_labels import PartnerPaymentLabels
@@ -40,6 +41,9 @@ class PartnerPayment:
         billing_country (str): The order's billing country (ISO 3166-1 alpha-2, upper case), or empty when the order
             holds none. Only the two-letter code — the card form opens on it rather than guessing from the IP. Never an
             address.
+        paypal_currency (str | Unset): PAYPALCARDS r4. The currency PayPal CHARGES this order in (ISO 4217, upper case):
+            the order's own currency when PayPal takes it, USD when it does not (e.g. an AED order). The page asks PayPal's
+            eligibility (PayPal button, card through PayPal) in this currency. Empty when PayPal is not offered.
     """
 
     order: str
@@ -58,6 +62,7 @@ class PartnerPayment:
     locale: str
     direction: PartnerPaymentDirection
     billing_country: str
+    paypal_currency: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -99,6 +104,8 @@ class PartnerPayment:
 
         billing_country = self.billing_country
 
+        paypal_currency = self.paypal_currency
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -121,6 +128,8 @@ class PartnerPayment:
                 "billing_country": billing_country,
             }
         )
+        if paypal_currency is not UNSET:
+            field_dict["paypal_currency"] = paypal_currency
 
         return field_dict
 
@@ -172,6 +181,8 @@ class PartnerPayment:
 
         billing_country = d.pop("billing_country")
 
+        paypal_currency = d.pop("paypal_currency", UNSET)
+
         partner_payment = cls(
             order=order,
             status=status,
@@ -189,6 +200,7 @@ class PartnerPayment:
             locale=locale,
             direction=direction,
             billing_country=billing_country,
+            paypal_currency=paypal_currency,
         )
 
         partner_payment.additional_properties = d

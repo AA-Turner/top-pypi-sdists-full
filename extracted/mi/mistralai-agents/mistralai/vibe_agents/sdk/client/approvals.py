@@ -9,8 +9,9 @@ approval open too, and the waiting call raises its error; the turn goes on. Any 
 ``None`` or ``True`` included, raises ``SdkError`` that way.
 
 A handler set with ``on_sign_in=`` gets each ``OpenSignIn`` of the tree, and answers it with a
-``SignInAnswer``; it returns no ``None`` (that raises ``SdkError``). A handler that raises makes the
-waiting call raise, and the sign-in stays open, as for an approval.
+``SignInAnswer``, or returns ``KeepCallbackOpen()`` to leave it open, as for an approval. It returns
+no ``None`` (that raises ``SdkError``). A handler that raises makes the waiting call raise, and the
+sign-in stays open, as for an approval.
 
 The handlers run only while a call waits on the handle (``session.run``, ``turn.result``) or inside
 ``agent.run``. Between calls, nothing answers: an approval or a sign-in stays open until a call
@@ -56,9 +57,8 @@ from mistralai.vibe_agents.sdk.client.approval_requests import (
 from mistralai.vibe_agents.sdk.client.records import AlreadySettled, Answered, NotFound, ObservationLost, SignInRequest
 from mistralai.vibe_agents.sdk.client.sign_ins import (
     SignInAnswer,
-    SignInHandler,
+    _SignInHandler,
     check_sign_in_answer,
-    is_sign_in_tool,
     open_sign_in,
     sign_in_output,
     sign_in_requests,
@@ -147,12 +147,12 @@ def with_tools(handler: ApprovalHandler | None, tools: Iterable[_Tool]) -> Appro
 class Approvals:
     """Answer approvals and sign-ins with their handlers, for one waiting call.
 
-    An approval handler that returns ``KeepCallbackOpen()``, or any handler that raises, leaves its
-    callback open; ``changed`` then wakes the waiting call, which reads the turn again or raises the
-    handler's error. An approval handler's return that is not an answer raises ``SdkError`` that way.
+    A handler that returns ``KeepCallbackOpen()``, or raises, leaves its callback open; ``changed``
+    then wakes the waiting call, which reads the turn again or raises the handler's error. A handler's
+    return that is not an answer raises ``SdkError`` that way.
     """
 
-    def __init__(self, handler: ApprovalHandler | None, *, on_sign_in: SignInHandler | None = None) -> None:
+    def __init__(self, handler: ApprovalHandler | None, *, on_sign_in: _SignInHandler | None = None) -> None:
         self._handler = handler
         self._on_sign_in = on_sign_in
         self._tools: Mapping[str, _Tool] = handler.tools if isinstance(handler, WithTools) else NO_TOOLS
@@ -170,7 +170,7 @@ class Approvals:
         return handled and (session_id, callback_id) not in self._left_open
 
     async def changed(self) -> None:
-        """Return when the handler left an approval open or raised since the last call."""
+        """Return when the handler left an approval or a sign-in open, or raised, since the last call."""
         await self._changed.wait()
         self._changed.clear()
 
@@ -221,9 +221,8 @@ class Approvals:
             return None
         session_id = cast(str, callback.session_id)
         ctx = ApprovalCallbackContext(CallbackSession(id=session_id, turn_id=callback_turn_id(callback)), callback.id)
-        request = approval_request(callback, self._tools)
         try:
-            answer = self._handler(ctx, request)
+            answer = self._handler(ctx, approval_request(callback, self._tools))
             if inspect.isawaitable(answer):
                 answer = await answer
             if not isinstance(answer, AllowApproval | DenyApproval | KeepCallbackOpen):
@@ -252,7 +251,7 @@ class Approvals:
         self,
         callback: harness_session.SessionCallback,
         requests: tuple[SignInRequest, ...],
-        handler: SignInHandler,
+        handler: _SignInHandler,
     ) -> harness_session.CallbackResult | None:
         session_id = cast(str, callback.session_id)
         sign_in = open_sign_in(callback, requests, session_id, callback_turn_id(callback))
@@ -260,17 +259,23 @@ class Approvals:
             answer = handler(sign_in)
             if inspect.isawaitable(answer):
                 answer = await answer
-            # TODO(sign-in-callback): accept ``agents.KeepCallbackOpen()``, the "keep it open" answer
-            # that approval and client tool handlers share, once #71815 is on main.
-            if not isinstance(answer, SignInAnswer):
+            if not isinstance(answer, SignInAnswer | KeepCallbackOpen):
                 returned = "None" if answer is None else type(answer).__name__
-                raise SdkError(f"A sign-in handler returns SignInAnswer, not {returned}")
-            check_sign_in_answer(callback.id, sign_in.requests, answer)
+                raise SdkError(
+                    "A sign-in handler returns SignInAnswer, or agents.KeepCallbackOpen() to keep the "
+                    f"sign-in open, not {returned}"
+                )
+            if isinstance(answer, SignInAnswer):
+                check_sign_in_answer(callback.id, sign_in.requests, answer)
         except Exception as error:
             # The sign-in stays open and the turn goes on: the waiting call raises the error.
             error.add_note(f"Sign-in {callback.id} of session {session_id}, turn {sign_in.turn_id}, is still open")
             if self._error is None:
                 self._error = error
+            self._changed.set()
+            return None
+        if isinstance(answer, KeepCallbackOpen):
+            self._left_open.add((session_id, callback.id))
             self._changed.set()
             return None
         return harness_session.CallbackResult(callback_id=callback.id, output=sign_in_output(answer))
@@ -456,10 +461,9 @@ def _given_result(
             return harness_session.CallbackResult(callback_id=callback.id, output=answer.model_dump(mode="json"))
         case harness_session.ClientToolCallback():
             namespace, _, _ = callback.name.partition(".")
-            if tool_authoring.is_reserved_namespace(namespace) or is_sign_in_tool(callback.name):
+            if tool_authoring.is_reserved_namespace(namespace):
                 # The Harness opens the same callback kind for its provided tools, whose answer is
-                # not a tool result. A sign-in has its own kind, answered above; a call under a
-                # sign-in tool name is refused too, Le Chat's un-namespaced one included.
+                # not a tool result. A sign-in has its own kind, answered above.
                 raise SdkError(
                     f"Callback {callback.id} of session {session_id} is a call of {callback.name}, a tool "
                     "the host provides: turn.answer answers approvals, sign-ins and your own client tools' calls"

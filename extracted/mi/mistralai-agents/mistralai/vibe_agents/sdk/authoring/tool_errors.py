@@ -56,9 +56,9 @@ class ToolError(Exception):
         return self._result
 
 
-type ToolCodeError = Exception | asyncio.CancelledError
-"""What the author's code can raise that follows ``tool_errors``: any exception, and a ``CancelledError``
-that nobody cancelling the call caused (see ``call_is_cancelling``)."""
+type ToolCodeError = BaseException
+"""What the author's code can raise that follows ``tool_errors``: any exception that
+``ends_more_than_the_call`` does not let through."""
 
 
 class ToolFunctionError(Exception):
@@ -89,6 +89,25 @@ def call_is_cancelling() -> bool:
     return task is not None and task.cancelling() > 0
 
 
+_ENDS_MORE_THAN_THE_CALL: tuple[type[BaseException], ...] = (KeyboardInterrupt, SystemExit, GeneratorExit)
+
+
+def ends_more_than_the_call(error: BaseException) -> bool:
+    """Whether an exception the author's code raised leaves the call as raised, instead of failing it.
+
+    An interrupt, an exit and a cancellation of the call itself (``call_is_cancelling``) do. Any other
+    exception, ``BaseException`` subclasses included, fails only the call.
+    """
+
+    if isinstance(error, asyncio.CancelledError):
+        return call_is_cancelling()
+    if isinstance(error, Exception):
+        return False
+    if isinstance(error, BaseExceptionGroup):
+        return any(ends_more_than_the_call(member) for member in error.exceptions)
+    return isinstance(error, _ENDS_MORE_THAN_THE_CALL)
+
+
 def failed_tool_result(error: ToolCodeError, *, tool_errors: ToolErrors, tool_id: str) -> ToolResult:
     """The failed result the model gets for ``error``, by ``tool_errors``.
 
@@ -113,5 +132,6 @@ __all__ = [
     "ToolErrors",
     "ToolFunctionError",
     "call_is_cancelling",
+    "ends_more_than_the_call",
     "failed_tool_result",
 ]

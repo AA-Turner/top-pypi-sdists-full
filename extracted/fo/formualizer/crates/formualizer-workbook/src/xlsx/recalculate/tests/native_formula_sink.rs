@@ -43,6 +43,7 @@ fn plan(data: &[u8]) -> SheetPlan {
         cells: scan.cells,
         index: scan.index,
         hidden_rows: scan.hidden_rows,
+        unprovable_hidden_rows: scan.unprovable_hidden_rows,
         rows_hidden_by_default: scan.rows_hidden_by_default,
         active_filters: scan.active_filters,
         tables: Vec::new(),
@@ -84,6 +85,7 @@ fn load(data: &[u8], config: EvalConfig, native: bool) -> Engine<WBResolver> {
         chunk_rows: 16384,
         date_system: DateSystem::Excel1900,
         limits: &limits,
+        text_bytes_before: 0,
     })
     .unwrap();
     sheet::scanner::scan_emitting(

@@ -23,7 +23,8 @@ Four facts define the model:
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import re
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal, Protocol
 from zoneinfo import ZoneInfo
@@ -35,6 +36,13 @@ from adcp.reporting.evidence import (
     consumer_reference,
     freeze_control_totals,
     principal_reference,
+)
+from adcp.reporting.ledger.coverage import ReportingCoverageRecord
+from adcp.reporting.ledger.finality import (
+    ReportingContractualCutoffPolicy,
+    ReportingFinalityPolicy,
+    ReportingSourceFinalPolicy,
+    ReportingStabilizedPolicy,
 )
 
 __all__ = [
@@ -164,6 +172,7 @@ class ReportingDefinitionBinding:
     # buyer context. Tuples keep these declarations immutable after acceptance.
     monetary_metric_units: tuple[tuple[str, str], ...] = ()
     monetary_control_total_units: tuple[tuple[str, str], ...] = ()
+    finality_policy: ReportingFinalityPolicy | None = None
 
     def __post_init__(self) -> None:
         for field_name in ("monetary_metric_units", "monetary_control_total_units"):
@@ -173,14 +182,22 @@ class ReportingDefinitionBinding:
             if len(dict(units)) != len(units):
                 raise ValueError(f"duplicate names in {field_name}")
             object.__setattr__(self, field_name, units)
+        if self.finality_policy is not None and type(self.finality_policy) not in (
+            ReportingSourceFinalPolicy,
+            ReportingContractualCutoffPolicy,
+            ReportingStabilizedPolicy,
+        ):
+            raise ValueError("finality_policy must be a supported reporting finality policy")
 
     def to_storage(self) -> dict[str, Any]:
-        """Retain monetary semantics without changing AdCP wire records or old hashes."""
+        """Retain trusted definition metadata alongside the AdCP wire fields."""
         payload = self.to_wire()
         if self.monetary_metric_units:
             payload["monetary_metric_units"] = list(self.monetary_metric_units)
         if self.monetary_control_total_units:
             payload["monetary_control_total_units"] = list(self.monetary_control_total_units)
+        if self.finality_policy is not None:
+            payload["finality_policy"] = self.finality_policy.to_storage()
         return payload
 
     def to_wire(self) -> dict[str, Any]:
@@ -205,7 +222,7 @@ class ReportingScheduleSpec:
 
     period_duration: str
     delivery_sla: str
-    alignment: Literal["utc", "account_timezone", "custom_timezone"] = "utc"
+    alignment: Literal["utc", "account_timezone", "custom_timezone", "source_timezone"] = "utc"
     period_timezone: str | None = None
     period_anchor: datetime | None = None
 
@@ -214,6 +231,10 @@ class ReportingScheduleSpec:
             return "UTC"
         if self.alignment == "account_timezone":
             return account_timezone
+        if self.alignment == "source_timezone":
+            if not self.period_timezone:
+                raise ValueError("source_timezone alignment requires period_timezone")
+            return self.period_timezone
         if not self.period_timezone:
             raise ValueError("custom_timezone alignment requires period_timezone")
         return self.period_timezone
@@ -243,12 +264,18 @@ def _schedule_clock(
     duration = iso_duration_to_timedelta(schedule.period_duration)
     if duration <= timedelta(0):
         raise ValueError("period_duration must be positive")
-    anchor = (
-        _utc(schedule.period_anchor)
-        if schedule.period_anchor is not None
-        else datetime(1970, 1, 1, tzinfo=timezone.utc)
-    )
-    return zone, duration, anchor.astimezone(zone).replace(tzinfo=None)
+    if schedule.alignment == "source_timezone":
+        if schedule.period_anchor is not None:
+            raise ValueError("source_timezone alignment does not accept period_anchor")
+        anchor = datetime(1970, 1, 1)
+    else:
+        instant = (
+            _utc(schedule.period_anchor)
+            if schedule.period_anchor is not None
+            else datetime(1970, 1, 1, tzinfo=timezone.utc)
+        )
+        anchor = instant.astimezone(zone).replace(tzinfo=None)
+    return zone, duration, anchor
 
 
 def _period_instants(
@@ -277,9 +304,9 @@ def derive_period(
     evidence that nothing happened.  That only works if the derivation is
     identical, so it lives here rather than in each side's handler.
 
-    Periods are anchored at the Unix epoch in the schedule's timezone (or at an
-    explicit ``period_anchor`` for billing-cycle alignment), which is what makes
-    "the next full boundary" unambiguous.  A configuration activated mid-period
+    Source-timezone periods use local midnight as their civil-day origin.
+    Other periods use the Unix epoch's local clock or an explicit anchor.
+    A configuration activated mid-period
     begins at the next boundary -- a partial first period would be reported as
     complete and understate delivery.
     """
@@ -337,6 +364,42 @@ class ReportingCaller(Protocol):
     def consumer_id(self) -> str: ...
 
 
+_GENERATION_KEY_FIELDS = frozenset(
+    {"account_id", "consumer_id", "delivery_config_id", "delivery_config_version", "offering_id"}
+)
+
+
+def _ledger_dict(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    if (
+        len(pairs) == len(_GENERATION_KEY_FIELDS)
+        and {name for name, _ in pairs} == _GENERATION_KEY_FIELDS
+        and dict(pairs)["offering_id"] is None
+    ):
+        return {name: value for name, value in pairs if name != "offering_id"}
+    value = dict(pairs)
+    if value.get("kind") == "destination_binding" and value.get("path_template", "") is None:
+        # A subscription binding's path_template; account bindings never set
+        # it, so their fingerprints and stored payloads are unchanged.
+        del value["path_template"]
+    if "proof_of_control_ref" in value and value.get("signing_profile", "") is None:
+        # A notification subscription that selected no signing profile: left
+        # out so subscriptions stored before the field keep their fingerprint.
+        del value["signing_profile"]
+    return value
+
+
+def ledger_asdict(value: Any) -> dict[str, Any]:
+    """``dataclasses.asdict`` that keeps account-level generation keys byte-stable.
+
+    A generation key's ``offering_id`` is set only for a reporting
+    subscription's generation. Left unset it is omitted, so every digest,
+    work key and persisted scope derived from an account-level generation is
+    exactly what it was before subscriptions existed. Use this, never bare
+    ``asdict``, for any value that may contain a generation key.
+    """
+    return asdict(value, dict_factory=_ledger_dict)
+
+
 @dataclass(frozen=True)
 class ReportingConfigurationGenerationKey:
     """The caller/account-qualified identity of one accepted configuration generation.
@@ -350,10 +413,41 @@ class ReportingConfigurationGenerationKey:
     consumer_id: str
     delivery_config_id: str
     delivery_config_version: int
+    #: Set only for a principal-level reporting subscription's generation: one
+    #: generation per resolved offering of a subscription version, since
+    #: ``match: all`` and per-product resolution give one version several.
+    offering_id: str | None = None
 
     def __post_init__(self) -> None:
         principal_reference(self.account_id)
         consumer_reference(self.consumer_id)
+
+
+@dataclass(frozen=True)
+class ReportingSubscriptionGeneration:
+    """Marks a configuration generation as a reporting subscription's owed set.
+
+    ``delivery_config_id`` is the ``subscription_id`` and
+    ``delivery_config_version`` the ``subscription_version``; the consumer is
+    the owning principal. The generation holds exactly the obligations the
+    subscription engine froze (an owed set). The ledger never fills a period
+    grid for it: its obligations are sparse by construction, because a
+    subscription owes only the periods its buys' flights and exceptions leave.
+    """
+
+    subscription_id: str
+    offering_id: str
+
+    def __post_init__(self) -> None:
+        if not self.subscription_id or not self.offering_id:
+            raise ValueError("subscription generations need subscription_id and offering_id")
+
+    def to_storage(self) -> dict[str, str]:
+        return {
+            "subscription_id": self.subscription_id,
+            "offering_id": self.offering_id,
+            "ownership": "owed_set",
+        }
 
 
 @dataclass(frozen=True)
@@ -390,10 +484,53 @@ class ReportingConfiguration:
     authoritative_party: Literal["seller", "consumer"] = "seller"
     # Maintenance imports are read-only; recovery requires a new generation.
     quarantined: bool = False
+    #: Set for a reporting subscription's generation (an owed set); see
+    #: :class:`ReportingSubscriptionGeneration`.
+    subscription: ReportingSubscriptionGeneration | None = None
+    #: ``media_buy_ids`` reports exactly :attr:`media_buy_ids`, where ``()`` is
+    #: a proven zero-buy scope. ``all_media_buys`` has no fixed list: each
+    #: period's buy set is frozen at its close by the producer's
+    #: :data:`~adcp.reporting.ledger.media_buy_scope.MediaBuyScopeResolver`.
+    #: A stored ``all_media_buys`` generation has ``media_buy_ids == ()``; the
+    #: producer hands the package roster resolver a per-period copy carrying
+    #: that period's frozen buys.
+    media_buy_scope: Literal["media_buy_ids", "all_media_buys"] = "media_buy_ids"
+    #: ``full`` publishes a period only when its frozen coverage is full.
+    #: ``allow_partial`` also publishes a ``partial`` period, over the fully
+    #: covered buys only: its revision carries the partial coverage, and its
+    #: rows cover only ``covered_package_ids``. A ``none`` or ``unknown``
+    #: period publishes nothing under either requirement.
+    coverage_requirement: Literal["full", "allow_partial"] = "full"
+    account_binding_sha256: str | None = None
 
     def __post_init__(self) -> None:
         principal_reference(self.account_id)
         consumer_reference(self.consumer_id)
+        if self.account_binding_sha256 is not None:
+            if not re.fullmatch(r"[0-9a-f]{64}", self.account_binding_sha256):
+                raise ValueError("account_binding_sha256 must be a lowercase SHA-256 digest")
+            if self.definition is None:
+                raise ValueError("account_binding_sha256 requires a pinned report definition")
+        if (
+            self.subscription is not None
+            and self.subscription.subscription_id != self.delivery_config_id
+        ):
+            raise ValueError(
+                "a subscription generation's delivery_config_id is its subscription_id"
+            )
+        if self.media_buy_scope not in ("media_buy_ids", "all_media_buys"):
+            raise ValueError("media_buy_scope must be media_buy_ids or all_media_buys")
+        if self.media_buy_scope == "all_media_buys" and self.subscription is not None:
+            raise ValueError("a subscription owed set has no all_media_buys scope")
+        if self.coverage_requirement not in ("full", "allow_partial"):
+            raise ValueError("coverage_requirement must be full or allow_partial")
+        if self.coverage_requirement == "allow_partial" and self.subscription is not None:
+            raise ValueError("a subscription owed set requires full coverage")
+
+    @property
+    def owed_set(self) -> bool:
+        """Whether the generation holds a subscription's sparse owed set."""
+        return self.subscription is not None
 
     @property
     def generation_key(self) -> ReportingConfigurationGenerationKey:
@@ -402,7 +539,13 @@ class ReportingConfiguration:
             consumer_id=self.consumer_id,
             delivery_config_id=self.delivery_config_id,
             delivery_config_version=self.delivery_config_version,
+            offering_id=None if self.subscription is None else self.subscription.offering_id,
         )
+
+
+#: ``period_key`` suffix of a billing cutover stub obligation (adcp#8617). The
+#: flag rides on the persisted key, so every store keeps it without a column.
+STUB_PERIOD_KEY_SUFFIX = "_stub"
 
 
 @dataclass(frozen=True)
@@ -436,6 +579,14 @@ class ReportingObligationRecord:
     # None describes legacy evidence only. New writes must freeze a currency;
     # neither a restart nor a source response may fill an unknown historical one.
     currency: str | None = None
+    #: The resolved offering of a reporting subscription's obligation; ``None``
+    #: for account-level configurations. Authoritative for its timing.
+    offering_id: str | None = None
+    #: The per-buy coverage partition frozen with the obligation. ``None`` when
+    #: :attr:`coverage_status` alone describes it (full coverage, or evidence
+    #: that retained only a status): the wire coverage then applies that status
+    #: to every buy and package.
+    coverage: ReportingCoverageRecord | None = None
 
     @property
     def generation_key(self) -> ReportingConfigurationGenerationKey:
@@ -444,7 +595,17 @@ class ReportingObligationRecord:
             consumer_id=self.consumer_id,
             delivery_config_id=self.delivery_config_id,
             delivery_config_version=self.delivery_config_version,
+            offering_id=self.offering_id,
         )
+
+    @property
+    def stub(self) -> bool:
+        """A billing cutover stub: ``[E, first incoming boundary)``, off the schedule's grid.
+
+        ``core/reporting-obligation.json`` ``stub`` (adcp#8617). It is
+        otherwise an ordinary obligation.
+        """
+        return self.period.period_key.endswith(STUB_PERIOD_KEY_SUFFIX)
 
     def __post_init__(self) -> None:
         principal_reference(self.account_id)
@@ -468,6 +629,17 @@ class ReportingObligationRecord:
             )
         if _utc(self.automated_recovery_deadline_at) < _utc(self.period.expected_at):
             raise ValueError("the automated recovery deadline cannot precede expected_at")
+        coverage = self.coverage
+        if coverage is not None and (
+            coverage.evaluated_at != _utc(self.scope_resolved_at)
+            or coverage.media_buy_ids != tuple(sorted(set(self.media_buy_ids)))
+            or coverage.package_ids != tuple(sorted(set(self.package_ids)))
+            or coverage.status != self.coverage_status
+        ):
+            raise ValueError(
+                "obligation coverage must be evaluated at scope_resolved_at over exactly its "
+                "media buys and packages, with the obligation's coverage status"
+            )
 
 
 @dataclass(frozen=True)
@@ -615,6 +787,9 @@ class ConsumerStatusRecord:
     seller_ledger_snapshot_id: str | None = None
     seller_ledger_as_of: datetime | None = None
     superseded: bool = False
+    #: A reporting subscription's resolved offering, set when ingest matched
+    #: the statement to an owed obligation. Not part of the chain key.
+    offering_id: str | None = None
 
     def __post_init__(self) -> None:
         principal_reference(self.account_id)
@@ -627,6 +802,7 @@ class ConsumerStatusRecord:
             consumer_id=self.consumer_id,
             delivery_config_id=self.delivery_config_id,
             delivery_config_version=self.delivery_config_version,
+            offering_id=self.offering_id,
         )
 
     @property
@@ -687,6 +863,10 @@ class ReportingIssue:
     # caller-scoped issue -- that would leak one tenant's blast radius to
     # another.
     external_ref: str | None = None
+    #: The published revision the issue concerns. Required on
+    #: ``REVISION_UNREADABLE`` (AdCP 3.3), which names the revision whose
+    #: content cannot be served or verified.
+    reporting_revision_id: str | None = None
 
     def to_wire(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -698,6 +878,7 @@ class ReportingIssue:
         }
         optional: dict[str, Any] = {
             "reporting_obligation_id": self.reporting_obligation_id,
+            "reporting_revision_id": self.reporting_revision_id,
             "delivery_config_id": self.delivery_config_id,
             "delivery_config_version": self.delivery_config_version,
             "feed_purpose": self.feed_purpose,

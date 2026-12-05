@@ -91,7 +91,8 @@ def sync_detailed(
             profile and what has been gained and lost since the last reading. `keyword_research` —
             which search phrases are worth targeting, how many people search them each month, how hard
             the first page is to break into, and what advertisers pay for a click; each idea in
-            `summary.ideas` also carries `competition` (0-100), `intent` (the vendor's main search
+            `summary.ideas` also carries `difficulty_type` (easy 0-39, medium 40-69, hard 70+; null
+            without a score; DAY-0506), `competition` (0-100), `intent` (the vendor's main search
             intent, or null) and `monthly_searches` (12 months, oldest first; empty on a run stored
             before 2026-11-28); an idea the related-searches add-on found (P5-058, `related` on
             `runVisibilityAudit`) also carries `source: related`. `competitors` — which sites compete
@@ -155,7 +156,8 @@ def sync(
             profile and what has been gained and lost since the last reading. `keyword_research` —
             which search phrases are worth targeting, how many people search them each month, how hard
             the first page is to break into, and what advertisers pay for a click; each idea in
-            `summary.ideas` also carries `competition` (0-100), `intent` (the vendor's main search
+            `summary.ideas` also carries `difficulty_type` (easy 0-39, medium 40-69, hard 70+; null
+            without a score; DAY-0506), `competition` (0-100), `intent` (the vendor's main search
             intent, or null) and `monthly_searches` (12 months, oldest first; empty on a run stored
             before 2026-11-28); an idea the related-searches add-on found (P5-058, `related` on
             `runVisibilityAudit`) also carries `source: related`. `competitors` — which sites compete
@@ -214,7 +216,8 @@ async def asyncio_detailed(
             profile and what has been gained and lost since the last reading. `keyword_research` —
             which search phrases are worth targeting, how many people search them each month, how hard
             the first page is to break into, and what advertisers pay for a click; each idea in
-            `summary.ideas` also carries `competition` (0-100), `intent` (the vendor's main search
+            `summary.ideas` also carries `difficulty_type` (easy 0-39, medium 40-69, hard 70+; null
+            without a score; DAY-0506), `competition` (0-100), `intent` (the vendor's main search
             intent, or null) and `monthly_searches` (12 months, oldest first; empty on a run stored
             before 2026-11-28); an idea the related-searches add-on found (P5-058, `related` on
             `runVisibilityAudit`) also carries `source: related`. `competitors` — which sites compete
@@ -276,7 +279,8 @@ async def asyncio(
             profile and what has been gained and lost since the last reading. `keyword_research` —
             which search phrases are worth targeting, how many people search them each month, how hard
             the first page is to break into, and what advertisers pay for a click; each idea in
-            `summary.ideas` also carries `competition` (0-100), `intent` (the vendor's main search
+            `summary.ideas` also carries `difficulty_type` (easy 0-39, medium 40-69, hard 70+; null
+            without a score; DAY-0506), `competition` (0-100), `intent` (the vendor's main search
             intent, or null) and `monthly_searches` (12 months, oldest first; empty on a run stored
             before 2026-11-28); an idea the related-searches add-on found (P5-058, `related` on
             `runVisibilityAudit`) also carries `source: related`. `competitors` — which sites compete

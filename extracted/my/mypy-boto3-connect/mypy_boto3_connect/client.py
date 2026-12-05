@@ -4988,8 +4988,7 @@ class ConnectClient(BaseClient):
         self, **kwargs: Unpack[UpdateWorkspaceVisibilityRequestTypeDef]
     ) -> dict[str, Any]:
         """
-        Updates the visibility setting of a workspace, controlling whether it is
-        available to all users, assigned users only, or none.
+        Updates the visibility setting of a workspace.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/update_workspace_visibility.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#update_workspace_visibility)

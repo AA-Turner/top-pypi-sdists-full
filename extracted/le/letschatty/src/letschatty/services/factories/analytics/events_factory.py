@@ -22,7 +22,6 @@ from ....models.chat.highlight import Highlight
 from pathlib import Path
 import toml
 from ....models.utils.types.identifier import StrObjectId
-from ....models.utils.types.channel_types import Channel
 from ....models.analytics.events.event_type_to_classes import event_type_to_class
 import json
 from ....package_version import package_version as _package_version
@@ -61,14 +60,10 @@ class EventFactory:
         # The number and WABA are the CHAT's account's. Without the account (an old caller, a chat from before
         # accounts) they are the company's, which is the default account's.
         account = chat_with_assets.account if chat_with_assets else None
-        # Instagram: no number and no WABA (never the company's, which are WhatsApp's).
-        channel = chat.channel if chat else Channel.WHATSAPP
-        on_whatsapp = channel == Channel.WHATSAPP
         return CustomerEventData(
-            company_phone_number_id=(account.phone_number_id if account else company_info.phone_number_id) if on_whatsapp else None, #type: ignore
-            company_waba_id=(account.waba_id if account else company_info.waba_id_value) if on_whatsapp else None,
+            company_phone_number_id=account.phone_number_id if account else company_info.phone_number_id, #type: ignore
+            company_waba_id=account.waba_id if account else company_info.waba_id_value,
             account_id=chat.account_id if chat else None,
-            channel=channel.value,
             chat_id=chat_with_assets.chat.id if chat_with_assets else None,
             client_phone_number=chat.client.get_waid() if chat else None,
             client_email=person.get_email() if person else None,

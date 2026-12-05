@@ -44,7 +44,9 @@ class Site:
             feature that unfortunately shares a word, so the two values are deliberately distinct. `migrate` and `wayback`
             are accepted on rows that already carry them but are only offered for creation where the import feature is
             enabled.
-        primary_domain (str): A fully-qualified DNS hostname, lowercase, no trailing dot. Example: acme.example.com.
+        primary_domain (str): A fully-qualified DNS hostname, lowercase, no trailing dot. Its ending must be a real top-
+            level domain (a public suffix such as com or co.uk; the reserved example, test and invalid are also accepted).
+            Example: acme.example.com.
         stack_type (StackType): The application stack a site runs.
 
             `nextcloud`, `owncloud`, `headless_cms` and `php_app` are **own-fleet only**: we install them ourselves from

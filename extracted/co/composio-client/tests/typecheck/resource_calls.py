@@ -1,9 +1,7 @@
 """Calls a type checker must accept, and calls it must reject.
 
-Not a test module. ``test_request_annotations.py`` runs mypy over this file
-with ``--warn-unused-ignores``, so every ``# type: ignore[code]`` below asserts
-that mypy reports exactly that error on that line, and every other line asserts
-that it reports nothing.
+The annotation contract test runs ty with unused suppressions treated as errors.
+Each rule-specific suppression identifies a call that must keep failing.
 """
 
 from __future__ import annotations
@@ -36,17 +34,17 @@ def released_operations(client: Composio) -> None:
     # The Stainless flat form, typed with the annotations Stainless declared.
     assert_type(client.link.create(auth_config_id="ac_1", user_id="user_1"), LinkCreateResponse)
     # A required field the runtime would refuse is refused statically too.
-    client.link.create(user_id="user_1")  # type: ignore[call-overload]
+    client.link.create(user_id="user_1")  # ty: ignore[no-matching-overload]
     # So is a value of the wrong type.
-    client.link.create(auth_config_id=1, user_id="user_1")  # type: ignore[call-overload]
+    client.link.create(auth_config_id=1, user_id="user_1")  # ty: ignore[invalid-argument-type]
     # A captured Literal.
     client.connected_accounts.list(order_direction="asc")
-    client.connected_accounts.list(order_direction="upward")  # type: ignore[arg-type]
+    client.connected_accounts.list(order_direction="upward")  # ty: ignore[invalid-argument-type]
     # A Literal member the spec added after the capture.
     client.tool_router.session.execute_meta("sess_1", slug="COMPOSIO_SUBMIT_FEEDBACK")
     # The raw and streaming twins carry the same signatures.
-    client.link.with_raw_response.create(user_id="user_1")  # type: ignore[call-overload]
-    client.link.with_streaming_response.create(user_id="user_1")  # type: ignore[call-overload]
+    client.link.with_raw_response.create(user_id="user_1")  # ty: ignore[no-matching-overload]
+    client.link.with_streaming_response.create(user_id="user_1")  # ty: ignore[no-matching-overload]
 
 
 def additive_operations(client: Composio) -> None:
@@ -63,7 +61,7 @@ def additive_operations(client: Composio) -> None:
     assert_type(session.config.instant.return_instant_charge, bool)
     assert session.config.workbench is not None
     assert_type(session.config.workbench.tool_execution_enabled, bool | None)
-    client.tool_router.session.create(user_id="u", instant={"return_instant_charge": "yes"})  # type: ignore[call-overload]
+    client.tool_router.session.create(user_id="u", instant={"return_instant_charge": "yes"})  # ty: ignore[invalid-argument-type]
     executed = client.tool_router.session.execute("sess_1", tool_slug="GITHUB_X")
     assert_type(
         executed, SessionExecuteResponse | SessionExecuteBlockedResponse | SessionExecuteInputRequiredResponse
@@ -93,7 +91,7 @@ def additive_operations(client: Composio) -> None:
     class Mine(SessionExecuteResponse): ...
 
     assert_type(Mine(data={}, log_id="l").result_type, Literal["completed", "failed"] | None)
-    client.tool_router.session.create(user_id="u", workbench={"enable_tool_execution": "yes"})  # type: ignore[call-overload]
+    client.tool_router.session.create(user_id="u", workbench={"enable_tool_execution": "yes"})  # ty: ignore[invalid-argument-type]
     client.tool_router.session.patch("sess_1", experimental={"session_config_id": "sc_1"})
     # A union variant the spec added after the capture is accepted, on the
     # request side and as a narrowable class on the response side.
@@ -103,7 +101,7 @@ def additive_operations(client: Composio) -> None:
         tools={"github": {"require_approval": ["GITHUB_X"]}, "gmail": {"enable": ["GMAIL_X"]}},
     )
     client.tool_router.session.patch("sess_1", toolkits={"require_approval": ["github"]})
-    client.tool_router.session.create(user_id="u", toolkits={"require_approvals": ["github"]})  # type: ignore[call-overload]
+    client.tool_router.session.create(user_id="u", toolkits={"require_approvals": ["github"]})  # ty: ignore[invalid-argument-type]
     if isinstance(approval.config.toolkits, ConfigToolkitsRequireApproval):
         assert_type(approval.config.toolkits.require_approval, list[str])
     assert_type(
@@ -121,12 +119,13 @@ def additive_operations(client: Composio) -> None:
             "log_visibility_setting": "show_all",
         },
     )
-    client.org.owner.project.create(name="project", config={"is_2FA_enabled": "yes"})  # type: ignore[call-overload]
-    client.org.owner.project.create(  # type: ignore[call-overload]
-        name="project", config={"mask_secret_keys_in_connected_account": False}
+    client.org.owner.project.create(name="project", config={"is_2FA_enabled": "yes"})  # ty: ignore[invalid-argument-type]
+    client.org.owner.project.create(
+        name="project",
+        config={"mask_secret_keys_in_connected_account": False},  # ty: ignore[invalid-argument-type, unknown-typed-dict-constructor-key]
     )
     # A path parameter is a string.
-    client.logs.retrieve_tool_execution(1)  # type: ignore[arg-type]
+    client.logs.retrieve_tool_execution(1)  # ty: ignore[invalid-argument-type]
 
 
 def pre_release_forms(client: Composio) -> None:
@@ -135,19 +134,19 @@ def pre_release_forms(client: Composio) -> None:
     client.tool_router.session.config_history("sess_1", query={"limit": 25})
     client.tool_router.session.files.list("sess_1", "mount_1")
     client.tool_router.session.files.list("mount_1", session_id="sess_1")
-    client.tool_router.session.files.list("mount_1")  # type: ignore[call-overload]
+    client.tool_router.session.files.list("mount_1")  # ty: ignore[no-matching-overload]
     client.tool_router.session.files.delete("sess_1", "mount_1", {"mount_relative_path": "/file.txt"})
     client.tool_router.session.files.delete("sess_1", "mount_1", body={"mount_relative_path": "/file.txt"})
     client.tool_router.session.files.delete("sess_1", "mount_1", mount_relative_path="/file.txt")
-    client.tool_router.session.files.delete("sess_1", "mount_1")  # type: ignore[call-overload]
-    client.tool_router.session.files.delete(  # type: ignore[call-overload]
+    client.tool_router.session.files.delete("sess_1", "mount_1")  # ty: ignore[no-matching-overload]
+    client.tool_router.session.files.delete(  # ty: ignore[no-matching-overload]
         "sess_1", "mount_1", {"mount_relative_path": "/file.txt"}, object()
     )
     client.tools.list(query="github")
     client.tools.list(query={"limit": 1})
     client.tools.proxy({"endpoint": "/repos", "method": "GET"})
     client.tools.proxy(endpoint="/repos", method="GET")
-    client.tools.proxy(method="GET")  # type: ignore[call-overload]
+    client.tools.proxy(method="GET")  # ty: ignore[no-matching-overload]
 
 
 async def async_operations(client: AsyncComposio) -> None:
@@ -157,4 +156,4 @@ async def async_operations(client: AsyncComposio) -> None:
         user_id="u", instant=False, workbench={"enable_tool_execution": True}
     )
     assert_type(await client.link.create(auth_config_id="ac_1", user_id="user_1"), LinkCreateResponse)
-    await client.link.create(user_id="user_1")  # type: ignore[call-overload]
+    await client.link.create(user_id="user_1")  # ty: ignore[no-matching-overload]

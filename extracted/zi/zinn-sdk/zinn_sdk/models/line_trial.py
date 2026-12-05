@@ -35,6 +35,11 @@ class LineTrial:
                 (`zeabur_apps_30day`) are `false` since migration `billing/0131`: the trial starts with no card, the customer
                 pays before it ends by any method, and a card is optional (automatic renewal only). The abuse limits of those
                 trials are unchanged. The field stays for a future template. Default: False.
+            ended_unpaid (bool | Unset): TRIALUPGRADE (2026-12-03). True when `state` is `used` because this account's trial
+                on the line ENDED UNPAID (it expired and was never converted) and the account has no plan on the line. The
+                customer's next step is choosing a plan for the line (or the one-time extension, `GET /v1/trials/winback`):
+                every screen that shows such a line offers that, never a dead end. False for a converted, cancelled or switched
+                trial.
     """
 
     product_line: str
@@ -46,6 +51,7 @@ class LineTrial:
     trial_id: None | UUID
     ends_at: datetime.datetime | None
     requires_card: bool | Unset = False
+    ended_unpaid: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -75,6 +81,8 @@ class LineTrial:
 
         requires_card = self.requires_card
 
+        ended_unpaid = self.ended_unpaid
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -91,6 +99,8 @@ class LineTrial:
         )
         if requires_card is not UNSET:
             field_dict["requires_card"] = requires_card
+        if ended_unpaid is not UNSET:
+            field_dict["ended_unpaid"] = ended_unpaid
 
         return field_dict
 
@@ -141,6 +151,8 @@ class LineTrial:
 
         requires_card = d.pop("requires_card", UNSET)
 
+        ended_unpaid = d.pop("ended_unpaid", UNSET)
+
         line_trial = cls(
             product_line=product_line,
             template_code=template_code,
@@ -151,6 +163,7 @@ class LineTrial:
             trial_id=trial_id,
             ends_at=ends_at,
             requires_card=requires_card,
+            ended_unpaid=ended_unpaid,
         )
 
         line_trial.additional_properties = d

@@ -100,7 +100,7 @@ def _download_passes(host: str | None, path: str, http_method: str) -> bool:
             f"A download of {host}{path} was held back during replay: the Slack "
             f"sandbox runs in {RECORDED} mode, and the original trace recorded "
             "no file contents to answer it with. Replay with "
-            f'sandbox_modes={{"slack": "{READ_REAL_WRITE_FAKE}"}} to download '
+            f'sandboxes={{"slack": "{READ_REAL_WRITE_FAKE}"}} to download '
             "the real file."
         )
         fail_replay_item(refused)

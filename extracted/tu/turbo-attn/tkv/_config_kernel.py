@@ -49,6 +49,17 @@ KERNEL_FLAG_SPECS: dict[str, FlagSpec] = {
         "dtype. A re-verification knob, not a served-accuracy lever.",
         _parse_str_stripped,
     ),
+    "rotate_q_rows_kernel": _spec(
+        "TKV_ROTATE_Q_ROWS_KERNEL",
+        False,
+        "bool",
+        "Pre-rotate the query by our own row-wise Triton matmul (fp32 accumulation, one rounding to the "
+        "activation dtype) in place of the library GEMM `torch.matmul(q, k_R)`: a decode or verify step "
+        "launches no vendor GEMM for it, one launch per attention visit. Not the library's bits: an "
+        "output can sit one ulp away. DEFAULT OFF until the released pin is measured on against off "
+        "(step time, KL to a bf16 reference); =1 turns it on.",
+        _parse_bool,
+    ),
     "fresh_diagonal": _spec(
         "TKV_FRESH_DIAGONAL",
         True,

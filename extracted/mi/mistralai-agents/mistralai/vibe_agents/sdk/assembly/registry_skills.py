@@ -14,7 +14,6 @@ from typing import Annotated
 from uuid import UUID
 
 import httpx
-import structlog
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
 
 from mistralai.client import Mistral
@@ -30,6 +29,7 @@ from mistralai.vibe.harness.runtime.capabilities.skills import (
     normalized_skill_file_path,
     registry_skill_folder,
 )
+from mistralai.vibe.harness.runtime.logging import get_logger
 from mistralai.vibe_agents.sdk.assembly.skill_files import SkillFiles, SkillProvisioningError
 from mistralai.vibe_agents.sdk.assembly.skill_metrics import (
     NOOP_SKILL_METRICS,
@@ -41,7 +41,7 @@ from mistralai.vibe_agents.sdk.authoring.skills import RegistrySkill
 from mistralai.workflows.exceptions import WorkflowError
 from mistralai.workflows.worker_client.errors import SDKError as WorkerSDKError
 
-logger = structlog.get_logger(__name__)
+logger = get_logger(__name__)
 
 REGISTRY_FETCH_TIMEOUT_MS = 30_000
 """Bound metadata discovery and bundle reads instead of the client's default timeout."""
@@ -50,6 +50,8 @@ REGISTRY_SKILLS_DIRECTORY = ".registry-skills"
 RegistryClientFactory = Callable[[], AbstractAsyncContextManager[Mistral]]
 
 _PAGE_SIZE = 500
+_ACTIVE_VERSION_ALIAS = "main"
+"""The Registry alias of a skill's active version, the one Le Chat runs too."""
 _MAX_NAME_LENGTH = 64
 _NON_NAME_CHARS = re.compile(r"[^a-z0-9]+")
 
@@ -209,14 +211,23 @@ async def _list_registry_skill_page(client: Mistral, page_token: str | None) -> 
     retains API-key providers, transport configuration and the Session's OBO identity.
     """
 
-    configuration = client.sdk_configuration
-    base_url, _ = configuration.get_server_details()
+    base_url, _ = client.sdk_configuration.get_server_details()
     url = httpx.URL(f"{base_url.rstrip('/')}/v3/skills").copy_add_param("page_size", str(_PAGE_SIZE))
     if page_token is not None:
         url = url.copy_add_param("page_token", page_token)
+    response = await _get_registry_metadata(client, url, operation_id="skills_list")
+    try:
+        return _RegistrySkillPage.model_validate_json(response.content)
+    except ValidationError as error:
+        raise ResponseValidationError("Invalid Registry skill catalog response", response, error) from error
+
+
+async def _get_registry_metadata(client: Mistral, url: httpx.URL, *, operation_id: str) -> httpx.Response:
+    configuration = client.sdk_configuration
+    base_url, _ = configuration.get_server_details()
     request = client._build_request_async(
         method="GET",
-        path="/v3/skills",
+        path=url.path,
         base_url=base_url,
         url_variables=None,
         request=None,
@@ -231,26 +242,58 @@ async def _list_registry_skill_page(client: Mistral, page_token: str | None) -> 
     )
     retries = configuration.retry_config
     response = await client.do_request_async(
-        hook_ctx=_hook_context(configuration, base_url),
+        hook_ctx=_hook_context(configuration, base_url, operation_id),
         request=request,
         is_error_status_code=lambda status: status >= 400,
         retry_config=(retries, ["429", "500", "502", "503", "504"]) if isinstance(retries, RetryConfig) else None,
     )
     if response.status_code != 200:
         raise SDKError("Unexpected Registry skill catalog response", response)
+    return response
+
+
+async def get_registry_skill_catalog_entry(skill_id: UUID, client: Mistral) -> RegistrySkillCatalogEntry | None:
+    """Pin one skill's active version from its metadata, without listing the catalogue or reading its bundle.
+
+    The active version is the one the skill's ``main`` alias names, or its newest version when it
+    has no ``main``. The supplied client's authenticated transport and hooks retain the caller's
+    identity. Returns ``None`` when the skill does not exist or is not shared with that identity;
+    raises for any other failure, so a caller can tell a temporary Registry failure from missing access.
+    """
+
+    base_url, _ = client.sdk_configuration.get_server_details()
     try:
-        return _RegistrySkillPage.model_validate_json(response.content)
-    except ValidationError as error:
-        raise ResponseValidationError("Invalid Registry skill catalog response", response, error) from error
+        response = await _get_active_skill_metadata(client, f"{base_url.rstrip('/')}/v3/skills/{skill_id}")
+    except MistralError as error:
+        if error.status_code in {403, 404}:
+            logger.warning("agents_sdk requested skill metadata unavailable", reason=failure_reason(error))
+            return None
+        raise
+    entry = _catalog_entry(response.json())
+    if entry.id != skill_id:
+        raise SkillProvisioningError("Registry skill metadata does not match its requested identity")
+    return entry
 
 
-def _hook_context(configuration: SDKConfiguration, base_url: str) -> HookContext:
+async def _get_active_skill_metadata(client: Mistral, skill_url: str) -> httpx.Response:
+    try:
+        return await _get_registry_metadata(
+            client, httpx.URL(f"{skill_url}@{_ACTIVE_VERSION_ALIAS}"), operation_id="skills_get"
+        )
+    except MistralError as error:
+        # A skill without the alias answers 404, like a missing one: the plain read tells them apart.
+        if error.status_code != 404:
+            raise
+    return await _get_registry_metadata(client, httpx.URL(skill_url), operation_id="skills_get")
+
+
+def _hook_context(configuration: SDKConfiguration, base_url: str, operation_id: str) -> HookContext:
     # mistralai 2.10 made HookContext's tags and extensions required, and 2.9 rejects them.
     parameters = inspect.signature(HookContext).parameters
     return HookContext(
         config=configuration,
         base_url=base_url,
-        operation_id="skills_list",
+        operation_id=operation_id,
         oauth2_scopes=None,
         security_source=get_security_from_env(configuration.security, Security),
         **{name: None for name in ("tags", "extensions") if name in parameters},
@@ -473,6 +516,7 @@ __all__ = [
     "failure_reason",
     "fetch_registry_catalog_skill_files",
     "fetch_registry_skill_files",
+    "get_registry_skill_catalog_entry",
     "registry_skill_binding",
     "registry_skill_directory",
     "registry_skill_files",

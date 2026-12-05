@@ -6,6 +6,7 @@ from functools import lru_cache
 
 import pytest
 from pydantic import TypeAdapter, ValidationError
+
 from renderers import (
     DeepSeekV4Renderer,
     DeepSeekV4RendererConfig,
@@ -13,8 +14,11 @@ from renderers import (
     ToolCallParseStatus,
     create_renderer,
 )
-from renderers.base import MODEL_RENDERER_MAP, load_tokenizer
+from renderers.base import MODEL_RENDERER_MAP
+from tests.model_assets import load_test_tokenizer as load_tokenizer
 from tests.reference_rendering import render_reference
+
+pytestmark = pytest.mark.model
 
 MODEL = "deepseek-ai/DeepSeek-V4-Flash-0731"
 BOS = "<｜begin▁of▁sentence｜>"
@@ -222,7 +226,7 @@ def test_dsml_roundtrip_preserves_string_and_json_argument_types(prefilled, enab
     )
 
     assert parsed.reasoning_content == "Use weather."
-    assert parsed.content == "checking\n\n"
+    assert parsed.content == "checking"
     assert len(parsed.tool_calls) == 1
     call = parsed.tool_calls[0]
     assert call.status == ToolCallParseStatus.OK
@@ -438,6 +442,42 @@ def test_merged_followup_task_is_dropped_like_reference_encoder():
     assert text.endswith(f"{ASSISTANT}<think>")
 
 
+def test_text_and_tool_calls_rerender_to_the_sampled_tokens():
+    renderer = _renderer(enable_thinking=True)
+    messages = [
+        {"role": "user", "content": "Weather?"},
+        {
+            "role": "assistant",
+            "reasoning_content": "Use weather.",
+            "content": "Checking the forecast.",
+            "tool_calls": [
+                {"function": {"name": "weather", "arguments": {"city": "Paris"}}}
+            ],
+        },
+    ]
+    rendered = renderer.render_ids(messages)
+    assistant_id = _tokenizer().encode(ASSISTANT, add_special_tokens=False)[0]
+    start = rendered.index(assistant_id) + 1
+    parsed = renderer.parse_response(rendered[start:], prompt_ids=rendered[:start])
+
+    assert parsed.content == "Checking the forecast."
+    rerendered = renderer.render_ids(
+        [
+            messages[0],
+            {
+                "role": "assistant",
+                "reasoning_content": parsed.reasoning_content,
+                "content": parsed.content,
+                "tool_calls": [
+                    {"function": {"name": call.name, "arguments": call.arguments}}
+                    for call in parsed.tool_calls
+                ],
+            },
+        ]
+    )
+    assert rerendered == rendered
+
+
 @pytest.mark.parametrize("prefix", ["", "\n", "\n\n"])
 def test_dsml_parser_accepts_vllm_tool_opener_without_template_newlines(prefix):
     text = (
@@ -524,6 +564,84 @@ def test_bridge_extends_a_single_tool_result_exactly():
         full_messages,
         tools=TOOLS,
         add_generation_prompt=True,
+    )
+
+
+def _parallel_call_turn():
+    first_messages = [
+        {"role": "user", "content": "Check both cities"},
+        {
+            "role": "assistant",
+            "reasoning_content": "two calls",
+            "tool_calls": [
+                {
+                    "id": "a",
+                    "function": {"name": "weather", "arguments": {"city": "Rome"}},
+                },
+                {
+                    "id": "b",
+                    "function": {"name": "weather", "arguments": {"city": "Oslo"}},
+                },
+            ],
+        },
+    ]
+    results = [
+        {"role": "tool", "tool_call_id": "a", "content": "sunny"},
+        {"role": "tool", "tool_call_id": "b", "content": "rainy"},
+    ]
+    return first_messages, results
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_bridge_extends_parallel_tool_results_given_call_ids(reverse):
+    renderer = _renderer(enable_thinking=True)
+    first_messages, results = _parallel_call_turn()
+    tail = results[::-1] if reverse else results
+    prompt = renderer.render_ids(
+        first_messages[:1], tools=TOOLS, add_generation_prompt=True
+    )
+    completion = renderer.render_ids(first_messages, tools=TOOLS)[len(prompt) :]
+
+    bridged = renderer.bridge_to_next_turn(
+        prompt, completion, tail, tools=TOOLS, previous_tool_call_ids=["a", "b"]
+    )
+
+    full_messages = [*first_messages, *tail]
+    full = renderer.render_ids(full_messages, tools=TOOLS, add_generation_prompt=True)
+    assert bridged is not None
+    assert bridged.token_ids == full
+    for position, message in enumerate(tail):
+        content = [
+            token
+            for token, index, keep in zip(
+                bridged.token_ids, bridged.message_indices, bridged.is_content
+            )
+            if index == position and keep
+        ]
+        assert _tokenizer().decode(content) == message["content"]
+    assert full == render_reference(
+        _tokenizer(),
+        full_messages,
+        tools=TOOLS,
+        enable_thinking=True,
+        add_generation_prompt=True,
+    )
+
+
+@pytest.mark.parametrize("call_ids", [None, ["a"], ["a", "c"]])
+def test_bridge_declines_parallel_tool_results_without_matching_call_ids(call_ids):
+    renderer = _renderer(enable_thinking=True)
+    first_messages, results = _parallel_call_turn()
+    prompt = renderer.render_ids(
+        first_messages[:1], tools=TOOLS, add_generation_prompt=True
+    )
+    completion = renderer.render_ids(first_messages, tools=TOOLS)[len(prompt) :]
+
+    assert (
+        renderer.bridge_to_next_turn(
+            prompt, completion, results, tools=TOOLS, previous_tool_call_ids=call_ids
+        )
+        is None
     )
 
 

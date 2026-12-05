@@ -669,28 +669,7 @@ def handle_user_create(client: api_client.ApiClient, args: Any) -> Any:
 def handle_user_approve(client: api_client.ApiClient, args: Any) -> Any:
     user_path = f"/api/v1/admin/users/{args.id}"
     org_id = args.org_id or client.get(user_path)["org_id"]
-    try:
-        return client.post(f"{user_path}/approve", json={"org_id": org_id})
-    except api_client.CliError as err:
-        if not _route_unmounted(err):
-            raise
-        # A server older than the approve route approves only the active org,
-        # through PATCH.
-        if args.org_id:
-            raise api_client.CliError(
-                "This server cannot approve a membership in a named org. Upgrade it, or omit --org-id "
-                "to approve the membership in the user's active org."
-            ) from err
-        return client.patch(user_path, json={"is_approved": True})
-
-
-def _route_unmounted(err: api_client.CliError) -> bool:
-    """Whether a 404 came from a server that has no such route.
-
-    Go's ServeMux answers an unmounted route with plain text. A mounted route's
-    own 404 is JSON, such as an approval for a membership that does not exist.
-    """
-    return err.status_code == 404 and "404 page not found" in str(err)
+    return client.post(f"{user_path}/approve", json={"org_id": org_id})
 
 
 def handle_user_promote(client: api_client.ApiClient, args: Any) -> Any:

@@ -362,6 +362,21 @@ def elect_cover(
         for atom in attrs[FINAL_NODE_ID].condition_atoms:
             absent_args |= args_holding_on_absent(atom)
 
+    gate_groups = [
+        gid for gid in groups if _scope_and_phase(attrs[gid].label)[1] == "condition"
+    ]
+    # one gate is read off its own group's rows; two pair only on the statement's
+    final_gated = (
+        FINAL_NODE_ID in attrs
+        and bool(attrs[FINAL_NODE_ID].condition_atoms)
+        and len(gate_groups) > 1
+    )
+
+    def gate_group_under_final(gid: str) -> bool:
+        # a WHERE the FINAL applies pairs each gate with the statement's rows:
+        # a gate's own group holds its grain alone, so the gates join on nothing
+        return final_gated and _scope_and_phase(attrs[gid].label)[1] == "condition"
+
     def feeds_absent_atom(gid: str) -> bool:
         return _scope_and_phase(attrs[gid].label)[1] == "condition" and bool(
             absent_args & set(attrs[gid].output_concepts)
@@ -448,6 +463,7 @@ def elect_cover(
             key=lambda gid: (
                 keyed <= exposed[gid],
                 not skips_row_atoms(gid),
+                not gate_group_under_final(gid),
                 rows_filtered(gid)
                 or (
                     _single_row_value(concept)
@@ -466,13 +482,13 @@ def elect_cover(
         )
         winner = candidates[0]
         owner = ownership.owner_of(addr)
-        # a group that READ the owner carries its rows too, and more besides
-        if (
-            owner is not None
-            and owner in candidates
-            and not any(owner in nx.ancestors(group_graph, gid) for gid in candidates)
-        ):
+        # a group that READ the owner carries its rows too, and more besides:
+        # a region leaf's reader stands in for it
+        readers = [g for g in candidates if owner in nx.ancestors(group_graph, g)]
+        if owner in candidates and not readers:
             winner = owner
+        elif owner in ownership.leaves and readers:
+            winner = readers[0]
         per_group[winner].append(concept)
     return _keys_off_one_tuple(
         per_group, exposed, mandatory_list, groups, group_graph, group_edges

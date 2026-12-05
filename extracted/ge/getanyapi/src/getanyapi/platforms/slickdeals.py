@@ -276,8 +276,6 @@ class SlickdealsNamespace:
         coupon code, score, views, comments, and description in one normalized
         response.
 
-        Price: $0.00213 per request.
-
         Example:
             res = client.slickdeals.deal(url="https://slickdeals.net/f/20177112-lg-55-c6-series-oled-evo-ai-4k-smart-webos-tv-2026-best-buy-amazon-999-99")
         """
@@ -297,8 +295,6 @@ class SlickdealsNamespace:
         Search Slickdeals deals by keyword with optional sort, price, discount, and
         page filters and get title, price, list price, store, score, and comment
         count for each deal in one normalized response.
-
-        Price: $0.00213 per request.
 
         Example:
             res = client.slickdeals.search(query="airpods")
@@ -327,8 +323,6 @@ class AsyncSlickdealsNamespace:
         coupon code, score, views, comments, and description in one normalized
         response.
 
-        Price: $0.00213 per request.
-
         Example:
             res = client.slickdeals.deal(url="https://slickdeals.net/f/20177112-lg-55-c6-series-oled-evo-ai-4k-smart-webos-tv-2026-best-buy-amazon-999-99")
         """
@@ -348,8 +342,6 @@ class AsyncSlickdealsNamespace:
         Search Slickdeals deals by keyword with optional sort, price, discount, and
         page filters and get title, price, list price, store, score, and comment
         count for each deal in one normalized response.
-
-        Price: $0.00213 per request.
 
         Example:
             res = client.slickdeals.search(query="airpods")

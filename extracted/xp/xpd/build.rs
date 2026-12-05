@@ -51,7 +51,7 @@ const NON_LIBRARY_PACKS: &[&str] = &["feature-engineering", "time-series"];
 /// The folder in `rules/xpd/` that holds the playbooks, which are xpd's own recipes.
 const PLAYBOOKS: &str = "playbooks";
 /// Where the source of a playbook can be read.
-const REPOSITORY: &str = "https://github.com/bjoernaagaard/xpd";
+const REPOSITORY: &str = "https://git.cafe/dynd/xpd";
 /// The folder in a pack folder that holds the pack's shared utility rules.
 const UTILS: &str = "utils";
 /// The manifest of the plugin that this repository is. Claude Code and Codex both read it.
@@ -88,7 +88,53 @@ fn plugin_version() -> Result<()> {
     Ok(())
 }
 
+fn git_path(arg: &str) -> Option<PathBuf> {
+    std::process::Command::new("git")
+        .args(["rev-parse", "--git-path", arg])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Emits `XPD_BUILD_SHA` and `XPD_BUILD_VERSION` so `xpd --version` and `fact_cache` always
+/// identify the exact commit when built from a git checkout.
+fn stamp_git_version() -> Result<()> {
+    let version = env::var("CARGO_PKG_VERSION").context("cargo sets CARGO_PKG_VERSION")?;
+    if let Some(git_head) = git_path("HEAD").filter(|p| p.is_file()) {
+        println!("cargo:rerun-if-changed={}", git_head.display());
+        if let Ok(head_text) = fs::read_to_string(&git_head)
+            && let Some(ref_path) = head_text.trim().strip_prefix("ref: ")
+        {
+            if let Some(full_ref) = git_path(ref_path) {
+                println!("cargo:rerun-if-changed={}", full_ref.display());
+            }
+            if let Some(packed) = git_path("packed-refs").filter(|p| p.is_file()) {
+                println!("cargo:rerun-if-changed={}", packed.display());
+            }
+        }
+    }
+    let sha = std::process::Command::new("git")
+        .args(["rev-parse", "--short=8", "HEAD"])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        .filter(|s| !s.is_empty());
+    if let Some(sha) = sha {
+        println!("cargo:rustc-env=XPD_BUILD_SHA={sha}");
+        println!("cargo:rustc-env=XPD_BUILD_VERSION={version} ({sha})");
+    } else {
+        println!("cargo:rustc-env=XPD_BUILD_SHA=release");
+        println!("cargo:rustc-env=XPD_BUILD_VERSION={version}");
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
+    stamp_git_version()?;
     let out =
         PathBuf::from(env::var_os("OUT_DIR").context("cargo sets OUT_DIR for build scripts")?);
     let root = Path::new("rules");
@@ -133,7 +179,21 @@ fn main() -> Result<()> {
         &pack_workflows_source(&workflow_packs),
     )?;
     write(&out.join("own_docs.rs"), &format!("&[\n{own}]"))?;
+    compress_manimgx_index(&out)?;
     write(&out.join("skills.rs"), &skills_source(Path::new("skills"))?)
+}
+
+/// Writes `OUT_DIR/manimgx.json.deflate`, the specialized `ManimGX` index compressed. The JSON
+/// is 8 MB and only `xpd animate catalog` and lookups in the `manimgx` package read it, so the
+/// binary carries it at a fifth of its size and inflates it on first use.
+fn compress_manimgx_index(out: &Path) -> Result<()> {
+    let source = Path::new("indexes/specialized/manimgx.json");
+    let json = fs::read(source).with_context(|| format!("cannot read {}", source.display()))?;
+    fs::write(
+        out.join("manimgx.json.deflate"),
+        miniz_oxide::deflate::compress_to_vec(&json, 9),
+    )
+    .context("cannot write manimgx.json.deflate")
 }
 
 fn pack_workflows_source(

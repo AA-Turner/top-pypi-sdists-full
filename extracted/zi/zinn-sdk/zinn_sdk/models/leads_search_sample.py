@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any, TypeVar, cast
+from uuid import UUID
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -13,6 +14,7 @@ T = TypeVar("T", bound="LeadsSearchSample")
 class LeadsSearchSample:
     """
     Attributes:
+        id (UUID): The row to tick for a hand-picked purchase (`lead_ids`).
         company (str):
         domain (str):
         country (str):
@@ -20,8 +22,15 @@ class LeadsSearchSample:
         is_role (bool):
         address_masked (str):
         grade (str):
+        title (str):
+        name_masked (str): Each word's first letter only
+        company_type (str):
+        size_band (str):
+        verified (bool):
+        audiences (list[str]):
     """
 
+    id: UUID
     company: str
     domain: str
     country: str
@@ -29,9 +38,17 @@ class LeadsSearchSample:
     is_role: bool
     address_masked: str
     grade: str
+    title: str
+    name_masked: str
+    company_type: str
+    size_band: str
+    verified: bool
+    audiences: list[str]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        id = str(self.id)
+
         company = self.company
 
         domain = self.domain
@@ -46,10 +63,23 @@ class LeadsSearchSample:
 
         grade = self.grade
 
+        title = self.title
+
+        name_masked = self.name_masked
+
+        company_type = self.company_type
+
+        size_band = self.size_band
+
+        verified = self.verified
+
+        audiences = self.audiences
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
             {
+                "id": id,
                 "company": company,
                 "domain": domain,
                 "country": country,
@@ -57,6 +87,12 @@ class LeadsSearchSample:
                 "is_role": is_role,
                 "address_masked": address_masked,
                 "grade": grade,
+                "title": title,
+                "name_masked": name_masked,
+                "company_type": company_type,
+                "size_band": size_band,
+                "verified": verified,
+                "audiences": audiences,
             }
         )
 
@@ -65,6 +101,8 @@ class LeadsSearchSample:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
+        id = UUID(d.pop("id"))
+
         company = d.pop("company")
 
         domain = d.pop("domain")
@@ -79,7 +117,20 @@ class LeadsSearchSample:
 
         grade = d.pop("grade")
 
+        title = d.pop("title")
+
+        name_masked = d.pop("name_masked")
+
+        company_type = d.pop("company_type")
+
+        size_band = d.pop("size_band")
+
+        verified = d.pop("verified")
+
+        audiences = cast(list[str], d.pop("audiences"))
+
         leads_search_sample = cls(
+            id=id,
             company=company,
             domain=domain,
             country=country,
@@ -87,6 +138,12 @@ class LeadsSearchSample:
             is_role=is_role,
             address_masked=address_masked,
             grade=grade,
+            title=title,
+            name_masked=name_masked,
+            company_type=company_type,
+            size_band=size_band,
+            verified=verified,
+            audiences=audiences,
         )
 
         leads_search_sample.additional_properties = d

@@ -16,7 +16,7 @@ schema module's ``from ...<domain> import <sibling>`` from re-entering a
 half-initialized module through this package (#1784).
 
 Auto-generated from the generated domain tree. DO NOT EDIT MANUALLY.
-Generation date: 2026-11-01 23:49:37 UTC
+Generation date: 2026-12-04 06:15:54 UTC
 """
 
 # ruff: noqa: E501, I001
@@ -28,8 +28,10 @@ if TYPE_CHECKING:
     from adcp.types.domains.sponsored_intelligence.si_capabilities import (
         A2ui,
         Avatar,
+        Catalog,
         Commerce,
         Components,
+        Format,
         Modalities,
         SiCapabilities,
         StandardEnum,
@@ -41,6 +43,7 @@ if TYPE_CHECKING:
         SiGetOfferingRequest,
     )
     from adcp.types.domains.sponsored_intelligence.si_get_offering_response import (
+        AlternativeOfferingId,
         MatchingProduct,
         Offering,
         SiGetOfferingResponse,
@@ -63,6 +66,7 @@ if TYPE_CHECKING:
         SiSendMessageRequest,
     )
     from adcp.types.domains.sponsored_intelligence.si_send_message_response import (
+        AppliedOffer,
         ContextForCheckout,
         Handoff,
         Intent,
@@ -85,7 +89,7 @@ if TYPE_CHECKING:
         HostReceipt,
         SiSponsoredContextReceipt,
         Status,
-        Status46,
+        Status76,
     )
     from adcp.types.domains.sponsored_intelligence.si_terminate_session_request import (
         Reason,
@@ -106,7 +110,10 @@ __all__ = [
     "Account",
     "AcpHandoff",
     "ActionResponse",
+    "AlternativeOfferingId",
+    "AppliedOffer",
     "Avatar",
+    "Catalog",
     "Commerce",
     "Components",
     "ConsentScopeEnum",
@@ -115,6 +122,7 @@ __all__ = [
     "DisclosureCommitment",
     "DisclosureObligation",
     "FollowUp",
+    "Format",
     "Handoff",
     "HostReceipt",
     "Intent",
@@ -145,7 +153,7 @@ __all__ = [
     "SiUiElement",
     "StandardEnum",
     "Status",
-    "Status46",
+    "Status76",
     "TerminationContext",
     "Timing",
     "TransactionIntent",
@@ -161,7 +169,10 @@ _DECLARED_IN = {
     "Account": "adcp.types.domains.sponsored_intelligence.si_sponsored_context",
     "AcpHandoff": "adcp.types.domains.sponsored_intelligence.si_terminate_session_response",
     "ActionResponse": "adcp.types.domains.sponsored_intelligence.si_send_message_request",
+    "AlternativeOfferingId": "adcp.types.domains.sponsored_intelligence.si_get_offering_response",
+    "AppliedOffer": "adcp.types.domains.sponsored_intelligence.si_send_message_response",
     "Avatar": "adcp.types.domains.sponsored_intelligence.si_capabilities",
+    "Catalog": "adcp.types.domains.sponsored_intelligence.si_capabilities",
     "Commerce": "adcp.types.domains.sponsored_intelligence.si_capabilities",
     "Components": "adcp.types.domains.sponsored_intelligence.si_capabilities",
     "ConsentScopeEnum": "adcp.types.domains.sponsored_intelligence.si_identity",
@@ -170,6 +181,7 @@ _DECLARED_IN = {
     "DisclosureCommitment": "adcp.types.domains.sponsored_intelligence.si_sponsored_context_receipt",
     "DisclosureObligation": "adcp.types.domains.sponsored_intelligence.si_sponsored_context",
     "FollowUp": "adcp.types.domains.sponsored_intelligence.si_terminate_session_response",
+    "Format": "adcp.types.domains.sponsored_intelligence.si_capabilities",
     "Handoff": "adcp.types.domains.sponsored_intelligence.si_send_message_response",
     "HostReceipt": "adcp.types.domains.sponsored_intelligence.si_sponsored_context_receipt",
     "Intent": "adcp.types.domains.sponsored_intelligence.si_send_message_response",
@@ -200,7 +212,7 @@ _DECLARED_IN = {
     "SiUiElement": "adcp.types.domains.sponsored_intelligence.si_ui_element",
     "StandardEnum": "adcp.types.domains.sponsored_intelligence.si_capabilities",
     "Status": "adcp.types.domains.sponsored_intelligence.si_sponsored_context_receipt",
-    "Status46": "adcp.types.domains.sponsored_intelligence.si_sponsored_context_receipt",
+    "Status76": "adcp.types.domains.sponsored_intelligence.si_sponsored_context_receipt",
     "TerminationContext": "adcp.types.domains.sponsored_intelligence.si_terminate_session_request",
     "Timing": "adcp.types.domains.sponsored_intelligence.si_sponsored_context",
     "TransactionIntent": "adcp.types.domains.sponsored_intelligence.si_terminate_session_request",

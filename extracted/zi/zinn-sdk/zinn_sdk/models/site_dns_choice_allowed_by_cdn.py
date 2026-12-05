@@ -26,8 +26,7 @@ class SiteDnsChoiceAllowedByCdn:
     drifts lets a customer provision a site that cannot resolve.
 
         Example:
-            {'cloudflare': ['cloudflare'], 'bunnycdn': ['azure_dns', 'cloudflare', 'cloudns', 'desec', 'hetzner_dns'], '*':
-                ['azure_dns', 'cloudflare', 'cloudns', 'desec', 'hetzner_dns']}
+            {'cloudflare': ['cloudflare'], 'bunnycdn': ['azure_dns', 'cloudflare', 'cloudns', 'desec', 'hetzner_dns']}
 
     """
 

@@ -158,6 +158,8 @@ from sqlbuild.diagnostics.main.log_sql import log_sql
 from sqlbuild.runtime.observability.classes.statement_lifecycle import StatementLifecycle
 from sqlbuild.spec.contracts.constants import DEFAULT_SEED_CSV_SETTINGS
 
+_LOGGER: logging.Logger = logging.getLogger("sqlbuild.adapter.bigquery")
+
 
 class BigQueryAdapter(
     MicrobatchMixin,
@@ -1507,7 +1509,7 @@ class BigQueryAdapter(
     def _execute(self, *, connection: _BigQueryConnection, sql: str) -> _BigQueryCursor:
         """Execute a SQL statement against BigQuery."""
 
-        log_sql(logger=logging.getLogger("sqlbuild.adapter.bigquery"), sql=sql)
+        log_sql(logger=_LOGGER, sql=sql)
         try:
             return connection.execute(sql)
         except Exception as error:
@@ -1539,7 +1541,7 @@ class BigQueryAdapter(
     def query(self, *, connection: Any, sql: str, limit: int | None) -> QueryResult:
         """Execute SQL and return normalized rows for ad hoc query output."""
 
-        log_sql(logger=logging.getLogger("sqlbuild.adapter.bigquery"), sql=sql)
+        log_sql(logger=_LOGGER, sql=sql)
         with StatementLifecycle(adapter="bigquery", sql=sql, intent="query") as lifecycle:
             job: Any = connection.query_job(sql=sql)
             raw_job_id: object | None = getattr(job, "job_id", None)
@@ -1689,6 +1691,11 @@ class BigQueryAdapter(
         """BigQuery does not require aliases for derived table factors."""
 
         return False
+
+    def render_seed_column_type(self, column_type: str) -> str:
+        """Seed columns load as their declared type."""
+
+        return column_type
 
     def render_set_difference_operator(self) -> str:
         """Render the BigQuery set-difference operator explicitly."""

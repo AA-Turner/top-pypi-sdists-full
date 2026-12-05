@@ -127,13 +127,23 @@ def _manifest_location(root: Path) -> Path:
     return found
 
 
-def _input_signature(root: Path, configured: str) -> tuple:
-    """Every input `_read_snapshot` decides from, without reading any of them."""
+def _configuration_signature(root: Path, configured: str) -> tuple:
+    """The independent host inputs to the connector ceiling."""
     config = _file_signature(Path(configured)) if configured else None
     requirement = _file_signature(Path(root) / requirement_relative_path(), follow=False)
     manifest = _file_signature(_manifest_location(root))
+    return configured, config, requirement, manifest
+
+
+def release_stamp(root: Path) -> tuple:
+    return _configuration_signature(root, os.environ.get(CONFIG_ENV, "").strip())
+
+
+def _input_signature(root: Path, configured: str) -> tuple:
+    """Every input `_read_snapshot` decides from, without reading any of them."""
+    configuration = _configuration_signature(root, configured)
     fingerprint = policy.load(root).fingerprint if configured else None
-    return (configured, config, requirement, manifest, fingerprint)
+    return (*configuration, fingerprint)
 
 
 def snapshot(root: Path, compiled: policy.Policy | None = None, *, maintenance: bool = False) -> Snapshot | None:
@@ -636,8 +646,11 @@ def _target_admitted(root: Path, path: str, ceiling: WriteCeiling, *, existing: 
 
 
 def _require_target(root: Path, path: str, *, existing: bool, directory: bool = False) -> None:
+    from ..vocabulary import instances
     from .principal import effective_principal
 
+    if instances.cross_registry_storage(Path(root), path, moving_tree=existing and directory) is not None:
+        raise ValueError("WRITE_REFUSED: use the vocabulary registry to change this path")
     try:
         ceiling = write_ceiling(root, effective_principal())
         if ceiling is None or _target_admitted(root, path, ceiling, existing=existing, directory=directory):
@@ -734,7 +747,12 @@ def inbox_destination(root: Path, folder: str, leaf: str) -> str | None:
 
 def require_target(root: Path, path: str) -> None:
     """Decide an existing target before a write door resolves or reads it."""
+    from ..vocabulary import instances
+
     _require_target(root, path, existing=True)
+    # Only a folder can hold registry storage, and the check is lexical: no stat of the target.
+    if instances.cross_registry_storage(Path(root), path, moving_tree=True) is not None:
+        raise ValueError("WRITE_REFUSED: use the vocabulary registry to change this path")
 
 
 def capture_namespace(root: Path, path: str) -> bool:
@@ -807,7 +825,7 @@ def _proposed_companion(root: Path, artifact: str, proposed: dict) -> companions
 
 def require_write(
     root: Path, path: str, *, content: bytes | None, proposed: dict | None = None,
-    granted: bool = False,
+    granted: bool = False, registry_authoring: bool = False,
 ) -> None:
     """Preserve both current and proposed membership at the publication owner.
 
@@ -820,8 +838,11 @@ def require_write(
     (`granted`) skips the writable-scope rule only; the caller passes it for that one path,
     never for a whole write.
     """
+    from ..vocabulary import instances
     from .principal import effective_principal
 
+    if not registry_authoring and instances.cross_registry_storage(Path(root), path) is not None:
+        raise ValueError("WRITE_REFUSED: use the vocabulary registry to change this path")
     who = effective_principal()
     ceiling = write_ceiling(root, who)
     current = ceiling.current if ceiling is not None else snapshot(root)

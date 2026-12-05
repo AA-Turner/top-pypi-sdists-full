@@ -43,6 +43,21 @@ def mtp_verify_closed_form_splits(
     return min(_MTP_SPLITS_MAX, splits)
 
 
+def window_split_cap(splits: int, sliding_window: int) -> int:
+    """``splits`` held to a sliding window's walk (``TKV_MTP_WINDOW_SPLIT_KEYS``).
+
+    The closed form fills the SM waves whatever the scan. A windowed layer's verify block scans
+    about the window at any context, so a wave-filling count cuts that fixed scan into splits of a
+    few sub-tiles, each paying a CTA's prologue, codec-table load and merge for almost no walk. A
+    function of the layer's window alone (not of the block's rows, which the closed form does not
+    see either), so a captured graph and its replays agree.
+    """
+    keys = int(tkv_flags().mtp_window_split_keys)
+    if keys <= 0 or int(sliding_window) <= 0:
+        return int(splits)
+    return max(1, min(int(splits), int(sliding_window) // keys))
+
+
 def _seq_len_bucket(seq_len: int) -> int:
     "Map a sequence length to its autotune bucket, clipping to the available range."
     if seq_len <= 0:

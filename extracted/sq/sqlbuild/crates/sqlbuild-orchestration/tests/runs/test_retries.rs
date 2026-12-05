@@ -21,7 +21,9 @@ use crate::runs::models::{
 use crate::runs::tests::claim_helpers::finish;
 use crate::runs::tests::helpers::rows;
 use crate::runs::tests::helpers::snapshot;
-use crate::runs::tests::retry_helpers::{messages_of, node_finished, report, retries_of};
+use crate::runs::tests::retry_helpers::{
+    HeldNodes, apply_node_changes, messages_of, node_changes, node_finished, report, retries_of,
+};
 use crate::runs::tests::test_types::{
     MidRunRetryTestCase, RetryBoundaryTestCase, RetryChainTestCase,
 };
@@ -29,7 +31,9 @@ use crate::runs::types::RunsListing;
 use crate::scheduler::tests::contracts::helpers::acquire_lease;
 use crate::snapshots::main::publication::publish_snapshot::publish_snapshot;
 use crate::snapshots::models::SnapshotNode;
-use crate::store::main::{begin::begin, commit::commit, migrate_store::migrate_store};
+use crate::store::main::{
+    begin::begin, commit::commit, migrate_store::migrate_store, query::query,
+};
 use crate::store::models::{Parameter, TransactionMode};
 use crate::store::tests::store_helpers::{close_test_store, open_test_store, run};
 use crate::store::tests::store_test_types::Backend;
@@ -443,16 +447,6 @@ fn given_a_node_fails_while_its_run_goes_on_when_the_job_retries_then_the_retry_
                 priority: 0,
                 nodes: nodes.iter().map(|node| (*node).into()).collect(),
             };
-            let takeover = rerun(&["inventory"]);
-            request_rerun(store, (&context, None), &takeover)
-                .await
-                .expect("rerun inventory");
-            assert_eq!(
-                retries_of(store, delayed.run_id).await,
-                vec![("queued".to_owned(), vec!["products".to_owned()])],
-                "{}: the rerun takes inventory over from the queued retry",
-                test_case.description
-            );
             let retry_id: Uuid = serde_json::from_value(
                 rows(
                     store,
@@ -463,6 +457,65 @@ fn given_a_node_fails_while_its_run_goes_on_when_the_job_retries_then_the_retry_
                     .clone(),
             )
             .expect("retry id");
+            let mut held = HeldNodes::new();
+            let first_read = node_changes(store, retry_id, None).await;
+            apply_node_changes(&mut held, &first_read);
+            let takeover = rerun(&["inventory"]);
+            request_rerun(store, (&context, None), &takeover)
+                .await
+                .expect("rerun inventory");
+            assert_eq!(
+                retries_of(store, delayed.run_id).await,
+                vec![("queued".to_owned(), vec!["products".to_owned()])],
+                "{}: the rerun takes inventory over from the queued retry",
+                test_case.description
+            );
+            let narrowed = node_changes(store, retry_id, Some(first_read.version)).await;
+            assert!(
+                narrowed.version > first_read.version && narrowed.runs.iter().all(|run| run.whole),
+                "{}: narrowing the retry moves its version and sends its nodes whole: {narrowed:?}",
+                test_case.description
+            );
+            assert_eq!(
+                rows(
+                    store,
+                    "SELECT last_event_storage_id FROM sqb_runs WHERE run_id=$1",
+                    vec![Parameter::Id(retry_id)],
+                )
+                .await[0]["last_event_storage_id"]
+                    .as_i64(),
+                Some(narrowed.version),
+                "{}: the retry's listed event moves with its node set, so a page holding it reads again",
+                test_case.description
+            );
+            apply_node_changes(&mut held, &narrowed);
+            let mut full = HeldNodes::new();
+            apply_node_changes(&mut full, &node_changes(store, retry_id, None).await);
+            assert_eq!(
+                (
+                    held.clone(),
+                    held[&retry_id].keys().cloned().collect::<Vec<_>>()
+                ),
+                (full, vec!["products".to_owned()]),
+                "{}: the page that held the retry before it was narrowed no longer holds inventory",
+                test_case.description
+            );
+            let transaction = begin(store, TransactionMode::Write).await.expect("begin");
+            let (transaction, _) = query(
+                transaction,
+                "UPDATE sqb_runs SET node_set_storage_id=NULL WHERE run_id=$1",
+                vec![Parameter::Id(retry_id)],
+            )
+            .await
+            .expect("forget the node set's version");
+            commit(transaction).await.expect("commit");
+            assert!(
+                node_changes(store, retry_id, Some(narrowed.version))
+                    .await
+                    .full,
+                "{}: a run whose node set predates its recording is read in full",
+                test_case.description
+            );
             assert!(
                 messages_of(store, (&context, admin), (location, retry_id))
                     .await
@@ -503,6 +556,8 @@ fn given_a_claimed_retry_a_failed_input_or_a_group_retry_when_more_fails_or_a_pe
         },
     ];
     for test_case in test_cases {
+        // The store calls are boxed: this one future awaits five scenarios, and inline copies of their futures
+        // outgrow a test thread's stack in a debug build.
         run(async {
             let Some(fixture) = open_test_store(test_case.backend).await else {
                 return;
@@ -542,7 +597,7 @@ fn given_a_claimed_retry_a_failed_input_or_a_group_retry_when_more_fails_or_a_pe
             };
 
             // A retry a worker has claimed keeps the request the worker holds.
-            let claimed_location = create_location(store, "orders", "test-admin")
+            let claimed_location = Box::pin(create_location(store, "orders", "test-admin"))
                 .await
                 .expect("location");
             let mut input = snapshot(claimed_location);
@@ -551,19 +606,21 @@ fn given_a_claimed_retry_a_failed_input_or_a_group_retry_when_more_fails_or_a_pe
                 json!({"orders": {"description": "Build orders", "selection": ["orders", "customers"],
                     "on_failure": {"retries": 1, "retry_delay_seconds": 0}}}),
             );
-            publish_snapshot(store, &input).await.expect("publish");
+            Box::pin(publish_snapshot(store, &input))
+                .await
+                .expect("publish");
             let scope = (claimed_location, "development");
             let source = requested(claimed_location, "orders");
-            request_job_run(store, (&context, None), &source)
+            Box::pin(request_job_run(store, (&context, None), &source))
                 .await
                 .expect("request orders");
-            let first = claim_next_run(store, &lease, &limits, Some(scope))
+            let first = Box::pin(claim_next_run(store, &lease, &limits, Some(scope)))
                 .await
                 .expect("claim")
                 .expect("source run");
             report(store, &first, RunChange::Started).await;
             report(store, &first, node_finished("orders", NodeOutcome::Failed)).await;
-            let retry = claim_next_run(store, &lease, &limits, Some(scope))
+            let retry = Box::pin(claim_next_run(store, &lease, &limits, Some(scope)))
                 .await
                 .expect("claim the retry")
                 .expect("retry");
@@ -592,9 +649,13 @@ fn given_a_claimed_retry_a_failed_input_or_a_group_retry_when_more_fails_or_a_pe
                 },
             )
             .await;
-            request_rerun(store, (&context, None), &rerun(source.run_id, &["orders"]))
-                .await
-                .expect("rerun orders");
+            Box::pin(request_rerun(
+                store,
+                (&context, None),
+                &rerun(source.run_id, &["orders"]),
+            ))
+            .await
+            .expect("rerun orders");
             assert_eq!(
                 (
                     retries_of(store, source.run_id).await,
@@ -618,7 +679,7 @@ fn given_a_claimed_retry_a_failed_input_or_a_group_retry_when_more_fails_or_a_pe
             );
 
             // A node whose input failed in the run waits for the run's end, which rebuilds the input too.
-            let input_location = create_location(store, "inventory", "test-admin")
+            let input_location = Box::pin(create_location(store, "inventory", "test-admin"))
                 .await
                 .expect("location");
             let mut input = snapshot(input_location);
@@ -633,13 +694,15 @@ fn given_a_claimed_retry_a_failed_input_or_a_group_retry_when_more_fails_or_a_pe
                     "selection": ["customers", "products", "inventory"],
                     "on_failure": {"retries": 1, "retry_delay_seconds": 0}}}),
             );
-            publish_snapshot(store, &input).await.expect("publish");
+            Box::pin(publish_snapshot(store, &input))
+                .await
+                .expect("publish");
             let scope = (input_location, "development");
             let source = requested(input_location, "inventory");
-            request_job_run(store, (&context, None), &source)
+            Box::pin(request_job_run(store, (&context, None), &source))
                 .await
                 .expect("request inventory");
-            let claim = claim_next_run(store, &lease, &limits, Some(scope))
+            let claim = Box::pin(claim_next_run(store, &lease, &limits, Some(scope)))
                 .await
                 .expect("claim")
                 .expect("inventory run");
@@ -687,7 +750,7 @@ fn given_a_claimed_retry_a_failed_input_or_a_group_retry_when_more_fails_or_a_pe
             );
 
             // A source whose loader reads a node still running waits for the run's end too.
-            let loader_location = create_location(store, "loads", "test-admin")
+            let loader_location = Box::pin(create_location(store, "loads", "test-admin"))
                 .await
                 .expect("location");
             let mut input = snapshot(loader_location);
@@ -718,13 +781,15 @@ fn given_a_claimed_retry_a_failed_input_or_a_group_retry_when_more_fails_or_a_pe
                     "selection": ["customers", "products", "inventory"],
                     "on_failure": {"retries": 1, "retry_delay_seconds": 0}}}),
             );
-            publish_snapshot(store, &input).await.expect("publish");
+            Box::pin(publish_snapshot(store, &input))
+                .await
+                .expect("publish");
             let scope = (loader_location, "development");
             let source = requested(loader_location, "inventory");
-            request_job_run(store, (&context, None), &source)
+            Box::pin(request_job_run(store, (&context, None), &source))
                 .await
                 .expect("request inventory");
-            let claim = claim_next_run(store, &lease, &limits, Some(scope))
+            let claim = Box::pin(claim_next_run(store, &lease, &limits, Some(scope)))
                 .await
                 .expect("claim")
                 .expect("inventory run");
@@ -743,7 +808,7 @@ fn given_a_claimed_retry_a_failed_input_or_a_group_retry_when_more_fails_or_a_pe
             );
 
             // A source whose loader reads an intermediate loader waits for that loader's run too.
-            let chain_location = create_location(store, "chained_loads", "test-admin")
+            let chain_location = Box::pin(create_location(store, "chained_loads", "test-admin"))
                 .await
                 .expect("location");
             let mut input = snapshot(chain_location);
@@ -790,13 +855,15 @@ fn given_a_claimed_retry_a_failed_input_or_a_group_retry_when_more_fails_or_a_pe
                     "selection": ["customers", "products", "source:stage_feed", "inventory"],
                     "on_failure": {"retries": 1, "retry_delay_seconds": 0}}}),
             );
-            publish_snapshot(store, &input).await.expect("publish");
+            Box::pin(publish_snapshot(store, &input))
+                .await
+                .expect("publish");
             let scope = (chain_location, "development");
             let source = requested(chain_location, "inventory");
-            request_job_run(store, (&context, None), &source)
+            Box::pin(request_job_run(store, (&context, None), &source))
                 .await
                 .expect("request inventory");
-            let claim = claim_next_run(store, &lease, &limits, Some(scope))
+            let claim = Box::pin(claim_next_run(store, &lease, &limits, Some(scope)))
                 .await
                 .expect("claim")
                 .expect("inventory run");
@@ -821,7 +888,7 @@ fn given_a_claimed_retry_a_failed_input_or_a_group_retry_when_more_fails_or_a_pe
             );
 
             // A person's rerun of a group leaves the group's own retry alone.
-            let group_location = create_location(store, "products", "test-admin")
+            let group_location = Box::pin(create_location(store, "products", "test-admin"))
                 .await
                 .expect("location");
             let mut input = snapshot(group_location);
@@ -835,21 +902,23 @@ fn given_a_claimed_retry_a_failed_input_or_a_group_retry_when_more_fails_or_a_pe
                     "jobs": {"staging": []},
                     "on_failure": {"retries": 1, "retry_delay_seconds": 3600}}}),
             );
-            publish_snapshot(store, &input).await.expect("publish");
+            Box::pin(publish_snapshot(store, &input))
+                .await
+                .expect("publish");
             let scope = (group_location, "development");
             let group = requested(group_location, "nightly");
-            request_job_run(store, (&context, None), &group)
+            Box::pin(request_job_run(store, (&context, None), &group))
                 .await
                 .expect("request group");
-            advance_groups(store, &lease, (&limits, scope))
+            Box::pin(advance_groups(store, &lease, (&limits, scope)))
                 .await
                 .expect("start group");
-            let member = claim_next_run(store, &lease, &limits, Some(scope))
+            let member = Box::pin(claim_next_run(store, &lease, &limits, Some(scope)))
                 .await
                 .expect("claim staging")
                 .expect("staging ready");
             finish(store, &member, (NodeOutcome::Failed, RunOutcome::Failed)).await;
-            advance_groups(store, &lease, (&limits, scope))
+            Box::pin(advance_groups(store, &lease, (&limits, scope)))
                 .await
                 .expect("finish group");
             assert_eq!(
@@ -858,10 +927,14 @@ fn given_a_claimed_retry_a_failed_input_or_a_group_retry_when_more_fails_or_a_pe
                 "{}: the failed group queues its own retry",
                 test_case.description
             );
-            request_rerun(store, (&context, None), &rerun(group.run_id, &[]))
-                .await
-                .expect("rerun the group");
-            advance_groups(store, &lease, (&limits, scope))
+            Box::pin(request_rerun(
+                store,
+                (&context, None),
+                &rerun(group.run_id, &[]),
+            ))
+            .await
+            .expect("rerun the group");
+            Box::pin(advance_groups(store, &lease, (&limits, scope)))
                 .await
                 .expect("advance after the rerun");
             assert_eq!(

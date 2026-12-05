@@ -598,6 +598,30 @@ namespace sogen::test
         EXPECT_EQ(machine->reg<int64_t>(x86_register::rdx), -7);
     }
 
+    TEST_F(X8664BackendTest, MovmskExtractsTheSignBitsIntoAZeroExtendedRegister)
+    {
+        const std::array<uint32_t, 4> lanes{0, 0x80000000, 0x80000000, 0};
+        machine->write_memory(data_address, lanes.data(), sizeof(lanes));
+        // movdqu xmm0, [rdi]; movdqa xmm10, xmm0; movmskps eax, xmm0; movmskps r9d, xmm10; movmskps rbx, xmm0;
+        // movmskpd edx, xmm0; movmskpd r10, xmm10; syscall
+        load_code(std::array<uint8_t, 35>{0xF3, 0x0F, 0x6F, 0x07, 0x66, 0x44, 0x0F, 0x6F, 0xD0, 0x0F, 0x50, 0xC0,
+                                          0x45, 0x0F, 0x50, 0xCA, 0x48, 0x0F, 0x50, 0xD8, 0x66, 0x0F, 0x50, 0xD0,
+                                          0x66, 0x4D, 0x0F, 0x50, 0xD2, 0x0F, 0x05, 0x90, 0x90, 0x90, 0x90});
+        machine->reg(x86_register::rdi, data_address);
+        for (const auto reg : {x86_register::rax, x86_register::rbx, x86_register::rdx, x86_register::r9, x86_register::r10})
+        {
+            machine->reg(reg, ~0ull);
+        }
+        stop_on_syscall();
+
+        machine->start();
+        EXPECT_EQ(machine->reg(x86_register::rax), 6u);
+        EXPECT_EQ(machine->reg(x86_register::r9), 6u);
+        EXPECT_EQ(machine->reg(x86_register::rbx), 6u);
+        EXPECT_EQ(machine->reg(x86_register::rdx), 1u);
+        EXPECT_EQ(machine->reg(x86_register::r10), 1u);
+    }
+
     TEST_F(X8664BackendTest, SingleStepExecutesOneInstruction)
     {
         // mov eax, 1; add eax, 1; syscall
@@ -664,6 +688,82 @@ namespace sogen::test
 
         machine->reg<uint16_t>(x86_register::fptag, only_register_7_in_use);
         EXPECT_EQ(machine->reg<uint16_t>(x86_register::fptag), only_register_7_in_use);
+    }
+
+    TEST_F(X8664BackendTest, FxsaveAndFxrstorUseTheAbridgedTagWord)
+    {
+        if (!machine->supports_x87_registers())
+        {
+            GTEST_SKIP() << "The " << machine->get_name() << " backend has no x87 registers";
+        }
+
+        constexpr uint8_t all_registers_empty = 0;
+        constexpr uint8_t only_register_7_in_use = 0x80;
+        constexpr uint64_t tag_offset = 4;
+        constexpr uint64_t reserved_offset = 5;
+        constexpr uint64_t mxcsr_mask_offset = 28;
+        constexpr uint64_t restore_routine = 0x100;
+        // fxrstor [rdi]; syscall
+        constexpr std::array<uint8_t, 5> restore{0x0F, 0xAE, 0x0F, 0x0F, 0x05};
+        machine->write_memory(code_address + restore_routine, restore.data(), restore.size());
+        // fninit; fxsave [rdi]; syscall
+        load_code(std::array<uint8_t, 7>{0xDB, 0xE3, 0x0F, 0xAE, 0x07, 0x0F, 0x05});
+        machine->reg(x86_register::rdi, data_address);
+        stop_on_syscall();
+
+        machine->start();
+        EXPECT_EQ(machine->read_memory<uint8_t>(data_address + tag_offset), all_registers_empty);
+        EXPECT_EQ(machine->read_memory<uint8_t>(data_address + reserved_offset), 0u);
+        EXPECT_NE(machine->read_memory<uint32_t>(data_address + mxcsr_mask_offset), 0u);
+
+        machine->write_memory<uint8_t>(data_address + tag_offset, only_register_7_in_use);
+        machine->reg(x86_register::rip, code_address + restore_routine);
+        machine->start();
+        EXPECT_EQ(machine->reg<uint16_t>(x86_register::fptag), only_register_7_in_use);
+    }
+
+    TEST_F(X8664BackendTest, FxrstorClassifiesTheRegistersInUseByTheirContents)
+    {
+        if (!machine->supports_x87_registers())
+        {
+            GTEST_SKIP() << "The " << machine->get_name() << " backend has no x87 registers";
+        }
+
+        constexpr uint16_t default_control_word = 0x037F;
+        constexpr uint16_t top_7 = 7 << 11;
+        constexpr uint8_t only_register_7_in_use = 0x80;
+        constexpr uint64_t environment = 0x200;
+        constexpr uint64_t environment_tag_word = 8;
+        // fxrstor [rdi]; fnstenv [rdi+0x200]; syscall
+        load_code(std::array<uint8_t, 12>{0x0F, 0xAE, 0x0F, 0xD9, 0xB7, 0x00, 0x02, 0x00, 0x00, 0x0F, 0x05, 0x90});
+        machine->reg(x86_register::rdi, data_address);
+        stop_on_syscall();
+
+        struct register_case
+        {
+            uint64_t significand;
+            uint16_t sign_and_exponent;
+            uint16_t full_tag_word;
+        };
+
+        // +0.0 is tagged zero, 1.0 valid, +infinity special; the other registers are empty.
+        for (const auto& [significand, sign_and_exponent, full_tag_word] :
+             {register_case{0, 0, 0x7FFF}, register_case{0x8000000000000000, 0x3FFF, 0x3FFF},
+              register_case{0x8000000000000000, 0x7FFF, 0xBFFF}})
+        {
+            const std::array<uint8_t, 512> empty_area{};
+            machine->write_memory(data_address, empty_area.data(), empty_area.size());
+            machine->write_memory<uint16_t>(data_address, default_control_word);
+            machine->write_memory<uint16_t>(data_address + 2, top_7);
+            machine->write_memory<uint8_t>(data_address + 4, only_register_7_in_use);
+            machine->write_memory<uint64_t>(data_address + 32, significand);
+            machine->write_memory<uint16_t>(data_address + 40, sign_and_exponent);
+            machine->reg(x86_register::rip, code_address);
+
+            machine->start();
+            EXPECT_EQ(machine->read_memory<uint16_t>(data_address + environment + environment_tag_word), full_tag_word)
+                << std::hex << sign_and_exponent;
+        }
     }
 
     TEST_F(X8664BackendTest, SavedStatesCarryTheirOwnDebugRegisters)

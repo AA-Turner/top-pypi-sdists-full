@@ -155,8 +155,19 @@ def _nvcc_preprocess_commands(
         )
     except (OSError, subprocess.SubprocessError):
         return None
+    cmds = _preprocessor_runs(dry.stdout + dry.stderr)
+    # One host pass and at least one device pass, or this is not the nvcc
+    # this module knows how to read.
+    if len(cmds) < 2:
+        logger.info("tkv pp key: nvcc --dryrun listed %d preprocessor run(s)", len(cmds))
+        return None
+    return cmds
+
+
+def _preprocessor_runs(dryrun_output: str) -> list[list[str]]:
+    """The preprocessor commands an ``nvcc --dryrun`` listing names, each writing to stdout."""
     cmds = []
-    for line in (dry.stdout + dry.stderr).splitlines():
+    for line in dryrun_output.splitlines():
         if not line.startswith("#$ "):
             continue
         argv = shlex.split(line[3:])
@@ -165,12 +176,49 @@ def _nvcc_preprocess_commands(
         i = argv.index("-o")
         del argv[i : i + 2]
         cmds.append(argv)
-    # One host pass and at least one device pass, or this is not the nvcc
-    # this module knows how to read.
-    if len(cmds) < 2:
-        logger.info("tkv pp key: nvcc --dryrun listed %d preprocessor run(s)", len(cmds))
-        return None
     return cmds
+
+
+def device_pp_key(cmd: list[str], *, generation: str, roles: dict[str, str]) -> str | None:
+    """The preprocessed key of a device-only build ``[nvcc, -fatbin, *flags, -o, OUT, SRC]``, or ``None``.
+
+    The digest covers the generation, every flag but the include roots, the output and the source
+    path (``roles`` names those directories; what nvcc reads through them is in the text), and the
+    text of each device preprocessor pass nvcc's own ``--dryrun`` lists for exactly this command.
+    Two builds with one key hand cicc and ptxas the same input under the same flags and toolchain.
+    """
+    try:
+        i = cmd.index("-o")
+        flags = [f for f in [*cmd[1:i], *cmd[i + 2 : -1]] if not f.startswith("-I")]
+        cwd = os.path.dirname(os.path.abspath(cmd[i + 1]))
+        dry = subprocess.run(
+            [cmd[0], "--dryrun", *cmd[1:]],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        commands = _preprocessor_runs(dry.stdout + dry.stderr)
+        # A device-only build has device passes only: a host pass here means
+        # the command is not the one this key is defined for.
+        if (
+            dry.returncode != 0
+            or not commands
+            or any("__CUDA_ARCH__" not in " ".join(c) for c in commands)
+        ):
+            logger.info(
+                "tkv pp key: nvcc --dryrun listed no device-only preprocessing for %s", cmd[-1]
+            )
+            return None
+        keep_lines = any(f in flags for f in _LINEINFO_FLAGS)
+        header = [generation, _strip_paths(shlex.join(flags), roles)]
+        return digest_preprocessed(
+            commands, roles=roles, keep_lines=keep_lines, header=header, cwd=cwd
+        )
+    except Exception:  # noqa: BLE001 -- an unknown key is a compile, never an outage
+        logger.info("tkv pp key: not computed for %s", cmd[-1:], exc_info=True)
+        return None
 
 
 def pp_key(kwargs: dict, generation: str) -> str | None:

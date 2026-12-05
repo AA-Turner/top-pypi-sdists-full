@@ -32,7 +32,7 @@ use formualizer_macros::func_caps;
 mod legacy;
 mod regression;
 
-fn scalar_like_value(arg: &ArgumentHandle<'_, '_>) -> Result<LiteralValue, ExcelError> {
+pub(crate) fn scalar_like_value(arg: &ArgumentHandle<'_, '_>) -> Result<LiteralValue, ExcelError> {
     Ok(match arg.value()? {
         crate::traits::CalcValue::Scalar(v) | crate::traits::CalcValue::AnnotatedScalar(v, _) => v,
         crate::traits::CalcValue::Range(rv) => rv.get_cell(0, 0),
@@ -135,7 +135,7 @@ fn cmp_f64_nan_last(a: &f64, b: &f64) -> std::cmp::Ordering {
 }
 
 /// k-th order statistic (0-based, ascending). Reorders `nums` in place.
-fn nth_smallest(nums: &mut [f64], k: usize) -> f64 {
+pub(crate) fn nth_smallest(nums: &mut [f64], k: usize) -> f64 {
     let (_, kth, _) = nums.select_nth_unstable_by(k, cmp_f64_nan_last);
     *kth
 }
@@ -159,7 +159,7 @@ fn adjacent_smallest(nums: &mut [f64], k: usize) -> (f64, f64) {
 /// the ascending order needs at most the two adjacent order statistics
 /// around the rank. The interpolation formula is unchanged from the old
 /// full-sort implementation.
-fn percentile_inc(nums: &mut [f64], p: f64) -> Result<f64, ExcelError> {
+pub(crate) fn percentile_inc(nums: &mut [f64], p: f64) -> Result<f64, ExcelError> {
     if nums.is_empty() {
         return Err(ExcelError::new_num());
     }
@@ -185,7 +185,7 @@ fn percentile_inc(nums: &mut [f64], p: f64) -> Result<f64, ExcelError> {
 /// PERCENTILE.EXC over unsorted data (reorders `nums`); (n+1) rank basis,
 /// invalid when rank < 1 or > n. Same selection strategy as
 /// [`percentile_inc`]; interpolation formula unchanged.
-fn percentile_exc(nums: &mut [f64], p: f64) -> Result<f64, ExcelError> {
+pub(crate) fn percentile_exc(nums: &mut [f64], p: f64) -> Result<f64, ExcelError> {
     if nums.is_empty() {
         return Err(ExcelError::new_num());
     }
@@ -207,6 +207,20 @@ fn percentile_exc(nums: &mut [f64], p: f64) -> Result<f64, ExcelError> {
     let lo_idx = (lo as usize) - 1;
     let (lo_v, hi_v) = adjacent_smallest(nums, lo_idx);
     Ok(lo_v + (hi_v - lo_v) * frac)
+}
+
+pub(crate) fn median(nums: &mut [f64]) -> Result<f64, ExcelError> {
+    let n = nums.len();
+    if n == 0 {
+        return Err(ExcelError::new_num());
+    }
+    let mid = n / 2;
+    if n % 2 == 1 {
+        Ok(nth_smallest(nums, mid))
+    } else {
+        let (lo, hi) = adjacent_smallest(nums, mid - 1);
+        Ok((lo + hi) / 2.0)
+    }
 }
 
 /// Returns the rank position of a number within a data set, with ties sharing the same rank.
@@ -288,7 +302,11 @@ impl Function for RankEqFn {
                 ExcelError::new_na(),
             )));
         }
-        let target = match coerce_num(&args[0].value()?.into_literal()) {
+        let t0 = args[0].value()?.into_literal();
+        if let LiteralValue::Error(error) = t0 {
+            return Err(error);
+        }
+        let target = match coerce_num(&t0) {
             Ok(n) => n,
             Err(_) => {
                 return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(
@@ -309,7 +327,7 @@ impl Function for RankEqFn {
             )));
         }
         let mut sorted = nums; // copy
-        if order.abs() < 1e-12 {
+        if order == 0.0 {
             // descending
             sorted.sort_by(|a, b| cmp_f64_nan_last(b, a));
         } else {
@@ -317,7 +335,7 @@ impl Function for RankEqFn {
             sorted.sort_by(cmp_f64_nan_last);
         }
         for (i, &v) in sorted.iter().enumerate() {
-            if (v - target).abs() < 1e-12 {
+            if v == target {
                 return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Number(
                     (i + 1) as f64,
                 )));
@@ -405,6 +423,9 @@ impl Function for RankAvgFn {
             )));
         }
         let t0 = scalar_like_value(&args[0])?;
+        if let LiteralValue::Error(error) = t0 {
+            return Err(error);
+        }
         let target = match coerce_num(&t0) {
             Ok(n) => n,
             Err(_) => {
@@ -426,14 +447,14 @@ impl Function for RankAvgFn {
             )));
         }
         let mut sorted = nums;
-        if order.abs() < 1e-12 {
+        if order == 0.0 {
             sorted.sort_by(|a, b| cmp_f64_nan_last(b, a));
         } else {
             sorted.sort_by(cmp_f64_nan_last);
         }
         let mut positions = Vec::new();
         for (i, &v) in sorted.iter().enumerate() {
-            if (v - target).abs() < 1e-12 {
+            if v == target {
                 positions.push(i + 1);
             }
         }
@@ -719,21 +740,9 @@ impl Function for MEDIAN {
         _ctx: &dyn FunctionContext<'b>,
     ) -> Result<crate::traits::CalcValue<'b>, ExcelError> {
         let mut nums = collect_numeric_stats(args)?;
-        if nums.is_empty() {
-            return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(
-                ExcelError::new_num(),
-            )));
-        }
-        // Middle one/two order statistics: quickselect instead of full sort.
-        let n = nums.len();
-        let mid = n / 2;
-        let med = if n % 2 == 1 {
-            nth_smallest(&mut nums, mid)
-        } else {
-            let (lo, hi) = adjacent_smallest(&mut nums, mid - 1);
-            (lo + hi) / 2.0
-        };
-        Ok(crate::traits::CalcValue::Scalar(LiteralValue::Number(med)))
+        Ok(crate::traits::CalcValue::Scalar(
+            median(&mut nums).map_or_else(LiteralValue::Error, LiteralValue::Number),
+        ))
     }
 }
 
@@ -1167,41 +1176,39 @@ impl Function for ModeSingleFn {
         _ctx: &dyn FunctionContext<'b>,
     ) -> Result<crate::traits::CalcValue<'b>, ExcelError> {
         let mut nums = collect_numeric_stats(args)?;
-        if nums.is_empty() {
-            return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(
-                ExcelError::new_na(),
-            )));
-        }
-        nums.sort_by(cmp_f64_nan_last);
-        let mut best_val = nums[0];
-        let mut best_cnt = 1usize;
-        let mut cur_val = nums[0];
-        let mut cur_cnt = 1usize;
-        for &v in &nums[1..] {
-            if (v - cur_val).abs() < 1e-12 {
-                cur_cnt += 1;
-            } else {
-                if cur_cnt > best_cnt {
-                    best_cnt = cur_cnt;
-                    best_val = cur_val;
-                }
-                cur_val = v;
-                cur_cnt = 1;
-            }
-        }
-        if cur_cnt > best_cnt {
-            best_cnt = cur_cnt;
-            best_val = cur_val;
-        }
-        if best_cnt <= 1 {
-            Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(
-                ExcelError::new_na(),
-            )))
+        Ok(crate::traits::CalcValue::Scalar(
+            mode_single(&mut nums).map_or_else(LiteralValue::Error, LiteralValue::Number),
+        ))
+    }
+}
+
+pub(crate) fn mode_single(nums: &mut [f64]) -> Result<f64, ExcelError> {
+    if nums.is_empty() {
+        return Err(ExcelError::new_na());
+    }
+    nums.sort_by(cmp_f64_nan_last);
+    let mut best_val = nums[0];
+    let mut best_cnt = 1;
+    let mut cur_val = nums[0];
+    let mut cur_cnt = 1;
+    for &value in &nums[1..] {
+        if (value - cur_val).abs() < 1e-12 {
+            cur_cnt += 1;
         } else {
-            Ok(crate::traits::CalcValue::Scalar(LiteralValue::Number(
-                best_val,
-            )))
+            if cur_cnt > best_cnt {
+                best_cnt = cur_cnt;
+                best_val = cur_val;
+            }
+            cur_val = value;
+            cur_cnt = 1;
         }
+    }
+    if cur_cnt > best_cnt {
+        Ok(cur_val)
+    } else if best_cnt > 1 {
+        Ok(best_val)
+    } else {
+        Err(ExcelError::new_na())
     }
 }
 
@@ -2208,7 +2215,7 @@ impl Function for MaxIfsFn {
         args: &'c [ArgumentHandle<'a, 'b>],
         ctx: &dyn FunctionContext<'b>,
     ) -> Result<crate::traits::CalcValue<'b>, ExcelError> {
-        eval_maxminifs(args, true, ctx.date_system())
+        eval_maxminifs(args, true, ctx)
     }
 }
 
@@ -2299,7 +2306,7 @@ impl Function for MinIfsFn {
         args: &'c [ArgumentHandle<'a, 'b>],
         ctx: &dyn FunctionContext<'b>,
     ) -> Result<crate::traits::CalcValue<'b>, ExcelError> {
-        eval_maxminifs(args, false, ctx.date_system())
+        eval_maxminifs(args, false, ctx)
     }
 }
 
@@ -2307,8 +2314,9 @@ impl Function for MinIfsFn {
 fn eval_maxminifs<'a, 'b>(
     args: &[ArgumentHandle<'a, 'b>],
     is_max: bool,
-    date_system: crate::engine::DateSystem,
+    ctx: &dyn FunctionContext<'b>,
 ) -> Result<crate::traits::CalcValue<'b>, ExcelError> {
+    let date_system = ctx.date_system();
     // Validate argument count: must be target_range + N pairs
     if args.len() < 3 || !(args.len() - 1).is_multiple_of(2) {
         return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(
@@ -2319,77 +2327,34 @@ fn eval_maxminifs<'a, 'b>(
         )));
     }
 
-    // Get target range
-    let target_view = match args[0].range_view() {
-        Ok(v) => v,
-        Err(_) => {
-            // Single value case - if criteria match, return that value
-            let target_val = args[0].value()?.into_literal();
-            if let LiteralValue::Error(e) = target_val {
-                return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(e)));
-            }
-            // Check all criteria against empty/scalar
-            let mut all_match = true;
-            for i in (1..args.len()).step_by(2) {
-                let crit_val = args[i].value()?.into_literal();
-                let pred = crate::args::parse_criteria_for(
-                    &args[i + 1].value()?.into_literal(),
-                    date_system,
-                )?;
-                if !criteria_match_for(&pred, &crit_val, date_system) {
-                    all_match = false;
-                    break;
-                }
-            }
-            if all_match {
-                return match coerce_num(&target_val) {
-                    Ok(n) => Ok(crate::traits::CalcValue::Scalar(LiteralValue::Number(n))),
-                    Err(_) => Ok(crate::traits::CalcValue::Scalar(LiteralValue::Number(0.0))),
-                };
-            }
-            return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Number(0.0)));
-        }
-    };
+    use crate::builtins::math::criteria_aggregates::criteria_range_dims;
 
+    let target_view = args[0].range_view_or_scalar()?;
+    let expected = criteria_range_dims(&args[0], Some(&target_view));
     let (rows, cols) = target_view.dims();
-
-    // Parse all criteria
-    let mut criteria_ranges = Vec::new();
-    let mut predicates = Vec::new();
-    for i in (1..args.len()).step_by(2) {
-        let crit_view = args[i].range_view().ok();
-        let pred =
-            crate::args::parse_criteria_for(&args[i + 1].value()?.into_literal(), date_system)?;
-        criteria_ranges.push(crit_view);
-        predicates.push(pred);
+    let mut criteria = Vec::new();
+    for pair in args[1..].as_chunks::<2>().0 {
+        let view = pair[0].range_view_or_scalar()?;
+        if criteria_range_dims(&pair[0], Some(&view)) != expected {
+            return Err(ExcelError::new_value());
+        }
+        let predicate =
+            crate::args::parse_criteria_for(&pair[1].value()?.into_literal(), date_system)?;
+        criteria.push((view, predicate));
     }
 
     // Iterate through all cells and find max/min where all criteria match
     let mut result: Option<f64> = None;
+    let mut poll = crate::builtins::utils::WorkPoll::new(ctx.cancellation_token());
+    let cells_per_step = criteria.len() as u64 + 1;
 
     for r in 0..rows {
         for c in 0..cols {
-            // Check all criteria
-            let mut all_match = true;
-            for (crit_idx, pred) in predicates.iter().enumerate() {
-                let crit_val = match &criteria_ranges[crit_idx] {
-                    Some(view) => {
-                        let (cr, cc) = view.dims();
-                        if r < cr && c < cc {
-                            view.get_cell(r, c)
-                        } else {
-                            LiteralValue::Empty
-                        }
-                    }
-                    None => LiteralValue::Empty,
-                };
-                if !criteria_match_for(pred, &crit_val, date_system) {
-                    all_match = false;
-                    break;
-                }
-            }
-
-            if all_match {
+            poll.advance(cells_per_step)?;
+            if criteria
+                .iter()
+                .all(|(view, pred)| criteria_match_for(pred, &view.get_cell(r, c), date_system))
+            {
                 let target_val = target_view.get_cell(r, c);
                 match target_val {
                     LiteralValue::Error(e) => {
@@ -3182,10 +3147,10 @@ pub struct NormSDistFn;
 /// Variadic: false
 /// Signature: NORM.S.DIST(arg1: number@scalar, arg2: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for NormSDistFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "NORM.S.DIST"
     }
@@ -3256,10 +3221,10 @@ pub struct NormSInvFn;
 /// Variadic: false
 /// Signature: NORM.S.INV(arg1: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for NormSInvFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "NORM.S.INV"
     }
@@ -3326,10 +3291,10 @@ pub struct NormDistFn;
 /// Variadic: false
 /// Signature: NORM.DIST(arg1: number@scalar, arg2: number@scalar, arg3: number@scalar, arg4: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg3{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg4{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for NormDistFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "NORM.DIST"
     }
@@ -3414,10 +3379,10 @@ pub struct NormInvFn;
 /// Variadic: false
 /// Signature: NORM.INV(arg1: number@scalar, arg2: number@scalar, arg3: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg3{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for NormInvFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "NORM.INV"
     }
@@ -3497,10 +3462,10 @@ pub struct LognormDistFn;
 /// Variadic: false
 /// Signature: LOGNORM.DIST(arg1: number@scalar, arg2: number@scalar, arg3: number@scalar, arg4: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg3{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg4{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for LognormDistFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "LOGNORM.DIST"
     }
@@ -3582,10 +3547,10 @@ pub struct LognormInvFn;
 /// Variadic: false
 /// Signature: LOGNORM.INV(arg1: number@scalar, arg2: number@scalar, arg3: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg3{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for LognormInvFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "LOGNORM.INV"
     }
@@ -3666,10 +3631,10 @@ pub struct PhiFn;
 /// Variadic: false
 /// Signature: PHI(arg1: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for PhiFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "PHI"
     }
@@ -3727,10 +3692,10 @@ pub struct GaussFn;
 /// Variadic: false
 /// Signature: GAUSS(arg1: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for GaussFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "GAUSS"
     }
@@ -4139,10 +4104,10 @@ pub struct TDistFn;
 /// Variadic: false
 /// Signature: T.DIST(arg1: number@scalar, arg2: number@scalar, arg3: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg3{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for TDistFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "T.DIST"
     }
@@ -4219,10 +4184,10 @@ pub struct TInvFn;
 /// Variadic: false
 /// Signature: T.INV(arg1: number@scalar, arg2: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for TInvFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "T.INV"
     }
@@ -4297,10 +4262,10 @@ pub struct ChisqDistFn;
 /// Variadic: false
 /// Signature: CHISQ.DIST(arg1: number@scalar, arg2: number@scalar, arg3: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg3{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for ChisqDistFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "CHISQ.DIST"
     }
@@ -4377,10 +4342,10 @@ pub struct ChisqInvFn;
 /// Variadic: false
 /// Signature: CHISQ.INV(arg1: number@scalar, arg2: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for ChisqInvFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "CHISQ.INV"
     }
@@ -4455,10 +4420,10 @@ pub struct FDistFn;
 /// Variadic: false
 /// Signature: F.DIST(arg1: number@scalar, arg2: number@scalar, arg3: number@scalar, arg4: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg3{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg4{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for FDistFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "F.DIST"
     }
@@ -4537,10 +4502,10 @@ pub struct FInvFn;
 /// Variadic: false
 /// Signature: F.INV(arg1: number@scalar, arg2: number@scalar, arg3: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg3{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for FInvFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "F.INV"
     }
@@ -4617,10 +4582,10 @@ pub struct StandardizeFn;
 /// Variadic: false
 /// Signature: STANDARDIZE(arg1: number@scalar, arg2: number@scalar, arg3: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg3{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for StandardizeFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "STANDARDIZE"
     }
@@ -4692,6 +4657,15 @@ fn discrete_sum_too_long<'b>() -> Result<crate::traits::CalcValue<'b>, ExcelErro
     )))
 }
 
+/// Helper: Return a finite numeric `CalcValue`, or `#NUM!` for non-finite (`NaN`/`Inf`) results.
+fn finite_number_or_num<'b>(result: f64) -> crate::traits::CalcValue<'b> {
+    if result.is_finite() {
+        crate::traits::CalcValue::Scalar(LiteralValue::Number(result))
+    } else {
+        crate::traits::CalcValue::Scalar(LiteralValue::Error(ExcelError::new_num()))
+    }
+}
+
 /// Helper: Log of binomial coefficient (n choose k)
 fn ln_binom(n: i64, k: i64) -> f64 {
     if k < 0 || k > n {
@@ -4703,6 +4677,22 @@ fn ln_binom(n: i64, k: i64) -> f64 {
     // `+ 1.0` in f64: n may be a saturated cast of a user number. 0 < k < n,
     // so `n - k` cannot overflow.
     ln_gamma(n as f64 + 1.0) - ln_gamma(k as f64 + 1.0) - ln_gamma((n - k) as f64 + 1.0)
+}
+
+/// Helper: Binomial PMF P(X = k) for `0 <= k <= n` and `0.0 <= p <= 1.0`,
+/// handling boundary probabilities `p == 0.0` and `p == 1.0` without `0 * ln(0) = NaN`.
+fn binom_pmf(k: i64, n: i64, p: f64) -> f64 {
+    if k < 0 || k > n {
+        return 0.0;
+    }
+    if p == 0.0 {
+        return if k == 0 { 1.0 } else { 0.0 };
+    }
+    if p == 1.0 {
+        return if k == n { 1.0 } else { 0.0 };
+    }
+    let ln_prob = ln_binom(n, k) + (k as f64) * p.ln() + ((n - k) as f64) * (1.0 - p).ln();
+    ln_prob.exp()
 }
 
 /// Returns the binomial probability for a count of successes across independent trials.
@@ -4740,10 +4730,10 @@ pub struct BinomDistFn;
 /// Variadic: false
 /// Signature: BINOM.DIST(arg1: number@scalar, arg2: number@scalar, arg3: number@scalar, arg4: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg3{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg4{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for BinomDistFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "BINOM.DIST"
     }
@@ -4770,18 +4760,36 @@ impl Function for BinomDistFn {
         args: &'c [ArgumentHandle<'a, 'b>],
         _ctx: &dyn FunctionContext<'b>,
     ) -> Result<crate::traits::CalcValue<'b>, ExcelError> {
-        let k = coerce_num(&scalar_like_value(&args[0])?)?.trunc() as i64;
-        let n = coerce_num(&scalar_like_value(&args[1])?)?.trunc() as i64;
+        let k_raw = coerce_num(&scalar_like_value(&args[0])?)?;
+        let n_raw = coerce_num(&scalar_like_value(&args[1])?)?;
         let p = coerce_num(&scalar_like_value(&args[2])?)?;
         let cumulative = coerce_num(&scalar_like_value(&args[3])?)? != 0.0;
 
-        if n < 0 || k < 0 || k > n || !(0.0..=1.0).contains(&p) {
+        if !k_raw.is_finite()
+            || !n_raw.is_finite()
+            || k_raw < 0.0
+            || n_raw < 0.0
+            || !(0.0..=1.0).contains(&p)
+        {
             return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(
                 ExcelError::new_num(),
             )));
         }
+        let k_trunc = k_raw.trunc();
+        let n_trunc = n_raw.trunc();
+        if k_trunc > n_trunc || n_trunc > (i64::MAX as f64) {
+            return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(
+                ExcelError::new_num(),
+            )));
+        }
+        let k = k_trunc as i64;
+        let n = n_trunc as i64;
 
-        let result = if cumulative {
+        let result = if p == 0.0 {
+            if cumulative || k == 0 { 1.0 } else { 0.0 }
+        } else if p == 1.0 {
+            if k == n { 1.0 } else { 0.0 }
+        } else if cumulative {
             // CDF: sum from i=0 to k of P(X=i)
             if k >= MAX_DISCRETE_SUM_TERMS {
                 if k == n {
@@ -4792,20 +4800,15 @@ impl Function for BinomDistFn {
             }
             let mut sum = 0.0;
             for i in 0..=k {
-                let ln_prob =
-                    ln_binom(n, i) + (i as f64) * p.ln() + ((n - i) as f64) * (1.0 - p).ln();
-                sum += ln_prob.exp();
+                sum += binom_pmf(i, n, p);
             }
             sum
         } else {
             // PMF: P(X=k)
-            let ln_prob = ln_binom(n, k) + (k as f64) * p.ln() + ((n - k) as f64) * (1.0 - p).ln();
-            ln_prob.exp()
+            binom_pmf(k, n, p)
         };
 
-        Ok(crate::traits::CalcValue::Scalar(LiteralValue::Number(
-            result,
-        )))
+        Ok(finite_number_or_num(result))
     }
 }
 
@@ -4843,10 +4846,10 @@ pub struct PoissonDistFn;
 /// Variadic: false
 /// Signature: POISSON.DIST(arg1: number@scalar, arg2: number@scalar, arg3: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg3{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for PoissonDistFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "POISSON.DIST"
     }
@@ -4872,17 +4875,25 @@ impl Function for PoissonDistFn {
         args: &'c [ArgumentHandle<'a, 'b>],
         _ctx: &dyn FunctionContext<'b>,
     ) -> Result<crate::traits::CalcValue<'b>, ExcelError> {
-        let k = coerce_num(&scalar_like_value(&args[0])?)?.trunc() as i64;
+        let k_raw = coerce_num(&scalar_like_value(&args[0])?)?;
         let lambda = coerce_num(&scalar_like_value(&args[1])?)?;
         let cumulative = coerce_num(&scalar_like_value(&args[2])?)? != 0.0;
 
-        if k < 0 || lambda < 0.0 {
+        if !k_raw.is_finite()
+            || !lambda.is_finite()
+            || k_raw < 0.0
+            || lambda < 0.0
+            || k_raw.trunc() > (i64::MAX as f64)
+        {
             return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(
                 ExcelError::new_num(),
             )));
         }
+        let k = k_raw.trunc() as i64;
 
-        let result = if cumulative {
+        let result = if lambda == 0.0 {
+            if cumulative || k == 0 { 1.0 } else { 0.0 }
+        } else if cumulative {
             // CDF: sum from i=0 to k of P(X=i) = 1 - Q(k+1, lambda)
             // Using the regularized incomplete gamma function
             1.0 - gamma_p(k as f64 + 1.0, lambda)
@@ -4893,9 +4904,7 @@ impl Function for PoissonDistFn {
             ln_prob.exp()
         };
 
-        Ok(crate::traits::CalcValue::Scalar(LiteralValue::Number(
-            result,
-        )))
+        Ok(finite_number_or_num(result))
     }
 }
 
@@ -4933,10 +4942,10 @@ pub struct ExponDistFn;
 /// Variadic: false
 /// Signature: EXPON.DIST(arg1: number@scalar, arg2: number@scalar, arg3: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg3{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for ExponDistFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "EXPON.DIST"
     }
@@ -5020,10 +5029,10 @@ pub struct GammaDistFn;
 /// Variadic: false
 /// Signature: GAMMA.DIST(arg1: number@scalar, arg2: number@scalar, arg3: number@scalar, arg4: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg3{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg4{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for GammaDistFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "GAMMA.DIST"
     }
@@ -5055,7 +5064,13 @@ impl Function for GammaDistFn {
         let beta = coerce_num(&scalar_like_value(&args[2])?)?; // scale
         let cumulative = coerce_num(&scalar_like_value(&args[3])?)? != 0.0;
 
-        if x < 0.0 || alpha <= 0.0 || beta <= 0.0 {
+        if !x.is_finite()
+            || !alpha.is_finite()
+            || !beta.is_finite()
+            || x < 0.0
+            || alpha <= 0.0
+            || beta <= 0.0
+        {
             return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(
                 ExcelError::new_num(),
             )));
@@ -5064,15 +5079,23 @@ impl Function for GammaDistFn {
         let result = if cumulative {
             // CDF: P(alpha, x/beta) where P is the regularized lower incomplete gamma
             gamma_p(alpha, x / beta)
+        } else if x == 0.0 {
+            if alpha < 1.0 {
+                return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(
+                    ExcelError::new_num(),
+                )));
+            } else if alpha == 1.0 {
+                1.0 / beta
+            } else {
+                0.0
+            }
         } else {
             // PDF: x^(alpha-1) * e^(-x/beta) / (beta^alpha * Gamma(alpha))
             let ln_pdf = (alpha - 1.0) * x.ln() - x / beta - alpha * beta.ln() - ln_gamma(alpha);
             ln_pdf.exp()
         };
 
-        Ok(crate::traits::CalcValue::Scalar(LiteralValue::Number(
-            result,
-        )))
+        Ok(finite_number_or_num(result))
     }
 }
 
@@ -5110,10 +5133,10 @@ pub struct WeibullDistFn;
 /// Variadic: false
 /// Signature: WEIBULL.DIST(arg1: number@scalar, arg2: number@scalar, arg3: number@scalar, arg4: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg3{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg4{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for WeibullDistFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "WEIBULL.DIST"
     }
@@ -5158,7 +5181,9 @@ impl Function for WeibullDistFn {
             // PDF: (alpha/beta) * (x/beta)^(alpha-1) * e^(-(x/beta)^alpha)
             if x == 0.0 {
                 if alpha < 1.0 {
-                    f64::INFINITY
+                    return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(
+                        ExcelError::new_num(),
+                    )));
                 } else if alpha == 1.0 {
                     alpha / beta
                 } else {
@@ -5169,9 +5194,7 @@ impl Function for WeibullDistFn {
             }
         };
 
-        Ok(crate::traits::CalcValue::Scalar(LiteralValue::Number(
-            result,
-        )))
+        Ok(finite_number_or_num(result))
     }
 }
 
@@ -5209,10 +5232,10 @@ pub struct BetaDistFn;
 /// Variadic: true
 /// Signature: BETA.DIST(arg1: number@scalar, arg2: number@scalar, arg3: number@scalar, arg4: number@scalar, arg5: number@scalar, arg6...: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg3{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg4{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg5{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg6{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for BetaDistFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "BETA.DIST"
     }
@@ -5282,7 +5305,9 @@ impl Function for BetaDistFn {
             let ln_beta = ln_gamma(alpha) + ln_gamma(beta_param) - ln_gamma(alpha + beta_param);
             let scale = b - a;
             if (x_std == 0.0 && alpha < 1.0) || (x_std == 1.0 && beta_param < 1.0) {
-                f64::INFINITY
+                return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(
+                    ExcelError::new_num(),
+                )));
             } else if x_std == 0.0 {
                 if alpha == 1.0 {
                     (1.0 - x_std).powf(beta_param - 1.0) / (scale * ln_beta.exp())
@@ -5302,9 +5327,7 @@ impl Function for BetaDistFn {
             }
         };
 
-        Ok(crate::traits::CalcValue::Scalar(LiteralValue::Number(
-            result,
-        )))
+        Ok(finite_number_or_num(result))
     }
 }
 
@@ -5341,10 +5364,10 @@ pub struct NegbinomDistFn;
 /// Variadic: false
 /// Signature: NEGBINOM.DIST(arg1: number@scalar, arg2: number@scalar, arg3: number@scalar, arg4: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg3{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg4{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for NegbinomDistFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "NEGBINOM.DIST"
     }
@@ -5368,16 +5391,27 @@ impl Function for NegbinomDistFn {
         args: &'c [ArgumentHandle<'a, 'b>],
         _ctx: &dyn FunctionContext<'b>,
     ) -> Result<crate::traits::CalcValue<'b>, ExcelError> {
-        let number_f = coerce_num(&scalar_like_value(&args[0])?)?.trunc() as i64; // number of failures
-        let number_s = coerce_num(&scalar_like_value(&args[1])?)?.trunc() as i64; // number of successes
+        let nf_raw = coerce_num(&scalar_like_value(&args[0])?)?; // number of failures
+        let ns_raw = coerce_num(&scalar_like_value(&args[1])?)?; // number of successes
         let prob_s = coerce_num(&scalar_like_value(&args[2])?)?; // probability of success
         let cumulative = coerce_num(&scalar_like_value(&args[3])?)? != 0.0;
 
-        if number_f < 0 || number_s < 1 || prob_s <= 0.0 || prob_s >= 1.0 {
+        if !nf_raw.is_finite()
+            || !ns_raw.is_finite()
+            || !prob_s.is_finite()
+            || nf_raw < 0.0
+            || ns_raw < 1.0
+            || prob_s <= 0.0
+            || prob_s >= 1.0
+            || nf_raw.trunc() > (i64::MAX as f64)
+            || ns_raw.trunc() > (i64::MAX as f64)
+        {
             return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(
                 ExcelError::new_num(),
             )));
         }
+        let number_f = nf_raw.trunc() as i64;
+        let number_s = ns_raw.trunc() as i64;
 
         let result = if cumulative {
             // CDF: sum from i=0 to number_f of P(X=i)
@@ -5398,9 +5432,7 @@ impl Function for NegbinomDistFn {
             ln_prob.exp()
         };
 
-        Ok(crate::traits::CalcValue::Scalar(LiteralValue::Number(
-            result,
-        )))
+        Ok(finite_number_or_num(result))
     }
 }
 
@@ -5437,10 +5469,10 @@ pub struct HypgeomDistFn;
 /// Variadic: false
 /// Signature: HYPGEOM.DIST(arg1: number@scalar, arg2: number@scalar, arg3: number@scalar, arg4: number@scalar, arg5: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg3{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg4{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg5{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for HypgeomDistFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "HYPGEOM.DIST"
     }
@@ -5465,11 +5497,29 @@ impl Function for HypgeomDistFn {
         args: &'c [ArgumentHandle<'a, 'b>],
         _ctx: &dyn FunctionContext<'b>,
     ) -> Result<crate::traits::CalcValue<'b>, ExcelError> {
-        let sample_s = coerce_num(&scalar_like_value(&args[0])?)?.trunc() as i64; // successes in sample
-        let number_sample = coerce_num(&scalar_like_value(&args[1])?)?.trunc() as i64; // sample size
-        let population_s = coerce_num(&scalar_like_value(&args[2])?)?.trunc() as i64; // successes in population
-        let number_pop = coerce_num(&scalar_like_value(&args[3])?)?.trunc() as i64; // population size
+        let sample_s_raw = coerce_num(&scalar_like_value(&args[0])?)?; // successes in sample
+        let number_sample_raw = coerce_num(&scalar_like_value(&args[1])?)?; // sample size
+        let population_s_raw = coerce_num(&scalar_like_value(&args[2])?)?; // successes in population
+        let number_pop_raw = coerce_num(&scalar_like_value(&args[3])?)?; // population size
         let cumulative = coerce_num(&scalar_like_value(&args[4])?)? != 0.0;
+
+        if !sample_s_raw.is_finite()
+            || !number_sample_raw.is_finite()
+            || !population_s_raw.is_finite()
+            || !number_pop_raw.is_finite()
+            || number_pop_raw.trunc() > (i64::MAX as f64)
+            || population_s_raw.trunc() > (i64::MAX as f64)
+            || number_sample_raw.trunc() > (i64::MAX as f64)
+            || sample_s_raw.trunc() > (i64::MAX as f64)
+        {
+            return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(
+                ExcelError::new_num(),
+            )));
+        }
+        let sample_s = sample_s_raw.trunc() as i64;
+        let number_sample = number_sample_raw.trunc() as i64;
+        let population_s = population_s_raw.trunc() as i64;
+        let number_pop = number_pop_raw.trunc() as i64;
 
         // Validation
         if number_pop <= 0
@@ -5518,9 +5568,7 @@ impl Function for HypgeomDistFn {
             hypgeom_pmf(sample_s, number_sample, population_s, number_pop)
         };
 
-        Ok(crate::traits::CalcValue::Scalar(LiteralValue::Number(
-            result,
-        )))
+        Ok(finite_number_or_num(result))
     }
 }
 
@@ -6354,14 +6402,7 @@ impl Function for ForecastLinearFn {
         // args[0] = x value to forecast
         // args[1] = known_y's
         // args[2] = known_x's
-        let x = match coerce_num(&scalar_like_value(&args[0])?) {
-            Ok(n) => n,
-            Err(_) => {
-                return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(
-                    ExcelError::new_value(),
-                )));
-            }
-        };
+        let x = coerce_num(&scalar_like_value(&args[0])?)?;
 
         let (y_vals, x_vals) = match collect_pairs(&args[1], &args[2]) {
             Ok(v) => v,
@@ -6508,10 +6549,10 @@ pub struct ConfidenceNormFn;
 /// Variadic: false
 /// Signature: CONFIDENCE.NORM(arg1: number@scalar, arg2: number@scalar, arg3: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg3{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for ConfidenceNormFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "CONFIDENCE.NORM"
     }
@@ -6611,10 +6652,10 @@ pub struct ConfidenceTFn;
 /// Variadic: false
 /// Signature: CONFIDENCE.T(arg1: number@scalar, arg2: number@scalar, arg3: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg3{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for ConfidenceTFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "CONFIDENCE.T"
     }
@@ -7432,10 +7473,10 @@ pub struct TDist2TFn;
 /// Variadic: false
 /// Signature: T.DIST.2T(arg1: number@scalar, arg2: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for TDist2TFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "T.DIST.2T"
     }
@@ -7508,10 +7549,10 @@ pub struct TInv2TFn;
 /// Variadic: false
 /// Signature: T.INV.2T(arg1: number@scalar, arg2: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for TInv2TFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "T.INV.2T"
     }
@@ -7981,8 +8022,8 @@ impl Function for ChisqTestFn {
             )));
         }
 
-        // P-value = 1 - CHISQ.DIST(chi_sq, df, TRUE) = right-tail probability
-        let p = 1.0 - chisq_cdf(chi_sq, df);
+        // Compute the right tail directly to retain precision for small p-values.
+        let p = legacy::gamma_q(df / 2.0, chi_sq / 2.0);
 
         Ok(crate::traits::CalcValue::Scalar(LiteralValue::Number(p)))
     }
@@ -8705,10 +8746,10 @@ pub struct TDistRtFn;
 /// Variadic: false
 /// Signature: T.DIST.RT(arg1: number@scalar, arg2: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for TDistRtFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "T.DIST.RT"
     }
@@ -8779,10 +8820,10 @@ pub struct ChisqDistRtFn;
 /// Variadic: false
 /// Signature: CHISQ.DIST.RT(arg1: number@scalar, arg2: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for ChisqDistRtFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "CHISQ.DIST.RT"
     }
@@ -8853,10 +8894,10 @@ pub struct ChisqInvRtFn;
 /// Variadic: false
 /// Signature: CHISQ.INV.RT(arg1: number@scalar, arg2: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for ChisqInvRtFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "CHISQ.INV.RT"
     }
@@ -8937,10 +8978,10 @@ pub struct FDistRtFn;
 /// Variadic: false
 /// Signature: F.DIST.RT(arg1: number@scalar, arg2: number@scalar, arg3: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg3{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for FDistRtFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "F.DIST.RT"
     }
@@ -9013,10 +9054,10 @@ pub struct FInvRtFn;
 /// Variadic: false
 /// Signature: F.INV.RT(arg1: number@scalar, arg2: number@scalar, arg3: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg3{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for FInvRtFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "F.INV.RT"
     }
@@ -9103,10 +9144,10 @@ pub struct BetaInvFn;
 /// Variadic: true
 /// Signature: BETA.INV(arg1: number@scalar, arg2: number@scalar, arg3: number@scalar, arg4: number@scalar, arg5...: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg3{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg4{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg5{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for BetaInvFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "BETA.INV"
     }
@@ -9203,10 +9244,10 @@ pub struct BinomDistRangeFn;
 /// Variadic: true
 /// Signature: BINOM.DIST.RANGE(arg1: number@scalar, arg2: number@scalar, arg3: number@scalar, arg4...: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg3{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg4{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for BinomDistRangeFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "BINOM.DIST.RANGE"
     }
@@ -9233,18 +9274,47 @@ impl Function for BinomDistRangeFn {
         args: &'c [ArgumentHandle<'a, 'b>],
         _ctx: &dyn FunctionContext<'b>,
     ) -> Result<crate::traits::CalcValue<'b>, ExcelError> {
-        let n = coerce_num(&scalar_like_value(&args[0])?)?.trunc() as i64;
+        let n_raw = coerce_num(&scalar_like_value(&args[0])?)?;
         let p = coerce_num(&scalar_like_value(&args[1])?)?;
-        let s = coerce_num(&scalar_like_value(&args[2])?)?.trunc() as i64;
-        let s2 = if args.len() > 3 {
-            coerce_num(&scalar_like_value(&args[3])?)?.trunc() as i64
+        let s_raw = coerce_num(&scalar_like_value(&args[2])?)?;
+        let s2_raw = if args.len() > 3 {
+            coerce_num(&scalar_like_value(&args[3])?)?
         } else {
-            s
+            s_raw
         };
 
-        if n < 0 || !(0.0..=1.0).contains(&p) || s < 0 || s > n || s2 < s || s2 > n {
+        if !n_raw.is_finite()
+            || !s_raw.is_finite()
+            || !s2_raw.is_finite()
+            || n_raw < 0.0
+            || !(0.0..=1.0).contains(&p)
+            || s_raw < 0.0
+            || n_raw.trunc() > (i64::MAX as f64)
+            || s_raw.trunc() > (i64::MAX as f64)
+            || s2_raw.trunc() > (i64::MAX as f64)
+        {
             return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(
                 ExcelError::new_num(),
+            )));
+        }
+        let n = n_raw.trunc() as i64;
+        let s = s_raw.trunc() as i64;
+        let s2 = s2_raw.trunc() as i64;
+
+        if s > n || s2 < s || s2 > n {
+            return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(
+                ExcelError::new_num(),
+            )));
+        }
+
+        if p == 0.0 {
+            return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Number(
+                if s == 0 { 1.0 } else { 0.0 },
+            )));
+        }
+        if p == 1.0 {
+            return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Number(
+                if s2 == n { 1.0 } else { 0.0 },
             )));
         }
 
@@ -9254,10 +9324,9 @@ impl Function for BinomDistRangeFn {
         }
         let mut sum = 0.0;
         for k in s..=s2 {
-            let ln_prob = ln_binom(n, k) + (k as f64) * p.ln() + ((n - k) as f64) * (1.0 - p).ln();
-            sum += ln_prob.exp();
+            sum += binom_pmf(k, n, p);
         }
-        Ok(crate::traits::CalcValue::Scalar(LiteralValue::Number(sum)))
+        Ok(finite_number_or_num(sum))
     }
 }
 
@@ -9296,10 +9365,10 @@ pub struct BinomInvFn;
 /// Variadic: false
 /// Signature: BINOM.INV(arg1: number@scalar, arg2: number@scalar, arg3: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg3{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for BinomInvFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "BINOM.INV"
     }
@@ -9325,14 +9394,28 @@ impl Function for BinomInvFn {
         args: &'c [ArgumentHandle<'a, 'b>],
         _ctx: &dyn FunctionContext<'b>,
     ) -> Result<crate::traits::CalcValue<'b>, ExcelError> {
-        let n = coerce_num(&scalar_like_value(&args[0])?)?.trunc() as i64;
+        let n_raw = coerce_num(&scalar_like_value(&args[0])?)?;
         let p = coerce_num(&scalar_like_value(&args[1])?)?;
         let alpha = coerce_num(&scalar_like_value(&args[2])?)?;
 
-        if n < 0 || !(0.0..=1.0).contains(&p) || !(0.0..=1.0).contains(&alpha) {
+        if !n_raw.is_finite()
+            || n_raw < 0.0
+            || n_raw.trunc() > (i64::MAX as f64)
+            || !(0.0..=1.0).contains(&p)
+            || !(0.0..=1.0).contains(&alpha)
+        {
             return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(
                 ExcelError::new_num(),
             )));
+        }
+        let n = n_raw.trunc() as i64;
+
+        if p == 0.0 {
+            return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Number(0.0)));
+        }
+        if p == 1.0 {
+            let res = if alpha == 0.0 { 0.0 } else { n as f64 };
+            return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Number(res)));
         }
 
         // Find smallest k such that BINOM.DIST(k, n, p, TRUE) >= alpha
@@ -9341,8 +9424,7 @@ impl Function for BinomInvFn {
             if k >= MAX_DISCRETE_SUM_TERMS {
                 return discrete_sum_too_long();
             }
-            let ln_prob = ln_binom(n, k) + (k as f64) * p.ln() + ((n - k) as f64) * (1.0 - p).ln();
-            cum += ln_prob.exp();
+            cum += binom_pmf(k, n, p);
             if cum >= alpha {
                 return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Number(
                     k as f64,
@@ -9390,10 +9472,10 @@ pub struct GammaFn;
 /// Variadic: false
 /// Signature: GAMMA(arg1: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for GammaFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "GAMMA"
     }
@@ -9465,10 +9547,10 @@ pub struct GammaInvFn;
 /// Variadic: false
 /// Signature: GAMMA.INV(arg1: number@scalar, arg2: number@scalar, arg3: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg3{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for GammaInvFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "GAMMA.INV"
     }
@@ -9550,10 +9632,10 @@ pub struct GammaLnFn;
 /// Variadic: false
 /// Signature: GAMMALN(arg1: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for GammaLnFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "GAMMALN"
     }
@@ -9618,10 +9700,10 @@ pub struct GammaLnPreciseFn;
 /// Variadic: false
 /// Signature: GAMMALN.PRECISE(arg1: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for GammaLnPreciseFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "GAMMALN.PRECISE"
     }

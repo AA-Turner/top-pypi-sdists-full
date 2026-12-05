@@ -75,8 +75,8 @@ from .keys import KeyViolation, enforce_file
 from .partitioned import Manifest, PartitionError, Writer, commit, in_range, prune, sort_values
 from .pushing import save_pushed
 from .project import (
-    NODE_SUFFIXES, VIEW_DIR, VIEW_MANIFEST, Graph, Node, Project, View, _hash, _validate_cron, check_stage, doc_links,
-    doc_name, doc_path, doc_title, same_code,
+    NODE_SUFFIXES, VIEW_DIR, VIEW_MANIFEST, Graph, Node, Project, View, _hash, _validate_cron, check_stage, clean_name,
+    doc_links, doc_name, doc_path, doc_title, same_code,
 )
 from . import outputs, timeline
 from .outputs import jsonable, lock_outputs, output_parts, outputs_connection  # noqa: F401 - lock_outputs, outputs_connection: re-exported
@@ -331,6 +331,10 @@ class Workspace:
         # Where this project's API is mounted: "/api" alone, "/p/<id>/api" in a
         # hub (set by Hub.get). Used for the run link in failure webhooks.
         self.api_prefix = "/api"
+        # What lets the email renderer open this project's pages (render.py,
+        # mail._render_access): a hub sets it to a short-lived share link;
+        # None means the API token, or nothing on a server without auth.
+        self.render_access: Callable[[], tuple[dict[str, str], Callable[[], None]]] | None = None
 
     # -- lifecycle ---------------------------------------------------------
     async def start(self) -> None:
@@ -896,6 +900,10 @@ class Workspace:
             self.bus.publish({"type": "env"})
 
     def set_settings(self, *, name: str | None = None, timezone: str | None = None) -> None:
+        """Rename the project (``name``; empty goes back to its id) or set its
+        timezone (empty: the host's). The id, its folder and URL, stays."""
+        if name is not None:
+            name = clean_name(name)
         if timezone:
             from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -905,8 +913,10 @@ class Workspace:
                 raise ValueError(f"unknown timezone {timezone!r}") from e
 
         def mutate(cfg: dict[str, Any]) -> None:
-            if name is not None:
+            if name:
                 cfg["name"] = name
+            elif name is not None:
+                cfg.pop("name", None)
             if timezone is not None:
                 if timezone:
                     cfg["timezone"] = timezone
@@ -1014,6 +1024,8 @@ class Workspace:
         st = self.status(resolved)
         posted = timeline.latest_per_node(self)  # each node's newest post, for its card
         return {
+            # The id (its folder; on a hub, its URL) is what stays when the project is renamed.
+            "id": self.project.root.name,
             "name": self.project.name,
             "root": str(self.project.root),
             "timezone": self.project.config.get("timezone"),

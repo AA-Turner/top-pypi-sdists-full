@@ -11,8 +11,9 @@ from . import flow, skills, reports, settings_schema, workflows
 from .kinds import ASSISTANT
 
 # the settings a brain is picked on, in the words their own pages use (settings_schema labels the rest)
-BRAIN_WORDS = {'triage_ai': 'AI that sorts your mail', 'triage_backup_ai': 'backup AI that sorts your mail', 'concierge_ai': f'AI for {ASSISTANT}',
-               'assistant_ai': 'AI for task agents', 'judge_ai': 'AI that decides where reports go'}
+BRAIN_WORDS = {'triage_ai': 'AI that sorts your mail', 'concierge_ai': f'AI for {ASSISTANT}',
+               'assistant_ai': 'AI for task agents', 'judge_ai': 'AI that decides where reports go',
+               'suggest_by': 'AI for prompt completion'}
 ORDER = ('workflow', 'report', 'brain', 'card', 'draft', 'rule', 'skill', 'source')
 
 
@@ -54,6 +55,14 @@ def _borrowers(store, c: dict) -> list:
     return out
 
 
+def picked_for(store, cid: int, settings: dict = None) -> list:
+    "What his settings picked card `cid` for, in their own pages' words - [] where nothing: a card switched on does nothing by itself."
+    pick, knobs = f'connector:{cid}', settings_schema.knobs()
+    from .brainroute import _levels
+    return [BRAIN_WORDS.get(k) or (knobs.get(k) or {}).get('label') or k for k, v in (settings if settings is not None else store.get_settings()).items()
+            if pick in {x.strip() for x in str(v or '').split(',')}] + [f'backup AI for {l} work' for l, v in _levels(store).items() if pick in v['backups']]
+
+
 def of(store, cid: int) -> list:
     """[{kind, names}] - each kind that leans on the card, in ORDER, with what it is called. Nothing leaning: []."""
     c = store.get_connector(cid)
@@ -67,9 +76,7 @@ def of(store, cid: int) -> list:
         steps = [x for x in cfg.get('flow') or [] if isinstance(x, dict) and x.get('kind') == 'source']
         if _reads(cfg, c, default) or any(_reads(x, c, default) for x in steps):
             found['workflow' if workflows.is_workflow(s) or (flow.is_flow(cfg) and not flow.report_steps(cfg)) else 'report'].append(cfg.get('title') or s.get('Address') or '')
-    pick, knobs = f'connector:{cid}', settings_schema.knobs()
-    for k, v in store.get_settings().items():
-        if pick in {x.strip() for x in str(v or '').split(',')}: found['brain'].append(BRAIN_WORDS.get(k) or (knobs.get(k) or {}).get('label') or k)
+    found['brain'] = picked_for(store, cid)
     found['card'] = _borrowers(store, c)
     mine = [s for s in srcs if s.get('ConnectorId') == cid and s.get('Channel') != 'report']
     own = {(s.get('Channel'), str(s.get('Address') or '').lower()) for s in mine}

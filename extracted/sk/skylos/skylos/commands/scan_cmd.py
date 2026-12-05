@@ -635,6 +635,15 @@ def run_scan_command(
     from skylos.typecheck.cli import validate_type_check_args
 
     validate_type_check_args(parser, args)
+    from skylos.coverage.cli import validate_coverage_args
+
+    validate_coverage_args(parser, args)
+    from skylos.duplication.cli import validate_duplication_args
+
+    validate_duplication_args(parser, args)
+    health_base = getattr(args, "code_health_base", None)
+    if health_base and (getattr(args, "diff", None) or getattr(args, "diff_base", None)):
+        parser.error("--code-health-base keeps a full scan and cannot be combined with --diff or --diff-base")
     if getattr(args, "type_check", False) and len(args.path) != 1:
         parser.error("--type-check requires one project path per invocation")
     _exit_on_missing_scan_paths(args, cli_module=cli_module)
@@ -646,7 +655,7 @@ def run_scan_command(
         except ValueError as exc:
             parser.error(str(exc))
     base = (
-        (getattr(args, "diff_base", None) or getattr(args, "diff", None))
+        (getattr(args, "diff_base", None) or getattr(args, "diff", None) or health_base)
         if (
             getattr(args, "gate", False)
             or getattr(args, "diff_mode", "lines") == "impact"
@@ -1114,6 +1123,7 @@ def _run_scan_command(
                 enable_danger=bool(args.danger),
                 enable_quality=bool(args.quality),
                 enable_ai_defects=bool(getattr(args, "ai_defects", False)),
+                enable_dead_code=not getattr(args, "no_dead_code", False),
                 exclude_folders=list(final_exclude_folders),
                 progress_callback=progress_callback,
                 custom_rules_data=custom_rules_data,
@@ -1345,6 +1355,7 @@ def _run_scan_command(
                 result, project_root, supply_chain_base, args, config
             )
 
+        changed_ranges = None
         if getattr(args, "diff", None):
             from skylos.cicd.review import (
                 get_changed_line_ranges,
@@ -1373,7 +1384,9 @@ def _run_scan_command(
             except ValueError as exc:
                 cli_module._exit_diff_unavailable(args, str(exc))
 
-            if getattr(args, "diff_mode", "lines") == "impact":
+            if getattr(args, "diff_mode", "lines") == "impact" and not getattr(
+                args, "no_dead_code", False
+            ):
                 from skylos.core.pr_impact import annotate_dead_code_impact
 
                 impact_logs = nullcontext()
@@ -1567,9 +1580,46 @@ def _run_scan_command(
                     "including definitions outside changed lines.[/muted]"
                 )
 
-        code_health_base = getattr(args, "diff_base", None) or (
+        from skylos.commands.code_health import bind_code_health_base, resolve_code_health_base
+
+        code_health_base = getattr(args, "code_health_base", None) or getattr(args, "diff_base", None) or (
             base_ref if getattr(args, "diff", None) else None
         )
+        code_health_commit = resolve_code_health_base(project_root, code_health_base)
+        evidence_base = code_health_commit or code_health_base
+        evidence_ranges = (
+            changed_ranges
+            if changed_ranges is not None and evidence_base == base_ref
+            else None
+        )
+        from skylos.coverage.cli import attach_test_coverage, render_test_coverage
+
+        cov_report = attach_test_coverage(
+            result,
+            args,
+            config=config,
+            project_root=project_root,
+            diff_base=evidence_base,
+            changed_ranges=evidence_ranges,
+        )
+        bind_code_health_base(cov_report, code_health_base, code_health_commit)
+        if cov_report is not None and not machine_output:
+            console.print(render_test_coverage(cov_report), markup=False)
+
+        from skylos.duplication.cli import attach_duplication, render_duplication
+
+        dup_report = attach_duplication(
+            result,
+            args,
+            config=config,
+            project_root=project_root,
+            diff_base=evidence_base,
+            changed_ranges=evidence_ranges,
+        )
+        bind_code_health_base(dup_report, code_health_base, code_health_commit)
+        if dup_report is not None and not machine_output:
+            console.print(render_duplication(dup_report), markup=False)
+
         if code_health_base and (
             changed_files is not None or getattr(args, "diff", None)
         ):
@@ -2097,6 +2147,11 @@ def _run_scan_command(
                 analyzer_owned=True,
             )
             sarif_data = exporter.generate()
+            from skylos.api._code_health_receipts import code_health_upload_receipts
+
+            receipts = code_health_upload_receipts(output_result)
+            if receipts:
+                sarif_data["runs"][0].setdefault("properties", {}).update(receipts)
             grade_data = output_result.get("grade")
             if grade_data:
                 sarif_data["runs"][0].setdefault("properties", {})["grade"] = grade_data

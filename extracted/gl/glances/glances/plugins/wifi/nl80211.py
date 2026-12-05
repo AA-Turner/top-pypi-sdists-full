@@ -1,5 +1,5 @@
 #
-# This file is part of Glances.
+# Glances - An eye on your system
 #
 # SPDX-FileCopyrightText: 2026 Nicolas Hennion <nicolas@nicolargo.com>
 #

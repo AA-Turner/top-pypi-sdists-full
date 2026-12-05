@@ -6,9 +6,12 @@ use std::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     },
+    time::Duration,
 };
 
 use thiserror::Error;
+
+use crate::transport::{Durability, History, Reliability, Ros2Qos};
 
 pub const MAX_CONCURRENT_GOALS: usize = 8;
 
@@ -185,6 +188,9 @@ impl<K: std::hash::Hash + Eq, V> GoalSlots<K, V> {
     pub fn is_empty(&self) -> bool {
         self.values.is_empty()
     }
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (&K, &mut V)> {
+        self.values.iter_mut()
+    }
     pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
         self.values.iter()
     }
@@ -357,6 +363,12 @@ pub mod zenoh {
         },
     };
 
+    mod typed;
+    pub use typed::{
+        ActionCallError, ActionServerOptions, ActionServerPump, CancelableGoal, TypedActionClient,
+        TypedActionServer, goal_accept_stamp, process_cancel_request,
+    };
+
     /// Data keys for the three services followed by feedback and status.
     #[derive(Clone, Debug)]
     pub struct ActionKeys {
@@ -388,6 +400,74 @@ pub mod zenoh {
         Closed,
     }
 
+    #[derive(Debug, Error)]
+    #[non_exhaustive]
+    pub enum ActionEndpointError {
+        #[error(transparent)]
+        Identity(#[from] crate::transport::zenoh::compatibility::TypeIdentityError),
+        #[error(transparent)]
+        Key(#[from] crate::transport::zenoh::keyexpr::KeyError),
+        #[error("no type identity for action component `{0}`")]
+        MissingComponent(&'static str),
+    }
+
+    /// Data keys and graph tokens of the action `name` of type
+    /// `package/action`, named the way rmw_zenoh names them.
+    pub fn resolve_action_endpoints(
+        domain: usize,
+        compatibility: dora_message::descriptor::RmwZenohCompatibility,
+        name: &str,
+        package: &str,
+        action: &str,
+        qos: &Ros2Qos,
+        resolver: &crate::transport::zenoh::compatibility::TypeDescriptionResolver,
+    ) -> Result<(ActionKeys, ActionTokens), ActionEndpointError> {
+        use crate::transport::zenoh::{
+            compatibility::{RosTypeIdentity, resolve_action, resolve_message, resolve_service},
+            keyexpr::DataKey,
+            qos::ZenohQosMapping,
+        };
+
+        let identities = resolve_action(compatibility, package, action, resolver)?;
+        let component = |suffix: &'static str| {
+            identities
+                .iter()
+                .find(|identity| identity.ros_name.ends_with(suffix))
+                .ok_or(ActionEndpointError::MissingComponent(suffix))
+        };
+        let send_goal = component("_SendGoal")?;
+        let get_result = component("_GetResult")?;
+        let feedback = component("_FeedbackMessage")?;
+        let cancel_goal = resolve_service(compatibility, "action_msgs", "CancelGoal", resolver)?;
+        let status = resolve_message(compatibility, "action_msgs", "GoalStatusArray", resolver)?;
+
+        let endpoints = super::ActionEndpoints::new(name, package, action);
+        let key = |name: &str, identity: &RosTypeIdentity| {
+            DataKey::new(domain, name, identity).map(|key| key.as_str().to_owned())
+        };
+        let keys = ActionKeys {
+            send_goal: key(&endpoints.send_goal.name, send_goal)?,
+            get_result: key(&endpoints.get_result.name, get_result)?,
+            cancel_goal: key(&endpoints.cancel_goal.name, &cancel_goal)?,
+            feedback: key(&endpoints.feedback.name, feedback)?,
+            status: key(&endpoints.status.name, &status)?,
+        };
+        let token = |name: &str, identity: &RosTypeIdentity, qos: &Ros2Qos| TopicToken {
+            name: name.to_owned(),
+            type_name: identity.dds_name.clone(),
+            type_hash: identity.key_hash_component(),
+            qos: ZenohQosMapping::from_ros_qos(qos).to_string(),
+        };
+        let tokens = ActionTokens {
+            send_goal: token(&endpoints.send_goal.name, send_goal, qos),
+            get_result: token(&endpoints.get_result.name, get_result, qos),
+            cancel_goal: token(&endpoints.cancel_goal.name, &cancel_goal, qos),
+            feedback: token(&endpoints.feedback.name, feedback, qos),
+            status: token(&endpoints.status.name, &status, &action_status_qos(qos)),
+        };
+        Ok((keys, tokens))
+    }
+
     pub const GET_RESULT_TIMEOUT: Duration = Duration::from_secs(100 * 365 * 24 * 60 * 60);
 
     pub async fn wait_for_server(
@@ -402,14 +482,16 @@ pub mod zenoh {
             if snapshot.closed {
                 return Err(ActionTransportError::Closed);
             }
+            // Name and type identity only, not QoS: like rmw_zenoh, a client
+            // finds a server whatever QoS either side declared.
             let matches = |kind: EntityKind, token: &TopicToken| {
                 snapshot.entities.iter().any(|entity| {
                     entity.token.kind == kind
-                        && entity
-                            .token
-                            .topic
-                            .as_ref()
-                            .is_some_and(|topic| topic == token)
+                        && entity.token.topic.as_ref().is_some_and(|topic| {
+                            topic.name == token.name
+                                && topic.type_name == token.type_name
+                                && topic.type_hash == token.type_hash
+                        })
                 })
             };
             if matches(EntityKind::Service, &tokens.send_goal)
@@ -449,23 +531,41 @@ pub mod zenoh {
             qos: &Ros2Qos,
             max_payload_size: usize,
         ) -> Result<Self, ActionTransportError> {
+            Self::declare_with_pending_calls(node, keys, tokens, qos, max_payload_size, 8).await
+        }
+
+        /// Like [`declare`](Self::declare), with room for `max_pending_calls`
+        /// calls in flight on each of the three action services.
+        async fn declare_with_pending_calls(
+            node: &Node,
+            keys: &ActionKeys,
+            tokens: ActionTokens,
+            qos: &Ros2Qos,
+            max_payload_size: usize,
+            max_pending_calls: usize,
+        ) -> Result<Self, ActionTransportError> {
             let decode = Arc::new(|bytes: &[u8]| Ok(bytes.to_vec()));
             let status_qos = action_status_qos(qos);
             Ok(Self {
-                send_goal: NodeServiceClient::declare(node, &keys.send_goal, tokens.send_goal, 8)
-                    .await?,
+                send_goal: NodeServiceClient::declare(
+                    node,
+                    &keys.send_goal,
+                    tokens.send_goal,
+                    max_pending_calls,
+                )
+                .await?,
                 get_result: NodeServiceClient::declare(
                     node,
                     &keys.get_result,
                     tokens.get_result,
-                    8,
+                    max_pending_calls,
                 )
                 .await?,
                 cancel_goal: NodeServiceClient::declare(
                     node,
                     &keys.cancel_goal,
                     tokens.cancel_goal,
-                    8,
+                    max_pending_calls,
                 )
                 .await?,
                 feedback: NodeSubscription::declare(
@@ -507,6 +607,16 @@ pub mod zenoh {
             tokens: ActionTokens,
             qos: &Ros2Qos,
         ) -> Result<Self, ActionTransportError> {
+            Self::declare_with_result_limit(node, keys, tokens, qos, 64).await
+        }
+
+        async fn declare_with_result_limit(
+            node: &Node,
+            keys: &ActionKeys,
+            tokens: ActionTokens,
+            qos: &Ros2Qos,
+            max_pending_results: usize,
+        ) -> Result<Self, ActionTransportError> {
             let status_qos = action_status_qos(qos);
             Ok(Self {
                 send_goal: NodeServiceServer::declare(
@@ -521,7 +631,7 @@ pub mod zenoh {
                     node,
                     &keys.get_result,
                     tokens.get_result,
-                    64,
+                    max_pending_results,
                     GET_RESULT_TIMEOUT,
                 )
                 .await?,
@@ -541,15 +651,23 @@ pub mod zenoh {
         }
     }
 
-    pub fn action_status_qos(qos: &Ros2Qos) -> Ros2Qos {
-        Ros2Qos {
-            reliability: crate::transport::Reliability::Reliable {
-                max_blocking_time: Duration::ZERO,
-            },
-            durability: crate::transport::Durability::TransientLocal,
-            history: crate::transport::History::KeepLast { depth: 1 },
-            liveliness: qos.liveliness,
-        }
+    pub use super::action_status_qos;
+}
+
+/// QoS for an action server's status channel on every transport: reliable,
+/// transient-local and keep-last 1, as in rcl's
+/// `rcl_action_qos_profile_status_default`, whatever the user's QoS. ROS 2
+/// action clients subscribe to the status transient-local, so a volatile
+/// status writer never matches them (#4214). Liveliness follows the user's
+/// QoS, as on the other channels.
+pub fn action_status_qos(qos: &Ros2Qos) -> Ros2Qos {
+    Ros2Qos {
+        reliability: Reliability::Reliable {
+            max_blocking_time: Duration::ZERO,
+        },
+        durability: Durability::TransientLocal,
+        history: History::KeepLast { depth: 1 },
+        liveliness: qos.liveliness,
     }
 }
 

@@ -159,8 +159,8 @@ class CTAExpressionResult(DataclassSerializable):
             # Older archives have no verified annotation contract. Never add
             # today's evidence or reinterpret their recorded decisions.
             if any((d.reference_resolution and d.reference_resolution.identity_contract_version)
-                   or (d.assessment and d.assessment.reference_resolution
-                       and d.assessment.reference_resolution.identity_contract_version)
+                   or (d.assessment and getattr(d.assessment, "reference_resolution", None)
+                       and getattr(d.assessment, "reference_resolution").identity_contract_version)
                    for d in self.decisions):
                 raise ValueError("CTA identity decisions require their annotation reference")
             return
@@ -177,8 +177,9 @@ class CTAExpressionResult(DataclassSerializable):
                         or resolution.evidence.unfiltered_gene_ids_sha256 != reference.canonical_candidate_gene_ids_sha256
                         or resolution.self_reference_excluded_gene_ids != reference.self_reference_excluded_gene_ids
                         or resolution.gene_identity != decision.gene_identity
+                        or resolution.gene_identity is None
                         or resolution.gene_identity["source_gene_id"] != decision.gene_id
-                        or (decision.assessment and decision.assessment.reference_resolution != resolution)):
+                        or (decision.assessment and getattr(decision.assessment, "reference_resolution", None) != resolution)):
                     raise ValueError("CTA decision and annotation identity evidence disagree")
             elif isinstance(decision.assessment, CTACurrentSelectionAssessment):
                 antigen = decision.assessment.antigen
@@ -193,7 +194,7 @@ class CTAExpressionResult(DataclassSerializable):
     @property
     def admitted_antigens(self):
         return tuple(d.assessment.antigen for d in self.decisions
-                     if d.status == "admitted")
+                     if d.status == "admitted" and d.assessment is not None)
 
     def save(self, path):
         Path(path).write_text(to_native_json(self) + "\n")

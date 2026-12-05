@@ -18,6 +18,21 @@ from typing import TYPE_CHECKING, Any, List, Optional
 import typer
 from pydantic_ai import Agent
 
+from agent_runtimes.specs.models import DEFAULT_MODEL
+
+from .banner import (
+    BOLD,
+    GRAY,
+    GREEN_DARK,
+    GREEN_LIGHT,
+    GREEN_MEDIUM,
+    RED,
+    RESET,
+    WHITE,
+    print_goodbye,
+)
+from .runtime_auth import runtime_headers
+
 if TYPE_CHECKING:
     from agent_runtimes.commands.serve import Protocol
 
@@ -114,19 +129,6 @@ class Transport(str, Enum):
     acp = "acp"
 
 
-from .banner import (
-    BOLD,
-    GRAY,
-    GREEN_DARK,
-    GREEN_LIGHT,
-    GREEN_MEDIUM,
-    RED,
-    RESET,
-    WHITE,
-    print_goodbye,
-)
-from .runtime_auth import runtime_headers
-
 # Spinner frames - various styles
 SPINNER_DOTS = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
 SPINNER_CIRCLE = ["◐", "◓", "◑", "◒"]
@@ -197,8 +199,6 @@ class Spinner:
         """Context manager exit."""
         self.stop()
 
-
-from agent_runtimes.specs.models import DEFAULT_MODEL
 
 # Define the embedded assistant agent used when no remote runtime is selected.
 agent = Agent(
@@ -641,7 +641,7 @@ def offered_agentspec_ids() -> list[str]:
     """The ids of the agents the catalogue offers, sorted: the ones `agent` offers.
 
     Enabled and listed: an enabled agent kept out of the pickers (``listed:
-    false``), as ``chat-agent``, runs by id only.
+    false``), as ``assistant``, runs by id only.
     """
     from agent_runtimes.specs.agents import list_agentspecs
 
@@ -1520,7 +1520,7 @@ def main_callback(
 
         agent --runtime <name>       # Back to an agent running on Datalayer
 
-        agent -a chat-agent --prompt "/models" --prompt "Hello"
+        agent -a assistant --prompt "/models" --prompt "Hello"
 
     The agent runs on Datalayer unless --local says this machine; nothing is
     asked. `agents` lists your sessions to go on with one.
@@ -2143,7 +2143,11 @@ def connect(
         app(args=["--runtime", on_datalayer])
         return
     try:
-        from agent_runtimes.transports.clients import ACPClient, AGUIClient
+        # Imported only to learn whether the transports' dependencies are installed.
+        from agent_runtimes.transports.clients import (  # noqa: F401
+            ACPClient,
+            AGUIClient,
+        )
     except ImportError:
         print(
             f"{GREEN_DARK}[ERROR]{RESET} agent-runtimes package required: pip install agent-runtimes",

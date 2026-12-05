@@ -106,8 +106,6 @@ class SnapchatNamespace:
         Fetch a Snapchat user's public profile by username: display name, bio,
         subscriber count, and recent public content.
 
-        Price: $0.0011 per request.
-
         Example:
             res = client.snapchat.profile(username="nasa")
         """
@@ -133,8 +131,6 @@ class AsyncSnapchatNamespace:
 
         Fetch a Snapchat user's public profile by username: display name, bio,
         subscriber count, and recent public content.
-
-        Price: $0.0011 per request.
 
         Example:
             res = client.snapchat.profile(username="nasa")

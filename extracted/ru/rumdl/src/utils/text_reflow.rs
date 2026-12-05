@@ -11,7 +11,7 @@ use crate::utils::regex_cache::{
     WIKI_LINK_REGEX,
 };
 use crate::utils::sentence_utils::{
-    get_abbreviations, is_after_sentence_ending_with_abbreviations, is_cjk_char, is_cjk_sentence_ending,
+    SentenceEmphasis, ends_with_latin_sentence_punctuation, get_abbreviations, is_cjk_char, is_cjk_sentence_ending,
     is_closing_bracket, is_closing_quote, is_opening_quote, text_ends_with_abbreviation,
     text_ends_with_numbered_abbreviation,
 };
@@ -120,19 +120,89 @@ fn split_breakable_words_with_gaps(text: &str) -> Vec<(&str, &str)> {
     tokens
 }
 
-/// The space to write between `line` and a token that follows it on the same
-/// line, where the source has `gap` between them. With `abbreviations`, given
-/// when [`ReflowOptions::sentence_double_space`] is on, a gap of two or more
-/// after the end of a sentence stays two spaces; every other gap is one.
-fn gap_separator(line: &str, gap: &str, abbreviations: Option<&HashSet<String>>) -> &'static str {
-    match abbreviations {
-        Some(abbreviations)
-            if gap.len() >= 2 && is_after_sentence_ending_with_abbreviations(line, line.len(), abbreviations) =>
-        {
-            "  "
+/// Classify gaps using the original paragraph, including spans that start on a previous output line.
+struct ParagraphSpacing<'a> {
+    elements: &'a [Element],
+    references: Option<&'a HashSet<String>>,
+    footnotes: Option<&'a HashSet<String>>,
+    source: std::cell::OnceCell<(String, Vec<(usize, usize)>)>,
+    emphasis: std::cell::OnceCell<SentenceEmphasis>,
+    abbreviations: HashSet<String>,
+}
+
+impl<'a> ParagraphSpacing<'a> {
+    fn new(
+        elements: &'a [Element],
+        abbreviations: HashSet<String>,
+        references: Option<&'a HashSet<String>>,
+        footnotes: Option<&'a HashSet<String>>,
+    ) -> Self {
+        Self {
+            elements,
+            references,
+            footnotes,
+            source: Default::default(),
+            emphasis: Default::default(),
+            abbreviations,
         }
-        _ => " ",
     }
+
+    /// The gap may be trailing whitespace in the previous text element.
+    fn separator(&self, element: usize, word_offset: usize, gap: &str) -> &'static str {
+        if gap.len() < 2 {
+            return " ";
+        }
+        let (source, pieces) = self.source.get_or_init(|| elements_source_text(self.elements));
+        let start = pieces[element].0 + word_offset - gap.len();
+        let index = SentenceEmphasis::for_prefix(&source[..start], || {
+            self.emphasis
+                .get_or_init(|| paragraph_sentence_emphasis(source, self.references, self.footnotes))
+        });
+        if index.allows_double_space(source, start, &self.abbreviations) {
+            "  "
+        } else {
+            " "
+        }
+    }
+}
+
+/// Parse the paragraph with the document's inline extensions and reference labels.
+/// A delimiter in math, a wikilink or a resolved reference belongs to that construct.
+fn paragraph_sentence_emphasis(
+    text: &str,
+    references: Option<&HashSet<String>>,
+    footnotes: Option<&HashSet<String>>,
+) -> SentenceEmphasis {
+    let options = crate::utils::parser_options::rumdl_parser_options_for(text);
+    let resolve = |link: BrokenLink<'_>| {
+        references
+            .is_some_and(|labels| labels.contains(&normalize_reference_label(&link.reference)))
+            .then_some((CowStr::Borrowed(""), CowStr::Borrowed("")))
+    };
+    let mut source = std::borrow::Cow::Borrowed(text);
+    if text.contains("[^")
+        && let Some(footnotes) = footnotes
+    {
+        // The parser asks a callback about missing links, but recognizes a
+        // footnote only when its definition is present in the parsed text.
+        // The old-footnote parser also reports unresolved labels. Keep only
+        // those the complete document recognizes and this paragraph uses.
+        for event in Parser::new_with_broken_link_callback(text, options | Options::ENABLE_OLD_FOOTNOTES, Some(resolve))
+        {
+            if let Event::FootnoteReference(id) = event
+                && footnotes.contains(&unicase::UniCase::new(&*id).to_folded_case())
+            {
+                let source = source.to_mut();
+                source.push_str("\n\n[^");
+                source.push_str(&id);
+                source.push_str("]: .");
+            }
+        }
+    }
+    let parser = Parser::new_with_broken_link_callback(&source, options, Some(resolve));
+    let mut index = SentenceEmphasis::default();
+    index.add_parsed_source(&source, parser, |i| i, |_, end| end <= text.len());
+    index
 }
 
 /// The breakable whitespace that ends the text element before `idx`: the gap
@@ -255,7 +325,15 @@ fn nested_structure(content: &str, defined_references: Option<&HashSet<String>>,
     // indented code block and hide every construct the content holds, so the
     // parse starts after it and its offsets are moved back.
     let indent = content.len() - content.trim_start_matches([' ', '\t']).len();
-    for (event, range) in Parser::new_ext(&content[indent..], options).into_offset_iter() {
+    // Definitions belong to the document. A marker inside a reference label
+    // cannot close emphasis outside that label when the reference resolves.
+    let resolve = |link: BrokenLink<'_>| {
+        defined_references
+            .is_some_and(|defs| defs.contains(&normalize_reference_label(link.reference.as_ref())))
+            .then_some((CowStr::Borrowed(""), CowStr::Borrowed("")))
+    };
+    let parser = Parser::new_with_broken_link_callback(&content[indent..], options, Some(resolve));
+    for (event, range) in parser.into_offset_iter() {
         let (start, end) = (range.start + indent, range.end + indent);
         // An `End` repeats the range its `Start` already contributed, and the
         // one closing a span covers that span whole, which would swallow its
@@ -717,14 +795,10 @@ impl std::ops::AddAssign for LineWidth {
     }
 }
 
-/// Normalize a reference label for definition matching: collapse internal
-/// whitespace runs to a single space, trim, and lowercase (CommonMark-style
-/// label matching). Both the defined labels and the shortcut references checked
-/// against them are run through this function, so matching is case- and
-/// whitespace-insensitive. Biasing toward matching keeps a real shortcut link
-/// atomic even when its use and definition differ only in case or whitespace.
+/// Fold a reference label's case and collapse its Markdown whitespace.
+/// A nonbreaking space belongs to the label and remains distinct from a space.
 pub fn normalize_reference_label(label: &str) -> String {
-    label.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+    unicase::UniCase::new(label.split_ascii_whitespace().collect::<Vec<_>>().join(" ")).to_folded_case()
 }
 
 /// If `chars` starts at `start` with a footnote reference (`[^label]`,
@@ -2357,7 +2431,7 @@ pub(crate) fn code_span_crosses_last_break<S: AsRef<str>>(lines: &[S]) -> bool {
 /// emphasis delimiters, a link or a code span keeps its space: removing it could
 /// change what the delimiters parse as.
 pub(crate) fn join_soft_break_lines<S: AsRef<str>>(lines: &[S], cjk: CjkSoftBreak) -> String {
-    join_soft_break_lines_with_sentences(lines, cjk, None, LinkTextPunctuation::Ignore, None)
+    join_soft_break_lines_with_sentences(lines, cjk, None, LinkTextPunctuation::Ignore, None, None)
 }
 
 /// What a joined line break that ends a sentence becomes.
@@ -2386,6 +2460,7 @@ pub(crate) fn join_sentence_lines<S: AsRef<str>>(
         Some((abbreviations, SentenceJoin::Break)),
         link_text_punctuation,
         references.filter(|_| link_text_punctuation == LinkTextPunctuation::Trailing),
+        None,
     )
 }
 
@@ -2399,17 +2474,23 @@ pub(crate) fn join_double_spaced_sentence_lines<S: AsRef<str>>(
     abbreviations: &Option<Vec<String>>,
     link_text_punctuation: LinkTextPunctuation,
     references: Option<&HashSet<String>>,
+    footnotes: Option<&HashSet<String>>,
 ) -> String {
     join_soft_break_lines_with_sentences(
         lines,
         cjk,
         Some((abbreviations, SentenceJoin::DoubleSpace)),
         link_text_punctuation,
-        references.filter(|_| link_text_punctuation == LinkTextPunctuation::Trailing),
+        references,
+        footnotes,
     )
 }
 
-fn join_reflow_lines<S: AsRef<str>>(lines: &[S], options: &ReflowOptions) -> String {
+fn join_reflow_lines<S: AsRef<str>>(
+    lines: &[S],
+    options: &ReflowOptions,
+    footnotes: Option<&HashSet<String>>,
+) -> String {
     if options.sentence_per_line {
         join_sentence_lines(
             lines,
@@ -2425,6 +2506,7 @@ fn join_reflow_lines<S: AsRef<str>>(lines: &[S], options: &ReflowOptions) -> Str
             &options.abbreviations,
             options.link_text_punctuation,
             options.defined_references.as_ref(),
+            footnotes,
         )
     } else {
         join_soft_break_lines(lines, options.cjk_soft_break)
@@ -2437,6 +2519,7 @@ fn join_soft_break_lines_with_sentences<S: AsRef<str>>(
     sentences: Option<(&Option<Vec<String>>, SentenceJoin)>,
     link_text_punctuation: LinkTextPunctuation,
     references: Option<&HashSet<String>>,
+    footnotes: Option<&HashSet<String>>,
 ) -> String {
     let SoftBreakJoin {
         mut joined,
@@ -2446,19 +2529,24 @@ fn join_soft_break_lines_with_sentences<S: AsRef<str>>(
     if joins.is_empty() {
         return joined;
     }
-    let sentence_ends = sentences.map(|(abbreviations, _)| {
-        // A newline and the joining space occupy the same byte, so all source
-        // offsets and code-span ranges still apply.
+    let abbreviations = sentences.map(|(list, _)| get_abbreviations(list));
+    let sentence_ends = abbreviations.as_ref().map(|abbreviations| {
+        // The soft breaks occupy one byte, so their source offsets stay valid.
         for &join in &joins {
             joined.replace_range(join..=join, "\n");
         }
+        let structure = sentence_structure_with_links(&joined, references, abbreviations, link_text_punctuation, false);
         split_into_sentence_ranges(
             &joined,
-            &get_abbreviations(abbreviations),
+            abbreviations,
             true,
             cjk,
             references,
-            None,
+            Some(ParagraphStructure {
+                text: &joined,
+                structure: &structure,
+                base: 0,
+            }),
             link_text_punctuation,
         )
         .into_iter()
@@ -2470,6 +2558,7 @@ fn join_soft_break_lines_with_sentences<S: AsRef<str>>(
     // copied once with the whitespace around each join left out. The joining
     // space is written only once text follows it, so a line of whitespace
     // alone adds no second one.
+    let emphasis = std::cell::OnceCell::new();
     let mut trimmed = String::with_capacity(joined.len());
     let mut copied = 0;
     let mut space_pending = false;
@@ -2508,7 +2597,17 @@ fn join_soft_break_lines_with_sentences<S: AsRef<str>>(
         let ends_sentence = sentence_ends.as_ref().is_some_and(|ends| ends.contains(&content_end));
         separator = match sentences.map(|(_, join)| join) {
             Some(SentenceJoin::Break) if ends_sentence => "\n",
-            Some(SentenceJoin::DoubleSpace) if ends_sentence && ends_latin_sentence(&joined[..content_end]) => "  ",
+            Some(SentenceJoin::DoubleSpace)
+                if ends_sentence
+                    && abbreviations.as_ref().is_some_and(|abbr| {
+                        SentenceEmphasis::for_prefix(&joined[..content_end], || {
+                            emphasis.get_or_init(|| paragraph_sentence_emphasis(&joined, references, footnotes))
+                        })
+                        .latin_join(&joined, content_end, abbr)
+                    }) =>
+            {
+                "  "
+            }
             _ => " ",
         };
     }
@@ -2522,12 +2621,6 @@ fn join_soft_break_lines_with_sentences<S: AsRef<str>>(
 /// Check if text ends with sentence-terminating punctuation (. ! ?)
 fn ends_with_sentence_punct(text: &str) -> bool {
     text.ends_with('.') || text.ends_with('!') || text.ends_with('?')
-}
-
-/// Whether `text` ends with `.`, `!` or `?` before any brackets or quotes
-/// that close the sentence, as in `done.` or `(“done.”)`.
-fn ends_latin_sentence(text: &str) -> bool {
-    ends_with_sentence_punct(text.trim_end_matches(|c| is_closing_bracket(c) || is_closing_quote(c)))
 }
 
 /// Whether `text` ends with a CJK sentence ender followed by the brackets or
@@ -2592,7 +2685,15 @@ fn parse_elements(text: &str, options: &ReflowOptions) -> Vec<Element> {
 /// is writing corrupted prose into the user's file. A caller comparing its
 /// replacement against the original then sees no change and reports nothing.
 pub fn reflow_line(line: &str, options: &ReflowOptions) -> Vec<String> {
-    let reflowed = reflow_line_unchecked(line, options);
+    reflow_line_with_footnotes(line, options, None)
+}
+
+pub(crate) fn reflow_line_with_footnotes(
+    line: &str,
+    options: &ReflowOptions,
+    footnotes: Option<&HashSet<String>>,
+) -> Vec<String> {
+    let reflowed = reflow_line_unchecked(line, options, footnotes);
     if preserves_content(line, &reflowed) {
         reflowed
     } else {
@@ -2646,8 +2747,8 @@ fn contains_all(superset: &[usize], subset: &[usize]) -> bool {
         .all(|wanted| candidates.by_ref().any(|found| found == wanted))
 }
 
-fn reflow_line_unchecked(line: &str, options: &ReflowOptions) -> Vec<String> {
-    let lines = keep_first_line_out_of_backtick_fence(line, reflow_lines(line, options));
+fn reflow_line_unchecked(line: &str, options: &ReflowOptions, footnotes: Option<&HashSet<String>>) -> Vec<String> {
+    let lines = keep_first_line_out_of_backtick_fence(line, reflow_lines(line, options, footnotes));
     keep_first_line_out_of_html_block(lines)
 }
 
@@ -2674,22 +2775,22 @@ fn keep_first_line_out_of_backtick_fence(source: &str, mut lines: Vec<String>) -
     lines
 }
 
-fn reflow_lines(line: &str, options: &ReflowOptions) -> Vec<String> {
+fn reflow_lines(line: &str, options: &ReflowOptions, footnotes: Option<&HashSet<String>>) -> Vec<String> {
     if options.sentence_pack {
         let elements = parse_elements(line, options);
-        return reflow_elements_sentence_pack(&elements, options);
+        return reflow_elements_sentence_pack(&elements, options, footnotes);
     }
 
     // For sentence-per-line mode, always process regardless of length
     if options.sentence_per_line {
         let elements = parse_elements(line, options);
-        return merge_block_construct_continuations(reflow_elements_sentence_per_line(&elements, options));
+        return merge_block_construct_continuations(reflow_elements_sentence_per_line(&elements, options).lines);
     }
 
     // For semantic line breaks mode, use cascading split strategy
     if options.semantic_line_breaks {
         let elements = parse_elements(line, options);
-        return merge_block_construct_continuations(reflow_elements_semantic(&elements, options));
+        return merge_block_construct_continuations(reflow_elements_semantic(&elements, options, footnotes));
     }
 
     // Quick check: if line is already short enough or no wrapping requested, return as-is
@@ -2702,7 +2803,7 @@ fn reflow_lines(line: &str, options: &ReflowOptions) -> Vec<String> {
     let elements = parse_elements(line, options);
 
     // Reflow the elements into lines
-    merge_block_construct_continuations(reflow_elements(&elements, options))
+    merge_block_construct_continuations(reflow_elements(&elements, options, footnotes))
 }
 
 /// Represents a piece of content in the markdown
@@ -4078,7 +4179,12 @@ fn elements_source_text(elements: &[Element]) -> (String, Vec<(usize, usize)>) {
 }
 
 /// Reflow elements for sentence-per-line mode
-fn reflow_elements_sentence_per_line(elements: &[Element], options: &ReflowOptions) -> Vec<String> {
+struct ReflowSentences {
+    lines: Vec<String>,
+    source: String,
+}
+
+fn reflow_elements_sentence_per_line(elements: &[Element], options: &ReflowOptions) -> ReflowSentences {
     let abbreviations = get_abbreviations(&options.abbreviations);
     let require_sentence_capital = options.require_sentence_capital;
     let mut lines = Vec::new();
@@ -4300,7 +4406,10 @@ fn reflow_elements_sentence_per_line(elements: &[Element], options: &ReflowOptio
             options.link_text_punctuation,
         ));
     }
-    lines
+    ReflowSentences {
+        lines,
+        source: paragraph_text,
+    }
 }
 
 #[derive(Clone)]
@@ -4325,14 +4434,18 @@ struct SentencePackUnit {
 /// Other sentences are separated by one space, or by two after `.`, `!` or `?`
 /// when [`ReflowOptions::sentence_double_space`] is on.
 fn sentence_pack_separators(
-    elements: &[Element],
-    sentences: &[String],
+    paragraph: &ReflowSentences,
     options: &ReflowOptions,
+    footnotes: Option<&HashSet<String>>,
 ) -> Vec<SentencePackSeparator> {
+    let sentences = &paragraph.lines;
     let mut separators: Vec<SentencePackSeparator> = sentences
         .windows(2)
         .map(|pair| SentencePackSeparator {
-            text: if options.sentence_double_space && ends_latin_sentence(&pair[0]) {
+            text: if options.sentence_double_space
+                && ends_with_latin_sentence_punctuation(
+                    pair[0].trim_end_matches(|c| is_closing_bracket(c) || is_closing_quote(c)),
+                ) {
                 "  "
             } else {
                 " "
@@ -4341,17 +4454,32 @@ fn sentence_pack_separators(
             preserve_inline: false,
         })
         .collect();
-    if options.cjk_soft_break != CjkSoftBreak::Join {
+    let has_marked_join =
+        options.sentence_double_space && sentences.windows(2).any(|pair| SentenceEmphasis::needs_index(&pair[0]));
+    if !has_marked_join && options.cjk_soft_break != CjkSoftBreak::Join {
         return separators;
     }
 
-    let (source, _) = elements_source_text(elements);
+    let source = &paragraph.source;
+    let spacing = has_marked_join.then(|| (std::cell::OnceCell::new(), get_abbreviations(&options.abbreviations)));
     let mut cursor = 0;
     for (idx, pair) in sentences.windows(2).enumerate() {
         let Some(current_offset) = source[cursor..].find(&pair[0]) else {
             continue;
         };
         let current_end = cursor + current_offset + pair[0].len();
+        if let Some((emphasis, abbreviations)) = &spacing {
+            let index = SentenceEmphasis::for_prefix(&source[..current_end], || {
+                emphasis
+                    .get_or_init(|| paragraph_sentence_emphasis(source, options.defined_references.as_ref(), footnotes))
+            });
+            separators[idx].text = if index.latin_join(source, current_end, abbreviations) {
+                "  "
+            } else {
+                " "
+            }
+            .into();
+        }
         let Some(next_offset) = source[current_end..].find(&pair[1]) else {
             cursor = current_end;
             continue;
@@ -4359,7 +4487,8 @@ fn sentence_pack_separators(
         let next_start = current_end + next_offset;
         cursor = next_start;
 
-        if pair[0].chars().next_back().is_some_and(joins_cjk_soft_break)
+        if options.cjk_soft_break == CjkSoftBreak::Join
+            && pair[0].chars().next_back().is_some_and(joins_cjk_soft_break)
             && pair[1].chars().next().is_some_and(joins_cjk_soft_break)
         {
             let text = source[current_end..next_start].to_string();
@@ -4373,9 +4502,14 @@ fn sentence_pack_separators(
 }
 
 /// Attach source separators before structure-safety merging changes sentence text.
-fn sentence_pack_units(elements: &[Element], options: &ReflowOptions) -> Vec<SentencePackUnit> {
-    let sentences = reflow_elements_sentence_per_line(elements, options);
-    let separators = sentence_pack_separators(elements, &sentences, options);
+fn sentence_pack_units(
+    elements: &[Element],
+    options: &ReflowOptions,
+    footnotes: Option<&HashSet<String>>,
+) -> Vec<SentencePackUnit> {
+    let paragraph = reflow_elements_sentence_per_line(elements, options);
+    let separators = sentence_pack_separators(&paragraph, options, footnotes);
+    let sentences = paragraph.lines;
     let mut units: Vec<SentencePackUnit> = Vec::with_capacity(sentences.len());
 
     for (idx, text) in sentences.into_iter().enumerate() {
@@ -4399,8 +4533,12 @@ fn sentence_pack_units(elements: &[Element], options: &ReflowOptions) -> Vec<Sen
 }
 
 /// Group sentences joined by authored CJK whitespace before packing by width.
-fn sentence_pack_groups(elements: &[Element], options: &ReflowOptions) -> Vec<SentencePackUnit> {
-    let units = sentence_pack_units(elements, options);
+fn sentence_pack_groups(
+    elements: &[Element],
+    options: &ReflowOptions,
+    footnotes: Option<&HashSet<String>>,
+) -> Vec<SentencePackUnit> {
+    let units = sentence_pack_units(elements, options, footnotes);
     let mut groups: Vec<SentencePackUnit> = Vec::with_capacity(units.len());
 
     for unit in units {
@@ -4417,9 +4555,13 @@ fn sentence_pack_groups(elements: &[Element], options: &ReflowOptions) -> Vec<Se
 }
 
 /// Pack sentence units only after folding boundaries that would create block syntax.
-fn reflow_elements_sentence_pack(elements: &[Element], options: &ReflowOptions) -> Vec<String> {
+fn reflow_elements_sentence_pack(
+    elements: &[Element],
+    options: &ReflowOptions,
+    footnotes: Option<&HashSet<String>>,
+) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
-    for unit in sentence_pack_groups(elements, options) {
+    for unit in sentence_pack_groups(elements, options, footnotes) {
         let budget = if lines.len() == 1 {
             options.first_line_length.unwrap_or(options.line_length)
         } else {
@@ -4485,12 +4627,12 @@ const BREAK_WORDS: &[&str] = &[
 
 /// Check if a character is clause punctuation for semantic line breaks
 fn is_clause_punctuation(c: char) -> bool {
-    matches!(c, ',' | ';' | ':' | '\u{2014}') // comma, semicolon, colon, em dash
+    matches!(c, ',' | ';' | ':' | '\u{2014}' | '、')
 }
 
 /// Whether a clause-punctuation char at `chars[i]` is a legitimate break point.
 ///
-/// A real clause boundary is followed by breakable whitespace (or ends the
+/// Most clause boundaries are followed by breakable whitespace (or end the
 /// text). Two reasons, and they agree: `,;:` with no following space sit
 /// *inside* a token (`16:9`, `key:value`, a MyST role like `{cite:p}`), and a
 /// line break renders as a space, so breaking where the source has none inserts
@@ -4498,11 +4640,21 @@ fn is_clause_punctuation(c: char) -> bool {
 /// `cost—\nbenefit` as two. Significant whitespace is not a boundary either: a
 /// non-breaking space exists to forbid the break, and any other is content, so
 /// the scan keeps looking for an earlier one.
-fn clause_break_allowed_after(chars: &[char], i: usize) -> bool {
-    match chars.get(i + 1) {
-        None => true,
-        Some(next) => is_breakable_whitespace(*next),
+fn clause_break_allowed_after(chars: &[char], i: usize, cjk_soft_break: CjkSoftBreak) -> bool {
+    let tail = &chars[i + 1..];
+    let Some(&next) = tail.first() else {
+        return true;
+    };
+    let has_space = is_breakable_whitespace(next);
+    if chars[i] != '、' || cjk_soft_break != CjkSoftBreak::Join {
+        return has_space;
     }
+
+    // The soft break must render with the same spacing as the original.
+    tail.iter()
+        .copied()
+        .find(|&c| !is_breakable_whitespace(c))
+        .is_some_and(|c| has_space != joins_cjk_soft_break(c))
 }
 
 /// Find the closing `)` that balances the `(` at the start of `slice`.
@@ -4858,6 +5010,7 @@ fn split_at_clause_punctuation(
     line_length: usize,
     element_spans: &[ElementSpan],
     length_mode: ReflowLengthMode,
+    cjk_soft_break: CjkSoftBreak,
 ) -> Option<(String, String)> {
     let chars: Vec<char> = text.chars().collect();
     let min_first_len = ((line_length as f64) * MIN_SPLIT_RATIO) as usize;
@@ -4923,7 +5076,7 @@ fn split_at_clause_punctuation(
 
         if paren_depth == 0
             && is_clause_punctuation(chars[i])
-            && clause_break_allowed_after(&chars, i)
+            && clause_break_allowed_after(&chars, i, cjk_soft_break)
             && !is_inside_element(byte_after, element_spans)
         {
             best_pos = Some(i);
@@ -4939,15 +5092,19 @@ fn split_at_clause_punctuation(
         return None;
     }
 
-    // Split after the punctuation character
-    let rest: String = chars[pos + 1..].iter().collect();
-    let rest = rest.trim_start().to_string();
-
+    let tail = &text[first.len()..];
+    let rest = tail.trim_start();
     if rest.is_empty() {
         return None;
     }
 
-    Some((first, rest))
+    // At an unspaced ideographic comma, the scan requires Join and a next
+    // character that the renderer joins across the line break.
+    if (chars[pos] == '、' && rest.len() == tail.len()) || replaces_whitespace(text, &first, rest, element_spans) {
+        Some((first, rest.to_string()))
+    } else {
+        None
+    }
 }
 
 /// Compute plain-text paren-depth at each byte offset in `text`.
@@ -5109,7 +5266,7 @@ fn replaces_whitespace(text: &str, first: &str, rest: &str, element_spans: &[Ele
 /// The whole line is parsed into markdown elements once up front; every
 /// remaining suffix reuses those element spans (re-based to the suffix offset)
 /// instead of re-parsing, which keeps repeated element parsing out of the loop.
-fn cascade_split_line(text: &str, options: &ReflowOptions) -> Vec<String> {
+fn cascade_split_line(text: &str, options: &ReflowOptions, footnotes: Option<&HashSet<String>>) -> Vec<String> {
     let line_length = options.line_length;
     let length_mode = options.length_mode;
     let attr_lists = options.attr_lists;
@@ -5166,15 +5323,18 @@ fn cascade_split_line(text: &str, options: &ReflowOptions) -> Vec<String> {
         // leading whitespace), so `remaining.len() - rest.len()` is the number of
         // bytes consumed, and the new absolute offset is `start + consumed`.
         //
-        // Every candidate must stand in for whitespace the text already has: a
-        // line break renders as a space, so one placed between two characters
-        // that were adjacent changes the rendered paragraph. A strategy that
-        // proposes such a split is skipped and the next one gets a turn.
+        // A split replaces authored whitespace, or uses a CJK clause boundary
+        // where the soft line break disappears in the rendered paragraph.
         let at_whitespace = |candidate: Option<(String, String)>| {
-            candidate.filter(|(first, rest)| replaces_whitespace(remaining, first, rest, &spans))
+            candidate.filter(|(first, rest)| {
+                replaces_whitespace(remaining, first, rest, &spans)
+                    && !soft_break_drops_cjk_space(first, rest, options.cjk_soft_break)
+            })
         };
         let split = at_whitespace(split_at_parenthetical(remaining, line_length, &spans, length_mode))
-            .or_else(|| at_whitespace(split_at_clause_punctuation(remaining, line_length, &spans, length_mode)))
+            .or_else(|| {
+                split_at_clause_punctuation(remaining, line_length, &spans, length_mode, options.cjk_soft_break)
+            })
             .or_else(|| {
                 at_whitespace(split_at_break_word(
                     remaining,
@@ -5216,19 +5376,19 @@ fn cascade_split_line(text: &str, options: &ReflowOptions) -> Vec<String> {
     } else {
         parse_markdown_elements_inner(remaining, attr_lists, myst_roles, defined_references)
     };
-    result.extend(reflow_elements(&tail_elements, &fallback_options));
+    result.extend(reflow_elements(&tail_elements, &fallback_options, footnotes));
     result
 }
 
 /// A fitting aside stays intact. For an oversized aside, restore its inner
 /// sentence boundaries before the width cascade. Besides preferring natural
 /// breaks, this avoids repeatedly cascading a whole paragraph as one sentence.
-fn cascade_semantic_sentence(text: &str, options: &ReflowOptions) -> Vec<String> {
+fn cascade_semantic_sentence(text: &str, options: &ReflowOptions, footnotes: Option<&HashSet<String>>) -> Vec<String> {
     let (Some(open), Some(close)) = (text.find('('), text.rfind(')')) else {
-        return cascade_split_line(text, options);
+        return cascade_split_line(text, options, footnotes);
     };
     if open >= close || !text[open..close].contains(['.', '!', '?', '。', '！', '？']) {
-        return cascade_split_line(text, options);
+        return cascade_split_line(text, options, footnotes);
     }
     let abbreviations = get_abbreviations(&options.abbreviations);
     let mut structure = sentence_structure_with_links(
@@ -5243,7 +5403,7 @@ fn cascade_semantic_sentence(text: &str, options: &ReflowOptions) -> Vec<String>
         .parentheticals
         .retain(|&(start, end)| line_fits(&text[start..end], options));
     if structure.parentheticals.len() == protected {
-        return cascade_split_line(text, options);
+        return cascade_split_line(text, options, footnotes);
     }
 
     split_into_sentence_ranges(
@@ -5260,16 +5420,20 @@ fn cascade_semantic_sentence(text: &str, options: &ReflowOptions) -> Vec<String>
         options.link_text_punctuation,
     )
     .into_iter()
-    .flat_map(|(start, end)| cascade_split_line(&text[start..end], options))
+    .flat_map(|(start, end)| cascade_split_line(&text[start..end], options, footnotes))
     .collect()
 }
 
 /// Reflow elements using semantic line breaks strategy:
 /// 1. Split at sentence boundaries (always)
 /// 2. For lines exceeding line_length, cascade through clause punct → break-words → word wrap
-fn reflow_elements_semantic(elements: &[Element], options: &ReflowOptions) -> Vec<String> {
+fn reflow_elements_semantic(
+    elements: &[Element],
+    options: &ReflowOptions,
+    footnotes: Option<&HashSet<String>>,
+) -> Vec<String> {
     // Step 1: Split into sentences using existing sentence-per-line logic
-    let sentence_lines = reflow_elements_sentence_per_line(elements, options);
+    let sentence_lines = reflow_elements_sentence_per_line(elements, options).lines;
 
     // Step 2: For each sentence line, apply cascading splits if it exceeds line_length
     // When line_length is 0 (unlimited), skip cascading — sentence splits only
@@ -5286,7 +5450,7 @@ fn reflow_elements_semantic(elements: &[Element], options: &ReflowOptions) -> Ve
         if line_fits(&line, options) {
             result.push(line);
         } else {
-            result.extend(cascade_semantic_sentence(&line, options));
+            result.extend(cascade_semantic_sentence(&line, options, footnotes));
         }
     }
 
@@ -5334,6 +5498,21 @@ fn reflow_elements_semantic(elements: &[Element], options: &ReflowOptions) -> Ve
     merged
 }
 
+/// A soft line break under Join cannot replace a visible space between CJK characters.
+fn soft_break_drops_cjk_space(before: &str, after: &str, cjk: CjkSoftBreak) -> bool {
+    cjk == CjkSoftBreak::Join
+        && before
+            .trim_end_matches(is_breakable_whitespace)
+            .chars()
+            .next_back()
+            .is_some_and(joins_cjk_soft_break)
+        && after
+            .trim_start_matches(is_breakable_whitespace)
+            .chars()
+            .next()
+            .is_some_and(joins_cjk_soft_break)
+}
+
 /// Find the last space in `line` that is safe to split at.
 /// Safe spaces are those NOT inside rendered non-Text elements, whose
 /// suffix would not open a block construct when placed at line start, and
@@ -5355,6 +5534,7 @@ fn rfind_safe_space(
             && !is_inside_element_filtered(pos, element_spans, options, relax_soft_spans)
             && !starts_block_construct(&line[pos + 1..])
             && !ends_with_unescaped_backslash(line[..pos].trim_end_matches(is_breakable_whitespace))
+            && !soft_break_drops_cjk_space(&line[..pos], &line[pos + 1..], options.cjk_soft_break)
     })
 }
 
@@ -5441,7 +5621,7 @@ fn rebase_spans_after_break(element_spans: &mut Vec<ElementSpan>, carried_start:
 }
 
 /// Reflow elements into lines that fit within the line length
-fn reflow_elements(elements: &[Element], options: &ReflowOptions) -> Vec<String> {
+fn reflow_elements(elements: &[Element], options: &ReflowOptions, footnotes: Option<&HashSet<String>>) -> Vec<String> {
     let mut lines = Vec::new();
     let mut current_line = String::new();
     // The line's width under each exemption the checker applies. With no
@@ -5452,9 +5632,14 @@ fn reflow_elements(elements: &[Element], options: &ReflowOptions) -> Vec<String>
     let length_mode = options.length_mode;
     let exemptions = options.length_exemptions;
     // Abbreviations that end no sentence, when double spaces after sentences stay
-    let sentence_spacing = options
-        .sentence_double_space
-        .then(|| get_abbreviations(&options.abbreviations));
+    let sentence_spacing = options.sentence_double_space.then(|| {
+        ParagraphSpacing::new(
+            elements,
+            get_abbreviations(&options.abbreviations),
+            options.defined_references.as_ref(),
+            footnotes,
+        )
+    });
 
     for (idx, element) in elements.iter().enumerate() {
         let element_len = element.display_len(length_mode);
@@ -5486,11 +5671,16 @@ fn reflow_elements(elements: &[Element], options: &ReflowOptions) -> Vec<String>
             // If this is a text element, always process it word by word
             let words = split_breakable_words_with_gaps(text);
 
+            let mut source_offset = 0;
             for (i, &(word, gap)) in words.iter().enumerate() {
                 // A bare word carries no construct the checker exempts.
                 let word_width = LineWidth::plain(display_len(word, length_mode));
                 // Space in front of the word, should it stay on this line
-                let separator = gap_separator(&current_line, gap, sentence_spacing.as_ref());
+                source_offset += gap.len();
+                let separator = sentence_spacing
+                    .as_ref()
+                    .map_or(" ", |spacing| spacing.separator(idx, source_offset, gap));
+                source_offset += word.len();
                 let separator_width = LineWidth::plain(separator.len());
                 // A token that is only punctuation (optionally led by
                 // significant whitespace, e.g. French "\u{00A0}:") must never be
@@ -5561,6 +5751,7 @@ fn reflow_elements(elements: &[Element], options: &ReflowOptions) -> Vec<String>
                         }
                     } else if !starts_block_construct(word)
                         && !ends_with_unescaped_backslash(current_line.trim_end_matches(is_breakable_whitespace))
+                        && !soft_break_drops_cjk_space(&current_line, word, options.cjk_soft_break)
                     {
                         // Start a new line
                         lines.push(current_line.trim_matches(is_breakable_whitespace).to_string());
@@ -5581,9 +5772,8 @@ fn reflow_elements(elements: &[Element], options: &ReflowOptions) -> Vec<String>
                     )
                     .is_some()
                     {
-                        // The overflowing word would open a block construct at line
-                        // start, or the line would end in a backslash, which makes
-                        // the break a hard one. Broke one word earlier instead:
+                        // The current gap cannot become a soft line break.
+                        // Break one word earlier when possible:
                         // "... and then" + "- clause" becomes "... and" +
                         // "then - clause".
                     } else {
@@ -5619,11 +5809,9 @@ fn reflow_elements(elements: &[Element], options: &ReflowOptions) -> Vec<String>
             }
         } else {
             // Space in front of the element, should it follow on this line
-            let separator = gap_separator(
-                &current_line,
-                gap_before_element(elements, idx),
-                sentence_spacing.as_ref(),
-            );
+            let separator = sentence_spacing.as_ref().map_or(" ", |spacing| {
+                spacing.separator(idx, 0, gap_before_element(elements, idx))
+            });
             let separator_width = LineWidth::plain(separator.len());
             let link_parts = link_text_parts(element, options.break_link_text);
             let span_info = match element {
@@ -6095,7 +6283,7 @@ pub fn reflow_markdown(content: &str, options: &ReflowOptions) -> String {
                     // Don't join lines with hard breaks - keep them separate with newlines
                     list_content.join("\n")
                 } else {
-                    join_reflow_lines(&list_content, options)
+                    join_reflow_lines(&list_content, options, None)
                 }
             };
 
@@ -6312,7 +6500,7 @@ pub fn reflow_markdown(content: &str, options: &ReflowOptions) -> String {
                     || (options.sentence_per_line && ends_with_sentence && !inside_construct)
                 {
                     // Start a new part after hard break, display math or complete sentence
-                    paragraph_parts.push((join_reflow_lines(&current_part, options), ends_at_hard_break));
+                    paragraph_parts.push((join_reflow_lines(&current_part, options, None), ends_at_hard_break));
                     current_part = vec![next_line];
                 } else {
                     current_part.push(next_line);
@@ -6326,7 +6514,7 @@ pub fn reflow_markdown(content: &str, options: &ReflowOptions) -> String {
                     // Single line, don't add trailing space
                     paragraph_parts.push((current_part[0].to_string(), false));
                 } else {
-                    paragraph_parts.push((join_reflow_lines(&current_part, options), false));
+                    paragraph_parts.push((join_reflow_lines(&current_part, options, None), false));
                 }
             }
 
@@ -6507,6 +6695,16 @@ pub fn reflow_blockquote_content(
     continuation_style: BlockquoteContinuationStyle,
     options: &ReflowOptions,
 ) -> Vec<String> {
+    reflow_blockquote_with_footnotes(lines, explicit_prefix, continuation_style, options, None)
+}
+
+pub(crate) fn reflow_blockquote_with_footnotes(
+    lines: &[BlockquoteLineData],
+    explicit_prefix: &str,
+    continuation_style: BlockquoteContinuationStyle,
+    options: &ReflowOptions,
+    footnotes: Option<&HashSet<String>>,
+) -> Vec<String> {
     let content_strs: Vec<&str> = lines.iter().map(|l| l.content.as_str()).collect();
     let ends_in_code_span = lines_ending_in_code_span(&content_strs);
     let segments = split_into_segments_strs(&content_strs, &ends_in_code_span);
@@ -6541,7 +6739,7 @@ pub fn reflow_blockquote_content(
             })
             .collect();
 
-        let segment_text = join_reflow_lines(&pieces, options);
+        let segment_text = join_reflow_lines(&pieces, options, footnotes);
         let segment_text = trim_breakable_whitespace(&segment_text);
         if segment_text.is_empty() {
             continue;
@@ -6554,7 +6752,7 @@ pub fn reflow_blockquote_content(
         {
             segment_options.first_line_length = None;
         }
-        let mut reflowed = reflow_line(segment_text, &segment_options);
+        let mut reflowed = reflow_line_with_footnotes(segment_text, &segment_options, footnotes);
         if let Some(break_marker) = hard_break_type
             && !reflowed.is_empty()
         {
@@ -7033,7 +7231,7 @@ mod tests {
     #[test]
     fn double_spaced_sentence_lines_put_two_spaces_only_where_a_break_ends_a_sentence() {
         let join = |lines: &[&str], cjk| {
-            join_double_spaced_sentence_lines(lines, cjk, &None, LinkTextPunctuation::Ignore, None)
+            join_double_spaced_sentence_lines(lines, cjk, &None, LinkTextPunctuation::Ignore, None, None)
         };
         assert_eq!(
             join(&["First sentence.", "Second one."], CjkSoftBreak::Space),
@@ -7075,13 +7273,26 @@ mod tests {
     #[test]
     fn gap_separator_keeps_two_spaces_only_after_a_sentence_end() {
         let abbreviations = get_abbreviations(&None);
-        let on = Some(&abbreviations);
-        assert_eq!(gap_separator("It ended.", "  ", on), "  ");
-        assert_eq!(gap_separator("It ended.)", "   ", on), "  ");
-        assert_eq!(gap_separator("It ended.", " ", on), " ");
-        assert_eq!(gap_separator("It goes", "  ", on), " ");
-        assert_eq!(gap_separator("Ask Dr.", "  ", on), " ");
-        assert_eq!(gap_separator("It ended.", "  ", None), " ");
+        for (prefix, gap, expected) in [
+            ("It ended.", "  ", "  "),
+            ("It ended.)", "   ", "  "),
+            ("**It ended.**", "  ", "  "),
+            ("**It goes**", "  ", " "),
+            ("It ended.", " ", " "),
+            ("It goes", "  ", " "),
+            ("Ask Dr.", "  ", " "),
+            ("Use log.*", "  ", " "),
+            ("Ask **A.**", "  ", " "),
+        ] {
+            let text = format!("{prefix}{gap}Next");
+            let elements = [Element::Text(text)];
+            let spacing = ParagraphSpacing::new(&elements, abbreviations.clone(), None, None);
+            assert_eq!(
+                spacing.separator(0, prefix.len() + gap.len(), gap),
+                expected,
+                "{prefix}"
+            );
+        }
     }
 
     #[test]
@@ -7179,7 +7390,7 @@ mod tests {
         let line = "one two three four five six seven eight nine ten";
 
         assert!(preserves_content(line, &reflow_line(line, &options)));
-        assert_eq!(reflow_line(line, &options), reflow_line_unchecked(line, &options));
+        assert_eq!(reflow_line(line, &options), reflow_line_unchecked(line, &options, None));
     }
 
     #[test]
@@ -7197,7 +7408,7 @@ mod tests {
             length_mode: ReflowLengthMode::Chars,
             ..Default::default()
         };
-        let out = cascade_split_line(&line, &options);
+        let out = cascade_split_line(&line, &options, None);
 
         assert!(out.len() > 1, "a very long line should split into many lines");
         for segment in &out {

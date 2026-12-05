@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: python-redlines
-Version: 3.0.0
+Version: 3.1.1
 Summary: Open-source DOCX comparison tool, powered by the Docxodus engine, to generate native Word tracked changes (redlines) in Python without MS Word dependencies.
 Project-URL: Homepage, https://github.com/JSv4/Python-Redlines
 Project-URL: Documentation, https://jsv4.github.io/Python-Redlines/
@@ -21,12 +21,12 @@ Classifier: Programming Language :: Python :: Implementation :: CPython
 Requires-Python: >=3.11
 Requires-Dist: platformdirs>=3.0
 Provides-Extra: all
-Requires-Dist: python-redlines-docxodus==3.0.0; extra == 'all'
-Requires-Dist: python-redlines-ooxmlpowertools==3.0.0; extra == 'all'
+Requires-Dist: python-redlines-docxodus==3.1.1; extra == 'all'
+Requires-Dist: python-redlines-ooxmlpowertools==3.1.1; extra == 'all'
 Provides-Extra: docxodus
-Requires-Dist: python-redlines-docxodus==3.0.0; extra == 'docxodus'
+Requires-Dist: python-redlines-docxodus==3.1.1; extra == 'docxodus'
 Provides-Extra: ooxmlpowertools
-Requires-Dist: python-redlines-ooxmlpowertools==3.0.0; extra == 'ooxmlpowertools'
+Requires-Dist: python-redlines-ooxmlpowertools==3.1.1; extra == 'ooxmlpowertools'
 Description-Content-Type: text/markdown
 
 # python-redlines
@@ -67,6 +67,17 @@ From 2.0.0 onward, each extra pins its companion package to the same release
 version as the wrapper. For older releases, pin both packages explicitly (for
 example, `python-redlines[docxodus]==0.3.0` and
 `python-redlines-docxodus==0.3.0`). Existing published metadata is unchanged.
+
+3.1.1 keeps the 3.0.0 engine. An engine whose binary is already extracted no longer
+needs the companion package's platform archive, so an image that extracts the engine
+at build time can delete it. Pass the same absolute `target_path` to the engine at build time
+and at runtime, because the default cache directory depends on the user. See
+[Upgrading to 3.1.1](https://github.com/JSv4/Python-Redlines#upgrading-to-311).
+
+3.1.0 keeps the 3.0.0 engine. It adds `PendingRevisionsWarning`, emitted when an
+input document carries pending tracked changes that the comparison will accept, and
+an engine now starts from a binary extracted ahead of time onto a read-only
+filesystem. See [Upgrading to 3.1.0](https://github.com/JSv4/Python-Redlines#upgrading-to-310).
 
 3.0.0 bundles Docxodus v17.0.0 and adds one setting, `minimum_anchor_word_count`.
 Existing call signatures and settings are unchanged from 2.0.0, but comparison markup

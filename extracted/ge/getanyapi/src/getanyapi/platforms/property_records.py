@@ -238,8 +238,6 @@ class PropertyRecordsNamespace:
         50. Billed once per lookup that finds a record, however many parcels it
         returns.
 
-        Price: $0.1536 per request.
-
         Example:
             res = client.property_records.enformion(city="Austin", state="TX", street="4510 Secure Ln", zip="78725")
         """
@@ -269,8 +267,6 @@ class AsyncPropertyRecordsNamespace:
         One address can match several parcels, and every match is returned, up to
         50. Billed once per lookup that finds a record, however many parcels it
         returns.
-
-        Price: $0.1536 per request.
 
         Example:
             res = client.property_records.enformion(city="Austin", state="TX", street="4510 Secure Ln", zip="78725")

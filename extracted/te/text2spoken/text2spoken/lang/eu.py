@@ -68,7 +68,7 @@ from text2spoken.core.spellers import NumtagSpeller, _integer
 from text2spoken.core.times import clock_fields, day_hour, twelve_hour
 from text2spoken.core.tokens import (Token, digit_script, fold_digits, is_bounded, is_mark, is_word_char,
                                      next_visible)
-from text2spoken.params import FrozenMap, Form, freeze
+from text2spoken.params import FrozenMap, Form, READING_OPTIONS, freeze
 
 GAPS = ("", " ", "\u00a0")
 """The gaps between a number and its symbol: none, a space or a no-break space (Araua 197, section 6.3)."""
@@ -578,7 +578,7 @@ class BasqueTime:
 
     def find(self, text: str, tokens: Sequence[Token], request: Request) -> Iterator[Span]:
         data = request.data
-        words = context_words(tokens)
+        words = context_words(tokens, request.memo)
         breaks = clause_breaks(text)
         time_words = frozenset(data["time_words"])
         time_verbs = frozenset(data["time_verbs"])
@@ -882,8 +882,6 @@ DATA = freeze({
 
 LANGUAGE = LanguageSpec(
     code="eu",
-    serves=(),
-    cldr_aliases=(),
     varieties=(Variety("eu-ES"),),
     data=DATA,
     recognizers=(SHARED["lexicon"], RomanMonthDate(), KEPT_SPACE_GROUPS, LetterCode(), LawNumber(),
@@ -900,9 +898,6 @@ LANGUAGE = LanguageSpec(
     spellers={Form.CARDINAL: SPELLER, Form.ORDINAL: SPELLER, Form.DECIMAL: SPELLER, Form.FRACTION: SPELLER},
     genders=frozenset(),
     default_gender=None,
-    animacies=frozenset(),
-    noun_classes=frozenset(),
-    numeral_systems=frozenset(),
     context_words=True,
     options={
         "date_order": frozenset({"DMY", "MDY", "YMD"}),
@@ -911,7 +906,7 @@ LANGUAGE = LanguageSpec(
         "decimal_mark": frozenset({","}),
         "scale": frozenset({"long"}),
     },
-    not_applicable=frozenset({"default_gender", "register", "phone_regions"}),
+    not_applicable=frozenset({"default_gender", "register", "phone_regions"}) | frozenset(READING_OPTIONS),
     attach=attach,
     join_range=join_range,
 )

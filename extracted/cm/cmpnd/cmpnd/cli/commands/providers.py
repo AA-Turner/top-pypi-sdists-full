@@ -35,7 +35,7 @@ import sys
 import typing
 import urllib.parse
 
-from ... import _provider_types, _provider_writes
+from ... import _provider_types
 from .. import api_client, views
 from . import provider_credentials, top
 
@@ -198,15 +198,15 @@ def handle_add(client: api_client.ApiClient, args: typing.Any) -> typing.Any:
             )
     if not getattr(args, "force", False):
         body["create_only"] = True
-    implied = not getattr(args, "model_list_protocol", None) and "model_list_protocol" in body
     body["api_key"] = _read_key()
-    try:
-        answer = _provider_writes.post_seal(client, body, implied=implied)
-    except api_client.ApiError as err:
-        raise provider_credentials._older_server(err, "add a provider by name") from None
+    answer = client.post(_ROOT, json=body)
     line = _provider_types.confirmation(f"Added provider {body['name']}", answer, body)
     if line:
         print(line, file=sys.stderr)
+    if getattr(args, "base_url", None):
+        note = _provider_types.recognized(body["name"], chosen, body.get("api_base"))
+        if note:
+            print(note, file=sys.stderr)
     return _summary("added", body["name"], answer, body)
 
 
@@ -284,10 +284,7 @@ def handle_default(client: api_client.ApiClient, args: typing.Any) -> typing.Any
     if getattr(args, "clear", False):
         if name:
             raise api_client.CliError("--clear takes no name.")
-        try:
-            client.delete(f"{_ROOT}/default")
-        except api_client.ApiError as err:
-            raise provider_credentials._older_server(err, "clear the default provider") from None
+        client.delete(f"{_ROOT}/default")
         return {"default": None}
     if not name:
         payload = client.get(_ROOT)
@@ -297,10 +294,7 @@ def handle_default(client: api_client.ApiClient, args: typing.Any) -> typing.Any
             )
         return {"default": payload["default"]}
     listed(client, name)
-    try:
-        client.put(f"{_ROOT}/default", json={"name": name})
-    except api_client.ApiError as err:
-        raise provider_credentials._older_server(err, "set the default provider") from None
+    client.put(f"{_ROOT}/default", json={"name": name})
     return {"default": name}
 
 

@@ -88,7 +88,7 @@ def sync_detailed(
 ) -> Response[Any | GetLeadStoreShareFeedResponse200]:
     """One page of the shared lead store's down-feed for a sister project.
 
-     **Unauthenticated by design** — the callers are Zinn Hub and LAUNCH (other hosts), and an HMAC-
+     **Unauthenticated by design** — the callers are Zinn Hub® and LAUNCH (other hosts), and an HMAC-
     SHA256 over `"<ts>\\n<path>\\n<query>"` with that pair's ONE share secret *is* the authentication.
     Returns the leads that project may mail: never a customer of any project, never the project's own
     leads, never a row licensed for another project's own use. `suppressed` lists every opt-out hash
@@ -137,7 +137,7 @@ def sync(
 ) -> Any | GetLeadStoreShareFeedResponse200 | None:
     """One page of the shared lead store's down-feed for a sister project.
 
-     **Unauthenticated by design** — the callers are Zinn Hub and LAUNCH (other hosts), and an HMAC-
+     **Unauthenticated by design** — the callers are Zinn Hub® and LAUNCH (other hosts), and an HMAC-
     SHA256 over `"<ts>\\n<path>\\n<query>"` with that pair's ONE share secret *is* the authentication.
     Returns the leads that project may mail: never a customer of any project, never the project's own
     leads, never a row licensed for another project's own use. `suppressed` lists every opt-out hash
@@ -181,7 +181,7 @@ async def asyncio_detailed(
 ) -> Response[Any | GetLeadStoreShareFeedResponse200]:
     """One page of the shared lead store's down-feed for a sister project.
 
-     **Unauthenticated by design** — the callers are Zinn Hub and LAUNCH (other hosts), and an HMAC-
+     **Unauthenticated by design** — the callers are Zinn Hub® and LAUNCH (other hosts), and an HMAC-
     SHA256 over `"<ts>\\n<path>\\n<query>"` with that pair's ONE share secret *is* the authentication.
     Returns the leads that project may mail: never a customer of any project, never the project's own
     leads, never a row licensed for another project's own use. `suppressed` lists every opt-out hash
@@ -228,7 +228,7 @@ async def asyncio(
 ) -> Any | GetLeadStoreShareFeedResponse200 | None:
     """One page of the shared lead store's down-feed for a sister project.
 
-     **Unauthenticated by design** — the callers are Zinn Hub and LAUNCH (other hosts), and an HMAC-
+     **Unauthenticated by design** — the callers are Zinn Hub® and LAUNCH (other hosts), and an HMAC-
     SHA256 over `"<ts>\\n<path>\\n<query>"` with that pair's ONE share secret *is* the authentication.
     Returns the leads that project may mail: never a customer of any project, never the project's own
     leads, never a row licensed for another project's own use. `suppressed` lists every opt-out hash

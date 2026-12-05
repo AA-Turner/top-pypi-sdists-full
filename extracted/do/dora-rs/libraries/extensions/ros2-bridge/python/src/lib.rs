@@ -1,6 +1,6 @@
 use std::{
     borrow::Cow,
-    collections::HashMap,
+    collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -8,6 +8,7 @@ use std::{
 use ::dora_ros2_bridge::transport::zenoh::{
     compatibility::{TypeDescriptionResolver, resolve_action, resolve_message, resolve_service},
     keyexpr::{DataKey, TopicToken},
+    parameters::{ParameterServer, ParameterTypes},
     pubsub::{NodePublisher, NodeSubscription, PubSubError},
     qos::ZenohQosMapping,
     service::{NodeServiceClient, NodeServiceServer, wait_for_service},
@@ -18,8 +19,13 @@ use ::dora_ros2_bridge::{
         GoalSlots, MAX_CONCURRENT_GOALS,
         zenoh::{
             ActionClient as ZenohActionClient, ActionKeys, ActionServer as ZenohActionServer,
-            ActionTokens, wait_for_server as wait_for_action_server,
+            ActionTokens, CancelableGoal, goal_accept_stamp, process_cancel_request,
+            wait_for_server as wait_for_action_server,
         },
+    },
+    transport::{
+        dds,
+        diagnostics::{Role, Watched},
     },
 };
 use arrow::{
@@ -40,10 +46,7 @@ use pyo3::{
     },
 };
 use std::time::{Duration, Instant};
-use typed::{
-    BridgeActionType, BridgeMessage, BridgeServiceType, TypeInfo, TypeInfoGuard, TypedValue,
-    deserialize::StructDeserializer,
-};
+use typed::{BridgeMessage, TypeInfo, TypeInfoGuard, TypedValue, deserialize::StructDeserializer};
 
 pub mod qos;
 pub mod typed;
@@ -304,14 +307,7 @@ impl Ros2Context {
         // `ros2 param` / rclpy clients see them and `set_parameter` can update
         // them at runtime.
         let mut node_options: ros2_client::NodeOptions = options.into();
-        // Records each declared parameter's value type so the validator below can
-        // enforce type stability on *every* set path (the local `set_parameter`
-        // and the native rcl_interfaces services the spinner serves to remote
-        // `ros2 param` / rclpy clients), not just the Python one.
-        let mut declared_types: HashMap<
-            String,
-            std::mem::Discriminant<ros2_client::ParameterValue>,
-        > = HashMap::new();
+        let mut declared = Vec::new();
         if let Some(parameters) = parameters {
             for (key, value) in parameters.iter() {
                 let key: String = key.extract().wrap_err("parameter name must be a str")?;
@@ -327,38 +323,92 @@ impl Ros2Context {
                 }
                 let value = py_to_parameter_value(&value)
                     .wrap_err_with(|| format!("invalid value for parameter `{key}`"))?;
-                declared_types.insert(key.clone(), std::mem::discriminant(&value));
+                declared.push((key.clone(), value.clone()));
                 node_options = node_options.declare_parameter(&key, value);
             }
         }
-        // Type-stability validator: reject a set whose value type differs from the
-        // declared one. ros2-client invokes this on both the local and the
-        // service-served set paths, and calls it without holding the parameter
-        // lock, so touching only this private map cannot deadlock.
-        let validator_types = declared_types.clone();
-        node_options = node_options.parameter_validator(Box::new(
-            move |name: &str, value: &ros2_client::ParameterValue| match validator_types.get(name) {
+        // Type stability: a validator that rejects a set whose value type differs
+        // from the declared one. ros2-client (DDS) and the Zenoh parameter server
+        // apply it on *every* set path (the local `set_parameter` and the
+        // `rcl_interfaces` services remote `ros2 param` / rclpy clients use). The
+        // Zenoh server calls it while holding its parameter lock, so it must
+        // touch only this private map, never the node's parameters.
+        let declared_types: HashMap<_, _> = declared
+            .iter()
+            .map(|(name, value)| (name.clone(), std::mem::discriminant(value)))
+            .collect();
+        let type_stable = |types: HashMap<_, _>| {
+            move |name: &str, value: &ros2_client::ParameterValue| match types.get(name) {
                 Some(declared) if *declared != std::mem::discriminant(value) => Err(format!(
                     "parameter `{name}` is type-stable; cannot change its declared type"
                 )),
                 _ => Ok(()),
-            },
-        ));
-        if matches!(self.context, dora_ros2_bridge::transport::Context::Zenoh(_))
-            && !declared_types.is_empty()
-        {
-            eyre::bail!("ROS2 parameters are not yet supported by the native Zenoh transport");
-        }
-        if matches!(self.context, dora_ros2_bridge::transport::Context::Zenoh(_))
-            && rosout_requested
-        {
-            eyre::bail!("ROS2 rosout is not yet supported by the native Zenoh transport");
-        }
+            }
+        };
+        node_options =
+            node_options.parameter_validator(Box::new(type_stable(declared_types.clone())));
+        // ros2-client declares a DDS node's `/rosout` publisher itself; a Zenoh
+        // node gets it below. Its type is resolved before the node is created,
+        // so a missing type leaves nothing in the ROS graph.
+        let rosout_type = match &self.transport.config {
+            dora_message::descriptor::Ros2TransportConfig::Zenoh { compatibility, .. }
+                if rosout_requested =>
+            {
+                Some(
+                    resolve_message(
+                        *compatibility,
+                        "rcl_interfaces",
+                        "Log",
+                        &TypeDescriptionResolver::from_ament_prefix_path(),
+                    )
+                    .wrap_err("`rosout=True` needs the `rcl_interfaces/msg/Log` type")?,
+                )
+            }
+            _ => None,
+        };
+        // ros2-client serves a DDS node's parameter services itself; a Zenoh
+        // node that declares parameters gets them below. A Zenoh node without
+        // parameters gets none, as before Zenoh parameters existed. Their types
+        // are resolved before the node is created, so a missing type leaves
+        // nothing in the ROS graph.
+        let parameter_types = match &self.transport.config {
+            dora_message::descriptor::Ros2TransportConfig::Zenoh { compatibility, .. }
+                if !declared.is_empty() =>
+            {
+                Some(
+                    ParameterTypes::resolve(
+                        *compatibility,
+                        &TypeDescriptionResolver::from_ament_prefix_path(),
+                    )
+                    .wrap_err("ROS2 parameters on Zenoh need the `rcl_interfaces` types")?,
+                )
+            }
+            _ => None,
+        };
         let mut node = futures::executor::block_on(self.context.new_named_node(
             namespace,
             name.base_name(),
             node_options,
         ))?;
+        let rosout = match (&node, &rosout_type) {
+            (dora_ros2_bridge::transport::Node::Zenoh(node), Some(identity)) => {
+                Some(declare_zenoh_rosout(node, identity)?)
+            }
+            _ => None,
+        };
+        let parameters = match (&node, &parameter_types) {
+            (dora_ros2_bridge::transport::Node::Zenoh(node), Some(types)) => Some(
+                futures::executor::block_on(ParameterServer::declare(
+                    node,
+                    &name,
+                    types,
+                    declared,
+                    Some(Box::new(type_stable(declared_types))),
+                ))
+                .wrap_err("failed to serve the ROS2 parameter services")?,
+            ),
+            _ => None,
+        };
 
         // Start a spinner so service/discovery status events are processed.
         // One worker thread is enough (the spinner is a single task); this keeps
@@ -387,8 +437,43 @@ impl Ros2Context {
             transport: self.transport.clone(),
             messages: self.messages.clone(),
             _spinner_pool: spinner_pool,
+            _rosout: rosout,
+            parameters,
         })
     }
+}
+
+/// Declares a Zenoh node's `/rosout` publisher (`rcl_interfaces/msg/Log`).
+fn declare_zenoh_rosout(
+    node: &dora_ros2_bridge::transport::zenoh::Node,
+    identity: &dora_ros2_bridge::transport::zenoh::compatibility::RosTypeIdentity,
+) -> eyre::Result<NodePublisher> {
+    use dora_ros2_bridge::transport::{Durability, History, Liveliness, Reliability, Ros2Qos};
+    // rcl's `rcl_qos_profile_rosout_default`. Its 10 s lifespan has no
+    // `Ros2Qos` field and doesn't affect which subscribers match.
+    let qos = Ros2Qos {
+        reliability: Reliability::Reliable {
+            max_blocking_time: Duration::ZERO,
+        },
+        durability: Durability::TransientLocal,
+        history: History::KeepLast { depth: 1000 },
+        liveliness: Liveliness::Automatic {
+            lease_duration: None,
+        },
+    };
+    let key = DataKey::new(node.domain(), "/rosout", identity)?;
+    let token = TopicToken {
+        name: "/rosout".into(),
+        type_name: identity.dds_name.clone(),
+        type_hash: identity.key_hash_component(),
+        qos: ZenohQosMapping::from_ros_qos(&qos).to_string(),
+    };
+    Ok(futures::executor::block_on(NodePublisher::declare(
+        node,
+        key.as_str(),
+        token,
+        &qos,
+    ))?)
 }
 
 /// ROS2 Node
@@ -396,8 +481,6 @@ impl Ros2Context {
 /// warnings::
 /// - dora Ros2 bridge functionality is considered **unstable**. It may be changed
 ///   at any point without it being considered a breaking change.
-/// - There's a known issue about ROS2 nodes not being discoverable by ROS2
-///   See: https://github.com/jhelovuo/ros2-client/issues/4
 ///
 #[pyclass]
 pub struct Ros2Node {
@@ -408,9 +491,27 @@ pub struct Ros2Node {
     // requires a running spinner for service/discovery status events
     // (`wait_for_service` panics otherwise).
     _spinner_pool: Option<futures::executor::ThreadPool>,
+    // A Zenoh node's `/rosout` publisher, kept so it stays in the ROS graph.
+    _rosout: Option<NodePublisher>,
+    // A Zenoh node's parameters and their services (`None` on DDS, where the
+    // ros2-client node has them, and on a Zenoh node without parameters).
+    parameters: Option<ParameterServer>,
 }
 
 impl Ros2Node {
+    /// The DDS node that holds the parameters when this node has no Zenoh
+    /// parameter server.
+    fn parameter_dds_node(&self) -> eyre::Result<&ros2_client::Node> {
+        if let dora_ros2_bridge::transport::Node::Zenoh(_) = &self.node {
+            eyre::bail!(
+                "this Zenoh node has no ROS2 parameters (not even `use_sim_time`): on \
+                 Zenoh, only a node created with at least one parameter in `parameters=` \
+                 has them"
+            );
+        }
+        self.dds_node()
+    }
+
     fn dds_node(&self) -> eyre::Result<&ros2_client::Node> {
         match &self.node {
             dora_ros2_bridge::transport::Node::Dds(node) => Ok(node.as_inner()),
@@ -463,10 +564,10 @@ impl Ros2Node {
                 TopicBackend::Dds(node.as_inner().create_topic(
                     &topic_name,
                     message_type_name,
-                    &dora_ros2_bridge::transport::dds::to_rustdds_qos(&neutral_qos),
+                    &dora_ros2_bridge::transport::dds::to_qos_profile(&neutral_qos),
                 )?)
             }
-            dora_ros2_bridge::transport::Node::Zenoh(_) => {
+            dora_ros2_bridge::transport::Node::Zenoh(node) => {
                 let dora_message::descriptor::Ros2TransportConfig::Zenoh { compatibility, .. } =
                     self.transport.config
                 else {
@@ -482,11 +583,19 @@ impl Ros2Node {
                     .ok()
                     .and_then(|value| value.parse().ok())
                     .unwrap_or(0);
-                let key = DataKey::new(domain, name, &identity)?.as_str().to_owned();
+                // A relative name is under the node's namespace, as on DDS
+                // (ros2-client `Name::to_dds_name`) and in rcl; the same rule
+                // as the generated C++ `zenoh_full_name` (msg-gen `lib.rs`).
+                let name = if name.starts_with('/') {
+                    name.to_owned()
+                } else {
+                    format!("{}/{}", node.namespace().trim_end_matches('/'), name)
+                };
+                let key = DataKey::new(domain, &name, &identity)?.as_str().to_owned();
                 TopicBackend::Zenoh {
                     key,
                     token: TopicToken {
-                        name: name.into(),
+                        name,
                         type_name: identity.dds_name.clone(),
                         type_hash: identity.key_hash_component(),
                         qos: ZenohQosMapping::from_ros_qos(&neutral_qos).to_string(),
@@ -501,7 +610,11 @@ impl Ros2Node {
             messages: self.messages.clone(),
         };
 
-        Ok(Ros2Topic { topic, type_info })
+        Ok(Ros2Topic {
+            name: name.to_owned(),
+            topic,
+            type_info,
+        })
     }
 
     /// Create a ROS2 publisher
@@ -524,10 +637,12 @@ impl Ros2Node {
     ) -> eyre::Result<Ros2Publisher> {
         let publisher = match (&mut self.node, &topic.topic) {
             (dora_ros2_bridge::transport::Node::Dds(node), TopicBackend::Dds(topic)) => {
-                PublisherBackend::Dds(
-                    node.as_inner_mut()
-                        .create_publisher(topic, qos.map(Into::into))?,
-                )
+                let qos: Option<ros2_client::QosProfile> = qos.map(Into::into);
+                let publisher = node.as_inner_mut().create_publisher(topic, qos.clone())?;
+                let watch = node
+                    .diagnostics()
+                    .watch_topic(topic, Role::Writer, qos.as_ref());
+                PublisherBackend::Dds(watch.attach(publisher))
             }
             (
                 dora_ros2_bridge::transport::Node::Zenoh(node),
@@ -538,12 +653,9 @@ impl Ros2Node {
                 },
             ) => {
                 let qos = qos.map(Into::into).unwrap_or(*topic_qos);
-                PublisherBackend::Zenoh(futures::executor::block_on(NodePublisher::declare(
-                    node,
-                    key,
-                    token.clone(),
-                    &qos,
-                ))?)
+                PublisherBackend::Zenoh(std::sync::Mutex::new(futures::executor::block_on(
+                    NodePublisher::declare(node, key, token.clone(), &qos),
+                )?))
             }
             _ => eyre::bail!("topic belongs to a different ROS2 transport"),
         };
@@ -574,10 +686,14 @@ impl Ros2Node {
     ) -> eyre::Result<Ros2Subscription> {
         let subscription = match (&mut self.node, &topic.topic) {
             (dora_ros2_bridge::transport::Node::Dds(node), TopicBackend::Dds(topic)) => {
-                SubscriptionBackend::Dds(Some(
-                    node.as_inner_mut()
-                        .create_subscription(topic, qos.map(Into::into))?,
-                ))
+                let qos: Option<ros2_client::QosProfile> = qos.map(Into::into);
+                let subscription = node
+                    .as_inner_mut()
+                    .create_subscription(topic, qos.clone())?;
+                let watch = node
+                    .diagnostics()
+                    .watch_topic(topic, Role::Reader, qos.as_ref());
+                SubscriptionBackend::Dds(Some(watch.attach(subscription)))
             }
             (
                 dora_ros2_bridge::transport::Node::Zenoh(node),
@@ -608,6 +724,7 @@ impl Ros2Node {
             _ => eyre::bail!("topic belongs to a different ROS2 transport"),
         };
         Ok(Ros2Subscription {
+            topic_name: topic.name.clone(),
             subscription,
             deserializer: StructDeserializer::new(Cow::Owned(topic.type_info.clone())),
         })
@@ -646,17 +763,24 @@ impl Ros2Node {
 
         let neutral_qos: dora_ros2_bridge::transport::Ros2Qos = qos.into();
         let client = match &mut self.node {
-            dora_ros2_bridge::transport::Node::Dds(node) => ServiceClientBackend::Dds(Box::new(
-                node.as_inner_mut()
-                    .create_client::<BridgeServiceType>(
+            dora_ros2_bridge::transport::Node::Dds(node) => {
+                let qos = dora_ros2_bridge::transport::dds::to_qos_profile(&neutral_qos);
+                let name = parse_ros2_name(service_name)?;
+                let client = node
+                    .as_inner_mut()
+                    .create_client::<BridgeMessage, BridgeMessage>(
                         dora_ros2_bridge::detect_service_mapping(),
-                        &parse_ros2_name(service_name)?,
+                        &name,
                         &ros2_client::ServiceTypeName::new(&package, &type_name),
-                        dora_ros2_bridge::transport::dds::to_rustdds_qos(&neutral_qos),
-                        dora_ros2_bridge::transport::dds::to_rustdds_qos(&neutral_qos),
+                        qos.clone(),
+                        qos.clone(),
                     )
-                    .map_err(|e| eyre!("failed to create service client: {e:?}"))?,
-            )),
+                    .map_err(|e| eyre!("failed to create service client: {e:?}"))?;
+                let watch = node
+                    .diagnostics()
+                    .watch_service(node.name(), &name, true, &qos, &qos);
+                ServiceClientBackend::Dds(Box::new(watch.attach(client)))
+            }
             dora_ros2_bridge::transport::Node::Zenoh(node) => {
                 let dora_message::descriptor::Ros2TransportConfig::Zenoh { compatibility, .. } =
                     self.transport.config
@@ -705,20 +829,19 @@ impl Ros2Node {
         // for up to 20s and must not freeze other Python threads.
         if let ServiceClientBackend::Dds(client) = &client {
             let node = self.dds_node()?;
-            py.detach(|| {
-                futures::executor::block_on(async {
-                    for _ in 0..10 {
-                        let wait = client.wait_for_service(node);
-                        futures::pin_mut!(wait);
-                        let timeout = futures_timer::Delay::new(Duration::from_secs(2));
-                        match futures::future::select(wait, timeout).await {
-                            futures::future::Either::Left(((), _)) => return Ok(()),
-                            futures::future::Either::Right(_) => {}
-                        }
-                    }
-                    eyre::bail!("service `{service_name}` not available after 10 retries")
-                })
-            })?;
+            let ready = py.detach(|| {
+                futures::executor::block_on(dds::wait_until_ready(
+                    dds::SERVER_WAIT_TRIES,
+                    dds::SERVER_WAIT_PERIOD,
+                    || client.wait_for_service(node),
+                ))
+            });
+            if !ready {
+                eyre::bail!(
+                    "service `{service_name}` not available after {} s",
+                    dds::SERVER_WAIT_TRIES as u64 * dds::SERVER_WAIT_PERIOD.as_secs()
+                );
+            }
         }
 
         Ok(Ros2ServiceClient {
@@ -764,17 +887,24 @@ impl Ros2Node {
 
         let neutral_qos: dora_ros2_bridge::transport::Ros2Qos = qos.into();
         let server = match &mut self.node {
-            dora_ros2_bridge::transport::Node::Dds(node) => ServiceServerBackend::Dds(Box::new(
-                node.as_inner_mut()
-                    .create_server::<BridgeServiceType>(
+            dora_ros2_bridge::transport::Node::Dds(node) => {
+                let qos = dora_ros2_bridge::transport::dds::to_qos_profile(&neutral_qos);
+                let name = parse_ros2_name(service_name)?;
+                let server = node
+                    .as_inner_mut()
+                    .create_server::<BridgeMessage, BridgeMessage>(
                         dora_ros2_bridge::detect_service_mapping(),
-                        &parse_ros2_name(service_name)?,
+                        &name,
                         &ros2_client::ServiceTypeName::new(&package, &type_name),
-                        dora_ros2_bridge::transport::dds::to_rustdds_qos(&neutral_qos),
-                        dora_ros2_bridge::transport::dds::to_rustdds_qos(&neutral_qos),
+                        qos.clone(),
+                        qos.clone(),
                     )
-                    .map_err(|e| eyre!("failed to create service server: {e:?}"))?,
-            )),
+                    .map_err(|e| eyre!("failed to create service server: {e:?}"))?;
+                let watch = node
+                    .diagnostics()
+                    .watch_service(node.name(), &name, false, &qos, &qos);
+                ServiceServerBackend::Dds(Box::new(watch.attach(server)))
+            }
             dora_ros2_bridge::transport::Node::Zenoh(node) => {
                 let dora_message::descriptor::Ros2TransportConfig::Zenoh { compatibility, .. } =
                     self.transport.config
@@ -822,6 +952,7 @@ impl Ros2Node {
     // ---- SPIKE: action constructors (issue #1170 Phase 2) ----
     pub fn create_action_client(
         &mut self,
+        py: Python<'_>,
         action_name: &str,
         action_type: String,
         qos: qos::Ros2QosPolicies,
@@ -831,30 +962,29 @@ impl Ros2Node {
         let neutral_qos: dora_ros2_bridge::transport::Ros2Qos = qos.into();
         let client = match &mut self.node {
             dora_ros2_bridge::transport::Node::Dds(node) => {
-                ActionClientBackend::Dds(Box::new(
-                    node.as_inner_mut()
-                        .create_action_client::<BridgeActionType>(
-                            dora_ros2_bridge::detect_service_mapping(),
-                            &parse_ros2_name(action_name)?,
-                            &ros2_client::ActionTypeName::new(&package, &type_name),
-                            ros2_client::action::ActionClientQosPolicies {
-                                goal_service: dora_ros2_bridge::transport::dds::to_rustdds_qos(
-                                    &neutral_qos,
-                                ),
-                                result_service: dora_ros2_bridge::transport::dds::to_rustdds_qos(
-                                    &neutral_qos,
-                                ),
-                                cancel_service: dora_ros2_bridge::transport::dds::to_rustdds_qos(
-                                    &neutral_qos,
-                                ),
-                                feedback_subscription:
-                                    dora_ros2_bridge::transport::dds::to_rustdds_qos(&neutral_qos),
-                                status_subscription:
-                                    dora_ros2_bridge::transport::dds::to_rustdds_qos(&neutral_qos),
-                            },
-                        )
-                        .map_err(|e| eyre!("failed to create action client: {e:?}"))?,
-                ))
+                let qos = dora_ros2_bridge::transport::dds::to_qos_profile(&neutral_qos);
+                let name = parse_ros2_name(action_name)?;
+                // Not `Clone`: built once for ros2-client and once for the diagnostics.
+                let policies = || ros2_client::action::ActionClientQosPolicies {
+                    goal_service: qos.clone(),
+                    result_service: qos.clone(),
+                    cancel_service: qos.clone(),
+                    feedback_subscription: qos.clone(),
+                    status_subscription: qos.clone(),
+                };
+                let client = node
+                    .as_inner_mut()
+                    .create_action_client::<BridgeMessage, BridgeMessage, BridgeMessage>(
+                        dora_ros2_bridge::detect_service_mapping(),
+                        &name,
+                        &ros2_client::ActionTypeName::new(&package, &type_name),
+                        policies(),
+                    )
+                    .map_err(|e| eyre!("failed to create action client: {e:?}"))?;
+                let watch = node
+                    .diagnostics()
+                    .watch_action_client(node.name(), &name, &policies());
+                ActionClientBackend::Dds(Box::new(watch.attach(client)))
             }
             dora_ros2_bridge::transport::Node::Zenoh(node) => {
                 let dora_message::descriptor::Ros2TransportConfig::Zenoh { compatibility, .. } =
@@ -877,14 +1007,35 @@ impl Ros2Node {
                     &neutral_qos,
                     64 * 1024 * 1024,
                 ))?;
-                futures::executor::block_on(wait_for_action_server(
-                    node.graph(),
-                    &readiness,
-                    Instant::now() + Duration::from_secs(20),
-                ))?;
+                // Waits up to 20 s for the server: don't hold the GIL meanwhile.
+                py.detach(|| {
+                    futures::executor::block_on(wait_for_action_server(
+                        node.graph(),
+                        &readiness,
+                        Instant::now() + Duration::from_secs(20),
+                    ))
+                })?;
                 ActionClientBackend::Zenoh(Box::new(client))
             }
         };
+        // As on Zenoh: wait for the server, on both sides of every match, so
+        // the first goal is neither dropped nor its response lost (#4213).
+        if let ActionClientBackend::Dds(client) = &client {
+            let node = self.dds_node()?;
+            let ready = py.detach(|| {
+                futures::executor::block_on(dds::wait_until_ready(
+                    dds::SERVER_WAIT_TRIES,
+                    dds::SERVER_WAIT_PERIOD,
+                    || client.wait_for_action_server(node),
+                ))
+            });
+            if !ready {
+                eyre::bail!(
+                    "action server `{action_name}` not available after {} s",
+                    dds::SERVER_WAIT_TRIES as u64 * dds::SERVER_WAIT_PERIOD.as_secs()
+                );
+            }
+        }
         Ok(Ros2ActionClient {
             client,
             goal_type_info,
@@ -906,33 +1057,34 @@ impl Ros2Node {
         let (server, zenoh_result_requests) =
             match &mut self.node {
                 dora_ros2_bridge::transport::Node::Dds(node) => {
+                    let qos = dora_ros2_bridge::transport::dds::to_qos_profile(&neutral_qos);
+                    let status_qos = dora_ros2_bridge::transport::dds::to_qos_profile(
+                        &dora_ros2_bridge::transport::action::action_status_qos(&neutral_qos),
+                    );
+                    let name = parse_ros2_name(action_name)?;
+                    // Not `Clone`: built once for ros2-client and once for the diagnostics.
+                    let policies = || ros2_client::action::ActionServerQosPolicies {
+                        goal_service: qos.clone(),
+                        result_service: qos.clone(),
+                        cancel_service: qos.clone(),
+                        feedback_publisher: qos.clone(),
+                        status_publisher: status_qos.clone(),
+                    };
                     let server = node
                         .as_inner_mut()
-                        .create_action_server::<BridgeActionType>(
+                        .create_action_server::<BridgeMessage, BridgeMessage, BridgeMessage>(
                             dora_ros2_bridge::detect_service_mapping(),
-                            &parse_ros2_name(action_name)?,
+                            &name,
                             &ros2_client::ActionTypeName::new(&package, &type_name),
-                            ros2_client::action::ActionServerQosPolicies {
-                                goal_service: dora_ros2_bridge::transport::dds::to_rustdds_qos(
-                                    &neutral_qos,
-                                ),
-                                result_service: dora_ros2_bridge::transport::dds::to_rustdds_qos(
-                                    &neutral_qos,
-                                ),
-                                cancel_service: dora_ros2_bridge::transport::dds::to_rustdds_qos(
-                                    &neutral_qos,
-                                ),
-                                feedback_publisher:
-                                    dora_ros2_bridge::transport::dds::to_rustdds_qos(&neutral_qos),
-                                status_publisher: dora_ros2_bridge::transport::dds::to_rustdds_qos(
-                                    &neutral_qos,
-                                ),
-                            },
+                            policies(),
                         )
                         .map_err(|e| eyre!("failed to create action server: {e:?}"))?;
+                    let watch =
+                        node.diagnostics()
+                            .watch_action_server(node.name(), &name, &policies());
                     (
                         ActionServerBackend::Dds(Box::new(
-                            ros2_client::action::AsyncActionServer::new(server),
+                            watch.attach(ros2_client::action::AsyncActionServer::new(server)),
                         )),
                         None,
                     )
@@ -974,6 +1126,7 @@ impl Ros2Node {
             result_type_info,
             feedback_type_info,
             executing: GoalSlots::new(MAX_CONCURRENT_GOALS),
+            zenoh_cancel: Default::default(),
             zenoh_result_requests,
             pending_result_requests: HashMap::new(),
             pending_result_seq: 0,
@@ -988,13 +1141,21 @@ impl Ros2Node {
     /// :type name: str
     /// :type value: bool | int | float | str | bytes | list
     pub fn set_parameter(&self, name: &str, value: Bound<'_, PyAny>) -> eyre::Result<()> {
+        let py = value.py();
         let value = py_to_parameter_value(&value)
             .wrap_err_with(|| format!("invalid value for parameter `{name}`"))?;
         // Type stability is enforced by the validator registered in `new_node`,
-        // which ros2-client also applies to remote `ros2 param set` calls.
-        self.dds_node()?
-            .set_parameter(name, value)
-            .map_err(|e| eyre!("failed to set parameter `{name}`: {e}"))
+        // which ros2-client and the Zenoh parameter server also apply to remote
+        // `ros2 param set` calls.
+        match &self.parameters {
+            // Releases the GIL while it waits for earlier sets' events and
+            // publishes its own, so other Python threads keep running.
+            Some(parameters) => {
+                py.detach(|| futures::executor::block_on(parameters.set(name, value)))
+            }
+            None => self.parameter_dds_node()?.set_parameter(name, value),
+        }
+        .map_err(|e| eyre!("failed to set parameter `{name}`: {e}"))
     }
 
     /// Get a ROS2 parameter value, or `None` if it is not set.
@@ -1002,7 +1163,11 @@ impl Ros2Node {
     /// :type name: str
     /// :rtype: bool | int | float | str | bytes | list | None
     pub fn get_parameter(&self, py: Python<'_>, name: &str) -> eyre::Result<Py<PyAny>> {
-        match self.dds_node()?.get_parameter(name) {
+        let value = match &self.parameters {
+            Some(parameters) => parameters.get(name),
+            None => self.parameter_dds_node()?.get_parameter(name),
+        };
+        match value {
             Some(value) => parameter_value_to_py(py, &value),
             None => Ok(py.None()),
         }
@@ -1012,9 +1177,13 @@ impl Ros2Node {
     ///
     /// :rtype: list[str]
     pub fn list_parameters(&self) -> Vec<String> {
-        self.dds_node()
-            .map(|node| node.list_parameters())
-            .unwrap_or_default()
+        match &self.parameters {
+            Some(parameters) => parameters.list(),
+            None => self
+                .dds_node()
+                .map(|node| node.list_parameters())
+                .unwrap_or_default(),
+        }
     }
 
     /// Whether a ROS2 parameter with the given name is declared.
@@ -1022,7 +1191,73 @@ impl Ros2Node {
     /// :type name: str
     /// :rtype: bool
     pub fn has_parameter(&self, name: &str) -> bool {
-        self.dds_node().is_ok_and(|node| node.has_parameter(name))
+        match &self.parameters {
+            Some(parameters) => parameters.has(name),
+            None => self.dds_node().is_ok_and(|node| node.has_parameter(name)),
+        }
+    }
+
+    /// Create a client for the parameters of another ROS2 node, given its
+    /// fully qualified name (e.g. `/robot/arm`). Waits until the node's
+    /// parameter services are available, for up to `timeout_s` (default 20s).
+    ///
+    /// ```python
+    /// arm = ros2_node.create_parameter_client("/robot/arm")
+    /// arm.get(["speed"])           # {"speed": 1.5}
+    /// arm.set({"speed": 2.0})      # [(True, "")]
+    /// arm.take_event()             # {"new": {}, "changed": {"speed": 2.0}, "deleted": []}
+    /// ```
+    ///
+    /// :type node: str
+    /// :type timeout_s: float, optional
+    /// :rtype: Ros2ParameterClient
+    #[pyo3(signature = (node, timeout_s=None))]
+    pub fn create_parameter_client(
+        &mut self,
+        py: Python<'_>,
+        node: &str,
+        timeout_s: Option<f64>,
+    ) -> eyre::Result<Ros2ParameterClient> {
+        use dora_ros2_bridge::transport::{
+            parameters::{DdsParameterClient, ParameterClient},
+            zenoh::parameters::ParameterClient as ZenohParameterClient,
+        };
+        let timeout = timeout_or(timeout_s, 20.0);
+        let target = node;
+        let client = match &mut self.node {
+            dora_ros2_bridge::transport::Node::Dds(node) => {
+                let client = DdsParameterClient::new(node.as_inner_mut(), target)
+                    .map_err(|error| eyre!(error))?;
+                let node = node.as_inner();
+                // Releases the GIL: this waits for discovery.
+                py.detach(|| futures::executor::block_on(client.wait_for_services(node, timeout)))
+                    .map_err(|error| eyre!(error))?;
+                ParameterClient::Dds(Box::new(client))
+            }
+            dora_ros2_bridge::transport::Node::Zenoh(node) => {
+                let dora_message::descriptor::Ros2TransportConfig::Zenoh { compatibility, .. } =
+                    self.transport.config
+                else {
+                    unreachable!()
+                };
+                let types = ParameterTypes::resolve(
+                    compatibility,
+                    &TypeDescriptionResolver::from_ament_prefix_path(),
+                )
+                .wrap_err("a ROS2 parameter client on Zenoh needs the `rcl_interfaces` types")?;
+                let node = &*node;
+                let client = futures::executor::block_on(ZenohParameterClient::declare(
+                    node, target, &types,
+                ))
+                .wrap_err_with(|| format!("failed to create a parameter client for `{target}`"))?;
+                py.detach(|| futures::executor::block_on(client.wait_for_services(node, timeout)))
+                    .wrap_err_with(|| {
+                        format!("the parameter services of `{target}` are not available")
+                    })?;
+                ParameterClient::Zenoh(Box::new(client))
+            }
+        };
+        Ok(Ros2ParameterClient { client })
     }
 }
 
@@ -1272,6 +1507,8 @@ impl From<Ros2NodeOptions> for ros2_client::NodeOptions {
 #[pyclass]
 #[non_exhaustive]
 pub struct Ros2Topic {
+    /// The ROS2 topic name as passed to `create_topic`, e.g. `/turtle1/pose`.
+    name: String,
     topic: TopicBackend,
     type_info: TypeInfo<'static>,
 }
@@ -1298,8 +1535,11 @@ pub struct Ros2Publisher {
 }
 
 enum PublisherBackend {
-    Dds(ros2_client::Publisher<TypedValue<'static>>),
-    Zenoh(NodePublisher),
+    Dds(Watched<ros2_client::Publisher<TypedValue<'static>>>),
+    /// Locked for each publish: the attachment's sequence number is taken
+    /// before the put, so two puts at once could go out of order, which
+    /// rmw_zenoh counts as lost messages. rmw_zenoh locks each publisher too.
+    Zenoh(std::sync::Mutex<NodePublisher>),
 }
 
 #[pymethods]
@@ -1327,6 +1567,13 @@ impl Ros2Publisher {
     ///
     pub fn publish(&self, data: Bound<'_, PyAny>) -> eyre::Result<()> {
         let value = pyarrow_to_array_data(&data)?;
+        self.publish_array_data(data.py(), value)
+    }
+}
+
+impl Ros2Publisher {
+    /// `publish` once the pyarrow array is converted.
+    fn publish_array_data(&self, py: Python<'_>, value: ArrayData) -> eyre::Result<()> {
         //// add type info to ensure correct serialization (e.g. struct types
         //// and map types need to be serialized differently)
         let typed_value = TypedValue {
@@ -1341,7 +1588,16 @@ impl Ros2Publisher {
                 .context("publish failed")?,
             PublisherBackend::Zenoh(publisher) => {
                 let cdr = serialize_raw_cdr(&typed_value)?;
-                futures::executor::block_on(publisher.publish(&cdr))?;
+                // A reliable Zenoh publish can wait for the network: don't
+                // hold the GIL meanwhile. Take the lock only after releasing
+                // the GIL: a thread waiting for it while holding the GIL would
+                // deadlock with the publish that holds it and needs the GIL back.
+                py.detach(|| {
+                    let publisher = publisher
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    futures::executor::block_on(publisher.publish(&cdr))
+                })?;
             }
         }
         Ok(())
@@ -1357,12 +1613,16 @@ impl Ros2Publisher {
 #[pyclass]
 #[non_exhaustive]
 pub struct Ros2Subscription {
+    /// Name of the subscribed ROS2 topic (see [`Ros2Subscription::topic_name`]).
+    topic_name: String,
     deserializer: StructDeserializer<'static>,
     subscription: SubscriptionBackend,
 }
 
+// One per subscription; the size difference between the backends does not matter.
+#[allow(clippy::large_enum_variant)]
 enum SubscriptionBackend {
-    Dds(Option<ros2_client::Subscription<ArrayData>>),
+    Dds(Option<Watched<ros2_client::Subscription<ArrayData>>>),
     Zenoh(Option<NodeSubscription<ArrayData>>),
 }
 
@@ -1401,6 +1661,14 @@ impl Ros2Subscription {
 }
 
 impl Ros2Subscription {
+    /// The name of the ROS2 topic this subscription reads, e.g. `/turtle1/pose`.
+    ///
+    /// Used as the default event `id` when the subscription is merged into a
+    /// dora node's event loop (`Node.merge_external_events`).
+    pub fn topic_name(&self) -> &str {
+        &self.topic_name
+    }
+
     pub fn into_stream(&mut self) -> eyre::Result<Ros2SubscriptionStream> {
         let subscription = match &mut self.subscription {
             SubscriptionBackend::Dds(value) => Ros2SubscriptionStreamBackend::Dds(
@@ -1423,8 +1691,10 @@ pub struct Ros2SubscriptionStream {
     subscription: Ros2SubscriptionStreamBackend,
 }
 
+// One per subscription; the size difference between the backends does not matter.
+#[allow(clippy::large_enum_variant)]
 enum Ros2SubscriptionStreamBackend {
-    Dds(ros2_client::Subscription<ArrayData>),
+    Dds(Watched<ros2_client::Subscription<ArrayData>>),
     Zenoh(NodeSubscription<ArrayData>),
 }
 
@@ -1579,7 +1849,11 @@ pub struct Ros2ActionClient {
 }
 
 enum ActionClientBackend {
-    Dds(Box<ros2_client::action::ActionClient<BridgeActionType>>),
+    Dds(
+        Box<
+            Watched<ros2_client::action::ActionClient<BridgeMessage, BridgeMessage, BridgeMessage>>,
+        >,
+    ),
     Zenoh(Box<ZenohActionClient>),
 }
 
@@ -1591,6 +1865,10 @@ pub struct Ros2ActionServer {
     result_type_info: TypeInfo<'static>,
     feedback_type_info: TypeInfo<'static>,
     executing: GoalSlots<String, PythonServerGoal>,
+    /// What a native-Zenoh server's cancel requests have changed. It sits
+    /// behind a lock so `take_cancel` keeps taking `&self`: a thread waiting
+    /// for a cancel request must not block `send_feedback` on another thread.
+    zenoh_cancel: std::sync::Mutex<ZenohCancelState>,
     zenoh_result_requests:
         Option<flume::Receiver<dora_ros2_bridge::transport::zenoh::service::ServiceRequest>>,
     pending_result_requests: HashMap<String, (dora_ros2_bridge::transport::RequestId, u64)>,
@@ -1599,7 +1877,13 @@ pub struct Ros2ActionServer {
 }
 
 enum ActionServerBackend {
-    Dds(Box<ros2_client::action::AsyncActionServer<BridgeActionType>>),
+    Dds(
+        Box<
+            Watched<
+                ros2_client::action::AsyncActionServer<BridgeMessage, BridgeMessage, BridgeMessage>,
+            >,
+        >,
+    ),
     Zenoh(Arc<ZenohActionServer>),
 }
 
@@ -1608,7 +1892,54 @@ enum PythonServerGoal {
         ros2_client::action::ExecutingGoalHandle<BridgeMessage>,
         Instant,
     ),
-    Zenoh(ros2_client::action::GoalId, Instant),
+    Zenoh(ZenohServerGoal, Instant),
+}
+
+/// The cancel bookkeeping of a native-Zenoh action server.
+#[derive(Default)]
+struct ZenohCancelState {
+    /// Keys of the executing goals a cancel request moved to canceling.
+    canceling: HashSet<String>,
+    /// The last [`MAX_CONCURRENT_GOALS`] goals the server finished, so a cancel
+    /// naming one is answered `ERROR_GOAL_TERMINATED` like `rcl_action` does.
+    finished: VecDeque<ZenohServerGoal>,
+}
+
+impl ZenohCancelState {
+    fn lock(state: &std::sync::Mutex<Self>) -> std::sync::MutexGuard<'_, Self> {
+        // The state stays consistent if a holder panicked: every update is a
+        // single insert or remove.
+        state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+/// A goal of a native-Zenoh action server, as its `CancelGoal` and status
+/// replies need it.
+#[derive(Clone, Copy)]
+struct ZenohServerGoal {
+    id: ros2_client::action::GoalId,
+    /// When the goal was accepted, as sent in the `SendGoal` response.
+    stamp: ros2_client::builtin_interfaces::Time,
+    status: ros2_client::action::GoalStatusEnum,
+}
+
+impl CancelableGoal for ZenohServerGoal {
+    fn goal_info(&self) -> ros2_client::action::GoalInfo {
+        ros2_client::action::GoalInfo {
+            goal_id: self.id,
+            stamp: self.stamp,
+        }
+    }
+
+    fn status(&self) -> ros2_client::action::GoalStatusEnum {
+        self.status
+    }
+
+    fn set_status(&mut self, status: ros2_client::action::GoalStatusEnum) {
+        self.status = status;
+    }
 }
 
 impl PythonServerGoal {
@@ -1899,16 +2230,17 @@ impl Ros2ActionServer {
                         deserialize_cdr(&request.payload)?;
                     let accepted =
                         self.executing.len() < MAX_CONCURRENT_GOALS && decoded.goal.0.is_some();
-                    let response = serialize_cdr(&ros2_client::action::SendGoalResponse {
-                        accepted,
-                        stamp: ros2_client::builtin_interfaces::Time::ZERO,
-                    })?;
+                    let stamp = goal_accept_stamp();
+                    let response =
+                        serialize_cdr(&ros2_client::action::SendGoalResponse { accepted, stamp })?;
                     server.send_goal.reply(request.id, &response).await?;
                     Ok(decoded.goal.0.filter(|_| accepted).map(|data| {
-                        (
-                            PythonServerGoal::Zenoh(decoded.goal_id, Instant::now()),
-                            data,
-                        )
+                        let goal = ZenohServerGoal {
+                            id: decoded.goal_id,
+                            stamp,
+                            status: ros2_client::action::GoalStatusEnum::Executing,
+                        };
+                        (PythonServerGoal::Zenoh(goal, Instant::now()), data)
                     }))
                 }),
             }
@@ -1918,7 +2250,7 @@ impl Ros2ActionServer {
         };
         let goal_id = match &executing {
             PythonServerGoal::Dds(handle, _) => handle.goal_id().uuid.to_string(),
-            PythonServerGoal::Zenoh(id, _) => id.uuid.to_string(),
+            PythonServerGoal::Zenoh(goal, _) => goal.id.uuid.to_string(),
         };
         while self.executing.len() >= MAX_CONCURRENT_GOALS {
             let Some(oldest) = self
@@ -1930,9 +2262,12 @@ impl Ros2ActionServer {
                 break;
             };
             self.executing.remove(&oldest);
+            ZenohCancelState::lock(&self.zenoh_cancel)
+                .canceling
+                .remove(&oldest);
         }
         self.executing.insert(goal_id.clone(), executing)?;
-        publish_python_zenoh_status(&self.server, &self.executing)?;
+        publish_python_zenoh_status(py, &self.server, &self.executing, &self.zenoh_cancel)?;
         Ok(Some((goal_id, arr.to_pyarrow(py)?.unbind())))
     }
 
@@ -1953,9 +2288,9 @@ impl Ros2ActionServer {
                     )
                     .map_err(|error| eyre!("publish_feedback: {error:?}"))
                 }
-                (ActionServerBackend::Zenoh(server), PythonServerGoal::Zenoh(id, _)) => {
+                (ActionServerBackend::Zenoh(server), PythonServerGoal::Zenoh(goal, _)) => {
                     let payload = serialize_cdr(&ros2_client::action::FeedbackMessage {
-                        goal_id: *id,
+                        goal_id: goal.id,
                         feedback: BridgeMessage(Some(array_data)),
                     })?;
                     futures::executor::block_on(server.feedback.publish(&payload))?;
@@ -2008,7 +2343,7 @@ impl Ros2ActionServer {
                         }
                     })
                 }
-                (ActionServerBackend::Zenoh(server), PythonServerGoal::Zenoh(id, _)) => {
+                (ActionServerBackend::Zenoh(server), PythonServerGoal::Zenoh(goal, _)) => {
                     let status = end_status_to_status(end);
                     let response = serialize_cdr(&ros2_client::action::GetResultResponse {
                         status,
@@ -2044,7 +2379,7 @@ impl Ros2ActionServer {
                                         }
                                     };
                                 let key = decoded.goal_id.uuid.to_string();
-                                if decoded.goal_id == *id {
+                                if decoded.goal_id == goal.id {
                                     return Some(request.id);
                                 }
                                 // The key is a peer-controlled goal UUID; a flood of
@@ -2077,13 +2412,21 @@ impl Ros2ActionServer {
                 _ => eyre::bail!("action goal belongs to a different transport"),
             }
         })?;
-        self.executing.remove(goal_id);
-        publish_python_zenoh_status(&self.server, &self.executing)?;
+        if let Some(PythonServerGoal::Zenoh(mut goal, _)) = self.executing.remove(goal_id) {
+            goal.status = end_status_to_status(end);
+            let mut state = ZenohCancelState::lock(&self.zenoh_cancel);
+            state.canceling.remove(goal_id);
+            remember_finished_goal(&mut state.finished, goal);
+        }
+        publish_python_zenoh_status(py, &self.server, &self.executing, &self.zenoh_cancel)?;
         Ok(())
     }
 
     /// Poll up to `timeout_s` (default 1.0) for a cancel request. Returns the
     /// goal_id strings the client asked to cancel that we still track, or None.
+    /// On native Zenoh, the request is answered like `rcl_action` does and only
+    /// the goals it newly moves to canceling are returned: a goal that is
+    /// already canceling is not returned again.
     #[pyo3(signature = (timeout_s=None))]
     pub fn take_cancel(
         &self,
@@ -2091,82 +2434,205 @@ impl Ros2ActionServer {
         timeout_s: Option<f64>,
     ) -> eyre::Result<Option<Vec<String>>> {
         let timeout = timeout_or(timeout_s, 1.0);
-        py.detach(|| match &self.server {
-            ActionServerBackend::Dds(server) => futures::executor::block_on(async {
-                let recv = server.receive_cancel_request();
-                futures::pin_mut!(recv);
-                let delay = futures_timer::Delay::new(timeout);
-                let cancel_handle = match futures::future::select(recv, delay).await {
-                    futures::future::Either::Left((r, _)) => {
-                        r.map_err(|e| eyre!("receive_cancel_request: {e:?}"))?
+        let canceled: Option<Vec<String>> = py.detach(|| -> eyre::Result<_> {
+            match &self.server {
+                ActionServerBackend::Dds(server) => futures::executor::block_on(async {
+                    let recv = server.receive_cancel_request();
+                    futures::pin_mut!(recv);
+                    let delay = futures_timer::Delay::new(timeout);
+                    let cancel_handle = match futures::future::select(recv, delay).await {
+                        futures::future::Either::Left((r, _)) => {
+                            r.map_err(|e| eyre!("receive_cancel_request: {e:?}"))?
+                        }
+                        futures::future::Either::Right(_) => return Ok(None),
+                    };
+                    let goals: Vec<_> = cancel_handle.goals().collect();
+                    server
+                        .respond_to_cancel_requests(&cancel_handle, goals.iter().copied())
+                        .await
+                        .map_err(|e| eyre!("respond_to_cancel_requests: {e:?}"))?;
+                    let mine: Vec<String> = goals
+                        .iter()
+                        .map(|g| g.uuid.to_string())
+                        .filter(|s| self.executing.contains_key(s))
+                        .collect();
+                    Ok(Some(mine))
+                }),
+                ActionServerBackend::Zenoh(server) => futures::executor::block_on(async {
+                    let recv = server.cancel_goal.recv();
+                    futures::pin_mut!(recv);
+                    let delay = futures_timer::Delay::new(timeout);
+                    let request = match futures::future::select(recv, delay).await {
+                        futures::future::Either::Left((result, _)) => result?,
+                        futures::future::Either::Right(_) => return Ok(None),
+                    };
+                    #[derive(serde::Deserialize)]
+                    struct CancelRequest {
+                        goal_info: ros2_client::action::GoalInfo,
                     }
-                    futures::future::Either::Right(_) => return Ok(None),
-                };
-                let goals: Vec<_> = cancel_handle.goals().collect();
-                server
-                    .respond_to_cancel_requests(&cancel_handle, goals.iter().copied())
-                    .await
-                    .map_err(|e| eyre!("respond_to_cancel_requests: {e:?}"))?;
-                let mine: Vec<String> = goals
-                    .iter()
-                    .map(|g| g.uuid.to_string())
-                    .filter(|s| self.executing.contains_key(s))
-                    .collect();
-                Ok(Some(mine))
-            }),
-            ActionServerBackend::Zenoh(server) => futures::executor::block_on(async {
-                let recv = server.cancel_goal.recv();
-                futures::pin_mut!(recv);
-                let delay = futures_timer::Delay::new(timeout);
-                let request = match futures::future::select(recv, delay).await {
-                    futures::future::Either::Left((result, _)) => result?,
-                    futures::future::Either::Right(_) => return Ok(None),
-                };
-                #[derive(serde::Deserialize)]
-                struct CancelRequest {
-                    goal_info: ros2_client::action::GoalInfo,
+                    let decoded: CancelRequest = deserialize_cdr(&request.payload)?;
+                    let (goals_canceling, return_code) = answer_zenoh_cancel(
+                        &self.executing,
+                        &mut ZenohCancelState::lock(&self.zenoh_cancel),
+                        &decoded.goal_info,
+                    );
+                    let mine: Vec<String> = goals_canceling
+                        .iter()
+                        .map(|info| info.goal_id.uuid.to_string())
+                        .collect();
+                    let response = ros2_client::action::CancelGoalResponse {
+                        return_code,
+                        goals_canceling,
+                    };
+                    server
+                        .cancel_goal
+                        .reply(request.id, &serialize_cdr(&response)?)
+                        .await?;
+                    Ok(Some(mine))
+                }),
+            }
+        })?;
+        if canceled.is_some() {
+            // Clients learn that goals are canceling from the status topic,
+            // as with rclcpp and the YAML bridge. A no-op on DDS.
+            publish_python_zenoh_status(py, &self.server, &self.executing, &self.zenoh_cancel)?;
+        }
+        Ok(canceled)
+    }
+}
+
+/// Answers a native-Zenoh `CancelGoal` request with the shared, rcl-conformant
+/// [`process_cancel_request`], recording the goals it moves to canceling in
+/// `state`. Finished goals are offered too, so naming one is answered
+/// `GoalTerminated`; they are never canceled again.
+fn answer_zenoh_cancel(
+    executing: &GoalSlots<String, PythonServerGoal>,
+    state: &mut ZenohCancelState,
+    requested: &ros2_client::action::GoalInfo,
+) -> (
+    Vec<ros2_client::action::GoalInfo>,
+    ros2_client::action_msgs::CancelGoalResponseEnum,
+) {
+    use ros2_client::action::GoalStatusEnum;
+    let ZenohCancelState {
+        canceling,
+        finished,
+    } = state;
+    let mut active: Vec<(&String, ZenohServerGoal)> = executing
+        .iter()
+        .filter_map(|(key, goal)| match goal {
+            PythonServerGoal::Zenoh(goal, _) => {
+                let mut goal = *goal;
+                if canceling.contains(key) {
+                    goal.status = GoalStatusEnum::Canceling;
                 }
-                let decoded: CancelRequest = deserialize_cdr(&request.payload)?;
-                let requested = decoded.goal_info.goal_id.uuid;
-                let mine: Vec<String> = self
-                    .executing
-                    .iter()
-                    .filter_map(|(key, goal)| match goal {
-                        PythonServerGoal::Zenoh(id, _)
-                            if requested.is_nil() || id.uuid == requested =>
-                        {
-                            Some(key.clone())
-                        }
-                        _ => None,
-                    })
-                    .collect();
-                let goals_canceling = mine
-                    .iter()
-                    .filter_map(|key| match self.executing.get(key) {
-                        Some(PythonServerGoal::Zenoh(id, _)) => {
-                            Some(ros2_client::action::GoalInfo {
-                                goal_id: *id,
-                                stamp: ros2_client::builtin_interfaces::Time::ZERO,
-                            })
-                        }
-                        _ => None,
-                    })
-                    .collect();
-                let response = ros2_client::action::CancelGoalResponse {
-                    return_code: if mine.is_empty() {
-                        ros2_client::action_msgs::CancelGoalResponseEnum::UnknownGoal
-                    } else {
-                        ros2_client::action_msgs::CancelGoalResponseEnum::None
-                    },
-                    goals_canceling,
-                };
-                server
-                    .cancel_goal
-                    .reply(request.id, &serialize_cdr(&response)?)
-                    .await?;
-                Ok(Some(mine))
-            }),
+                Some((key, goal))
+            }
+            PythonServerGoal::Dds(..) => None,
         })
+        .collect();
+    let answer = process_cancel_request(
+        active
+            .iter_mut()
+            .map(|(_, goal)| goal)
+            .chain(finished.iter_mut()),
+        requested,
+    );
+    for (key, goal) in &active {
+        if goal.status == GoalStatusEnum::Canceling {
+            canceling.insert((*key).clone());
+        }
+    }
+    answer
+}
+
+/// Keep `goal` among the last [`MAX_CONCURRENT_GOALS`] finished goals.
+fn remember_finished_goal(finished: &mut VecDeque<ZenohServerGoal>, goal: ZenohServerGoal) {
+    if finished.len() >= MAX_CONCURRENT_GOALS {
+        finished.pop_front();
+    }
+    finished.push_back(goal);
+}
+
+#[cfg(test)]
+mod zenoh_cancel_tests {
+    use super::ros2_client::action::{GoalId, GoalInfo, GoalStatusEnum};
+    use super::ros2_client::action_msgs::CancelGoalResponseEnum;
+    use super::ros2_client::builtin_interfaces::Time;
+    use super::{
+        CancelableGoal, GoalSlots, MAX_CONCURRENT_GOALS, PythonServerGoal, ZenohCancelState,
+        ZenohServerGoal, answer_zenoh_cancel, process_cancel_request, remember_finished_goal,
+    };
+    use std::collections::VecDeque;
+
+    fn goal(status: GoalStatusEnum) -> ZenohServerGoal {
+        ZenohServerGoal {
+            id: GoalId::new_random(),
+            stamp: Time::from_nanos(10),
+            status,
+        }
+    }
+
+    fn by_id(goal_id: GoalId) -> GoalInfo {
+        GoalInfo {
+            goal_id,
+            stamp: Time::ZERO,
+        }
+    }
+
+    /// A goal the server finished is still known: naming it is
+    /// `ERROR_GOAL_TERMINATED`, as in rcl.
+    #[test]
+    fn cancelling_a_finished_goal_reports_goal_terminated() {
+        let mut executing = [goal(GoalStatusEnum::Executing)];
+        let mut finished = VecDeque::new();
+        let done = goal(GoalStatusEnum::Succeeded);
+        remember_finished_goal(&mut finished, done);
+        let (canceling, code) = process_cancel_request(
+            executing.iter_mut().chain(finished.iter_mut()),
+            &by_id(done.id),
+        );
+        assert!(canceling.is_empty());
+        assert_eq!(code, CancelGoalResponseEnum::GoalTerminated);
+        assert_eq!(finished[0].status(), GoalStatusEnum::Succeeded);
+    }
+
+    /// A second cancel of the same goal finds it canceling: rcl answers
+    /// `ERROR_GOAL_TERMINATED` and does not list it again. The
+    /// canceling state survives between requests in `ZenohCancelState`.
+    #[test]
+    fn a_canceling_goal_is_not_canceled_again() {
+        let mut executing = GoalSlots::new(MAX_CONCURRENT_GOALS);
+        let running = goal(GoalStatusEnum::Executing);
+        let key = running.id.uuid.to_string();
+        executing
+            .insert(
+                key.clone(),
+                PythonServerGoal::Zenoh(running, std::time::Instant::now()),
+            )
+            .unwrap();
+        let mut state = ZenohCancelState::default();
+
+        let (canceling, code) = answer_zenoh_cancel(&executing, &mut state, &by_id(running.id));
+        assert_eq!(canceling.len(), 1);
+        assert_eq!(code, CancelGoalResponseEnum::None);
+        assert!(state.canceling.contains(&key));
+
+        let (canceling, code) = answer_zenoh_cancel(&executing, &mut state, &by_id(running.id));
+        assert!(canceling.is_empty());
+        assert_eq!(code, CancelGoalResponseEnum::GoalTerminated);
+    }
+
+    #[test]
+    fn only_the_last_finished_goals_are_remembered() {
+        let mut finished = VecDeque::new();
+        let first = goal(GoalStatusEnum::Succeeded);
+        remember_finished_goal(&mut finished, first);
+        for _ in 0..MAX_CONCURRENT_GOALS {
+            remember_finished_goal(&mut finished, goal(GoalStatusEnum::Aborted));
+        }
+        assert_eq!(finished.len(), MAX_CONCURRENT_GOALS);
+        assert!(finished.iter().all(|goal| goal.id != first.id));
     }
 }
 
@@ -2185,29 +2651,423 @@ fn end_status_to_status(
 }
 
 fn publish_python_zenoh_status(
+    py: Python<'_>,
     server: &ActionServerBackend,
     goals: &GoalSlots<String, PythonServerGoal>,
+    cancel: &std::sync::Mutex<ZenohCancelState>,
 ) -> eyre::Result<()> {
     let ActionServerBackend::Zenoh(server) = server else {
         return Ok(());
     };
-    let status = ros2_client::action_msgs::GoalStatusArray {
-        status_list: goals
-            .iter()
-            .filter_map(|(_, goal)| match goal {
-                PythonServerGoal::Zenoh(id, _) => Some(ros2_client::action_msgs::GoalStatus {
-                    goal_info: ros2_client::action::GoalInfo {
-                        goal_id: *id,
-                        stamp: ros2_client::builtin_interfaces::Time::ZERO,
-                    },
-                    status: ros2_client::action::GoalStatusEnum::Executing,
-                }),
-                _ => None,
-            })
-            .collect(),
+    let status = {
+        let cancel = ZenohCancelState::lock(cancel);
+        ros2_client::action_msgs::GoalStatusArray {
+            status_list: goals
+                .iter()
+                .filter_map(|(key, goal)| match goal {
+                    PythonServerGoal::Zenoh(goal, _) => {
+                        Some(ros2_client::action_msgs::GoalStatus {
+                            goal_info: goal.goal_info(),
+                            status: if cancel.canceling.contains(key) {
+                                ros2_client::action::GoalStatusEnum::Canceling
+                            } else {
+                                goal.status
+                            },
+                        })
+                    }
+                    _ => None,
+                })
+                .collect(),
+        }
     };
-    futures::executor::block_on(server.status.publish(&serialize_cdr(&status)?))?;
+    let payload = serialize_cdr(&status)?;
+    // A reliable Zenoh publish can wait for the network: don't hold the GIL.
+    py.detach(|| futures::executor::block_on(server.status.publish(&payload)))?;
     Ok(())
+}
+
+/// A Zenoh publish can wait (reliable QoS uses `CongestionControl::Block`), and
+/// so can `create_action_client` (for the server): neither may hold the GIL,
+/// or every other Python thread stops until it returns.
+#[cfg(test)]
+mod publish_gil_tests {
+    use super::*;
+    use ::dora_ros2_bridge::transport::zenoh::pubsub::RawSubscription;
+    use arrow::array::{Array, ArrayRef, Int32Array, StructArray};
+    use arrow::datatypes::{DataType, Field};
+    use pyo3::types::PyCFunction;
+    use std::sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{SyncSender, sync_channel},
+    };
+
+    /// A test that holds the GIL would also stop the other test's Python
+    /// thread, so they run one at a time.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+    /// Holds up each publish on a key until a Python thread has run, for at
+    /// most 5 s. Zenoh calls the subscribers of its own session inside `put`,
+    /// so the publish waits here like it waits on a stalled link.
+    struct HoldUp {
+        release: SyncSender<()>,
+        thread_ran: Arc<AtomicBool>,
+        _subscription: RawSubscription<()>,
+    }
+
+    impl HoldUp {
+        fn declare(node: &Ros2Node, key: &str) -> Self {
+            let dora_ros2_bridge::transport::Node::Zenoh(node) = &node.node else {
+                panic!("expected a Zenoh node");
+            };
+            // A rendezvous channel: `try_send` only succeeds while the
+            // subscriber is waiting in `recv_timeout`.
+            let (release, released) = sync_channel(0);
+            let released = Mutex::new(released);
+            let thread_ran = Arc::new(AtomicBool::new(false));
+            let ran = thread_ran.clone();
+            let subscription = futures::executor::block_on(RawSubscription::declare(
+                node.session(),
+                key,
+                16,
+                1 << 20,
+                Arc::new(move |_: &[u8]| -> Result<(), PubSubError> {
+                    let received = released
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_secs(5));
+                    ran.store(received.is_ok(), Ordering::SeqCst);
+                    Ok(())
+                }),
+            ))
+            .unwrap();
+            Self {
+                release,
+                thread_ran,
+                _subscription: subscription,
+            }
+        }
+
+        /// Starts a Python thread that tries to release the held-up publish,
+        /// and runs `call` while it does. The thread can only run while
+        /// nothing holds the GIL.
+        fn run_with_python_thread(&self, call: impl FnOnce(Python)) -> bool {
+            // Taken before attaching: waiting for it while holding the GIL
+            // could deadlock with the other test.
+            let _one_at_a_time = ONE_AT_A_TIME
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            Python::attach(|py| {
+                let release = self.release.clone();
+                let thread = start_python_thread(py, move || release.try_send(()).is_ok());
+                call(py);
+                py.run(c"thread.join()", Some(&thread), None).unwrap();
+            });
+            self.thread_ran.load(Ordering::SeqCst)
+        }
+    }
+
+    /// Starts a Python thread that calls `poll` every millisecond until it
+    /// returns true (at most 10 s). Returns the globals holding `thread`.
+    fn start_python_thread<'py>(
+        py: Python<'py>,
+        poll: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Bound<'py, PyDict> {
+        let poll = PyCFunction::new_closure(py, None, None, move |_, _| poll()).unwrap();
+        let globals = PyDict::new(py);
+        globals.set_item("poll", poll).unwrap();
+        py.run(
+            c"import threading, time\n\
+              def spin():\n    \
+                  for _ in range(10000):\n        \
+                      if poll():\n            \
+                          return\n        \
+                      time.sleep(0.001)\n\
+              thread = threading.Thread(target=spin, daemon=True)\n\
+              thread.start()",
+            Some(&globals),
+            None,
+        )
+        .unwrap();
+        globals
+    }
+
+    /// Peers on this machine (another run of these tests) see the same keys,
+    /// so each process uses its own name.
+    fn name() -> String {
+        format!("/gil_count_{}", std::process::id())
+    }
+
+    fn reliable() -> qos::Ros2QosPolicies {
+        qos::Ros2QosPolicies::new(None, None, Some(true), None, None, None, None)
+    }
+
+    /// A Zenoh node that knows `gil_test_msgs/Count`, a message and an action.
+    /// Its session finds no peers (no multicast scouting, loopback only):
+    /// the tests only need the node's own session.
+    fn zenoh_test_node(node_name: &str, domain_id: u16) -> (Ros2Context, Ros2Node) {
+        let packages = std::env::temp_dir().join(format!(
+            "dora-publish-gil-{node_name}-{}",
+            std::process::id()
+        ));
+        let package = packages.join("gil_test_msgs");
+        std::fs::create_dir_all(package.join("msg")).unwrap();
+        std::fs::create_dir_all(package.join("action")).unwrap();
+        std::fs::write(
+            package.join("package.xml"),
+            "<package><name>gil_test_msgs</name></package>",
+        )
+        .unwrap();
+        std::fs::write(package.join("msg/Count.msg"), "int32 data\n").unwrap();
+        std::fs::write(
+            package.join("action/Count.action"),
+            "int32 goal\n---\nint32 result\n---\nint32 feedback\n",
+        )
+        .unwrap();
+        let config = packages.join("zenoh.json5");
+        std::fs::write(
+            &config,
+            r#"{ scouting: { multicast: { enabled: false } }, listen: { endpoints: ["tcp/127.0.0.1:0"] } }"#,
+        )
+        .unwrap();
+        let context = Ros2Context::new(
+            Some(vec![packages.clone()]),
+            Some(Ros2Transport::zenoh("humble", Some(config)).unwrap()),
+            Some(domain_id),
+        );
+        // The message definitions and the config are read in `new`.
+        std::fs::remove_dir_all(&packages).unwrap();
+        let context = context.unwrap();
+        let node = context
+            .new_node(node_name, "/", Ros2NodeOptions::new(Some(false)), None)
+            .unwrap();
+        (context, node)
+    }
+
+    /// A `gil_test_msgs/Count` message built in Rust: the publish tests start
+    /// after the pyarrow conversion, so they need no pyarrow.
+    fn count_data(data: i32) -> ArrayData {
+        StructArray::from(vec![(
+            Arc::new(Field::new("data", DataType::Int32, false)),
+            Arc::new(Int32Array::from(vec![data])) as ArrayRef,
+        )])
+        .into_data()
+    }
+
+    #[test]
+    fn zenoh_publish_lets_other_python_threads_run() {
+        let (_context, mut node) = zenoh_test_node("gil_publisher", 81);
+        let topic = node
+            .create_topic(&name(), "gil_test_msgs/Count".into(), reliable())
+            .unwrap();
+        let publisher = node.create_publisher(&topic, None).unwrap();
+        let TopicBackend::Zenoh { key, .. } = &topic.topic else {
+            panic!("expected a Zenoh topic");
+        };
+        let hold_up = HoldUp::declare(&node, key);
+
+        let thread_ran = hold_up.run_with_python_thread(|py| {
+            publisher.publish_array_data(py, count_data(7)).unwrap();
+        });
+        assert!(thread_ran);
+    }
+
+    /// `take_goal` and `send_result` publish the goal status through
+    /// `publish_python_zenoh_status`.
+    #[test]
+    fn zenoh_action_status_publish_lets_other_python_threads_run() {
+        let (_context, mut node) = zenoh_test_node("gil_action", 82);
+        let server = node
+            .create_action_server(&name(), "gil_test_msgs/Count".into(), reliable())
+            .unwrap();
+        let (keys, _) = zenoh_action_entities(
+            dora_message::descriptor::RmwZenohCompatibility::Humble,
+            &name(),
+            "gil_test_msgs",
+            "Count",
+            &reliable().into(),
+        )
+        .unwrap();
+        let hold_up = HoldUp::declare(&node, &keys.status);
+
+        let thread_ran = hold_up.run_with_python_thread(|py| {
+            publish_python_zenoh_status(
+                py,
+                &server.server,
+                &server.executing,
+                &server.zenoh_cancel,
+            )
+            .unwrap();
+        });
+        assert!(thread_ran);
+    }
+
+    /// Two Python threads publishing on one publisher at once still send in
+    /// sequence-number order (rmw_zenoh counts a jump of more than one as a
+    /// lost message), and the second one waits without holding the GIL.
+    #[test]
+    fn concurrent_zenoh_publishes_keep_sequence_order() {
+        let (_context, mut node) = zenoh_test_node("gil_order", 83);
+        let topic = node
+            .create_topic(&name(), "gil_test_msgs/Count".into(), reliable())
+            .unwrap();
+        let publisher = node.create_publisher(&topic, None).unwrap();
+        let TopicBackend::Zenoh { key, .. } = &topic.topic else {
+            panic!("expected a Zenoh topic");
+        };
+        let dora_ros2_bridge::transport::Node::Zenoh(zenoh_node) = &node.node else {
+            panic!("expected a Zenoh node");
+        };
+        // The first sample waits until a Python thread has run, then up to
+        // 1 s for the second sample, so a second publish that doesn't wait
+        // for the first overtakes it. `received` lists the samples' `data`
+        // in the order they were delivered.
+        let (first_waiting, first_is_waiting) = sync_channel(1);
+        let (release, released) = sync_channel(0);
+        let (second_arrived, second_has_arrived) = sync_channel(1);
+        let waits = Mutex::new((released, second_has_arrived));
+        let thread_ran = Arc::new(AtomicBool::new(false));
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let (ran, delivered) = (thread_ran.clone(), received.clone());
+        let samples = std::sync::atomic::AtomicUsize::new(0);
+        let _subscription = futures::executor::block_on(RawSubscription::declare(
+            zenoh_node.session(),
+            key,
+            16,
+            1 << 20,
+            Arc::new(move |payload: &[u8]| -> Result<(), PubSubError> {
+                if samples.fetch_add(1, Ordering::SeqCst) == 0 {
+                    first_waiting.send(()).unwrap();
+                    let waits = waits.lock().unwrap();
+                    let released = waits.0.recv_timeout(Duration::from_secs(5));
+                    ran.store(released.is_ok(), Ordering::SeqCst);
+                    let _ = waits.1.recv_timeout(Duration::from_secs(1));
+                    delivered.lock().unwrap().push(payload[4]);
+                } else {
+                    delivered.lock().unwrap().push(payload[4]);
+                    let _ = second_arrived.try_send(());
+                }
+                Ok(())
+            }),
+        ))
+        .unwrap();
+
+        let _one_at_a_time = ONE_AT_A_TIME
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // The Python thread releases the first sample only once the second
+        // publish has started, so it can only run if that publish doesn't
+        // hold the GIL while it waits.
+        let second_started = Arc::new(AtomicBool::new(false));
+        let started = second_started.clone();
+        let thread = Python::attach(|py| {
+            start_python_thread(py, move || {
+                started.load(Ordering::SeqCst) && release.try_send(()).is_ok()
+            })
+            .unbind()
+        });
+        std::thread::scope(|scope| {
+            let first = scope.spawn(|| {
+                Python::attach(|py| publisher.publish_array_data(py, count_data(1)).unwrap())
+            });
+            first_is_waiting
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap();
+            let second = scope.spawn(|| {
+                Python::attach(|py| {
+                    second_started.store(true, Ordering::SeqCst);
+                    publisher.publish_array_data(py, count_data(2)).unwrap()
+                })
+            });
+            first.join().unwrap();
+            second.join().unwrap();
+        });
+        Python::attach(|py| {
+            py.run(c"thread.join()", Some(thread.bind(py)), None)
+                .unwrap()
+        });
+        assert!(thread_ran.load(Ordering::SeqCst));
+        assert_eq!(*received.lock().unwrap(), [1, 2]);
+    }
+
+    /// A Zenoh `create_action_client` waits up to 20 s for the server. The
+    /// server here is only created by a Python thread, so the client finds it
+    /// only if that thread can run while the client waits.
+    #[test]
+    fn zenoh_action_client_wait_lets_other_python_threads_run() {
+        let (context, mut node) = zenoh_test_node("gil_action_client", 84);
+        let server_node = Mutex::new(Some(
+            context
+                .new_node(
+                    "gil_action_server",
+                    "/",
+                    Ros2NodeOptions::new(Some(false)),
+                    None,
+                )
+                .unwrap(),
+        ));
+        let server = Arc::new(Mutex::new(None));
+        let declared = server.clone();
+        // Set under the GIL right before `create_action_client`, so the
+        // thread sees it only once the client's wait has released the GIL.
+        let client_waiting = Arc::new(AtomicBool::new(false));
+        let waiting = client_waiting.clone();
+        let _one_at_a_time = ONE_AT_A_TIME
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let client = Python::attach(|py| {
+            let thread = start_python_thread(py, move || {
+                if !waiting.load(Ordering::SeqCst) {
+                    return false;
+                }
+                let mut node = server_node.lock().unwrap();
+                *declared.lock().unwrap() = Some(
+                    node.as_mut()
+                        .unwrap()
+                        .create_action_server(&name(), "gil_test_msgs/Count".into(), reliable())
+                        .unwrap(),
+                );
+                true
+            });
+            client_waiting.store(true, Ordering::SeqCst);
+            let client =
+                node.create_action_client(py, &name(), "gil_test_msgs/Count".into(), reliable());
+            py.run(c"thread.join()", Some(&thread), None).unwrap();
+            client
+        });
+        assert!(client.is_ok(), "{:#}", client.err().unwrap());
+        assert!(server.lock().unwrap().is_some());
+    }
+
+    /// On Zenoh a relative topic name is under the node's namespace, as on
+    /// DDS: it gets the same key and graph token name as the absolute name.
+    #[test]
+    fn zenoh_relative_topic_name_is_under_the_node_namespace() {
+        let (context, root) = zenoh_test_node("relative_topic", 85);
+        let robot = context
+            .new_node(
+                "relative_topic",
+                "/robot1",
+                Ros2NodeOptions::new(Some(false)),
+                None,
+            )
+            .unwrap();
+        let key_and_name = |node: &Ros2Node, name: &str| {
+            let topic = node
+                .create_topic(name, "gil_test_msgs/Count".into(), reliable())
+                .unwrap();
+            let TopicBackend::Zenoh { key, token, .. } = topic.topic else {
+                panic!("expected a Zenoh topic");
+            };
+            (key, token.name)
+        };
+
+        for (node, absolute) in [(&robot, "/robot1/chatter"), (&root, "/chatter")] {
+            let relative = key_and_name(node, "chatter");
+            assert_eq!(relative.1, absolute);
+            assert_eq!(relative, key_and_name(node, absolute));
+        }
+    }
 }
 
 /// Convert an optional `timeout_s` (seconds) from Python into a `Duration`,
@@ -2253,7 +3113,7 @@ pub struct Ros2ServiceClient {
 }
 
 enum ServiceClientBackend {
-    Dds(Box<ros2_client::Client<BridgeServiceType>>),
+    Dds(Box<Watched<ros2_client::Client<BridgeMessage, BridgeMessage>>>),
     Zenoh(NodeServiceClient),
 }
 
@@ -2330,6 +3190,301 @@ impl Ros2ServiceClient {
     }
 }
 
+/// A client for another ROS2 node's parameters. Create via
+/// [`Ros2Node::create_parameter_client`].
+///
+/// Each call blocks, with the GIL released, until the target answers or
+/// `timeout_s` (default 30s) passes. Values are `bool`, `int`, `float`,
+/// `str`, `bytes` or homogeneous lists of them, as for `set_parameter`.
+///
+/// warnings:
+/// - dora Ros2 bridge functionality is considered **unstable**. It may be changed
+///   at any point without it being considered a breaking change.
+#[pyclass]
+#[non_exhaustive]
+pub struct Ros2ParameterClient {
+    client: dora_ros2_bridge::transport::parameters::ParameterClient,
+}
+
+#[pymethods]
+impl Ros2ParameterClient {
+    /// The target node's fully qualified name.
+    ///
+    /// :rtype: str
+    #[getter]
+    pub fn target(&self) -> String {
+        self.client.target().to_owned()
+    }
+
+    /// The values of `names`, as a dict; `None` for a name the target does
+    /// not have.
+    ///
+    /// :type names: list[str]
+    /// :type timeout_s: float, optional
+    /// :rtype: dict
+    #[pyo3(signature = (names, timeout_s=None))]
+    pub fn get(
+        &self,
+        py: Python<'_>,
+        names: Vec<String>,
+        timeout_s: Option<f64>,
+    ) -> eyre::Result<Py<PyDict>> {
+        let timeout = timeout_or(timeout_s, 30.0);
+        let values = py.detach(|| futures::executor::block_on(self.client.get(&names, timeout)))?;
+        let dict = PyDict::new(py);
+        for (name, value) in names.iter().zip(values) {
+            let value = match value {
+                Some(value) => parameter_value_to_py(py, &value)?,
+                None => py.None(),
+            };
+            dict.set_item(name, value)?;
+        }
+        Ok(dict.unbind())
+    }
+
+    /// The type of each of `names` (`"bool"`, `"integer"`, `"double"`,
+    /// `"string"`, `"byte_array"`, `"bool_array"`, `"integer_array"`,
+    /// `"double_array"`, `"string_array"`, or `"not_set"` for a name the
+    /// target does not have).
+    ///
+    /// :type names: list[str]
+    /// :type timeout_s: float, optional
+    /// :rtype: dict[str, str]
+    #[pyo3(signature = (names, timeout_s=None))]
+    pub fn get_types(
+        &self,
+        py: Python<'_>,
+        names: Vec<String>,
+        timeout_s: Option<f64>,
+    ) -> eyre::Result<HashMap<String, String>> {
+        let timeout = timeout_or(timeout_s, 30.0);
+        let types =
+            py.detach(|| futures::executor::block_on(self.client.get_types(&names, timeout)))?;
+        Ok(names
+            .into_iter()
+            .zip(types)
+            .map(|(name, ty)| (name, parameter_type_name(ty).to_owned()))
+            .collect())
+    }
+
+    /// Set each of `values` on its own. Returns one `(successful, reason)`
+    /// per value, in order.
+    ///
+    /// :type values: dict
+    /// :type timeout_s: float, optional
+    /// :rtype: list[tuple[bool, str]]
+    #[pyo3(signature = (values, timeout_s=None))]
+    pub fn set(
+        &self,
+        values: Bound<'_, PyDict>,
+        timeout_s: Option<f64>,
+    ) -> eyre::Result<Vec<(bool, String)>> {
+        let py = values.py();
+        let values = parameter_values(&values)?;
+        let timeout = timeout_or(timeout_s, 30.0);
+        let results =
+            py.detach(|| futures::executor::block_on(self.client.set(values, timeout)))?;
+        Ok(results.into_iter().map(set_outcome).collect())
+    }
+
+    /// Set all of `values` or none of them. Returns `(successful, reason)`.
+    ///
+    /// :type values: dict
+    /// :type timeout_s: float, optional
+    /// :rtype: tuple[bool, str]
+    #[pyo3(signature = (values, timeout_s=None))]
+    pub fn set_atomically(
+        &self,
+        values: Bound<'_, PyDict>,
+        timeout_s: Option<f64>,
+    ) -> eyre::Result<(bool, String)> {
+        let py = values.py();
+        let values = parameter_values(&values)?;
+        let timeout = timeout_or(timeout_s, 30.0);
+        let result =
+            py.detach(|| futures::executor::block_on(self.client.set_atomically(values, timeout)))?;
+        Ok(set_outcome(result))
+    }
+
+    /// The target's parameter names under `prefixes` (all if empty), to
+    /// `depth` levels (0: no limit).
+    ///
+    /// :type prefixes: list[str], optional
+    /// :type depth: int, optional
+    /// :type timeout_s: float, optional
+    /// :rtype: list[str]
+    #[pyo3(signature = (prefixes=None, depth=0, timeout_s=None))]
+    pub fn list(
+        &self,
+        py: Python<'_>,
+        prefixes: Option<Vec<String>>,
+        depth: u64,
+        timeout_s: Option<f64>,
+    ) -> eyre::Result<Vec<String>> {
+        let timeout = timeout_or(timeout_s, 30.0);
+        let prefixes = prefixes.unwrap_or_default();
+        let listed =
+            py.detach(|| futures::executor::block_on(self.client.list(prefixes, depth, timeout)))?;
+        Ok(listed.names)
+    }
+
+    /// The descriptor of each of `names`: a dict with `type`, `description`,
+    /// `additional_constraints`, `read_only`, `dynamic_typing`,
+    /// `integer_range` and `floating_point_range` (lists of
+    /// `(from, to, step)`), or `None` for a name the target does not have.
+    ///
+    /// :type names: list[str]
+    /// :type timeout_s: float, optional
+    /// :rtype: dict[str, dict]
+    #[pyo3(signature = (names, timeout_s=None))]
+    pub fn describe(
+        &self,
+        py: Python<'_>,
+        names: Vec<String>,
+        timeout_s: Option<f64>,
+    ) -> eyre::Result<Py<PyDict>> {
+        let timeout = timeout_or(timeout_s, 30.0);
+        let descriptors =
+            py.detach(|| futures::executor::block_on(self.client.describe(&names, timeout)))?;
+        let dict = PyDict::new(py);
+        for (name, descriptor) in names.iter().zip(descriptors) {
+            let Some(descriptor) = descriptor else {
+                dict.set_item(name, py.None())?;
+                continue;
+            };
+            let entry = PyDict::new(py);
+            entry.set_item("type", parameter_type_name(descriptor.r#type))?;
+            entry.set_item("description", descriptor.description)?;
+            entry.set_item("additional_constraints", descriptor.additional_constraints)?;
+            entry.set_item("read_only", descriptor.read_only)?;
+            entry.set_item("dynamic_typing", descriptor.dynamic_typing)?;
+            let integer_range: Vec<_> = descriptor
+                .integer_range
+                .iter()
+                .map(|range| (range.from_value, range.to_value, range.step))
+                .collect();
+            entry.set_item("integer_range", integer_range)?;
+            let floating_point_range: Vec<_> = descriptor
+                .floating_point_range
+                .iter()
+                .map(|range| (range.from_value, range.to_value, range.step))
+                .collect();
+            entry.set_item("floating_point_range", floating_point_range)?;
+            dict.set_item(name, entry)?;
+        }
+        Ok(dict.unbind())
+    }
+
+    /// The next change to the target's parameters, or `None` if none has
+    /// arrived: a dict with `new` and `changed` (dicts of values) and
+    /// `deleted` (a list of names). Changes are kept as they arrive, up to
+    /// 1024. A change made right after the client was created can be missed;
+    /// read current values with `get`.
+    ///
+    /// :rtype: dict | None
+    pub fn take_event(&self, py: Python<'_>) -> eyre::Result<Option<Py<PyDict>>> {
+        match self.client.try_next_change()? {
+            Some(change) => Ok(Some(parameter_change_to_py(py, change)?)),
+            None => Ok(None),
+        }
+    }
+
+    /// Wait for the next change to the target's parameters, like
+    /// `take_event`, for up to `timeout_s` (no limit if `None`). Returns
+    /// `None` if none came in time. Releases the GIL while it waits.
+    ///
+    /// :type timeout_s: float, optional
+    /// :rtype: dict | None
+    #[pyo3(signature = (timeout_s=None))]
+    pub fn next_event(
+        &self,
+        py: Python<'_>,
+        timeout_s: Option<f64>,
+    ) -> eyre::Result<Option<Py<PyDict>>> {
+        let timeout = timeout_s.map(|secs| timeout_or(Some(secs), 0.0));
+        let change = py.detach(|| {
+            futures::executor::block_on(async {
+                let next = self.client.next_change();
+                futures::pin_mut!(next);
+                match timeout {
+                    None => next.await.map(Some),
+                    Some(timeout) => {
+                        match futures::future::select(next, futures_timer::Delay::new(timeout))
+                            .await
+                        {
+                            futures::future::Either::Left((change, _)) => change.map(Some),
+                            futures::future::Either::Right(_) => Ok(None),
+                        }
+                    }
+                }
+            })
+        })?;
+        change
+            .map(|change| parameter_change_to_py(py, change))
+            .transpose()
+    }
+}
+
+/// A parameter change as the dict `take_event` and `next_event` return.
+fn parameter_change_to_py(
+    py: Python<'_>,
+    change: dora_ros2_bridge::transport::parameters::ParameterChange,
+) -> eyre::Result<Py<PyDict>> {
+    let values = |values: Vec<(String, ros2_client::ParameterValue)>| -> eyre::Result<_> {
+        let dict = PyDict::new(py);
+        for (name, value) in values {
+            dict.set_item(name, parameter_value_to_py(py, &value)?)?;
+        }
+        Ok(dict)
+    };
+    let event = PyDict::new(py);
+    event.set_item("new", values(change.new)?)?;
+    event.set_item("changed", values(change.changed)?)?;
+    event.set_item("deleted", change.deleted)?;
+    Ok(event.unbind())
+}
+
+/// The `rcl_interfaces/msg/ParameterType` constant as a Python-side name.
+fn parameter_type_name(ty: u8) -> &'static str {
+    match ty {
+        0 => "not_set",
+        1 => "bool",
+        2 => "integer",
+        3 => "double",
+        4 => "string",
+        5 => "byte_array",
+        6 => "bool_array",
+        7 => "integer_array",
+        8 => "double_array",
+        9 => "string_array",
+        _ => "unknown",
+    }
+}
+
+/// `values` as parameter values, in the dict's order.
+fn parameter_values(
+    values: &Bound<'_, PyDict>,
+) -> eyre::Result<Vec<(String, ros2_client::ParameterValue)>> {
+    values
+        .iter()
+        .map(|(name, value)| {
+            let name: String = name
+                .extract()
+                .map_err(|e| eyre!("parameter names must be str: {e}"))?;
+            let value = py_to_parameter_value(&value)
+                .wrap_err_with(|| format!("invalid value for parameter `{name}`"))?;
+            Ok((name, value))
+        })
+        .collect()
+}
+
+fn set_outcome(result: Result<(), String>) -> (bool, String) {
+    match result {
+        Ok(()) => (true, String::new()),
+        Err(reason) => (false, reason),
+    }
+}
+
 /// ROS2 service server. Create via [`Ros2Node::create_service_server`].
 ///
 /// warnings:
@@ -2350,7 +3505,7 @@ pub struct Ros2ServiceServer {
 }
 
 enum ServiceServerBackend {
-    Dds(Box<ros2_client::Server<BridgeServiceType>>),
+    Dds(Box<Watched<ros2_client::Server<BridgeMessage, BridgeMessage>>>),
     Zenoh(NodeServiceServer),
 }
 
@@ -2535,6 +3690,7 @@ pub fn create_dora_ros2_bridge_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Ros2Publisher>()?;
     m.add_class::<Ros2Subscription>()?;
     m.add_class::<Ros2ServiceClient>()?;
+    m.add_class::<Ros2ParameterClient>()?;
     m.add_class::<Ros2ServiceServer>()?;
     m.add_class::<Ros2ActionClient>()?;
     m.add_class::<Ros2ActionServer>()?;
@@ -2572,5 +3728,660 @@ mod transport_tests {
             std::mem::size_of::<Ros2NodeOptions>(),
             std::mem::size_of::<bool>()
         );
+    }
+}
+
+#[cfg(test)]
+mod zenoh_node_feature_tests {
+    use std::time::Duration;
+
+    use dora_ros2_bridge::transport::zenoh::keyexpr::{EntityKind, LivelinessKey};
+    use futures::FutureExt;
+
+    use super::{Ros2Context, Ros2NodeOptions, Ros2Transport};
+
+    /// Waits until the context's graph holds an entity of its own session
+    /// matching `predicate`. Another test process on this host can use the
+    /// same domain and node names, so other sessions' entities don't count.
+    fn wait_for_entity(
+        context: &Ros2Context,
+        predicate: impl Fn(&LivelinessKey) -> bool,
+    ) -> LivelinessKey {
+        let dora_ros2_bridge::transport::Context::Zenoh(zenoh) = &context.context else {
+            panic!("expected a Zenoh context");
+        };
+        let zid = zenoh.zid();
+        let found = async {
+            loop {
+                let snapshot = zenoh.graph.snapshot();
+                if let Some(entity) = snapshot
+                    .entities
+                    .iter()
+                    .find(|e| e.token.zid == zid && predicate(&e.token))
+                {
+                    return entity.token.clone();
+                }
+                zenoh
+                    .graph
+                    .wait_for_change(snapshot.generation)
+                    .await
+                    .expect("graph closed while waiting");
+            }
+        };
+        futures::executor::block_on(async {
+            futures::select! {
+                token = found.fuse() => token,
+                () = futures_timer::Delay::new(Duration::from_secs(10)).fuse() => {
+                    panic!("timed out waiting for the graph entity")
+                }
+            }
+        })
+    }
+
+    /// `rosout=True` gives a Zenoh node a `/rosout` publisher, as ros2-client
+    /// does on DDS, instead of failing.
+    #[test]
+    fn a_zenoh_node_with_rosout_declares_a_rosout_publisher() {
+        let context = Ros2Context::new(
+            Some(Vec::new()),
+            Some(Ros2Transport::zenoh("humble", None).unwrap()),
+            Some(71),
+        )
+        .unwrap();
+        let node = context
+            .new_node("rosout_test", "/", Ros2NodeOptions::new(Some(true)), None)
+            .unwrap();
+        // The node keeps the publisher, so it stays in the graph.
+        assert!(node._rosout.is_some());
+
+        let token = wait_for_entity(&context, |token| {
+            token.kind == EntityKind::Publisher
+                && token
+                    .topic
+                    .as_ref()
+                    .is_some_and(|topic| topic.name == "/rosout")
+        });
+        assert_eq!(token.node_name, "rosout_test");
+        let topic = token.topic.unwrap();
+        assert_eq!(topic.type_name, "rcl_interfaces::msg::dds_::Log_");
+        // rcl's `rosout` QoS: reliable, transient local, keep last 1000.
+        assert_eq!(topic.qos, ":1:,1000:,:,:,,");
+
+        let quiet = context
+            .new_node("quiet_test", "/", Ros2NodeOptions::new(Some(false)), None)
+            .unwrap();
+        assert!(quiet._rosout.is_none());
+    }
+
+    /// `parameters=` works on a Zenoh node, as on DDS: the declared values
+    /// are read back and set through the Python API, and a set that changes a
+    /// declared type is rejected.
+    #[test]
+    fn a_zenoh_node_serves_its_declared_parameters() {
+        use pyo3::IntoPyObject;
+        use pyo3::types::{PyDict, PyDictMethods};
+        let context = Ros2Context::new(
+            Some(Vec::new()),
+            Some(Ros2Transport::zenoh("humble", None).unwrap()),
+            Some(74),
+        )
+        .unwrap();
+        pyo3::Python::attach(|py| {
+            let parameters = PyDict::new(py);
+            parameters.set_item("speed", 1.5).unwrap();
+            let node = context
+                .new_node(
+                    "param_test",
+                    "/",
+                    Ros2NodeOptions::new(Some(false)),
+                    Some(parameters),
+                )
+                .unwrap();
+
+            assert!(node.has_parameter("speed"));
+            let speed: f64 = node
+                .get_parameter(py, "speed")
+                .unwrap()
+                .extract(py)
+                .unwrap();
+            assert_eq!(speed, 1.5);
+            node.set_parameter("speed", 2.5_f64.into_pyobject(py).unwrap().into_any())
+                .unwrap();
+            let speed: f64 = node
+                .get_parameter(py, "speed")
+                .unwrap()
+                .extract(py)
+                .unwrap();
+            assert_eq!(speed, 2.5);
+            assert!(
+                node.set_parameter("speed", "fast".into_pyobject(py).unwrap().into_any())
+                    .is_err()
+            );
+            let mut names = node.list_parameters();
+            names.sort();
+            assert_eq!(names, ["speed", "use_sim_time"]);
+        });
+    }
+
+    /// Only a Zenoh node that declares parameters gets the parameter services
+    /// and `/parameter_events`. A node without them stays as it was before
+    /// Zenoh parameters existed.
+    #[test]
+    fn only_a_zenoh_node_with_parameters_serves_them() {
+        use pyo3::IntoPyObject;
+        use pyo3::types::{PyDict, PyDictMethods};
+        let context = Ros2Context::new(
+            Some(Vec::new()),
+            Some(Ros2Transport::zenoh("humble", None).unwrap()),
+            Some(77),
+        )
+        .unwrap();
+        let dora_ros2_bridge::transport::Context::Zenoh(zenoh) = &context.context else {
+            panic!("expected a Zenoh context");
+        };
+        // Local tokens update the graph synchronously, so the snapshot
+        // already holds everything `new_node` declared. Only this session's
+        // entities count: another test process on this host can use the same
+        // domain and node names.
+        let zid = zenoh.zid();
+        let entities = |node_name: &str| -> Vec<(EntityKind, String)> {
+            let mut entities: Vec<_> = zenoh
+                .graph
+                .snapshot()
+                .entities
+                .iter()
+                .filter(|e| {
+                    e.token.zid == zid
+                        && e.token.node_name == node_name
+                        && e.token.kind != EntityKind::Node
+                })
+                .map(|e| (e.token.kind, e.token.topic.as_ref().unwrap().name.clone()))
+                .collect();
+            entities.sort_by(|a, b| a.1.cmp(&b.1));
+            entities
+        };
+        pyo3::Python::attach(|py| {
+            let parameters = PyDict::new(py);
+            parameters.set_item("speed", 1.5).unwrap();
+            let _with = context
+                .new_node(
+                    "with_parameters",
+                    "/",
+                    Ros2NodeOptions::new(Some(false)),
+                    Some(parameters),
+                )
+                .unwrap();
+            let service = |name: &str| (EntityKind::Service, format!("/with_parameters/{name}"));
+            assert_eq!(
+                entities("with_parameters"),
+                [
+                    (EntityKind::Publisher, "/parameter_events".to_owned()),
+                    service("describe_parameters"),
+                    service("get_parameter_types"),
+                    service("get_parameters"),
+                    service("list_parameters"),
+                    service("set_parameters"),
+                    service("set_parameters_atomically"),
+                ]
+            );
+
+            for (name, parameters) in [("no_parameters", None), ("empty", Some(PyDict::new(py)))] {
+                let node = context
+                    .new_node(name, "/", Ros2NodeOptions::new(Some(false)), parameters)
+                    .unwrap();
+                assert!(node.parameters.is_none());
+                assert_eq!(entities(name), []);
+                assert!(node.list_parameters().is_empty());
+                assert!(!node.has_parameter("use_sim_time"));
+                // Not even `use_sim_time`, which `parameters=` can't declare,
+                // so the error mustn't send the user there for it.
+                for error in [
+                    node.get_parameter(py, "use_sim_time").unwrap_err(),
+                    node.set_parameter(
+                        "use_sim_time",
+                        true.into_pyobject(py).unwrap().to_owned().into_any(),
+                    )
+                    .unwrap_err(),
+                ] {
+                    assert_eq!(
+                        format!("{error:#}"),
+                        "this Zenoh node has no ROS2 parameters (not even `use_sim_time`): on \
+                         Zenoh, only a node created with at least one parameter in \
+                         `parameters=` has them"
+                    );
+                }
+            }
+        });
+    }
+
+    /// If the `rcl_interfaces/msg/Log` type can't be resolved, `new_node`
+    /// fails with an error naming `rosout=True` and declares nothing, so no
+    /// half-built node shows up in the ROS graph.
+    #[test]
+    fn a_rosout_type_failure_declares_no_node() {
+        if std::env::var_os("AMENT_PREFIX_PATH").is_some() {
+            eprintln!("skipped: AMENT_PREFIX_PATH is set, so rep2016 can resolve the type");
+            return;
+        }
+        let context = Ros2Context::new(
+            Some(Vec::new()),
+            Some(Ros2Transport::zenoh("rep2016", None).unwrap()),
+            Some(72),
+        )
+        .unwrap();
+        let dora_ros2_bridge::transport::Context::Zenoh(zenoh) = &context.context else {
+            panic!("expected a Zenoh context");
+        };
+        // Local tokens update the graph synchronously: a node declared and
+        // dropped inside `new_node` would bump the generation twice.
+        let before = zenoh.graph.snapshot().generation;
+
+        let Err(error) =
+            context.new_node("ghost_test", "/", Ros2NodeOptions::new(Some(true)), None)
+        else {
+            panic!("expected `new_node` to fail without the Log type description");
+        };
+
+        assert!(format!("{error:#}").contains("rosout=True"), "{error:#}");
+        assert_eq!(zenoh.graph.snapshot().generation, before);
+    }
+
+    /// Without the `rcl_interfaces` types, a node that declares parameters
+    /// fails before anything is declared, and a node without parameters still
+    /// starts, without a warning.
+    #[test]
+    fn missing_parameter_types_fail_only_a_node_with_parameters() {
+        use pyo3::types::{PyDict, PyDictMethods};
+        if std::env::var_os("AMENT_PREFIX_PATH").is_some() {
+            eprintln!("skipped: AMENT_PREFIX_PATH is set, so rep2016 can resolve the types");
+            return;
+        }
+        let context = Ros2Context::new(
+            Some(Vec::new()),
+            Some(Ros2Transport::zenoh("rep2016", None).unwrap()),
+            Some(75),
+        )
+        .unwrap();
+        let dora_ros2_bridge::transport::Context::Zenoh(zenoh) = &context.context else {
+            panic!("expected a Zenoh context");
+        };
+        pyo3::Python::attach(|py| {
+            let parameters = PyDict::new(py);
+            parameters.set_item("speed", 1.5).unwrap();
+            let before = zenoh.graph.snapshot().generation;
+            let Err(error) = context.new_node(
+                "with_parameters",
+                "/",
+                Ros2NodeOptions::new(Some(false)),
+                Some(parameters),
+            ) else {
+                panic!("expected `new_node` to fail without the rcl_interfaces types");
+            };
+            assert_eq!(
+                format!("{error:#}"),
+                "ROS2 parameters on Zenoh need the `rcl_interfaces` types: type description \
+                 for rcl_interfaces/srv/GetParameters was not found"
+            );
+            assert_eq!(zenoh.graph.snapshot().generation, before);
+
+            // A node without parameters doesn't need the types, so it starts
+            // as before, without a warning: an `error` filter for warnings
+            // naming it doesn't fail it. (Python's filters are process-wide
+            // and other tests warn in parallel, hence the narrow filter.)
+            let warnings = PyDict::new(py);
+            py.run(
+                c"import warnings\n\
+                  recorder = warnings.catch_warnings()\n\
+                  recorder.__enter__()\n\
+                  warnings.filterwarnings('error', message='.*without_parameters')",
+                Some(&warnings),
+                None,
+            )
+            .unwrap();
+            let node = context.new_node(
+                "without_parameters",
+                "/",
+                Ros2NodeOptions::new(Some(false)),
+                None,
+            );
+            py.run(
+                c"recorder.__exit__(None, None, None)",
+                Some(&warnings),
+                None,
+            )
+            .unwrap();
+            let node = node.unwrap_or_else(|error| panic!("`new_node` failed: {error:#}"));
+            assert!(node.parameters.is_none());
+        });
+    }
+
+    /// `/a//b` is a valid ros2-client namespace but no valid Zenoh key, so the
+    /// parameter services can't be declared under it. A node with parameters
+    /// fails; a node without them still starts.
+    #[test]
+    fn undeclarable_parameter_services_fail_only_a_node_with_parameters() {
+        use pyo3::types::{PyDict, PyDictMethods};
+        let context = Ros2Context::new(
+            Some(Vec::new()),
+            Some(Ros2Transport::zenoh("humble", None).unwrap()),
+            Some(76),
+        )
+        .unwrap();
+        pyo3::Python::attach(|py| {
+            let parameters = PyDict::new(py);
+            parameters.set_item("speed", 1.5).unwrap();
+            let Err(error) = context.new_node(
+                "with_parameters",
+                "/a//b",
+                Ros2NodeOptions::new(Some(false)),
+                Some(parameters),
+            ) else {
+                panic!("expected `new_node` to fail for the `/a//b` namespace");
+            };
+            assert_eq!(
+                format!("{error:#}"),
+                "failed to serve the ROS2 parameter services: invalid Zenoh key for \
+                 `/a//b/with_parameters/get_parameters`: invalid rmw_zenoh key expression"
+            );
+
+            // A node without parameters declares no services, so it starts
+            // as before.
+            let node = context
+                .new_node(
+                    "without_parameters",
+                    "/a//b",
+                    Ros2NodeOptions::new(Some(false)),
+                    None,
+                )
+                .unwrap();
+            assert!(node.parameters.is_none());
+        });
+    }
+
+    /// `set_parameter` releases the GIL while it waits: here it waits ~1 s for
+    /// another set, held up by a slow validator, to publish first, and a
+    /// Python thread keeps running meanwhile.
+    #[test]
+    fn set_parameter_lets_other_python_threads_run() {
+        use dora_ros2_bridge::ros2_client::{NodeName, ParameterValue};
+        use dora_ros2_bridge::transport::zenoh::{
+            compatibility::TypeDescriptionResolver,
+            parameters::{ParameterServer, ParameterTypes},
+        };
+        use pyo3::IntoPyObject;
+        use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods};
+        let context = Ros2Context::new(
+            Some(Vec::new()),
+            Some(Ros2Transport::zenoh("humble", None).unwrap()),
+            Some(78),
+        )
+        .unwrap();
+        pyo3::Python::attach(|py| {
+            let parameters = PyDict::new(py);
+            parameters.set_item("speed", 1.0).unwrap();
+            let mut node = context
+                .new_node(
+                    "gil_test",
+                    "/",
+                    Ros2NodeOptions::new(Some(false)),
+                    Some(parameters),
+                )
+                .unwrap();
+            // The same node, but with a validator that makes setting `slow`
+            // take a second while it holds the event order.
+            node.parameters = None;
+            let dora_ros2_bridge::transport::Node::Zenoh(zenoh_node) = &node.node else {
+                panic!("expected a Zenoh node");
+            };
+            let types = ParameterTypes::resolve(
+                dora_message::descriptor::RmwZenohCompatibility::Humble,
+                &TypeDescriptionResolver::from_ament_prefix_path(),
+            )
+            .unwrap();
+            node.parameters = Some(
+                futures::executor::block_on(ParameterServer::declare(
+                    zenoh_node,
+                    &NodeName::new("/", "gil_test").unwrap(),
+                    &types,
+                    vec![
+                        ("speed".into(), ParameterValue::Double(1.0)),
+                        ("slow".into(), ParameterValue::Double(1.0)),
+                    ],
+                    Some(Box::new(|name: &str, _: &ParameterValue| {
+                        if name == "slow" {
+                            std::thread::sleep(Duration::from_secs(1));
+                        }
+                        Ok(())
+                    })),
+                ))
+                .unwrap(),
+            );
+            let globals = PyDict::new(py);
+            py.run(
+                c"import threading, time\n\
+                  ticks = [0]\n\
+                  stop = threading.Event()\n\
+                  def tick():\n    \
+                      while not stop.wait(0.01):\n        \
+                          ticks[0] += 1\n\
+                  thread = threading.Thread(target=tick)\n\
+                  thread.start()",
+                Some(&globals),
+                None,
+            )
+            .unwrap();
+            let ticks = || -> usize {
+                py.eval(c"ticks[0]", Some(&globals), None)
+                    .unwrap()
+                    .extract()
+                    .unwrap()
+            };
+            let server = node.parameters.as_ref().unwrap();
+            let during = std::thread::scope(|scope| {
+                let slow = scope.spawn(|| {
+                    futures::executor::block_on(server.set("slow", ParameterValue::Double(2.0)))
+                });
+                // Let the slow set start first.
+                py.detach(|| std::thread::sleep(Duration::from_millis(200)));
+                let before = ticks();
+                node.set_parameter("speed", 3.0_f64.into_pyobject(py).unwrap().into_any())
+                    .unwrap();
+                let during = ticks() - before;
+                slow.join().unwrap().unwrap();
+                during
+            });
+            py.run(c"stop.set()", Some(&globals), None).unwrap();
+            py.detach(|| std::thread::sleep(Duration::from_millis(50)));
+            py.run(c"thread.join()", Some(&globals), None).unwrap();
+            // ~80 ticks when the GIL is free, ~1 when `set_parameter` holds it.
+            assert!(during >= 10, "the Python thread ticked {during} times");
+        });
+    }
+}
+
+#[cfg(test)]
+mod dds_action_status_tests {
+    use super::*;
+    use ::dora_ros2_bridge::rustdds::policy::{Durability, Reliability};
+
+    /// A domain no other test in this crate uses.
+    const DOMAIN_ID: u16 = 92;
+
+    /// A DDS node that knows the action `status_test_msgs/Count`.
+    fn dds_test_node(node_name: &str) -> (Ros2Context, Ros2Node) {
+        let packages = std::env::temp_dir().join(format!(
+            "dora-dds-status-{node_name}-{}",
+            std::process::id()
+        ));
+        let package = packages.join("status_test_msgs");
+        std::fs::create_dir_all(package.join("action")).unwrap();
+        std::fs::write(
+            package.join("package.xml"),
+            "<package><name>status_test_msgs</name></package>",
+        )
+        .unwrap();
+        std::fs::write(
+            package.join("action/Count.action"),
+            "int32 goal\n---\nint32 result\n---\nint32 feedback\n",
+        )
+        .unwrap();
+        let context = Ros2Context::new(
+            Some(vec![packages.clone()]),
+            Some(Ros2Transport::dds()),
+            Some(DOMAIN_ID),
+        );
+        std::fs::remove_dir_all(&packages).unwrap();
+        let context = context.unwrap();
+        let node = context
+            .new_node(node_name, "/", Ros2NodeOptions::new(Some(false)), None)
+            .unwrap();
+        (context, node)
+    }
+
+    /// The QoS with which `observer` discovers the status writer of the
+    /// action `name`.
+    fn status_writer_qos(
+        observer: &rustdds::DomainParticipant,
+        name: &str,
+    ) -> rustdds::QosPolicies {
+        let topic = format!("rt{name}/_action/status");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let found = observer
+                .discovered_writers()
+                .into_iter()
+                .find(|w| w.publication_topic_data.topic_name == topic);
+            if let Some(writer) = found {
+                return writer.publication_topic_data.qos();
+            }
+            assert!(Instant::now() < deadline, "{topic} was never discovered");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// rcl action clients subscribe to the status topic transient-local, so a
+    /// volatile status writer never matches them (#4214).
+    #[test]
+    fn a_dds_action_server_publishes_its_status_transient_local() {
+        let name = format!("/status_server_{}", std::process::id());
+        let (_context, mut node) = dds_test_node("status_server");
+        let _server = node
+            .create_action_server(
+                &name,
+                "status_test_msgs/Count".into(),
+                // Reliable and, by default, volatile.
+                qos::Ros2QosPolicies::new(None, None, Some(true), None, None, None, None),
+            )
+            .unwrap();
+        let observer = rustdds::DomainParticipant::new(DOMAIN_ID).unwrap();
+        let qos = status_writer_qos(&observer, &name);
+        assert_eq!(qos.durability(), Some(Durability::TransientLocal));
+        assert!(
+            matches!(qos.reliability(), Some(Reliability::Reliable { .. })),
+            "{qos:?}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod parameter_client_tests {
+    use super::*;
+
+    /// One Python node tunes another's parameters through
+    /// `create_parameter_client` (#4297), on Zenoh.
+    #[test]
+    fn a_python_node_reads_and_sets_another_nodes_parameters() {
+        use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods, PyList};
+        let context = Ros2Context::new(
+            Some(Vec::new()),
+            Some(Ros2Transport::zenoh("humble", None).unwrap()),
+            Some(79),
+        )
+        .unwrap();
+        pyo3::Python::attach(|py| {
+            let parameters = PyDict::new(py);
+            parameters.set_item("speed", 1.5).unwrap();
+            parameters.set_item("gains", vec![1.0, 2.0]).unwrap();
+            let _host = context
+                .new_node(
+                    "arm",
+                    "/robot",
+                    Ros2NodeOptions::new(Some(false)),
+                    Some(parameters),
+                )
+                .unwrap();
+            let mut tuner = context
+                .new_node("tuner", "/tools", Ros2NodeOptions::new(Some(false)), None)
+                .unwrap();
+            let client = tuner
+                .create_parameter_client(py, "/robot/arm", Some(10.0))
+                .unwrap();
+            assert_eq!(client.target(), "/robot/arm");
+
+            let names = |names: &[&str]| {
+                PyList::new(py, names)
+                    .unwrap()
+                    .extract::<Vec<String>>()
+                    .unwrap()
+            };
+            let values = client.get(py, names(&["speed", "missing"]), None).unwrap();
+            let values = values.bind(py);
+            assert_eq!(
+                values
+                    .get_item("speed")
+                    .unwrap()
+                    .unwrap()
+                    .extract::<f64>()
+                    .unwrap(),
+                1.5
+            );
+            assert!(values.get_item("missing").unwrap().unwrap().is_none());
+
+            let types = client
+                .get_types(py, names(&["speed", "gains"]), None)
+                .unwrap();
+            assert_eq!(types["speed"], "double");
+            assert_eq!(types["gains"], "double_array");
+
+            let mut listed = client.list(py, None, 0, None).unwrap();
+            listed.sort();
+            assert_eq!(listed, ["gains", "speed", "use_sim_time"]);
+
+            let described = client.describe(py, names(&["speed"]), None).unwrap();
+            let speed = described.bind(py).get_item("speed").unwrap().unwrap();
+            assert_eq!(
+                speed.get_item("type").unwrap().extract::<String>().unwrap(),
+                "double"
+            );
+
+            let update = PyDict::new(py);
+            update.set_item("speed", 2.0).unwrap();
+            update.set_item("gains", "not a list").unwrap();
+            let results = client.set(update, None).unwrap();
+            assert_eq!(results[0], (true, String::new()));
+            assert!(!results[1].0, "{results:?}");
+
+            let change = client
+                .next_event(py, Some(10.0))
+                .unwrap()
+                .expect("a parameter event within 10 s");
+            let changed = change.bind(py).get_item("changed").unwrap().unwrap();
+            assert_eq!(
+                changed.get_item("speed").unwrap().extract::<f64>().unwrap(),
+                2.0
+            );
+
+            let atomic = PyDict::new(py);
+            atomic.set_item("speed", 3.0).unwrap();
+            assert_eq!(
+                client.set_atomically(atomic, None).unwrap(),
+                (true, String::new())
+            );
+            // Nothing else changes: the wait ends empty-handed at its timeout.
+            assert!(client.next_event(py, Some(10.0)).unwrap().is_some());
+            let started = std::time::Instant::now();
+            assert!(client.next_event(py, Some(0.2)).unwrap().is_none());
+            assert!(started.elapsed() < Duration::from_secs(2));
+        });
     }
 }

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import warnings
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeAlias
 
 # The module `import mistralai.agents.testing` loads, so `agents.testing` is one object both ways. Not
 # `from mistralai.agents import testing`: that form first calls the package's lazy `__getattr__`,
@@ -30,6 +30,8 @@ from mistralai.vibe.harness.app_server.session.local_record import (
 from mistralai.vibe.harness.core.protocol import TokenUsage
 from mistralai.vibe.harness.runtime.capabilities import (
     PostAgentTurnHookAccept,
+    PostAgentTurnHookReject,
+    PostAgentTurnHookRetry,
     PostLlmCallHookAccept,
     PostLlmCallHookReject,
     PostLlmCallHookRetry,
@@ -90,7 +92,9 @@ from mistralai.vibe_agents.sdk.authoring.errors import (
     SessionBusyError,
     SessionConfigMismatchError,
     SessionIdempotencyConflictError,
+    SessionInstructionsRejectedError,
     SessionInUseError,
+    SessionMessageRejectedError,
     SessionNotFoundError,
     SessionStartupTimeoutError,
     SessionTerminatedError,
@@ -156,6 +160,7 @@ from mistralai.vibe_agents.sdk.client.events import (
     Notice,
     SessionUpdated,
     TextDelta,
+    ToolCallArgumentsDelta,
     TurnEnded,
     TurnStarted,
     TurnUpdated,
@@ -197,7 +202,38 @@ from mistralai.vibe_agents.sdk.transport.client_tools import ClientToolAnswers, 
 from mistralai.vibe_agents.sdk.transport.remote import RemoteSessionConflictError as _RemoteSessionConflictError
 from mistralai.vibe_agents.sdk.transport.results import ToolCall
 from mistralai.vibe_agents.sdk.transport.session_journal import JsonFileSessionJournal as _JsonFileSessionJournal
-from mistralai.vibe_agents.session_workflow import SessionAgentCustomization, SubagentPolicy
+from mistralai.vibe_agents.session_workflow import (
+    AgentSettings,
+    AgentSettingsPatch,
+    AllConnectorsSettings,
+    AllRegistrySkillsSettings,
+    BashkitSandboxSettings,
+    BashTimeout,
+    BuiltinsSettingsPatch,
+    ConnectorSettings,
+    HeaderBindingSettings,
+    LocalSkillBundleSettings,
+    MistralSandboxSettings,
+    NoSandboxSettings,
+    RegistrySkillSettings,
+    RemoteMCPSettings,
+    SandboxHeaderBindingSettings,
+    SandboxSettings,
+    SandboxSettingsPatch,
+    SessionAgentCustomization,
+    SessionAgentSettingsPatch,
+    SessionGitProviderIntegration,
+    SessionGitResource,
+    SessionHeaderBindingSettings,
+    SessionMistralApiBinding,
+    SessionSandboxSettingsPatch,
+    SessionWorkspaceHeaderBindings,
+    SubagentPolicy,
+    UnknownConnectorSettings,
+    UnknownHeaderBindingSettings,
+    UnknownSandboxSettings,
+    UnknownSkillSettings,
+)
 from mistralai.workflows.plugins.mistralai.connectors import decorator as connector_decorator
 
 CallbackContext = assemble.CallbackContext
@@ -229,28 +265,31 @@ class _ParentSandbox(NoSandbox):
 class hook:
     """What a hook gets at each point and returns: continue, or replace the input or output.
 
-    A hook that continues unchanged returns ``None``; one that stops returns ``agents.skip``,
-    ``agents.retry`` or ``agents.reject``.
+    A hook that continues unchanged returns ``None``; one that stops returns ``agents.skip(reason)``,
+    ``agents.retry(feedback)`` or ``agents.reject(reason)``, each with a string. A result that replaces
+    content takes content blocks, such as ``agents.TextContentBlock(text="...")``.
     """
 
-    PreAgentTurn = _hooks.PreAgentTurn
-    PreLlmCall = _hooks.PreLlmCall
-    PostLlmCall = _hooks.PostLlmCall
-    PostAgentTurn = _hooks.PostAgentTurn
-    PreToolCall = PreToolCall
-    PostToolCall = PostToolCall
-    ReplaceAssistantContent = ReplaceAssistantContent
-    PreAgentTurnHookContinue = PreAgentTurnHookContinue
-    PreAgentTurnHookSkip = PreAgentTurnHookSkip
-    PreLlmCallHookContinue = PreLlmCallHookContinue
-    PreLlmCallHookSkip = PreLlmCallHookSkip
-    PostLlmCallHookAccept = PostLlmCallHookAccept
-    PostLlmCallHookRetry = PostLlmCallHookRetry
-    PostLlmCallHookReject = PostLlmCallHookReject
-    PreToolCallHookContinue = PreToolCallHookContinue
-    PreToolCallHookSkip = PreToolCallHookSkip
-    PostToolCallHookContinue = _hooks.PostToolCallHookContinue
-    PostAgentTurnHookAccept = PostAgentTurnHookAccept
+    PreAgentTurn: TypeAlias = _hooks.PreAgentTurn
+    PreLlmCall: TypeAlias = _hooks.PreLlmCall
+    PostLlmCall: TypeAlias = _hooks.PostLlmCall
+    PostAgentTurn: TypeAlias = _hooks.PostAgentTurn
+    PreToolCall: TypeAlias = PreToolCall
+    PostToolCall: TypeAlias = PostToolCall
+    ReplaceAssistantContent: TypeAlias = ReplaceAssistantContent
+    PreAgentTurnHookContinue: TypeAlias = PreAgentTurnHookContinue
+    PreAgentTurnHookSkip: TypeAlias = PreAgentTurnHookSkip
+    PreLlmCallHookContinue: TypeAlias = PreLlmCallHookContinue
+    PreLlmCallHookSkip: TypeAlias = PreLlmCallHookSkip
+    PostLlmCallHookAccept: TypeAlias = PostLlmCallHookAccept
+    PostLlmCallHookRetry: TypeAlias = PostLlmCallHookRetry
+    PostLlmCallHookReject: TypeAlias = PostLlmCallHookReject
+    PreToolCallHookContinue: TypeAlias = PreToolCallHookContinue
+    PreToolCallHookSkip: TypeAlias = PreToolCallHookSkip
+    PostToolCallHookContinue: TypeAlias = _hooks.PostToolCallHookContinue
+    PostAgentTurnHookAccept: TypeAlias = PostAgentTurnHookAccept
+    PostAgentTurnHookRetry: TypeAlias = PostAgentTurnHookRetry
+    PostAgentTurnHookReject: TypeAlias = PostAgentTurnHookReject
 
 
 now = sdk_determinism.now
@@ -430,6 +469,7 @@ __all__ = [
     "ApprovalHandler",
     "ApprovalRequest",
     "ApprovalTool",
+    "BashTimeout",
     "BashkitSandbox",
     "Blocked",
     "Builtins",
@@ -516,12 +556,37 @@ __all__ = [
     "SdkError",
     "Session",
     "SessionAgentCustomization",
+    "SessionAgentSettingsPatch",
+    "SessionSandboxSettingsPatch",
+    "AgentSettings",
+    "AgentSettingsPatch",
+    "AllConnectorsSettings",
+    "AllRegistrySkillsSettings",
+    "BashkitSandboxSettings",
+    "BuiltinsSettingsPatch",
+    "ConnectorSettings",
+    "LocalSkillBundleSettings",
+    "MistralSandboxSettings",
+    "NoSandboxSettings",
+    "RegistrySkillSettings",
+    "RemoteMCPSettings",
+    "SandboxHeaderBindingSettings",
+    "HeaderBindingSettings",
+    "SessionHeaderBindingSettings",
+    "SandboxSettings",
+    "SandboxSettingsPatch",
+    "SessionGitProviderIntegration",
+    "SessionGitResource",
+    "SessionMistralApiBinding",
+    "SessionWorkspaceHeaderBindings",
     "SessionBusyError",
     "SessionConfigMismatchError",
     "SessionIdempotencyConflictError",
     "SessionInUseError",
     "SessionInfo",
     "SessionInput",
+    "SessionInstructionsRejectedError",
+    "SessionMessageRejectedError",
     "SessionNotFoundError",
     "SessionStartupTimeoutError",
     "SessionTerminatedError",
@@ -536,6 +601,10 @@ __all__ = [
     "CancelledTermination",
     "FailedTermination",
     "UnknownOutcome",
+    "UnknownConnectorSettings",
+    "UnknownHeaderBindingSettings",
+    "UnknownSandboxSettings",
+    "UnknownSkillSettings",
     "UnknownTermination",
     "UnknownValue",
     "TextContentBlock",
@@ -543,6 +612,7 @@ __all__ = [
     "TokenUsage",
     "ToolAnnotations",
     "ToolCall",
+    "ToolCallArgumentsDelta",
     "ToolCallEntry",
     "ToolCallbackContext",
     "ToolDefinition",

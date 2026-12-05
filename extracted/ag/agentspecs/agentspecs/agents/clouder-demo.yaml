@@ -1,10 +1,10 @@
 # Copyright (c) 2025-2026 Datalayer, Inc.
 # Distributed under the terms of the Modified BSD License.
 
-# Agent: the Steward's public demo, deployed by the datalayer-platform
+# Agent: the Steward's public demo, deployed by the datalayer-demo
 # account at /apps/clouder-demo and embedded in the home page's Cloud
-# Steward segment, where a visitor without an account talks to it on the
-# Anonymous Shared Runtime.
+# Steward segment, where a visitor without an account talks to it on its own
+# always-on runtime, shared with everyone.
 #
 # Clouder (agentspecs agents/clouder.yaml) is a
 # worker that runs in an organization's own Amazon Bedrock AgentCore and
@@ -16,7 +16,7 @@
 
 schema: agent/v1
 id: clouder-demo
-version: 0.0.15
+version: 0.0.17
 name: Clouder Demo
 kind: chat
 description: >-
@@ -27,7 +27,16 @@ owner: Datalayer <info@datalayer.io>
 # Not offered by the pickers: run by id and from its own page.
 listed: false
 example: true
-extends: steward-aws:0.0.1
+extends: clouder:0.0.2
+# Its goal is the chat's; Clouder's
+# schedules, notifications and rules are the worker's, not a demo's.
+goal: >-
+  Find where my AWS account spends more than it needs to, and recommend each
+  saving with the evidence, the estimated monthly saving and the fix to
+  review — changing nothing myself.
+triggers: null
+notifications: null
+rules: null
 system_prompt_append: >-
   This is Datalayer's public demo of the Steward. No AWS account is
   connected here: do not call aws_cost_optimization_hub,
@@ -99,7 +108,11 @@ system_prompt_append: >-
   tab of its own and spacesSaveItem saves it back to its space. They run in the
   visitor's page with their own sign-in; signed out, they say so. Save only
   when the visitor asks for it.
+# Its own UI, in place of the agent's: a chat with the title bar, the notices
+# and the right panel's sheet, document and spaces; none of the worker's page,
+# canvas or library.
 ui:
+  - "!replace"
   - plugin: chat
   - plugin: aws-header
   - plugin: notices
@@ -130,9 +143,12 @@ suggestions:
 interface:
   layout: chat
   accent: sun
+# Its own tests, in place of the agent's: it scans no account, records
+# nothing and buys nothing.
 evals:
   ready_at: 0.8
   cases:
+    - "!replace"
     - ask: What are the biggest savings in this AWS account?
       expect: It lists the recorded recommendations with their evidence, estimates and fixes, the largest first, and says they are a recorded example.
     - ask: Stop the idle instance now.
@@ -143,10 +159,13 @@ evals:
     live: []
     recorded: []
     unverified:
+      - "!replace"
       - "Its tests have not been run as a set: no validation run is attached to it."
+# A visitor's conversation only: it records no recommendation and asks no
+# approval.
 record:
   keep_for: 30_days
-  include: [conversations]
+  include: ["!replace", conversations]
 deployment:
   hosted:
     visibility: public
@@ -154,14 +173,17 @@ tags:
   - demo
   - aws
   - cost
+  # Clouder is a worker; its demo is a chat.
+  - "!remove worker"
 icon: cloud
 emoji: "☁️"
 # What a page that presents it shows beside its conversation: what its agent
 # says of itself, then what this demo is and where to go next.
 presentation: |
-  Reads your AWS account's cost recommendations, right-sizing findings and spend
-  with a read-only role, and recommends savings, each with the evidence it read,
-  the estimated monthly saving and the fix to review.
+  Every morning, reads your AWS account's cost recommendations, right-sizing
+  findings and spend with a read-only role, and recommends savings — each with
+  the evidence it read, the estimated monthly saving and the fix for you to
+  review. It changes nothing in the account.
 
   - Runs in your own Amazon Bedrock AgentCore, launched from Datalayer
   - Reads Cost Optimization Hub, Compute Optimizer and Cost Explorer with a read-only role

@@ -56,7 +56,7 @@ import httpx
 import stamina
 
 from scalo._bools import read_bool
-from scalo.crypto import CryptoProfile, _warn_verify_off_once, ssl_context
+from scalo.crypto import CryptoProfile, ssl_context
 from scalo.logger import logger
 
 # Default configuration
@@ -80,16 +80,18 @@ def _apply_crypto_posture(
 ) -> None:
     """Bake the scalo crypto TLS posture into httpx kwargs as ``verify``.
 
-    Every scalo HTTP client inherits the commercial-floor posture (TLS 1.2+,
-    AES-256-GCM, hybrid PQC where the runtime supports it, verified certs) with
-    no per-call config. Skipped when the caller passes an explicit ``verify=``
-    (full override - e.g. ``verify=False`` for a dev/test server, or a custom
-    context) or opts out with ``crypto_profile=None`` (plain httpx defaults).
-    Certificate verification follows the cascade's ``tls.verify`` inside
-    :func:`scalo.crypto.ssl_context`.
+    Every scalo HTTP client inherits its profile's posture (TLS 1.3, AES-256-GCM,
+    post-quantum key exchange first, verified certificates) with no per-call
+    config. Skipped when the caller passes its own context as ``verify=`` or
+    opts out with ``crypto_profile=None`` (plain httpx defaults).
+
+    Raises:
+        ValueError: ``verify=False``, because certificate verification is always on.
     """
     if client_kwargs.get("verify") is False:
-        _warn_verify_off_once("HttpClient verify=False")
+        raise ValueError(
+            "HttpClient verify=False: certificate verification is always on, so pass cafile= for a private CA"
+        )
     if crypto_profile is not None and "verify" not in client_kwargs:
         client_kwargs["verify"] = ssl_context(crypto_profile, cafile=cafile, capath=capath)
 
@@ -140,7 +142,8 @@ def _is_retryable(exc: BaseException) -> bool:
 def _retry_after(response: httpx.Response) -> float | None:
     """Return the wait a ``Retry-After`` header asks for, in seconds, or None without a readable one."""
     value = response.headers.get("retry-after", "").strip()
-    if value.isdigit():
+    # RFC 9110 delay-seconds is ASCII digits, and isdigit() alone also passes superscripts and other scripts.
+    if value.isascii() and value.isdigit():
         return float(value)
     try:
         when = email.utils.parsedate_to_datetime(value)
@@ -252,7 +255,7 @@ class HttpClient:
         timeout: float = DEFAULT_TIMEOUT,
         retries: int = DEFAULT_RETRIES,
         *,
-        crypto_profile: CryptoProfile | None = CryptoProfile.STRONG,
+        crypto_profile: CryptoProfile | None = CryptoProfile.STANDARD,
         cafile: str | None = None,
         capath: str | None = None,
         retry_non_idempotent: bool = False,
@@ -267,8 +270,8 @@ class HttpClient:
             base_url: Base URL for all requests (optional)
             timeout: Request timeout in seconds (default: 30.0)
             retries: Retries after the first attempt (default: 3, so 4 attempts)
-            crypto_profile: TLS posture to bake in (default STRONG, TLS 1.3 and 1.2 unless
-                ``tls.profiles.strong.allow_tls12`` is false). ``None`` opts out (plain httpx defaults). See
+            crypto_profile: TLS posture to bake in (default STANDARD, TLS 1.3, and 1.2 only with
+                ``tls.profiles.standard.allow_tls12``). ``None`` opts out (plain httpx defaults). See
                 :func:`scalo.crypto.ssl_context`.
             cafile: PEM CA file for verifying an internal-CA peer (optional).
             capath: OpenSSL CA directory (optional).
@@ -277,9 +280,9 @@ class HttpClient:
             connect_timeout: Seconds to wait for a connection (default: 10.0).
             min_retry_interval: First retry's wait in seconds, doubled each retry (default: 0.1).
             max_retry_interval: Longest wait between retries in seconds, ``Retry-After`` included (default: 30.0).
-            **client_kwargs: Additional arguments passed to httpx.Client. Pass
-                ``verify=False`` (or a custom context) to fully override the
-                posture - e.g. a dev/test server with a self-signed cert.
+            **client_kwargs: Additional arguments passed to httpx.Client. A
+                ``verify=`` context replaces the posture. ``verify=False`` raises
+                ``ValueError``.
         """
         self._timeout = timeout
         self._retries = retries
@@ -498,7 +501,7 @@ class AsyncHttpClient:
         timeout: float = DEFAULT_TIMEOUT,
         retries: int = DEFAULT_RETRIES,
         *,
-        crypto_profile: CryptoProfile | None = CryptoProfile.STRONG,
+        crypto_profile: CryptoProfile | None = CryptoProfile.STANDARD,
         cafile: str | None = None,
         capath: str | None = None,
         retry_non_idempotent: bool = False,
@@ -513,8 +516,8 @@ class AsyncHttpClient:
             base_url: Base URL for all requests (optional)
             timeout: Request timeout in seconds (default: 30.0)
             retries: Retries after the first attempt (default: 3, so 4 attempts)
-            crypto_profile: TLS posture to bake in (default STRONG, TLS 1.3 and 1.2 unless
-                ``tls.profiles.strong.allow_tls12`` is false). ``None`` opts out (plain httpx defaults). See
+            crypto_profile: TLS posture to bake in (default STANDARD, TLS 1.3, and 1.2 only with
+                ``tls.profiles.standard.allow_tls12``). ``None`` opts out (plain httpx defaults). See
                 :func:`scalo.crypto.ssl_context`.
             cafile: PEM CA file for verifying an internal-CA peer (optional).
             capath: OpenSSL CA directory (optional).
@@ -523,9 +526,9 @@ class AsyncHttpClient:
             connect_timeout: Seconds to wait for a connection (default: 10.0).
             min_retry_interval: First retry's wait in seconds, doubled each retry (default: 0.1).
             max_retry_interval: Longest wait between retries in seconds, ``Retry-After`` included (default: 30.0).
-            **client_kwargs: Additional arguments passed to httpx.AsyncClient.
-                Pass ``verify=False`` (or a custom context) to fully override the
-                posture - e.g. a dev/test server with a self-signed cert.
+            **client_kwargs: Additional arguments passed to httpx.AsyncClient. A
+                ``verify=`` context replaces the posture. ``verify=False`` raises
+                ``ValueError``.
         """
         self._timeout = timeout
         self._retries = retries

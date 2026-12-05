@@ -2,14 +2,14 @@ import glob
 import os
 import shutil
 
+import django
+
 
 def local_path(path):
     return os.path.join(os.path.dirname(__file__), path)
 
 
-DATABASES = {
-    "default": {"ENGINE": "django.db.backends.sqlite3", "TEST_NAME": ":memory:"}
-}
+DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "TEST_NAME": ":memory:"}}
 
 DEBUG = False
 
@@ -42,7 +42,13 @@ MEDIA_URL = "/media/"
 
 MEDIA_ROOT = local_path("media")
 
-STATICFILES_STORAGE = "pipeline.storage.PipelineStorage"
+if django.VERSION >= (4, 2):
+    STORAGES = {
+        "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+        "staticfiles": {"BACKEND": "pipeline.storage.PipelineStorage"},
+    }
+else:
+    STATICFILES_STORAGE = "pipeline.storage.PipelineStorage"
 STATIC_ROOT = local_path("static/")
 STATIC_URL = "/static/"
 STATICFILES_DIRS = (("pipeline", local_path("assets/")),)
@@ -153,7 +159,7 @@ if HAS_NODE:
 
     def node_exe_path(command):
         exe_ext = ".cmd" if os.name == "nt" else ""
-        return os.path.join(NODE_BIN_PATH, "{}{}".format(command, exe_ext))
+        return os.path.join(NODE_BIN_PATH, f"{command}{exe_ext}")
 
     PIPELINE.update(
         {
@@ -162,7 +168,7 @@ if HAS_NODE:
             "COFFEE_SCRIPT_ARGUMENTS": ["--no-header"],
             "LESS_BINARY": node_exe_path("lessc"),
             "BABEL_BINARY": node_exe_path("babel"),
-            "BABEL_ARGUMENTS": ["--presets", "es2015"],
+            "BABEL_ARGUMENTS": ["--config-file", local_path("babel.config.json")],
             "STYLUS_BINARY": node_exe_path("stylus"),
             "LIVE_SCRIPT_BINARY": node_exe_path("lsc"),
             "LIVE_SCRIPT_ARGUMENTS": ["--no-header"],

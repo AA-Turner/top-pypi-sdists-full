@@ -206,6 +206,18 @@ PREFILL_FLAG_SPECS: dict[str, FlagSpec] = {
         "anyway, requests wider than the scratch) keep the bf16 fresh phase.",
         _parse_bool,
     ),
+    "prefill_int8_window_build": _spec(
+        "TKV_PREFILL_INT8_WINDOW_BUILD",
+        True,
+        "bool",
+        "int8 prefill route, split verify launch of a sliding-window layer: pick "
+        "the build for the keys the launch can walk (the window plus its rows) "
+        "instead of for the block table's width, so the layer takes the verify "
+        "build (32-key tiles, running V-norm bound, no pre-pass launch) at any "
+        "context its window fits. Default ON. '0' is the rollback valve: the build "
+        "is picked from the caller's bound alone.",
+        _parse_bool,
+    ),
     "prefill_int8_predec_window": _spec(
         "TKV_PREFILL_INT8_PREDEC_WINDOW",
         -1,

@@ -60,9 +60,10 @@ class Settings(BaseSettings):
     )
 
 
-def _load_settings() -> Settings:
+def _load_settings(api_key: Optional[str] = None) -> Settings:
     try:
-        return Settings()
+        # A passed api_key satisfies the required field, so a missing STREAM_API_KEY does not fail the other fallbacks.
+        return Settings(**({"api_key": api_key} if api_key else {}))
     except ValidationError as e:
         # The ValidationError carries every STREAM_* value as input, the API secret included.
         fields = ", ".join(
@@ -153,7 +154,7 @@ class BaseStream:
             or base_url is None
             or (api_secret is None and token is None)
         ):
-            s = _load_settings()
+            s = _load_settings(api_key)
             api_key = api_key or s.api_key
             base_url = base_url or (s.base_url or BASE_URL)
             if token is None and api_secret is None:
@@ -363,6 +364,7 @@ class BaseStream:
         role: str = None,
         expiration=None,
         iat: int = None,
+        scoped_call_cid: str = None,
     ):
         now = int(time.time())
 
@@ -379,6 +381,9 @@ class BaseStream:
 
         if role is not None:
             claims["role"] = role
+
+        if scoped_call_cid is not None:
+            claims["scoped_call_cid"] = scoped_call_cid
 
         if user_id is not None:
             claims["user_id"] = user_id

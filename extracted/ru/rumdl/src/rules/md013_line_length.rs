@@ -6,14 +6,13 @@ use crate::rule::{LintError, LintResult, LintWarning, Rule, RuleCategory, Severi
 use crate::utils::mkdocs_admonitions;
 use crate::utils::mkdocs_attr_list::is_standalone_attr_list;
 use crate::utils::mkdocs_snippets::is_snippet_block_delimiter;
-use crate::utils::mkdocs_tabs;
 use crate::utils::range_utils::calculate_excess_range;
 use crate::utils::regex_cache::{IMAGE_REF_PATTERN, LINK_REF_PATTERN, URL_PATTERN};
 use crate::utils::table_utils::TableUtils;
 use crate::utils::text_reflow::{
     BlockquoteLineData, blockquote_continuation_style, code_span_crosses_last_break, code_span_runs_into_indentation,
     dominant_blockquote_prefix, is_self_contained_display_math_line, join_double_spaced_sentence_lines,
-    join_sentence_lines, join_soft_break_lines, reflow_blockquote_content, semantic_sentence_count,
+    join_sentence_lines, join_soft_break_lines, reflow_blockquote_with_footnotes, semantic_sentence_count,
     split_into_sentences_with_link_text, trim_breakable_whitespace,
 };
 use pulldown_cmark::LinkType;
@@ -522,7 +521,20 @@ impl MD013LineLength {
         }
     }
 
+    fn reflow_document_line(
+        ctx: &crate::lint_context::LintContext,
+        line: &str,
+        options: &crate::utils::text_reflow::ReflowOptions,
+    ) -> Vec<String> {
+        crate::utils::text_reflow::reflow_line_with_footnotes(
+            line,
+            options,
+            ctx.spacing_footnote_labels(options.sentence_double_space),
+        )
+    }
+
     fn join_paragraph_lines<S: AsRef<str>>(
+        ctx: &crate::lint_context::LintContext,
         lines: &[S],
         config: &MD013Config,
         references: &std::collections::HashSet<String>,
@@ -542,6 +554,7 @@ impl MD013LineLength {
                 &config.abbreviations_for_reflow(),
                 config.link_text_punctuation,
                 Some(references),
+                ctx.spacing_footnote_labels(true),
             )
         } else {
             join_soft_break_lines(lines, config.cjk_soft_break)
@@ -1501,7 +1514,7 @@ impl MD013LineLength {
         if code_span_runs_into_indentation(&pieces) {
             return (None, next_idx);
         }
-        let paragraph_text = Self::join_paragraph_lines(&pieces, config, &defined_references);
+        let paragraph_text = Self::join_paragraph_lines(ctx, &pieces, config, &defined_references);
 
         // A colon-led line with a line of the paragraph before it opens a
         // definition, and joining the lines would flatten the definition list
@@ -1584,8 +1597,13 @@ impl MD013LineLength {
             reflow_options.first_line_length = Some(reflow_line_length);
         }
 
-        let reflowed_with_style =
-            reflow_blockquote_content(&line_data, &explicit_prefix, continuation_style, &reflow_options);
+        let reflowed_with_style = reflow_blockquote_with_footnotes(
+            &line_data,
+            &explicit_prefix,
+            continuation_style,
+            &reflow_options,
+            ctx.spacing_footnote_labels(reflow_options.sentence_double_space),
+        );
 
         if reflowed_with_style.is_empty() {
             return (None, next_idx);
@@ -1828,7 +1846,7 @@ impl MD013LineLength {
 
         let exceeds_limit =
             || (start_idx..=end_idx).any(|idx| self.calculate_effective_length(lines[idx]) > config.line_length.get());
-        let body_text = Self::join_paragraph_lines(&body_pieces, config, &defined_references);
+        let body_text = Self::join_paragraph_lines(ctx, &body_pieces, config, &defined_references);
         let body_text = trim_breakable_whitespace(&body_text);
 
         // A body line that is one whole `$$...$$` expression renders as a display
@@ -2000,12 +2018,12 @@ impl MD013LineLength {
                 reflowed.push(segment[0].to_string());
                 continue;
             }
-            let segment_text = Self::join_paragraph_lines(segment, config, &defined_references);
+            let segment_text = Self::join_paragraph_lines(ctx, segment, config, &defined_references);
             let segment_text = trim_breakable_whitespace(&segment_text);
             if segment_text.is_empty() {
                 continue;
             }
-            let segment_reflowed = crate::utils::text_reflow::reflow_line(segment_text, &reflow_options);
+            let segment_reflowed = Self::reflow_document_line(ctx, segment_text, &reflow_options);
             if matches!(
                 config.reflow_mode,
                 ReflowMode::SentencePerLine | ReflowMode::SemanticLineBreaks
@@ -2645,7 +2663,7 @@ impl MD013LineLength {
                                         }
                                     })
                                     .collect();
-                                let segment_text = Self::join_paragraph_lines(&texts, config, &defined_references);
+                                let segment_text = Self::join_paragraph_lines(ctx, &texts, config, &defined_references);
                                 let segment_text = trim_breakable_whitespace(&segment_text);
                                 if segment_text.is_empty() {
                                     continue;
@@ -2665,7 +2683,7 @@ impl MD013LineLength {
                                 } else {
                                     None
                                 };
-                                reflowed.extend(crate::utils::text_reflow::reflow_line(segment_text, &reflow_options));
+                                reflowed.extend(Self::reflow_document_line(ctx, segment_text, &reflow_options));
                                 if let Some(break_marker) = break_marker
                                     && let Some(last) = reflowed.last_mut()
                                 {
@@ -2784,8 +2802,7 @@ impl MD013LineLength {
                 .is_some_and(super::super::lint_context::types::LineInfo::in_mkdocs_container)
             {
                 // Skip admonition/tab marker lines — only reflow their indented content
-                let current_line = lines[i];
-                if mkdocs_admonitions::is_admonition_start(current_line) || mkdocs_tabs::is_tab_marker(current_line) {
+                if ctx.lines[i].is_container_marker {
                     i += 1;
                     continue;
                 }
@@ -2808,7 +2825,9 @@ impl MD013LineLength {
                     let line_info = ctx.line_info(current_line_num);
 
                     // Stop if we leave the MkDocs container
-                    if !line_info.is_some_and(super::super::lint_context::types::LineInfo::in_mkdocs_container) {
+                    if !line_info.is_some_and(|info| {
+                        info.in_mkdocs_container() && !info.is_container_marker && !info.in_code_block
+                    }) {
                         break;
                     }
 
@@ -2816,6 +2835,10 @@ impl MD013LineLength {
 
                     // Stop at paragraph boundaries within the container
                     if line.trim().is_empty() {
+                        break;
+                    }
+
+                    if column_at(line, line.len() - line.trim_start_matches([' ', '\t']).len()) != base_indent_len {
                         break;
                     }
 
@@ -2855,7 +2878,7 @@ impl MD013LineLength {
                 if code_span_runs_into_indentation(&stripped_lines) {
                     continue;
                 }
-                let paragraph_text = Self::join_paragraph_lines(&stripped_lines, config, &defined_references);
+                let paragraph_text = Self::join_paragraph_lines(ctx, &stripped_lines, config, &defined_references);
 
                 // Check if reflow is needed
                 let needs_reflow = match config.reflow_mode {
@@ -2906,7 +2929,7 @@ impl MD013LineLength {
                     config.line_length.get().saturating_sub(base_indent_len).max(1)
                 };
                 let reflow_options = Self::reflow_options(ctx, config, reflow_line_length);
-                let reflowed = crate::utils::text_reflow::reflow_line(&paragraph_text, &reflow_options);
+                let reflowed = Self::reflow_document_line(ctx, &paragraph_text, &reflow_options);
 
                 // Re-add the 4-space indent to each reflowed line
                 let reflowed_with_indent: Vec<String> =
@@ -3154,7 +3177,7 @@ impl MD013LineLength {
                         // structure (including embedded code blocks) is preserved.
                         if line_info.in_admonition {
                             let raw_content = line_info.content(ctx.content);
-                            if mkdocs_admonitions::is_admonition_start(raw_content) {
+                            if line_info.is_container_marker && mkdocs_admonitions::is_admonition_start(raw_content) {
                                 let header_text = raw_content[indent..].trim_end_matches([' ', '\t']).to_string();
                                 list_item_lines.push(LineType::AdmonitionHeader(header_text, indent));
                             } else {
@@ -3579,9 +3602,13 @@ impl MD013LineLength {
 
                 // Check if we need to reflow this list item
                 // We check the combined content to see if it exceeds length limits
-                let combined_content =
-                    trim_breakable_whitespace(&Self::join_paragraph_lines(&content_lines, config, &defined_references))
-                        .to_string();
+                let combined_content = trim_breakable_whitespace(&Self::join_paragraph_lines(
+                    ctx,
+                    &content_lines,
+                    config,
+                    &defined_references,
+                ))
+                .to_string();
 
                 // Helper to check if we should reflow in normalize mode
                 let should_normalize = || {
@@ -3796,6 +3823,7 @@ impl MD013LineLength {
                         })
                         .collect();
                     let joined = trim_breakable_whitespace(&Self::join_paragraph_lines(
+                        ctx,
                         &segment_lines,
                         config,
                         &defined_references,
@@ -3870,6 +3898,7 @@ impl MD013LineLength {
                                         return false;
                                     }
                                     let joined = Self::join_paragraph_lines(
+                                        ctx,
                                         &para_lines.iter().map(|(l, _)| l.as_str()).collect::<Vec<_>>(),
                                         config,
                                         &defined_references,
@@ -4025,6 +4054,7 @@ impl MD013LineLength {
                                             .collect();
 
                                         let segment_text = trim_breakable_whitespace(&Self::join_paragraph_lines(
+                                            ctx,
                                             &segment_for_reflow,
                                             config,
                                             &defined_references,
@@ -4070,7 +4100,7 @@ impl MD013LineLength {
                                                 None
                                             };
                                             let mut reflowed =
-                                                crate::utils::text_reflow::reflow_line(&segment_text, &reflow_options);
+                                                Self::reflow_document_line(ctx, &segment_text, &reflow_options);
 
                                             if is_first_block && segment_idx == 0 {
                                                 // An item's text can open containers of its own
@@ -4397,16 +4427,14 @@ impl MD013LineLength {
                                         }
                                         AdmonSegment::Text(lines) => {
                                             let paragraph_text = trim_breakable_whitespace(
-                                                &Self::join_paragraph_lines(lines, config, &defined_references),
+                                                &Self::join_paragraph_lines(ctx, lines, config, &defined_references),
                                             )
                                             .to_string();
                                             if paragraph_text.is_empty() {
                                                 continue;
                                             }
-                                            let reflowed = crate::utils::text_reflow::reflow_line(
-                                                &paragraph_text,
-                                                &admon_reflow_options,
-                                            );
+                                            let reflowed =
+                                                Self::reflow_document_line(ctx, &paragraph_text, &admon_reflow_options);
                                             for line in &reflowed {
                                                 result.push(format!("{body_indent_str}{line}"));
                                             }
@@ -4453,7 +4481,7 @@ impl MD013LineLength {
                         if info.in_code_block || info.in_html_block {
                             return false;
                         }
-                        if info.in_admonition && mkdocs_admonitions::is_admonition_start(line) {
+                        if info.in_admonition && info.is_container_marker {
                             return false;
                         }
                         if is_fence_marker(line) || is_semantic_line(line) {
@@ -4841,7 +4869,7 @@ impl MD013LineLength {
                 i = paragraph_start + paragraph_lines.len();
                 continue;
             }
-            let paragraph_text = Self::join_paragraph_lines(&stripped, config, &defined_references);
+            let paragraph_text = Self::join_paragraph_lines(ctx, &stripped, config, &defined_references);
 
             // A colon-led line with a line of the paragraph before it opens a
             // definition, and joining the lines would flatten the definition
@@ -5007,7 +5035,7 @@ impl MD013LineLength {
                             .max(1),
                     );
                 }
-                let mut reflowed = crate::utils::text_reflow::reflow_line(&paragraph_text, &reflow_options);
+                let mut reflowed = Self::reflow_document_line(ctx, &paragraph_text, &reflow_options);
 
                 // Re-apply the prefix to each non-empty reflowed line so that the
                 // replacement preserves the original structural indentation.

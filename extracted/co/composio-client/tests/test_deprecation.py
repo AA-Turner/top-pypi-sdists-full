@@ -330,7 +330,7 @@ class TestOperationTable:
         """The omit rule (``security.ts:DEFAULT_SCHEME``): a row that says
         nothing and a path that matches no row must mean the same thing.
 
-        48 rows carry schemes, which is the count the TypeScript twin
+        49 rows carry schemes, which is the count the TypeScript twin
         (``src/compat/generated-operations.ts``) carries — the two tables are
         emitted from one resolution, so they cannot disagree without a
         generator bug.
@@ -341,7 +341,7 @@ class TestOperationTable:
             if operation.schemes is not None
         }
 
-        assert len(declared) == 48
+        assert len(declared) == 49
         # A carried row is never the default spelled out longhand.
         for key, schemes in declared.items():
             assert schemes != ("ApiKeyAuth",), key

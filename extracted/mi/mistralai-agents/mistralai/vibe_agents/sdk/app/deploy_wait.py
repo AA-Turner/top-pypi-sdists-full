@@ -27,6 +27,8 @@ class DeployProgress(BaseModel):
     failure: str | None = None
     # Whether the image build is behind us, so a failure from here on comes from the worker itself.
     build_finished: bool = False
+    # The Workflows deployment the worker runs in, whose logs say why it failed.
+    deployment_name: str | None = None
 
     @classmethod
     def from_status(
@@ -42,17 +44,17 @@ class DeployProgress(BaseModel):
             return cls(
                 label="Rollout failed",
                 is_live=False,
-                failure=status.message or "worker rollout failed",
+                failure=status.message or "rollout failed",
                 build_finished=True,
             )
         # A redeploy keeps the previous worker polling, so is_active alone would report the old
-        # revision as live. Aeon holds rollout_status at in_progress until the new worker reports back.
+        # revision as live. The platform holds rollout_status at in_progress until the new worker reports back.
         if status.is_active and rollout_status != "in_progress":
-            return cls(label="Worker active", is_live=True, build_finished=True)
+            return cls(label="Deployment active", is_live=True, build_finished=True)
         if build_phase == "running":
             return cls(label="Building image", is_live=False)
         if build_phase == "succeeded":
-            return cls(label="Starting worker", is_live=False, build_finished=True)
+            return cls(label="Starting the deployment", is_live=False, build_finished=True)
         # A reconcile that keeps failing holds rollout_status at in_progress with no build phase, so
         # the wait can only end in a timeout. Show the reason it is stuck rather than "Queued".
         if detail := (status.message or "").strip():
@@ -112,23 +114,29 @@ async def wait_until_active(
     started_at = monotonic()
     # Sticky: status reads can lag or go blank after the build, but a finished build stays finished.
     build_finished = False
+    deployment_name: str | None = None
     while True:
         progress = await _poll(client, agent_id, revision=revision, requested_at=requested_at)
         elapsed_seconds = monotonic() - started_at
         if progress is not None:
             on_progress(progress, elapsed_seconds)
             build_finished = build_finished or progress.build_finished
+            deployment_name = progress.deployment_name or deployment_name
             if progress.failure is not None:
-                error = WorkerStartError if build_finished else DeployError
-                raise error(f"Deploy failed. {progress.label}: {progress.failure}")
+                message = f"Deploy failed. {progress.label}: {progress.failure}"
+                if build_finished:
+                    raise WorkerStartError(message, deployment_name=deployment_name)
+                raise DeployError(message)
             if progress.is_live:
                 return elapsed_seconds
         if elapsed_seconds >= timeout_seconds:
             # A worker that keeps crashing can hold the rollout in progress until we give up.
-            error = WorkerStartError if build_finished else DeployError
-            raise error(
+            message = (
                 f"Gave up after {format_elapsed(elapsed_seconds)}. The agent is still deploying and is not ready yet."
             )
+            if build_finished:
+                raise WorkerStartError(message, deployment_name=deployment_name)
+            raise DeployError(message)
         for _ in range(int(poll_interval_seconds)):
             await asyncio.sleep(1)
             if progress is not None:
@@ -149,4 +157,5 @@ async def _poll(
         return None
     except httpx.HTTPError:
         return None
-    return DeployProgress.from_status(status, revision=revision, requested_at=requested_at)
+    progress = DeployProgress.from_status(status, revision=revision, requested_at=requested_at)
+    return progress.model_copy(update={"deployment_name": status.deployment_name})

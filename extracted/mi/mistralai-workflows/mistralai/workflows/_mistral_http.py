@@ -1,3 +1,5 @@
+import ssl
+from collections.abc import Callable
 from importlib import import_module
 from importlib.metadata import version
 from typing import TYPE_CHECKING, Protocol
@@ -30,6 +32,9 @@ class HttpBackend(Protocol):
     WriteTimeout: type[httpx.WriteTimeout]
     PoolTimeout: type[httpx.PoolTimeout]
     RemoteProtocolError: type[httpx.RemoteProtocolError]
+    create_ssl_context: Callable[..., ssl.SSLContext]
+
+    def __hash__(self) -> int: ...
 
 
 _BACKEND_BY_MISTRALAI_MAJOR = {2: "httpx", 3: "httpx2"}

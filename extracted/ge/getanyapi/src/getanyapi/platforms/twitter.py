@@ -1474,8 +1474,6 @@ class TwitterNamespace:
         Get a public X long-form article from its wrapper post URL, including its
         author, engagement, cover image, and structured content blocks.
 
-        Price: $0.00049 per request.
-
         Example:
             res = client.twitter.article(url="https://x.com/Decentralisedco/status/1905545699552375179")
         """
@@ -1494,8 +1492,6 @@ class TwitterNamespace:
 
         Fetch a Twitter/X community's public details (name, description, member
         count, join policy) by URL.
-
-        Price: $0.0001 per request.
 
         Example:
             res = client.twitter.community(url="https://x.com/i/communities/1926186499399139650")
@@ -1516,8 +1512,6 @@ class TwitterNamespace:
         List tweets posted in a Twitter/X community by URL: top tweets by default,
         or the newest with sort=latest.
 
-        Price: $0.00045 per request.
-
         Example:
             res = client.twitter.community_tweets(url="https://x.com/i/communities/1926186499399139650")
         """
@@ -1537,8 +1531,6 @@ class TwitterNamespace:
         Fetch the follower list of any public X (Twitter) account by username with
         cursor pagination. Limit is a per-page maximum and a native page holds up to
         200 accounts; follow the response's nextCursor for more.
-
-        Price: $0.00045 per request.
 
         Example:
             res = client.twitter.followers(limit=200, username="nasa")
@@ -1583,8 +1575,6 @@ class TwitterNamespace:
         cursor pagination. Limit is a per-page maximum; follow the response's
         nextCursor for more.
 
-        Price: $0.00045 per request.
-
         Example:
             res = client.twitter.following(limit=200, username="nasa")
         """
@@ -1627,8 +1617,6 @@ class TwitterNamespace:
         Fetch a Twitter/X account's public profile (followers, tweets, bio,
         verification) by handle.
 
-        Price: $0.00012 per request.
-
         Example:
             res = client.twitter.profile(handle="nasa")
         """
@@ -1648,8 +1636,6 @@ class TwitterNamespace:
         Fetch the replies to any X (Twitter) post URL as structured records: author,
         text, and engagement. An empty result is valid and does not assert whether
         the target post exists.
-
-        Price: $0.00024 per request.
 
         Example:
             res = client.twitter.replies(url="https://x.com/jack/status/20")
@@ -1695,8 +1681,6 @@ class TwitterNamespace:
         tweets with text, author, engagement, and cursor pagination. Every call
         returns one full native page of about 20 tweets; follow nextCursor for more.
 
-        Price: $0.00046 per request.
-
         Example:
             res = client.twitter.search(query="openai")
         """
@@ -1739,8 +1723,6 @@ class TwitterNamespace:
         Search X (Twitter) communities by keyword and get their id, name, topic, and
         member count with cursor pagination. This is how you find a community URL to
         pass to twitter.community or twitter.community_tweets.
-
-        Price: $0.0001 per request plus $0.0001 per result (maximum $0.0011).
 
         Example:
             res = client.twitter.search_communities(query="artificial intelligence")
@@ -1786,8 +1768,6 @@ class TwitterNamespace:
         records with follower, following, and post counts plus cursor pagination.
         Use twitter.search for posts.
 
-        Price: $0.00049 per request.
-
         Example:
             res = client.twitter.search_users(query="ai agents")
         """
@@ -1831,8 +1811,6 @@ class TwitterNamespace:
         through the author's linked continuations. This excludes replies from other
         users.
 
-        Price: $0.00239 per request.
-
         Example:
             res = client.twitter.thread(url="https://x.com/SpaceX/status/1732824684683784516")
         """
@@ -1851,8 +1829,6 @@ class TwitterNamespace:
 
         Get current X (Twitter) trends for worldwide, a country, or a city in X
         ranking order, including the resolved location.
-
-        Price: $0.0001 per request.
 
         Example:
             res = client.twitter.trends(limit=10, location="US")
@@ -1873,8 +1849,6 @@ class TwitterNamespace:
         Fetch a single Twitter/X tweet by URL with its full text and engagement
         counts (likes, retweets, replies, quotes, bookmarks, views).
 
-        Price: $0.00012 per request.
-
         Example:
             res = client.twitter.tweet(url="https://x.com/SpaceX/status/1732824684683784516")
         """
@@ -1892,8 +1866,6 @@ class TwitterNamespace:
         """Twitter Tweet Transcript
 
         Extract the spoken transcript from a Twitter/X video tweet by URL.
-
-        Price: $0.0012 per request.
 
         Example:
             res = client.twitter.tweet_transcript(url="https://x.com/TheoVon/status/1916982720317821050")
@@ -1915,8 +1887,6 @@ class TwitterNamespace:
         follow profile order: a pinned post may appear first, followed by otherwise
         reverse-chronological authored posts, reposts, quotes, and self-thread
         continuations.
-
-        Price: $0.00037 per request.
 
         Example:
             res = client.twitter.user_posts(handle="levelsio")
@@ -1960,8 +1930,6 @@ class TwitterNamespace:
         Get the tweets and replies authored by an X (Twitter) account, with
         engagement, views, language, and cursor pagination. Every call returns one
         full native page of about 20 tweets; follow nextCursor for more.
-
-        Price: $0.0003 per request.
 
         Example:
             res = client.twitter.user_tweets(handle="levelsio")
@@ -2012,8 +1980,6 @@ class AsyncTwitterNamespace:
         Get a public X long-form article from its wrapper post URL, including its
         author, engagement, cover image, and structured content blocks.
 
-        Price: $0.00049 per request.
-
         Example:
             res = client.twitter.article(url="https://x.com/Decentralisedco/status/1905545699552375179")
         """
@@ -2032,8 +1998,6 @@ class AsyncTwitterNamespace:
 
         Fetch a Twitter/X community's public details (name, description, member
         count, join policy) by URL.
-
-        Price: $0.0001 per request.
 
         Example:
             res = client.twitter.community(url="https://x.com/i/communities/1926186499399139650")
@@ -2054,8 +2018,6 @@ class AsyncTwitterNamespace:
         List tweets posted in a Twitter/X community by URL: top tweets by default,
         or the newest with sort=latest.
 
-        Price: $0.00045 per request.
-
         Example:
             res = client.twitter.community_tweets(url="https://x.com/i/communities/1926186499399139650")
         """
@@ -2075,8 +2037,6 @@ class AsyncTwitterNamespace:
         Fetch the follower list of any public X (Twitter) account by username with
         cursor pagination. Limit is a per-page maximum and a native page holds up to
         200 accounts; follow the response's nextCursor for more.
-
-        Price: $0.00045 per request.
 
         Example:
             res = client.twitter.followers(limit=200, username="nasa")
@@ -2121,8 +2081,6 @@ class AsyncTwitterNamespace:
         cursor pagination. Limit is a per-page maximum; follow the response's
         nextCursor for more.
 
-        Price: $0.00045 per request.
-
         Example:
             res = client.twitter.following(limit=200, username="nasa")
         """
@@ -2165,8 +2123,6 @@ class AsyncTwitterNamespace:
         Fetch a Twitter/X account's public profile (followers, tweets, bio,
         verification) by handle.
 
-        Price: $0.00012 per request.
-
         Example:
             res = client.twitter.profile(handle="nasa")
         """
@@ -2186,8 +2142,6 @@ class AsyncTwitterNamespace:
         Fetch the replies to any X (Twitter) post URL as structured records: author,
         text, and engagement. An empty result is valid and does not assert whether
         the target post exists.
-
-        Price: $0.00024 per request.
 
         Example:
             res = client.twitter.replies(url="https://x.com/jack/status/20")
@@ -2233,8 +2187,6 @@ class AsyncTwitterNamespace:
         tweets with text, author, engagement, and cursor pagination. Every call
         returns one full native page of about 20 tweets; follow nextCursor for more.
 
-        Price: $0.00046 per request.
-
         Example:
             res = client.twitter.search(query="openai")
         """
@@ -2277,8 +2229,6 @@ class AsyncTwitterNamespace:
         Search X (Twitter) communities by keyword and get their id, name, topic, and
         member count with cursor pagination. This is how you find a community URL to
         pass to twitter.community or twitter.community_tweets.
-
-        Price: $0.0001 per request plus $0.0001 per result (maximum $0.0011).
 
         Example:
             res = client.twitter.search_communities(query="artificial intelligence")
@@ -2326,8 +2276,6 @@ class AsyncTwitterNamespace:
         records with follower, following, and post counts plus cursor pagination.
         Use twitter.search for posts.
 
-        Price: $0.00049 per request.
-
         Example:
             res = client.twitter.search_users(query="ai agents")
         """
@@ -2371,8 +2319,6 @@ class AsyncTwitterNamespace:
         through the author's linked continuations. This excludes replies from other
         users.
 
-        Price: $0.00239 per request.
-
         Example:
             res = client.twitter.thread(url="https://x.com/SpaceX/status/1732824684683784516")
         """
@@ -2391,8 +2337,6 @@ class AsyncTwitterNamespace:
 
         Get current X (Twitter) trends for worldwide, a country, or a city in X
         ranking order, including the resolved location.
-
-        Price: $0.0001 per request.
 
         Example:
             res = client.twitter.trends(limit=10, location="US")
@@ -2413,8 +2357,6 @@ class AsyncTwitterNamespace:
         Fetch a single Twitter/X tweet by URL with its full text and engagement
         counts (likes, retweets, replies, quotes, bookmarks, views).
 
-        Price: $0.00012 per request.
-
         Example:
             res = client.twitter.tweet(url="https://x.com/SpaceX/status/1732824684683784516")
         """
@@ -2432,8 +2374,6 @@ class AsyncTwitterNamespace:
         """Twitter Tweet Transcript
 
         Extract the spoken transcript from a Twitter/X video tweet by URL.
-
-        Price: $0.0012 per request.
 
         Example:
             res = client.twitter.tweet_transcript(url="https://x.com/TheoVon/status/1916982720317821050")
@@ -2455,8 +2395,6 @@ class AsyncTwitterNamespace:
         follow profile order: a pinned post may appear first, followed by otherwise
         reverse-chronological authored posts, reposts, quotes, and self-thread
         continuations.
-
-        Price: $0.00037 per request.
 
         Example:
             res = client.twitter.user_posts(handle="levelsio")
@@ -2500,8 +2438,6 @@ class AsyncTwitterNamespace:
         Get the tweets and replies authored by an X (Twitter) account, with
         engagement, views, language, and cursor pagination. Every call returns one
         full native page of about 20 tweets; follow nextCursor for more.
-
-        Price: $0.0003 per request.
 
         Example:
             res = client.twitter.user_tweets(handle="levelsio")

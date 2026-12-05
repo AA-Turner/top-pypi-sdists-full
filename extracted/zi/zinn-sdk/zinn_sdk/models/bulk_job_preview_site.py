@@ -17,7 +17,9 @@ class BulkJobPreviewSite:
     """
     Attributes:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        primary_domain (str): A fully-qualified DNS hostname, lowercase, no trailing dot. Example: acme.example.com.
+        primary_domain (str): A fully-qualified DNS hostname, lowercase, no trailing dot. Its ending must be a real top-
+            level domain (a public suffix such as com or co.uk; the reserved example, test and invalid are also accepted).
+            Example: acme.example.com.
         name (str):
         eligible (bool):
         reason (BulkErrorCode | None): Why this site cannot take the operation; `null` when it can.

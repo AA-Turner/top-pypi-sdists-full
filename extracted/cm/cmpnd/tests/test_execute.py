@@ -104,15 +104,12 @@ def test_execute_refuses_mistyped_selectors(kwargs, named):
         _client().run_deployment("d_ready", **kwargs)
 
 
-@pytest.mark.parametrize("method", ["run_deployment", "submit_deployment_run"])
-def test_the_retired_program_name_selector_is_refused_without_a_request(monkeypatch: pytest.MonkeyPatch, method):
+def test_the_program_name_keyword_is_refused_without_a_request(monkeypatch: pytest.MonkeyPatch):
+    """run_deployment takes inputs as keywords, so program_name= would read as the module selector."""
     seen: list[httpx.Request] = []
     _transport(monkeypatch, lambda req: seen.append(req) or httpx.Response(500, request=req))
     with pytest.raises(TypeError, match="entrypoint="):
-        if method == "run_deployment":
-            _client().run_deployment("d_ready", question="hi", program_name="answer")
-        else:
-            _client().submit_deployment_run("d_ready", {"question": "hi", "program_name": "answer"})
+        _client().run_deployment("d_ready", question="hi", program_name="answer")
     assert seen == []
 
 

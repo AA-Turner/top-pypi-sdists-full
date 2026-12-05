@@ -62,7 +62,7 @@ permissions:
 jobs:
   plan:
     name: Plan
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && (vars.GH_RUNNER_PYTHON || vars.GH_RUNNER_DEFAULT) || 'ubuntu-latest' }}
     # semantic-release core verifies push access (`git push --dry-run`)
     # on a publish predict, which needs write. A fork PR never reaches that
     # (will-publish is false off main), so its read-only token resolves the gates.
@@ -118,7 +118,7 @@ jobs:
       (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
       github.event_name == 'pull_request' ||
       github.event_name == 'merge_group'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && (vars.GH_RUNNER_PYTHON || vars.GH_RUNNER_DEFAULT) || 'ubuntu-latest' }}
     # pull-requests: read reads the PR title live. A job-level block replaces the
     # workflow default, so contents: read is restated.
     permissions:
@@ -136,7 +136,7 @@ jobs:
           enable-cache: true
           save-cache: false
       - name: Set up Python
-        run: uv python install 3.14
+        run: uv python install 3.15
       - name: Install dependencies
         run: uv sync --no-sources
       - name: Validate commit messages
@@ -148,7 +148,7 @@ jobs:
 
   quality:
     name: Quality
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && (vars.GH_RUNNER_PYTHON || vars.GH_RUNNER_DEFAULT) || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -166,7 +166,7 @@ jobs:
           save-cache: true
 
       - name: Set up Python
-        run: uv python install 3.14
+        run: uv python install 3.15
 
       - name: Install dependencies
         run: uv sync --no-sources
@@ -201,10 +201,15 @@ jobs:
 
   test:
     name: Test
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.runner }}
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # x64 Linux follows visibility: ARC while private, GitHub's free runner while public.
+        include:
+          - os: ubuntu-latest
+            runner: ${{ github.event.repository.private && (vars.GH_RUNNER_PYTHON || vars.GH_RUNNER_DEFAULT) || 'ubuntu-latest' }}
+          - os: macos-latest
+            runner: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -217,7 +222,7 @@ jobs:
           save-cache: false
 
       - name: Set up Python
-        run: uv python install 3.14
+        run: uv python install 3.15
 
       - name: Install dependencies
         run: uv sync --no-sources
@@ -264,7 +269,7 @@ jobs:
     # covers what lands.
     # ---------------------------------------------------------------------
     if: always() && github.event_name != 'merge_group'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && (vars.GH_RUNNER_PYTHON || vars.GH_RUNNER_DEFAULT) || 'ubuntu-latest' }}
     # The fixtures are public, so the job token reads their PRs and runs.
     permissions:
       contents: read
@@ -280,14 +285,26 @@ jobs:
           save-cache: false
 
       - name: Set up Python
-        run: uv python install 3.14
+        run: uv python install 3.15
 
       - name: Install dependencies
         run: uv sync --no-sources
 
+      - name: Mint a read-only token for the fixture repos
+        # The fixtures are private, and hyperi-ci-tools cannot read pull requests.
+        id: fixture-read-token
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork != true && vars.GH_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.GH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          permission-contents: read
+          permission-pull-requests: read
+
       - name: Hold the change to a fixture rehearsal
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.fixture-read-token.outputs.token || github.token }}
           EVENT_NAME: ${{ github.event_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_REF: ${{ github.head_ref }}
@@ -304,7 +321,7 @@ jobs:
     name: Build
     needs: [plan, quality, test]
     if: needs.plan.outputs.run-build == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && (vars.GH_RUNNER_PYTHON || vars.GH_RUNNER_DEFAULT) || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -339,7 +356,7 @@ jobs:
           save-cache: false
 
       - name: Set up Python
-        run: uv python install 3.14
+        run: uv python install 3.15
 
       - name: Build wheel + sdist
         run: uv build
@@ -383,7 +400,7 @@ jobs:
       bump: ${{ inputs.bump }}
       publish-target: oss
       # hyperi-ci:pin runtimes.python
-      python-version: "3.14"
+      python-version: "3.15"
     secrets: inherit
 
   # ---------------------------------------------------------------------------
@@ -400,7 +417,7 @@ jobs:
     # commit-check is deliberately absent: it is not run-checks-gated, so it
     # already fires on every push and works as a required context by itself.
     needs: [plan, quality, test, build]
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && (vars.GH_RUNNER_PYTHON || vars.GH_RUNNER_DEFAULT) || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install uv
@@ -409,7 +426,7 @@ jobs:
           enable-cache: true
           save-cache: false
       - name: Set up Python
-        run: uv python install 3.14
+        run: uv python install 3.15
       - name: Install dependencies
         run: uv sync --no-sources
       - name: Report what actually ran

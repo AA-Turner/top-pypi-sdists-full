@@ -18,11 +18,10 @@ from blockether.vis._backend._streams import _AsyncStream
 from blockether.vis._backend._transport import (
     Response,
     SessionOptions,
-    _decode_route,
     _duration,
     _field,
 )
-from blockether.vis._backend.gateway import _OPERATIONS, check_status, resolve
+from blockether.vis._backend.gateway import resolve
 from blockether.vis._binding import Binding
 from blockether.vis._wire import to_wire
 
@@ -104,7 +103,7 @@ class StdioBackend(RouteBackend):
         content: bytes | None = None,
         timeout: float | None = None,
     ) -> Response:
-        target, _ = resolve(method, route, path, query, body, content)
+        target, operation = resolve(method, route, path, query, body, content)
         with self._engine._open(
             method,
             target.partition("?")[0],
@@ -112,12 +111,13 @@ class StdioBackend(RouteBackend):
             body=body,
             content=content,
             timeout=timeout,
+            compact=operation.get("request_schema") == "client_call_result",
         ) as raw:
             return Response(raw.status, raw.read(), dict(raw.headers))
 
     def request(self, method: str, route: str, **options: Any) -> Response:
         """Send one low-level request over the pipe."""
-        for sid in self._callback_sessions(route, options.get("path") or {}):
+        for sid in self._callback_sessions(method, route, options):
             self._pump(sid)
         return self._exchange_request(method, route, **options)
 
@@ -145,7 +145,7 @@ class StdioBackend(RouteBackend):
 
     async def arequest(self, method: str, route: str, **options: Any) -> Response:
         """Exchange a request without making the caller wait on a pipe read."""
-        for sid in self._callback_sessions(route, options.get("path") or {}):
+        for sid in self._callback_sessions(method, route, options):
             await self._apump(sid)
         await self.aconnect()
         if self._pipe is None:
@@ -159,9 +159,16 @@ class StdioBackend(RouteBackend):
         )
         if body is not None:
             body = to_wire(body)
-        target, _ = resolve(method, route, options.get("path"), query, body, content)
+        target, operation = resolve(
+            method, route, options.get("path"), query, body, content
+        )
         frame = self._engine._frame(
-            method, target.partition("?")[0], query, body, content
+            method,
+            target.partition("?")[0],
+            query,
+            body,
+            content,
+            compact=operation.get("request_schema") == "client_call_result",
         )
         timeout = options.get("timeout")
         try:
@@ -179,52 +186,6 @@ class StdioBackend(RouteBackend):
             raise
         with reply:
             return Response(reply.status, reply.read(), dict(reply.headers))
-
-    def _request(
-        self,
-        method: str,
-        path: str,
-        path_params: dict[str, Any],
-        query: dict[str, Any],
-        body: Any,
-        timeout: float | None,
-    ) -> Any:
-        operation = _OPERATIONS[(method, path)]
-        raw = operation["request"] == "binary"
-        response = self.request(
-            method,
-            path,
-            path=path_params,
-            query=query,
-            body=None if raw else body,
-            content=body if raw else None,
-            timeout=timeout,
-        )
-        check_status(response.status, response.content)
-        return _decode_route(path, response, operation)
-
-    async def _arequest(
-        self,
-        method: str,
-        path: str,
-        path_params: dict[str, Any],
-        query: dict[str, Any],
-        body: Any,
-        timeout: float | None,
-    ) -> Any:
-        operation = _OPERATIONS[(method, path)]
-        raw = operation["request"] == "binary"
-        response = await self.arequest(
-            method,
-            path,
-            path=path_params,
-            query=query,
-            body=None if raw else body,
-            content=body if raw else None,
-            timeout=timeout,
-        )
-        check_status(response.status, response.content)
-        return _decode_route(path, response, operation)
 
     @property
     def is_local(self) -> bool:

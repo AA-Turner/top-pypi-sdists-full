@@ -145,7 +145,7 @@ pub(crate) struct FormulaMark {
 }
 #[derive(Debug, Default)]
 pub(in crate::xlsx) struct DynamicAttributes {
-    pub(in crate::xlsx) data_table_ref: Option<SourceRect>,
+    pub(in crate::xlsx) data_table: Option<crate::xlsx::data_table::DataTable>,
     /// Preserve accepted noncanonical A1 spellings in cold diagnostics.
     pub(super) original_address: Option<Box<str>>,
     /// One-based cellMetadata index from `c/@cm`.
@@ -254,9 +254,11 @@ impl FormulaMark {
     pub fn vm_span(&self) -> Option<&Range<usize>> {
         self.dynamic.as_ref().and_then(|d| d.vm_span.as_ref())
     }
-    /// Declared array extent from `f/@ref` for `t="array"` formulas.
+    pub(in crate::xlsx) fn data_table(&self) -> Option<&crate::xlsx::data_table::DataTable> {
+        self.dynamic.as_ref().and_then(|d| d.data_table.as_ref())
+    }
     pub fn data_table_ref(&self) -> Option<SourceRect> {
-        self.dynamic.as_ref().and_then(|d| d.data_table_ref)
+        self.data_table().map(|table| table.rect)
     }
     pub fn array_ref(&self) -> Option<SourceRect> {
         self.dynamic.as_ref().and_then(|d| d.array_ref)
@@ -301,6 +303,8 @@ pub(in crate::xlsx) struct IndexedCell {
     pub inline: Option<Range<usize>>,
     /// Index into the scan's formula cells.
     pub formula: Option<usize>,
+    /// Empty formula marker owned by a previously declared array.
+    pub array_follower_formula: Option<Range<usize>>,
     /// Literal-cache refusal deferred until ownership is classified: a proven
     /// generated child is masked, any other such literal is still refused.
     pub(in crate::xlsx) literal_refusal: Option<&'static str>,
@@ -327,13 +331,51 @@ impl SourceIndex {
             .map(|i| &self.cells[i])
     }
 }
+/// The rows whose cells a windowed index keeps: whole blocks of
+/// [`RowWindow::BLOCK`] rows, so edits near one another share one scan and a
+/// sheet edited everywhere is scanned at most once per block.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(in crate::xlsx) struct RowWindow {
+    /// Sorted block numbers (`(row - 1) / BLOCK`).
+    blocks: Vec<u32>,
+}
+impl RowWindow {
+    pub const BLOCK: u32 = 1024;
+    pub fn contains(&self, row: u32) -> bool {
+        self.blocks
+            .binary_search(&(row.saturating_sub(1) / Self::BLOCK))
+            .is_ok()
+    }
+    /// Add the block holding `row`; false when it was already there.
+    pub fn insert(&mut self, row: u32) -> bool {
+        let block = row.saturating_sub(1) / Self::BLOCK;
+        match self.blocks.binary_search(&block) {
+            Ok(_) => false,
+            Err(at) => {
+                self.blocks.insert(at, block);
+                true
+            }
+        }
+    }
+}
+/// What a rewrite of one indexed cell needs from its start tag: whether it
+/// carries an address, and the spans of the attributes (`t`, `cm`, `vm`,
+/// `ph`, each key through closing quote) that describe the old content.
+#[derive(Debug, Clone, Default)]
+pub(in crate::xlsx) struct CellStartTag {
+    pub addressed: bool,
+    pub content: [Option<Range<usize>>; 4],
+}
 #[cfg_attr(test, derive(Debug))]
 pub(in crate::xlsx) struct Scan {
     pub cells: Vec<FormulaMark>,
     pub table_ids: Vec<String>,
     pub table_merges: Vec<SourceRect>,
-    /// Sorted rows hidden by `hidden`, a zero height or a collapsed outline.
+    /// Sorted rows explicitly hidden by `<row hidden="1"|"true">` or `ht="0"`.
     pub hidden_rows: Vec<u32>,
+    /// Sorted rows whose visibility cannot be proven from row attributes alone
+    /// (e.g. grouped outline rows on a sheet with a collapsed outline).
+    pub unprovable_hidden_rows: Vec<u32>,
     /// `sheetFormatPr/@zeroHeight`: unlisted rows are hidden by default.
     pub rows_hidden_by_default: bool,
     /// Whether the worksheet declares a `<dimension>`.
@@ -346,6 +388,10 @@ pub(in crate::xlsx) struct Scan {
     pub active_filters: Vec<SourceRect>,
     /// Built only when requested.
     pub index: Option<SourceIndex>,
+    /// Windowed scans only: one entry per `index.cells` entry.
+    pub cell_tags: Vec<CellStartTag>,
+    /// Windowed scans only: sorted rows written without an `r` attribute.
+    pub unaddressed_rows: Vec<u32>,
     /// Serialized `<c>` elements.
     pub serialized: usize,
     /// Logical `(max_row, max_col)` counted toward the workbook area bound:

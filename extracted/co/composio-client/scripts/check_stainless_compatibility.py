@@ -520,6 +520,7 @@ _TYPE_SPELLINGS = {
     "typing.Dict": "dict",
     "List": "list",
     "typing.List": "list",
+    "builtins.list": "list",
     "typing.Iterable": "Iterable",
     "collections.abc.Iterable": "Iterable",
     "Optional": "Optional",

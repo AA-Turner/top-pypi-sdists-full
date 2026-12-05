@@ -1982,6 +1982,7 @@ def turbo_prefill(
         return out
 
     # ── LSE buffer construction ──────────────────────────────────────
+    direct_lse = False
     has_lse = lse_out is not None
     if has_lse:
         if lse_out.dtype != torch.float32:
@@ -2008,12 +2009,38 @@ def turbo_prefill(
                     f"lse_out shape {tuple(lse_out.shape)} != "
                     f"expected {expected} for padded (B, S_q, H_q)"
                 )
-            _lse_for_kernel = _get_lse_scratch(
-                shape=(B, H_q, S_q),
-                dtype=torch.float32,
-                device=lse_out.device,
-                kind="padded",
+            # The dense B1 MLA loader runs one query head per KV head. With
+            # at least one visible key for each query, its epilogue writes
+            # every real LSE row (including a partial final tile). The kernel
+            # ABI is [B,H,Q]; callers can expose that allocation as [B,Q,H].
+            head_major = lse_out.transpose(1, 2)
+            direct_lse = (
+                isinstance(loader, BypassLoader)
+                and not is_paged
+                and B == 1
+                and H_q == H_kv
+                and S_q > 0
+                and S_kv > 0
+                and (not causal or S_kv >= S_q)
+                and window_size_left is None
+                and window_size_right is None
+                and ancestor_mask is None
+                and learnable_sink is None
+                and alibi_slopes is None
+                and rel_bias is None
+                and head_major.is_contiguous()
+                and head_major.device == q.device
+                and not head_major.requires_grad
             )
+            if direct_lse:
+                _lse_for_kernel = head_major
+            else:
+                _lse_for_kernel = _get_lse_scratch(
+                    shape=(B, H_q, S_q),
+                    dtype=torch.float32,
+                    device=lse_out.device,
+                    kind="padded",
+                )
     else:
         _lse_for_kernel = None
     if _timing:
@@ -2353,7 +2380,7 @@ def turbo_prefill(
     if has_lse:
         if is_varlen and total_q_raw is not None:
             lse_out.copy_(lse_view[:, :total_q_raw].transpose(0, 1))
-        elif not is_varlen:
+        elif not is_varlen and not direct_lse:
             lse_out.copy_(lse_view.transpose(1, 2))
     if _timing:
         _timing_lap("post", _t0)

@@ -136,8 +136,6 @@ class YelpNamespace:
         Search Yelp for businesses by keyword and location: up to 20 listings with
         ratings, categories, and core business info per request.
 
-        Price: $0.0035 per request.
-
         Example:
             res = client.yelp.search(limit=20, location="Chicago, IL", query="pizza")
         """
@@ -160,8 +158,6 @@ class AsyncYelpNamespace:
 
         Search Yelp for businesses by keyword and location: up to 20 listings with
         ratings, categories, and core business info per request.
-
-        Price: $0.0035 per request.
 
         Example:
             res = client.yelp.search(limit=20, location="Chicago, IL", query="pizza")

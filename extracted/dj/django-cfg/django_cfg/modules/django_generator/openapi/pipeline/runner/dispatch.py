@@ -387,6 +387,8 @@ def _dispatch_tool(
             profile=profile,
             auth_mode=str(options.get("auth_mode", "default")),
             direct_origin_tags=tuple(options.get("direct_origin_tags") or ()),
+            browser_tags=tuple(options.get("browser_tags") or ()),
+            browser_reviewed=bool(options.get("browser_reviewed", False)),
             infinite=bool(options.get("infinite", False)),
         )
         return True, None

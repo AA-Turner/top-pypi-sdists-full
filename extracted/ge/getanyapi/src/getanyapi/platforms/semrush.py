@@ -297,8 +297,6 @@ class SemrushNamespace:
         competition, keyword difficulty, plus related keywords and question
         keywords.
 
-        Price: $0 per request plus $0.0054 per result (maximum $0.0054).
-
         Example:
             res = client.semrush.keywords(database="us", keyword="best running shoes")
         """
@@ -318,8 +316,6 @@ class SemrushNamespace:
         a Semrush SEO overview for any domain: Authority Score, organic and paid
         traffic, keyword and backlink counts, top country, and the domain's top
         organic keywords.
-
-        Price: $0 per request plus $0.0054 per result (maximum $0.0054).
 
         Example:
             res = client.semrush.overview(database="us", domain="ahrefs.com")
@@ -348,8 +344,6 @@ class AsyncSemrushNamespace:
         competition, keyword difficulty, plus related keywords and question
         keywords.
 
-        Price: $0 per request plus $0.0054 per result (maximum $0.0054).
-
         Example:
             res = client.semrush.keywords(database="us", keyword="best running shoes")
         """
@@ -369,8 +363,6 @@ class AsyncSemrushNamespace:
         a Semrush SEO overview for any domain: Authority Score, organic and paid
         traffic, keyword and backlink counts, top country, and the domain's top
         organic keywords.
-
-        Price: $0 per request plus $0.0054 per result (maximum $0.0054).
 
         Example:
             res = client.semrush.overview(database="us", domain="ahrefs.com")

@@ -49,7 +49,9 @@ std::string role_prefix(const TqDecodeMeta& m, int role)
 {
     const std::string rp = m.swa ? ident("RangePolicy_SWA") : ident("RangePolicy_FullAttention");
     const int hd = m.head_dim;
-    const bool lse = m.emit_lse != 0;
+    // Before meta ABI 5 a build's reduces were of one form, its emit_lse; from 5 the plain
+    // roles are the forms that write no LSE and the *Lse roles the forms that do.
+    const bool lse = m.abi < 5 && m.emit_lse != 0;
     switch (role) {
     case kTqAttendCodec:
         return kernel("tq_decode_unified_splitk_kernel", ident("TkvDecodeLoader") + rp);
@@ -59,6 +61,24 @@ std::string role_prefix(const TqDecodeMeta& m, int role)
                           + (m.io_fp16 ? ident("__half") : ident("__nv_bfloat16")) + "E" + rp);
     case kTqAttendHeadpack:
         return kernel("tq_decode_headpack_splitk_kernel", rp);
+    case kTqReduceWarpLse:
+        return kernel("tq_splitk_reduce_kernel_warp",
+                      tint(hd) + tbool(true) + tint(hd / 32) + tint(m.warp_reduce_max_splits));
+    case kTqReduceWarpChunkedLse:
+        return kernel("tq_splitk_reduce_kernel_warp",
+                      tint(hd) + tbool(true) + tint(hd / 32 / m.reduce_nchunk)
+                          + tint(m.warp_reduce_max_splits));
+    case kTqReduceSplitLse:
+        return kernel("tq_splitk_reduce_kernel_split", tint(hd) + tbool(true) + tint(1) + tbool(false));
+    case kTqReduceSplitChunkedLse:
+        return kernel("tq_splitk_reduce_kernel_split",
+                      tint(hd) + tbool(true) + tint(m.reduce_nchunk) + tbool(false));
+    case kTqReduceMlaRoundedFloatLse:
+        return kernel("tq_splitk_reduce_kernel_split",
+                      tint(hd) + tbool(true) + tint(m.reduce_nchunk) + tint(kTqRoundedFloatStore));
+    case kTqMtpReduceLse:
+        return kernel("tq_splitk_reduce_kernel_split_mtp",
+                      tint(hd) + tint(m.reduce_nwarps) + tbool(true));
     case kTqReduceWarp:
         return kernel("tq_splitk_reduce_kernel_warp",
                       tint(hd) + tbool(lse) + tint(hd / 32) + tint(m.warp_reduce_max_splits));
@@ -71,6 +91,9 @@ std::string role_prefix(const TqDecodeMeta& m, int role)
     case kTqReduceSplitChunked:
         return kernel("tq_splitk_reduce_kernel_split",
                       tint(hd) + tbool(lse) + tint(m.reduce_nchunk) + tbool(false));
+    case kTqReduceMlaRoundedFloat:
+        return kernel("tq_splitk_reduce_kernel_split",
+                      tint(hd) + tbool(lse) + tint(m.reduce_nchunk) + tint(kTqRoundedFloatStore));
     case kTqReduceGroup:
         return kernel("tq_splitk_reduce_kernel_split", tint(hd) + tbool(false) + tint(1) + tbool(true));
     case kTqOscarRows:
@@ -111,8 +134,15 @@ bool role_needed(const TqDecodeMeta& m, int role)
 {
     const bool mtp = m.block_m > 1;
     switch (role) {
+    case kTqReduceWarpLse: return m.abi >= 5 && role_needed(m, kTqReduceWarp);
+    case kTqReduceWarpChunkedLse: return m.abi >= 5 && role_needed(m, kTqReduceWarpChunked);
+    case kTqReduceSplitLse: return m.abi >= 5 && role_needed(m, kTqReduceSplit);
+    case kTqReduceSplitChunkedLse: return m.abi >= 5 && role_needed(m, kTqReduceSplitChunked);
+    case kTqReduceMlaRoundedFloatLse: return m.abi >= 5 && role_needed(m, kTqReduceMlaRoundedFloat);
+    case kTqMtpReduceLse: return m.abi >= 5 && role_needed(m, kTqMtpReduce);
     case kTqReduceWarp:
     case kTqReduceWarpChunked: return !mtp && (m.codec != 0 || m.bypass != 0);
+    case kTqReduceMlaRoundedFloat: return m.abi >= 4 && !mtp && m.mla != 0;
     case kTqAttendMla: return !mtp && m.mla != 0;
     case kTqAttendLatentMqa: return !mtp && m.latent_mqa != 0;
     case kTqMtpAttendMla: return mtp && m.mla != 0;
@@ -146,7 +176,7 @@ struct Module : tq_host::Variant {
         lib.file = file;
         lib.load();
         tkv_devmod::read_meta(lib, kMetaKernel, TQ_DECODE_META_END, &m);
-        TORCH_CHECK(m.abi == TQ_DECODE_META_ABI, "tkv decode: ", file, " speaks meta ABI ", m.abi,
+        TORCH_CHECK(m.abi == 3 || m.abi == 4 || m.abi == TQ_DECODE_META_ABI, "tkv decode: ", file, " speaks meta ABI ", m.abi,
                     ", this adapter ", TQ_DECODE_META_ABI,
                     "; the module and this adapter were built from different trees");
         TORCH_CHECK(bool(m.alibi) == alibi, "tkv decode: ", file, (m.alibi ? " is" : " is not"),

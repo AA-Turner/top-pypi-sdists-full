@@ -34,7 +34,6 @@ def test_tool_servers_on_prime_runtimes_beside_a_prime_workspace_get_vms():
     toolsets = [
         toolset("atlas", runtime=ATLAS),
         toolset("search"),  # the evaluator
-        toolset("files", colocated=True, runtime=ATLAS),  # the workspace
         toolset("remote", url="https://tools.example/mcp"),
         toolset("gym", service="tools"),  # a named task service
         toolset("local", runtime=DockerConfig()),  # a published port
@@ -105,13 +104,14 @@ def boot(monkeypatch, members):
     async def leased_client():
         yield FakeLanClient(events)
 
-    async def start(self):
-        events.append(("boot", self.name, self.config, self.lan))
+    async def start_gang(cls, backends, **kwargs):
+        for backend in backends:
+            events.append(("boot", backend.name, backend.config, backend.lan))
         raise RuntimeError("booted")
 
     monkeypatch.setattr(private_network, "leased_client", leased_client)
     monkeypatch.setattr(prime, "ensure_prime_auth", lambda: None)
-    monkeypatch.setattr(PrimeBackend, "start", start)
+    monkeypatch.setattr(PrimeBackend, "start_gang", classmethod(start_gang))
     workspace = PrimeBackend(PrimeConfig(allow=[]), name="ws")
 
     async def enter():

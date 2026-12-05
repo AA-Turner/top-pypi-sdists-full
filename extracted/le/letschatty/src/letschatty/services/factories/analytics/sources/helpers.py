@@ -1,6 +1,6 @@
 from typing import Type
 from .....models.utils.types.source_types import SourceType
-from .....models.analytics.sources import OtherSource, PureAd, WhatsAppDefaultSource, TopicDefaultSource, UTMSource, Source, PureAdUtmSource, GoogleAdUtmSource, TemplateSource, ContactImportSource, CoexistenceEchoSource, MetaPostSource, MetaAdInferredSource, InstagramOrganicSource, InstagramBusinessEchoSource
+from .....models.analytics.sources import OtherSource, PureAd, WhatsAppDefaultSource, TopicDefaultSource, UTMSource, Source, PureAdUtmSource, GoogleAdUtmSource, TemplateSource, ContactImportSource, CoexistenceEchoSource, MetaPostSource, MetaAdInferredSource
 
 class SourceFactoryHelpers:
     @staticmethod
@@ -17,7 +17,5 @@ class SourceFactoryHelpers:
             SourceType.CONTACT_IMPORT: ContactImportSource,
             SourceType.COEXISTENCE_ECHO: CoexistenceEchoSource,
             SourceType.META_POST: MetaPostSource,
-            SourceType.META_AD_INFERRED: MetaAdInferredSource,
-            SourceType.INSTAGRAM_ORGANIC: InstagramOrganicSource,
-            SourceType.INSTAGRAM_BUSINESS_ECHO: InstagramBusinessEchoSource,
+            SourceType.META_AD_INFERRED: MetaAdInferredSource
         }[source_type]

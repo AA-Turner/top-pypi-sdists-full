@@ -11251,6 +11251,11 @@ class Messages(System.Object):
             ...
 
         @staticmethod
+        def file_not_found(path: str, file_name_version_1: str) -> str:
+            """Returns a string message saying the market hours database file was not found, so the file in the version 1 format is used"""
+            ...
+
+        @staticmethod
         def suggested_market_based_on_ticker(market: str) -> str:
             """Returns a string message that suggests the given market based on the provided ticker"""
             ...
@@ -11325,12 +11330,25 @@ class Messages(System.Object):
     class SecurityExchangeHours(System.Object):
         """Provides user-facing messages for the Securities.SecurityExchangeHours class and its consumers or related classes"""
 
+        schedule_required: str = "At least one market hours schedule is required."
+        """String message saying at least one schedule is required"""
+
+        @staticmethod
+        def duplicate_schedule_start_date(start_date: typing.Union[datetime.datetime, datetime.date]) -> str:
+            """Returns a string message saying two schedules start on the same given date"""
+            ...
+
         @staticmethod
         def last_market_open_not_found(local_date_time: typing.Union[datetime.datetime, datetime.date], is_market_always_open: bool) -> str:
             """
             Returns a string message saying it did not find last market open for the given local date time. It also mentions
             if the market is always open or not
             """
+            ...
+
+        @staticmethod
+        def session_not_found(session_name: str, date: typing.Union[datetime.datetime, datetime.date]) -> str:
+            """Returns a string message saying the schedule that applies on the given date has no session for the given kind of day"""
             ...
 
         @staticmethod

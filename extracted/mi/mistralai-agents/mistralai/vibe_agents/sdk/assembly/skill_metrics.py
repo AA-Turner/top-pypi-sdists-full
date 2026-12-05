@@ -26,7 +26,15 @@ SkillCatalogReason = Literal[
 ]
 SkillMaterializationOutcome = Literal["success", "failure"]
 SkillMaterializationReason = Literal[
-    "none", "download", "write", "receipt_mismatch", "cache_check", "invalid_binding", "unconfigured", "other"
+    "none",
+    "download",
+    "write",
+    "receipt_mismatch",
+    "cache_check",
+    "sandbox_lost",
+    "invalid_binding",
+    "unconfigured",
+    "other",
 ]
 
 

@@ -25,6 +25,7 @@ from django_cfg.modules.django_notion.__cfg__ import NotionConfig  # noqa: F401
 from ...models import (
     AccountEmailsConfig,
     AdminAccessConfig,
+    OperatorAccessConfig,
     AIAgentPolicy,
     EdgeConfig,
     RealtimeConfig,
@@ -35,6 +36,8 @@ from ...models import (
     AxesConfig,
     CacheConfig,
     ChatConfig,
+    KnowledgeConfig,
+    KnowledgeBindingConfig,
     CurrencyConfig,
     DatabaseConfig,
     DjangoRQConfig,
@@ -334,6 +337,11 @@ class DjangoConfig(BaseModel):
         description="Django admin availability, URL prefix and optional CIDR allowlist",
     )
 
+    operator_access: OperatorAccessConfig = Field(
+        default_factory=OperatorAccessConfig,
+        description="Private hosts for framework operator routes",
+    )
+
     # An instance, not None: env (AI_AGENTS__*) must work for a project that never mentions it.
     ai_agents: AIAgentPolicy = Field(
         default_factory=AIAgentPolicy,
@@ -568,6 +576,11 @@ class DjangoConfig(BaseModel):
         description="Ready assistant chat: Thread/Message tables, API at /cfg/chat/, admin, schedules, client group (one line: ChatConfig())",
     )
 
+    knowledge_base: Optional[KnowledgeConfig] = Field(
+        default=None,
+        description="Optional database document knowledge app; no provider calls or public API by default",
+    )
+
     simple_history: Optional[SimpleHistoryConfig] = Field(
         default=None,
         description="django-simple-history audit log: field-level diff tracking with admin integration",
@@ -771,6 +784,38 @@ class DjangoConfig(BaseModel):
                 context={"available_databases": list(self.databases.keys())},
                 suggestions=["Add a database with alias 'default'"],
             )
+
+        if (
+            self.chat is not None and self.chat.enabled
+            and isinstance(self.chat.knowledge, KnowledgeBindingConfig)
+            and not (self.knowledge_base and self.knowledge_base.enabled)
+        ):
+            raise ConfigurationError(
+                "Database chat knowledge requires KnowledgeConfig(enabled=True).",
+                suggestions=["Enable DjangoConfig.knowledge_base or use the file knowledge source."],
+            )
+
+        if (
+            self.knowledge_base and self.knowledge_base.enabled
+            and self.knowledge_base.auto_index and self.knowledge_base.embedding is not None
+            and not (self.django_rq and self.django_rq.enabled
+                     and any(q.queue == "default" for q in self.django_rq.queues))
+        ):
+            raise ConfigurationError(
+                "Automatic knowledge indexing requires the existing Django RQ default queue.",
+                suggestions=["Enable DjangoRQConfig with your project's own Redis database and default queue."],
+            )
+
+        if self.knowledge_base and self.knowledge_base.enabled and self.knowledge_base.mcp_semantic_profiles:
+            profiles = self.mcp.profiles if self.mcp and self.mcp.enabled else {}
+            if any(
+                name not in profiles or profiles[name].restricted_reads or not profiles[name].serves("kb_search")
+                for name in self.knowledge_base.mcp_semantic_profiles
+            ):
+                raise ConfigurationError(
+                    "Semantic knowledge MCP profiles must be enabled and explicitly permit kb_search.",
+                    suggestions=["Configure an authorized MCP profile and the knowledge collection binding."],
+                )
 
         # Validate database routing consistency
         referenced_databases = set()
@@ -1036,8 +1081,8 @@ class DjangoConfig(BaseModel):
                 # Raise outside its handler so no raw cause is chained.
                 raise SettingsGenerationError(stage, error_type, config=self) from None
 
-        # Reload DRF api_settings to pick up REST_FRAMEWORK
-        # Must happen here before settings are applied to Django
+        # Preload DRF only while the settings module is being constructed.
+        # Generating a candidate after startup must not reseed live DRF.
         from ..integration.drf import reload_drf_api_settings
         reload_drf_api_settings(self._django_settings.get('REST_FRAMEWORK', {}))
 

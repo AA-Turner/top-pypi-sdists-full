@@ -28,9 +28,17 @@ from hyperi_ci.languages.quality_common import (
 from hyperi_ci.python_version import requires_python_floor
 from hyperi_ci.quality.ignores import for_tool, load_ignores
 from hyperi_ci.tools import missing_tool
-from hyperi_ci.versions import tool_version
+from hyperi_ci.versions import tool_field, tool_version
 
 _SHIPPED_KEY = "quality.semgrep"
+
+# With --error, semgrep exits 1 on findings. Any other non-zero code is a
+# failed scan.
+_FINDINGS = 1
+
+# Every caller passes `secrets: inherit` to hyperi-ci's own reusable workflows
+# by policy, so a per-repo secret map is upkeep nobody wants.
+EXCLUDED_RULES = ("yaml.github-actions.security.secrets-inherit.secrets-inherit",)
 
 # The `r/python.lang.compatibility` pack at semgrep 1.178.0, rule id to target
 # Python. The registry serves it at scan time, so
@@ -118,16 +126,20 @@ def run(config: CIConfig, *, language: str | None = None) -> int:
 
     # The pin wins over a semgrep on PATH whenever uv can install it.
     spec = f"semgrep=={tool_version('semgrep')}"
-    cmd = resolve_tool_cmd(["semgrep"], via="uvx", spec=spec)
+    cmd = resolve_tool_cmd(
+        ["semgrep"], via="uvx", spec=spec, python=tool_field("semgrep", "python")
+    )
     if cmd == ["semgrep"] and not shutil.which("semgrep"):
         return missing_tool("semgrep", mode)
 
-    cmd += ["scan", "--config", "auto", "--error", "--quiet"]
+    # No --quiet: it drops the error text, so a crashed scan logs nothing.
+    cmd += ["scan", "--config", "auto", "--error"]
     for exc in get_exclude_dirs(config._raw):
         cmd.extend(["--exclude", exc])
     for entry in for_tool(load_ignores(config._raw), "semgrep"):
         cmd.extend(["--exclude-rule", entry.id])
-    for rule_id in _stale_compat_rules(requires_python_floor(Path.cwd())):
+    stale = _stale_compat_rules(requires_python_floor(Path.cwd()))
+    for rule_id in (*EXCLUDED_RULES, *stale):
         cmd.extend(["--exclude-rule", rule_id])
 
     info("  semgrep: scanning for SAST findings...")
@@ -136,6 +148,10 @@ def run(config: CIConfig, *, language: str | None = None) -> int:
     if result.returncode == 0:
         success("  semgrep: passed")
         return 0
+    if result.returncode != _FINDINGS:
+        # A crash scanned nothing, so it can't pass as a warning.
+        error(f"  semgrep: crashed (exit {result.returncode}), nothing was scanned")
+        return 1
     if mode == "warn":
         warn("  semgrep: findings (non-blocking)")
         return 0

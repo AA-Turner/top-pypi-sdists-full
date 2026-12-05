@@ -628,12 +628,12 @@ def _params() -> list[Any]:
 
 @pytest.mark.parametrize("call", [pytest.param(call, id=".".join(call.accessor)) for call in derived_calls()])
 def test_every_covered_operation_dispatches_its_declared_request(call: Any) -> None:
-    """The floor under all 116, oracle or not: the accessor exists, dispatches
+    """The floor under all 117, oracle or not: the accessor exists, dispatches
     exactly one request, and puts it on the method and path the spec declares
     with every path parameter substituted.
 
     For the 64 the oracle publishes this is subsumed by the differential case
-    below. For the other 52 it is the whole of the evidence, which is why it
+    below. For the other 53 it is the whole of the evidence, which is why it
     asserts against `spec/openapi.json` rather than against our own output.
     """
     case = Case(f"derived.{'.'.join(call.accessor)}", DERIVED_BY_ACCESSOR[call.accessor])
@@ -650,7 +650,7 @@ def test_every_covered_operation_dispatches_its_declared_request(call: Any) -> N
 
 
 def test_the_oracle_absence_list_is_the_one_this_package_outgrew() -> None:
-    """52 of the 116 have no differential counterpart, because 1.43.0 publishes
+    """53 of the 117 have no differential counterpart, because 1.43.0 publishes
     64. Named rather than skipped: an operation with no oracle must read as "no
     evidence available here", never as one more quietly missing case — and a
     *shrinking* list would mean the pin moved without the fixture being
@@ -658,8 +658,8 @@ def test_the_oracle_absence_list_is_the_one_this_package_outgrew() -> None:
     covered = {".".join(call.oracle_accessor) for call in derived_calls()}
 
     assert NO_ORACLE <= covered
-    assert len(NO_ORACLE) == 52
-    assert len(covered) == 116
+    assert len(NO_ORACLE) == 53
+    assert len(covered) == 117
     assert "webhook_subscriptions.create" in NO_ORACLE
     assert "org.owner.project.create" in NO_ORACLE
     assert "tool_router.session.delete" in NO_ORACLE
@@ -744,7 +744,7 @@ def test_every_oracle_case_is_exercised() -> None:
 def test_all_sixteen_tool_router_methods_are_densely_covered() -> None:
     """The hand-written half. These sixteen carry the *targeted* cases — value
     shapes, aliases, path encodings — that the derived corpus does not attempt
-    for 116 operations, so they are asserted to still be there."""
+    for 117 operations, so they are asserted to still be there."""
     expected = {
         "session.create",
         "session.retrieve",

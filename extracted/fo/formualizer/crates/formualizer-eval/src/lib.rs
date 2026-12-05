@@ -11,10 +11,14 @@ mod guarded_replay;
 mod guarded_resolver;
 pub mod instant;
 pub mod interpreter;
+mod lift;
 pub mod locale;
+pub(crate) mod numeric_cmp;
 pub mod operation_diagnostics;
 pub mod rng;
 pub mod stripes;
+mod text_collation;
+pub(crate) mod text_limit;
 pub mod timezone;
 pub mod traits;
 

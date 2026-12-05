@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: instagrapi
-Version: 3.2.25
+Version: 3.2.26
 Summary: Fast and effective Instagram Private API wrapper
 Author-email: Mark Subzeroid <143403577+subzeroid@users.noreply.github.com>
 License-Expression: MIT
@@ -28,7 +28,7 @@ Requires-Dist: pydantic<2.15,>=2.12.5; sys_platform != "android"
 Requires-Dist: Pillow<14,>=13.0.0
 Requires-Dist: pycryptodomex<4,>=3.23.0
 Provides-Extra: curl
-Requires-Dist: curl-adapter>=1.2.3; extra == "curl"
+Requires-Dist: brotli; extra == "curl"
 Provides-Extra: video
 Requires-Dist: decorator<6.0,>=4.0.2; extra == "video"
 Requires-Dist: imageio<3.0,>=2.5; extra == "video"
@@ -38,7 +38,7 @@ Requires-Dist: proglog<=1.0.0; extra == "video"
 Requires-Dist: python-dotenv>=0.10; extra == "video"
 Provides-Extra: test
 Requires-Dist: bandit==1.9.4; extra == "test"
-Requires-Dist: cryptography<51,>=46; extra == "test"
+Requires-Dist: cryptography<52,>=46; extra == "test"
 Requires-Dist: decorator<6.0,>=4.0.2; extra == "test"
 Requires-Dist: imageio<3.0,>=2.5; extra == "test"
 Requires-Dist: imageio-ffmpeg>=0.2.0; extra == "test"
@@ -92,7 +92,7 @@ pip install instagrapi
 
 Private mobile requests use HTTP/2 through `curl_cffi`, included in the standard installation. `Client()` needs no transport argument, and `login()` uses CAA directly. The previous login remains available as `login_legacy()`. See the [login migration guide](docs/usage-guide/login-migration.md).
 
-Optional public web TLS impersonation is available as an extra:
+The public curl transport uses `curl_cffi`. For Brotli decoding, install the curl extra.
 
 ```bash
 pip install "instagrapi[curl]"

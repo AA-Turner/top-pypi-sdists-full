@@ -133,7 +133,7 @@ class Billing(BaseSDK):
         :param long_lived_checkout: If true, returns an Autumn-hosted checkout link that can create a fresh Stripe checkout session when opened.
         :param custom_line_items: Custom line items that override the auto-generated proration invoice. Only valid for immediate plan changes (eg. upgrades or one off plans).
         :param remove_lines: Lines to remove from the invoice this request creates. Never changes the subscription or later invoices.
-        :param add_lines: Lines to add to the invoice this request creates. Never changes the subscription or later invoices.
+        :param add_lines: One-off lines added to the invoice this request creates. Only use these for charges that don't match a plan or feature in your catalog.
         :param processor_subscription_id: The processor subscription ID to link. Use this to attach an existing Stripe subscription instead of creating a new one.
         :param carry_over_balances: Whether to carry over balances from the previous plan.
         :param carry_over_usages: Whether to carry over usages from the previous plan.
@@ -414,7 +414,7 @@ class Billing(BaseSDK):
         :param long_lived_checkout: If true, returns an Autumn-hosted checkout link that can create a fresh Stripe checkout session when opened.
         :param custom_line_items: Custom line items that override the auto-generated proration invoice. Only valid for immediate plan changes (eg. upgrades or one off plans).
         :param remove_lines: Lines to remove from the invoice this request creates. Never changes the subscription or later invoices.
-        :param add_lines: Lines to add to the invoice this request creates. Never changes the subscription or later invoices.
+        :param add_lines: One-off lines added to the invoice this request creates. Only use these for charges that don't match a plan or feature in your catalog.
         :param processor_subscription_id: The processor subscription ID to link. Use this to attach an existing Stripe subscription instead of creating a new one.
         :param carry_over_balances: Whether to carry over balances from the previous plan.
         :param carry_over_usages: Whether to carry over usages from the previous plan.
@@ -1369,7 +1369,7 @@ class Billing(BaseSDK):
         :param long_lived_checkout: If true, returns an Autumn-hosted checkout link that can create a fresh Stripe checkout session when opened.
         :param custom_line_items: Custom line items that override the auto-generated proration invoice. Only valid for immediate plan changes (eg. upgrades or one off plans).
         :param remove_lines: Lines to remove from the invoice this request creates. Never changes the subscription or later invoices.
-        :param add_lines: Lines to add to the invoice this request creates. Never changes the subscription or later invoices.
+        :param add_lines: One-off lines added to the invoice this request creates. Only use these for charges that don't match a plan or feature in your catalog.
         :param processor_subscription_id: The processor subscription ID to link. Use this to attach an existing Stripe subscription instead of creating a new one.
         :param carry_over_balances: Whether to carry over balances from the previous plan.
         :param carry_over_usages: Whether to carry over usages from the previous plan.
@@ -1677,7 +1677,7 @@ class Billing(BaseSDK):
         :param long_lived_checkout: If true, returns an Autumn-hosted checkout link that can create a fresh Stripe checkout session when opened.
         :param custom_line_items: Custom line items that override the auto-generated proration invoice. Only valid for immediate plan changes (eg. upgrades or one off plans).
         :param remove_lines: Lines to remove from the invoice this request creates. Never changes the subscription or later invoices.
-        :param add_lines: Lines to add to the invoice this request creates. Never changes the subscription or later invoices.
+        :param add_lines: One-off lines added to the invoice this request creates. Only use these for charges that don't match a plan or feature in your catalog.
         :param processor_subscription_id: The processor subscription ID to link. Use this to attach an existing Stripe subscription instead of creating a new one.
         :param carry_over_balances: Whether to carry over balances from the previous plan.
         :param carry_over_usages: Whether to carry over usages from the previous plan.
@@ -2301,7 +2301,7 @@ class Billing(BaseSDK):
         :param remove_discounts: Discounts to remove from the subscription, by reward ID. Discounts not listed are left unchanged.
         :param custom_line_items: Custom line items that replace the auto-generated proration invoice, or bill a standalone invoice when nothing else changes. Only valid on an existing recurring subscription.
         :param remove_lines: Lines to remove from the invoice this request creates. Never changes the subscription or later invoices.
-        :param add_lines: Lines to add to the invoice this request creates. Never changes the subscription or later invoices.
+        :param add_lines: One-off lines added to the invoice this request creates. Only use these for charges that don't match a plan or feature in your catalog.
         :param cancel_action: Action to perform for cancellation. 'cancel_immediately' cancels now with prorated refund, 'cancel_end_of_cycle' cancels at period end, 'uncancel' reverses a pending cancellation.
         :param billing_cycle_anchor: Reset the billing cycle immediately with 'now', or schedule a reset at a future Unix timestamp in milliseconds.
         :param no_billing_changes: If true, the subscription is updated internally without applying billing changes in Stripe.
@@ -2561,7 +2561,7 @@ class Billing(BaseSDK):
         :param remove_discounts: Discounts to remove from the subscription, by reward ID. Discounts not listed are left unchanged.
         :param custom_line_items: Custom line items that replace the auto-generated proration invoice, or bill a standalone invoice when nothing else changes. Only valid on an existing recurring subscription.
         :param remove_lines: Lines to remove from the invoice this request creates. Never changes the subscription or later invoices.
-        :param add_lines: Lines to add to the invoice this request creates. Never changes the subscription or later invoices.
+        :param add_lines: One-off lines added to the invoice this request creates. Only use these for charges that don't match a plan or feature in your catalog.
         :param cancel_action: Action to perform for cancellation. 'cancel_immediately' cancels now with prorated refund, 'cancel_end_of_cycle' cancels at period end, 'uncancel' reverses a pending cancellation.
         :param billing_cycle_anchor: Reset the billing cycle immediately with 'now', or schedule a reset at a future Unix timestamp in milliseconds.
         :param no_billing_changes: If true, the subscription is updated internally without applying billing changes in Stripe.
@@ -2821,7 +2821,7 @@ class Billing(BaseSDK):
         :param remove_discounts: Discounts to remove from the subscription, by reward ID. Discounts not listed are left unchanged.
         :param custom_line_items: Custom line items that replace the auto-generated proration invoice, or bill a standalone invoice when nothing else changes. Only valid on an existing recurring subscription.
         :param remove_lines: Lines to remove from the invoice this request creates. Never changes the subscription or later invoices.
-        :param add_lines: Lines to add to the invoice this request creates. Never changes the subscription or later invoices.
+        :param add_lines: One-off lines added to the invoice this request creates. Only use these for charges that don't match a plan or feature in your catalog.
         :param cancel_action: Action to perform for cancellation. 'cancel_immediately' cancels now with prorated refund, 'cancel_end_of_cycle' cancels at period end, 'uncancel' reverses a pending cancellation.
         :param billing_cycle_anchor: Reset the billing cycle immediately with 'now', or schedule a reset at a future Unix timestamp in milliseconds.
         :param no_billing_changes: If true, the subscription is updated internally without applying billing changes in Stripe.
@@ -3082,7 +3082,7 @@ class Billing(BaseSDK):
         :param remove_discounts: Discounts to remove from the subscription, by reward ID. Discounts not listed are left unchanged.
         :param custom_line_items: Custom line items that replace the auto-generated proration invoice, or bill a standalone invoice when nothing else changes. Only valid on an existing recurring subscription.
         :param remove_lines: Lines to remove from the invoice this request creates. Never changes the subscription or later invoices.
-        :param add_lines: Lines to add to the invoice this request creates. Never changes the subscription or later invoices.
+        :param add_lines: One-off lines added to the invoice this request creates. Only use these for charges that don't match a plan or feature in your catalog.
         :param cancel_action: Action to perform for cancellation. 'cancel_immediately' cancels now with prorated refund, 'cancel_end_of_cycle' cancels at period end, 'uncancel' reverses a pending cancellation.
         :param billing_cycle_anchor: Reset the billing cycle immediately with 'now', or schedule a reset at a future Unix timestamp in milliseconds.
         :param no_billing_changes: If true, the subscription is updated internally without applying billing changes in Stripe.
@@ -3977,7 +3977,7 @@ class Billing(BaseSDK):
         :param checkout_session_params: Additional parameters to pass into the creation of the Stripe checkout session.
         :param custom_line_items: Custom line items that override the auto-generated proration invoice. Only valid for immediate plan changes (eg. upgrades or one off plans).
         :param remove_lines: Lines to remove from the invoice this request creates. Never changes the subscription or later invoices.
-        :param add_lines: Lines to add to the invoice this request creates. Never changes the subscription or later invoices.
+        :param add_lines: One-off lines added to the invoice this request creates. Only use these for charges that don't match a plan or feature in your catalog.
         :param processor_subscription_id: The processor subscription ID to link. Use this to attach an existing Stripe subscription instead of creating a new one.
         :param carry_over_balances: Whether to carry over balances from the previous plan.
         :param carry_over_usages: Whether to carry over usages from the previous plan.
@@ -4257,7 +4257,7 @@ class Billing(BaseSDK):
         :param checkout_session_params: Additional parameters to pass into the creation of the Stripe checkout session.
         :param custom_line_items: Custom line items that override the auto-generated proration invoice. Only valid for immediate plan changes (eg. upgrades or one off plans).
         :param remove_lines: Lines to remove from the invoice this request creates. Never changes the subscription or later invoices.
-        :param add_lines: Lines to add to the invoice this request creates. Never changes the subscription or later invoices.
+        :param add_lines: One-off lines added to the invoice this request creates. Only use these for charges that don't match a plan or feature in your catalog.
         :param processor_subscription_id: The processor subscription ID to link. Use this to attach an existing Stripe subscription instead of creating a new one.
         :param carry_over_balances: Whether to carry over balances from the previous plan.
         :param carry_over_usages: Whether to carry over usages from the previous plan.

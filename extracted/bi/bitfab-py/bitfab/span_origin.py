@@ -13,12 +13,28 @@ SPAN_INSTRUMENTATIONS = (
     "langgraph",
     "claude-agent-sdk",
     "vercel-ai",
+    "livekit-agents",
+    "retell",
 )
 SpanInstrumentation = Literal[
-    "span", "trace", "openai-agents", "langgraph", "claude-agent-sdk", "vercel-ai"
+    "span",
+    "trace",
+    "openai-agents",
+    "langgraph",
+    "claude-agent-sdk",
+    "vercel-ai",
+    "livekit-agents",
+    "retell",
 ]
 FRAMEWORK_INSTRUMENTATIONS = frozenset(
-    {"openai-agents", "langgraph", "claude-agent-sdk", "vercel-ai"}
+    {
+        "openai-agents",
+        "langgraph",
+        "claude-agent-sdk",
+        "vercel-ai",
+        "livekit-agents",
+        "retell",
+    }
 )
 
 

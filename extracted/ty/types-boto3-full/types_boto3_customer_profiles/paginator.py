@@ -15,6 +15,7 @@ Usage::
         GetSimilarProfilesPaginator,
         ListDomainLayoutsPaginator,
         ListDomainObjectTypesPaginator,
+        ListDomainReplicaDefinitionsPaginator,
         ListEventStreamsPaginator,
         ListEventTriggersPaginator,
         ListIntentTypesPaginator,
@@ -35,6 +36,7 @@ Usage::
     get_similar_profiles_paginator: GetSimilarProfilesPaginator = client.get_paginator("get_similar_profiles")
     list_domain_layouts_paginator: ListDomainLayoutsPaginator = client.get_paginator("list_domain_layouts")
     list_domain_object_types_paginator: ListDomainObjectTypesPaginator = client.get_paginator("list_domain_object_types")
+    list_domain_replica_definitions_paginator: ListDomainReplicaDefinitionsPaginator = client.get_paginator("list_domain_replica_definitions")
     list_event_streams_paginator: ListEventStreamsPaginator = client.get_paginator("list_event_streams")
     list_event_triggers_paginator: ListEventTriggersPaginator = client.get_paginator("list_event_triggers")
     list_intent_types_paginator: ListIntentTypesPaginator = client.get_paginator("list_intent_types")
@@ -64,6 +66,8 @@ from .type_defs import (
     ListDomainLayoutsResponseTypeDef,
     ListDomainObjectTypesRequestPaginateTypeDef,
     ListDomainObjectTypesResponseTypeDef,
+    ListDomainReplicaDefinitionsRequestPaginateTypeDef,
+    ListDomainReplicaDefinitionsResponseTypeDef,
     ListEventStreamsRequestPaginateTypeDef,
     ListEventStreamsResponseTypeDef,
     ListEventTriggersRequestPaginateTypeDef,
@@ -100,6 +104,7 @@ __all__ = (
     "GetSimilarProfilesPaginator",
     "ListDomainLayoutsPaginator",
     "ListDomainObjectTypesPaginator",
+    "ListDomainReplicaDefinitionsPaginator",
     "ListEventStreamsPaginator",
     "ListEventTriggersPaginator",
     "ListIntentTypesPaginator",
@@ -175,6 +180,29 @@ class ListDomainObjectTypesPaginator(_ListDomainObjectTypesPaginatorBase):
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/paginator/ListDomainObjectTypes.html#CustomerProfiles.Paginator.ListDomainObjectTypes.paginate)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_customer_profiles/paginators/#listdomainobjecttypespaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _ListDomainReplicaDefinitionsPaginatorBase = Paginator[
+        ListDomainReplicaDefinitionsResponseTypeDef
+    ]
+else:
+    _ListDomainReplicaDefinitionsPaginatorBase = Paginator  # type: ignore[assignment]
+
+
+class ListDomainReplicaDefinitionsPaginator(_ListDomainReplicaDefinitionsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/paginator/ListDomainReplicaDefinitions.html#CustomerProfiles.Paginator.ListDomainReplicaDefinitions)
+    [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_customer_profiles/paginators/#listdomainreplicadefinitionspaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListDomainReplicaDefinitionsRequestPaginateTypeDef]
+    ) -> PageIterator[ListDomainReplicaDefinitionsResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/paginator/ListDomainReplicaDefinitions.html#CustomerProfiles.Paginator.ListDomainReplicaDefinitions.paginate)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_customer_profiles/paginators/#listdomainreplicadefinitionspaginator)
         """
 
 

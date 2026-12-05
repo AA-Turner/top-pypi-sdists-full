@@ -85,6 +85,8 @@ codebook = ["scipy>=1.10"]
 # manifests with ed25519. Reads and writes use the standard library.
 store = ["cryptography>=41"]
 triton = ["triton>=3.0"]
+# Indexed chunk KDA uses the FLA 0.5 chunk primitives.
+kda = ["fla-core>=0.5.2,<0.6"]
 # `vllm` extra installs upstream vLLM, which is sufficient for SGLang use
 # and for non-vLLM runtime paths. The vLLM *plugin* path additionally
 # requires the arbicity/vllm-turbo fork (see "Why we ship engine forks" in
@@ -164,7 +166,7 @@ dev = ["import-linter>=2.0", "pyright>=1.1.380", "pytest>=7.0", "pytest-xdist>=3
 # by. Install it explicitly (`turbo-attn[fa4]`, then re-assert the cutlass-dsl floor) if you actually want
 # the benchmark; it asserts the cutlass-dsl version / fails loud with the
 # exact fix command rather than a confusing unrelated TypeError.
-all = ["turbo-attn[vllm,flash-attn,triton,codebook,eval,store]"]
+all = ["turbo-attn[vllm,flash-attn,triton,codebook,eval,store,kda]"]
 
 [project.scripts]
 # `tkv version | doctor | config`; also `python -m tkv`. Exit codes 0 / 1 / 2 are

@@ -9,40 +9,20 @@ from pathlib import Path
 
 import pytimeparse2
 import yaml
-
-try:
-    from dbt.artifacts.resources.v1.config import TestConfig
-    from dbt.artifacts.resources.v1.model import ModelConfig
-    from dbt.artifacts.resources.v1.snapshot import SnapshotConfig
-except ImportError:
-    from dbt.contracts.graph.model_config import (  # type: ignore[no-redef]
-        NodeConfig as ModelConfig,
-    )
-    from dbt.contracts.graph.model_config import (
-        SnapshotConfig,
-        TestConfig,
-    )
-
+from dbt.artifacts.resources.v1.config import TestConfig
+from dbt.artifacts.resources.v1.model import ModelConfig
+from dbt.artifacts.resources.v1.snapshot import SnapshotConfig
 from dbt.config.profile import read_profile
 from dbt.config.runtime import RuntimeConfig
-
-from dbt_state import events
-
-try:
-    from dbt_common.exceptions import DbtRuntimeError
-except ImportError:
-    # dbt 1.7
-    from dbt.exceptions import DbtRuntimeError
-
+from dbt_common.exceptions import DbtRuntimeError
 from query_cache_common.models import shared_models
 from query_cache_common.utils import to_bool
 
+from dbt_state import events
 from dbt_state.utils import str_to_bool
 
 if t.TYPE_CHECKING:
-    from dbt.artifacts.resources.v1.model import ModelConfig
     from dbt.artifacts.resources.v1.seed import SeedConfig
-    from dbt.artifacts.resources.v1.snapshot import SnapshotConfig
 
 
 ENV_VAR_PREFIXES = ("DBT_ENGINE_STATE_", "DBT_ENV_SECRET_STATE_", "RUN_CACHE_", "DBT_RUN_CACHE_")
@@ -345,19 +325,7 @@ class RunCacheConfig:
     ) -> t.Dict[str, t.Any]:
         """Load configuration from flags section of dbt_project.yml."""
         config = {}
-        if hasattr(runtime_config, "flags"):
-            flags = runtime_config.flags
-        else:
-            from dbt.config.renderer import DbtProjectYamlRenderer
-
-            raw_project_config = yaml.safe_load(
-                (Path(runtime_config.project_root) / "dbt_project.yml").read_text()
-            )
-            flags = raw_project_config.get("flags", {})
-            renderer = DbtProjectYamlRenderer(
-                profile=runtime_config, cli_vars=runtime_config.cli_vars
-            )
-            flags = renderer.render_data(flags)
+        flags = runtime_config.flags
 
         for field_name, field_and_type in config_fields.items():
             for config_key_prefix in CONFIG_KEY_PREFIXES:
@@ -539,11 +507,9 @@ class RunCacheConfig:
             if value is not None:
                 return value
 
-            # dbt 1.7 doesnt have node_config.get()
-            if hasattr(node_config, "get"):
-                value = node_config.get(prefixed_key, default=None)
-                if value is not None:
-                    return value
+            value = node_config.get(prefixed_key, default=None)
+            if value is not None:
+                return value
 
         return None
 

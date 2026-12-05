@@ -140,8 +140,6 @@ class GoogleFinanceNamespace:
         figures (open, day high/low, previous close, volume, market cap, and the
         52-week range).
 
-        Price: $0.00006 per request plus $0.0012 per result (maximum $0.00126).
-
         Example:
             res = client.google_finance.quote(symbol="AAPL:NASDAQ")
         """
@@ -170,8 +168,6 @@ class AsyncGoogleFinanceNamespace:
         day, quote currency, exchange and market state, plus intraday and reference
         figures (open, day high/low, previous close, volume, market cap, and the
         52-week range).
-
-        Price: $0.00006 per request plus $0.0012 per result (maximum $0.00126).
 
         Example:
             res = client.google_finance.quote(symbol="AAPL:NASDAQ")

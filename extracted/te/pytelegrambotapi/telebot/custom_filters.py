@@ -159,39 +159,33 @@ class TextFilter:
 
         if self.ignore_case:
             text = text.lower()
-
-            if self.equals:
-                self.equals = self.equals.lower()
-            elif self.contains:
-                self.contains = tuple(map(str.lower, self.contains))
-            elif self.starts_with:
-                self.starts_with = tuple(map(str.lower, self.starts_with))
-            elif self.ends_with:
-                self.ends_with = tuple(map(str.lower, self.ends_with))
+            prepare_func = lambda string: str(string).lower()
+        else:
+            prepare_func = str
 
         if self.equals:
-            result = self.equals == text
+            result = prepare_func(self.equals) == text
             if result:
                 return True
             elif not result and not any((self.contains, self.starts_with, self.ends_with)):
                 return False
 
         if self.contains:
-            result = any([i in text for i in self.contains])
+            result = any([prepare_func(i) in text for i in self.contains])
             if result:
                 return True
             elif not result and not any((self.starts_with, self.ends_with)):
                 return False
 
         if self.starts_with:
-            result = any([text.startswith(i) for i in self.starts_with])
+            result = any([text.startswith(prepare_func(i)) for i in self.starts_with])
             if result:
                 return True
             elif not result and not self.ends_with:
                 return False
 
         if self.ends_with:
-            return any([text.endswith(i) for i in self.ends_with])
+            return any([text.endswith(prepare_func(i)) for i in self.ends_with])
 
         return False
 
@@ -247,6 +241,8 @@ class TextContainsFilter(AdvancedCustomFilter):
         elif isinstance(text, list) or isinstance(text, tuple):
             text = [i for i in text if isinstance(i, str)]
 
+        if message.text is None:
+            return False
         return any([i in message.text for i in text])
 
 
@@ -268,6 +264,8 @@ class TextStartsFilter(AdvancedCustomFilter):
         """
         :meta private:
         """
+        if message.text is None:
+            return False
         return message.text.startswith(text)
 
 
@@ -452,4 +450,6 @@ class IsDigitFilter(SimpleCustomFilter):
         """
         :meta private:
         """
+        if message.text is None:
+            return False
         return message.text.isdigit()

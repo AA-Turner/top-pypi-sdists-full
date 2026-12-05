@@ -6,6 +6,8 @@ from typing import Any
 
 from blockether.vis._contracts import definition
 
+_DECISION_INPUT_LIMIT_CODE = definition("gateway", "decision_input_limit_code")["const"]
+
 __all__ = [
     "VisError",
     "NotBound",
@@ -101,7 +103,7 @@ class ProtocolError(TransportError):
 
 
 class GatewayError(VisError, RuntimeError):
-    """HTTP failure with a safe code, never the gateway's free-form message.
+    """HTTP failure with a code and, when marked public, the gateway's message.
 
     Decision input-limit errors also expose ``input_tokens`` and ``max_input_tokens``.
     These are ``None`` when the gateway does not supply valid numeric diagnostics.
@@ -114,30 +116,48 @@ class GatewayError(VisError, RuntimeError):
         *,
         input_tokens: int | None = None,
         max_input_tokens: int | None = None,
+        public_message: str | None = None,
+        manifest_field: str | None = None,
+        allow_legacy_guidance: bool = True,
     ) -> None:
         self.status = status
         self.code = code
         self.input_tokens = input_tokens
         self.max_input_tokens = max_input_tokens
         message = f"Gateway HTTP {status} ({code})"
-        if code == "input-too-long":
-            if input_tokens is not None and max_input_tokens is not None:
+        if public_message:
+            message += f": {public_message}"
+        elif allow_legacy_guidance:
+            # Older gateways do not mark messages. Use only known codes and fields.
+            if code == _DECISION_INPUT_LIMIT_CODE:
+                if input_tokens is not None and max_input_tokens is not None:
+                    message += (
+                        f": Decision input has {input_tokens} tokens; "
+                        f"the per-question limit is {max_input_tokens}."
+                    )
+                else:
+                    message += ": Decision input exceeds the per-question token limit."
                 message += (
-                    f": Decision input has {input_tokens} tokens; "
-                    f"the per-question limit is {max_input_tokens}."
+                    " Shorten the state, question instructions or criteria."
+                    " Input is not truncated."
                 )
-            else:
-                message += ": Decision input exceeds the per-question token limit."
-            message += (
-                " Shorten the state, question instructions or criteria."
-                " Input is not truncated."
-            )
-        elif status == 400:
-            reasons = definition("gateway", "error_response").get(
-                "x-vis-bash-argument-errors", {}
-            )
-            if reason := reasons.get(code):
-                message += f": {reason}"
+            elif (
+                status == 400
+                and code == "invalid_client_extension"
+                and manifest_field
+                in (
+                    definition("gateway", "error_response")["properties"]["error"][
+                        "properties"
+                    ]["manifest_field"]["enum"]
+                )
+            ):
+                message += f": Invalid client extension field: {manifest_field}."
+            elif status == 400:
+                reasons = definition("gateway", "error_response").get(
+                    "x-vis-bash-argument-errors", {}
+                )
+                if reason := reasons.get(code):
+                    message += f": {reason}"
         super().__init__(message)
 
 

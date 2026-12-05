@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 
 from mistralai.vibe.harness.app_server.session import McpHttpSourceConfiguration
 from mistralai.vibe.harness.runtime.completion import CompletionConfig
+from mistralai.vibe_agents.session_workflow import inputs as session_inputs
 from mistralai.workflows.plugins.mistralai.connectors import decorator as connector_decorator
 
 from . import connector_selection, contracts, mcp_sources
@@ -65,8 +66,12 @@ class Subagent:
         )
 
     Args:
-        name: The child's name, which the parent passes to ``agents.spawn``.
-        description: What the child does, which the parent reads to choose it.
+        name: The configuration's name, which the parent passes to ``agents.spawn`` as
+            ``config_name``.
+        description: What the child does, which the parent reads to choose it. The parent's system
+            prompt lists up to 30 subagents by name, each description on one line and cut at 200
+            characters, and leaves out names over 100 characters; the ``agents.list_configs`` tool
+            returns them all.
         instructions: The child's instructions, added to the agent loop's default system prompt.
         model: The model. ``None`` inherits the parent's.
         provider: The built-in completion provider, with ``model``. ``None`` inherits the parent's.
@@ -162,18 +167,30 @@ class Subagent:
             )
         if hooks is not None and any(not isinstance(hook, contracts.Hook) for hook in hooks):
             raise TypeError("Subagent hooks must subclass agents.Hook")
+        for hook in hooks or ():
+            contracts.validate_hook_points(hook, owner=f"Subagent {name!r} hook")
+        # Read once: a generator passed as tools= is used up by the first read.
+        authored = None if tools is None else tool_authoring.authored_tools(tools)
         connector_discovery = None
         if connectors is not None:
             try:
                 connectors, connector_discovery = contracts.split_connectors(connectors, owner=f"Subagent {name!r}")
             except (TypeError, ValueError) as error:
                 raise SdkError(str(error)) from error
+            # Inherited connectors and built-ins are known only once the tree is, so Agent() checks those.
+            turns_off_programmatic = (
+                builtins is not None
+                and "programmatic_tool_calling" in builtins.model_fields_set
+                and builtins.programmatic_tool_calling is False
+            )
+            if turns_off_programmatic and (connectors or connector_discovery is not None):
+                raise contracts.connectors_need_programmatic_tool_calling(f"Subagent {name!r}", subagent=True)
         if mcps is not None:
             # Whether a source left at the default model_access is direct depends on the builtins
             # this Subagent inherits, so assembly checks those sources again once they are known.
             mcp_sources.check_mcp_sources(mcps, programmatic=None, owner=f"Subagent {name!r}")
             authored_tools = [
-                *(tool_authoring.authored_tool(tool) for tool in tools or ()),
+                *(authored or ()),
                 *(tool for hook in hooks or () for tool in hook.tools),
             ]
             mcp_sources.refuse_tool_namespaces(authored_tools, mcps, subagent=(name,))
@@ -195,7 +212,7 @@ class Subagent:
         self._max_iterations = max_iterations
         self._first_output_timeout_seconds = first_output_timeout_seconds
         self._auto_compact_threshold = auto_compact_threshold
-        self._tools = None if tools is None else tuple(tool_authoring.authored_tool(tool) for tool in tools)
+        self._tools = authored
         self._hooks = None if hooks is None else tuple(hooks)
         self._mcps = None if mcps is None else {key: source.model_copy(deep=True) for key, source in mcps.items()}
         self._connectors = None if connectors is None else tuple(connectors)
@@ -291,4 +308,41 @@ class Subagent:
         return f"Subagent(name={self._name!r})"
 
 
-__all__ = ["Subagent"]
+def with_idle_starts(
+    policy: session_inputs.SubagentPolicy,
+    *,
+    hold_after_stop: bool = False,
+) -> session_inputs.SubagentPolicy:
+    """Return a copy of ``policy`` in which a stop holds the turns the agents of the tree start
+    on their own.
+
+    With ``hold_after_stop``, after the user, an app or a parent stops an agent, no input starts
+    a turn on its own in that agent or in any subagent below it, at any depth. Each agent's input
+    waits until its own user or parent sends its next message; its subagents keep working.
+
+    Which inputs start a turn in an idle agent is the agent's own
+    ``agents.Builtins(wake_idle_on_commands=True)``: a direct subagent's message or result, or a
+    background process's end. Such a turn starts even when the tree has reached
+    ``concurrent_child_turn_limit``. A subagent's result that its parent's stop caused never
+    starts a turn, with or without ``hold_after_stop``: it waits for the parent's next turn.
+
+    The copy replaces any flags ``policy`` had; ``policy`` is unchanged. Pass the copy as
+    ``Agent(subagent_policy=...)``.
+
+    Args:
+        policy: The tree's policy, built with ``agents.SubagentPolicy(...)``.
+        hold_after_stop: Whether a stop holds these starts in the stopped agent and below it.
+
+    Raises:
+        TypeError: ``policy`` is not an ``agents.SubagentPolicy``.
+    """
+
+    if not isinstance(policy, session_inputs.SubagentPolicy):
+        raise TypeError(
+            f"experimental.with_idle_starts() takes an agents.SubagentPolicy, not a {type(policy).__name__}"
+        )
+    starts = session_inputs.IdleStarts(hold_after_stop=hold_after_stop)
+    return policy.model_copy(update={"experimental_idle_starts": starts})
+
+
+__all__ = ["Subagent", "with_idle_starts"]

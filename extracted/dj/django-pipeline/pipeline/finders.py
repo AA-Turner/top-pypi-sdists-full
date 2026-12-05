@@ -3,12 +3,11 @@ from os.path import normpath
 
 from django.contrib.staticfiles.finders import (
     AppDirectoriesFinder as DjangoAppDirectoriesFinder,
-)
-from django.contrib.staticfiles.finders import BaseFinder, BaseStorageFinder
-from django.contrib.staticfiles.finders import (
+    BaseFinder,
+    BaseStorageFinder,
     FileSystemFinder as DjangoFileSystemFinder,
+    find,
 )
-from django.contrib.staticfiles.finders import find
 from django.contrib.staticfiles.storage import staticfiles_storage
 from django.utils._os import safe_join
 
@@ -55,7 +54,7 @@ class CachedFileFinder(BaseFinder):
             start, _, extn = path.rsplit(".", 2)
         except ValueError:
             return []
-        path = ".".join((start, extn))
+        path = f"{start}.{extn}"
         return find(path, **kwargs) or []
 
     def list(self, *args):

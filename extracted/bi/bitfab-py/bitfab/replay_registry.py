@@ -285,7 +285,7 @@ class _RemovedDbBranchFlag(argparse.Action):
     ) -> None:
         parser.error(
             f"{option_string} was removed. Turn the Postgres sandbox on or off "
-            'in the registry entry: sandbox_modes={"postgres": True} or '
+            'in the registry entry: sandboxes={"postgres": True} or '
             '{"postgres": False}.'
         )
 

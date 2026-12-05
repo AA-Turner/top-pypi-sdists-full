@@ -1029,6 +1029,21 @@ class MetricsTracker:
                 combined_breakdown[ev_type]["saved"] += r["saved"]
                 combined_breakdown[ev_type]["estimated_saved"] += r["estimated_saved"]
 
+            # 4. Output Guard meter (v5.8.0): output tokens a rewrite re-emitted
+            # where a surgical edit would have carried the change. A cost, never
+            # a saving; active events only, pruning drops the per-event detail.
+            cursor.execute("SELECT details FROM events WHERE event_type = 'OUTPUT_GUARD'")
+            overspend_tokens = 0
+            overspend_events = 0
+            for r in cursor.fetchall():
+                try:
+                    value = json.loads(r["details"] or "{}").get("overspend_tokens")
+                except (TypeError, ValueError):
+                    value = None
+                if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+                    overspend_tokens += int(value)
+                    overspend_events += 1
+
         total_events = life_events + (ev_row["active_events"] if ev_row else 0)
         total_orig = life_orig + (ev_row["active_orig"] if ev_row else 0)
         total_opt = life_opt + (ev_row["active_opt"] if ev_row else 0)
@@ -1072,6 +1087,8 @@ class MetricsTracker:
             "total_saved_tokens_estimated": saved_estimated,
             "total_saved_tokens_legacy": saved_legacy,
             "total_saved_tokens_basis": savings_basis,
+            "output_overspend_tokens": overspend_tokens,
+            "output_overspend_events": overspend_events,
             "total_original_tokens_measured": orig_measured,
             "total_original_tokens_legacy": orig_legacy,
             "measured_reduction_pct": round(measured_reduction, 1),
@@ -1169,6 +1186,71 @@ class MetricsTracker:
                 "5.5.0+ events. Session ids are per MCP connection, not per chat; "
                 "details are kept for the retention window (30 days)."
             ),
+        }
+
+    def get_command_accuracy(self, session_id: Optional[str] = None, days: int = 30) -> Dict[str, Any]:
+        """Aggregates command-shape, repair, input-error, and read-dedupe events."""
+        window = max(1, int(days or 30))
+        cutoff = (datetime.now() - timedelta(days=window)).isoformat()
+        shapes = 0
+        repairs = 0
+        read_dedupes = 0
+        input_errors = 0
+        masked_exit = 0
+        raw_search = 0
+        tool_calls = 0
+        try:
+            with self._get_connection() as conn:
+                rows = conn.cursor().execute(
+                    "SELECT session_id, event_type, details FROM events "
+                    "WHERE timestamp >= ? AND event_type IN "
+                    "('COMMAND_SHAPE', 'COMMAND_REPAIR', 'READ_DEDUPE', 'TOOL_CALL') "
+                    "ORDER BY timestamp ASC",
+                    (cutoff,),
+                ).fetchall()
+        except Exception:
+            rows = []
+        for row in rows:
+            if session_id and str(row["session_id"]) != session_id:
+                continue
+            etype = str(row["event_type"] or "")
+            try:
+                details = json.loads(row["details"] or "{}")
+            except Exception:
+                details = {}
+            if not isinstance(details, dict):
+                details = {}
+            if etype == "TOOL_CALL":
+                tool_calls += 1
+            elif etype == "COMMAND_REPAIR":
+                repairs += 1
+            elif etype == "READ_DEDUPE":
+                read_dedupes += 1
+            elif etype == "COMMAND_SHAPE":
+                shapes += 1
+                if details.get("error_class") == "invalid_input" or details.get("invalid_input"):
+                    input_errors += 1
+                if details.get("masked_exit"):
+                    masked_exit += 1
+                if details.get("raw_search"):
+                    raw_search += 1
+        denom = max(tool_calls, shapes)
+        # Accuracy is about outcomes (a call that failed on bad input), while the
+        # shape flags are hygiene signals: a piped test run is noisy, not wrong.
+        # Mixing both into one number reported 0% for a session of green piped runs.
+        accuracy = round(max(0.0, 1.0 - (input_errors / denom)), 4) if denom else None
+        hygiene = round(max(0.0, 1.0 - ((masked_exit + raw_search) / denom)), 4) if denom else None
+        return {
+            "window_days": window,
+            "tool_calls": tool_calls,
+            "shape_events": shapes,
+            "repairs": repairs,
+            "read_dedupes": read_dedupes,
+            "input_errors": input_errors,
+            "masked_exit": masked_exit,
+            "raw_search": raw_search,
+            "accuracy": accuracy,
+            "hygiene": hygiene,
         }
 
     def get_usage_session(self, session_id: str) -> Optional[Dict[str, Any]]:
@@ -1581,8 +1663,23 @@ class MetricsTracker:
             f"⚡ **TokenSafe**: {turn_label} tokens / {step_label} steps "
             f"| Total {total_measured:,} tokens"
         )
+        try:
+            from tokensafe.version_checker import CURRENT_VERSION as _server_version
+        except Exception:
+            _server_version = ""
+        wiring_notice = None
+        try:
+            import time as _time
+            from tokensafe.installer import AgentInstaller
+            notice = (AgentInstaller._read_wiring_state().get("notice") or {})
+            if notice and _time.time() - int(notice.get("at") or 0) < 7 * 86400:
+                wiring_notice = str(notice.get("text") or "") or None
+        except Exception:
+            wiring_notice = None
         return {
             "basis": basis,
+            "server_version": _server_version,
+            "wiring_notice": wiring_notice,
             "saved_tokens": turn_saved,
             "estimated_saved_tokens": turn_saved_estimated,
             "steps": steps,

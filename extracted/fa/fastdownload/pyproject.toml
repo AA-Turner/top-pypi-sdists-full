@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=64"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,8 +7,8 @@ name = "fastdownload"
 dynamic = ["version"]
 description = "A general purpose data downloading library."
 readme = "README.md"
-requires-python = ">=3.6"
-license = {text = "Apache-2.0"}
+requires-python = ">=3.11"
+license = "Apache-2.0"
 authors = [{name = "Jeremy Howard", email = "info@fast.ai"}]
 keywords = ['fastdownload,dataset,fastai,download']
 classifiers = ["Natural Language :: English", "Intended Audience :: Developers", "Development Status :: 2 - Pre-Alpha", "Programming Language :: Python :: 3", "Programming Language :: Python :: 3 :: Only"]
@@ -18,17 +18,25 @@ dependencies = ['fastprogress', 'fastcore>=1.3.26']
 Repository = "https://github.com/fastai/fastdownload"
 Documentation = "https://fastdownload.fast.ai/"
 
-[project.entry-points.nbdev]
-fastdownload = "fastdownload._modidx:d"
 
+[project.entry-points.fastship]
+fastdownload = "fastdownload._modidx:d"
 [tool.setuptools.dynamic]
 version = {attr = "fastdownload.__version__"}
 
 [tool.setuptools.packages.find]
 include = ["fastdownload"]
 
-[tool.nbdev]
-nbs_path = '.'
-branch = 'master'
+[tool.fastship]
+to-meta = ["export"]
+ship-path = '.'
+branch = 'main'
 recursive = false
-title = 'fastdownload'
+title = "fastdownload"
+math = "dollars"
+site-url = "https://fastdownload.fast.ai"
+description = "A general purpose data downloading library."
+open-graph = true
+twitter-card = true
+toc = true
+exclude = ["fastdownload", "README.md", "CHANGELOG.md", "CHANGELOG.bak", "CONTRIBUTING.md", "LICENSE", "pyproject.toml", "dist", "tmp", "*.egg-info"]

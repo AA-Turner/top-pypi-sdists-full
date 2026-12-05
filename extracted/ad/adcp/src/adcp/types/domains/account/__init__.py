@@ -16,7 +16,7 @@ schema module's ``from ...<domain> import <sibling>`` from re-entering a
 half-initialized module through this package (#1784).
 
 Auto-generated from the generated domain tree. DO NOT EDIT MANUALLY.
-Generation date: 2026-11-01 23:49:37 UTC
+Generation date: 2026-11-05 09:51:36 UTC
 """
 
 # ruff: noqa: E501, I001
@@ -46,12 +46,18 @@ if TYPE_CHECKING:
         Kind,
         ListAccountChangesResponse,
         SourceCoverageItem,
-        Status22,
+        Status53,
     )
-    from adcp.types.domains.account.list_accounts_request import ListAccountsRequest
+    from adcp.types.domains.account.list_accounts_request import ListAccountsRequest, RequestId
     from adcp.types.domains.account.list_accounts_response import ListAccountsResponse
     from adcp.types.domains.account.report_usage_request import ReportUsageRequest, UsageItem
     from adcp.types.domains.account.report_usage_response import ReportUsageResponse
+    from adcp.types.domains.account.request_account_request import RequestAccountRequest
+    from adcp.types.domains.account.request_account_response import (
+        RequestAccountResponse,
+        RequestAccountResponse1,
+        RequestAccountResponse2,
+    )
     from adcp.types.domains.account.sync_accounts_request import (
         Accounts,
         Accounts1,
@@ -95,11 +101,16 @@ __all__ = [
     "ListAccountsResponse",
     "ReportUsageRequest",
     "ReportUsageResponse",
+    "RequestAccountRequest",
+    "RequestAccountResponse",
+    "RequestAccountResponse1",
+    "RequestAccountResponse2",
+    "RequestId",
     "Setup",
     "SourceCoverageItem",
     "Spend",
     "StartingPosition",
-    "Status22",
+    "Status53",
     "SyncAccountsRequest",
     "SyncAccountsResponse",
     "SyncAccountsResponse1",
@@ -133,11 +144,16 @@ _DECLARED_IN = {
     "ListAccountsResponse": "adcp.types.domains.account.list_accounts_response",
     "ReportUsageRequest": "adcp.types.domains.account.report_usage_request",
     "ReportUsageResponse": "adcp.types.domains.account.report_usage_response",
+    "RequestAccountRequest": "adcp.types.domains.account.request_account_request",
+    "RequestAccountResponse": "adcp.types.domains.account.request_account_response",
+    "RequestAccountResponse1": "adcp.types.domains.account.request_account_response",
+    "RequestAccountResponse2": "adcp.types.domains.account.request_account_response",
+    "RequestId": "adcp.types.domains.account.list_accounts_request",
     "Setup": "adcp.types.domains.account.sync_accounts_response",
     "SourceCoverageItem": "adcp.types.domains.account.list_account_changes_response",
     "Spend": "adcp.types.domains.account.get_account_financials_response",
     "StartingPosition": "adcp.types.domains.account.list_account_changes_request",
-    "Status22": "adcp.types.domains.account.list_account_changes_response",
+    "Status53": "adcp.types.domains.account.list_account_changes_response",
     "SyncAccountsRequest": "adcp.types.domains.account.sync_accounts_request",
     "SyncAccountsResponse": "adcp.types.domains.account.sync_accounts_response",
     "SyncAccountsResponse1": "adcp.types.domains.account.sync_accounts_response",

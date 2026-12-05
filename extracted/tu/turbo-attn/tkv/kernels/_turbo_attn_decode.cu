@@ -55,6 +55,7 @@
 #endif
 #include <cmath>
 #include <cfloat>
+#include "_turbo_attn_decode_meta.h"
 
 #ifndef TQ_GQA_RATIO
 #define TQ_GQA_RATIO 4
@@ -2411,7 +2412,7 @@ static constexpr int TQ_HEAD_DIM = VEC_SIZE * BDX;
 #endif
 
 template <int HEAD_DIM_OUT, bool EMIT_LSE = false, int NCHUNK = TQ_REDUCE_NCHUNK,
-          bool EMIT_PARTIAL = false>
+          auto STORE_MODE = false>
 __global__ void tq_splitk_reduce_kernel_split(
     const float* __restrict__ partial_o,
     const float* __restrict__ partial_lse,
@@ -2449,6 +2450,7 @@ __global__ void tq_splitk_reduce_kernel_split(
     // 0 .. num_splits - 1 of each sequence.
     const int4* __restrict__ plan_seq = nullptr)
 {
+    constexpr bool EMIT_PARTIAL = STORE_MODE == true;
     static_assert(HEAD_DIM_OUT % 32 == 0,
                   "HEAD_DIM_OUT must be a multiple of 32");
     constexpr int VEC_FULL = HEAD_DIM_OUT / 32;
@@ -2646,8 +2648,12 @@ __global__ void tq_splitk_reduce_kernel_split(
             for (int i = 0; i < VEC; ++i) {
                 const int d = tx * VEC_FULL + ch_off + i;
                 if (TQ_FUSE_OSCAR_OUT || d < LOGICAL_HEAD_DIM) {
-                    o[batch_idx * o_stride_n + qo_head_idx * o_stride_h + d] =
-                        tq_float2elem<TqIoDtype>(o_m[i] * inv_d);
+                    const int offset = batch_idx * o_stride_n + qo_head_idx * o_stride_h + d;
+                    const auto rounded = tq_float2elem<TqIoDtype>(o_m[i] * inv_d);
+                    if constexpr (STORE_MODE == kTqRoundedFloatStore)
+                        reinterpret_cast<float*>(o)[offset] = tq_elem2float(rounded);
+                    else
+                        o[offset] = rounded;
                 }
             }
 

@@ -6,6 +6,7 @@ from attrs import field as _attrs_field
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.workspace_roles_instance_mcp import WorkspaceRolesInstanceMcp
     from ..models.workspace_roles_my_capabilities import WorkspaceRolesMyCapabilities
     from ..models.workspace_roles_overrides import WorkspaceRolesOverrides
     from ..models.workspace_roles_roles_item import WorkspaceRolesRolesItem
@@ -21,6 +22,8 @@ class WorkspaceRoles:
         roles (List['WorkspaceRolesRolesItem']):
         overrides (WorkspaceRolesOverrides): A workspace's overrides keyed by role name; a name the instance does not
             define adds a workspace-only role (EE).
+        instance_mcp (WorkspaceRolesInstanceMcp): The instance's own MCP limit of each role that has one (EE). In
+            `roles` a workspace override replaces it.
         custom_roles_enabled (bool): Whether this workspace may add roles of its own.
         my_capabilities (WorkspaceRolesMyCapabilities):
         my_role (Union[Unset, None, str]):
@@ -28,6 +31,7 @@ class WorkspaceRoles:
 
     roles: List["WorkspaceRolesRolesItem"]
     overrides: "WorkspaceRolesOverrides"
+    instance_mcp: "WorkspaceRolesInstanceMcp"
     custom_roles_enabled: bool
     my_capabilities: "WorkspaceRolesMyCapabilities"
     my_role: Union[Unset, None, str] = UNSET
@@ -42,6 +46,8 @@ class WorkspaceRoles:
 
         overrides = self.overrides.to_dict()
 
+        instance_mcp = self.instance_mcp.to_dict()
+
         custom_roles_enabled = self.custom_roles_enabled
         my_capabilities = self.my_capabilities.to_dict()
 
@@ -53,6 +59,7 @@ class WorkspaceRoles:
             {
                 "roles": roles,
                 "overrides": overrides,
+                "instance_mcp": instance_mcp,
                 "custom_roles_enabled": custom_roles_enabled,
                 "my_capabilities": my_capabilities,
             }
@@ -64,6 +71,7 @@ class WorkspaceRoles:
 
     @classmethod
     def from_dict(cls: Type[T], src_dict: Dict[str, Any]) -> T:
+        from ..models.workspace_roles_instance_mcp import WorkspaceRolesInstanceMcp
         from ..models.workspace_roles_my_capabilities import WorkspaceRolesMyCapabilities
         from ..models.workspace_roles_overrides import WorkspaceRolesOverrides
         from ..models.workspace_roles_roles_item import WorkspaceRolesRolesItem
@@ -78,6 +86,8 @@ class WorkspaceRoles:
 
         overrides = WorkspaceRolesOverrides.from_dict(d.pop("overrides"))
 
+        instance_mcp = WorkspaceRolesInstanceMcp.from_dict(d.pop("instance_mcp"))
+
         custom_roles_enabled = d.pop("custom_roles_enabled")
 
         my_capabilities = WorkspaceRolesMyCapabilities.from_dict(d.pop("my_capabilities"))
@@ -87,6 +97,7 @@ class WorkspaceRoles:
         workspace_roles = cls(
             roles=roles,
             overrides=overrides,
+            instance_mcp=instance_mcp,
             custom_roles_enabled=custom_roles_enabled,
             my_capabilities=my_capabilities,
             my_role=my_role,

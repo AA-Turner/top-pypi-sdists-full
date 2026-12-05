@@ -3,8 +3,10 @@
 from build123d.build_common import *
 from build123d.build_constants import *
 from build123d.build_enums import *
+from build123d.sheet_utils import *
 from build123d.build_line import *
 from build123d.build_part import *
+from build123d.build_sheet import *
 from build123d.build_sketch import *
 from build123d.exporters import *
 from build123d.geometry import *
@@ -17,6 +19,7 @@ from build123d.objects_part import *
 from build123d.objects_sketch import *
 from build123d.operations_generic import *
 from build123d.operations_part import *
+from build123d.operations_sheet import *
 from build123d.operations_sketch import *
 from build123d.pack import *
 from build123d.topology import *
@@ -66,6 +69,7 @@ __all__ = [
     "Align",
     "ApproxOption",
     "AngularDirection",
+    "BendPosition",
     "CenterOf",
     "ContinuityLevel",
     "Convexity",
@@ -74,10 +78,14 @@ __all__ = [
     "FrameMethod",
     "GeomType",
     "HeadType",
+    "Hit",
+    "HemType",
+    "SheetSurface",
     "Intrinsic",
     "Keep",
     "Kind",
     "Sagitta",
+    "LengthFrom",
     "LengthMode",
     "MeshType",
     "Mode",
@@ -86,6 +94,7 @@ __all__ = [
     "Tangency",
     "PositionMode",
     "PrecisionMode",
+    "ReliefType",
     "Select",
     "Side",
     "SortBy",
@@ -100,6 +109,11 @@ __all__ = [
     "GridLocations",
     "BuildLine",
     "BuildPart",
+    "BuildSheet",
+    "SheetMetalParameters",
+    "FaceMap",
+    "UnfoldedFace",
+    "UnfoldOutput",
     "BuildSketch",
     # 1D Curve Objects
     "BaseCurveObject",
@@ -135,6 +149,7 @@ __all__ = [
     "BaseSketchObject",
     "Circle",
     "Draft",
+    "Drafting",
     "DimensionLine",
     "Ellipse",
     "ExtensionLine",
@@ -144,6 +159,7 @@ __all__ = [
     "RegularPolygon",
     "SlotArc",
     "SlotCenterPoint",
+    "SlotCurve",
     "SlotCenterToCenter",
     "SlotOverall",
     "Superellipse",
@@ -178,9 +194,11 @@ __all__ = [
     "Vector",
     "VectorLike",
     "Vertex",
+    "DrawingViewOutput",
     "Edge",
     "Wire",
     "Face",
+    "UVFrame",
     "Matrix",
     "Solid",
     "Shell",
@@ -190,6 +208,7 @@ __all__ = [
     "Location",
     "GeomEncoder",
     "Joint",
+    "JointDict",
     "RigidJoint",
     "RevoluteJoint",
     "Sketch",
@@ -210,6 +229,7 @@ __all__ = [
     "import_brep",
     "import_dxf",
     "import_step",
+    "jog",
     "import_stl",
     "import_svg",
     "import_svg_as_buildline_code",
@@ -234,27 +254,37 @@ __all__ = [
     # Operations
     "add",
     "insert",
+    "bend",
+    "bend_relief",
     "bounding_box",
     "chamfer",
+    "corner_relief",
     "draft",
     "extrude",
     "fillet",
+    "flange",
     "full_round",
+    "hem",
     "loft",
     "make_brake_formed",
     "make_face",
     "make_hull",
     "mirror",
+    "miter",
     "offset",
     "project",
     # "project_points",
+    "project_to_plane",
+    "project_to_shape",
     "project_workplane",
     "revolve",
     "scale",
     "section",
     "split",
     "sweep",
+    "sheet_shells",
     "thicken",
+    "unfold",
     "trace",
     # Topology Exploration
     "topo_explore_connected_edges",

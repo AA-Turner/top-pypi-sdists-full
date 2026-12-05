@@ -89,7 +89,7 @@ class Document(Container[ConfigContent], MutableMapping[str, Section]):
         return optionstr.lower()
 
     def validate_format(self, **kwargs: Any) -> bool:
-        """Call ConfigParser to validate config
+        """Call ConfigParser to validate config with this document's optionxform.
 
         Args:
             kwargs: are passed to :class:`configparser.ConfigParser`
@@ -102,6 +102,7 @@ class Document(Container[ConfigContent], MutableMapping[str, Section]):
         """
         kwargs.pop("space_around_delimiters", None)
         parser = ConfigParser(**kwargs)
+        parser.optionxform = self.optionxform  # type: ignore[method-assign]
         parser.read_string(str(self))
         return True
 
@@ -139,18 +140,40 @@ class Document(Container[ConfigContent], MutableMapping[str, Section]):
         raise KeyError(f"No section `{key}` found", {"key": key})
 
     def __setitem__(self, key: str, value: Section) -> None:
+        """Add the section ``value`` or replace the existing section ``key`` with it.
+
+        ``value`` must be a :class:`~configupdater.section.Section` whose name is
+        ``key``, and it is inserted itself, not copied. Assigning a section to its
+        own key does nothing.
+
+        This deviates from ConfigParser, where ``parser[key] = value`` copies the
+        options of any mapping into the section ``key``, so ``parser["a"] =
+        parser["b"]`` gives ``a`` the options of ``b``. Here this raises a
+        :class:`ValueError` because the names differ. To copy a section, assign a
+        :func:`copy.deepcopy` of it after renaming the copy with
+        :attr:`~configupdater.section.Section.name`.
+
+        Raises:
+            ValueError: if ``value`` is not a
+                :class:`~configupdater.section.Section` or its name is not ``key``
+            AlreadyAttachedError: if ``value`` belongs to another document
+        """
         if not isinstance(value, Section):
             raise ValueError("Value must be of type Section!")
+        # The name check also rejects sections of this document stored under
+        # another key, which would otherwise end up twice in ``_structure``.
+        if value.name != key:
+            raise ValueError(
+                f"Set key `{key}` does not equal section name `{value.name}`"
+            )
         if key in self:
-            idx = self._get_section_idx(key)
-            self.__getitem__(key).detach()
-            value.attach(self)
-            self._structure.insert(idx, value)
+            current = self.__getitem__(key)
+            if value is not current:
+                idx = self._get_section_idx(key)
+                value.attach(self)
+                current.detach()
+                self._structure.insert(idx, value)
         else:
-            if value.name != key:
-                raise ValueError(
-                    f"Set key `{key}` does not equal option key `{value.name}`"
-                )
             self.add_section(value)
 
     def __delitem__(self, key: str) -> None:
@@ -321,13 +344,19 @@ class Document(Container[ConfigContent], MutableMapping[str, Section]):
         Args:
             section (str): optional section name, default UNSET
 
+        Raises:
+            :class:`NoSectionError`: if ``section`` is given and cannot be found
+
         Returns:
             list: list of (name, :class:`Section`) or (name, :class:`Option`) tuples
         """
         if section is _UNSET:
             return [(sect.name, sect) for sect in self.iter_sections()]
 
-        section_obj = self.__getitem__(section)
+        try:
+            section_obj = self.__getitem__(section)
+        except KeyError:
+            raise NoSectionError(section) from None
         return [(opt.key, opt) for opt in section_obj.iter_options()]
 
     def has_option(self, section: str, option: str) -> bool:
@@ -370,6 +399,12 @@ class Document(Container[ConfigContent], MutableMapping[str, Section]):
     def remove_option(self, section: str, option: str) -> bool:
         """Remove an option.
 
+        The removed option is :meth:`detached <configupdater.block.Block.detach>`,
+        as with ``del section[option]`` or ``section.pop(option)``, so it can be
+        added to another section. Until then, its
+        :attr:`~configupdater.option.Option.key` raises
+        :obj:`~configupdater.block.NotAttachedError`.
+
         Args:
             section (str): section name
             option (str): option name
@@ -390,6 +425,11 @@ class Document(Container[ConfigContent], MutableMapping[str, Section]):
     def remove_section(self, name: str) -> bool:
         """Remove a file section.
 
+        The removed section is :meth:`detached <configupdater.block.Block.detach>`,
+        as with ``del document[name]`` or ``document.pop(name)``, so it can be
+        added to another document. Until then, accessing its options raises
+        :obj:`~configupdater.block.NotAttachedError`.
+
         Args:
             name: name of the section
 
@@ -398,7 +438,7 @@ class Document(Container[ConfigContent], MutableMapping[str, Section]):
         """
         try:
             idx = self._get_section_idx(name)
-            del self._structure[idx]
+            self._structure[idx].detach()
             return True
         except StopIteration:
             return False

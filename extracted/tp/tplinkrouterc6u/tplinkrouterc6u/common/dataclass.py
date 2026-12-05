@@ -215,12 +215,13 @@ class MeshNode:
 
 @dataclass
 class MeshClient:
-    """A client associated with one EasyMesh access point (``mesh_nclient_list``)."""
+    """A client associated with one mesh access point (``mesh_nclient_list``)."""
     _macaddr: EUI48 | None = None
     _ipaddr: IPv4Address | None = None
     hostname: str | None = None
     connection_type: str | None = None
     guest: str | None = None
+    device_type: str | None = None
     signal: int | None = None
     rx_rate: int | None = None
     tx_rate: int | None = None
@@ -245,12 +246,21 @@ class MeshClient:
 
 @dataclass
 class MeshApClients:
-    """One EasyMesh AP with the clients reported under ``mesh_sclient_detail``."""
+    """A mesh AP with clients from EasyMesh ``mesh_sclient_detail`` or OneMesh topology."""
     name: str | None = None
     _macaddr: EUI48 | None = None
     _macaddr_24g: EUI48 | None = None
     _macaddr_5g: EUI48 | None = None
     _macaddr_6g: EUI48 | None = None
+    link_speed_24g: int | None = None
+    link_speed_5g: int | None = None
+    link_speed_6g: int | None = None
+    signal_level_24g: int | None = None
+    signal_level_5g: int | None = None
+    signal_level_6g: int | None = None
+    signal_strength_24g: int | None = None
+    signal_strength_5g: int | None = None
+    signal_strength_6g: int | None = None
     clients: list[MeshClient] = field(default_factory=list)
 
     @property

@@ -137,6 +137,19 @@ class ChartsMixin:
             anchor or self._resolve_chart_anchor(scope), key, patch, should_drop_amounts=bool(smoothing)
         )
 
+    def create_chart(self, scope: str, key: str, *, x_axis: str, kind: str = "model") -> dict | None:
+        """Save metric ``key``'s ``x_axis`` in ``scope`` only when nothing is saved for that chart there yet and no
+        experiment or project above it sets its x axis (a row here would win over theirs field by field): an import's
+        default never replaces a person's edit (D24). The saved row, or None when one was there. A GET then a PUT:
+        the server's PUT upserts, so an edit saved between the two is replaced (no create-only door for chart rows)."""
+        self._require_chart_layouts()
+        anchor = self._resolve_chart_anchor(scope)
+        rows = self.transport.get(CHART_SETTINGS_PATH, params={**anchor, "metric_key": key}).get("rows") or []
+        if any(_is_own_row(row, anchor, key) or "x_axis" in (row.get("settings") or {}) for row in rows):
+            return None
+        return self.transport.put(CHART_SETTINGS_PATH, {**anchor, "metric_key": key,
+                                                        "settings": {"x_axis": parse_x_axis(x_axis, kind=kind)}})
+
     def set_chart_layout(
         self,
         scope: str,
@@ -178,12 +191,16 @@ class ChartsMixin:
             raise errors.NotFoundError(f"{ref!r} is not a run, experiment or project")
         return {field: str(found["id"])}
 
+    def _find_own_chart_row(self, anchor: dict[str, str], key: str) -> dict | None:
+        """The row saved on this exact anchor and key, None when there is none."""
+        rows = self.transport.get(CHART_SETTINGS_PATH, params={**anchor, "metric_key": key}).get("rows") or []
+        return next((row for row in rows if _is_own_row(row, anchor, key)), None)
+
     def _save_chart_settings(
         self, anchor: dict[str, str], key: str, patch: dict[str, Any], *, should_drop_amounts: bool = False
     ) -> dict:
         target = {**anchor, "metric_key": key}
-        rows = self.transport.get(CHART_SETTINGS_PATH, params=target).get("rows") or []
-        own = next((row for row in rows if _is_own_row(row, anchor, key)), None)
+        own = self._find_own_chart_row(anchor, key)
         settings = {k: v for k, v in ((own or {}).get("settings") or {}).items() if k != "_provenance"}
         if should_drop_amounts:
             # A new method brings its own amount; the old method's would be a silent stray.
@@ -231,6 +248,10 @@ class ChartsResource(Resource):
     def set(self, scope: str, key: str, **options: Any) -> dict:
         """`Client.set_chart`."""
         return self._client.set_chart(scope, key, **options)
+
+    def create(self, scope: str, key: str, **options: Any) -> dict | None:
+        """`Client.create_chart`."""
+        return self._client.create_chart(scope, key, **options)
 
     def set_layout(self, scope: str, **options: Any) -> dict:
         """`Client.set_chart_layout`."""

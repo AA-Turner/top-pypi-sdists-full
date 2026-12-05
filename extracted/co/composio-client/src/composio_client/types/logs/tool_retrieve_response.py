@@ -83,6 +83,7 @@ class ToolRetrieveResponse(BaseModel):
     steps: list[Step]
     total_duration: str = Field(alias="totalDuration")
     version: str
+    auth_config_id: str | None = Field(default=None, alias="authConfigId")
     credential_source: Literal["connected_account", "instant_account", "custom_auth", "no_auth"] | None = Field(default=None, alias="credentialSource")
     instant_charge: str | None = Field(default=None, alias="instantCharge")
 

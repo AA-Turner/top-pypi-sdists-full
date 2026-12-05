@@ -8,8 +8,8 @@ from adcp.types.base import AdcpResponse
 
 from typing import Annotated, Any, Literal, TypeAlias
 
-from adcp.types.base import WireAnyUrl
-from pydantic import ConfigDict, Field
+from adcp.types.base import NoExplicitNull, WireAnyUrl
+from pydantic import ConfigDict, Field, StringConstraints
 
 from ..core.version_envelope import AdcpVersionEnvelope
 from . import rights_terms as rights_terms_1
@@ -24,52 +24,52 @@ from ..core.protocol_envelope import ProtocolEnvelope
 class Disclosure(AdcpVersionEnvelope):
     model_config = ConfigDict(extra='allow')
     required: bool
-    text: str | None = None
+    text: Annotated[Annotated[str, StringConstraints(max_length=2000)] | None, NoExplicitNull] = None
 
 
-class AcquireRightsResponse1(AdcpResponse, AdcpVersionEnvelope, ProtocolEnvelope):
+class AcquireRightsResponse1(AdcpResponse, ProtocolEnvelope):
     model_config = ConfigDict(extra='allow')
-    rights_id: str
+    rights_id: Annotated[str, StringConstraints(max_length=255)]
     rights_status: Literal['acquired'] = 'acquired'
-    brand_id: str
+    brand_id: Annotated[str, StringConstraints(max_length=255)]
     terms: rights_terms_1.RightsTerms
-    generation_credentials: list[generation_credential_1.GenerationCredential]
-    restrictions: list[str] | None = None
-    disclosure: Disclosure | None = None
-    approval_webhook: push_notification_config_1.PushNotificationConfig | None = None
-    usage_reporting_url: WireAnyUrl | None = None
+    generation_credentials: Annotated[list[generation_credential_1.GenerationCredential], Field(max_length=100)]
+    restrictions: Annotated[Annotated[list[Annotated[str, StringConstraints(max_length=500)]], Field(max_length=100)] | None, NoExplicitNull] = None
+    disclosure: Annotated[Disclosure | None, NoExplicitNull] = None
+    approval_webhook: Annotated[push_notification_config_1.PushNotificationConfig | None, NoExplicitNull] = None
+    usage_reporting_url: Annotated[WireAnyUrl | None, NoExplicitNull] = None
     rights_constraint: Any
-    context: context_1.ContextObject | None = None
-    ext: ext_1.ExtensionObject | None = None
+    context: Annotated[context_1.ContextObject | None, NoExplicitNull] = None
+    ext: Annotated[ext_1.ExtensionObject | None, NoExplicitNull] = None
 
 
-class AcquireRightsResponse2(AdcpResponse, AdcpVersionEnvelope, ProtocolEnvelope):
+class AcquireRightsResponse2(AdcpResponse, ProtocolEnvelope):
     model_config = ConfigDict(extra='allow')
-    rights_id: str
+    rights_id: Annotated[str, StringConstraints(max_length=255)]
     rights_status: Literal['pending_approval'] = 'pending_approval'
-    brand_id: str
-    detail: str | None = None
-    estimated_response_time: str | None = None
-    context: context_1.ContextObject | None = None
-    ext: ext_1.ExtensionObject | None = None
+    brand_id: Annotated[str, StringConstraints(max_length=255)]
+    detail: Annotated[Annotated[str, StringConstraints(max_length=2000)] | None, NoExplicitNull] = None
+    estimated_response_time: Annotated[Annotated[str, StringConstraints(max_length=500)] | None, NoExplicitNull] = None
+    context: Annotated[context_1.ContextObject | None, NoExplicitNull] = None
+    ext: Annotated[ext_1.ExtensionObject | None, NoExplicitNull] = None
 
 
-class AcquireRightsResponse3(AdcpResponse, AdcpVersionEnvelope, ProtocolEnvelope):
+class AcquireRightsResponse3(AdcpResponse, ProtocolEnvelope):
     model_config = ConfigDict(extra='allow')
-    rights_id: str
+    rights_id: Annotated[str, StringConstraints(max_length=255)]
     rights_status: Literal['rejected'] = 'rejected'
-    brand_id: str
-    reason: str
-    suggestions: list[str] | None = None
-    context: context_1.ContextObject | None = None
-    ext: ext_1.ExtensionObject | None = None
+    brand_id: Annotated[str, StringConstraints(max_length=255)]
+    reason: Annotated[str, StringConstraints(max_length=2000)]
+    suggestions: Annotated[Annotated[list[Annotated[str, StringConstraints(max_length=2000)]], Field(max_length=100)] | None, NoExplicitNull] = None
+    context: Annotated[context_1.ContextObject | None, NoExplicitNull] = None
+    ext: Annotated[ext_1.ExtensionObject | None, NoExplicitNull] = None
 
 
-class AcquireRightsResponse4(AdcpResponse, AdcpVersionEnvelope, ProtocolEnvelope):
+class AcquireRightsResponse4(AdcpResponse, ProtocolEnvelope):
     model_config = ConfigDict(extra='allow')
-    errors: Annotated[list[error_1.Error], Field(min_length=1)]
-    context: context_1.ContextObject | None = None
-    ext: ext_1.ExtensionObject | None = None
+    errors: Annotated[list[error_1.Error], Field(min_length=1, max_length=100)]
+    context: Annotated[context_1.ContextObject | None, NoExplicitNull] = None
+    ext: Annotated[ext_1.ExtensionObject | None, NoExplicitNull] = None
 
 
 AcquireRightsResponse: TypeAlias = AcquireRightsResponse1 | AcquireRightsResponse2 | AcquireRightsResponse3 | AcquireRightsResponse4

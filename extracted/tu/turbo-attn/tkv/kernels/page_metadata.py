@@ -273,3 +273,52 @@ def compute_page_metadata_triton(
             BS=block_size,
             TILE=_TRITON_COPY_TILE,
         )
+
+
+def prepare_mla_decode_pages(
+    block_table: torch.Tensor,
+    seq_lens: torch.Tensor,
+    page_size: int,
+    *,
+    out: tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None = None,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Fill (indices, indptr, last_page_len) for one batch of shared-KV layers.
+
+    A graph owner can retain the returned tensors and record the same fill
+    with `out` inside capture. Every replay then reads the live scheduler rows.
+    """
+    if (
+        seq_lens.ndim != 1
+        or block_table.ndim != 2
+        or block_table.shape[0] < seq_lens.numel()
+        or block_table.device != seq_lens.device
+        or page_size <= 0
+    ):
+        raise ValueError(
+            "MLA decode needs one block-table row per sequence on the same device and a positive page size"
+        )
+    n = seq_lens.shape[0]
+    if out is None:
+
+        def scratch(count: int) -> torch.Tensor:
+            return torch.empty(count, dtype=torch.int32, device=block_table.device)
+
+        out = (scratch(block_table.numel()), scratch(n + 1), scratch(n))
+    indices, indptr, lpl = out
+    if (
+        indices.numel() < block_table.numel()
+        or indptr.numel() < n + 1
+        or lpl.numel() < n
+        or any(t.device != block_table.device for t in out)
+    ):
+        raise ValueError("MLA page metadata buffers must fit this batch and share its device")
+    compute_page_metadata_cuda(
+        seq_lens.to(torch.int32).contiguous(),
+        block_table.to(torch.int32),
+        indptr,
+        indices,
+        lpl,
+        n,
+        page_size,
+    )
+    return out

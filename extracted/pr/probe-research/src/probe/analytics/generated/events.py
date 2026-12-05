@@ -123,6 +123,16 @@ class Event(StrEnum):
     #: Approved imports thrown away without finishing -- by Uninstall, or by the wizard's explicit
     #: Exit. Work someone asked for and will not get.
     IMPORT_JOB_CLEARED = "import_job.cleared"
+    #: `probe import question` built the backfill question (install-audit C6): `after_install`
+    #: (asked right after `probe install`), `wandb_only`, `has_question` (false: imports can't run,
+    #: only `text` is said), `options` (the fixed option labels offered) and `option_count`. With no
+    #: install question asked after it, this call is the install's finish (D8).
+    IMPORT_QUESTION_SHOWN = "import.question_shown"
+    #: `probe import review` answered a refusal instead of a review (install-audit C19): `reason`
+    #: (`AgentInstallReason`: wandb_key_not_found, wandb_login_failed, wandb_not_visible,
+    #: wandb_project_choice_needed, too_many_chats, ...) and `sources` (chats, folders, wandb).
+    #: Never a path, a key or a project name.
+    IMPORT_REVIEW_REFUSED = "import.review_refused"
 
     # --- Outbox ---
     #: One drain episode ended. The happy path too: without that baseline a silent fleet and one
@@ -220,7 +230,8 @@ class Event(StrEnum):
     #: PR34), the agents Probe is set up in, `agents_before` and `agents`, and this chat's
     #: recording, `chat_recording` (bool) and `chat_recording_reason` (`this_chat`'s word), so one
     #: event says the whole install (#probe-usage, PR41). `stage_seconds` says what each stage took
-    #: (`plugin_downloads`, `agents`, `who_records`, `this_chat`), `plugin_prefetch` where the
+    #: (`plugin_downloads`, `agents`, `who_records`, `this_chat`, and `past_work`, where a Full
+    #: install from the page ends: its past-chats review queued), `plugin_prefetch` where the
     #: sign-in's plugin downloads were when the install came to them (`none`, `running` (waited
     #: for), `done`, `stopped`, `stale`), `plugin_prefetch_ready` the parts that arrived (`mirror`,
     #: `tarball`) and `plugin_prefetch_seconds` what they took (plan I-F3), `stage` the last stage
@@ -275,6 +286,15 @@ class Event(StrEnum):
     #: launched through Probe turned an auto chat on). Sent by the CLI as the change lands; a
     #: person's own change sends none.
     SESSION_SWITCHED = "session.switched"
+    #: gpus.md's "Register your GPUs with Probe?", answered (install-audit A2): `choice`
+    #: (register|pick|not_now) and `targets` (how many targets the question named, when the page
+    #: passes `--gpus-targets`); a no to the scan question before it ("Look for GPUs to register
+    #: with Probe?", T11-full P2) is `not_now` with `targets` 0. Sent by `status --gpus-choice`,
+    #: which the agent runs once they answer.
+    AGENT_INSTALL_GPUS_CHOICE = "agent_install.gpus_choice"
+    #: The install's feedback note went to the Probe team (`probe feedback install --directed`,
+    #: install-audit C6): `length` (characters) and `sent`. Never the text.
+    AGENT_INSTALL_FEEDBACK_SENT = "agent_install.feedback_sent"
 
     # --- Install refusals ---
     # Every front door that refuses to install says so once, so a person stuck on an unsupported

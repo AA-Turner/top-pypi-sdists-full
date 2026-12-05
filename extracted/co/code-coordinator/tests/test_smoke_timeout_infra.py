@@ -33,6 +33,7 @@ from coord.smoke import (
     _capability_matched_machines,
     _dispatch_smoke_fanout,
     finalize_smoke_fanout,
+    infra_timeout_leg,
     low_load_timeout_leg,
     partition_capability_requirements,
     smoke_timeout_green_cause,
@@ -72,6 +73,135 @@ def test_low_load_timeout_leg_returns_none_for_a_genuine_failure() -> None:
 
 def test_low_load_timeout_leg_returns_none_for_no_reason() -> None:
     assert low_load_timeout_leg(None) is None
+
+
+# ── infra_timeout_leg: #4321's output-aware classifier ─────────────────────
+
+#: quadraui#3241's own figures: 1m=9.62, cores=8 — 1.2x cores, which
+#: `low_load_timeout_leg` already refuses (load >= 1x cores) but which
+#: `infra_timeout_leg` can still grant from the leg's own log.
+SATURATED_LOAD_REASON = (
+    "headless smoke: timed out, exit=-1 (host load at kill: 1m=9.62, cores=8)"
+)
+#: 3x cores — above `infra_timeout_leg`'s own generous
+#: (`INFRA_TIMEOUT_LOAD_CEILING_MULTIPLIER`) ceiling.
+VERY_HIGH_LOAD_REASON = (
+    "headless smoke: timed out, exit=-1 (host load at kill: 1m=24.00, cores=8)"
+)
+NO_VERDICT_LOG = (
+    "running 42 tests\n"
+    "test foo::bar ... ok\n"
+    "(killed by the smoke timeout before any stage finished)\n"
+)
+FAILED_STAGE_LOG = (
+    "running 42 tests\n"
+    "test foo::bar ... FAILED\n"
+    "test result: FAILED. 41 passed; 1 failed\n"
+    "FAILED STAGES (stage order, first is likely root): cargo test\n"
+)
+
+
+def test_infra_timeout_leg_grants_a_saturated_load_with_no_printed_verdict() -> None:
+    assert infra_timeout_leg(SATURATED_LOAD_REASON, NO_VERDICT_LOG) == (9.62, 8)
+
+
+def test_infra_timeout_leg_refuses_a_printed_stage_failure() -> None:
+    # Same load the previous test grants at — a REPORTED failure before the
+    # kill must never be waved through as infra just because load was low.
+    assert infra_timeout_leg(SATURATED_LOAD_REASON, FAILED_STAGE_LOG) is None
+
+
+def test_infra_timeout_leg_keeps_todays_behaviour_above_the_generous_ceiling() -> None:
+    # 3x cores, even with a clean no-verdict log: #4130's existing handling,
+    # untouched.
+    assert infra_timeout_leg(VERY_HIGH_LOAD_REASON, NO_VERDICT_LOG) is None
+
+
+def test_infra_timeout_leg_degrades_to_low_load_timeout_leg_with_no_log() -> None:
+    # No log at all (never persisted, or a read failure): never silently
+    # grants more than `low_load_timeout_leg`'s own load-only verdict.
+    assert infra_timeout_leg(SATURATED_LOAD_REASON, None) is None
+    assert infra_timeout_leg(SATURATED_LOAD_REASON, "") is None
+    assert infra_timeout_leg(LOW_LOAD_REASON, None) == (5.46, 8)
+
+
+def test_infra_timeout_leg_returns_none_for_a_genuine_failure_reason() -> None:
+    assert infra_timeout_leg("2 Win32 unit tests regressed", FAILED_STAGE_LOG) is None
+
+
+def test_infra_timeout_leg_returns_none_for_no_reason() -> None:
+    assert infra_timeout_leg(None, NO_VERDICT_LOG) is None
+
+
+# ── infra_timeout_leg: a truncated log must fail closed (#4321 review) ─────
+#
+# Production reaches `test_output/<leg_id>.txt` already truncated TWICE:
+# `coord.agent._tail_text` to 8000 chars (splicing a `"...[truncated, "`
+# marker in), then `coord.progress._extract_smoke_verdict_from_text`'s own
+# `coord.revalidate._tail` call cuts that again to the last 4000 chars
+# (`"…(truncated)…"`), dropping everything else — including a real stage
+# failure that printed early and then scrolled out as later stages ran. A
+# clean `extract_failure_evidence(log).failed_stages` read of what's left
+# then means "no failure survived truncation", not "no stage failed" —
+# `infra_timeout_leg` must refuse to call that infra.
+
+#: A 20-stage runner shape (quadraui's own `FAILED STAGES` runner): stage 3
+#: fails and prints its error, then 17 more stages of passing cargo output
+#: scroll it out of the stored log's own tail before the timeout hits.
+_STAGE_3_FAILURE = "error: test failed, to rerun pass '--lib tests::widget_resize'\n"
+_LATER_STAGE_NOISE = "   Compiling crate-n v0.1.0\n    Finished dev [unoptimized] target(s)\n" * 200
+TRUNCATED_LOG_WITH_SCROLLED_OUT_FAILURE = (
+    f"stage 1/20: cargo fmt --check ... ok\n"
+    f"stage 2/20: cargo clippy ... ok\n"
+    f"stage 3/20: cargo test --lib ... {_STAGE_3_FAILURE}"
+    f"{_LATER_STAGE_NOISE}"
+    "...[truncated, 41203 chars omitted — first 2000 + last 6000 shown]...\n"
+    "stage 20/20: cargo doc ... ok\n"
+    "(killed by the smoke timeout before the summary printed)\n"
+)
+#: Same shape, but truncated by `coord.revalidate._tail`'s tail-only marker
+#: instead — the SECOND truncation layer, applied on top of the first.
+TRUNCATED_LOG_WITH_TAIL_ONLY_MARKER = (
+    "…(truncated)…\n"
+    "stage 20/20: cargo doc ... ok\n"
+    "(killed by the smoke timeout before the summary printed)\n"
+)
+
+
+def test_infra_timeout_leg_refuses_a_truncated_log_even_with_a_scrolled_out_failure() -> None:
+    # The failure is still IN the text (so `extract_failure_evidence` could
+    # in principle find it), but a truncation marker is present, so this
+    # must not rely on a clean `failed_stages` read either way — refuse.
+    assert (
+        infra_timeout_leg(SATURATED_LOAD_REASON, TRUNCATED_LOG_WITH_SCROLLED_OUT_FAILURE)
+        is None
+    )
+
+
+def test_infra_timeout_leg_refuses_a_truncated_log_with_no_visible_failure() -> None:
+    # The blocking case from the #4321 review: the real failure has been
+    # cut away entirely, so there is nothing left in the text to find —
+    # must still refuse rather than reading that absence as "no failure".
+    assert infra_timeout_leg(SATURATED_LOAD_REASON, TRUNCATED_LOG_WITH_TAIL_ONLY_MARKER) is None
+
+
+def test_infra_timeout_leg_still_grants_an_untruncated_clean_log() -> None:
+    # Sanity: the fail-closed rule is about truncation, not length — an
+    # untruncated log with no verdict line still grants, same as before.
+    long_clean_log = "test foo::bar ... ok\n" * 500
+    assert infra_timeout_leg(SATURATED_LOAD_REASON, long_clean_log) == (9.62, 8)
+
+
+def test_infra_timeout_leg_refuses_a_printed_test_assertion_without_a_stages_summary() -> None:
+    # #4321 review (non-blocking): a `thread '...' panicked at ...` line
+    # printed before the kill is a real failure even when the command never
+    # reached its own `FAILED STAGES`/`test result:` tally line.
+    log = (
+        "running 3 tests\n"
+        "thread 'tests::widget_resize' panicked at 'assertion failed'\n"
+        "(killed before the tally printed)\n"
+    )
+    assert infra_timeout_leg(SATURATED_LOAD_REASON, log) is None
 
 
 # ── the retry-tally marker round-trips ──────────────────────────────────────
@@ -203,6 +333,82 @@ def test_high_load_timeout_keeps_the_ordinary_failed_fold(coord_db) -> None:
     _seed_fanout_parent()
     _seed_leg(leg_id="leg-a", repo_state="passed", reason="ok")
     _seed_leg(leg_id="leg-b", repo_state="failed", reason=HIGH_LOAD_REASON)
+    state.record_test_verdict(
+        assignment_id="w-fanout", test_state="running",
+        test_reason="[[smoke-fanout:leg-a=gtk,leg-b=macos]]\nTest stage running (#3182).",
+    )
+
+    finalize_smoke_fanout("w-fanout")
+
+    assert state.load_assignment_test_state("w-fanout") == "failed"
+
+
+def test_saturated_load_timeout_with_no_printed_verdict_clears_for_retry(
+    coord_db,
+) -> None:
+    """#4321 acceptance: a timeout at a SATURATED (not merely low) load,
+    with no verdict line and no reported stage failure in the leg's own
+    log, is still infra — no fix leg, cleared for a fresh (bigger-timeout)
+    dispatch, exactly like a low-load timeout already was."""
+    from coord.confirm_test import write_test_output_file
+
+    _seed_fanout_parent()
+    _seed_leg(leg_id="leg-a", repo_state="passed", reason="ok")
+    _seed_leg(leg_id="leg-b", repo_state="failed", reason=SATURATED_LOAD_REASON)
+    write_test_output_file("leg-b", NO_VERDICT_LOG)
+    state.record_test_verdict(
+        assignment_id="w-fanout", test_state="running",
+        test_reason=(
+            "[[smoke-fanout:leg-a=gtk,leg-b=macos]]\n"
+            "Test stage running across 2 capability-partition leg(s) (#3182): "
+            "[gtk]; [macos]."
+        ),
+    )
+
+    finalize_smoke_fanout("w-fanout")
+
+    assert state.load_assignment_test_state("w-fanout") is None
+    assert state.load_assignment_test_state("leg-b") is None
+    retried = smoke_timeout_retried_capability_sets(state.load_assignment_test_reason("w-fanout"))
+    assert retried == frozenset({"macos"})
+
+
+def test_saturated_load_timeout_with_a_printed_stage_failure_gives_a_fix_leg(
+    coord_db,
+) -> None:
+    """#4321 acceptance: the SAME saturated-load timeout, but the leg's own
+    log shows a stage actually reported a failure before the kill — a real
+    failure, never infra just because the load was explainable by the
+    build itself. Falls straight through to the ordinary "failed" fold, so
+    a fix leg is still what gets dispatched downstream."""
+    from coord.confirm_test import write_test_output_file
+
+    _seed_fanout_parent()
+    _seed_leg(leg_id="leg-a", repo_state="passed", reason="ok")
+    _seed_leg(leg_id="leg-b", repo_state="failed", reason=SATURATED_LOAD_REASON)
+    write_test_output_file("leg-b", FAILED_STAGE_LOG)
+    state.record_test_verdict(
+        assignment_id="w-fanout", test_state="running",
+        test_reason="[[smoke-fanout:leg-a=gtk,leg-b=macos]]\nTest stage running (#3182).",
+    )
+
+    finalize_smoke_fanout("w-fanout")
+
+    assert state.load_assignment_test_state("w-fanout") == "failed"
+
+
+def test_very_high_load_timeout_with_no_printed_verdict_keeps_the_ordinary_failed_fold(
+    coord_db,
+) -> None:
+    """#4321 acceptance: a load far above the generous ceiling (here 3x
+    cores) keeps today's behaviour even with a clean, no-verdict log — the
+    widened signal still has a ceiling."""
+    from coord.confirm_test import write_test_output_file
+
+    _seed_fanout_parent()
+    _seed_leg(leg_id="leg-a", repo_state="passed", reason="ok")
+    _seed_leg(leg_id="leg-b", repo_state="failed", reason=VERY_HIGH_LOAD_REASON)
+    write_test_output_file("leg-b", NO_VERDICT_LOG)
     state.record_test_verdict(
         assignment_id="w-fanout", test_state="running",
         test_reason="[[smoke-fanout:leg-a=gtk,leg-b=macos]]\nTest stage running (#3182).",

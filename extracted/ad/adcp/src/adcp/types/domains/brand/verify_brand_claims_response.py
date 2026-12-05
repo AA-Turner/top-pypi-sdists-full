@@ -3,19 +3,18 @@
 
 from __future__ import annotations
 
-from adcp.types.base import AdcpResponse
+from adcp.types.base import AdCPRootModel, AdcpResponse
 
 from adcp.types._str_enum import StrEnum
 from typing import Annotated, Any, Literal
 
-from adcp.types.base import AdCPBaseModel, AdCPRootModel, WireAnyUrl
+from adcp.types.base import AdCPBaseModel, WireAnyUrl
 from pydantic import ConfigDict, Field
 
 from ..core import context as context_1
 from ..core import error as error_1
 from ..core import ext as ext_1
 from ..core.protocol_envelope import ProtocolEnvelope
-from ..core.version_envelope import AdcpVersionEnvelope
 from . import verification_status
 
 
@@ -152,7 +151,7 @@ class VerifyBrandClaimsSignedResponse(AdCPBaseModel):
     ]
 
 
-class VerifyBrandClaimsResponseBulk(AdcpResponse, AdcpVersionEnvelope, ProtocolEnvelope):
+class VerifyBrandClaimsResponseBulk(AdcpResponse, ProtocolEnvelope):
     model_config = ConfigDict(
         extra='allow',
     )
@@ -173,7 +172,7 @@ class VerifyBrandClaimsResponseBulk(AdcpResponse, AdcpVersionEnvelope, ProtocolE
     ext: ext_1.ExtensionObject | None = None
 
 
-class VerifyBrandClaimsErrorResponse(AdcpVersionEnvelope, ProtocolEnvelope):
+class VerifyBrandClaimsErrorResponse(ProtocolEnvelope):
     model_config = ConfigDict(
         extra='allow',
     )

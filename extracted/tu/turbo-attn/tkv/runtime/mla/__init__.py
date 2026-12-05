@@ -12,6 +12,7 @@ from tkv.runtime.mla.ops import (
     gather_dequant,
 )
 from tkv.runtime.mla.prefill_ref import mla_prefill_reference
+from tkv.runtime.mla.prefill_segment import select_segmented_prefill
 from tkv.runtime.mla.spec import (
     MLA_LORA_ALIGNMENT,
     MLALayout,
@@ -19,6 +20,7 @@ from tkv.runtime.mla.spec import (
     mla_slot_bytes,
     split_head_size,
 )
+from tkv.runtime.page_metadata import prepare_mla_decode_pages
 
 __all__ = [
     "MLALayout",
@@ -29,7 +31,9 @@ __all__ = [
     "fused_decode",
     "gather_dequant",
     "mla_layout",
+    "prepare_mla_decode_pages",
     "mla_prefill_reference",
     "mla_slot_bytes",
+    "select_segmented_prefill",
     "split_head_size",
 ]

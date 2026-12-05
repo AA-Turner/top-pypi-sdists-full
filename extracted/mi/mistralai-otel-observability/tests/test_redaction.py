@@ -1,7 +1,9 @@
 """Built-in operation redaction policy tests."""
 
 import json
+import random
 import re
+import time
 from collections.abc import Generator
 from contextlib import contextmanager
 
@@ -163,11 +165,63 @@ def test_default_regex_policy_redacts_secret_catalog(secret: str) -> None:
         pytest.param("reach me at raquel@example.com", "reach me at [REDACTED]", id="email"),
         pytest.param("card 4111-1111-1111-1111", "card [REDACTED]", id="card-number"),
         pytest.param("host 192.168.1.42", "host [REDACTED]", id="ipv4-address"),
+        pytest.param("4111 1111 1111 1111.bob@example.com", "[REDACTED]", id="card-number-glued-to-an-address"),
+        pytest.param(
+            "4111 1111 111\u06611.bob@example.com",
+            "[REDACTED]",
+            id="card-number-with-a-non-ascii-digit-glued-to-an-address",
+        ),
     ],
 )
 def test_default_regex_policy_redacts_pii_catalog(value: str, expected: str) -> None:
     """The default regex policy should redact every supported PII format."""
     assert _transform(RegexRedactionPolicy(), value) == expected
+
+
+# EMAIL_PATTERN before it was made linear: the reference for what it must keep hiding.
+_PREVIOUS_EMAIL_PATTERN = re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b")
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        pytest.param("mail alice.smith+tag@mail.example.co.uk now", "mail [REDACTED] now", id="tag-and-subdomains"),
+        pytest.param("first.last@example.org,second@example.io", "[REDACTED],[REDACTED]", id="comma-list"),
+        pytest.param("a@example.co.b@example.org", "[REDACTED]", id="two-addresses-in-one-run"),
+        pytest.param("--alice@example.com", "[REDACTED]", id="leading-dashes"),
+        pytest.param("éalice.bob@example.com", "é[REDACTED]", id="after-a-non-ascii-letter"),
+        pytest.param("連絡先はalice@example.com。", "連絡先は[REDACTED]。", id="glued-after-cjk-text"),
+        pytest.param("order 42 alice@example.com", "order 42 [REDACTED]", id="space-after-a-digit-ends-the-run"),
+        pytest.param("user 1.bob@example.com", "user [REDACTED]", id="space-before-a-digit-ends-the-run"),
+        pytest.param("user@localhost", "user@localhost", id="no-top-level-domain"),
+    ],
+)
+def test_email_pattern_redacts_each_address_from_the_start_of_its_run(value: str, expected: str) -> None:
+    """Characters glued before an address are hidden with it, so no part of its local name leaks."""
+    assert _transform(RegexRedactionPolicy([EMAIL_PATTERN]), value) == expected
+
+
+def test_email_pattern_hides_what_the_previous_pattern_hid() -> None:
+    """Every character the previous pattern hid stays hidden."""
+    rng = random.Random(7)
+    pieces = [*"aZ1_.-+%@ éは,", "co", "x.co", "@a.co", "@a-b.co", "\u0661", "4111 1111 111"]
+    for _ in range(5_000):
+        text = "".join(rng.choices(pieces, k=rng.randint(1, 16)))
+        previous = {i for match in _PREVIOUS_EMAIL_PATTERN.finditer(text) for i in range(*match.span())}
+        current = {i for match in EMAIL_PATTERN.finditer(text) for i in range(*match.span())}
+
+        assert previous <= current, text
+
+
+# One unit per kind of character a match must not start after, and a space between two digits.
+@pytest.mark.parametrize("unit", ["a.", "Z.", "a-", "a%", "a+", "a_", "1.", "\u0661.", "1 "])
+def test_email_pattern_redacts_dense_text_in_linear_time(unit: str) -> None:
+    """100 KB of address-like text with no address took the previous pattern seconds, a slow step for a worker."""
+    text = unit * 50_000
+    started = time.perf_counter()
+
+    assert EMAIL_PATTERN.sub("[REDACTED]", text) == text
+    assert time.perf_counter() - started < 0.5
 
 
 @pytest.mark.parametrize(
@@ -182,16 +236,58 @@ def test_default_regex_policy_redacts_pii_catalog(value: str, expected: str) -> 
         c.ATTR_GEN_AI_TOOL_CALL_ID,
         "mistral.connector.id",
         "mistral.conversation.parent.id",
+        "mistral.hook.ids",
         "mistral.turn.id",
         "mistral.vibe_work.connector.id",
     ],
 )
 def test_default_regex_policy_preserves_card_like_ids_in_safe_keys(field: str) -> None:
-    """Ids whose digit runs look like card numbers should reach the backend intact."""
-    identifier = "93436555-6574-4404-bdb9-43bde50280d2"
+    """Ids that look like card numbers should reach the backend intact."""
+    identifier = "1234567890123456"
 
     assert _transform(RegexRedactionPolicy(), identifier, field=field) == identifier
-    assert _transform(RegexRedactionPolicy(), identifier) == "[REDACTED]bdb9-43bde50280d2"
+    assert _transform(RegexRedactionPolicy(), identifier) == "[REDACTED]"
+
+
+@pytest.mark.parametrize(
+    "card",
+    [
+        "4111111111111111",
+        "4111 1111 1111 1111",
+        "4111-1111-1111-1111",
+        "378282246310005",
+        "3782 822463 10005",
+        "4222222222222",
+    ],
+)
+def test_card_number_pattern_redacts_card_formats(card: str) -> None:
+    """Spaced, dashed and 13-16 digit card numbers are hidden, and the separator after them is kept."""
+    assert _transform(RegexRedactionPolicy(), f"card {card} here") == "card [REDACTED] here"
+
+
+@pytest.mark.parametrize(
+    "identifier",
+    [
+        "12345678-9012-4567-8c9d-0123456789ab",
+        "12345678-9012-4567-1234-0123456789ab",
+        "abcdef01-2345-4678-9012-345678901234",
+        "12345678-1234-1234-1234-123456789012",
+        "93436555-6574-4404-bdb9-43bde50280d2",
+        "21424302-6977-4687-9c02-ddf7850c6012",
+    ],
+)
+def test_card_number_pattern_keeps_uuids_with_digit_groups(identifier: str) -> None:
+    """A UUID under a key that is not safe keeps its digit-only groups."""
+    assert _transform(RegexRedactionPolicy(), f"execution {identifier} failed") == f"execution {identifier} failed"
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["ref 123456789012 ok", "ref 12345678901234567 ok", "ref ORD4111111111111111 ok", "ref 4111111111111111x ok"],
+)
+def test_card_number_pattern_keeps_digit_runs_that_are_not_card_numbers(value: str) -> None:
+    """Runs of 12 or 17 digits, and runs glued to a letter, are not card numbers."""
+    assert _transform(RegexRedactionPolicy(), value) == value
 
 
 @pytest.mark.parametrize("version", ["1.2.3.4", "20261028081500"])
@@ -295,6 +391,9 @@ def test_attribute_policy_preserves_system_instruction_strings() -> None:
         (c.ATTR_GEN_AI_PROMPT_VERSION, "v2"),
         (c.ATTR_GEN_AI_REQUEST_MAX_TOKENS, 512),
         ("mistral.obs.features.judge", ("toxicity", "groundedness")),
+        ("mistral.hook.ids", ("block-dangerous-commands", "audit-log")),
+        ("mistral.hook.outcome", "reject"),
+        ("mistral.hook.point", "pre_tool_call"),
     ],
 )
 def test_attribute_policy_preserves_sdk_metadata(field: str, value: str | int | tuple[str, ...]) -> None:

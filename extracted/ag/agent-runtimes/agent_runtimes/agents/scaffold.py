@@ -8,7 +8,7 @@ and — written in Python — the ``app.py`` that is its source, the spec beside
 it built from it (`agent agentspecs build`), so the two agree from the start:
 
 - **blank**: a chat or a widget, its agent the one a blank agent starts
-  with in the Studio (``chat-agent``) — written in Python, the blank
+  with in the Studio (``assistant``) — written in Python, the blank
   agent this process builds (``blank``); a worker or a decision says more
   than a name (what starts its work, what it decides), so it starts from an
   example;
@@ -46,7 +46,7 @@ from agent_runtimes.agents.build import build
 from agent_runtimes.agents.loading import AgentNotRunnable
 
 #: The agentspec a blank agent starts with, as in the Studio.
-BLANK_AGENT = "chat-agent:0.0.1"
+BLANK_AGENT = "assistant:0.0.1"
 
 #: The agentspec a blank ``app.py`` starts with: a model and
 #: nothing else — no prompt of its own over the agent's instructions,
@@ -268,7 +268,8 @@ def _blank(folder: Path, app_id: str, kind: str, python: bool) -> List[str]:
         default_flow_style=False,
     )
     (folder / SPEC_FILE).write_text(
-        "# Written by `agent agentspecs init`: its agent spec, reviewed like code.\n" + body
+        "# Written by `agent agentspecs init`: its agent spec, reviewed like code.\n"
+        + body
     )
     return [SPEC_FILE]
 
@@ -342,7 +343,9 @@ def eject(spec_path: Path, out: Optional[Path] = None, *, force: bool = False) -
     target = out or spec_path.with_name(PYTHON_FILE)
     if target.exists() and not force:
         raise InitRefused(f"{target} is there already; --force overwrites it.")
-    source = _python_of_spec(text, loaded["id"], spec_path.name, by="agent agentspecs eject")
+    source = _python_of_spec(
+        text, loaded["id"], spec_path.name, by="agent agentspecs eject"
+    )
     with tempfile.TemporaryDirectory() as scratch:
         staged = Path(scratch) / target.name
         staged.write_text(source)

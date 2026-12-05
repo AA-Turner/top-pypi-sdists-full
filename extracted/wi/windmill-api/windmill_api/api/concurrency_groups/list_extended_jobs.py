@@ -22,6 +22,7 @@ def _get_kwargs(
     script_path_exact: Union[Unset, None, str] = UNSET,
     script_path_start: Union[Unset, None, str] = UNSET,
     schedule_path: Union[Unset, None, str] = UNSET,
+    trigger_path: Union[Unset, None, str] = UNSET,
     script_hash: Union[Unset, None, str] = UNSET,
     started_before: Union[Unset, None, datetime.datetime] = UNSET,
     started_after: Union[Unset, None, datetime.datetime] = UNSET,
@@ -66,6 +67,8 @@ def _get_kwargs(
     params["script_path_start"] = script_path_start
 
     params["schedule_path"] = schedule_path
+
+    params["trigger_path"] = trigger_path
 
     params["script_hash"] = script_hash
 
@@ -192,6 +195,7 @@ def sync_detailed(
     script_path_exact: Union[Unset, None, str] = UNSET,
     script_path_start: Union[Unset, None, str] = UNSET,
     schedule_path: Union[Unset, None, str] = UNSET,
+    trigger_path: Union[Unset, None, str] = UNSET,
     script_hash: Union[Unset, None, str] = UNSET,
     started_before: Union[Unset, None, datetime.datetime] = UNSET,
     started_after: Union[Unset, None, datetime.datetime] = UNSET,
@@ -230,6 +234,7 @@ def sync_detailed(
         script_path_exact (Union[Unset, None, str]):
         script_path_start (Union[Unset, None, str]):
         schedule_path (Union[Unset, None, str]):
+        trigger_path (Union[Unset, None, str]):
         script_hash (Union[Unset, None, str]):
         started_before (Union[Unset, None, datetime.datetime]):
         started_after (Union[Unset, None, datetime.datetime]):
@@ -274,6 +279,7 @@ def sync_detailed(
         script_path_exact=script_path_exact,
         script_path_start=script_path_start,
         schedule_path=schedule_path,
+        trigger_path=trigger_path,
         script_hash=script_hash,
         started_before=started_before,
         started_after=started_after,
@@ -320,6 +326,7 @@ def sync(
     script_path_exact: Union[Unset, None, str] = UNSET,
     script_path_start: Union[Unset, None, str] = UNSET,
     schedule_path: Union[Unset, None, str] = UNSET,
+    trigger_path: Union[Unset, None, str] = UNSET,
     script_hash: Union[Unset, None, str] = UNSET,
     started_before: Union[Unset, None, datetime.datetime] = UNSET,
     started_after: Union[Unset, None, datetime.datetime] = UNSET,
@@ -358,6 +365,7 @@ def sync(
         script_path_exact (Union[Unset, None, str]):
         script_path_start (Union[Unset, None, str]):
         schedule_path (Union[Unset, None, str]):
+        trigger_path (Union[Unset, None, str]):
         script_hash (Union[Unset, None, str]):
         started_before (Union[Unset, None, datetime.datetime]):
         started_after (Union[Unset, None, datetime.datetime]):
@@ -403,6 +411,7 @@ def sync(
         script_path_exact=script_path_exact,
         script_path_start=script_path_start,
         schedule_path=schedule_path,
+        trigger_path=trigger_path,
         script_hash=script_hash,
         started_before=started_before,
         started_after=started_after,
@@ -443,6 +452,7 @@ async def asyncio_detailed(
     script_path_exact: Union[Unset, None, str] = UNSET,
     script_path_start: Union[Unset, None, str] = UNSET,
     schedule_path: Union[Unset, None, str] = UNSET,
+    trigger_path: Union[Unset, None, str] = UNSET,
     script_hash: Union[Unset, None, str] = UNSET,
     started_before: Union[Unset, None, datetime.datetime] = UNSET,
     started_after: Union[Unset, None, datetime.datetime] = UNSET,
@@ -481,6 +491,7 @@ async def asyncio_detailed(
         script_path_exact (Union[Unset, None, str]):
         script_path_start (Union[Unset, None, str]):
         schedule_path (Union[Unset, None, str]):
+        trigger_path (Union[Unset, None, str]):
         script_hash (Union[Unset, None, str]):
         started_before (Union[Unset, None, datetime.datetime]):
         started_after (Union[Unset, None, datetime.datetime]):
@@ -525,6 +536,7 @@ async def asyncio_detailed(
         script_path_exact=script_path_exact,
         script_path_start=script_path_start,
         schedule_path=schedule_path,
+        trigger_path=trigger_path,
         script_hash=script_hash,
         started_before=started_before,
         started_after=started_after,
@@ -569,6 +581,7 @@ async def asyncio(
     script_path_exact: Union[Unset, None, str] = UNSET,
     script_path_start: Union[Unset, None, str] = UNSET,
     schedule_path: Union[Unset, None, str] = UNSET,
+    trigger_path: Union[Unset, None, str] = UNSET,
     script_hash: Union[Unset, None, str] = UNSET,
     started_before: Union[Unset, None, datetime.datetime] = UNSET,
     started_after: Union[Unset, None, datetime.datetime] = UNSET,
@@ -607,6 +620,7 @@ async def asyncio(
         script_path_exact (Union[Unset, None, str]):
         script_path_start (Union[Unset, None, str]):
         schedule_path (Union[Unset, None, str]):
+        trigger_path (Union[Unset, None, str]):
         script_hash (Union[Unset, None, str]):
         started_before (Union[Unset, None, datetime.datetime]):
         started_after (Union[Unset, None, datetime.datetime]):
@@ -653,6 +667,7 @@ async def asyncio(
             script_path_exact=script_path_exact,
             script_path_start=script_path_start,
             schedule_path=schedule_path,
+            trigger_path=trigger_path,
             script_hash=script_hash,
             started_before=started_before,
             started_after=started_after,

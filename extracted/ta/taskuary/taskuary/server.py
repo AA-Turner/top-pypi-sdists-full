@@ -2959,6 +2959,13 @@ def task_open(task_id: int):
     assistant_seen(task_id)
     return {'task': task, 'conversation': conv, 'chat': _revisioned(chat)}
 
+@app.get('/api/tasks/{task_id}/turns/{n}/outputs')
+def turn_outputs(task_id: int, n: int):
+    "The outputs a finished turn's shut rows left out of its chat (chatlog._cut), fetched when he opens one: {steps: {step id: output}}."
+    from . import chatlog
+    return {'steps': chatlog.turn_outputs(store, task_id, n)}
+
+
 @app.post('/api/tasks/{task_id}/assistant/session')
 def assistant_session(task_id: int, body: AssistantSessionBody = None):
     from . import general
@@ -5446,14 +5453,13 @@ class SuggestBody(BaseModel):
     where: str = 'box'
     task_id: int | None = None
     caret: int | None = None             # where his caret stands in `text` (None: at its end)
-    rank: bool = False                   # a pause in his typing: the decision model orders the things, and his words' engine is asked
+    rank: bool = False                   # a pause in his typing: his decision-model card orders the things
     picked: list[dict] = []              # the tokens already in the box ({kind, id}): never offered again
     skip: list[list[int]] = []           # ...and where they stand ([start, end)): their words are never matched
 
 @app.post('/api/suggest')
 def suggest_chips(body: SuggestBody):
-    """What he can pick under the prompt box as he types (suggest.py): {chips: [{kind, id, label, sub, span, score} | {kind: word, insert}],
-    ms, ranker, engine}. It only answers - nothing is sent, run or written; a pick is a token in his box, and Enter sends his line with it."""
+    """What he can pick under the prompt box as he types (suggest.py): {chips: [{kind, id, label, sub, span, score}], ms, ranker}. It only answers - nothing is sent, run or written; a pick is a token in his box, and Enter sends his line with it."""
     from . import suggest
     return suggest.chips(store, body.text, body.where[:20], body.task_id, caret=body.caret, rank=body.rank, picked=body.picked[:40],
                          skip=body.skip[:40])
@@ -6952,18 +6958,37 @@ async def mcp_rpc(request: Request, task: int = 0):
     named = lambda m: (m.get('params') or {}).get('name') if isinstance(m, dict) and m.get('method') == 'tools/call' else None
     holds = any(agenttools.holder(store, task, agenttools.aliased(n, {})[0]) for m in (msg if isinstance(msg, list) else [msg]) if (n := named(m)))
     tok = agenttools.GIVEN.set(box := []) if holds else None        # ...each answer a held call gives, marked delivered once it goes back
-    try: out = await (asyncio.wrap_future(_PERMIT_POOL.submit(contextvars.copy_context().run, go)) if holds else run_in_threadpool(go))
+    try: work = asyncio.wrap_future(_PERMIT_POOL.submit(contextvars.copy_context().run, go)) if holds else None
     finally:
         if tok is not None: agenttools.GIVEN.reset(tok)
+    events = lambda xs: ''.join(f'event: message\ndata: {json.dumps(x)}\n\n' for x in xs)
+    streams = 'text/event-stream' in request.headers.get('accept', '')
+    # ...A HELD CALL SAYS IT IS ALIVE WHILE IT WAITS FOR HIS PRESS, ON THE STREAM ITS CLIENT TAKES (walk 11: Claude Code ended a call held at a
+    # hand-off card at 90 s, its turn failing under the card - a silent call reads as lost to its MCP client, 300 s idle or 90 s after any
+    # transport error, whatever MCP_TOOL_TIMEOUT says): a progress notification every HELD_BEAT seconds, then its answer
+    if work is not None and streams:
+        token = next(((m.get('params') or {}).get('_meta') or {}).get('progressToken') for m in (msg if isinstance(msg, list) else [msg]) if named(m))
+        async def beats():
+            n = 0
+            while not work.done():
+                try: await asyncio.wait_for(asyncio.shield(work), HELD_BEAT)
+                except asyncio.TimeoutError:
+                    n += 1
+                    yield events([{'jsonrpc': '2.0', 'method': 'notifications/progress', 'params': {'progressToken': token, 'progress': n,
+                                                                                                    'message': 'waiting for the owner'}}]) if token is not None else ': waiting\n\n'
+            yield events([*told, *work.result()])
+        resp = StreamingResponse(beats(), media_type='text/event-stream', headers={'Cache-Control': 'no-cache'})
+        return _Handed(resp, lambda ok: agenttools.delivered(store, task, box, not ok))
+    out = await (work if work is not None else run_in_threadpool(go))
     # ...A CALL THAT FOUND TOOLS SAYS THE LIST CHANGED, AHEAD OF ITS ANSWER, ON THE STREAM THE CLIENT TAKES (Streamable HTTP): it lists them again
-    sse = told and 'text/event-stream' in request.headers.get('accept', '')
-    resp = Response(status_code=202) if not out else Response(''.join(f'event: message\ndata: {json.dumps(x)}\n\n' for x in [*told, *out]), media_type='text/event-stream') \
-        if sse else JSONResponse(out if isinstance(msg, list) else out[0])
+    resp = Response(status_code=202) if not out else Response(events([*told, *out]), media_type='text/event-stream') \
+        if told and streams else JSONResponse(out if isinstance(msg, list) else out[0])
     # ...A HELD CALL'S ANSWER IS TOLD ONCE THE TRANSPORT TOOK ITS REPLY (agenttools.delivered): one whose caller has gone - its request dropped
     # while it waited, or the reply not taken - is untold, and reaches the agent as such
     if not (holds and box): return resp
     gone = bool(out) and await request.is_disconnected()
     return _Handed(resp, lambda ok: agenttools.delivered(store, task, box, gone or not ok))
+HELD_BEAT = 20.0             # seconds between a held call's progress notifications - well inside every MCP client's idle limit
 
 class _Handed(Response):
     "Reply `resp`, then `done(it went)` - told only once the transport took it, handed on where it did not."
@@ -8410,6 +8435,11 @@ def connectors(request: Request):
     # FellBack: the card's calls are answered by another model than the one asked for (brainroute.fell_line) - the bell's own line
     from .brainroute import fell_line
     rows = [c | {'FellBack': fell_line(store, f"connector:{c['ConnectorId']}")} if c['IsAI'] else c for c in rows]
+    # PickedFor: what his settings chose this AI card for (dependents.picked_for) - its switch says that, never a job it was not given
+    from . import decide
+    from .dependents import picked_for
+    sets = store.get_settings()
+    rows = [c | {'PickedFor': picked_for(store, c['ConnectorId'], sets)} if c['IsAI'] or decide.is_decision(c['Type']) else c for c in rows]
     # NeedsModel: an AI card that runs only the model he names, with none named (connectorcatalog.needs_model) - its Test and its switch wait on it
     from .connectorcatalog import needs_model
     rows = [c | {'NeedsModel': needs_model(c)} if c['IsAI'] else c for c in rows]
@@ -8495,8 +8525,7 @@ def brains():
     settings = store.get_settings()
     selected = str(settings.get('triage_ai') or '')
     preferred = ([selected[4:]] if selected.startswith('cli:') else [])
-    preferred += [x.strip()[4:] for x in str(settings.get('triage_backup_ai') or '').split(',')
-                  if x.strip().startswith('cli:')]
+    preferred += [x[4:] for x in _brainroute().backups(store) if x.startswith('cli:')]
     preferred += [hub_agents.default_brain(store)]
     # A brain is a CLI TOOL or an AI connection, never a profile: one entry per connected CLI, its value the tool's own key
     # (the owner, 2026-10-15: "it's models or cli tools only"). Its gears live on the connection.
@@ -8508,7 +8537,7 @@ def brains():
             for o in hub_agents.cli_agent_options(store, preferred=preferred)]
     # An API provider with no key cannot be picked, and fifteen greyed rows made the menu taller than the page with
     # the CLIs at the bottom (the owner, 2026-09-24: "drop down is too big"). One already in use stays listed.
-    used = {str(settings.get(k) or '') for k in ('triage_ai', 'triage_backup_ai', 'concierge_ai', 'assistant_ai', 'judge_ai')}
+    used = {str(settings.get(k) or '') for k in ('triage_ai', 'concierge_ai', 'assistant_ai', 'judge_ai')} | set(_brainroute().backups(store))
     out = [o for o in out if o['kind'] != 'api' or o['ready'] or o['value'] in used]
     current = store.get_setting('triage_ai') or ''
     # Old settings named a type (connector:anthropic). Keep accepting that in llm.py, but
@@ -9048,11 +9077,9 @@ def chatgpt_poll(cid: int, body: dict):
     store.touch_connector(cid)                                  # the last failure is over
     # ...and with no brain chosen, the one just signed in IS the brain, now - "Pick it as a brain under Settings" sent a
     # first-time owner off to a page they had never seen, and the mail sat untriaged meanwhile (a first-run log, 2026-10-14)
-    adopted = not str(store.get_setting('triage_ai') or '').strip()
-    if adopted:
-        store.set_setting('triage_ai', f'connector:{cid}', ACTOR)
-        brain_arrived()
-    return {'status': 'ok', 'account': t['email'], 'name': t['name'], 'adopted': adopted}
+    # ...and it does nothing by itself (the owner, 2026-12-04: "connectors don't automatically do anything. you should have to turn it on for
+    # that"): signed in, it sorts nothing until he picks it under Settings
+    return {'status': 'ok', 'account': t['email'], 'name': t['name'], 'adopted': False}
 
 @app.post('/api/connectors/{cid}/chatgpt/cancel')
 def chatgpt_cancel(cid: int, body: dict):
@@ -12773,17 +12800,14 @@ def settings():
     from .repochoice import FOLDERS_KEY, default_folders
     # ...a blank folder list means the usual homes for code that exist on THIS machine, so that is what it shipped as here
     shipped = lambda k: '\n'.join(default_folders()) if k == FOLDERS_KEY else DEFAULT_SETTINGS.get(k)
-    # ...a secret knob reads back as whether it is set, never its value (suggest.SECRET: the Intent-1 key)
+    # ...and what holds for a knob on this install now (suggest.knob_notes: the decision-model cards Suggestions by offers, or none)
     from . import suggest
-    from .suggest import SECRET
-    masked = lambda r: {**r, 'Value': '••••••' if r.get('Value') else ''} if r['Name'] in SECRET else r
-    # ...and what holds for a knob on this install now (suggest.knob_notes: the decision model refused under HIPAA AI, or no card to rank with)
     notes = suggest.knob_notes(store)
-    return {'data': [{**masked(r), 'Default': shipped(r['Name']), **notes.get(r['Name'], {})} for r in rows]}
+    return {'data': [{**r, 'Default': shipped(r['Name']), **notes.get(r['Name'], {})} for r in rows]}
 
 @app.patch('/api/settings')
 def set_setting(body: SettingBody):
-    from . import aidefaults, settings_schema, suggest, vault
+    from . import aidefaults, settings_schema, suggest
     if why := settings_schema.refuse(body.name, body.value): raise HTTPException(422, why)
     prev = store.get_setting(body.name)
     # the owner's name and address go through the one door that also turns them into {{owner}} tokens in the docs - set here
@@ -12791,12 +12815,8 @@ def set_setting(body: SettingBody):
     if body.name == 'owner_name' and str(body.value or '').strip(): store_mod.set_owner(store, str(body.value).strip(), None, ACTOR)
     elif body.name == 'owner_email': store_mod.set_owner(store, (store.get_setting('owner_name') or '').strip(), str(body.value or ''), ACTOR)
     elif body.name in aidefaults.MODEL_OF: aidefaults.keep_model(store, body.name, body.value, ACTOR)   # a model, with the brain it is for
-    elif body.name in suggest.SECRET:          # ...sealed by the OS where it can be (vault), and never written into the audit
-        if str(body.value or '').startswith('••'): return {'ok': True}              # the mask read back unchanged
-        store.set_setting(body.name, vault.seal(str(body.value or '').strip()) if str(body.value or '').strip() else '', ACTOR)
-        prev, body.value = ('set' if prev else ''), ('set' if str(body.value or '').strip() else '')
     else: store.set_setting(body.name, body.value, ACTOR)
-    if body.name in suggest.WORLD_KNOBS: suggest.forget()
+    if body.name == suggest.BY: suggest.forget()
     store.audit('setting', 0, 'set', ACTOR, detail={'key': body.name, 'from': prev, 'to': body.value})   # as the chat's setting.set does
     if body.name == hub_agents.DEV_MODE: live_bus.emit(live_bus.FEED)
     # the share-only listener follows its switch and its port at once (sharing.sync_listener)

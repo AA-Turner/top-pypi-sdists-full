@@ -22,7 +22,9 @@ class RenameDomainAccepted:
     """
     Attributes:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        new_domain (str): A fully-qualified DNS hostname, lowercase, no trailing dot. Example: acme.example.com.
+        new_domain (str): A fully-qualified DNS hostname, lowercase, no trailing dot. Its ending must be a real top-
+            level domain (a public suffix such as com or co.uk; the reserved example, test and invalid are also accepted).
+            Example: acme.example.com.
         workflow_id (str): The Temporal workflow id running the rename saga (deterministic per site).
         status (RenameDomainAcceptedStatus): `accepted` — the saga started and switches now; `waiting_for_dns` — it
             waits for `dns_record` to be added, then switches on its own; `in_progress` — another change for this site is

@@ -65,10 +65,10 @@ pub struct CharFn;
 /// Variadic: false
 /// Signature: CHAR(arg1: any@scalar)
 /// Arg schema: arg1{kinds=any,required=true,shape=scalar,by_ref=false,coercion=None,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for CharFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "CHAR"
     }
@@ -184,10 +184,10 @@ pub struct CodeFn;
 /// Variadic: false
 /// Signature: CODE(arg1: any@scalar)
 /// Arg schema: arg1{kinds=any,required=true,shape=scalar,by_ref=false,coercion=None,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for CodeFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "CODE"
     }
@@ -260,36 +260,14 @@ impl Function for CodeFn {
     }
 }
 
-fn asc_convert(text: &str) -> String {
-    text.chars()
-        .map(|c| {
-            let cp = c as u32;
-            if cp == 0x3000 {
-                ' '
-            } else if (0xFF01..=0xFF5E).contains(&cp) {
-                char::from_u32(cp - 0xFF01 + 0x21).unwrap_or(c)
-            } else {
-                c
-            }
-        })
-        .collect()
-}
-
-/// Converts full-width Latin and ASCII characters to half-width text.
+/// Returns text using the invariant en-US character-width rules.
 ///
-/// Maps full-width ASCII punctuation, digits, letters, and ideographic space to
-/// their half-width equivalents while leaving other characters unchanged.
+/// In this locale, ASC preserves the width of the input characters.
 ///
 /// ```yaml,sandbox
-/// title: "Convert full-width letters and digits"
+/// title: "Preserve full-width letters and digits"
 /// formula: '=ASC("ＡＢＣ１２３")'
-/// expected: "ABC123"
-/// ```
-///
-/// ```yaml,sandbox
-/// title: "Convert ideographic space"
-/// formula: '=ASC("Ａ　Ｂ")'
-/// expected: "A B"
+/// expected: "ＡＢＣ１２３"
 /// ```
 ///
 /// ```yaml,docs
@@ -297,9 +275,6 @@ fn asc_convert(text: &str) -> String {
 ///   - CHAR
 ///   - CODE
 ///   - UNICHAR
-/// faq:
-///   - q: "Are non-ASCII full-width characters transliterated?"
-///     a: "No. ASC only maps the full-width ASCII block and ideographic space."
 /// ```
 #[derive(Debug)]
 pub struct AscFn;
@@ -311,10 +286,10 @@ pub struct AscFn;
 /// Variadic: false
 /// Signature: ASC(arg1: any@scalar)
 /// Arg schema: arg1{kinds=any,required=true,shape=scalar,by_ref=false,coercion=None,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for AscFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "ASC"
     }
@@ -342,7 +317,7 @@ impl Function for AscFn {
             LiteralValue::Number(f) => crate::coercion::number_to_text(f),
             other => other.to_string(),
         };
-        Ok(CalcValue::Scalar(LiteralValue::Text(asc_convert(&s))))
+        Ok(CalcValue::Scalar(LiteralValue::Text(s)))
     }
 }
 
@@ -388,10 +363,10 @@ pub struct ReptFn;
 /// Variadic: false
 /// Signature: REPT(arg1: any@scalar, arg2: any@scalar)
 /// Arg schema: arg1{kinds=any,required=true,shape=scalar,by_ref=false,coercion=None,max=None,repeating=None,default=false}; arg2{kinds=any,required=true,shape=scalar,by_ref=false,coercion=None,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for ReptFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "REPT"
     }
@@ -430,7 +405,7 @@ impl Function for ReptFn {
             )));
         }
         // Excel limits the result to 32,767 characters.
-        const MAX_RESULT_CHARS: usize = 32_767;
+        const MAX_RESULT_CHARS: usize = crate::text_limit::MAX_CELL_TEXT_CHARS;
         if text.is_empty() {
             return Ok(CalcValue::Scalar(LiteralValue::Text(String::new())));
         }
@@ -503,7 +478,7 @@ mod tests {
     }
 
     #[test]
-    fn asc_converts_full_width_ascii_and_space() {
+    fn asc_preserves_full_width_ascii_and_space_in_en_us() {
         let wb = TestWorkbook::new().with_function(std::sync::Arc::new(AscFn));
         let ctx = interp(&wb);
         let s = lit(LiteralValue::Text("ＡＢＣ１２３！　x".to_string()));
@@ -515,7 +490,7 @@ mod tests {
             )
             .unwrap()
             .into_literal(),
-            LiteralValue::Text("ABC123! x".to_string())
+            LiteralValue::Text("ＡＢＣ１２３！　x".to_string())
         );
     }
 

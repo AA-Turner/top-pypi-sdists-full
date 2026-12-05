@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: comfy-cli-slim
-Version: 1.27.0.post2
+Version: 1.29.0.post3
 Summary: comfy-cli for the local Comfy agent: the same CLI without ruff, uv and imageio-ffmpeg.
 Maintainer-email: Yoland Yan <yoland@drip.art>, James Kwon <hongilkwon316@gmail.com>, Robin Huang <robin@drip.art>, "Dr.Lt.Data" <dr.lt.data@gmail.com>
 License: GPL-3.0-only
@@ -20,6 +20,7 @@ Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: certifi>=2024.7.4
 Requires-Dist: charset-normalizer>=3
+Requires-Dist: comfy-sdk>=0.6.0
 Requires-Dist: cookiecutter
 Requires-Dist: gitpython>=3.1.44
 Requires-Dist: httpx
@@ -34,7 +35,7 @@ Requires-Dist: requests
 Requires-Dist: rich
 Requires-Dist: semver~=3.0.2
 Requires-Dist: tomlkit<0.16,>=0.13
-Requires-Dist: typer>=0.12.5
+Requires-Dist: typer<0.29,>=0.12.5
 Requires-Dist: typing-extensions>=4.7
 Requires-Dist: websocket-client
 Requires-Dist: blake3>=1.0.8
@@ -44,7 +45,7 @@ Requires-Dist: pre-commit; extra == "dev"
 Requires-Dist: pytest; extra == "dev"
 Requires-Dist: pytest-cov; extra == "dev"
 Requires-Dist: ruff==0.15.15; extra == "dev"
-Requires-Dist: typer>=0.24; extra == "dev"
+Requires-Dist: typer<0.29,>=0.24; extra == "dev"
 Provides-Extra: preview
 Requires-Dist: term-image<0.8,>=0.7; extra == "preview"
 Dynamic: license-file
@@ -52,7 +53,7 @@ Dynamic: license-file
 # comfy-cli-slim
 
 This is a modified version of comfy-cli (https://github.com/Comfy-Org/comfy-cli),
-built from commit e435008ab33673343b597e01291ee8d6f98206e7 by services/agent/packaging/cli-slim/build.py in
+built from commit a4c91836f4bad81b821c9b5dfc1242d1ec1c7163 by services/agent/packaging/cli-slim/build.py in
 Comfy-Org/cloud. It is licensed under the GNU General Public License version 3
 only, the same as comfy-cli; see LICENSE. This source distribution is the
 complete corresponding source of the comfy-cli-slim wheel of the same version.
@@ -82,4 +83,4 @@ Changes from comfy-cli (made 2026-10-23 and later, as recorded in build.py):
   because mixpanel 5.0 to 5.4.0 depend on pydantic; those stay excluded.
 - The PyPI update hint and `comfy update`'s self-upgrade are switched off: the
   package is updated with comfy-agent-go.
-- The version is reported as 1.27.0.post2.
+- The version is reported as 1.29.0.post3.

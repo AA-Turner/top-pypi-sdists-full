@@ -10,14 +10,19 @@ import contextlib
 import functools
 import warnings
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Coroutine
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, cast, get_args
+from uuid import UUID
 
 import httpx
 
 from mistralai.vibe.harness.app_server import session as _harness_session
 from mistralai.vibe.harness.app_server.session import SessionEventStreamLostError
+from mistralai.vibe.harness.app_server.session import transport as _harness_transport
+from mistralai.vibe.harness.app_server.session.file_metadata import UploadRefusedError
+from mistralai.vibe.harness.app_server.session.transport import SessionMessageRejectedCode
 from mistralai.vibe.harness.runtime.capabilities.plugins import mistral_connectors as _harness_connectors
-from mistralai.vibe.harness.runtime.errors import ToolNameCollisionError
+from mistralai.vibe.harness.runtime.errors import ToolNameCollisionError, UnboundCapabilityRouteError
+from mistralai.vibe_agents.session_workflow.outputs import AgentFailureCode, WorkflowFailureCode
 
 
 class AgentsError(Exception):
@@ -82,6 +87,18 @@ def invalid_cursor(
     if host_class is not None:
         cls = cast(type[InvalidCursorError], _wrapped_class(InvalidCursorError, host_class))
     return cls(f"after={cursor!r} {reason}: pass a cursor this session gave, or after=None", cursor=cursor)
+
+
+def invalid_page_cursor(cursor: str, *, host_class: type[Exception]) -> InvalidCursorError:
+    """The ``InvalidCursorError`` both hosts raise for a page cursor that is not valid.
+
+    ``host_class`` is the class the host raised before, as for ``invalid_cursor``.
+    """
+    cls = cast(type[InvalidCursorError], _wrapped_class(InvalidCursorError, host_class))
+    return cls(
+        f"page cursor {cursor!r} is not one this list gave: pass its next_cursor or previous_cursor, or cursor=None",
+        cursor=cursor,
+    )
 
 
 class UnsupportedAgentFeatureError(SdkError, RuntimeError):
@@ -168,7 +185,9 @@ def local_session_not_found(session_id: str, detail: str) -> SessionNotFoundErro
 class SessionBusyError(AgentsError, _harness_session.SessionBusyError):
     """The session cannot take the message now, and nothing was applied.
 
-    It is raised after the request was retried for a while. Retry the same request later.
+    It is also raised when a server-side service is briefly down, for example the upload storage
+    when a message links an upload. It is raised after the request was retried for a while.
+    Retry the same request later.
     """
 
     retry_after: float | None = None
@@ -176,16 +195,72 @@ class SessionBusyError(AgentsError, _harness_session.SessionBusyError):
 
 
 class SessionIdempotencyConflictError(AgentsError, _harness_session.SessionIdempotencyConflictError):
-    """An idempotency key was reused for a different request, or the requests cannot be compared.
+    """An idempotency key was reused for a different request.
 
-    They cannot be compared when the first request is too old, or when a local call was cancelled
-    after it applied the message but before it recorded the key. In both cases the key's first
-    request was applied, so do not send that message again with a new key. This call applied nothing.
-    Use a new key for a new request.
+    A repeated key returns its first request's result, and a key reused with a different request gets an
+    unspecified result. It is still raised by a deployed agent built with an older SDK, by an encrypted start
+    whose key first started a plain session, and by a start that reuses a client session ID another caller
+    owns. Use a new key for a new request.
     """
 
     idempotency_key: str
     """The key that was reused."""
+
+
+class SessionMessageRejectedError(AgentsError, _harness_session.SessionMessageRejectedError):
+    """The session refused this request, and nothing was applied.
+
+    Its message says why, such as a first message too large for a turn, a session file or upload that is
+    unknown or expired, or an ``output_type`` that a deployed agent refused. Correct what the message
+    names, then send the request with a new idempotency key. A deployed agent can keep a refused key, for
+    example after it refused the message's content or its ``output_type``: a corrected request with that
+    key gets the same refusal again. It is also a ``RuntimeError``.
+    """
+
+    code: SessionMessageRejectedCode | str | None
+    """A machine-readable reason, such as ``upload_expired`` or ``session_file_not_found``, when the session gives
+    one. Treat a code added after your SDK version like a missing one."""
+    upload_id: UUID | None
+    """The uploaded file the refusal concerns, when there is one."""
+
+
+class SessionInstructionsRejectedError(AgentsError, _harness_session.SessionInstructionsRejectedError):
+    """The session refused these instructions, and nothing was applied.
+
+    It refuses instructions that do not fit the room it gives them: send shorter instructions, or
+    delete others first. It is also a ``RuntimeError``.
+    """
+
+    code: str | None
+    """The session's refusal code, when it gives one. A deployed agent, or one ``agents serve`` runs, gives none."""
+
+
+class SessionEncryptionMismatchError(AgentsError, _harness_session.SessionEncryptionMismatchError):
+    """A part of the request is not in the encryption form of its session, and nothing was applied.
+
+    An encrypted session takes content only in its encrypted form, and a session that is not encrypted
+    takes it only in plain form. Its message names the part. Send it in the session's form. A client with
+    an encryption key also raises it, before sending anything, for a session that is not encrypted: read
+    that session with a client without the key. It is also a ``RuntimeError``. Experimental: a minor
+    release can change it.
+    """
+
+
+class SessionEncryptionRequiredError(AgentsError, _harness_transport.SessionEncryptionRequiredError):
+    """This session must be encrypted and is not, and nothing was applied.
+
+    The installation requires payload encryption, or the agent's worker runs encrypted sessions only, so
+    start an encrypted session instead. Where the installation requires full encryption, the Agents API
+    takes no session. It is also a ``RuntimeError``. Experimental: a minor release can change it.
+    """
+
+
+class SessionDecryptionError(AgentsError, RuntimeError):
+    """A sealed value of an encrypted session does not open with the client's encryption key.
+
+    The key is wrong, or it is not the key, or the previous key, that sealed the value. The SDK never
+    returns sealed text as content. Experimental: a minor release can change it.
+    """
 
 
 class SessionTerminatedError(AgentsError, _harness_session.SessionTerminatedError):
@@ -203,6 +278,72 @@ class UnsupportedSessionProcedureError(AgentsError, _harness_session.Unsupported
 
     reason: str
     """Why the call is not supported."""
+
+
+class FileUploadError(AgentsError, RuntimeError):
+    """An upload reservation or byte transfer failed.
+
+    Inspect ``code`` and ``upload_id`` when the API provides them. Retrying
+    ``upload_file`` starts a new upload; message link refusals use
+    ``SessionMessageRejectedError`` on every host.
+
+    Args:
+        message: The human-readable failure reason.
+        code: The structured upload failure reason, when provided by the control plane.
+        upload_id: The failed upload's id, when known.
+    """
+
+    code: str | None
+    """The structured upload failure reason, when supplied by the control plane."""
+    upload_id: UUID | None
+    """The failed upload's id; absent when reservation failed before an upload existed."""
+
+    def __init__(self, message: str, *, code: str | None = None, upload_id: UUID | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+        self.upload_id = upload_id
+
+
+class CodedSessionFailureError(AgentsError):
+    """An SDK error that ends a deployed session failed with ``code``, whatever its kind.
+
+    A failure under it that has a code of its own reports that code instead: see ``session_failure``.
+    """
+
+    code: WorkflowFailureCode
+
+    def __init__(self, message: str, *, code: WorkflowFailureCode) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+class SandboxPreparationFailedError(AgentsError):
+    """Raise it from a sandbox hook to name why a deployed session fails.
+
+    A deployed session that ends on this error, raised directly or as the cause of another, reports
+    ``code`` as its failure code, so a client can show its own text for it. The message stays a
+    diagnostic for logs. Raise it from code that runs in the session's Workflow, such as
+    ``SandboxHook.on_create``: an error raised inside a tool or another activity reaches the session
+    without its class.
+
+    Args:
+        message: The diagnostic message.
+        code: Why the session failed: a workspace setup, git provider or workspace persistence code.
+
+    Raises:
+        TypeError: ``code`` is not a member of one of these kinds.
+    """
+
+    code: AgentFailureCode
+    """Why the session failed."""
+
+    def __init__(self, message: str, *, code: AgentFailureCode) -> None:
+        # The SDK reports the other kinds itself, from what failed.
+        if not isinstance(code, AgentFailureCode.__value__):
+            kinds = ", ".join(kind.__name__ for kind in get_args(AgentFailureCode.__value__))
+            raise TypeError(f"code={code!r} is not a member of {kinds}")
+        super().__init__(message)
+        self.code = code
 
 
 class MistralConnectorNotFoundError(AgentsError, _harness_connectors.MistralConnectorNotFoundError):
@@ -436,11 +577,14 @@ def as_agents_error(error: Exception) -> Exception:
     An ``AgentsError`` is returned as it is. An httpx status error becomes an ``APIStatusError``
     (``AuthenticationError`` for 401, and so on), an httpx timeout an ``APITimeoutError``, another
     httpx transport error an ``APIConnectionError``. The Harness's ``SessionBusyError``,
-    ``SessionIdempotencyConflictError``, ``SessionTerminatedError``,
+    ``SessionIdempotencyConflictError``, ``SessionMessageRejectedError``, ``SessionInstructionsRejectedError``,
+    ``SessionEncryptionMismatchError``, ``SessionEncryptionRequiredError``, ``SessionTerminatedError``,
     ``UnsupportedSessionProcedureError`` and ``MistralConnectorNotFoundError`` become the classes of
     the same names here, and its ``ToolNameCollisionError``, raised when two tools of a Session's
-    capabilities take one name, and its ``SessionCallbackRejectedError``, raised for a callback
-    answer the Session refuses, an ``SdkError``. Any other error of httpx, the
+    capabilities take one name, its ``UnboundCapabilityRouteError``, raised when a saved session routes a
+    tool that has no handler in this build, its ``SessionCallbackRejectedError``, raised for a callback
+    answer the Session refuses, and its ``UploadRefusedError``, raised for a file a host refuses
+    as upload input, an ``SdkError``. Any other error of httpx, the
     Mistral client or the Harness becomes an ``AgentsError`` with its own name. The copy has the same
     arguments and attributes. Other errors, such as ``ValueError`` for a bad argument, and errors the
     caller's own code raised (see ``mark_caller_error``) are returned as they are.
@@ -470,11 +614,27 @@ def as_agents_error(error: Exception) -> Exception:
         public = SessionTerminatedError
     elif isinstance(error, _harness_session.SessionIdempotencyConflictError):
         public = SessionIdempotencyConflictError
+    elif isinstance(error, _harness_session.SessionMessageRejectedError):
+        public = SessionMessageRejectedError
+    elif isinstance(error, _harness_session.SessionInstructionsRejectedError):
+        public = SessionInstructionsRejectedError
+    elif isinstance(error, _harness_session.SessionEncryptionMismatchError):
+        public = SessionEncryptionMismatchError
+    elif isinstance(error, _harness_transport.SessionEncryptionRequiredError):
+        public = SessionEncryptionRequiredError
     elif isinstance(error, _harness_session.UnsupportedSessionProcedureError):
         public = UnsupportedSessionProcedureError
     elif isinstance(error, _harness_connectors.MistralConnectorNotFoundError):
         public = MistralConnectorNotFoundError
-    elif isinstance(error, (ToolNameCollisionError, _harness_session.SessionCallbackRejectedError)):
+    elif isinstance(
+        error,
+        (
+            ToolNameCollisionError,
+            UnboundCapabilityRouteError,
+            _harness_session.SessionCallbackRejectedError,
+            UploadRefusedError,
+        ),
+    ):
         public = SdkError
     return _rebuild((public, type(error)), error.args, error.__dict__)
 
@@ -629,6 +789,7 @@ __all__ = [
     "APITimeoutError",
     "AgentsError",
     "AuthenticationError",
+    "FileUploadError",
     "InternalServerError",
     "InvalidCursorError",
     "LegacySessionError",
@@ -638,13 +799,19 @@ __all__ = [
     "PermissionDeniedError",
     "RateLimitError",
     "RemoteAgentDeploymentNotFoundError",
+    "SandboxPreparationFailedError",
     "SdkError",
     "SessionBusyError",
     "SessionConfigMismatchError",
     "SessionIdempotencyConflictError",
     "SessionInUseError",
+    "SessionEncryptionMismatchError",
+    "SessionEncryptionRequiredError",
+    "SessionInstructionsRejectedError",
+    "SessionMessageRejectedError",
     "SessionNotFoundError",
     "SessionStartupTimeoutError",
+    "SessionDecryptionError",
     "SessionTerminatedError",
     "TurnNotFoundError",
     "UnsupportedAgentFeatureError",

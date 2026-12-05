@@ -59,6 +59,8 @@ DISCOVERY_ENV = "PROBE_SERVICE_DISCOVERY_S"
 #: finds the lock held waits for it to go instead of leaving as the duplicate.
 STOPPING_NAME = "service.stopping"
 STOPPING_WAIT_S = 5.0
+#: A lock held at start is asked again this long first: a look at it (the update guard's) holds it a moment.
+DUPLICATE_WAIT_S = 0.25
 #: A stopping service finishes the `api.call`s and `files.hash` jobs it took at most this long; its
 #: socket and lock are let go first, so the next service starts meanwhile.
 IN_FLIGHT_WAIT_S = 60.0
@@ -435,8 +437,10 @@ def _take_lock() -> int | None:
     lets go within moments: waited for)."""
     fd = os.open(paths.lock_path(), os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
     deadline = time.monotonic() + STOPPING_WAIT_S
+    briefly = time.monotonic() + DUPLICATE_WAIT_S
     while not paths.try_lock(fd):
-        if not (paths.service_dir() / STOPPING_NAME).exists() or time.monotonic() >= deadline:
+        is_stopping = (paths.service_dir() / STOPPING_NAME).exists()
+        if time.monotonic() >= briefly and (not is_stopping or time.monotonic() >= deadline):
             os.close(fd)
             return None
         time.sleep(0.05)

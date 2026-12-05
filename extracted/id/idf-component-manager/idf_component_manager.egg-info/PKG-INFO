@@ -1,16 +1,15 @@
 Metadata-Version: 2.4
 Name: idf-component-manager
-Version: 3.1.2
+Version: 3.1.3
 Summary: Espressif IDF Component Manager
 Author-email: Sergei Silnov <sergei.silnov@espressif.com>, Fu Hanxi <fuhanxi@espressif.com>
-License: Apache-2.0
+License-Expression: Apache-2.0
 Project-URL: Repository, https://github.com/espressif/idf-component-manager.git
 Project-URL: Documentation, https://docs.espressif.com/projects/idf-component-manager/en/latest/
 Project-URL: Issues, https://github.com/espressif/idf-component-manager/issues
 Project-URL: Changelog, https://github.com/espressif/idf-component-manager/blob/main/CHANGELOG.md
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Developers
-Classifier: License :: OSI Approved :: Apache Software License
 Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11

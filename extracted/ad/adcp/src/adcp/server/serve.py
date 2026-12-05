@@ -36,17 +36,21 @@ from typing import TYPE_CHECKING, Any, Literal
 logger = logging.getLogger("adcp.server")
 _ADCP_MCP_REQUEST_CONTEXT: ContextVar[Any] = ContextVar("adcp_mcp_request_context")
 
+from adcp._json_bounds import MAX_JSON_MEMBERS
 from adcp.server._hooks import PreValidationHooks
 from adcp.server.base import ADCPHandler, ToolContext
 from adcp.server.helpers import ResponseEnhancer
 from adcp.server.http_policy import HostOriginMiddleware, transport_security_settings
+from adcp.server.implementation import (
+    ImplementationReport,
+    ImplementationReporter,
+    resolve_implementation_report,
+)
 from adcp.server.mcp_sessions import ADCPStreamableHTTPSessionManager
 from adcp.server.mcp_tools import (
     _HANDLER_TOOLS,
-    _RAW_REQUEST_SNAPSHOT,
     SchemaMode,
     _resolve_handler_adcp_version,
-    _snapshot_raw_request,
     create_tool_caller,
     get_tools_for_handler,
 )
@@ -60,6 +64,7 @@ from adcp.server.operational_routes import (
 from adcp.server.signed_requests import (
     apply_verified_signer,
     check_request_signature_verification,
+    check_wba_authorization,
     wrap_with_signature_verification,
 )
 from adcp.validation.client_hooks import (
@@ -331,6 +336,8 @@ class ServeConfig:
     middleware: Sequence[SkillMiddleware] | None = None
     asgi_middleware: Sequence[tuple[type, dict[str, Any]]] | None = None
     advertise_all: bool = False
+    schema_mode: SchemaMode = "lean"
+    advertise_output_schemas: bool = False
     max_request_size: int | None = None
     validation: ValidationHookConfig | None = None
     pre_validation_hooks: PreValidationHooks | None = None
@@ -345,6 +352,9 @@ class ServeConfig:
     # --- Lifespan hooks (transport="both" only today) ---
     on_startup: Sequence[LifespanHook] | None = None
     on_shutdown: Sequence[LifespanHook] | None = None
+
+    # --- AdCP 3.3 ``adcp.implementation`` self-report ---
+    report_implementation: bool | ImplementationReport = True
 
     # --- Debug endpoints ---
     enable_debug_endpoints: bool = False
@@ -632,14 +642,12 @@ def _log_advertised_tools(
 #: buyer enforces is worse than no warning.
 BUYER_RESPONSE_BYTE_BUDGET: int = 4 * 1024 * 1024
 
-#: The default JSON member bound an SDK 10 buyer applies to one agent
-#: response after the byte budget (``adcp._json_bounds.MAX_JSON_MEMBERS``
-#: there: the 4 MiB budget at eight bytes per member; 10.0.0b0 and b1
-#: enforced 100,000). A ``tools/list`` is read through the same bound as a
+#: The default JSON member bound a buyer applies to one agent response, after
+#: the byte budget (``adcp._json_bounds.MAX_JSON_MEMBERS``; the derivation is
+#: documented there). A ``tools/list`` is read through the same bound as a
 #: tool result, and the MCP client lists tools before it calls one, so a
-#: listing over this bound fails *every* tool call, not just discovery
-#: (#1692). This SDK line has no client-side member bound of its own.
-BUYER_RESPONSE_MEMBER_BUDGET: int = 524_288
+#: listing over this bound fails *every* tool call, not just discovery (#1692).
+BUYER_RESPONSE_MEMBER_BUDGET: int = MAX_JSON_MEMBERS
 
 #: Where to start telling the operator. Half the budget, because the payload
 #: grows with every tool a seller implements and the operator wants to hear
@@ -765,9 +773,9 @@ def warn_if_discovery_payload_is_oversized(
     warnings.warn(
         f"mcp server tools/list is {size} bytes and {members} JSON members across "
         f"{len(tool_defs)} tools. {verdict}\n\n"
-        f"{advice}, and keep schema_mode at its default 'compact' — "
-        "'inline' expands every shared subtree once per reference and is "
-        "what makes this payload large.",
+        f"{advice}, keep schema_mode at its default 'lean' and "
+        "advertise_output_schemas off — 'inline' expands every shared "
+        "subtree once per reference and is what makes this payload large.",
         UserWarning,
         stacklevel=stacklevel,
     )
@@ -882,45 +890,10 @@ async def _dispatch_with_middleware(
     exception-observation behaviors are owned by the transport-level
     executor, not the composer.
     """
+    check_wba_authorization(context)
     if not middleware:
         return await call_handler()
 
-    # Middleware receives the same params dict the handler later gets, so a
-    # middleware that edits it in place would leak into ``raw_request``.
-    # Snapshot governance requests before the chain runs (#1852).
-    raw_snapshot = _snapshot_raw_request(skill_name, params)
-    if raw_snapshot is not None:
-        snapshot_token = _RAW_REQUEST_SNAPSHOT.set((skill_name, raw_snapshot))
-        try:
-            return await _dispatch_middleware_chain(
-                middleware,
-                skill_name,
-                params,
-                context,
-                call_handler,
-                frozen_reporting_feed=frozen_reporting_feed,
-            )
-        finally:
-            _RAW_REQUEST_SNAPSHOT.reset(snapshot_token)
-    return await _dispatch_middleware_chain(
-        middleware,
-        skill_name,
-        params,
-        context,
-        call_handler,
-        frozen_reporting_feed=frozen_reporting_feed,
-    )
-
-
-async def _dispatch_middleware_chain(
-    middleware: Sequence[SkillMiddleware],
-    skill_name: str,
-    params: dict[str, Any],
-    context: ToolContext,
-    call_handler: Callable[[], Awaitable[Any]],
-    *,
-    frozen_reporting_feed: bool,
-) -> Any:
     receipt_request = None
     if skill_name == "sync_reporting_receipts":
         from adcp.exceptions import ADCPTaskError
@@ -1053,6 +1026,8 @@ def serve(
     asgi_middleware: Sequence[ASGIMiddlewareEntry] | None = None,
     message_parser: MessageParser | None = None,
     advertise_all: bool = False,
+    schema_mode: SchemaMode = "lean",
+    advertise_output_schemas: bool = False,
     max_request_size: int | None = None,
     streaming_responses: bool = False,
     stateless_http: bool = False,
@@ -1078,6 +1053,7 @@ def serve(
     public_url: str | PublicUrlResolver | None = None,
     on_startup: Sequence[LifespanHook] | None = None,
     on_shutdown: Sequence[LifespanHook] | None = None,
+    report_implementation: bool | ImplementationReport = True,
 ) -> None:
     """Start an MCP or A2A server from an ADCP handler or server builder.
 
@@ -1180,6 +1156,13 @@ def serve(
             advertised surface. Turn on for spec-compliance storyboards
             or when you want to signal ``not_supported`` on a specific
             tool to clients.
+        schema_mode: MCP ``tools/list`` input schema shape; ``"lean"``
+            (default) keeps a sales agent's listing under AdCP's 128 KiB
+            discovery target, ``"compact"`` keeps each optional root
+            field's bounded schema. See :func:`create_mcp_server`.
+        advertise_output_schemas: Advertise each tool's ``outputSchema``
+            in ``tools/list``. Off by default; results are
+            ``structuredContent`` either way. See :func:`create_mcp_server`.
         max_request_size: Maximum request body size in bytes. Defaults
             to 10 MB. Set higher for sellers that legitimately transmit
             very large creative asset payloads; set lower for stricter
@@ -1385,6 +1368,16 @@ def serve(
             propagates. SDK cleanup diagnostics omit exception text and
             callable representations. Same ``transport="both"`` restriction
             as ``on_startup``.
+        report_implementation: AdCP 3.3 ``adcp.implementation`` self-report
+            on ``get_adcp_capabilities`` responses served at 3.3 or later.
+            ``True`` (default) adds ``{"name": "adcp", "version": <installed>,
+            "components": [...]}`` listing only the components this server
+            provably wires agent-wide (see :mod:`adcp.server.implementation`).
+            ``False`` omits the block. Pass an
+            :class:`~adcp.server.implementation.ImplementationReport` to add
+            components the SDK cannot detect or further ``sdks[]`` entries.
+            A capabilities response that already declares
+            ``adcp.implementation`` is never changed.
 
     Example (MCP):
         from adcp.server import ADCPHandler, serve
@@ -1433,6 +1426,8 @@ def serve(
         unauthenticated_routes = config.unauthenticated_routes
         message_parser = config.message_parser
         advertise_all = config.advertise_all
+        schema_mode = config.schema_mode
+        advertise_output_schemas = config.advertise_output_schemas
         max_request_size = config.max_request_size
         streaming_responses = config.streaming_responses
         stateless_http = config.stateless_http
@@ -1453,6 +1448,7 @@ def serve(
         public_url = config.public_url
         on_startup = config.on_startup
         on_shutdown = config.on_shutdown
+        report_implementation = config.report_implementation
 
     if unauthenticated_routes and transport == "stdio":
         raise ValueError("unauthenticated_routes requires an HTTP transport")
@@ -1488,6 +1484,23 @@ def serve(
         handler=handler,
         adcp_version=_resolve_handler_adcp_version(handler, None),
     )
+
+    # AdCP 3.3 ``adcp.implementation``: report this SDK and the components
+    # this server provably wires. Runs ahead of the adopter's enhancer so
+    # that enhancer can still amend or drop the block.
+    implementation_report = resolve_implementation_report(report_implementation)
+    if implementation_report is not None:
+        response_enhancer = ImplementationReporter(
+            handler,
+            report=implementation_report,
+            transport=transport,
+            validation=validation,
+            supported_versions=supported_versions,
+            auth=auth,
+            request_signature_verification=request_signature_verification,
+            advertise_all=advertise_all,
+            then=response_enhancer,
+        )
 
     # Compose debug endpoints as the outermost ASGI middleware on HTTP
     # transports. stdio has no HTTP layer, so debug endpoints are ignored
@@ -1568,6 +1581,8 @@ def serve(
             middleware=middleware,
             asgi_middleware=asgi_middleware,
             advertise_all=advertise_all,
+            schema_mode=schema_mode,
+            advertise_output_schemas=advertise_output_schemas,
             max_request_size=max_request_size,
             streaming_responses=streaming_responses,
             stateless_http=stateless_http,
@@ -1606,6 +1621,8 @@ def serve(
             asgi_middleware=asgi_middleware,
             message_parser=message_parser,
             advertise_all=advertise_all,
+            schema_mode=schema_mode,
+            advertise_output_schemas=advertise_output_schemas,
             max_request_size=max_request_size,
             streaming_responses=streaming_responses,
             stateless_http=stateless_http,
@@ -2023,6 +2040,8 @@ def _serve_mcp(
     middleware: Sequence[SkillMiddleware] | None = None,
     asgi_middleware: Sequence[ASGIMiddlewareEntry] | None = None,
     advertise_all: bool = False,
+    schema_mode: SchemaMode = "lean",
+    advertise_output_schemas: bool = False,
     max_request_size: int | None = None,
     streaming_responses: bool = False,
     stateless_http: bool = False,
@@ -2053,6 +2072,8 @@ def _serve_mcp(
         context_factory=context_factory,
         middleware=middleware,
         advertise_all=advertise_all,
+        schema_mode=schema_mode,
+        advertise_output_schemas=advertise_output_schemas,
         streaming_responses=streaming_responses,
         stateless_http=stateless_http,
         session_idle_timeout=session_idle_timeout,
@@ -2274,6 +2295,7 @@ def _build_a2a_app(
         transport="a2a",
         message_parser=message_parser,
         bearer_configured=auth is not None,
+        defer_authorization_errors=request_handler is None,
     )
     if include_discovery:
         app = _wrap_with_discovery(
@@ -2400,6 +2422,8 @@ def _build_mcp_and_a2a_app(
     middleware: Sequence[SkillMiddleware] | None = None,
     message_parser: MessageParser | None = None,
     advertise_all: bool = False,
+    schema_mode: SchemaMode = "lean",
+    advertise_output_schemas: bool = False,
     max_request_size: int | None = None,
     streaming_responses: bool = False,
     stateless_http: bool = False,
@@ -2453,6 +2477,8 @@ def _build_mcp_and_a2a_app(
         context_factory=context_factory,
         middleware=middleware,
         advertise_all=advertise_all,
+        schema_mode=schema_mode,
+        advertise_output_schemas=advertise_output_schemas,
         streaming_responses=streaming_responses,
         stateless_http=stateless_http,
         session_idle_timeout=session_idle_timeout,
@@ -2541,6 +2567,7 @@ def _build_mcp_and_a2a_app(
         transport="a2a",
         message_parser=message_parser,
         bearer_configured=auth is not None,
+        defer_authorization_errors=request_handler is None,
     )
 
     # Lifespan composition: FastMCP's session manager initializes a
@@ -2632,6 +2659,8 @@ def _serve_mcp_and_a2a(
     asgi_middleware: Sequence[ASGIMiddlewareEntry] | None = None,
     message_parser: MessageParser | None = None,
     advertise_all: bool = False,
+    schema_mode: SchemaMode = "lean",
+    advertise_output_schemas: bool = False,
     max_request_size: int | None = None,
     streaming_responses: bool = False,
     stateless_http: bool = False,
@@ -2700,6 +2729,8 @@ def _serve_mcp_and_a2a(
         middleware=middleware,
         message_parser=message_parser,
         advertise_all=advertise_all,
+        schema_mode=schema_mode,
+        advertise_output_schemas=advertise_output_schemas,
         max_request_size=max_request_size,
         streaming_responses=streaming_responses,
         stateless_http=stateless_http,
@@ -2817,7 +2848,8 @@ def create_mcp_server(
     context_factory: ContextFactory | None = None,
     middleware: Sequence[SkillMiddleware] | None = None,
     advertise_all: bool = False,
-    schema_mode: SchemaMode = "compact",
+    schema_mode: SchemaMode = "lean",
+    advertise_output_schemas: bool = False,
     streaming_responses: bool = False,
     stateless_http: bool = False,
     session_idle_timeout: float | None = 1800.0,
@@ -2875,11 +2907,20 @@ def create_mcp_server(
             :func:`~adcp.server.get_tools_for_handler` for semantics;
             use ``True`` for spec-compliance storyboards or when you
             deliberately want to expose a ``not_supported`` tool.
-        schema_mode: Pydantic-derived MCP input discovery shape.
-            ``"compact"`` (default) keeps every root request field while
-            bounding nested detail; ``"defs"`` keeps the complete referenced
-            schema; ``"inline"`` preserves the historical fully expanded
-            shape for clients that do not resolve local JSON Schema references.
+        schema_mode: MCP ``tools/list`` input schema shape.
+            ``"lean"`` (default) keeps a typical sales agent's listing under
+            AdCP's 128 KiB discovery target: optional object and array root
+            fields keep only their type and description, descriptions keep
+            their first sentence, and ``x-adcp-schema`` names the published
+            schema. ``"compact"`` keeps each root field's bounded schema;
+            ``"defs"`` keeps the complete referenced schema; ``"inline"``
+            preserves the historical fully expanded shape for clients that
+            do not resolve local JSON Schema references. Requests are
+            validated against the exact contract in every mode.
+        advertise_output_schemas: Advertise each tool's ``outputSchema`` in
+            ``tools/list``. Off by default (AdCP asks agents not to publish
+            response schemas there); results are ``structuredContent``
+            either way.
         host: Network interface to bind to. Defaults to the ``ADCP_HOST``
             environment variable, then ``"0.0.0.0"`` (all interfaces).
             Use ``"127.0.0.1"`` for local-only development.
@@ -2999,8 +3040,16 @@ def create_mcp_server(
     )
     mcp: Any = MCPServer(name, instructions=instructions)
     mcp._adcp_supported_versions = supported_versions
+    # register_test_controller lists the controller the same way.
+    mcp._adcp_schema_mode = schema_mode
+    mcp._adcp_advertise_output_schemas = advertise_output_schemas
     mcp._adcp_default_version = (
         _resolve_handler_adcp_version(handler, None) or DEFAULT_UNNEGOTIATED_ADCP_VERSION
+    )
+    from adcp.server.version_policy import resolve_application_adcp_version
+
+    mcp._adcp_application_version = resolve_application_adcp_version(
+        handler, supported_versions=supported_versions
     )
     mcp._adcp_operational_routes = prepare_operational_routes(unauthenticated_routes)
     mcp.settings = _ADCPMCPSettingsProxy(mcp.settings)
@@ -3031,6 +3080,7 @@ def create_mcp_server(
         middleware=middleware,
         advertise_all=advertise_all,
         schema_mode=schema_mode,
+        advertise_output_schemas=advertise_output_schemas,
         validation=validation,
         pre_validation_hooks=pre_validation_hooks,
         response_enhancer=response_enhancer,
@@ -3280,7 +3330,8 @@ def _register_handler_tools(
     context_factory: ContextFactory | None = None,
     middleware: Sequence[SkillMiddleware] | None = None,
     advertise_all: bool = False,
-    schema_mode: SchemaMode = "compact",
+    schema_mode: SchemaMode = "lean",
+    advertise_output_schemas: bool = False,
     validation: ValidationHookConfig | None = DEFAULT_VALIDATION,
     pre_validation_hooks: PreValidationHooks | None = None,
     response_enhancer: ResponseEnhancer | None = None,
@@ -3293,11 +3344,17 @@ def _register_handler_tools(
     middleware_tuple: tuple[SkillMiddleware, ...] = tuple(middleware or ())
 
     resolved_adcp_version = _resolve_handler_adcp_version(handler, None)
+    # Discovery describes the release the handlers run on: the pin, else the
+    # newest of ``supported_versions`` — the application version, as dispatch
+    # resolves it — else the packaged release through the generated models.
+    from adcp.server.version_policy import default_adcp_version
+
     tool_defs = get_tools_for_handler(
         handler,
         advertise_all=advertise_all,
-        adcp_version=resolved_adcp_version,
+        adcp_version=default_adcp_version(resolved_adcp_version, supported_versions),
         schema_mode=schema_mode,
+        advertise_output_schemas=advertise_output_schemas,
     )
     registered: list[str] = []
     for tool_def in tool_defs:
@@ -3318,6 +3375,7 @@ def _register_handler_tools(
             pre_validation_hook=hook,
             response_enhancer=response_enhancer,
             supported_versions=supported_versions,
+            adcp_version=resolved_adcp_version,
             default_unnegotiated_adcp_version=(
                 resolved_adcp_version or DEFAULT_UNNEGOTIATED_ADCP_VERSION
             ),
@@ -3331,6 +3389,7 @@ def _register_handler_tools(
             context_factory=context_factory,
             middleware=middleware_tuple,
             output_schema=output_schema,
+            advertise_output_schema=advertise_output_schemas,
             response_enhancer=response_enhancer,
             mcp_result_text=mcp_result_text,
         )
@@ -3349,6 +3408,31 @@ def _register_handler_tools(
     )
 
 
+_UNLISTED_OUTPUT_SCHEMA_TOOL: type[Any] | None = None
+
+
+def _unlisted_output_schema_tool_class() -> type[Any]:
+    """An MCP ``Tool`` that lists no ``outputSchema`` yet returns structured results.
+
+    ``tools/list`` reads ``Tool.output_schema``; result conversion reads
+    ``fn_metadata.output_schema``, and drops ``structuredContent`` when it is
+    ``None``. Hiding the schema at the ``Tool`` keeps AdCP results structured
+    while the listing stays small (#1909), as the TypeScript SDK's framework
+    tools already do.
+    """
+    global _UNLISTED_OUTPUT_SCHEMA_TOOL
+    if _UNLISTED_OUTPUT_SCHEMA_TOOL is None:
+        from mcp.server.mcpserver.tools import Tool
+
+        class _UnlistedOutputSchemaTool(Tool):
+            @property
+            def output_schema(self) -> dict[str, Any] | None:
+                return None
+
+        _UNLISTED_OUTPUT_SCHEMA_TOOL = _UnlistedOutputSchemaTool
+    return _UNLISTED_OUTPUT_SCHEMA_TOOL
+
+
 def _register_tool(
     mcp: Any,
     name: str,
@@ -3360,6 +3444,7 @@ def _register_tool(
     context_factory: ContextFactory | None = None,
     middleware: tuple[SkillMiddleware, ...] = (),
     output_schema: dict[str, Any] | None = None,
+    advertise_output_schema: bool = True,
     response_enhancer: ResponseEnhancer | None = None,
 ) -> None:
     """Register a single ADCP tool on an MCP server.
@@ -3367,7 +3452,9 @@ def _register_tool(
     Creates a Tool with a permissive arg model that accepts any fields,
     then overrides the advertised schema with the Pydantic-generated one.
     This ensures MCP clients see the correct schema while the handler
-    receives all parameters as a plain dict.
+    receives all parameters as a plain dict. With
+    ``advertise_output_schema=False`` the tool lists no ``outputSchema``
+    but still returns its result as ``structuredContent``.
     """
     from mcp.server.mcpserver.tools import Tool
     from mcp.server.mcpserver.utilities.func_metadata import ArgModelBase, FuncMetadata
@@ -3451,6 +3538,7 @@ def _register_tool(
                     frozen_reporting_feed=frozen_reporting_feed,
                 )
             else:
+                check_wba_authorization(context)
                 result = await _call_handler()
         except ADCPError as exc:
             # AdCP-typed exceptions (IdempotencyConflictError, ADCPTaskError
@@ -3533,7 +3621,8 @@ def _register_tool(
         return result_dict  # type: ignore[no-any-return]
 
     # Create tool from function (gives us proper fn_metadata scaffolding)
-    tool = Tool.from_function(fn, name=name, description=description, structured_output=True)
+    tool_class = Tool if advertise_output_schema else _unlisted_output_schema_tool_class()
+    tool = tool_class.from_function(fn, name=name, description=description, structured_output=True)
 
     # Override the advertised schema with the Pydantic-generated one
     tool.parameters = input_schema

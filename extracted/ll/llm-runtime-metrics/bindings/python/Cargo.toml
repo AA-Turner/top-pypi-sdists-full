@@ -16,6 +16,6 @@ path = "rust/lib.rs"
 crate-type = ["cdylib"]
 
 [dependencies]
-performance-metrics-core = { package = "llm-runtime-metrics", version = "0.0.25", path = "../../crates/performance-metrics-core" }
+performance-metrics-core = { package = "llm-runtime-metrics", version = "0.0.26", path = "../../crates/performance-metrics-core" }
 pyo3 = { workspace = true }
 numpy = { workspace = true }

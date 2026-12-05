@@ -7,6 +7,7 @@ from __future__ import annotations
 import torch
 
 from tkv.codec import TkvCodec
+from tkv.kernels.mla_geometry import supports_k4_latent
 
 
 def detect_mla_geometry(
@@ -80,6 +81,36 @@ def compress_into_slot(
             slot_mapping = slot_mapping[valid]
     if slot_mapping.numel() == 0:
         return
+    layout = codec.shared_kv_slot_layout()
+    if (
+        pad_slot is not None
+        and supports_k4_latent(codec._k_bw, lora, rope)
+        and codec.norm_bytes == 2
+        and kv_cache.is_cuda
+        and kv_cache.is_contiguous()
+        and kv_cache.dtype == torch.uint8
+        and kv_cache.ndim == 3
+        and kv_cache.shape[-1] == layout.slot_bytes
+        and kv_cache.storage_offset() % 2 == 0
+        and kv_c_normed.ndim == 2
+        and k_pe.ndim == 2
+        and slot_mapping.ndim == 1
+        and slot_mapping.dtype in (torch.int32, torch.int64)
+        and kv_cache.device
+        == slot_mapping.device
+        == kv_c_normed.device
+        == k_pe.device
+        == codec.k_centroids.device
+    ):
+        from tkv.kernels.mla_slot_store import store_packed_mla_slots
+
+        # The slot stores a BF16 norm. Round directly in the compressor's store
+        # so no standalone FP32-to-BF16 conversion is needed between kernels.
+        norms = torch.empty(num_tokens, dtype=torch.bfloat16, device=kv_cache.device)
+        packed, norms = codec._compress_shared_latent(kv_c_normed, out_norms=norms)
+        store_packed_mla_slots(packed, norms, k_pe, slot_mapping, kv_cache, pad_slot)
+        return
+
     # Redirect: static shapes, device-side, capture-legal. Negative indices
     # must not survive — advanced indexing WRAPS them onto the last row.
     if pad_slot is not None:
@@ -109,7 +140,6 @@ def compress_into_slot(
     n_blocks, block_size, slot_bytes = kv_cache.shape
     flat = kv_cache.view(n_blocks * block_size, slot_bytes)
 
-    layout = codec.shared_kv_slot_layout()
     k_pd, norm_end, rope_end = layout.k_packed_dim, layout.norm_end, layout.rope_end
     assert slot_bytes == rope_end, (
         f"slot_bytes {slot_bytes} != expected {rope_end}; cache layout drift"
@@ -201,19 +231,33 @@ def fused_decode(
     attn_sink: torch.Tensor | None = None,
     max_seq_len: int | None = None,
     return_lse: bool = False,
+    page_metadata: tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None = None,
 ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
     "Run fused MLA decoding with codec-side query and output rotations."
     from tkv.kernels.turbo_attn_decode_mla import tq_mla_batch_decode, tq_mla_batch_mtp_decode
 
     if ql_nope.dim() not in (3, 4):
         raise RuntimeError(f"fused_decode: expected 3D or 4D ql_nope, got {tuple(ql_nope.shape)}")
-    ql_nope = ql_nope.contiguous().to(torch.bfloat16)
-    q_pe = q_pe.contiguous().to(torch.bfloat16)
+    if (
+        ql_nope.ndim == q_pe.ndim == 3
+        and supports_k4_latent(codec._k_bw, ql_nope.shape[-1], q_pe.shape[-1])
+        and ql_nope.shape[:2] == q_pe.shape[:2]
+        and ql_nope.numel()
+        and codec._pd == codec._nope_dim == ql_nope.shape[-1]
+        and ql_nope.is_cuda
+        and ql_nope.device == q_pe.device == codec.k_per_channel_scale.device
+        and ql_nope.dtype in (torch.float16, torch.bfloat16)
+        and q_pe.dtype in (torch.float16, torch.bfloat16)
+        and not torch.is_grad_enabled()
+    ):
+        from tkv.runtime.mla.query_rotation import prepare_query
 
-    # Pre-rotate ql_nope via codec.rotate_query. Scale 1.0 — attention
-    # scale is folded into the kernel (q * scale in prologue).
-    # codec.rotate_query multiplies by k_R_fwd.
-    q_nope_rot = codec.rotate_query(ql_nope, scale=1.0)
+        scaled, q_pe = prepare_query(ql_nope, q_pe, codec.k_per_channel_scale)
+        q_nope_rot = torch.matmul(scaled, codec.k_R_fwd).to(torch.bfloat16)
+    else:
+        ql_nope = ql_nope.contiguous().to(torch.bfloat16)
+        q_pe = q_pe.contiguous().to(torch.bfloat16)
+        q_nope_rot = codec.rotate_query(ql_nope, scale=1.0)
 
     kernel = tq_mla_batch_mtp_decode if ql_nope.dim() == 4 else tq_mla_batch_decode
     lse = (
@@ -231,9 +275,13 @@ def fused_decode(
         scale=scale,
         page_size=page_size,
         k_bit_width=int(codec._k_bw),
+        **(
+            {"out": torch.empty_like(q_nope_rot, dtype=torch.float32)} if ql_nope.dim() == 3 else {}
+        ),
         attn_sink=attn_sink,
         max_seq_len=max_seq_len,
         lse_out=lse,
+        **({"page_metadata": page_metadata} if page_metadata is not None else {}),
     )
     # Un-rotate NoPE output: out_orig = (out_rot.float() @ k_R_inv) * s_k.
     # codec.unrotate_output is V-side; shared K=V so both the rotation and

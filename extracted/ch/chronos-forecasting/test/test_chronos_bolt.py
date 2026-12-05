@@ -23,7 +23,7 @@ def pipeline() -> ChronosBoltPipeline:
 
 
 def test_when_chronos_bolt_model_uses_bfloat16_then_unscaled_predictions_use_float32():
-    pipeline = ChronosBoltPipeline.from_pretrained(DUMMY_MODEL_PATH, device_map="cpu", torch_dtype=torch.bfloat16)
+    pipeline = ChronosBoltPipeline.from_pretrained(DUMMY_MODEL_PATH, device_map="cpu", dtype=torch.bfloat16)
 
     output = pipeline.model(context=torch.rand(1, 16))
 
@@ -37,7 +37,7 @@ def test_base_chronos_pipeline_loads_from_huggingface():
 @pytest.mark.parametrize("torch_dtype", [torch.float32, torch.bfloat16])
 @pytest.mark.parametrize("input_dtype", [torch.float32, torch.bfloat16, torch.int64])
 def test_pipeline_predict(torch_dtype: torch.dtype, input_dtype: torch.dtype):
-    pipeline = ChronosBoltPipeline.from_pretrained(DUMMY_MODEL_PATH, device_map="cpu", torch_dtype=torch_dtype)
+    pipeline = ChronosBoltPipeline.from_pretrained(DUMMY_MODEL_PATH, device_map="cpu", dtype=torch_dtype)
     context = 10 * torch.rand(size=(4, 16)) + 10
     context = context.to(dtype=input_dtype)
     expected_num_quantiles = len(pipeline.quantiles)
@@ -97,7 +97,7 @@ def test_pipeline_predict_quantiles(
     prediction_length: int,
     quantile_levels: list[float],
 ):
-    pipeline = ChronosBoltPipeline.from_pretrained(DUMMY_MODEL_PATH, device_map="cpu", torch_dtype=torch_dtype)
+    pipeline = ChronosBoltPipeline.from_pretrained(DUMMY_MODEL_PATH, device_map="cpu", dtype=torch_dtype)
     context = 10 * torch.rand(size=(4, 16)) + 10
     context = context.to(dtype=input_dtype)
 
@@ -136,7 +136,7 @@ def test_pipeline_predict_quantiles(
 @pytest.mark.parametrize("model_dtype", [torch.float32, torch.bfloat16])
 @pytest.mark.parametrize("input_dtype", [torch.float32, torch.bfloat16, torch.int64])
 def test_pipeline_embed(model_dtype: torch.dtype, input_dtype: torch.dtype):
-    pipeline = ChronosBoltPipeline.from_pretrained(DUMMY_MODEL_PATH, device_map="cpu", torch_dtype=model_dtype)
+    pipeline = ChronosBoltPipeline.from_pretrained(DUMMY_MODEL_PATH, device_map="cpu", dtype=model_dtype)
     d_model = pipeline.model.config.d_model
     context = 10 * torch.rand(size=(4, 16)) + 10
     context = context.to(dtype=input_dtype)
@@ -201,6 +201,20 @@ def test_predict_df_works_for_valid_inputs(pipeline, context_setup, expected_row
     )
     assert "predictions" in result.columns
     assert all(str(q) in result.columns for q in [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9])
+
+
+@pytest.mark.parametrize("categories", [None, ["Z", "A", "B"]])
+@pytest.mark.parametrize("freq", [None, "h"])
+def test_predict_df_with_categorical_item_ids_matches_object_ids(pipeline, categories, freq):
+    # B comes first in the rows and is shorter. With a categorical id column the series boundaries
+    # used to follow the category order: frequency inference failed, and with an explicit freq the
+    # series were silently mixed up.
+    df = create_df(series_ids=["B", "A"], n_points=[10, 15], freq="h")
+    expected = pipeline.predict_df(df, prediction_length=3, freq=freq)
+
+    df["item_id"] = pd.Categorical(df["item_id"], categories=categories)
+    result = pipeline.predict_df(df, prediction_length=3, freq=freq)
+    pd.testing.assert_frame_equal(result.astype({"item_id": str}), expected.astype({"item_id": str}))
 
 
 def test_predict_df_with_non_uniform_timestamps_raises_error(pipeline):

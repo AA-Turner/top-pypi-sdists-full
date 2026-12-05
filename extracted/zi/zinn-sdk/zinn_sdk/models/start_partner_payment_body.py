@@ -17,6 +17,8 @@ class StartPartnerPaymentBody:
     Attributes:
         rail (str | Unset): The rail the payer chose, from the `rails` the GET offered. Omitted means the default. A
             rail this order cannot settle on is refused with a sentence — it is never silently replaced by a card form.
+            `paypal_card` (M08) is card through PayPal, offered whenever `paypal` is (a `card` order, 3-D Secure when the
+            issuer asks).
         setup_intent_id (str | Unset):
         paypal_order_id (str | Unset):
     """

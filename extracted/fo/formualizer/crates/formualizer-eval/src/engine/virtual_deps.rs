@@ -216,6 +216,13 @@ impl<'a, R: EvaluationContext> FunctionProvider for DynamicRefCollector<'a, R> {
 }
 
 impl<'a, R: EvaluationContext> EvaluationContext for DynamicRefCollector<'a, R> {
+    fn contextual_formula_name(
+        &self,
+        name: &str,
+        current_sheet: &str,
+    ) -> Option<(&formualizer_parse::ASTNode, Option<&str>, bool)> {
+        self.engine.contextual_formula_name(name, current_sheet)
+    }
     fn operation_diagnostic_collector(
         &self,
     ) -> Option<&crate::operation_diagnostics::OperationDiagnosticCollector> {
@@ -228,6 +235,10 @@ impl<'a, R: EvaluationContext> EvaluationContext for DynamicRefCollector<'a, R> 
 
     fn materialized_array_cells(&self) -> u64 {
         self.engine.materialized_array_cells()
+    }
+
+    fn materialized_array_text_bytes(&self) -> u64 {
+        self.engine.materialized_array_text_bytes()
     }
 
     fn resolve_cell_format(
@@ -301,6 +312,17 @@ impl<'a, R: EvaluationContext> EvaluationContext for DynamicRefCollector<'a, R> 
         }
 
         self.engine.resolve_range_view(reference, current_sheet)
+    }
+
+    fn resolve_range_view_at<'c>(
+        &'c self,
+        reference: &ReferenceType,
+        current_sheet: &str,
+        current_cell: Option<crate::reference::CellRef>,
+    ) -> Result<crate::engine::range_view::RangeView<'c>, ExcelError> {
+        let _ = self.resolve_range_view(reference, current_sheet);
+        self.engine
+            .resolve_range_view_at(reference, current_sheet, current_cell)
     }
 
     fn resolve_spill_reference(

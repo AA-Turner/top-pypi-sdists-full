@@ -142,6 +142,8 @@ def _get_latent_mqa_module(
     in_process: bool = False,
 ):
     "Compile or retrieve a latent-MQA unified split-K variant."
+    # Not a build axis (meta ABI 5): the launch takes the LSE form its lse_out asks for.
+    emit_lse = False
     key = (gqa_ratio, vec_size, tile_tokens, range_policy, bool(emit_lse), latent_mma_tag())
     builder, device = compile_kernel, {}
     if device_only:

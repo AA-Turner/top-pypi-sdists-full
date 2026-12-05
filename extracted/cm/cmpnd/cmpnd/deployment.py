@@ -409,10 +409,12 @@ MISSING_PROGRAM_ID = (
     "deploy a cmpnd.Program(PROGRAM_NAME, module=..., lm=...) with cmpnd.Client().deploy_program()."
 )
 
-# The error serve answers, with a 400, to a create that names no program. A serve
-# from before program ids accepts the create instead. serve pins this prefix in
-# deploymentsapi.missingProgramIDError.
-_SERVE_MISSING_PROGRAM_ID = "program_id is required"
+# The code serve answers, with a 400, to a create that names no program. A serve
+# from before program ids accepts the create instead.
+_SERVE_MISSING_PROGRAM_ID_CODE = "program_id_required"
+# A serve from before error codes states the same refusal only in its text, which
+# begins with this prefix.
+_SERVE_MISSING_PROGRAM_ID_TEXT = "program_id is required"
 
 
 def declared_program_id(explicit: str | None, config: configuration.Config) -> str | None:
@@ -481,10 +483,16 @@ def _refused_for_missing_program_id(response: httpx.Response, deploy_body: dict[
     if response.status_code != 400 or "program_id" in deploy_body:
         return False
     try:
-        error = response.json().get("error")
-    except (ValueError, AttributeError):
+        body = response.json()
+    except ValueError:
         return False
-    return isinstance(error, str) and error.startswith(_SERVE_MISSING_PROGRAM_ID)
+    if not isinstance(body, dict):
+        return False
+    code = body.get("error_code")
+    if code is not None:
+        return code == _SERVE_MISSING_PROGRAM_ID_CODE
+    error = body.get("error")
+    return isinstance(error, str) and error.startswith(_SERVE_MISSING_PROGRAM_ID_TEXT)
 
 
 def deploy_program(

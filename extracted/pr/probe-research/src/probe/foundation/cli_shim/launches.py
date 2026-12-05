@@ -40,6 +40,8 @@ class ProgramLauncher:
         #: let go at the command's first message, else a reply to a command gone blocks for good.
         self.held: socket.socket | None = held
         self.program: subprocess.Popen | None = None
+        #: A program was started: the command's job ran, whatever happens to it after.
+        self.has_launched = False
         self._buffer = b""
         self._fds: list[int] = []
         self.is_open = True
@@ -132,6 +134,7 @@ class ProgramLauncher:
         except (OSError, ValueError, TypeError) as exc:
             self._send({"error": f"could not run {request['argv'][0]!r}: {exc}"})
         else:
+            self.has_launched = True
             self._send({"pid": self.program.pid})
         finally:
             self._close_fds()

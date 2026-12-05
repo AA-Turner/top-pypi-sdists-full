@@ -85,8 +85,10 @@ mod cross_pool_write_tests {
     /// Panic-safe cleanup: unlink the test mirror from /dev/shm even when
     /// an assertion fails mid-test (a leaked segment would pollute the
     /// bench host's zero-residue checks).
+    #[cfg(target_os = "linux")]
     struct ShmemCleanup(String);
 
+    #[cfg(target_os = "linux")]
     impl Drop for ShmemCleanup {
         fn drop(&mut self) {
             let _ = std::fs::remove_file(format!("/dev/shm/{}", self.0));
@@ -178,6 +180,72 @@ mod cross_pool_write_tests {
                 "{pool_id} of {dataflow_id}"
             );
         }
+    }
+
+    /// The explicit free paths (`PeerMessage::Free`, `NodeRequest::Free`)
+    /// unlink only the mirror segment the entry recorded (#4241). On the
+    /// origin daemon the re-derived name is the sender node's own live,
+    /// auto-named local segment, and a `Free` for a pool with no
+    /// cross-machine entry may name a purely local pool of this daemon:
+    /// both must survive.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn free_unlinks_only_the_recorded_mirror() {
+        let dataflow_id = Uuid::new_v4().to_string();
+        // Machine-qualified names in the shape both the Python transport's
+        // auto-named local segments and the mirrors use.
+        let name = |pool_id: &str| {
+            TensorPoolManager::cross_pool_shmem_name("relB", &dataflow_id, pool_id).unwrap()
+        };
+        let tensor_pool = TensorPoolManager::new();
+        let mut cleanup = Vec::new();
+        for pool_id in ["pool_sender_0", "pool_local_0", "pool_mirror_0"] {
+            let shmem_name = name(pool_id);
+            std::fs::write(format!("/dev/shm/{shmem_name}"), vec![0u8; 4096]).unwrap();
+            cleanup.push(ShmemCleanup(shmem_name));
+        }
+        // Origin side: no segment of its own.
+        tensor_pool.register_cross_pool(
+            dataflow_id.clone(),
+            "pool_sender_0".into(),
+            "target".into(),
+            None,
+        );
+        tensor_pool.register_cross_pool(
+            dataflow_id.clone(),
+            "pool_mirror_0".into(),
+            "origin".into(),
+            Some(name("pool_mirror_0")),
+        );
+        let exists =
+            |pool_id: &str| std::path::Path::new(&format!("/dev/shm/{}", name(pool_id))).exists();
+
+        let origin = release_cross_pool_entry(&tensor_pool, &dataflow_id, "pool_sender_0");
+        assert_eq!(
+            origin.map(|entry| entry.peer_machine).as_deref(),
+            Some("target")
+        );
+        assert!(
+            exists("pool_sender_0"),
+            "the sender's live segment must survive"
+        );
+
+        assert_eq!(
+            release_cross_pool_entry(&tensor_pool, &dataflow_id, "pool_local_0"),
+            None
+        );
+        assert!(
+            exists("pool_local_0"),
+            "a pool with no cross entry must survive"
+        );
+
+        let mirror = release_cross_pool_entry(&tensor_pool, &dataflow_id, "pool_mirror_0");
+        assert_eq!(
+            mirror.map(|entry| entry.peer_machine).as_deref(),
+            Some("origin")
+        );
+        assert!(!exists("pool_mirror_0"), "the recorded mirror is unlinked");
+        assert!(!tensor_pool.is_cross(&dataflow_id, "pool_mirror_0"));
     }
 
     /// A stale mirror segment (leftover from a killed daemon that never
@@ -434,6 +502,7 @@ mod cross_pool_write_tests {
 
     /// Build a direct-TCP frame header (magic + dataflow + pool + seq +
     /// size) with no payload bytes.
+    #[cfg(target_os = "linux")]
     fn build_frame_header(dataflow_id: Uuid, pool_id: &str, seq: u64, size: u64) -> Vec<u8> {
         let mut frame = Vec::new();
         frame.extend_from_slice(&CROSS_DATA_MAGIC.to_be_bytes());
@@ -1008,6 +1077,79 @@ mod cross_pool_write_tests {
         }
     }
 
+    /// A pooled direct-TCP connection the mirror has since closed (its
+    /// read timeout fires on a connection idle between writes, or the
+    /// mirror daemon restarted) must not be reused: a small frame written
+    /// into the half-closed socket "succeeds" locally and is lost, leaving
+    /// the node's write to time out. The next send has to reconnect.
+    // The env guard is held across the awaits on purpose, keeping the
+    // token-less contract stable for the whole exchange (see the auth test).
+    #[allow(clippy::await_holding_lock)]
+    #[tokio::test]
+    async fn direct_tcp_send_reconnects_after_peer_closed_pooled_conn() {
+        use tokio::io::AsyncReadExt;
+
+        // Token-less contract; see `direct_tcp_frame_round_trip_writes_mirror`.
+        let _env_lock = CROSS_DATA_AUTH_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        unsafe { std::env::remove_var("DORA_MEMORY_POOL_AUTH_TOKEN") };
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let conns = Arc::new(std::sync::Mutex::new(HashMap::new()));
+        let dataflow_id = Uuid::new_v4();
+        let pool_id = "pool_node_0";
+        let payload = [7u8; 64];
+        // Frame layout: magic, dataflow id, id length, pool id, seq, size, data.
+        let seq_at = 4 + 16 + 4 + pool_id.len();
+        let frame_len = seq_at + 8 + 8 + payload.len();
+
+        // First frame: the peer reads it whole, then closes the connection
+        // the way the mirror does once it has been idle too long.
+        send_cross_data_frame(
+            &conns,
+            addr,
+            dataflow_id,
+            pool_id,
+            1,
+            &payload,
+            tokio::time::Instant::now() + CROSS_DATA_READ_TIMEOUT,
+        )
+        .await
+        .unwrap();
+        let (mut first, _) = listener.accept().await.unwrap();
+        let mut frame = vec![0u8; frame_len];
+        first.read_exact(&mut frame).await.unwrap();
+        drop(first);
+        // Let the FIN reach the origin's socket.
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+
+        // Second frame: must go out on a fresh connection and arrive.
+        send_cross_data_frame(
+            &conns,
+            addr,
+            dataflow_id,
+            pool_id,
+            2,
+            &payload,
+            tokio::time::Instant::now() + CROSS_DATA_READ_TIMEOUT,
+        )
+        .await
+        .unwrap();
+        let (mut second, _) =
+            tokio::time::timeout(std::time::Duration::from_secs(5), listener.accept())
+                .await
+                .expect("the stale pooled connection was reused instead of reconnecting")
+                .unwrap();
+        second.read_exact(&mut frame).await.unwrap();
+        assert_eq!(
+            u64::from_be_bytes(frame[seq_at..seq_at + 8].try_into().unwrap()),
+            2,
+            "the second frame must arrive on the new connection"
+        );
+    }
+
     /// The direct-TCP data-plane codec: a frame sent via
     /// `send_cross_data_frame` over a loopback connection is parsed by
     /// `handle_cross_data_frame` and written straight into the mirror
@@ -1076,9 +1218,17 @@ mod cross_pool_write_tests {
             });
             let payload: Vec<u8> = (0..SIZE).map(|i| (i % 251) as u8).collect();
             let conns = Arc::new(std::sync::Mutex::new(HashMap::new()));
-            send_cross_data_frame(&conns, addr, dataflow_id, pool_id, 42, &payload)
-                .await
-                .unwrap();
+            send_cross_data_frame(
+                &conns,
+                addr,
+                dataflow_id,
+                pool_id,
+                42,
+                &payload,
+                tokio::time::Instant::now() + CROSS_DATA_READ_TIMEOUT,
+            )
+            .await
+            .unwrap();
             let ack_info = server.await.unwrap().unwrap().unwrap();
             assert_eq!(ack_info.0, dataflow_id);
             assert_eq!(ack_info.1, pool_id);
@@ -1097,6 +1247,256 @@ mod cross_pool_write_tests {
                 unsafe { std::ptr::read_volatile(shmem.as_ptr().add(96) as *const u64) };
             assert_eq!(generation % 2, 0, "odd generation after write");
         });
+    }
+
+    /// Run `send_cross_data_frame` against a peer that accepts the
+    /// connection and then never reads or answers, with a short deadline.
+    /// Returns the error and how long the send took.
+    fn send_to_silent_peer(payload_len: usize) -> (String, std::time::Duration) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            // Accept and hold the connection without ever reading, so the
+            // socket buffers fill (or the handshake reply never comes).
+            let server = tokio::spawn(async move {
+                let (stream, _) = listener.accept().await.unwrap();
+                tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                drop(stream);
+            });
+            let payload = vec![0u8; payload_len];
+            let conns = Arc::new(std::sync::Mutex::new(HashMap::new()));
+            let started = std::time::Instant::now();
+            let err = send_cross_data_frame(
+                &conns,
+                addr,
+                Uuid::new_v4(),
+                "pool_node_0",
+                1,
+                &payload,
+                tokio::time::Instant::now() + std::time::Duration::from_millis(300),
+            )
+            .await
+            .unwrap_err();
+            let elapsed = started.elapsed();
+            assert!(
+                conns.lock().unwrap().is_empty(),
+                "an abandoned connection must not be reused"
+            );
+            server.abort();
+            (err, elapsed)
+        })
+    }
+
+    /// The origin's direct-TCP send is bounded (#3688): a mirror that
+    /// accepts the connection but stops reading must fail the send
+    /// instead of leaving the task streaming forever, and the stalled
+    /// mid-frame connection must not be pooled for reuse.
+    #[test]
+    fn direct_tcp_send_times_out_on_stalled_peer() {
+        // Token-less contract, see `direct_tcp_frame_round_trip_writes_mirror`.
+        // SAFETY (env mutation in tests): serialized by `CROSS_DATA_AUTH_ENV_LOCK`.
+        let _env_lock = CROSS_DATA_AUTH_ENV_LOCK.lock().unwrap();
+        unsafe { std::env::remove_var("DORA_MEMORY_POOL_AUTH_TOKEN") };
+        // Far larger than any loopback socket buffer pair.
+        let (err, elapsed) = send_to_silent_peer(32 * 1024 * 1024);
+        assert!(err.contains("deadline"), "unexpected error: {err}");
+        assert!(
+            elapsed < std::time::Duration::from_secs(10),
+            "send was not bounded by its deadline"
+        );
+    }
+
+    /// A direct send abandoned at its deadline is aborted with a reset, not
+    /// a FIN: on a FIN the mirror would keep writing the frame's in-flight
+    /// tail into the segment while the same write is relayed.
+    #[test]
+    fn direct_tcp_send_resets_an_abandoned_frame() {
+        // SAFETY (env mutation in tests): serialized by `CROSS_DATA_AUTH_ENV_LOCK`.
+        let _env_lock = CROSS_DATA_AUTH_ENV_LOCK.lock().unwrap();
+        unsafe { std::env::remove_var("DORA_MEMORY_POOL_AUTH_TOKEN") };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            use tokio::io::AsyncReadExt;
+
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let conns = Arc::new(std::sync::Mutex::new(HashMap::new()));
+            let payload = vec![0u8; 32 * 1024 * 1024];
+            let send = send_cross_data_frame(
+                &conns,
+                addr,
+                Uuid::new_v4(),
+                "pool_node_0",
+                1,
+                &payload,
+                tokio::time::Instant::now() + std::time::Duration::from_millis(300),
+            );
+            // The peer stops reading, so the send stalls until its deadline.
+            let (mut peer, ()) =
+                tokio::join!(async { listener.accept().await.unwrap().0 }, async {
+                    assert!(send.await.is_err())
+                },);
+            let mut buf = vec![0u8; 1 << 20];
+            let err = loop {
+                match peer.read(&mut buf).await {
+                    Ok(0) => panic!("abandoned frame ended in a FIN, not a reset"),
+                    Ok(_) => continue,
+                    Err(e) => break e,
+                }
+            };
+            assert_eq!(err.kind(), std::io::ErrorKind::ConnectionReset);
+        });
+    }
+
+    /// The mirror waits for a frame under the idle bound and only then
+    /// starts the frame's read bound; the wait never consumes frame bytes.
+    #[tokio::test]
+    async fn await_next_frame_splits_idle_from_frame_timing() {
+        use tokio::io::AsyncWriteExt;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut origin = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let (mirror, _) = listener.accept().await.unwrap();
+        let short = std::time::Duration::from_millis(100);
+
+        // Nothing arrives within the idle bound: the connection is closed.
+        assert!(!await_next_frame(&mirror, short).await.unwrap());
+
+        // A frame that starts late, but within the idle bound, is waited
+        // for and left unread for the frame reader.
+        let late = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+            origin
+                .write_all(&CROSS_DATA_MAGIC.to_be_bytes())
+                .await
+                .unwrap();
+            origin
+        });
+        assert!(
+            await_next_frame(&mirror, std::time::Duration::from_secs(5))
+                .await
+                .unwrap()
+        );
+        let mut magic = [0u8; 4];
+        assert_eq!(mirror.peek(&mut magic).await.unwrap(), 4);
+        assert_eq!(u32::from_be_bytes(magic), CROSS_DATA_MAGIC);
+
+        // The origin closing the connection ends the wait.
+        drop(late.await.unwrap());
+        let mut drained = [0u8; 4];
+        mirror.try_read(&mut drained).unwrap();
+        assert!(
+            !await_next_frame(&mirror, std::time::Duration::from_secs(5))
+                .await
+                .unwrap()
+        );
+    }
+
+    /// The deadline covers the auth handshake too, not just the frame
+    /// send: separately bounded steps added up past the ack timeout, so a
+    /// stalled handshake still left a late relay (#3688).
+    #[test]
+    fn direct_tcp_send_deadline_covers_stalled_handshake() {
+        // SAFETY (env mutation in tests): serialized by `CROSS_DATA_AUTH_ENV_LOCK`.
+        let _env_lock = CROSS_DATA_AUTH_ENV_LOCK.lock().unwrap();
+        unsafe { std::env::set_var("DORA_MEMORY_POOL_AUTH_TOKEN", "test-token") };
+        struct TokenEnvGuard;
+        impl Drop for TokenEnvGuard {
+            fn drop(&mut self) {
+                unsafe { std::env::remove_var("DORA_MEMORY_POOL_AUTH_TOKEN") };
+            }
+        }
+        let _token_guard = TokenEnvGuard;
+        // A tiny frame: only the unanswered handshake can stall the send.
+        let (err, elapsed) = send_to_silent_peer(64);
+        assert!(err.contains("deadline"), "unexpected error: {err}");
+        assert!(
+            elapsed < std::time::Duration::from_secs(10),
+            "handshake was not bounded by the send deadline"
+        );
+    }
+
+    /// The timeout bounds scale with the frame size and keep the ordering
+    /// the #3688 fix relies on: the ack window outlasts the direct attempt,
+    /// the direct attempt never outlasts the mirror's frame read window, and
+    /// a small frame whose ack is lost fails within a minute.
+    #[test]
+    fn cross_write_timeouts_scale_with_frame_size() {
+        for size in [0, 64 * 1024, 4 << 20, 64 << 20, 1 << 30, usize::MAX] {
+            let budget = cross_transfer_budget(size);
+            assert!(budget <= CROSS_DATA_READ_TIMEOUT, "{size}: {budget:?}");
+            assert_eq!(cross_write_ack_timeout(size), budget + CROSS_ACK_MARGIN);
+        }
+        assert!(cross_write_ack_timeout(4 << 20) < std::time::Duration::from_secs(60));
+        // A 1 GiB frame on a ~5 MB/s link (~205 s) still fits the direct attempt.
+        assert!(cross_transfer_budget(1 << 30) > std::time::Duration::from_secs(205));
+        assert!(cross_transfer_budget(1 << 30) > cross_transfer_budget(64 << 20));
+    }
+
+    fn register_ack(data_port: Option<u16>, data_auth: bool) -> RegisterAckReply {
+        RegisterAckReply {
+            ok: true,
+            direct: false,
+            data_port,
+            data_addr: None,
+            data_auth,
+        }
+    }
+
+    /// The origin records a mirror's direct-TCP listener only when both
+    /// daemons agree on whether the token handshake runs (#4211). A
+    /// token-less origin facing a token-gated mirror is the case the
+    /// handshake cannot catch on its own: the origin never reads the
+    /// rejection, so a small frame would be reported sent and never
+    /// relayed.
+    #[test]
+    fn register_ack_withholds_the_direct_endpoint_on_auth_mismatch() {
+        let ip = std::net::IpAddr::from([10, 0, 0, 7]);
+        let listener = Some(std::net::SocketAddr::new(ip, 4000));
+
+        // Matching settings keep the direct path.
+        assert_eq!(
+            register_ack(Some(4000), false).direct_endpoint(ip, false),
+            Ok(listener)
+        );
+        assert_eq!(
+            register_ack(Some(4000), true).direct_endpoint(ip, true),
+            Ok(listener)
+        );
+
+        // Token on the mirror only: the bug in #4211.
+        let err = register_ack(Some(4000), true)
+            .direct_endpoint(ip, false)
+            .expect_err("a token-less origin must not use a token-gated listener");
+        assert!(err.contains("not set on this daemon"), "{err}");
+
+        // Token on the origin only.
+        let err = register_ack(Some(4000), false)
+            .direct_endpoint(ip, true)
+            .expect_err("a token-holding origin must not use an open listener");
+        assert!(err.contains("not on the mirror"), "{err}");
+
+        // No listener at all: nothing to withhold, whatever the tokens.
+        assert_eq!(
+            register_ack(None, true).direct_endpoint(ip, false),
+            Ok(None)
+        );
+
+        // The advertised address still wins over the derived one.
+        let advertised = std::net::SocketAddr::from(([192, 168, 1, 2], 5000));
+        let ack = RegisterAckReply {
+            data_addr: Some(advertised),
+            ..register_ack(Some(4000), false)
+        };
+        assert_eq!(ack.direct_endpoint(ip, false), Ok(Some(advertised)));
     }
 
     // The guard is held across the awaits on purpose: the point is to keep
@@ -1231,5 +1631,361 @@ mod cross_pool_write_tests {
             .unwrap();
         server2.await.unwrap().unwrap();
         assert_eq!((), (), "shared token must pass the gate");
+    }
+
+    /// A peer that connects and never sends the handshake is dropped after
+    /// the auth bound, not after the 300 s frame-read bound (#4033).
+    #[tokio::test]
+    async fn auth_gate_times_out_a_silent_peer() {
+        assert!(CROSS_DATA_AUTH_TIMEOUT < CROSS_DATA_READ_TIMEOUT);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            auth_gate_within(&mut stream, std::time::Duration::from_millis(100)).await
+        });
+        let _client = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let err = tokio::time::timeout(std::time::Duration::from_secs(10), server)
+            .await
+            .expect("the gate must give up on a silent peer")
+            .unwrap()
+            .unwrap_err();
+        assert!(err.contains("timed out"), "{err}");
+    }
+
+    /// The data listener serves at most `max_connections` connections at
+    /// once and closes the ones over the cap, so a peer cannot exhaust the
+    /// daemon's fds; a freed slot is reused (#4033).
+    #[tokio::test]
+    async fn data_listener_closes_connections_over_the_cap() {
+        use tokio::io::AsyncReadExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (started_tx, mut started_rx) = tokio::sync::mpsc::unbounded_channel();
+        let accept = tokio::spawn(accept_cross_data_connections(
+            listener,
+            1,
+            move |mut stream, _peer, slot: AdmissionSlot| {
+                let started_tx = started_tx.clone();
+                async move {
+                    let Some(_permit) = slot.admit() else {
+                        return;
+                    };
+                    let _ = started_tx.send(());
+                    // Serve until the client closes.
+                    let mut buf = [0u8; 1];
+                    let _ = stream.read(&mut buf).await;
+                }
+            },
+        ));
+        let wait = std::time::Duration::from_secs(10);
+
+        let first = tokio::net::TcpStream::connect(addr).await.unwrap();
+        tokio::time::timeout(wait, started_rx.recv())
+            .await
+            .expect("the first connection must be served")
+            .unwrap();
+
+        // Over the cap: closed by the listener without being served.
+        let mut second = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let mut buf = [0u8; 1];
+        let read = tokio::time::timeout(wait, second.read(&mut buf))
+            .await
+            .expect("a connection over the cap must be closed");
+        assert!(matches!(read, Ok(0) | Err(_)), "{read:?}");
+        assert!(started_rx.try_recv().is_err(), "must not be served");
+
+        // Closing the first connection frees its slot for a new one. The
+        // slot is freed once the serving task sees the EOF, so retry until
+        // a connection is served rather than racing that task.
+        drop(first);
+        tokio::time::timeout(wait, async {
+            loop {
+                let _third = tokio::net::TcpStream::connect(addr).await.unwrap();
+                let served =
+                    tokio::time::timeout(std::time::Duration::from_millis(200), started_rx.recv());
+                if served.await.is_ok() {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("a freed slot must be reused");
+        accept.abort();
+    }
+
+    /// Without an auth token (the default), a fresh connection that sends
+    /// nothing is still released after the first-frame bound rather than
+    /// the 300 s idle bound, so a silent peer cannot hold a listener slot
+    /// for minutes (#4033).
+    // The env lock is held across the awaits on purpose, as in the test
+    // above: a sibling test must not set the token mid-test.
+    #[allow(clippy::await_holding_lock)]
+    #[tokio::test]
+    async fn silent_fresh_connection_is_released_without_a_token() {
+        let _env_lock = CROSS_DATA_AUTH_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        unsafe { std::env::remove_var("DORA_MEMORY_POOL_AUTH_TOKEN") };
+        assert!(CROSS_DATA_FIRST_FRAME_TIMEOUT < CROSS_DATA_IDLE_TIMEOUT);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, peer) = listener.accept().await.unwrap();
+            admit_fresh_cross_data_conn(
+                &mut stream,
+                std::time::Duration::from_millis(100),
+                AdmissionSlot::standalone(peer, 1),
+            )
+            .await
+            .map(|permit| permit.is_some())
+        });
+        let _client = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let admitted = tokio::time::timeout(std::time::Duration::from_secs(10), server)
+            .await
+            .expect("a silent fresh connection must be released")
+            .unwrap();
+        assert_eq!(admitted, Ok(false));
+    }
+
+    /// Connects to `addr` from the loopback address `from`, so a test can
+    /// stand in for several peers. Linux only: other systems configure just
+    /// `127.0.0.1` on the loopback interface by default.
+    #[cfg(target_os = "linux")]
+    async fn connect_from(from: [u8; 4], addr: std::net::SocketAddr) -> tokio::net::TcpStream {
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind(std::net::SocketAddr::from((from, 0))).unwrap();
+        socket.connect(addr).await.unwrap()
+    }
+
+    /// A data listener whose connections go through the real admission,
+    /// reporting each admitted one on the returned channel and then serving
+    /// it until the peer closes.
+    async fn admitting_listener(
+        max_connections: usize,
+    ) -> (
+        std::net::SocketAddr,
+        tokio::sync::mpsc::UnboundedReceiver<std::net::SocketAddr>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        use tokio::io::AsyncReadExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (admitted_tx, admitted_rx) = tokio::sync::mpsc::unbounded_channel();
+        let accept = tokio::spawn(accept_cross_data_connections(
+            listener,
+            max_connections,
+            move |mut stream, peer, slot| {
+                let admitted_tx = admitted_tx.clone();
+                async move {
+                    let Ok(Some(_permit)) = admit_fresh_cross_data_conn(
+                        &mut stream,
+                        CROSS_DATA_FIRST_FRAME_TIMEOUT,
+                        slot,
+                    )
+                    .await
+                    else {
+                        return;
+                    };
+                    let _ = admitted_tx.send(peer);
+                    let mut buf = [0u8; 64];
+                    while matches!(stream.read(&mut buf).await, Ok(n) if n > 0) {}
+                }
+            },
+        ));
+        (addr, admitted_rx, accept)
+    }
+
+    /// With an auth token, a peer that does not have it cannot take any of
+    /// the listener's connection permits: connections that never finish the
+    /// handshake only hold pre-admission slots, at most
+    /// `CROSS_DATA_MAX_PENDING_PER_PEER` from one address, so an origin with
+    /// the token is still admitted while they sit there (#4065).
+    // The env lock is held across the awaits on purpose, as in the tests
+    // above: a sibling test must not change the token mid-test.
+    #[allow(clippy::await_holding_lock)]
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn silent_peers_without_the_token_cannot_fill_the_connection_cap() {
+        use tokio::io::AsyncWriteExt;
+        let _env_lock = CROSS_DATA_AUTH_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        unsafe { std::env::set_var("DORA_MEMORY_POOL_AUTH_TOKEN", "test-shared-secret") };
+        struct EnvGuard;
+        impl Drop for EnvGuard {
+            fn drop(&mut self) {
+                unsafe { std::env::remove_var("DORA_MEMORY_POOL_AUTH_TOKEN") };
+            }
+        }
+        let _guard = EnvGuard;
+        let wait = std::time::Duration::from_secs(10);
+
+        // Room for every connection the silent peer opens, had it been let
+        // into the cap at accept time as before.
+        let max_connections = CROSS_DATA_MAX_PENDING_PER_PEER + 2;
+        let (addr, mut admitted, accept) = admitting_listener(max_connections).await;
+        let mut silent = Vec::new();
+        for _ in 0..max_connections + 2 {
+            silent.push(connect_from([127, 0, 0, 2], addr).await);
+        }
+
+        // Every permit stays available to origins with the token. Had the
+        // silent connections taken permits at accept time, even with the
+        // per-peer bound, only `max_connections - CROSS_DATA_MAX_PENDING_PER_PEER`
+        // origins would get in.
+        let mut origins = Vec::new();
+        for _ in 0..max_connections {
+            let mut origin = connect_from([127, 0, 0, 1], addr).await;
+            tokio::time::timeout(wait, auth_handshake_send(&mut origin, "test-shared-secret"))
+                .await
+                .expect("the origin's handshake must be answered")
+                .expect("the origin must be accepted while silent peers wait");
+            origin.write_all(&[0]).await.unwrap();
+            let peer = tokio::time::timeout(wait, admitted.recv())
+                .await
+                .expect("the origin must be admitted")
+                .unwrap();
+            assert_eq!(peer.ip(), std::net::IpAddr::from([127, 0, 0, 1]));
+            origins.push(origin);
+        }
+        assert!(admitted.try_recv().is_err(), "no silent peer is admitted");
+        drop(silent);
+        accept.abort();
+    }
+
+    /// A pending connection is counted under its own address, IPv4-mapped
+    /// addresses as their IPv4 address, and an IPv6 one under its /64 too
+    /// with a larger bound. So one IPv6 host cannot fill the pool by using a
+    /// new source address per connection, and one that sticks to its address
+    /// leaves the rest of its LAN's /64 to its neighbours.
+    #[test]
+    fn pending_peers_are_bounded_per_address_and_per_ipv6_prefix() {
+        use std::net::IpAddr;
+        let v4: IpAddr = "192.0.2.7".parse().unwrap();
+        assert_eq!(pending_keys(v4), vec![PendingKey::Address(v4)]);
+        assert_eq!(
+            pending_keys("::ffff:192.0.2.7".parse().unwrap()),
+            pending_keys(v4)
+        );
+
+        let pending = std::sync::Arc::new(PendingPerPeer::default());
+        let host = |n: u16| IpAddr::from([0x2001, 0xdb8, 1, 2, 0, 0, 0, n]);
+        let mut held: Vec<_> = (0..CROSS_DATA_MAX_PENDING_PER_PEER)
+            .map(|_| pending.clone().enter(host(1)).unwrap())
+            .collect();
+        assert!(
+            pending.clone().enter(host(1)).is_err(),
+            "one address gets 8"
+        );
+        let neighbour = pending.clone().enter(host(2));
+        assert!(
+            neighbour.is_ok(),
+            "a neighbour on the same /64 still gets in"
+        );
+        held.extend(neighbour);
+
+        // A host rotating through its /64 is stopped by the prefix bound.
+        let mut n = 3;
+        while let Ok(slot) = pending.clone().enter(host(n)) {
+            held.push(slot);
+            n += 1;
+        }
+        assert_eq!(held.len(), CROSS_DATA_MAX_PENDING_PER_PREFIX);
+        assert!(
+            pending
+                .clone()
+                .enter("2001:db8:1:3::1".parse().unwrap())
+                .is_ok(),
+            "another /64 is not affected"
+        );
+        drop(held);
+        assert!(pending.clone().enter(host(1)).is_ok(), "slots are freed");
+
+        // An address that is its /64's all-zero host still gets its own 8:
+        // the address and the prefix are different keys.
+        let pending = std::sync::Arc::new(PendingPerPeer::default());
+        let zero_host: IpAddr = "2001:db8:9:9::".parse().unwrap();
+        let held: Vec<_> = (0..CROSS_DATA_MAX_PENDING_PER_PEER)
+            .map(|_| pending.clone().enter(zero_host).unwrap())
+            .collect();
+        assert!(matches!(
+            pending.clone().enter(zero_host),
+            Err(PendingKey::Address(_))
+        ));
+        drop(held);
+    }
+
+    /// Without a token there is no per-peer bound: it would protect nothing
+    /// there, and would refuse an origin's burst of concurrent writes, each
+    /// on a fresh connection, at accept.
+    #[allow(clippy::await_holding_lock)]
+    #[tokio::test]
+    async fn without_a_token_one_peer_may_fill_the_pending_pool() {
+        use tokio::io::AsyncWriteExt;
+        let _env_lock = CROSS_DATA_AUTH_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        unsafe { std::env::remove_var("DORA_MEMORY_POOL_AUTH_TOKEN") };
+        let wait = std::time::Duration::from_secs(10);
+        let burst = CROSS_DATA_MAX_PENDING_PER_PEER + 1;
+        let max_connections = burst;
+        let (addr, mut admitted, accept) = admitting_listener(max_connections).await;
+        let mut writes = Vec::new();
+        for _ in 0..burst {
+            writes.push(tokio::net::TcpStream::connect(addr).await.unwrap());
+        }
+        for write in &mut writes {
+            write.write_all(&[0]).await.unwrap();
+        }
+        for _ in 0..burst {
+            tokio::time::timeout(wait, admitted.recv())
+                .await
+                .expect("every connection of the burst must be admitted")
+                .unwrap();
+        }
+        accept.abort();
+    }
+
+    /// With an auth token, an origin refused because the connection cap is
+    /// full is told so in the handshake, so its write falls back to the
+    /// zenoh relay instead of being lost.
+    #[allow(clippy::await_holding_lock)]
+    #[tokio::test]
+    async fn a_full_cap_rejects_the_handshake() {
+        use tokio::io::AsyncWriteExt;
+        let _env_lock = CROSS_DATA_AUTH_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        unsafe { std::env::set_var("DORA_MEMORY_POOL_AUTH_TOKEN", "test-shared-secret") };
+        struct EnvGuard;
+        impl Drop for EnvGuard {
+            fn drop(&mut self) {
+                unsafe { std::env::remove_var("DORA_MEMORY_POOL_AUTH_TOKEN") };
+            }
+        }
+        let _guard = EnvGuard;
+        let wait = std::time::Duration::from_secs(10);
+
+        let (addr, mut admitted, accept) = admitting_listener(1).await;
+        let mut first = tokio::net::TcpStream::connect(addr).await.unwrap();
+        auth_handshake_send(&mut first, "test-shared-secret")
+            .await
+            .unwrap();
+        first.write_all(&[0]).await.unwrap();
+        tokio::time::timeout(wait, admitted.recv())
+            .await
+            .expect("the first origin must be admitted")
+            .unwrap();
+
+        let mut second = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let err =
+            tokio::time::timeout(wait, auth_handshake_send(&mut second, "test-shared-secret"))
+                .await
+                .expect("the second origin's handshake must be answered")
+                .expect_err("the cap is full");
+        assert!(err.contains("rejected"), "{err}");
+        drop(first);
+        accept.abort();
     }
 }

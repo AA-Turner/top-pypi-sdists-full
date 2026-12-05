@@ -23,7 +23,7 @@ from urllib.parse import quote, urlsplit
 from cayu.cli._cloud_access_requests import add_access_requests_parser, submit_access_request
 from cayu.cli._cloud_activity import activity_command, add_activity_parser
 from cayu.cli._cloud_admin_operations import CHANGING_COMMANDS as ADMIN_AGENT_CHANGES
-from cayu.cli._cloud_agent_call import add_agent_parser, agent_command
+from cayu.cli._cloud_agent_call import add_agent_parser, agent_address, agent_command
 from cayu.cli._cloud_agent_homes import (
     ORGANIZATION_ID,
     AgentOrganizationError,
@@ -34,17 +34,20 @@ from cayu.cli._cloud_agent_homes import (
     require_agent_home,
     require_intended_organization,
 )
+from cayu.cli._cloud_agent_sign_ins import end_kept_sign_ins
 from cayu.cli._cloud_ai_connections import WRITES as AI_CONNECTION_WRITES
 from cayu.cli._cloud_ai_connections import add_ai_connections_parser, ai_connections_command
 from cayu.cli._cloud_api import (
     CANDIDATE_REFUSAL_CODES,
     CloudApiClient,
     CloudApiError,
+    CloudLogin,
     _is_loopback,
     archived_agent_error,
 )
 from cayu.cli._cloud_api_keys import add_api_keys_parser, api_keys_command
 from cayu.cli._cloud_auth import (
+    CliSignInPaths,
     CloudAuthCredentials,
     CloudAuthError,
     CloudAuthStore,
@@ -55,12 +58,20 @@ from cayu.cli._cloud_auth import (
     fresh_cloud_credentials,
     switch_cloud_organization,
 )
+from cayu.cli._cloud_cli_sign_in import (
+    CLI_SESSION_FILE,
+    CliSession,
+    CliSessionStore,
+    CliToken,
+    CloudCliSignInClient,
+    device_name,
+)
 from cayu.cli._cloud_compass import CompassWriteError, add_compass_parser, compass_command
 from cayu.cli._cloud_compass_grants import WRITES as COMPASS_GRANT_WRITES
 from cayu.cli._cloud_compound import MISSION_WRITES as COMPOUND_MISSION_WRITES
 from cayu.cli._cloud_compound import add_compound_parser, compound_command
+from cayu.cli._cloud_compound_pull import ChangePullError
 from cayu.cli._cloud_connections import (
-    AGENT_ACTIONS,
     ConnectionCheckFailedError,
     add_connections_parsers,
     add_models_parser,
@@ -100,10 +111,19 @@ from cayu.cli._cloud_diagnostics import parse_build_failure, safe_text
 from cayu.cli._cloud_evals import CloudEvalError, add_eval_parser, eval_command
 from cayu.cli._cloud_evidence import EvidenceRecorder
 from cayu.cli._cloud_features import WRITES as FEATURE_WRITES
-from cayu.cli._cloud_features import add_features_parser, features_command
+from cayu.cli._cloud_features import _reworded, add_features_parser, features_command
 from cayu.cli._cloud_gateway import add_gateway_parser, gateway_command
+from cayu.cli._cloud_hosts import add_hosts_parser, hosts_command
 from cayu.cli._cloud_inbox import DECISIONS as INBOX_DECISIONS
 from cayu.cli._cloud_inbox import add_inbox_parser, inbox_command
+from cayu.cli._cloud_kept_changes import (
+    KeptChangeRefusalError,
+    acknowledged_changes,
+    acknowledgement_payload,
+    add_acknowledge_dropped_change_argument,
+    raise_acknowledgement_unsupported,
+    raise_kept_change_refusal,
+)
 from cayu.cli._cloud_organization_limits import WRITES as ORGANIZATION_LIMIT_WRITES
 from cayu.cli._cloud_organization_limits import (
     add_organization_limits_parser,
@@ -158,7 +178,11 @@ from cayu.cli._cloud_service_check import (
     add_service_check_arguments,
     service_check,
 )
-from cayu.cli._cloud_service_health import add_service_health_arguments, service_health
+from cayu.cli._cloud_service_health import (
+    add_service_health_arguments,
+    paused_by_text,
+    service_health,
+)
 from cayu.cli._cloud_service_logs import add_service_logs_arguments, service_logs
 from cayu.cli._cloud_service_switch import ServiceStillSwitchingError, send_when_not_switching
 from cayu.cli._cloud_settings import CloudSettingsError, add_settings_parser, settings_command
@@ -220,7 +244,16 @@ _CHANGING_COMMANDS: dict[tuple[str, ...], str] = {
     ("rollback",): "agent",
     **{
         ("service", action): "agent"
-        for action in ("destroy", "pause", "redeploy", "restart", "resume", "sleep", "wake")
+        for action in (
+            "destroy",
+            "pause",
+            "quarantine",
+            "redeploy",
+            "restart",
+            "resume",
+            "sleep",
+            "wake",
+        )
     },
     # A call to an Agent's own route may change it, as the person.
     ("agent", "call"): "agent",
@@ -271,7 +304,17 @@ _CHANGING_COMMANDS: dict[tuple[str, ...], str] = {
     ("gateway", "limits", "alerts"): "agent",
     **{
         ("connections", action): "organization"
-        for action in ("add", "agents", "authorize", "connect", "rotate", "remove")
+        for action in (
+            "add",
+            "agents",
+            "authorize",
+            "connect",
+            "rotate",
+            "remove",
+            "binding",
+            "approve",
+            "decline",
+        )
     },
     ("connectors", "personal"): "organization",
     ("connections", "bind"): "agent",
@@ -542,6 +585,29 @@ class _CloudServicePublicationError(CloudApiError):
             )
         elif "hint" in publication_error:
             parts.append(publication_error["hint"])
+        required = _required_breaking(publication_error)
+        if (
+            publication_error.get("retryable") is not False
+            and not revisions
+            and (sessions or not publication_error.get("acknowledge_sessions"))
+        ):
+            # `deploy` of the same source finds this Release and retries its publication,
+            # given the acknowledgements Cloud asks for. A breaking refusal says so above.
+            deploy_command = shlex.join(
+                [
+                    "cayu",
+                    "cloud",
+                    *recovery_arguments,
+                    "deploy",
+                    *(
+                        item
+                        for revision in required
+                        for item in ("--acknowledge-breaking", str(revision))
+                    ),
+                    *(item for session in sessions for item in ("--acknowledge-session", session)),
+                ]
+            )
+            parts.append(f"Deploying the same source again with `{deploy_command}` retries it.")
         super().__init__(
             "service_publication_failed",
             " ".join(parts),
@@ -677,8 +743,8 @@ class _CloudDeploymentStillRunningError(CloudApiError):
 class _CloudReleaseNotSelectedError(CloudApiError):
     """A promoted Release the Agent no longer selects, so its service won't run it.
 
-    `deploy` finds one when unchanged source resolves to it (``reused``), and `deployment
-    wait --live` when it is asked to wait for one.
+    `deploy` finds one when unchanged source resolves to it and Cloud refuses to select it
+    (``reason``, Cloud's), and `deployment wait --live` when it is asked to wait for one.
     """
 
     def __init__(
@@ -688,7 +754,7 @@ class _CloudReleaseNotSelectedError(CloudApiError):
         deployment_id: str,
         current_deployment_id: object,
         recovery_arguments: Sequence[str] = (),
-        reused: bool = True,
+        reason: str | None = None,
     ) -> None:
         app = _cloud_application_id(application_id)
         deployment = _cloud_deployment_id(deployment_id)
@@ -703,11 +769,10 @@ class _CloudReleaseNotSelectedError(CloudApiError):
             else "the Agent has no selected Release"
         )
         message = (
-            f"This source is already Release {deployment or 'in Cayu Cloud'}, so Cayu Cloud "
-            f"reused it instead of building a new one, but {selected}. Select the reused "
-            "Release with `cayu cloud rollback`, or change `version` in cayu-cloud.toml to "
-            "build a new Release."
-            if reused
+            f"This source is already Release {deployment or 'in Cayu Cloud'}, but {selected} "
+            f"and Cayu Cloud can't select the reused one: {reason.rstrip('.')}. To build a "
+            "new Release, change the source or `version` in cayu-cloud.toml."
+            if reason is not None
             else f"{'The Release' if deployment is None else f'Release {deployment}'} was "
             f"promoted, but {selected}, so the Agent's service won't run it. Select it again "
             "with `cayu cloud rollback`."
@@ -721,11 +786,12 @@ class _CloudReleaseNotSelectedError(CloudApiError):
         if app is not None and deployment is not None:
             command = ["cayu", "cloud", *recovery_arguments]
             self.details["commands"] = {
-                "rollback": shlex.join(
-                    [*command, "rollback", deployment, "--application", app, "--wait"]
-                ),
                 "status": shlex.join([*command, "service", "status", "--application", app]),
             }
+            if reason is None:
+                self.details["commands"]["rollback"] = shlex.join(
+                    [*command, "rollback", deployment, "--application", app, "--wait"]
+                )
 
 
 class _CloudReleaseSupersededError(CloudApiError):
@@ -1050,6 +1116,7 @@ def _cloud_failure(
         (
             _CloudDeployCheckError,
             _CloudRepositoryRefusalError,
+            KeptChangeRefusalError,
             AgentOrganizationError,
             CompassWriteError,
             CloudWriteError,
@@ -1061,6 +1128,7 @@ def _cloud_failure(
             ServiceStillSwitchingError,
             SourceDownloadError,
             DatabaseRefusalError,
+            ChangePullError,
         ),
     ):
         error.update(exc.details)
@@ -1119,7 +1187,11 @@ def _configure_parser(parser: argparse.ArgumentParser) -> None:
     login = commands.add_parser(
         "login",
         help="Sign in through WorkOS.",
-        description="Sign in to Cayu Cloud through WorkOS in a web browser.",
+        description=(
+            "Sign in to Cayu Cloud through WorkOS in a web browser. Behind a proxy or a "
+            "sandbox allowlist, run `cayu cloud hosts` first: it lists the hosts to allow, the "
+            "Cayu Cloud address and the sign-in host it names, without a login."
+        ),
     )
     login.add_argument(
         "--no-browser",
@@ -1278,6 +1350,7 @@ def _configure_parser(parser: argparse.ArgumentParser) -> None:
         help="Verify authentication and API access.",
         description="Verify authentication and API access to the selected Cayu Cloud.",
     )
+    add_hosts_parser(commands)
 
     initialize = commands.add_parser(
         "init",
@@ -1424,7 +1497,18 @@ def _configure_parser(parser: argparse.ArgumentParser) -> None:
             "that can pause an Agent that isn't deployed."
         ),
     )
+    deploy.add_argument(
+        "--no-git-provenance",
+        action="store_true",
+        help=(
+            "Don't send where a local directory's source came from in git (the commit, the "
+            "branch, the remote it pushes to without credentials, and whether the uploaded "
+            "files have uncommitted changes), which a deploy from a git checkout sends to a "
+            "Cayu Cloud that records it."
+        ),
+    )
     _add_acknowledge_breaking_argument(deploy)
+    add_acknowledge_dropped_change_argument(deploy)
     _add_session_choice_arguments(deploy)
     deploy.add_argument("--poll-seconds", type=_positive_finite_seconds, default=5.0)
     deploy.add_argument("--wait-seconds", type=_positive_finite_seconds, default=1800.0)
@@ -1632,6 +1716,14 @@ def _configure_parser(parser: argparse.ArgumentParser) -> None:
             "Restart the Agent service on its selected immutable release, with the bindings it "
             "was published with; `redeploy` publishes it again with current ones."
         ),
+        "quarantine": (
+            "Cut the Agent off at once and keep it for review: its web process, worker and "
+            "schedules stop, and its connections, Gateway key, reach to and from it and its "
+            "sandboxes are refused, naming the quarantine. Deploys, restarts, resumes and "
+            "wakes are refused until it is lifted. Nothing is deleted. `quarantine lift` "
+            "restores exactly what it stopped; only an Organization admin signed in as a "
+            "person can lift it."
+        ),
         "resume": "Start the paused Agent worker again and let its schedules run.",
         "sleep": "Scale only the Agent web service to zero.",
         "status": "Show the Agent web, worker, schedule, and endpoint state.",
@@ -1648,6 +1740,28 @@ def _configure_parser(parser: argparse.ArgumentParser) -> None:
             add_service_health_arguments(operation)
         if action == "check":
             add_service_check_arguments(operation)
+        if action == "pause":
+            operation.add_argument(
+                "--reason",
+                help=(
+                    "Why the Agent is paused. Cayu Cloud records it with who paused it, and "
+                    "`service status` shows both until the Agent is resumed."
+                ),
+            )
+        if action == "quarantine":
+            operation.add_argument(
+                "step",
+                nargs="?",
+                choices=("lift",),
+                help="`lift` lifts the Agent's quarantine instead.",
+            )
+            operation.add_argument(
+                "--reason",
+                help=(
+                    "Why the Agent is quarantined; required to quarantine. Cayu Cloud records "
+                    "it with who quarantined it, and every refusal while it holds repeats it."
+                ),
+            )
         if action in _SWITCH_REFUSED_SERVICE_ACTIONS:
             _add_switch_wait_argument(operation)
         if action == "destroy":
@@ -2242,6 +2356,50 @@ def _raise_unsupported_database(exc: CloudApiError) -> None:
         ) from exc
 
 
+def _create_release(
+    client: CloudApiClient,
+    path: str,
+    *,
+    payload: dict[str, Any],
+    git_source: dict[str, object] | None,
+    idempotency_key: str,
+) -> dict[str, Any]:
+    """Create the Release, with its git statement where there is one.
+
+    A Cloud that predates the statement, or whose bounds are newer than this CLI's, refuses it
+    while validating the request, before it records anything under the key, so the same
+    request goes again under the same key without it, saying so.
+    """
+
+    if git_source is None:
+        return client.request("POST", path, payload=payload, idempotency_key=idempotency_key)
+    try:
+        return client.request(
+            "POST",
+            path,
+            payload={**payload, "git_source": git_source},
+            idempotency_key=idempotency_key,
+        )
+    except CloudApiError as exc:
+        refused = [
+            kind
+            for location, kind in exc.rejected_fields
+            if location == "body.git_source" or location.startswith("body.git_source.")
+        ]
+        if exc.status_code != 422 or not refused or len(refused) != len(exc.rejected_fields):
+            raise
+        reason = (
+            "doesn't record where a release's source came from in git"
+            if refused == ["extra_forbidden"]
+            else "refused this CLI's statement of where the source came from in git"
+        )
+    print(
+        f"cayu cloud: this Cayu Cloud {reason}; deploying without it.",
+        file=sys.stderr,
+    )
+    return client.request("POST", path, payload=payload, idempotency_key=idempotency_key)
+
+
 def _raise_rejected_candidate(exc: CloudApiError) -> None:
     """Explain an HTTP 422 that names the candidate statement; any other passes through."""
 
@@ -2532,6 +2690,17 @@ def _acknowledgement_payload(revisions: Sequence[int]) -> dict[str, Any] | None:
     return {"acknowledge_breaking": list(revisions)} if revisions else None
 
 
+def _required_breaking(publication_error: dict[str, Any]) -> tuple[int, ...]:
+    """The breaking revisions a retry of a refused publication must acknowledge."""
+
+    listed = publication_error.get("acknowledge_breaking")
+    if listed:
+        return tuple(listed)
+    if publication_error.get("code") == _STORAGE_ACKNOWLEDGEMENT_REQUIRED:
+        return _requested_storage_acknowledgement(publication_error)
+    return ()
+
+
 def _requested_storage_acknowledgement(publication_error: dict[str, Any]) -> tuple[int, ...]:
     """The breaking revisions Cloud's refusal asks the owner to acknowledge."""
 
@@ -2673,6 +2842,8 @@ def _execute(arguments: argparse.Namespace) -> dict[str, Any]:
         return _use_organization(arguments, arguments.organization_id)
     if arguments.command == "logout":
         return _logout(arguments)
+    if arguments.command == "hosts":
+        return _hosts(arguments)
     recorder = EvidenceRecorder(_evidence_directory(arguments))
     if arguments.command == "context":
         if arguments.context_command == "use":
@@ -2715,6 +2886,7 @@ def _execute(arguments: argparse.Namespace) -> dict[str, Any]:
                 arguments.source,
                 manifest_path=arguments.manifest,
                 revision=arguments.revision,
+                git_provenance=not arguments.no_git_provenance,
             )
             deploy_check = _deploy_check(project, skip=arguments.skip_deploy_check)
     if arguments.command == "doctor":
@@ -2996,7 +3168,7 @@ def _client_command(
             client=client,
             application_id=(
                 _application_id(client, arguments.application)
-                if arguments.connections_command in AGENT_ACTIONS
+                if getattr(arguments, "application", None) is not None
                 else None
             ),
             agents=(
@@ -3107,7 +3279,31 @@ def _login(arguments: argparse.Namespace) -> dict[str, Any]:
         api_url=api_url,
         timeout_seconds=arguments.timeout_seconds,
     )
-    client_id, api_hostname = auth.portal_config()
+    sign_in = auth.sign_in()
+    # The portal's sign-in whenever Cloud offers it, whoever signs people in; WorkOS's own device
+    # sign-in only on a WorkOS install that doesn't.
+    if sign_in.cli_sign_in is not None:
+        result = _portal_login(arguments, api_url, sign_in.cli_sign_in)
+        if install is None:
+            # Production's WorkOS login lives in the default login file, which commands fall
+            # back to without a context; the portal sign-in replaces it, so it goes too.
+            store.delete()
+            forget_organization_credentials(store)
+            end_kept_sign_ins(store.path)
+        return result
+    if sign_in.workos is None:
+        if sign_in.authentication in {None, "api_key"}:
+            raise CloudAuthError(
+                "workos_unavailable",
+                "This Cayu Cloud does not offer WorkOS CLI authentication.",
+            )
+        raise CloudAuthError(
+            "cli_sign_in_unavailable",
+            f"This Cayu Cloud signs people in with its own identity provider "
+            f"({terminal_safe(str(sign_in.authentication))}) but doesn't sign the CLI in yet; update "
+            "Cayu Cloud, or use an Organization API key.",
+        )
+    client_id, api_hostname = sign_in.workos
     authorization = auth.authorize_device(
         client_id=client_id,
         api_hostname=api_hostname,
@@ -3138,6 +3334,14 @@ def _login(arguments: argparse.Namespace) -> dict[str, Any]:
     if install is not None:
         _create_install_directory(install)
     store.save(credentials)
+    # A CLI sign-in through the portal kept for this install before is replaced by this login:
+    # ended at Cloud and deleted, so its token doesn't stay live beside it.
+    _, replaced_warning = _end_cli_session(
+        CliSessionStore(_install_directory(api_url) / CLI_SESSION_FILE),
+        timeout_seconds=arguments.timeout_seconds,
+    )
+    # The earlier login's Agent sign-ins may be another person's or Organization's.
+    end_kept_sign_ins(store.path)
     if install is None:
         _clear_active_context()
         context_path = None
@@ -3158,7 +3362,7 @@ def _login(arguments: argparse.Namespace) -> dict[str, Any]:
         )
         _activate_context(context_path)
         context_file = context_path
-    return {
+    result: dict[str, Any] = {
         "operation": "login",
         "result": {
             "api_url": api_url,
@@ -3172,6 +3376,157 @@ def _login(arguments: argparse.Namespace) -> dict[str, Any]:
             "user_id": credentials.user_id,
         },
     }
+    if replaced_warning is not None:
+        result["warnings"] = [replaced_warning]
+    return result
+
+
+def _portal_login(
+    arguments: argparse.Namespace, api_url: str, paths: CliSignInPaths
+) -> dict[str, Any]:
+    """`cayu cloud login` where Cloud offers its portal sign-in: the person types the
+    code the CLI shows on the portal's `/cli` page, and the CLI keeps the Cloud token it then
+    gets in the install's own `cli-session.json` (`_cloud_cli_sign_in`)."""
+
+    client = CloudCliSignInClient(api_url=api_url, timeout_seconds=arguments.timeout_seconds)
+    started = client.start(paths, client_name=device_name())
+    print(
+        f"Open {started.verification_uri} and enter code: {started.user_code}",
+        file=sys.stderr,
+    )
+    if not arguments.no_browser:
+        # Never with the code in the address: the person types it, so a link alone signs no one in.
+        webbrowser.open(started.verification_uri)
+    token = client.wait_for_token(paths, started)
+    try:
+        return _keep_cli_session(arguments, api_url, paths, token)
+    except Exception:
+        # Nothing usable is kept, so the token Cloud gave is ended rather than left to idle out.
+        with contextlib.suppress(CloudAuthError):
+            client.logout(access_token=token.access_token, logout_path=paths.logout_path)
+        raise
+
+
+def _keep_cli_session(
+    arguments: argparse.Namespace, api_url: str, paths: CliSignInPaths, token: CliToken
+) -> dict[str, Any]:
+    """Confirm who Cloud signed in with ``token``, then keep it as the install's login."""
+
+    identity = CloudApiClient(
+        api_url=api_url, api_key=token.access_token, timeout_seconds=arguments.timeout_seconds
+    ).request("GET", "/v1/me")
+    try:
+        session = CliSession(
+            api_url=api_url,
+            access_token=token.access_token,
+            session_id=token.session_id,
+            expires_at=time.time() + token.expires_in,
+            logout_path=paths.logout_path,
+            authentication=identity.get("authentication", ""),
+            organization_id=identity.get("organization_id", ""),
+            user_id=identity.get("user_id", ""),
+        )
+    except ValueError:
+        session = None
+    if session is None or session.authentication == "api_key":
+        raise CloudAuthError("login_failed", "Cayu Cloud rejected the CLI sign-in identity.")
+    if arguments.organization not in {None, session.organization_id}:
+        raise CloudAuthError(
+            "organization_unavailable",
+            f"This sign-in acts in Organization {terminal_safe(session.organization_id)}, not "
+            f"{terminal_safe(arguments.organization)}; it was ended.",
+        )
+    install = _install_directory(api_url)
+    _create_install_directory(install)
+    sessions = CliSessionStore(install / CLI_SESSION_FILE)
+    # A sign-in kept here from before is replaced; it is ended rather than left to idle out.
+    _end_cli_session(sessions, timeout_seconds=arguments.timeout_seconds)
+    # A WorkOS login kept here from before would be another person's, or a stale one.
+    login = CloudAuthStore(install / _INSTALL_LOGIN_FILE)
+    login.delete()
+    forget_organization_credentials(login)
+    end_kept_sign_ins(login.path)
+    sessions.save(session)
+    context_path = install / _INSTALL_CONTEXT_FILE
+    try:
+        _write_private_json(
+            context_path,
+            {
+                "api_url": api_url,
+                "cli_session_file": CLI_SESSION_FILE,
+                # The WorkOS login file stays named and absent, so an older CLI, which doesn't
+                # read `cli_session_file`, finds no login instead of failing.
+                "login_file": _INSTALL_LOGIN_FILE,
+                "schema_version": 1,
+                "status": "ready",
+            },
+        )
+        _activate_context(context_path)
+    except Exception:
+        # The token is about to be ended; a file still holding it would only be refused later.
+        with contextlib.suppress(CloudAuthError):
+            sessions.delete()
+        raise
+    return {
+        "operation": "login",
+        "result": {
+            "api_url": api_url,
+            "authentication": session.authentication,
+            "context": str(context_path),
+            "context_file": str(context_path),
+            "organization_id": session.organization_id,
+            "status": "signed_in",
+            "user_id": session.user_id,
+        },
+    }
+
+
+def _context_cli_session(context_path: Path, context: dict[str, Any]) -> CliSessionStore | None:
+    """Where a context keeps its CLI sign-in through the portal, or None when it has none."""
+
+    if "cli_session_file" not in context:
+        return None
+    return CliSessionStore(_context_file_path(context_path, str(context["cli_session_file"])))
+
+
+def _require_cli_session_for(session: CliSession, *, api_url: str) -> CliSession:
+    """The saved CLI sign-in, made for the Cloud at ``api_url`` and not yet ended."""
+
+    login = _login_command(api_url)
+    if session.api_url != api_url:
+        raise CloudAuthError(
+            "login_api_mismatch",
+            f"The saved sign-in belongs to another Cayu Cloud; run `{login}`.",
+        )
+    if session.expires_at <= time.time():
+        raise CloudAuthError("login_expired", f"The Cayu Cloud sign-in ended; run `{login}`.")
+    return session
+
+
+def _end_cli_session(
+    sessions: CliSessionStore, *, timeout_seconds: float
+) -> tuple[bool, str | None]:
+    """End the CLI sign-in kept at ``sessions`` at Cloud and delete it here: whether there was
+    one, and a warning when Cloud couldn't end it."""
+
+    try:
+        session = sessions.load()
+    except CloudAuthError:
+        session = None
+    warning = None
+    if session is not None:
+        try:
+            ended = CloudCliSignInClient(
+                api_url=session.api_url, timeout_seconds=timeout_seconds
+            ).logout(access_token=session.access_token, logout_path=session.logout_path)
+        except CloudAuthError:
+            ended = False
+        if not ended:
+            warning = (
+                f"{session.api_url} couldn't end this CLI sign-in, so it was only removed here; "
+                "it ends after 7 days without use, or revoke it on the portal's /cli page."
+            )
+    return sessions.delete(), warning
 
 
 def _confirm_login_identity(
@@ -3221,11 +3576,23 @@ def _organizations(client: CloudApiClient) -> dict[str, Any]:
 def _use_organization(arguments: argparse.Namespace, organization_id: str) -> dict[str, Any]:
     """Switch the saved login to ``organization_id`` and confirm Cloud sees it there."""
 
-    store, api_url, warning, _ = _selected_login(arguments.context)
+    store, api_url, warning, context_path = _selected_login(arguments.context)
+    sessions = (
+        None
+        if context_path is None
+        else _context_cli_session(context_path, _read_context(context_path))
+    )
+    if sessions is not None and sessions.load() is not None:
+        raise CloudAuthError(
+            "organization_switch_unavailable",
+            "A CLI sign-in through the portal acts in its one Organization; to act in another, "
+            "use an API key of that Organization.",
+        )
     _require_login_for(store.load(), api_url=api_url)
     credentials = switch_cloud_organization(
         store, organization_id, timeout_seconds=arguments.timeout_seconds
     )
+    end_kept_sign_ins(store.path)
     identity = CloudApiClient(
         api_url=credentials.api_url,
         api_key=credentials.access_token,
@@ -3252,6 +3619,45 @@ def _use_organization(arguments: argparse.Namespace, organization_id: str) -> di
     if warning is not None:
         result["warnings"] = [warning]
     return result
+
+
+def _hosts(arguments: argparse.Namespace) -> dict[str, Any]:
+    """`cayu cloud hosts` for the Cloud the other commands would act on, without a login."""
+
+    context_path = _selected_context_path(arguments.context)
+    context = _read_context(context_path) if context_path is not None else {}
+    api_url = (
+        _configured_cloud_api_url(arguments, context=context, context_path=context_path)
+        or _PRODUCTION_API_URL
+    )
+    lookup: Callable[[], str] | None = None
+    if arguments.application is not None:
+
+        def lookup() -> str:
+            client = _cloud_client(
+                arguments,
+                context=context,
+                context_path=context_path,
+                organization=arguments._cloud_organization,
+            )
+            # A saved login acts on the Cloud it was made for, which CAYU_CLOUD_API_URL doesn't
+            # change; an Agent looked up there would mix two installs' hosts in one list.
+            signed_in_at = _normalized_api_url(client.api_url)
+            if signed_in_at != api_url:
+                raise CloudCommandError(
+                    "context_api_mismatch",
+                    f"Looking up the Agent would sign in to {signed_in_at}, not to {api_url}, "
+                    f"whose hosts this lists. Sign in to {api_url} with `cayu cloud login "
+                    "--api-url URL`, or select its context, and run this again.",
+                )
+            return agent_address(client, _application_id(client, arguments.application))
+
+    return hosts_command(
+        api_url=api_url,
+        timeout_seconds=arguments.timeout_seconds,
+        agent_address=lookup,
+        lookup_failures=(CloudApiError, CloudAuthError, CloudCommandError, ValueError),
+    )
 
 
 def _login_api_url(arguments: argparse.Namespace) -> str:
@@ -3383,6 +3789,10 @@ def _context_login(context_path: Path, context: dict[str, Any]) -> CloudAuthStor
 def _require_context_credential(context_path: Path, context: dict[str, Any]) -> str:
     """Check that the context's API key or login is there; its kind of authentication."""
 
+    sessions = _context_cli_session(context_path, context)
+    session = None if sessions is None else sessions.load()
+    if session is not None:
+        return _require_cli_session_for(session, api_url=_context_api_url(context)).authentication
     store = _context_login(context_path, context)
     if store is None:
         _read_api_key_file(_context_file_path(context_path, str(context["api_key_file"])))
@@ -3489,6 +3899,22 @@ def _logout(arguments: argparse.Namespace) -> dict[str, Any]:
     """
 
     store, api_url, warning, context_path = _selected_login(arguments.context)
+    sessions = (
+        None
+        if context_path is None
+        else _context_cli_session(context_path, _read_context(context_path))
+    )
+    if sessions is not None:
+        # A CLI sign-in through the portal is ended at Cloud too, then deleted here.
+        session_signed_out, session_warning = _end_cli_session(
+            sessions, timeout_seconds=arguments.timeout_seconds
+        )
+        if session_signed_out:
+            result = _logout_result(api_url, sessions.path, signed_out=True)
+            warnings = [text for text in (warning, session_warning) if text is not None]
+            if warnings:
+                result["warnings"] = warnings
+            return result
     if context_path is not None and not _own_install_login(store.path, context_path):
         try:
             credentials = store.load()
@@ -3505,18 +3931,25 @@ def _logout(arguments: argparse.Namespace) -> dict[str, Any]:
     signed_out = store.delete()
     # The other Organizations' access tokens `--organization` kept go with the login.
     forget_organization_credentials(store)
-    result: dict[str, Any] = {
+    # Then the Agent sign-ins kept beside it: with the login gone first, a command still running
+    # can neither open a new one nor keep one (`_cloud_agent_sign_ins.login_is_current`).
+    end_kept_sign_ins(store.path)
+    result = _logout_result(api_url, store.path, signed_out=signed_out)
+    if warning is not None:
+        result["warnings"] = [warning]
+    return result
+
+
+def _logout_result(api_url: str, login: Path, *, signed_out: bool) -> dict[str, Any]:
+    return {
         "operation": "logout",
         "result": {
             "api_url": api_url,
-            "login": str(store.path),
+            "login": str(login),
             "signed_out": signed_out,
             "status": "signed_out",
         },
     }
-    if warning is not None:
-        result["warnings"] = [warning]
-    return result
 
 
 def _activate_context(context_path: Path) -> dict[str, Any]:
@@ -3751,6 +4184,7 @@ def _repository_idempotency_key(
     preview: RepositoryPreview,
     acknowledge_breaking: Sequence[int],
     session_choice: dict[str, Any] | None,
+    acknowledge_dropped: Sequence[str] = (),
 ) -> str:
     """The key of a repository build: the same commit, manifest and choices replay their
     Release, as a local deploy of unchanged source does."""
@@ -3766,7 +4200,13 @@ def _repository_idempotency_key(
             preview.source.manifest_path,
             sorted(set(acknowledge_breaking)),
             session_choice,
-        ],
+        ]
+        # Only when given, so a deploy without them keeps the key it always had.
+        + (
+            [{"acknowledge_dropped_changes": sorted(set(acknowledge_dropped))}]
+            if acknowledge_dropped
+            else []
+        ),
         ensure_ascii=True,
         separators=(",", ":"),
         sort_keys=True,
@@ -3781,6 +4221,7 @@ def _submit_repository_build(
     preview: RepositoryPreview,
     payload: dict[str, Any] | None,
     idempotency_key: str,
+    explain: Callable[[CloudApiError], None],
 ) -> tuple[dict[str, Any], bool]:
     """Ask Cloud to build the Agent's Release from the previewed commit, and whether the
     Release is one Cloud built from it before, taken up as a local deploy takes up its earlier
@@ -3795,6 +4236,8 @@ def _submit_repository_build(
             idempotency_key=idempotency_key,
         )
     except CloudApiError as exc:
+        # Refusals of the deploy itself, before any Cloud's repository refusal is read.
+        explain(exc)
         key_reused = exc.status_code == 409 and exc.code in {None, "idempotency_conflict"}
         if exc.code != "release_exists" and not key_reused:
             _raise_repository_refusal(exc, source=preview.source, agent=application_id)
@@ -4024,6 +4467,23 @@ def _deploy(
     correlation_id = _correlation_id("deploy")
     acknowledged = _acknowledged_revisions(arguments)
     acknowledgement = _acknowledgement_payload(acknowledged)
+    # Promoted Compound changes this source drops on purpose. Sent only where a Release is
+    # created, under a key that names them, so a repeat of this command replays exactly this
+    # request; a retry of a Release isn't checked for them, so it never carries them.
+    dropped = acknowledged_changes(arguments)
+    dropped_payload = acknowledgement_payload(dropped)
+
+    def explain_refusal(exc: CloudApiError) -> None:
+        raise_acknowledgement_unsupported(exc)
+        prefix, relied_on = _suggestion_prefix(arguments)
+        raise_kept_change_refusal(
+            exc,
+            deploy_command=_deploy_command(arguments, prefix),
+            pull_command=prefix,
+            pull_options=_pull_options(arguments, project),
+            relied_on=relied_on,
+        )
+
     # Every explicit choice, including default wait, goes to create/retry/promote.
     # Its presence also belongs in the key because it overrides source consent.
     session_choice = _session_choice(arguments)
@@ -4040,13 +4500,15 @@ def _deploy(
             preview=project,
             acknowledge_breaking=acknowledged,
             session_choice=session_choice,
+            acknowledge_dropped=dropped,
         )
         deployment, acknowledge_existing = _submit_repository_build(
             client,
             application_id=str(application["id"]),
             preview=project,
-            payload=retry_payload,
+            payload={**(retry_payload or {}), **(dropped_payload or {})} or None,
             idempotency_key=source_key,
+            explain=explain_refusal,
         )
         has_processes = _release_has_processes(deployment)
         running_tasks = _running_tasks_before_deploy(
@@ -4060,6 +4522,8 @@ def _deploy(
         )
         repository = project.repository
         revision = project.revision
+        # Read with the bundle when `resolve_project` built it, so it describes those files.
+        git_source = None if getattr(arguments, "no_git_provenance", False) else project.git_source
         if project.bundle is not None:
             if project.content_digest is None:
                 raise CloudCommandError("source_invalid", "Local source bundle digest is missing.")
@@ -4090,11 +4554,14 @@ def _deploy(
             "repository": repository,
             "revision": revision,
             **({} if project.bundle is None else {"size_bytes": len(project.bundle)}),
+            # What this command read of the local checkout; None outside one.
+            **({} if project.root is None else {"git": git_source}),
         }
         create_payload = {
             **(acknowledgement or {}),
             **(session_payload or {}),
             **({} if candidate is None else {"candidate": candidate}),
+            **(dropped_payload or {}),
         }
         unacknowledged_payload = project.manifest.deployment_payload(
             repository=repository,
@@ -4107,15 +4574,18 @@ def _deploy(
             acknowledge_breaking=acknowledged,
             session_choice=session_choice,
             candidate=candidate,
+            acknowledge_dropped=dropped,
         )
         try:
-            deployment = client.request(
-                "POST",
+            deployment = _create_release(
+                client,
                 f"/v1/applications/{application['id']}/deployments",
                 payload={**unacknowledged_payload, **create_payload},
+                git_source=git_source,
                 idempotency_key=source_key,
             )
         except CloudApiError as exc:
+            explain_refusal(exc)
             _raise_unsupported_database(exc)
             _raise_unsupported_schedule_timezone(exc)
             if staging:
@@ -4141,6 +4611,10 @@ def _deploy(
                 raise
             deployment = existing
             acknowledge_existing = True
+        if project.root is not None:
+            # Whether the Release Cloud answered records where its source came from in git:
+            # not on a Cloud that predates it, nor for a Release first created without it.
+            source["git_recorded"] = isinstance(deployment.get("git_source"), dict)
     # Only a release of this submission is taken up; any other is reported as the conflict.
     _require_candidate_statement(
         deployment, requested=candidate, application_id=str(application["id"])
@@ -4178,6 +4652,26 @@ def _deploy(
             session_choice=session_choice,
             session_payload=session_payload,
             source_key=source_key,
+        )
+    refused = _deployment_publication_error(deployment)
+    if (
+        found_existing
+        and retry is None
+        and not staging
+        and refused is not None
+        and _deployment_status(deployment) in _DEPLOYMENT_READY
+    ):
+        # Cloud refused this Release's publication when it was deployed before; deploying
+        # its source again retries it, as the refusal says.
+        deployment, retry = _retry_refused_publication(
+            client,
+            application_id=str(application["id"]),
+            release=deployment,
+            publication_error=refused,
+            acknowledged=acknowledged,
+            session_choice=session_choice,
+            session_payload=session_payload,
+            recovery_arguments=_cloud_recovery_arguments(arguments),
         )
     if _deployment_status(deployment) in _DEPLOYMENT_FAILURES:
         old_id = str(deployment["id"])
@@ -4295,7 +4789,13 @@ def _deploy(
         if staging:
             # A candidate is followed until it is staged; a person publishes it.
             deployment = follow(until_built=True)
-        else:
+        elif not (
+            previously_promoted
+            and "current_deployment_id" in application
+            and application["current_deployment_id"] != deployment.get("id")
+        ):
+            # A promoted Release the Agent doesn't select is built already, and following it
+            # would stop at its superseded hold; it is selected below, carrying the choice.
             if _session_choice_pending(deployment, session_choice):
                 # The Release was still building, or a retry returned an attempt already
                 # running, so Cloud checks its publication under its earlier choice. Once it
@@ -4351,6 +4851,7 @@ def _deploy(
     service = None
     service_publication_requested = False
     allow_sleeping = False
+    selected_existing: dict[str, Any] | None = None
     # A candidate's service is published by its promotion, never by this command; its
     # release is reported as it stands.
     if not staging and has_processes and deployment.get("status") == "promoted":
@@ -4358,35 +4859,64 @@ def _deploy(
         # selected another Release since, and its service may have been destroyed;
         # either way no finalizer is going to publish this Release now.
         reused = previously_promoted
-        allow_sleeping = reused and application.get("current_deployment_id") == deployment.get("id")
         # The Agent was read when this deploy resolved it; a reused Release was promoted
-        # before that, so its selection then is the one to report. Without the field
-        # the selection is unknown, and the service wait below still applies.
+        # before that. Without the field the selection is unknown, and the service wait
+        # below still applies. One it didn't select then is run as a deploy runs a new one.
         if (
             reused
             and "current_deployment_id" in application
             and application["current_deployment_id"] != deployment.get("id")
         ):
-            raise _CloudReleaseNotSelectedError(
+            choice_pending = _session_choice_pending(deployment, session_choice)
+            application, deployment, retried, selected_existing = _run_built_release(
+                client,
                 application_id=str(application["id"]),
-                deployment_id=str(deployment["id"]),
-                current_deployment_id=application.get("current_deployment_id"),
+                deployment=deployment,
+                acknowledged=acknowledged,
+                session_choice=session_choice,
+                session_payload=session_payload,
                 recovery_arguments=_cloud_recovery_arguments(arguments),
             )
-        # Promotion's finalizer owns publication. A second PUT registers and
-        # restarts the same processes; observe the exact release instead.
+            if retried is not None:
+                # Cloud publishes the retried Release itself, as after any retry.
+                retry = retried
+            if selected_existing is not None:
+                # The selection carried the choice, as a promote does, and this command
+                # selected it: its session check is compared below as a promotion's is.
+                promoted_with_choice = choice_pending
+                already_selected = False
+            # A Release run here is being published, not reused as it serves.
+            reused = retried is None and selected_existing is None
+        allow_sleeping = reused and application.get("current_deployment_id") == deployment.get("id")
         service_absent = False
-        try:
-            service = _read_or_none(client, f"/v1/applications/{application['id']}/service")
-        except CloudApiError as exc:
-            if not _transient_api_error(exc):
-                raise
-            service = None
+        if selected_existing is not None:
+            # Publish the selection as `rollback` does.
+            service = client.request("PUT", f"/v1/applications/{application['id']}/service")
+            service_publication_requested = True
         else:
-            service_absent = service is None
+            # Promotion's finalizer owns publication. A second PUT registers and
+            # restarts the same processes; observe the exact release instead.
+            try:
+                service = _read_or_none(client, f"/v1/applications/{application['id']}/service")
+            except CloudApiError as exc:
+                if not _transient_api_error(exc):
+                    raise
+                service = None
+            else:
+                service_absent = service is None
         # Only a confirmed 404 means nothing runs; an unavailable read is left to the
         # service wait, which tolerates brief outages.
-        if service_absent and reused:
+        if reused and (
+            service_absent
+            or (
+                service is not None
+                and application.get("current_deployment_id") == deployment.get("id")
+                and service.get("deployment_id") != deployment.get("id")
+                and _publication_not_queued(
+                    client, application_id=str(application["id"]), deployment=deployment
+                )
+            )
+        ):
             # Nothing runs the selected Release, and its promotion finished long ago.
             # Publish it as `rollback` does; Cloud leaves a running service unchanged.
             service = client.request("PUT", f"/v1/applications/{application['id']}/service")
@@ -4427,6 +4957,8 @@ def _deploy(
         result["message"] = "The Agent is asleep and wakes on its next request."
     if retry is not None:
         result["retry"] = retry
+    if selected_existing is not None:
+        result["selected_existing_release"] = selected_existing
     if unchanged_source is not None:
         result["unchanged_source"] = unchanged_source
     if paused is not None:
@@ -5100,6 +5632,7 @@ def _deployment_idempotency_key(
     acknowledge_breaking: Sequence[int] = (),
     session_choice: dict[str, Any] | None = None,
     candidate: dict[str, Any] | None = None,
+    acknowledge_dropped: Sequence[str] = (),
 ) -> str:
     # Presence is authority: explicit default wait overrides source consent, whereas
     # omission allows Cloud to consult it. Every supplied choice belongs in the key.
@@ -5107,7 +5640,12 @@ def _deployment_idempotency_key(
         [application_id, version, revision]
         + ([sorted(set(acknowledge_breaking))] if acknowledge_breaking else [])
         + ([{"session_policy": session_choice}] if session_choice is not None else [])
-        + ([{"candidate": candidate}] if candidate is not None else []),
+        + ([{"candidate": candidate}] if candidate is not None else [])
+        + (
+            [{"acknowledge_dropped_changes": sorted(set(acknowledge_dropped))}]
+            if acknowledge_dropped
+            else []
+        ),
         ensure_ascii=True,
         separators=(",", ":"),
         sort_keys=True,
@@ -5645,6 +6183,174 @@ def _retry_follow(
     return {"commands": commands, "message": message}
 
 
+def _publication_not_queued(
+    client: CloudApiClient, *, application_id: str, deployment: dict[str, Any]
+) -> bool:
+    """Whether a selected Release the service doesn't run has no publication under way.
+
+    A deploy that selected it may have stopped before Cloud queued its publication. Cloud
+    also selects a Release before its own publication finishes, and holds one for the
+    serving release's unfinished sessions; a second `PUT /service` there would restart
+    the processes and publish outside that hold. So only a Release read afresh that has
+    passed its session check and isn't held counts.
+    """
+
+    release = client.request(
+        "GET", f"/v1/applications/{application_id}/deployments/{deployment['id']}"
+    )
+    return (
+        _deployment_publication_error(release) is None
+        and _waiting_session_preflight(release) is None
+        and _passed_session_check(release)
+    )
+
+
+def _select_release(
+    client: CloudApiClient,
+    *,
+    application_id: str,
+    deployment_id: str,
+    revision: object,
+    session_payload: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Select a promoted Release again at the Agent's ``revision``; Cloud's answer, the Agent.
+
+    Cloud refuses it with HTTP 409 when the Agent changed since it was read, or when it no
+    longer keeps the Release's runtime. The caller publishes the selection (`PUT /service`).
+    """
+
+    return client.request(
+        "POST",
+        f"/v1/applications/{application_id}/deployments/{deployment_id}/rollback",
+        payload={
+            "expected_application_revision": revision,
+            # Cloud checks the serving release's sessions before it publishes this one.
+            **(session_payload or {}),
+        },
+    )
+
+
+def _run_built_release(
+    client: CloudApiClient,
+    *,
+    application_id: str,
+    deployment: dict[str, Any],
+    acknowledged: Sequence[int],
+    session_choice: dict[str, Any] | None,
+    session_payload: dict[str, Any] | None,
+    recovery_arguments: Sequence[str],
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any] | None, dict[str, Any] | None]:
+    """Run a promoted Release, built before from the deployed source, that isn't selected.
+
+    The Agent and the Release are read afresh, since a selection made since the deploy
+    began is the one this changes. Returns the Agent, the Release to follow, the retry
+    submitted (a publication Cloud refused before and can retry) and the selection made
+    (one it didn't), as `rollback` makes it; neither when the Agent selects it already.
+    """
+
+    application = client.request("GET", f"/v1/applications/{application_id}")
+    deployment_id = str(deployment["id"])
+    previous = application.get("current_deployment_id")
+    if previous == deployment_id:
+        return application, deployment, None, None
+    path = f"/v1/applications/{application_id}/deployments/{deployment_id}"
+    release = client.request("GET", path)
+    publication_error = _deployment_publication_error(release)
+    if publication_error is not None:
+        retried, retry = _retry_refused_publication(
+            client,
+            application_id=application_id,
+            release=release,
+            publication_error=publication_error,
+            acknowledged=acknowledged,
+            session_choice=session_choice,
+            session_payload=session_payload,
+            recovery_arguments=recovery_arguments,
+        )
+        return application, retried, retry, None
+    try:
+        application = _select_release(
+            client,
+            application_id=application_id,
+            deployment_id=deployment_id,
+            revision=application["revision"],
+            session_payload=session_payload,
+        )
+    except CloudApiError as exc:
+        if exc.status_code != 409:
+            raise
+        raise _CloudReleaseNotSelectedError(
+            application_id=application_id,
+            deployment_id=deployment_id,
+            current_deployment_id=previous,
+            recovery_arguments=recovery_arguments,
+            reason=exc.detail or str(exc),
+        ) from exc
+    print(
+        f"cayu cloud: This source is already Release {deployment_id}; Cayu Cloud selected it "
+        "again and is publishing it.",
+        file=sys.stderr,
+    )
+    selection = {"deployment_id": deployment_id, "previous_deployment_id": previous}
+    # The Release as Cloud records it now, with the session choice the selection carried.
+    return application, client.request("GET", path), None, selection
+
+
+def _retry_refused_publication(
+    client: CloudApiClient,
+    *,
+    application_id: str,
+    release: dict[str, Any],
+    publication_error: dict[str, Any],
+    acknowledged: Sequence[int],
+    session_choice: dict[str, Any] | None,
+    session_payload: dict[str, Any] | None,
+    recovery_arguments: Sequence[str],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Retry a publication Cloud refused, built before from the deployed source.
+
+    As `deployment retry` does: Cloud publishes it again and selects it once its checks
+    pass. Stops with Cloud's refusal when no retry can pass, or when one needs an
+    acknowledgement this command didn't give; the refusal names the flags that give it.
+    Returns the Release to follow and the retry, as `deploy` reports it.
+    """
+
+    deployment_id = str(release["id"])
+    if (
+        publication_error.get("retryable") is False
+        or not set(_required_breaking(publication_error)) <= set(acknowledged)
+        or (publication_error.get("acknowledge_sessions") and session_choice is None)
+    ):
+        raise _CloudServicePublicationError(
+            publication_error,
+            application_id=application_id,
+            deployment_id=deployment_id,
+            recovery_arguments=recovery_arguments,
+            release=release,
+        )
+    payload = {**(_acknowledgement_payload(acknowledged) or {}), **(session_payload or {})}
+    retried = client.request(
+        "POST",
+        f"/v1/applications/{application_id}/deployments/{deployment_id}/retry",
+        # Each deploy is a new retry; Cloud refuses one the Release isn't awaiting.
+        idempotency_key=_correlation_id("deploy-retry"),
+        # Omitted when empty, as `deployment retry` omits it.
+        **({"payload": payload} if payload else {}),
+    )
+    print(
+        f"cayu cloud: This source is already Release {deployment_id}, whose publication "
+        "Cayu Cloud refused before; it is publishing it again and selects it once its "
+        "checks pass.",
+        file=sys.stderr,
+    )
+    return retried, {
+        "deployment_id": str(retried["id"]),
+        "failure_code": publication_error["code"],
+        "previous_deployment_id": deployment_id,
+        "reason": publication_error["message"],
+    }
+
+
 def _rollback(
     arguments: argparse.Namespace,
     *,
@@ -5654,14 +6360,12 @@ def _rollback(
 ) -> dict[str, Any]:
     application_id = _application_id(client, arguments.application)
     application = client.request("GET", f"/v1/applications/{application_id}")
-    selected = client.request(
-        "POST",
-        (f"/v1/applications/{application_id}/deployments/{arguments.deployment_id}/rollback"),
-        payload={
-            "expected_application_revision": application["revision"],
-            # Cloud checks the serving release's sessions before it publishes this one.
-            **(_session_choice_payload(arguments) or {}),
-        },
+    selected = _select_release(
+        client,
+        application_id=application_id,
+        deployment_id=arguments.deployment_id,
+        revision=application["revision"],
+        session_payload=_session_choice_payload(arguments),
     )
     service = client.request(
         "PUT",
@@ -5717,9 +6421,11 @@ def _service(
     application_id = _application_id(client, arguments.application)
     path = f"/v1/applications/{application_id}/service"
 
-    def change(method: str, target: str) -> dict[str, Any]:
+    def change(
+        method: str, target: str, payload: dict[str, object] | None = None
+    ) -> dict[str, Any]:
         return send_when_not_switching(
-            lambda: client.request(method, target),
+            lambda: client.request(method, target, payload=payload),
             wait=arguments.wait,
             application_id=application_id,
             poll_seconds=arguments.poll_seconds,
@@ -5750,6 +6456,7 @@ def _service(
             *(
                 warning
                 for warning in (
+                    _quarantine_warning(result, arguments, application_id),
                     fenced_tasks_warning(result, application_id),
                     system_change_warning(
                         result,
@@ -5767,11 +6474,28 @@ def _service(
     elif action == "redeploy":
         return _redeploy(arguments, client=client, application_id=application_id)
     elif action in {"pause", "resume"}:
-        result = _unsupported_when_missing(
-            lambda: change("POST", f"{path}/{action}"),
-            "service_pause_unsupported",
-            "This Cayu Cloud can't pause Agents yet.",
-        )
+        reason = getattr(arguments, "reason", None)
+        try:
+            result = _unsupported_when_missing(
+                # Without a reason the pause sends no body, as Clouds before reasons expect.
+                lambda: change(
+                    "POST", f"{path}/{action}", None if reason is None else {"reason": reason}
+                ),
+                "service_pause_unsupported",
+                "This Cayu Cloud can't pause Agents yet.",
+            )
+        except CloudApiError as exc:
+            if reason is not None:
+                _raise_refused_pause_reason(exc)
+            raise
+        if reason is not None and "paused_by" not in result:
+            print(
+                "cayu cloud: this Cayu Cloud paused the Agent but didn't record who paused it "
+                "or the --reason; a newer Cayu Cloud does.",
+                file=sys.stderr,
+            )
+    elif action == "quarantine":
+        return _quarantine(arguments, client=client, application_id=application_id)
     elif action == "logs":
         return service_logs(
             arguments,
@@ -5930,6 +6654,119 @@ def _resume_command(arguments: argparse.Namespace, application_id: str) -> str:
     )
 
 
+def _lift_command(arguments: argparse.Namespace, application_id: str) -> str:
+    """`service quarantine lift` for the Agent, naming the context and Organization this command
+    used, so a copied one acts where this one did. Never its API key file: only a person signed
+    in lifts a quarantine, and an explicit key would take precedence over their login."""
+
+    recovery = list(_cloud_recovery_arguments(arguments))
+    if "--api-key-file" in recovery:
+        index = recovery.index("--api-key-file")
+        del recovery[index : index + 2]
+    return shlex.join(
+        [
+            "cayu",
+            "cloud",
+            *recovery,
+            "service",
+            "quarantine",
+            "lift",
+            "--application",
+            application_id,
+        ]
+    )
+
+
+def _quarantine_warning(
+    service: dict[str, Any], arguments: argparse.Namespace, application_id: str
+) -> str | None:
+    """What `service status` says of a quarantine in force: Cloud's own message, which names who
+    set it, why and who can lift it, and the lift for this context; None without one."""
+
+    quarantine = service.get("quarantine")
+    if not isinstance(quarantine, dict):
+        return None
+    message = quarantine.get("message")
+    said = message if isinstance(message, str) and message else "The Agent is quarantined."
+    return f"{said} Lift it with `{_lift_command(arguments, application_id)}`."
+
+
+def _quarantine(
+    arguments: argparse.Namespace, *, client: CloudApiClient, application_id: str
+) -> dict[str, Any]:
+    """Quarantine the Agent (`--reason` required), or lift its quarantine (`lift`).
+
+    A quarantine Cloud recorded but couldn't finish applying, because a deploy held the Agent's
+    service, answers `complete: false`: every gate refuses the Agent already, and the same
+    command again finishes stopping its processes, which the warning says."""
+
+    path = f"/v1/applications/{application_id}/service/quarantine"
+    lift = arguments.step == "lift"
+    if lift and arguments.reason is not None:
+        raise CloudCommandError(
+            "invalid_input", "--reason is for a quarantine; `quarantine lift` takes none."
+        )
+    if not lift and (arguments.reason is None or not arguments.reason.strip()):
+        raise CloudCommandError(
+            "invalid_input",
+            "--reason is required: Cayu Cloud records why the Agent is quarantined, and every "
+            "refusal while it holds repeats it.",
+        )
+    try:
+        result = _unsupported_when_missing(
+            lambda: client.request(
+                "POST",
+                f"{path}/lift" if lift else path,
+                payload=None if lift else {"reason": arguments.reason},
+            ),
+            "service_quarantine_unsupported",
+            "This Cayu Cloud can't quarantine Agents yet.",
+        )
+    except CloudApiError as exc:
+        if not lift:
+            _raise_refused_pause_reason(exc)
+        raise
+    operation = "service.quarantine.lift" if lift else "service.quarantine"
+    if lift:
+        return {"operation": operation, "result": result}
+    result = {**result, "lift_command": _lift_command(arguments, application_id)}
+    if result.get("complete") is False:
+        again = shlex.join(
+            [
+                "cayu",
+                "cloud",
+                *_cloud_recovery_arguments(arguments),
+                "service",
+                "quarantine",
+                "--application",
+                application_id,
+                "--reason",
+                arguments.reason,
+            ]
+        )
+        return {
+            "operation": operation,
+            "result": result,
+            "warnings": [
+                "The quarantine is recorded and Cayu Cloud refuses the Agent's connections, "
+                "Gateway key, reach and sandboxes, but its service was busy with another change, "
+                f"so its processes may still run. Run `{again}` again to finish stopping them."
+            ],
+        }
+    return {"operation": operation, "result": result}
+
+
+def _raise_refused_pause_reason(exc: CloudApiError) -> None:
+    """Show Cloud's own words when its validation refused the pause's ``--reason`` (blank, or
+    longer than Cloud keeps); otherwise return, leaving ``exc`` to the caller."""
+
+    if exc.status_code != 422 or not exc.validation_messages:
+        return
+    raise _reworded(
+        exc, f"Cayu Cloud refused the --reason: {'; '.join(exc.validation_messages)}"
+    ) from None
+
+
 def _raise_paused_without_service(
     exc: CloudApiError, arguments: argparse.Namespace, application_id: str
 ) -> None:
@@ -5938,16 +6775,24 @@ def _raise_paused_without_service(
     --paused`); otherwise return, leaving ``exc`` to the caller."""
 
     body = exc.body or {}
+    if exc.code == "service_not_deployed" and isinstance(body.get("quarantine"), dict):
+        raise CloudCommandError(
+            "service_not_deployed",
+            "The Agent's service is not deployed. "
+            + str(_quarantine_warning(body, arguments, application_id)),
+        ) from None
     if exc.code != "service_not_deployed" or body.get("paused") is not True:
         return
     since = body.get("paused_at")
+    by = paused_by_text(body)
     shown = isinstance(since, str) and _TIMESTAMP.fullmatch(since) is not None
     raise CloudCommandError(
         "service_not_deployed",
         "The Agent's service is not deployed. Its worker and schedules are paused"
         + (f" (since {since})" if shown else "")
         + ": the next deploy starts its web process and keeps them paused until "
-        f"`{_resume_command(arguments, application_id)}`.",
+        f"`{_resume_command(arguments, application_id)}`."
+        + ("" if by is None else f" Paused {by}."),
     ) from None
 
 
@@ -6993,6 +7838,14 @@ def _deployment_publication_error(deployment: dict[str, Any]) -> dict[str, Any] 
     sessions = _publication_session_acknowledgements(candidate.get("acknowledge_sessions"))
     if sessions:
         error["acknowledge_sessions"] = sessions
+    breaking = candidate.get("acknowledge_breaking")
+    if (
+        isinstance(breaking, list)
+        and 0 < len(breaking) <= _MAX_STORAGE_ACKNOWLEDGEMENTS
+        and all(type(item) is int and 0 < item <= _MAX_STORAGE_REVISION for item in breaking)
+    ):
+        # The breaking revisions a retry must acknowledge.
+        error["acknowledge_breaking"] = sorted(set(breaking))
     if candidate.get("retryable") is False:
         error["retryable"] = False
     return error
@@ -7225,7 +8078,6 @@ def _wait_until_serving(
                 deployment_id=deployment_id,
                 current_deployment_id=application["current_deployment_id"],
                 recovery_arguments=recovery_arguments,
-                reused=False,
             )
     return _wait_for_service(
         client,
@@ -7516,6 +8368,11 @@ def _cloud_client(
                 "an explicit API key for that Cayu Cloud or select a matching context.",
             )
         assert context_path is not None
+        sessions = _context_cli_session(context_path, context)
+        if sessions is not None and (session := sessions.load()) is not None:
+            return _cli_session_client(
+                arguments, sessions, session, api_url=context_api_url, organization=organization
+            )
         install_login = _context_login(context_path, context)
         if install_login is not None:
             return _login_client(
@@ -7568,6 +8425,47 @@ def member_client(*, timeout_seconds: float) -> CloudApiClient | None:
         if exc.category == "login_required":
             return None
         raise
+
+
+def _cli_session_client(
+    arguments: argparse.Namespace,
+    sessions: CliSessionStore,
+    session: CliSession,
+    *,
+    api_url: str,
+    organization: str | None,
+) -> CloudApiClient:
+    """A client signed in with the CLI sign-in ``session``, which acts in its one Organization."""
+
+    _require_cli_session_for(session, api_url=api_url)
+    if organization not in {None, session.organization_id}:
+        raise CloudAuthError(
+            "organization_unavailable",
+            f"This sign-in acts in Organization {terminal_safe(session.organization_id)} only, "
+            f"not {terminal_safe(str(organization))}.",
+        )
+
+    def ended(error: CloudApiError) -> Exception:
+        # Cloud ended the sign-in (revoked, idle, or refused by the identity provider). It can't
+        # be renewed, so its file goes, unless another login has replaced it meanwhile, and the
+        # next command says to sign in.
+        with contextlib.suppress(CloudAuthError):
+            if sessions.holds(session):
+                sessions.delete()
+        reason = "" if error.detail is None else f" {error.detail}"
+        code = "" if error.code is None else f" ({error.code})"
+        return CloudAuthError(
+            "login_required",
+            f"Cayu Cloud ended this CLI sign-in{code}.{reason} Sign in again with "
+            f"`{_login_command(api_url)}`.",
+        )
+
+    return CloudApiClient(
+        api_url=api_url,
+        api_key=session.access_token,
+        timeout_seconds=arguments.timeout_seconds,
+        ended_credential=ended,
+    )
 
 
 def _login_client(
@@ -7636,6 +8534,11 @@ def _login_client(
         # A long deploy wait can outlive a token Cloud rejects before the local
         # clock says it expires; refresh it once instead of failing the wait.
         rejected_api_key_provider=current_access_token,
+        login=CloudLogin(
+            path=auth_store.path,
+            user_id=credentials.user_id,
+            organization_id=credentials.organization_id,
+        ),
     )
 
 
@@ -7726,6 +8629,113 @@ def _cloud_recovery_arguments(arguments: argparse.Namespace) -> tuple[str, ...]:
     return tuple(result)
 
 
+def _suggestion_prefix(arguments: argparse.Namespace) -> tuple[tuple[str, ...], list[str]]:
+    """`cayu cloud` and the options that make a suggested command act where this one did,
+    whatever selected it: the Organization it acted in, and a context or API key file chosen
+    through the environment, each by its flag. A key file is named by its path, never read.
+    Also the names of the variables a suggestion still relies on, which no flag repeats (an
+    API URL, or an API key given by value, which is never repeated); never their values."""
+
+    words = list(_cloud_recovery_arguments(arguments))
+    context = os.environ.get("CAYU_CLOUD_CONTEXT")
+    if getattr(arguments, "context", None) is None and context:
+        words[:0] = ["--context", context]
+    key_file = os.environ.get("CAYU_CLOUD_API_KEY_FILE")
+    if getattr(arguments, "api_key_file", None) is None and key_file:
+        words[:0] = ["--api-key-file", key_file]
+    relied_on = [
+        name for name in ("CAYU_CLOUD_API_URL", "CAYU_CLOUD_API_KEY") if os.environ.get(name)
+    ]
+    return ("cayu", "cloud", *words), relied_on
+
+
+def _deploy_command(
+    arguments: argparse.Namespace, prefix: Sequence[str] = ("cayu", "cloud")
+) -> tuple[str, ...]:
+    """This deploy again, for a next step that repeats it, rebuilt from its parsed options:
+    only `deploy`'s own options and Cloud options, never the words as typed. Timing options
+    left at their defaults are left out."""
+
+    def option(flag: str, value: object) -> list[str]:
+        # A value that could be read as an option is joined to its flag.
+        text = str(value)
+        return [f"{flag}={text}"] if text.startswith("-") else [flag, text]
+
+    def given(flag: str, value: object) -> list[str]:
+        return [] if value is None else option(flag, value)
+
+    def each(flag: str, values: Sequence[object] | None) -> list[str]:
+        return [item for value in values or () for item in option(flag, value)]
+
+    switches = {
+        "--no-wait": "no_wait",
+        "--no-wait-live": "no_wait_live",
+        "--no-promote": "no_promote",
+        "--skip-deploy-check": "skip_deploy_check",
+        "--paused": "paused",
+        "--no-git-provenance": "no_git_provenance",
+    }
+    source = str(getattr(arguments, "source", "."))
+    receipts = [
+        f"{receipt_id}={fingerprint}"
+        for receipt_id, fingerprint in getattr(arguments, "receipt", None) or ()
+    ]
+    return (
+        *prefix,
+        "deploy",
+        *given("--manifest-path", getattr(arguments, "manifest", None)),
+        *given("--ref", getattr(arguments, "ref", None)),
+        *given("--revision", getattr(arguments, "revision", None)),
+        *given("--connection", getattr(arguments, "connection", None)),
+        *given("--application", getattr(arguments, "application", None)),
+        *(flag for flag, name in switches.items() if getattr(arguments, name, False)),
+        *([] if getattr(arguments, "retry_failed", True) else ["--no-retry-failed"]),
+        *given("--evaluated-against", getattr(arguments, "evaluated_against", None)),
+        *given("--expires-in-seconds", getattr(arguments, "expires_in_seconds", None)),
+        *given("--snapshot-root", getattr(arguments, "snapshot_root", None)),
+        *given("--brief", getattr(arguments, "brief", None)),
+        *each("--requirement", getattr(arguments, "requirement", None)),
+        *each("--receipt", receipts),
+        *each("--acknowledge-breaking", _acknowledged_revisions(arguments)),
+        *given("--session-policy", getattr(arguments, "session_policy", None)),
+        *given("--session-wait-seconds", getattr(arguments, "session_wait_seconds", None)),
+        *each("--acknowledge-session", getattr(arguments, "acknowledge_session", None)),
+        *each("--acknowledge-dropped-change", acknowledged_changes(arguments)),
+        *(
+            given("--poll-seconds", arguments.poll_seconds)
+            if getattr(arguments, "poll_seconds", 5.0) != 5.0
+            else []
+        ),
+        *(
+            given("--wait-seconds", arguments.wait_seconds)
+            if getattr(arguments, "wait_seconds", 1800.0) != 1800.0
+            else []
+        ),
+        # Last, after `--` when it could be read as an option.
+        *(["--"] if source.startswith("-") else []),
+        source,
+    )
+
+
+def _pull_options(
+    arguments: argparse.Namespace, project: ResolvedCloudProject | RepositoryPreview
+) -> tuple[str, ...]:
+    """What `compound changes pull` needs to find the project directory a change's paths are
+    relative to: the local directory this deploy uploads, or, for a repository, the manifest's
+    directory in a checkout of it (Cloud builds that subdirectory); none for `.` or a
+    repository's root."""
+
+    if isinstance(project, RepositoryPreview):
+        directory = Path(project.source.manifest_path).parent.as_posix()
+    elif project.root is None:
+        directory = project.manifest_path.parent.as_posix()
+    else:
+        directory = str(getattr(arguments, "source", "."))
+    if directory == ".":
+        return ()
+    return ("--path", directory) if not directory.startswith("-") else (f"--path={directory}",)
+
+
 def _correlation_id(operation: str) -> str:
     return f"{operation}:{secrets.token_hex(12)}"
 
@@ -7764,6 +8774,7 @@ def _preflight_wait(arguments: argparse.Namespace) -> None:
 
 def _preflight_deploy_wait(arguments: argparse.Namespace) -> None:
     _acknowledged_revisions(arguments)
+    acknowledged_changes(arguments)
     _session_choice(arguments)
     if _requested_candidate(arguments) is not None and getattr(arguments, "paused", False):
         raise CloudCommandError(

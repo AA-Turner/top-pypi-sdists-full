@@ -246,12 +246,7 @@ fn provider_mode_aggregate_validation_precedes_report() {
                 14..=19 => ",1",
                 _ => "",
             };
-            exercised(
-                &format!("=AGGREGATE({function},{option},C1:C3{k})"),
-                &[Op::UnimplementedFunction {
-                    name: "AGGREGATE".into(),
-                }],
-            );
+            exercised(&format!("=AGGREGATE({function},{option},C1:C3{k})"), &[]);
         }
         for option in ["8", "-1", "0.5", "1/0"] {
             check(&format!("=AGGREGATE({function},{option},C1:C3,1)"), &[]);
@@ -274,27 +269,15 @@ fn provider_mode_indirect_r1c1_and_invalid() {
     for reference in [
         "R1C3",
         "R[0]C[-5]",
-        "RC",
+        "RC3",
         "R1C3:R2C3",
         "Sheet1!R1C3",
         "'Sheet1'!R1C3",
+        "R2:R3",
+        "C1:C2",
     ] {
-        for wrapper in ["INDIRECT", "SUM"] {
-            let f = if wrapper == "SUM" {
-                format!("=SUM(INDIRECT(\"{reference}\",FALSE))")
-            } else {
-                format!("=INDIRECT(\"{reference}\",FALSE)")
-            };
-            // Keep the pre-existing INDIRECT operation identity for compatibility.
-            let op = if wrapper == "SUM" && (reference.contains('[') || reference == "RC") {
-                unknown("INDIRECT", "r1c1_relative_origin")
-            } else {
-                Op::UnimplementedFunction {
-                    name: "INDIRECT".into(),
-                }
-            };
-            exercised(&f, &[op]);
-        }
+        exercised(&format!("=INDIRECT(\"{reference}\",FALSE)"), &[]);
+        exercised(&format!("=SUM(INDIRECT(\"{reference}\",FALSE))"), &[]);
     }
     for reference in ["R0C0", "R99999999C1", "R[bad]C1", "A1", "MissingName"] {
         check(&format!("=INDIRECT(\"{reference}\",FALSE)"), &[]);
@@ -369,24 +352,6 @@ fn provider_mode_selected_matrix_continues_after_each_failure() {
         (
             "=GROUPBY({\"a\";\"b\"},{10;5},\"SUM\",0,0,2)",
             known("GROUPBY", "sort_by_value_column"),
-        ),
-        (
-            "=INDIRECT(\"R1C3\",FALSE)",
-            Op::UnimplementedFunction {
-                name: "INDIRECT".into(),
-            },
-        ),
-        (
-            "=SUM(INDIRECT(\"R[0]C[-5]\",FALSE))",
-            unknown("INDIRECT", "r1c1_relative_origin"),
-        ),
-        (
-            "=INDIRECT(\"R1:R2\",FALSE)",
-            unknown("INDIRECT", "r1c1_axis_reference"),
-        ),
-        (
-            "=INDIRECT(\"C1:C2\",FALSE)",
-            unknown("INDIRECT", "r1c1_axis_reference"),
         ),
     ];
     let mut failed = Vec::new();
@@ -505,15 +470,9 @@ fn provider_mode_reporting_preserves_legacy_values() {
         e.get_cell_value("Sheet1", 1, 9),
         Some(LiteralValue::Number(10.0))
     );
+    numeric("=INDIRECT(\"R1C3\",FALSE)", 10.0);
+    numeric("=SUM(INDIRECT(\"R1C3:R2C3\",FALSE))", 30.0);
     for (f, kind) in [
-        (
-            "=INDIRECT(\"R1C3\",FALSE)",
-            formualizer_common::ExcelErrorKind::Ref,
-        ),
-        (
-            "=INDIRECT(\"R1C3:R2C3\",FALSE)",
-            formualizer_common::ExcelErrorKind::Ref,
-        ),
         (
             "=AGGREGATE(12,8,C1:C3)",
             formualizer_common::ExcelErrorKind::Value,
@@ -753,12 +712,7 @@ fn provider_mode_review_aggregate_domains_and_errors() {
         "=AGGREGATE(19,0,C1:C3,2)",
         "=AGGREGATE(14,6,{1;1/0;2},1)",
     ] {
-        exercised(
-            formula,
-            &[Op::UnimplementedFunction {
-                name: "AGGREGATE".into(),
-            }],
-        );
+        exercised(formula, &[]);
     }
 }
 
@@ -775,9 +729,9 @@ fn provider_mode_review_indirect_reference_arity() {
 }
 
 #[test]
-fn provider_mode_review_aggregate_uncertainty_and_error_kinds() {
+fn provider_mode_review_aggregate_coercion_and_error_kinds() {
     for formula in ["=AGGREGATE(12,0,\"5\")", "=AGGREGATE(14,0,C1:C3,{1,2})"] {
-        exercised(formula, &[unknown("AGGREGATE", "data_or_k_domain")]);
+        exercised(formula, &[]);
     }
     for (formula, kind) in [
         (

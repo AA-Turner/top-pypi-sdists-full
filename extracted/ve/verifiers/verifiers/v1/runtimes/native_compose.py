@@ -6,7 +6,6 @@ import hashlib
 import io
 import ipaddress
 import json
-import logging
 import math
 import re
 import shlex
@@ -17,19 +16,22 @@ from pathlib import Path, PurePosixPath
 
 import httpx
 from prime_sandboxes import AsyncImageClient
-from prime_sandboxes.models import BuildImageRequest
+from prime_sandboxes.models import BuildImageRequest, LocalhostForward
 from pydantic import ByteSize, TypeAdapter
 
 from verifiers.v1.errors import SandboxError
 from verifiers.v1.runtimes import PrimeConfig
 from verifiers.v1.runtimes.backends.docker import cli
+from verifiers.v1.runtimes.backends.prime import leased_client
 from verifiers.v1.runtimes.base import RuntimeBackend, RuntimeProcess
 from verifiers.v1.runtimes.compose import ComposeSpec, compose_project
 from verifiers.v1.runtimes.private_network import lan_host
 from verifiers.v1.utils.aio import run_shielded
+from verifiers.v1.utils.logging import get_logger
 from verifiers.v1.utils.paths import CACHE_DIR
+from verifiers.v1.utils.retries import retrying
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # Reject unsupported Compose fields before building images or provisioning VMs.
 _SERVICE_FIELDS = {
@@ -137,9 +139,10 @@ class NativeService:
     internal: bool = False
     mounts: list[NativeMount] = field(default_factory=list)
     image_env: dict[str, str] = field(default_factory=dict)
+    localhost_forwards: dict[int, str] = field(default_factory=dict)
 
 
-def validate_native(project) -> None:
+def validate_native(project) -> dict[str, str]:
     config = project.config
     # Compose keeps top-level `x-*` extension blocks (YAML anchors); they configure nothing.
     if {key for key in config if not key.startswith("x-")} - {
@@ -165,6 +168,23 @@ def validate_native(project) -> None:
     mounts: dict[str, set[tuple[str, str]]] = {}
     binds: list[tuple[str, str, Path, bool]] = []
     task = (project.directory / "task").resolve()
+    services = config["services"]
+    network_owners = {}
+    for name, service in services.items():
+        owner, seen = name, {name}
+        while (mode := services[owner].get("network_mode", "")).startswith("service:"):
+            owner = mode.removeprefix("service:")
+            if owner not in services or owner in seen:
+                raise SandboxError(
+                    f"Native Compose service {name!r} has an invalid or cyclic network_mode"
+                )
+            seen.add(owner)
+        network_owners[name] = owner
+        if owner != name:
+            # Separate VMs join the owner's LANs; declared ports are forwarded below.
+            service["networks"] = {
+                network: {} for network in services[owner].get("networks", {})
+            }
     for name, service in config["services"].items():
         unsupported = set(service) - _SERVICE_FIELDS
         if unsupported:
@@ -272,7 +292,7 @@ def validate_native(project) -> None:
                 mounts.setdefault(volume["source"], set()).add((name, volume["target"]))
         # Docker's default bridge network: no project network, so no service names.
         mode = service.get("network_mode")
-        if mode not in {None, "bridge", "default"}:
+        if mode not in {None, "bridge", "default"} and network_owners[name] == name:
             raise SandboxError(
                 f"Native Compose service {name!r} does not support network_mode {mode!r}"
             )
@@ -333,6 +353,7 @@ def validate_native(project) -> None:
                     f"Native Compose binds overlapping task files writable at "
                     f"{name}:{target} and {other}:{other_target}"
                 )
+    return network_owners
 
 
 async def prepare_native(config: PrimeConfig, spec: ComposeSpec, env: dict[str, str]):
@@ -340,7 +361,7 @@ async def prepare_native(config: PrimeConfig, spec: ComposeSpec, env: dict[str, 
     if spec.workspace != "main" or config.checkpoint or config.gpu:
         raise SandboxError("Native Compose requires a CPU image workspace named 'main'")
     async with compose_project(config, spec, env) as project:
-        validate_native(project)
+        network_owners = validate_native(project)
         prepared = {
             **project.config,
             "networks": {},
@@ -412,6 +433,7 @@ async def prepare_native(config: PrimeConfig, spec: ComposeSpec, env: dict[str, 
             for image in images
         }
         image_sizes = {image["Id"]: image["Size"] for image in images}
+        image_filesystems = {image["Id"]: image["RootFS"] for image in images}
         services, bound = {}, 0
         for name in ids:
             item = inspected[name]
@@ -483,6 +505,30 @@ async def prepare_native(config: PrimeConfig, spec: ComposeSpec, env: dict[str, 
                 image_env=image_envs[item["Image"]],
             )
             bound += sum(len(mount.archive or b"") for mount in services[name].mounts)
+        for owner in dict.fromkeys(network_owners.values()):
+            members = [name for name in services if network_owners[name] == owner]
+            if len(members) == 1:
+                continue
+            ports = {}
+            for name in members:
+                for exposed in inspected[name]["Config"].get("ExposedPorts") or {}:
+                    port, protocol = exposed.split("/")
+                    if protocol != "tcp" or int(port) in ports:
+                        raise SandboxError(
+                            "Native Compose localhost groups require unique exposed TCP ports"
+                        )
+                    ports[int(port)] = name
+            if not ports:
+                raise SandboxError(
+                    "Native Compose network_mode service requires ports declared by expose or Dockerfile EXPOSE"
+                )
+            for name in members:
+                forwards = {port: peer for port, peer in ports.items() if peer != name}
+                if len(forwards) > 64:
+                    raise SandboxError(
+                        f"Native Compose service {name!r} exceeds 64 localhost forwards"
+                    )
+                services[name].localhost_forwards = forwards
         for name, service in services.items():
             for dependency, options in service.definition.get("depends_on", {}).items():
                 if options["condition"] == "service_healthy" and (
@@ -496,10 +542,14 @@ async def prepare_native(config: PrimeConfig, spec: ComposeSpec, env: dict[str, 
         try:
             images = {}
             for name, service in services.items():
-                identity = f"{service.config.image}\n{service.config.workdir}"
+                # Compose's per-project labels change image IDs without changing files.
+                identity = json.dumps(
+                    [image_filesystems[service.config.image], service.config.workdir],
+                    sort_keys=True,
+                )
                 if identity not in images:
                     images[identity] = await _import_image(
-                        client, project, ids[name], service.config
+                        client, project, ids[name], identity
                     )
                 service.config = service.config.model_copy(
                     update={"image": images[identity]}
@@ -599,10 +649,25 @@ async def _mount(runtime, name: str, mounts: list[NativeMount]) -> None:
         )
 
 
-async def _import_image(client, project, container: str, config: PrimeConfig) -> str:
-    """Cache a private VM image by the exact local image and container workdir."""
-    identity = f"{config.image}\n{config.workdir}"
+async def _import_image(client, project, container: str, identity: str) -> str:
+    """Cache a private VM image by its filesystem layers and container workdir."""
     name = "vf-compose-" + hashlib.sha256(identity.encode()).hexdigest()
+
+    async def lookup() -> list:
+        return [
+            image
+            for image in (await client.list(search=name)).data
+            if image.image_name == name
+            and image.image_tag == "v4"
+            and image.artifact_type == "VM_SANDBOX"
+        ]
+
+    # Fast path: avoid acquiring the cross-process build lock on a warm remote hit.
+    async with asyncio.timeout(1800):
+        for image in await lookup():
+            if image.status == "COMPLETED" and image.display_ref:
+                return image.display_ref
+
     locks = CACHE_DIR / "compose-images"
     locks.mkdir(parents=True, exist_ok=True)
     # Worker processes share the build cache; only one prepares a given image.
@@ -615,13 +680,7 @@ async def _import_image(client, project, container: str, config: PrimeConfig) ->
                 await asyncio.sleep(1)
         async with asyncio.timeout(1800):
             while True:
-                existing = [
-                    image
-                    for image in (await client.list(search=name)).data
-                    if image.image_name == name
-                    and image.image_tag == "v4"
-                    and image.artifact_type == "VM_SANDBOX"
-                ]
+                existing = await lookup()
                 for image in existing:
                     if image.status == "COMPLETED" and image.display_ref:
                         return image.display_ref
@@ -698,109 +757,149 @@ class NativeProcesses:
     processes: dict[str, RuntimeProcess] = field(default_factory=dict)
 
     async def start(self, deployment) -> None:
-        for name, backend in deployment.target_backends.items():
+        async def prepare_service(name: str, backend: RuntimeBackend) -> None:
             service = self.services[name]
             runtime = backend.bind().with_user(None).with_env({})
-            peers = {
-                peer: shared
-                for peer, other in self.services.items()
-                if (
-                    shared := service.definition["networks"].keys()
-                    & other.definition["networks"].keys()
-                )
-            }
-            hosts = {
-                lan_host(deployment.target_backends[peer]): peer
-                for peer in peers
-                if peer != name
-            }
-            # LAN DNS returns peer-specific proxy addresses, not local interfaces.
-            # Prime forwards incoming TCP to loopback listeners, so self aliases
-            # remain bindable and reachable by peers without resolving self in DNS.
-            addresses = {name: "127.0.0.1"}
-            if hosts:
-                result = await runtime.run(["getent", "hosts", *hosts], {})
-                if result.exit_code:
-                    raise SandboxError(
-                        f"Native Compose could not resolve peers on {name!r}: {result.stderr}"
-                    )
-                for line in result.stdout.splitlines():
-                    address, host, *_ = line.split()
-                    addresses[hosts[host]] = str(ipaddress.ip_address(address))
-                if addresses.keys() != peers.keys():
-                    raise SandboxError(
-                        f"Native Compose could not resolve every peer on {name!r}"
-                    )
-            names = []
-            for peer, shared in peers.items():
-                definition = self.services[peer].definition
-                aliases = [
-                    *(
-                        [definition["container_name"]]
-                        if "container_name" in definition
-                        else []
-                    ),
-                    *(
-                        alias
-                        for network in sorted(shared)
-                        for alias in (definition["networks"][network] or {}).get(
-                            "aliases", []
-                        )
-                    ),
-                ]
-                names.append(
-                    f"{addresses[peer]} {' '.join(dict.fromkeys([peer, *aliases]))}"
-                )
-            hostname = service.definition.get("hostname")
-            if hostname:
-                names.append(f"127.0.0.1 {hostname}")
-            host_entries = "\n".join(names) + "\n"
             backend.env = service.env
             backend.user = service.user
-            if service.internal:
-                # Internal-only services have no internet, including during setup.
-                await backend.prepare_execution([])
-            install = f"printf %s {shlex.quote(host_entries)} >> /etc/hosts"
-            if hostname:
-                install += (
-                    f" && printf %s {shlex.quote(hostname)} > /proc/sys/kernel/hostname"
-                )
-            result = await runtime.run(["sh", "-c", install], {})
-            if result.exit_code:
-                raise SandboxError(
-                    f"Native Compose could not install service names on {name!r}"
-                )
-            if service.mounts:
-                await _mount(runtime, name, service.mounts)
-            if size := service.definition.get("shm_size"):
-                result = await runtime.run(
-                    ["mount", "-o", f"remount,size={int(size)}", "/dev/shm"], {}
-                )
+
+            async def configure_network() -> None:
+                if service.localhost_forwards:
+                    async with leased_client() as client:
+                        await client.set_localhost_forwards(
+                            backend.info.id,
+                            [
+                                LocalhostForward(
+                                    port=port,
+                                    sandbox_id=deployment.target_backends[peer].info.id,
+                                )
+                                for port, peer in service.localhost_forwards.items()
+                            ],
+                        )
+                if service.internal:
+                    # Internal-only services have no internet, including during setup.
+                    await backend.prepare_execution([])
+
+            async def configure_vm() -> None:
+                peers = {
+                    peer: shared
+                    for peer, other in self.services.items()
+                    if (
+                        shared := service.definition["networks"].keys()
+                        & other.definition["networks"].keys()
+                    )
+                }
+                hosts = {
+                    lan_host(deployment.target_backends[peer]): peer
+                    for peer in peers
+                    if peer != name
+                }
+                # LAN DNS returns peer-specific proxy addresses, not local interfaces.
+                # Prime forwards incoming TCP to loopback listeners, so self aliases
+                # remain bindable and reachable by peers without resolving self in DNS.
+                addresses = {name: "127.0.0.1"}
+                if hosts:
+                    # LAN DNS records can lag slightly behind VM creation; retry briefly.
+                    async for attempt in retrying(
+                        on=SandboxError,
+                        retries=4,
+                        label=f"Native Compose peer DNS on {name!r}",
+                    ):
+                        with attempt:
+                            resolved = {name: "127.0.0.1"}
+                            result = await runtime.run(["getent", "hosts", *hosts], {})
+                            if result.exit_code:
+                                raise SandboxError(
+                                    f"Native Compose could not resolve peers on {name!r}: {result.stderr}"
+                                )
+                            for line in result.stdout.splitlines():
+                                address, host, *_ = line.split()
+                                resolved[hosts[host]] = str(
+                                    ipaddress.ip_address(address)
+                                )
+                            if resolved.keys() != peers.keys():
+                                raise SandboxError(
+                                    f"Native Compose could not resolve every peer on {name!r}"
+                                )
+                            addresses = resolved
+                names = []
+                for peer, shared in peers.items():
+                    definition = self.services[peer].definition
+                    aliases = [
+                        *(
+                            [definition["container_name"]]
+                            if "container_name" in definition
+                            else []
+                        ),
+                        *(
+                            alias
+                            for network in sorted(shared)
+                            for alias in (definition["networks"][network] or {}).get(
+                                "aliases", []
+                            )
+                        ),
+                    ]
+                    names.append(
+                        f"{addresses[peer]} {' '.join(dict.fromkeys([peer, *aliases]))}"
+                    )
+                hostname = service.definition.get("hostname")
+                if hostname:
+                    names.append(f"127.0.0.1 {hostname}")
+                host_entries = "\n".join(names) + "\n"
+                install = f"printf %s {shlex.quote(host_entries)} >> /etc/hosts"
+                if hostname:
+                    install += f" && printf %s {shlex.quote(hostname)} > /proc/sys/kernel/hostname"
+                result = await runtime.run(["sh", "-c", install], {})
                 if result.exit_code:
                     raise SandboxError(
-                        f"Native Compose could not resize /dev/shm on {name!r}: {result.stderr}"
+                        f"Native Compose could not install service names on {name!r}"
                     )
-            if requested := service.definition.get("cap_add"):
-                result = await runtime.run(["cat", "/proc/self/status"], {})
-                effective = int(
-                    next(
-                        line.split()[1]
-                        for line in result.stdout.splitlines()
-                        if line.startswith("CapEff:")
-                    ),
-                    16,
-                )
-                names = {cap.upper().removeprefix("CAP_") for cap in requested}
-                # Docker already rejected names it does not know.
-                missing = [
-                    cap
-                    for bit, cap in enumerate(_CAPABILITIES)
-                    if ("ALL" in names or cap in names) and not effective >> bit & 1
-                ]
-                if missing:
-                    raise SandboxError(
-                        f"Native Compose VM {name!r} lacks {', '.join(missing)}"
+                if service.mounts:
+                    await _mount(runtime, name, service.mounts)
+                if size := service.definition.get("shm_size"):
+                    result = await runtime.run(
+                        ["mount", "-o", f"remount,size={int(size)}", "/dev/shm"], {}
                     )
+                    if result.exit_code:
+                        raise SandboxError(
+                            f"Native Compose could not resize /dev/shm on {name!r}: {result.stderr}"
+                        )
+                if requested := service.definition.get("cap_add"):
+                    result = await runtime.run(["cat", "/proc/self/status"], {})
+                    effective = int(
+                        next(
+                            line.split()[1]
+                            for line in result.stdout.splitlines()
+                            if line.startswith("CapEff:")
+                        ),
+                        16,
+                    )
+                    cap_names = {cap.upper().removeprefix("CAP_") for cap in requested}
+                    # Docker already rejected names it does not know.
+                    missing = [
+                        cap
+                        for bit, cap in enumerate(_CAPABILITIES)
+                        if ("ALL" in cap_names or cap in cap_names)
+                        and not effective >> bit & 1
+                    ]
+                    if missing:
+                        raise SandboxError(
+                            f"Native Compose VM {name!r} lacks {', '.join(missing)}"
+                        )
+
+            async with asyncio.TaskGroup() as service_group:
+                service_group.create_task(configure_network())
+                service_group.create_task(configure_vm())
+
+        try:
+            async with asyncio.TaskGroup() as group:
+                for name, backend in deployment.target_backends.items():
+                    group.create_task(prepare_service(name, backend))
+        except ExceptionGroup as failed:
+            err = failed
+            while isinstance(err, ExceptionGroup):
+                err = err.exceptions[0]
+            raise err
         started = {name: asyncio.Event() for name in self.services}
         healthy = {}
         completed = {
@@ -869,8 +968,6 @@ class NativeProcesses:
                 checked_at = time.monotonic()
                 try:
                     async with asyncio.timeout(timeout):
-                        # The base implementation kills a timed-out check; Prime's job API
-                        # deliberately leaves ordinary background jobs running on cancellation.
                         result = await RuntimeBackend.run(
                             runtime.backend,
                             runtime,

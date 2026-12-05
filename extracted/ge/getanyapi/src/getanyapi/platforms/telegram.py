@@ -389,8 +389,6 @@ class TelegramNamespace:
         exact subscriber count, and how many photos, videos, files and links it has
         posted.
 
-        Price: $0.0011 per request.
-
         Example:
             res = client.telegram.channel(handle="telegram")
         """
@@ -410,8 +408,6 @@ class TelegramNamespace:
         Get a public Telegram channel's posts by username, about 20 per page with a
         cursor for older pages: text, posting time, views, photo and video links,
         and reactions.
-
-        Price: $0.0011 per request.
 
         Example:
             res = client.telegram.channel_posts(handle="telegram")
@@ -455,8 +451,6 @@ class TelegramNamespace:
         Get one public Telegram channel post by its t.me link: text, posting time,
         views, photo and video links, and reactions.
 
-        Price: $0.0011 per request.
-
         Example:
             res = client.telegram.post(url="https://t.me/telegram/460")
         """
@@ -484,8 +478,6 @@ class AsyncTelegramNamespace:
         exact subscriber count, and how many photos, videos, files and links it has
         posted.
 
-        Price: $0.0011 per request.
-
         Example:
             res = client.telegram.channel(handle="telegram")
         """
@@ -505,8 +497,6 @@ class AsyncTelegramNamespace:
         Get a public Telegram channel's posts by username, about 20 per page with a
         cursor for older pages: text, posting time, views, photo and video links,
         and reactions.
-
-        Price: $0.0011 per request.
 
         Example:
             res = client.telegram.channel_posts(handle="telegram")
@@ -549,8 +539,6 @@ class AsyncTelegramNamespace:
 
         Get one public Telegram channel post by its t.me link: text, posting time,
         views, photo and video links, and reactions.
-
-        Price: $0.0011 per request.
 
         Example:
             res = client.telegram.post(url="https://t.me/telegram/460")

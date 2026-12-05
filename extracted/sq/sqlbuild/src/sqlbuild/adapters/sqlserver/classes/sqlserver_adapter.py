@@ -134,6 +134,8 @@ from sqlbuild.compiler.compile.types import FunctionLanguage
 from sqlbuild.diagnostics.main.log_sql import log_sql
 from sqlbuild.spec.contracts.constants import DEFAULT_SEED_CSV_SETTINGS
 
+_LOGGER: logging.Logger = logging.getLogger("sqlbuild.adapter.sqlserver")
+
 
 def _render_tsql_distinct_condition(*, left: str, right: str) -> str:
     return (
@@ -256,7 +258,7 @@ class SqlServerAdapter(
         return _SqlServerConnection(raw_connection)
 
     def _execute(self, *, connection: _SqlServerConnection, sql: str) -> Any:
-        log_sql(logger=logging.getLogger("sqlbuild.adapter.sqlserver"), sql=sql)
+        log_sql(logger=_LOGGER, sql=sql)
         return connection.execute(sql)
 
     def close(self, connection: _SqlServerConnection) -> None:
@@ -2618,6 +2620,11 @@ class SqlServerAdapter(
         """SQL Server requires aliases for derived table factors."""
 
         return True
+
+    def render_seed_column_type(self, column_type: str) -> str:
+        """Seed columns load as their declared type."""
+
+        return column_type
 
     def render_swap(self, *, left: str, right: str) -> tuple[str, ...]:
         staging: str = self._with_replaced_relation_name(

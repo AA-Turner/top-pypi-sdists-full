@@ -350,11 +350,13 @@ class SeoLlmMentionsInput(TypedDict, total=False):
     allowFallbacks: NotRequired[bool]
     """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
     domain: NotRequired[str]
-    """Domain whose mentions to find, without a protocol or leading www. Send domain or keyword, not both."""
+    """Domain whose mentions to find, without a protocol or leading www. Send one of domain, keyword or url."""
     ignoreSources: NotRequired[list[str]]
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
+    includeSubpaths: NotRequired[bool]
+    """With url, also match every page under that address's path, for example every post under /marketing/. The url must then have no query string. Ignored without url. Default: false."""
     keyword: NotRequired[str]
-    """Brand name or phrase whose mentions to find. Send domain or keyword, not both."""
+    """Brand name or phrase whose mentions to find. Send one of domain, keyword or url."""
     language: NotRequired[str]
     """Language code to restrict answers to, for example en. Omit for every language."""
     limit: NotRequired[int]
@@ -367,6 +369,8 @@ class SeoLlmMentionsInput(TypedDict, total=False):
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
+    url: NotRequired[str]
+    """Page whose citations in AI answers to find, as an absolute address such as https://blog.hubspot.com/marketing/. Matches that exact page unless includeSubpaths is true. Send one of domain, keyword or url."""
 
 
 class SeoLlmTopBrandsInput(TypedDict, total=False):
@@ -377,11 +381,13 @@ class SeoLlmTopBrandsInput(TypedDict, total=False):
     breakdownLimit: NotRequired[int]
     """How many entries each breakdown list (cited domains, brands, locations, and so on) carries. Range: 1 to 10. Default: 5."""
     domain: NotRequired[str]
-    """Only count AI answers that mention or cite this domain, without a protocol or leading www. Send domain or keyword, not both."""
+    """Only count AI answers that mention or cite this domain, without a protocol or leading www. Send one of domain, keyword or url."""
     ignoreSources: NotRequired[list[str]]
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
+    includeSubpaths: NotRequired[bool]
+    """With url, also match every page under that address's path, for example every post under /marketing/. The url must then have no query string. Ignored without url. Default: false."""
     keyword: NotRequired[str]
-    """Only count AI answers that contain this word or phrase. Send domain or keyword, not both."""
+    """Only count AI answers that contain this word or phrase. Send one of domain, keyword or url."""
     language: NotRequired[str]
     """Language code to restrict answers to, for example en. Omit for every language."""
     limit: NotRequired[int]
@@ -392,6 +398,8 @@ class SeoLlmTopBrandsInput(TypedDict, total=False):
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
+    url: NotRequired[str]
+    """Only count AI answers that cite this page, given as an absolute address such as https://blog.hubspot.com/marketing/. Matches that exact page unless includeSubpaths is true. Send one of domain, keyword or url."""
 
 
 class SeoLlmTopDomainsInput(TypedDict, total=False):
@@ -402,11 +410,13 @@ class SeoLlmTopDomainsInput(TypedDict, total=False):
     breakdownLimit: NotRequired[int]
     """How many entries each breakdown list (cited domains, brands, locations, and so on) carries. Range: 1 to 10. Default: 5."""
     domain: NotRequired[str]
-    """Only count AI answers that mention or cite this domain, without a protocol or leading www. Send domain or keyword, not both."""
+    """Only count AI answers that mention or cite this domain, without a protocol or leading www. Send one of domain, keyword or url."""
     ignoreSources: NotRequired[list[str]]
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
+    includeSubpaths: NotRequired[bool]
+    """With url, also match every page under that address's path, for example every post under /marketing/. The url must then have no query string. Ignored without url. Default: false."""
     keyword: NotRequired[str]
-    """Only count AI answers that contain this word or phrase. Send domain or keyword, not both."""
+    """Only count AI answers that contain this word or phrase. Send one of domain, keyword or url."""
     language: NotRequired[str]
     """Language code to restrict answers to, for example en. Omit for every language."""
     limit: NotRequired[int]
@@ -419,6 +429,8 @@ class SeoLlmTopDomainsInput(TypedDict, total=False):
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
+    url: NotRequired[str]
+    """Only count AI answers that cite this page, given as an absolute address such as https://blog.hubspot.com/marketing/. Matches that exact page unless includeSubpaths is true. Send one of domain, keyword or url."""
 
 
 class SeoLlmTopPagesInput(TypedDict, total=False):
@@ -429,11 +441,13 @@ class SeoLlmTopPagesInput(TypedDict, total=False):
     breakdownLimit: NotRequired[int]
     """How many entries each breakdown list (cited domains, brands, locations, and so on) carries. Range: 1 to 10. Default: 5."""
     domain: NotRequired[str]
-    """Only count AI answers that mention or cite this domain, without a protocol or leading www. Send domain or keyword, not both."""
+    """Only count AI answers that mention or cite this domain, without a protocol or leading www. Send one of domain, keyword or url."""
     ignoreSources: NotRequired[list[str]]
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
+    includeSubpaths: NotRequired[bool]
+    """With url, also match every page under that address's path, for example every post under /marketing/. The url must then have no query string. Ignored without url. Default: false."""
     keyword: NotRequired[str]
-    """Only count AI answers that contain this word or phrase. Send domain or keyword, not both."""
+    """Only count AI answers that contain this word or phrase. Send one of domain, keyword or url."""
     language: NotRequired[str]
     """Language code to restrict answers to, for example en. Omit for every language."""
     limit: NotRequired[int]
@@ -446,6 +460,8 @@ class SeoLlmTopPagesInput(TypedDict, total=False):
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
+    url: NotRequired[str]
+    """Only count AI answers that cite this page, given as an absolute address such as https://blog.hubspot.com/marketing/. Matches that exact page unless includeSubpaths is true. Send one of domain, keyword or url."""
 
 
 class SeoLocalPackInput(TypedDict, total=False):
@@ -572,7 +588,7 @@ class SeoSearchIntentInput(TypedDict, total=False):
     keywords: Required[list[str]]
     """SEO keywords to classify by search intent."""
     language: NotRequired[str]
-    """Language code for search intent classification. Default: en."""
+    """Language code of the keywords, for example en. Search intent is classified by one multilingual model, so this no longer changes the result: keywords in different languages can be classified together in one call. Default: en."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     source: NotRequired[list[str]]
@@ -3057,7 +3073,7 @@ class SeoLocalPackPlace(BaseModel):
     )
     domain: str | None = Field(
         default=None,
-        description="Host name of the business website, such as www.example.com.",
+        description="Host name of the business website, such as www.example.com. Absent when url is a Google redirect link.",
     )
     hours: str | None = Field(
         default=None,
@@ -3107,7 +3123,7 @@ class SeoLocalPackPlace(BaseModel):
     )
     url: str | None = Field(
         default=None,
-        description="Business website URL, when listed, with tracking query parameters removed.",
+        description="Business website URL, when listed, with tracking query parameters removed. When Google gives the website only as its own redirect link and the link cannot be followed at request time, this is that working https://www.google.com/goto link instead.",
     )
 
 
@@ -3722,8 +3738,6 @@ class SeoNamespace:
         each with backlink and referring domain counts, authority rank, and spam
         score as normalized JSON.
 
-        Price: $0.0288 per request plus $0.00005 per result (maximum $0.0768).
-
         Example:
             res = client.seo.backlink_anchors(limit=10, target="ahrefs.com")
         """
@@ -3742,8 +3756,6 @@ class SeoNamespace:
 
         Find the domains that share the most backlinks with a domain or URL, each
         with its authority rank and shared backlink count as normalized JSON.
-
-        Price: $0.0288 per request plus $0.00005 per result (maximum $0.0768).
 
         Example:
             res = client.seo.backlink_competitors(limit=10, target="ahrefs.com")
@@ -3765,8 +3777,6 @@ class SeoNamespace:
         anchor text, dofollow flag, authority rank, spam score, and first and last
         seen dates as normalized JSON.
 
-        Price: $0.0288 per request plus $0.00005 per result (maximum $0.0768).
-
         Example:
             res = client.seo.backlinks(limit=10, target="ahrefs.com")
         """
@@ -3787,8 +3797,6 @@ class SeoNamespace:
         referring domains, authority rank, spam score, and broken links as
         normalized JSON.
 
-        Price: $0.02885 per request plus $0 per result (maximum $0.02885).
-
         Example:
             res = client.seo.backlinks_summary(target="ahrefs.com")
         """
@@ -3808,8 +3816,6 @@ class SeoNamespace:
         Get AnyAPI SEO competitor domains for a target domain with shared keyword
         counts and organic metrics as normalized JSON.
 
-        Price: $0.02864 per request plus $0.00016 per result (maximum $0.18864).
-
         Example:
             res = client.seo.competitors_domain(language="en", limit=10, location=2840, target="github.com")
         """
@@ -3828,8 +3834,6 @@ class SeoNamespace:
 
         Get AnyAPI SEO keyword overlap for two domains with each domain's rankings,
         URLs, volume, CPC, and difficulty as normalized JSON.
-
-        Price: $0.02864 per request plus $0.00016 per result (maximum $0.18864).
 
         Example:
             res = client.seo.domain_intersection(language="en", limit=10, location=2840, target1="github.com", target2="gitlab.com")
@@ -3851,8 +3855,6 @@ class SeoNamespace:
         backlinks, referring domains) and on-page data (title, headings, word count,
         status, technologies) as normalized JSON.
 
-        Price: $0.0288 per request plus $0.00005 per result (maximum $0.0768).
-
         Example:
             res = client.seo.domain_pages(limit=10, target="ahrefs.com")
         """
@@ -3871,8 +3873,6 @@ class SeoNamespace:
 
         Get AnyAPI SEO domain ranking, organic traffic, and paid traffic metrics as
         normalized JSON.
-
-        Price: $0.01455 per request plus $0 per result (maximum $0.01455).
 
         Example:
             res = client.seo.domain_rank_overview(language="en", location=2840, target="ahrefs.com")
@@ -3893,8 +3893,6 @@ class SeoNamespace:
         Detect the technology stack a website runs: CMS, analytics, marketing,
         hosting, and security, plus contacts and social profiles as normalized JSON.
 
-        Price: $0.0144 per request.
-
         Example:
             res = client.seo.domain_technologies(domain="hubspot.com")
         """
@@ -3913,8 +3911,6 @@ class SeoNamespace:
 
         Find websites running a given technology, category, or on-page term: domain,
         rank, detected stack, contacts, and social profiles as normalized JSON.
-
-        Price: $0.01464 per request plus $0.0012 per result (maximum $0.13464).
 
         Example:
             res = client.seo.domains_by_technology(keyword="highlevel", limit=10, orderBy="rank_desc")
@@ -3958,8 +3954,6 @@ class SeoNamespace:
         Get AnyAPI SEO keyword difficulty scores for one or more keywords as
         normalized JSON.
 
-        Price: $0.01438 per request plus $0.00016 per keyword (maximum $0.17438).
-
         Example:
             res = client.seo.keyword_difficulty(keywords=["seo tools"], language="en", location=2840)
         """
@@ -3983,8 +3977,6 @@ class SeoNamespace:
         seo.keyword_suggestions with exactMatch set to true; for Google's related
         searches use seo.related_keywords.
 
-        Price: $0.01496 per request plus $0.00016 per result (maximum $0.17496).
-
         Example:
             res = client.seo.keyword_ideas(keywords=["project management software"], language="en", limit=5, location=2840)
         """
@@ -4003,8 +3995,6 @@ class SeoNamespace:
 
         Get AnyAPI SEO keyword metrics including search volume, CPC, competition,
         difficulty, and search intent as normalized JSON.
-
-        Price: $0.01438 per request plus $0.00016 per keyword (maximum $0.12638).
 
         Example:
             res = client.seo.keyword_overview(keywords=["project management software"], language="en", location=2840)
@@ -4025,8 +4015,6 @@ class SeoNamespace:
         Find AnyAPI SEO keyword suggestions from a seed term with volume, CPC,
         competition, difficulty, and intent as normalized JSON.
 
-        Price: $0.01496 per request plus $0.00016 per result (maximum $0.17496).
-
         Example:
             res = client.seo.keyword_suggestions(keyword="project management software", language="en", limit=5, location=2840)
         """
@@ -4043,11 +4031,10 @@ class SeoNamespace:
     ) -> RunResult[SeoLlmMentionsData]:
         """SEO LLM Mentions
 
-        Find AI answers that mention a domain or keyword, from Google AI Overviews
-        or ChatGPT, each with the question asked, the answer, its cited sources, and
-        AI search volume as normalized JSON.
-
-        Price: $0.12 per request plus $0.0012 per result (maximum $1.32).
+        Find AI answers that mention a domain or keyword, or cite a page or a whole
+        site section, from Google AI Overviews or ChatGPT, each with the question
+        asked, the answer, its cited sources, and AI search volume as normalized
+        JSON.
 
         Example:
             res = client.seo.llm_mentions(domain="ahrefs.com", limit=5, platform="google")
@@ -4065,11 +4052,9 @@ class SeoNamespace:
     ) -> RunResult[SeoLlmTopBrandsData]:
         """SEO LLM Top Brands
 
-        Rank the brands ChatGPT names most often in answers about a keyword or
-        domain, each with mention count, AI search volume, and the sources and
-        categories behind them as normalized JSON.
-
-        Price: $0.12 per request plus $0.0012 per result (maximum $1.32).
+        Rank the brands ChatGPT names most often in answers about a keyword, a
+        domain, a page, or a whole site section, each with mention count, AI search
+        volume, and the sources and categories behind them as normalized JSON.
 
         Example:
             res = client.seo.llm_top_brands(keyword="seo tools", limit=5)
@@ -4088,10 +4073,9 @@ class SeoNamespace:
         """SEO LLM Top Domains
 
         Rank the domains Google AI Overviews and ChatGPT cite most often in answers
-        about a keyword or domain, each with mention count, AI search volume, and
-        breakdowns by platform, location, and co-cited sources as normalized JSON.
-
-        Price: $0.12 per request plus $0.0012 per result (maximum $1.32).
+        about a keyword, a domain, a page, or a whole site section, each with
+        mention count, AI search volume, and breakdowns by platform, location, and
+        co-cited sources as normalized JSON.
 
         Example:
             res = client.seo.llm_top_domains(keyword="seo tools", limit=5)
@@ -4110,10 +4094,9 @@ class SeoNamespace:
         """SEO LLM Top Pages
 
         Rank the pages Google AI Overviews and ChatGPT cite most often in answers
-        about a keyword or domain, each with mention count, AI search volume, and
-        breakdowns by platform, location, and co-cited sources as normalized JSON.
-
-        Price: $0.12 per request plus $0.0012 per result (maximum $1.32).
+        about a keyword, a domain, a page, or a whole site section, each with
+        mention count, AI search volume, and breakdowns by platform, location, and
+        co-cited sources as normalized JSON.
 
         Example:
             res = client.seo.llm_top_pages(keyword="seo tools", limit=5)
@@ -4137,8 +4120,6 @@ class SeoNamespace:
         phone, website, booking link, and Google listing ids. Sponsored listings are
         left out. For the full Google Maps results list, use maps.search.
 
-        Price: $0.0024 per request plus $0 per result (maximum $0.0024).
-
         Example:
             res = client.seo.local_pack(keyword="coffee shop", language="en", location="New York,New York,United States")
         """
@@ -4159,8 +4140,6 @@ class SeoNamespace:
         estimates, volume, CPC, difficulty, and intent as normalized JSON. One call
         returns up to 1,000 keywords; use offset to page further.
 
-        Price: $0.01496 per request plus $0.00016 per result (maximum $0.17496).
-
         Example:
             res = client.seo.ranked_keywords(language="en", limit=10, location=2840, target="github.com")
         """
@@ -4179,8 +4158,6 @@ class SeoNamespace:
 
         Get AnyAPI SEO referring domains for a domain or URL, each with its backlink
         count, authority rank, spam score, and first seen date as normalized JSON.
-
-        Price: $0.0288 per request plus $0.00005 per result (maximum $0.0768).
 
         Example:
             res = client.seo.referring_domains(limit=10, target="ahrefs.com")
@@ -4201,8 +4178,6 @@ class SeoNamespace:
         Find AnyAPI SEO related keywords from a seed term with volume, CPC,
         competition, difficulty, and intent as normalized JSON.
 
-        Price: $0.01496 per request plus $0.00016 per result (maximum $0.17496).
-
         Example:
             res = client.seo.related_keywords(keyword="project management software", language="en", limit=5, location=2840)
         """
@@ -4220,8 +4195,6 @@ class SeoNamespace:
         """SEO Search Intent
 
         Classify AnyAPI SEO keyword search intent as normalized JSON.
-
-        Price: $0.01438 per request plus $0.00016 per keyword (maximum $0.17438).
 
         Example:
             res = client.seo.search_intent(keywords=["seo tools"], language="en")
@@ -4242,8 +4215,6 @@ class SeoNamespace:
         Get AnyAPI SEO keyword search volume, CPC, competition, bid estimates, and
         monthly history as normalized JSON.
 
-        Price: $0.108 per request plus $0 per result (maximum $0.108).
-
         Example:
             res = client.seo.search_volume(keywords=["seo tools"], language="en", location=2840)
         """
@@ -4263,8 +4234,6 @@ class SeoNamespace:
         Get AnyAPI SEO top pages of a domain by organic search, each with ranking
         keyword counts, estimated traffic and its ad value, and position
         distribution as normalized JSON.
-
-        Price: $0.0144 per request plus $0.00015 per result (maximum $0.1584).
 
         Example:
             res = client.seo.top_pages(limit=10, target="ahrefs.com")
@@ -4293,8 +4262,6 @@ class AsyncSeoNamespace:
         each with backlink and referring domain counts, authority rank, and spam
         score as normalized JSON.
 
-        Price: $0.0288 per request plus $0.00005 per result (maximum $0.0768).
-
         Example:
             res = client.seo.backlink_anchors(limit=10, target="ahrefs.com")
         """
@@ -4313,8 +4280,6 @@ class AsyncSeoNamespace:
 
         Find the domains that share the most backlinks with a domain or URL, each
         with its authority rank and shared backlink count as normalized JSON.
-
-        Price: $0.0288 per request plus $0.00005 per result (maximum $0.0768).
 
         Example:
             res = client.seo.backlink_competitors(limit=10, target="ahrefs.com")
@@ -4336,8 +4301,6 @@ class AsyncSeoNamespace:
         anchor text, dofollow flag, authority rank, spam score, and first and last
         seen dates as normalized JSON.
 
-        Price: $0.0288 per request plus $0.00005 per result (maximum $0.0768).
-
         Example:
             res = client.seo.backlinks(limit=10, target="ahrefs.com")
         """
@@ -4358,8 +4321,6 @@ class AsyncSeoNamespace:
         referring domains, authority rank, spam score, and broken links as
         normalized JSON.
 
-        Price: $0.02885 per request plus $0 per result (maximum $0.02885).
-
         Example:
             res = client.seo.backlinks_summary(target="ahrefs.com")
         """
@@ -4379,8 +4340,6 @@ class AsyncSeoNamespace:
         Get AnyAPI SEO competitor domains for a target domain with shared keyword
         counts and organic metrics as normalized JSON.
 
-        Price: $0.02864 per request plus $0.00016 per result (maximum $0.18864).
-
         Example:
             res = client.seo.competitors_domain(language="en", limit=10, location=2840, target="github.com")
         """
@@ -4399,8 +4358,6 @@ class AsyncSeoNamespace:
 
         Get AnyAPI SEO keyword overlap for two domains with each domain's rankings,
         URLs, volume, CPC, and difficulty as normalized JSON.
-
-        Price: $0.02864 per request plus $0.00016 per result (maximum $0.18864).
 
         Example:
             res = client.seo.domain_intersection(language="en", limit=10, location=2840, target1="github.com", target2="gitlab.com")
@@ -4422,8 +4379,6 @@ class AsyncSeoNamespace:
         backlinks, referring domains) and on-page data (title, headings, word count,
         status, technologies) as normalized JSON.
 
-        Price: $0.0288 per request plus $0.00005 per result (maximum $0.0768).
-
         Example:
             res = client.seo.domain_pages(limit=10, target="ahrefs.com")
         """
@@ -4442,8 +4397,6 @@ class AsyncSeoNamespace:
 
         Get AnyAPI SEO domain ranking, organic traffic, and paid traffic metrics as
         normalized JSON.
-
-        Price: $0.01455 per request plus $0 per result (maximum $0.01455).
 
         Example:
             res = client.seo.domain_rank_overview(language="en", location=2840, target="ahrefs.com")
@@ -4464,8 +4417,6 @@ class AsyncSeoNamespace:
         Detect the technology stack a website runs: CMS, analytics, marketing,
         hosting, and security, plus contacts and social profiles as normalized JSON.
 
-        Price: $0.0144 per request.
-
         Example:
             res = client.seo.domain_technologies(domain="hubspot.com")
         """
@@ -4484,8 +4435,6 @@ class AsyncSeoNamespace:
 
         Find websites running a given technology, category, or on-page term: domain,
         rank, detected stack, contacts, and social profiles as normalized JSON.
-
-        Price: $0.01464 per request plus $0.0012 per result (maximum $0.13464).
 
         Example:
             res = client.seo.domains_by_technology(keyword="highlevel", limit=10, orderBy="rank_desc")
@@ -4529,8 +4478,6 @@ class AsyncSeoNamespace:
         Get AnyAPI SEO keyword difficulty scores for one or more keywords as
         normalized JSON.
 
-        Price: $0.01438 per request plus $0.00016 per keyword (maximum $0.17438).
-
         Example:
             res = client.seo.keyword_difficulty(keywords=["seo tools"], language="en", location=2840)
         """
@@ -4554,8 +4501,6 @@ class AsyncSeoNamespace:
         seo.keyword_suggestions with exactMatch set to true; for Google's related
         searches use seo.related_keywords.
 
-        Price: $0.01496 per request plus $0.00016 per result (maximum $0.17496).
-
         Example:
             res = client.seo.keyword_ideas(keywords=["project management software"], language="en", limit=5, location=2840)
         """
@@ -4574,8 +4519,6 @@ class AsyncSeoNamespace:
 
         Get AnyAPI SEO keyword metrics including search volume, CPC, competition,
         difficulty, and search intent as normalized JSON.
-
-        Price: $0.01438 per request plus $0.00016 per keyword (maximum $0.12638).
 
         Example:
             res = client.seo.keyword_overview(keywords=["project management software"], language="en", location=2840)
@@ -4596,8 +4539,6 @@ class AsyncSeoNamespace:
         Find AnyAPI SEO keyword suggestions from a seed term with volume, CPC,
         competition, difficulty, and intent as normalized JSON.
 
-        Price: $0.01496 per request plus $0.00016 per result (maximum $0.17496).
-
         Example:
             res = client.seo.keyword_suggestions(keyword="project management software", language="en", limit=5, location=2840)
         """
@@ -4614,11 +4555,10 @@ class AsyncSeoNamespace:
     ) -> RunResult[SeoLlmMentionsData]:
         """SEO LLM Mentions
 
-        Find AI answers that mention a domain or keyword, from Google AI Overviews
-        or ChatGPT, each with the question asked, the answer, its cited sources, and
-        AI search volume as normalized JSON.
-
-        Price: $0.12 per request plus $0.0012 per result (maximum $1.32).
+        Find AI answers that mention a domain or keyword, or cite a page or a whole
+        site section, from Google AI Overviews or ChatGPT, each with the question
+        asked, the answer, its cited sources, and AI search volume as normalized
+        JSON.
 
         Example:
             res = client.seo.llm_mentions(domain="ahrefs.com", limit=5, platform="google")
@@ -4636,11 +4576,9 @@ class AsyncSeoNamespace:
     ) -> RunResult[SeoLlmTopBrandsData]:
         """SEO LLM Top Brands
 
-        Rank the brands ChatGPT names most often in answers about a keyword or
-        domain, each with mention count, AI search volume, and the sources and
-        categories behind them as normalized JSON.
-
-        Price: $0.12 per request plus $0.0012 per result (maximum $1.32).
+        Rank the brands ChatGPT names most often in answers about a keyword, a
+        domain, a page, or a whole site section, each with mention count, AI search
+        volume, and the sources and categories behind them as normalized JSON.
 
         Example:
             res = client.seo.llm_top_brands(keyword="seo tools", limit=5)
@@ -4659,10 +4597,9 @@ class AsyncSeoNamespace:
         """SEO LLM Top Domains
 
         Rank the domains Google AI Overviews and ChatGPT cite most often in answers
-        about a keyword or domain, each with mention count, AI search volume, and
-        breakdowns by platform, location, and co-cited sources as normalized JSON.
-
-        Price: $0.12 per request plus $0.0012 per result (maximum $1.32).
+        about a keyword, a domain, a page, or a whole site section, each with
+        mention count, AI search volume, and breakdowns by platform, location, and
+        co-cited sources as normalized JSON.
 
         Example:
             res = client.seo.llm_top_domains(keyword="seo tools", limit=5)
@@ -4681,10 +4618,9 @@ class AsyncSeoNamespace:
         """SEO LLM Top Pages
 
         Rank the pages Google AI Overviews and ChatGPT cite most often in answers
-        about a keyword or domain, each with mention count, AI search volume, and
-        breakdowns by platform, location, and co-cited sources as normalized JSON.
-
-        Price: $0.12 per request plus $0.0012 per result (maximum $1.32).
+        about a keyword, a domain, a page, or a whole site section, each with
+        mention count, AI search volume, and breakdowns by platform, location, and
+        co-cited sources as normalized JSON.
 
         Example:
             res = client.seo.llm_top_pages(keyword="seo tools", limit=5)
@@ -4708,8 +4644,6 @@ class AsyncSeoNamespace:
         phone, website, booking link, and Google listing ids. Sponsored listings are
         left out. For the full Google Maps results list, use maps.search.
 
-        Price: $0.0024 per request plus $0 per result (maximum $0.0024).
-
         Example:
             res = client.seo.local_pack(keyword="coffee shop", language="en", location="New York,New York,United States")
         """
@@ -4730,8 +4664,6 @@ class AsyncSeoNamespace:
         estimates, volume, CPC, difficulty, and intent as normalized JSON. One call
         returns up to 1,000 keywords; use offset to page further.
 
-        Price: $0.01496 per request plus $0.00016 per result (maximum $0.17496).
-
         Example:
             res = client.seo.ranked_keywords(language="en", limit=10, location=2840, target="github.com")
         """
@@ -4750,8 +4682,6 @@ class AsyncSeoNamespace:
 
         Get AnyAPI SEO referring domains for a domain or URL, each with its backlink
         count, authority rank, spam score, and first seen date as normalized JSON.
-
-        Price: $0.0288 per request plus $0.00005 per result (maximum $0.0768).
 
         Example:
             res = client.seo.referring_domains(limit=10, target="ahrefs.com")
@@ -4772,8 +4702,6 @@ class AsyncSeoNamespace:
         Find AnyAPI SEO related keywords from a seed term with volume, CPC,
         competition, difficulty, and intent as normalized JSON.
 
-        Price: $0.01496 per request plus $0.00016 per result (maximum $0.17496).
-
         Example:
             res = client.seo.related_keywords(keyword="project management software", language="en", limit=5, location=2840)
         """
@@ -4791,8 +4719,6 @@ class AsyncSeoNamespace:
         """SEO Search Intent
 
         Classify AnyAPI SEO keyword search intent as normalized JSON.
-
-        Price: $0.01438 per request plus $0.00016 per keyword (maximum $0.17438).
 
         Example:
             res = client.seo.search_intent(keywords=["seo tools"], language="en")
@@ -4813,8 +4739,6 @@ class AsyncSeoNamespace:
         Get AnyAPI SEO keyword search volume, CPC, competition, bid estimates, and
         monthly history as normalized JSON.
 
-        Price: $0.108 per request plus $0 per result (maximum $0.108).
-
         Example:
             res = client.seo.search_volume(keywords=["seo tools"], language="en", location=2840)
         """
@@ -4834,8 +4758,6 @@ class AsyncSeoNamespace:
         Get AnyAPI SEO top pages of a domain by organic search, each with ranking
         keyword counts, estimated traffic and its ad value, and position
         distribution as normalized JSON.
-
-        Price: $0.0144 per request plus $0.00015 per result (maximum $0.1584).
 
         Example:
             res = client.seo.top_pages(limit=10, target="ahrefs.com")

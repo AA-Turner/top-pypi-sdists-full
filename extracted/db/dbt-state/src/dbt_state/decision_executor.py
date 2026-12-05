@@ -6,6 +6,9 @@ from time import perf_counter
 
 import humanize
 from dbt.adapters.base.relation import RelationType
+from dbt.artifacts.resources.v1.config import TestConfig
+from dbt.artifacts.resources.v1.model import ModelConfig
+from dbt.artifacts.resources.v1.snapshot import SnapshotConfig
 from dbt.contracts.graph.nodes import ModelNode
 from dbt.contracts.results import RunResult, RunStatus
 from query_cache_common.constants import NO_OP_STATUS
@@ -19,19 +22,6 @@ from sqlglot import exp
 
 from dbt_state import events
 from dbt_state.submitter import CacheBypassedResponse
-
-try:
-    from dbt.artifacts.resources.v1.config import TestConfig
-    from dbt.artifacts.resources.v1.model import ModelConfig
-    from dbt.artifacts.resources.v1.snapshot import SnapshotConfig
-except ImportError:
-    from dbt.contracts.graph.model_config import (  # type: ignore[no-redef]
-        NodeConfig as ModelConfig,
-    )
-    from dbt.contracts.graph.model_config import (
-        SnapshotConfig,
-        TestConfig,
-    )
 
 # Feature-detect RunStatus.Reused. Older dbt versions do not define it.
 _RUN_STATUS_REUSED = getattr(RunStatus, "Reused", None)

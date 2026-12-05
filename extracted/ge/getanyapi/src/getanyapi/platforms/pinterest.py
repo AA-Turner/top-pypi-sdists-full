@@ -215,8 +215,6 @@ class PinterestNamespace:
         their follower count, and the board it was saved to, as normalized JSON. A
         pin that does not exist is not charged.
 
-        Price: $0.00085 per request.
-
         Example:
             res = client.pinterest.pin(url="https://www.pinterest.com/pin/101049585382283341/")
         """
@@ -235,8 +233,6 @@ class PinterestNamespace:
 
         Search Pinterest by keyword and get pin results with titles, images, and
         links.
-
-        Price: $0.00079 per request.
 
         Example:
             res = client.pinterest.search(limit=3, query="home decor")
@@ -289,8 +285,6 @@ class AsyncPinterestNamespace:
         their follower count, and the board it was saved to, as normalized JSON. A
         pin that does not exist is not charged.
 
-        Price: $0.00085 per request.
-
         Example:
             res = client.pinterest.pin(url="https://www.pinterest.com/pin/101049585382283341/")
         """
@@ -309,8 +303,6 @@ class AsyncPinterestNamespace:
 
         Search Pinterest by keyword and get pin results with titles, images, and
         links.
-
-        Price: $0.00079 per request.
 
         Example:
             res = client.pinterest.search(limit=3, query="home decor")

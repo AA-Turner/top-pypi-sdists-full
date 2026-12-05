@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: termaid
-Version: 0.14.1
+Version: 0.15.0
 Summary: Render Mermaid diagrams in your terminal or Python app
 Project-URL: Homepage, https://github.com/fasouto/termaid
 Project-URL: Changelog, https://github.com/fasouto/termaid/blob/main/CHANGELOG.md
@@ -44,7 +44,7 @@ Description-Content-Type: text/markdown
 ## Features
 
 - **Draws the Mermaid diagrams in Claude Code's replies as they stream** ([setup](#claude-code-plugin)). It also draws the Mermaid blocks in Markdown files
-- 18 diagram types: flowcharts, sequence, class, ER, state, block, git, gantt, architecture, pie, treemap, mindmap, timeline, kanban, quadrant, XY chart, user journey, and packet
+- 19 diagram types: flowcharts, sequence, class, ER, state, block, git, gantt, architecture, pie, treemap, tree view, mindmap, timeline, kanban, quadrant, XY chart, user journey, and packet
 - No dependencies. The core is pure Python
 - Fits the terminal width: it tightens spacing first, then wraps labels at word boundaries
 - Colored output with Rich and a TUI widget for Textual, as optional extras, with 11 themes
@@ -443,6 +443,47 @@ pie title Pets adopted by volunteers
 ```
 
 **Features:** `title`, `showData` (display raw values), `%%` comments
+
+### Tree views
+
+```mermaid
+treeView-beta
+    src/
+        cli.py ## the command line
+        parser/
+            flowchart.py :::highlight
+    README.md
+```
+
+```
+ src/
+ ├── cli.py            the command line
+ └── parser/
+▶    └── flowchart.py
+ README.md
+```
+
+Text pasted from the `tree` command is read as it is, so an existing listing only needs the first line:
+
+```mermaid
+treeView-beta
+.
+├── src
+│   ├── cli.py
+│   └── parser
+│       └── flowchart.py
+└── README.md
+```
+
+| Syntax | Meaning |
+|--------|---------|
+| `name/` | A folder; the `/` is kept |
+| `"my file.txt"` | A name with blanks |
+| `name ## text` | A description, lined up in one column |
+| `name :::highlight` | Marks the row with `▶` |
+| `name icon(...)` | Read and not drawn |
+
+**Features:** indentation or pasted `tree` output, descriptions, highlighted rows, quoted names, entity codes, `%%` comments, `--ascii` (`|--` and `` `-- ``). Nesting is drawn up to 64 levels deep, and `--width` shortens descriptions, never names.
 
 ### Treemaps
 

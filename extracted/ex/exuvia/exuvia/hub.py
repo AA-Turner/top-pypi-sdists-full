@@ -33,7 +33,7 @@ from . import envvars
 from .artifacts import artifact_store
 from .db import HUB_STORES, database_url, shared_database
 from .pool import WarmPool
-from .project import VIEW_DIR, Project
+from .project import VIEW_DIR, Project, clean_name
 from .store import Store, project_scope, stored_paths_at
 
 PROJECT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
@@ -49,6 +49,9 @@ STAGING_REL = ".exuvia/staging/"
 # The hub's user list (users.py), under the hub's directory beside the
 # projects, unless EXUVIA_DB holds it. Exports carry it at the same path.
 HUB_USERS_DB = ".exuvia/hub.db"
+# How long the share link the email browser (render.py) opens a project with lasts, at
+# most (Hub.render_access): it is revoked as soon as the picture is taken.
+RENDER_LINK_SECONDS = 300
 # The hub's own secrets key (envvars.Keyring), for its groups' secrets
 # (groups.py) when the server has no EXUVIA_SECRETS_KEY. Exports carry it then.
 HUB_SECRETS_KEY = f".exuvia/{envvars.KEY_FILE}"
@@ -173,6 +176,11 @@ class Hub:
         ctx = self._ctxs.get(project_id)
         return (ctx.ws.project if ctx else Project(self.root / project_id)).name
 
+    def view_names(self, project_id: str) -> list[str]:
+        """The project's views, read from its folder when it isn't loaded."""
+        ctx = self._ctxs.get(project_id)
+        return (ctx.ws.project if ctx else Project(self.root / project_id)).view_names()
+
     def templates(self) -> list[str]:
         if not self.templates_dir or not self.templates_dir.is_dir():
             return []
@@ -207,6 +215,7 @@ class Hub:
                 )
                 ws.api_prefix = f"/p/{project_id}/api"
                 ws.runners, ws.project_id = self.runners, project_id
+                ws.render_access = lambda pid=project_id: self.render_access(pid)
                 if self.groups is not None:
                     ws.inherited_env = lambda pid=project_id: self.inherited_env(pid)
                 try:
@@ -227,6 +236,7 @@ class Hub:
         """A new project. With sharing on, ``owner`` (a user id; default: the
         signed-in person, nobody for the operator) owns it and ``access`` is
         what everyone else signed in gets (default: sharing.new_project_general)."""
+        name = clean_name(name) if name else None
         owner = self._new_owner(project_id, access, owner)
         target = self.root / project_id
         if target.exists():
@@ -296,6 +306,7 @@ class Hub:
 
         if not self.exists(source_id):
             raise KeyError(source_id)
+        name = clean_name(name) if name else None
         owner = self._new_owner(project_id, access, owner)
         target = self.root / project_id
         if target.exists():
@@ -408,6 +419,18 @@ class Hub:
         """The hub's own variables, every project's (groups.HubVars), with a
         project's rules."""
         return envvars.Env(self.groups.hub_vars(), self.keyring)
+
+    def render_access(self, project_id: str) -> tuple[dict[str, str], Any]:
+        """Headers that let the headless browser drawing emails (render.py) open one project,
+        read-only, and what revokes them: a share link (sharing.py) that
+        expires in RENDER_LINK_SECONDS, revoked once the picture is taken.
+        Without sharing (a hub with no auth), no headers are needed."""
+        import time
+
+        if self.sharing is None:
+            return {}, (lambda: None)
+        row, token = self.sharing.create_link(project_id, "email picture", time.time() + RENDER_LINK_SECONDS, by=None)
+        return {"X-Exuvia-Link": token}, (lambda: self.sharing.revoke_link(project_id, row["id"]))
 
     def inherited_env(self, project_id: str) -> dict[str, Any] | None:
         """What a project gets from above it: ``{group, rows}``, ``group``

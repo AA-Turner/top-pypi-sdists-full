@@ -884,9 +884,16 @@ def test_flush_guard_holds_the_accumulator_on_flat_attention():
     # floor) land on the kernel's integer grid only when they round the way the
     # kernel does, and the GPU's do not on every architecture (sm_86 differs
     # from the kernel by 0.65% here while the kernel matches the CPU exactly).
-    emu = _emulate(
-        q.cpu(), kv_cache.cpu(), block_table.cpu(), seq_lens.cpu(), cu_q.cpu(), H_kv, cent.cpu()
-    ).to(device)
+    # The emulation multiplies thousands of tiny tiles. Starting the host's
+    # entire thread pool for each can exhaust the worker's ten-minute budget.
+    previous_threads = torch.get_num_threads()
+    torch.set_num_threads(1)
+    try:
+        emu = _emulate(
+            q.cpu(), kv_cache.cpu(), block_table.cpu(), seq_lens.cpu(), cu_q.cpu(), H_kv, cent.cpu()
+        ).to(device)
+    finally:
+        torch.set_num_threads(previous_threads)
     ((_, rel),) = _per_seq(emu, new, cu_q)
     ((cos_r, rel_r),) = _per_seq(ref, new, cu_q)
     print(

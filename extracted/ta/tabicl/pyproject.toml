@@ -34,7 +34,12 @@ dependencies = [
     "psutil",  # used for memory calculation at inference
     "tqdm>=4.64.0",
     "huggingface-hub",
+    "tokenizers>=0.20" # only to prevent uv solver bugged backtracking
 ]
+
+[project.urls]
+Documentation = "https://tabicl.readthedocs.io/en/latest/"
+Repository = "https://github.com/soda-inria/tabicl"
 
 [project.optional-dependencies]
 doc = [
@@ -50,7 +55,7 @@ doc = [
   "shapiq>=1.0",
   "numba",  # Add it here to facilitate the life of the installer
 ]
-forecast = [                                                                                                                                                                                                        
+forecast = [
     "pandas>=2.1.2",
     "statsmodels>=0.14.5",  # seasonal detection
     "matplotlib>=3.10.3",  # plotting
@@ -72,6 +77,7 @@ finetune = [
 ]
 test = [
     "pandas",
+    "pyarrow",  # parquet fixtures in prediction-consistency tests
     "pytest",
 ]
 all = [

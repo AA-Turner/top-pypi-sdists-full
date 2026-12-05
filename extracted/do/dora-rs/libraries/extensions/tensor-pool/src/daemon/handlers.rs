@@ -136,6 +136,7 @@ impl PoolState {
                 direct,
                 data_port,
                 data_addr,
+                data_auth,
                 ..
             } => {
                 // Complete a synchronous cross-machine register: hand the
@@ -145,7 +146,13 @@ impl PoolState {
                     .unwrap_or_else(|e| e.into_inner())
                     .remove(&(dataflow_id, shared_memory_id))
                 {
-                    let _ = tx.send((ok, direct, data_port, data_addr));
+                    let _ = tx.send(RegisterAckReply {
+                        ok,
+                        direct,
+                        data_port,
+                        data_addr,
+                        data_auth,
+                    });
                 }
                 Ok(())
             }
@@ -352,6 +359,7 @@ impl PoolState {
                             error,
                             data_port,
                             data_addr,
+                            data_auth: data_listener_requires_token(),
                         },
                         shm_provider.as_deref(),
                     )
@@ -363,8 +371,15 @@ impl PoolState {
                 Ok(())
             }
             PeerMessage::Free { shared_memory_id } => {
-                self.tensor_pool
-                    .unregister_cross_pool(&dataflow_id.to_string(), &shared_memory_id);
+                // Unlinks only a mirror this daemon recorded creating: on
+                // the origin, or for a pool that was never cross-machine
+                // here, the id's derived name may be a live local segment
+                // (#4241).
+                let released = release_cross_pool_entry(
+                    &self.tensor_pool,
+                    &dataflow_id.to_string(),
+                    &shared_memory_id,
+                );
                 // The replicated mirror descriptor goes away with the
                 // pool — through the notify path so receiver nodes on
                 // this machine learn via `drain_dropped` and release
@@ -390,15 +405,9 @@ impl PoolState {
                     .lock()
                     .await
                     .remove(&(dataflow_id, shared_memory_id.to_string()));
-                // Same machine-qualified id as `create_cross_pool_shmem`.
-                if !unlink_cross_pool_segment(
-                    svc.machine_id().unwrap_or_default().as_str(),
-                    &dataflow_id.to_string(),
-                    &shared_memory_id,
-                ) {
-                    return Ok(());
+                if released.is_some() {
+                    tracing::info!("memory pool: freed cross-machine pool {shared_memory_id}");
                 }
-                tracing::info!("memory pool: freed cross-machine pool {shared_memory_id}");
                 Ok(())
             }
         }
@@ -542,16 +551,21 @@ impl PoolState {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .insert((dataflow_id, shared_memory_id.clone(), seq), reply_sender);
-                // The seq the pending entry is live under. Starts at `seq`;
-                // a direct-TCP → zenoh failover re-keys the entry to a fresh
-                // `relay_seq` below and advances this to match, so the
-                // safety-net timeout removes the entry under whatever seq is
-                // actually live. Keying the timeout to the pre-failover seq
-                // (as it did) makes it a no-op after a re-key, leaving the
-                // node's write blocked forever (#3193).
-                let effective_seq = Arc::new(std::sync::atomic::AtomicU64::new(seq));
-                let timeout_seq = effective_seq.clone();
-                let timeout_pool = shared_memory_id.clone();
+                // Safety net: if the ack never arrives (peer restart, lost
+                // ack), fail the write rather than hang the node. The direct
+                // attempt must finish within its transfer budget from the
+                // request, and the net fires a margin after that — so a
+                // slow-but-successful direct transfer is never failed while
+                // the mirror commits it (#3688). A relay pushes the net out
+                // and re-arms it (see `CrossWriteNet`).
+                let started = tokio::time::Instant::now();
+                let direct_deadline = started + cross_transfer_budget(size);
+                let net = CrossWriteNet::new(seq, started + cross_write_ack_timeout(size));
+                tokio::spawn(run_cross_write_net(
+                    dataflow_id,
+                    shared_memory_id.clone(),
+                    net.clone(),
+                ));
                 // Direct-TCP data plane: when the register ack reported a
                 // data listener, writes bypass the zenoh relay entirely —
                 // one user-space copy on this side (segment → send
@@ -605,7 +619,7 @@ impl PoolState {
                             return;
                         }
                     };
-                    let mut relay_seq = seq;
+                    let mut direct_failed = false;
                     if let Some(endpoint) = direct_endpoint {
                         match send_cross_data_frame(
                             &cross_data_conns,
@@ -614,6 +628,7 @@ impl PoolState {
                             &shared_memory_id,
                             seq,
                             &tensor_data,
+                            direct_deadline,
                         )
                         .await
                         {
@@ -642,46 +657,43 @@ impl PoolState {
                                          (warned once; recovery will be logged)"
                                     );
                                 }
-                                // The direct attempt for this seq is
-                                // abandoned. On a mid-frame disconnect the
-                                // mirror has already parsed the header and
-                                // publishes ok:false(old seq) the instant
-                                // its read fails — which would win the race
-                                // against the relay's ok:true (published
-                                // only after the re-sent frame is memcpy'd)
-                                // and fail the node's write even though the
-                                // zenoh fallback delivers the frame
-                                // byte-for-byte. Re-key the pending entry to
-                                // a fresh seq for the relay hop so the stale
-                                // ok:false is dropped by the first-wins
-                                // resolver, keep the per-pool counter
-                                // monotonic so the next write cannot collide
-                                // with this re-keyed seq (bot review
-                                // 5307022693), and advance `effective_seq`
-                                // so the safety-net timeout follows it (#3193).
-                                match rekey_cross_write_to_relay(
-                                    dataflow_id,
-                                    &shared_memory_id,
-                                    seq,
-                                    &effective_seq,
-                                ) {
-                                    Some(new_seq) => relay_seq = new_seq,
-                                    // Nothing was pending under `seq`, so this
-                                    // write is already resolved: the mirror's
-                                    // stale ok:false won the race, the safety
-                                    // net fired, or `finish_dataflow` drained
-                                    // it. Falling through would publish the
-                                    // whole payload to the mirror anyway — it
-                                    // would memcpy the frame and advance the
-                                    // seqlock, so a receiver there reads as
-                                    // "stable" a frame this daemon already told
-                                    // the sender had failed, and a full-size WAN
-                                    // transfer burns with nobody awaiting it.
-                                    None => return,
-                                }
+                                direct_failed = true;
                             }
                         }
                     }
+                    // Hand the write to the relay. After a failed direct
+                    // attempt the pending entry moves to a fresh seq, so the
+                    // mirror's stale ok:false for the abandoned direct frame
+                    // cannot fail a write the relay delivers. `None` means the
+                    // write is already resolved (the stale ok:false won, the
+                    // net fired, or `finish_dataflow` drained it): relaying
+                    // would still memcpy the frame on the mirror, so a
+                    // receiver there would read as "stable" a frame the sender
+                    // was told had failed.
+                    // While the frame is handed to zenoh the net waits for a
+                    // relay at half the expected minimum rate; past that it
+                    // only stops a stalled put from blocking the node forever.
+                    let relay_deadline =
+                        tokio::time::Instant::now() + 2 * cross_transfer_budget(size);
+                    let Some(relay_seq) = begin_cross_write_relay(
+                        dataflow_id,
+                        &shared_memory_id,
+                        &net,
+                        direct_failed,
+                        relay_deadline,
+                    ) else {
+                        return;
+                    };
+                    // Re-arm the net once the relayed frame is out,
+                    // however the publish ends. Declared before `message`, so
+                    // the frame is freed first.
+                    struct RearmNet(Arc<CrossWriteNet>);
+                    impl Drop for RearmNet {
+                        fn drop(&mut self) {
+                            self.0.arm(tokio::time::Instant::now() + CROSS_ACK_MARGIN);
+                        }
+                    }
+                    let _rearm = RearmNet(net);
                     let message = PeerMessage::Write {
                         shared_memory_id: shared_memory_id.clone(),
                         tensor_data,
@@ -711,16 +723,6 @@ impl PoolState {
                             ))));
                         }
                     }
-                });
-                // Safety net: if the ack never arrives (peer restart,
-                // lost ack), fail the write rather than hang the node.
-                // `fire_cross_write_timeout` reads the effective seq itself,
-                // under the pending-map guard, so the removal follows any
-                // direct-TCP → relay re-key that happened meanwhile — including
-                // one that lands while this task is waking up (#3193).
-                tokio::spawn(async move {
-                    tokio::time::sleep(CROSS_WRITE_ACK_TIMEOUT).await;
-                    fire_cross_write_timeout(dataflow_id, &timeout_pool, &timeout_seq);
                 });
             }
             NodeRequest::RegisterCrossMachine {
@@ -905,24 +907,23 @@ impl PoolState {
                             )
                             .await
                             {
-                                Ok(Ok((true, ack_direct, ack_data_port, ack_data_addr))) => {
+                                Ok(Ok(ack)) if ack.ok => {
                                     // Direct-TCP data plane: remember the
                                     // mirror's data listener so per-frame
-                                    // writes bypass the zenoh relay. The
-                                    // explicitly advertised address wins —
-                                    // the coordinator-derived one
-                                    // (`peer_addr.ip()`, the mirror daemon's
-                                    // WS source address) is the wrong dial
-                                    // target under NAT / multi-homed /
-                                    // same-host coordinator deployment.
-                                    let endpoint = ack_data_addr.or_else(|| {
-                                        ack_data_port.map(|data_port| {
-                                            std::net::SocketAddr::new(
-                                                peer_addr.ip(),
-                                                data_port,
-                                            )
-                                        })
-                                    });
+                                    // writes bypass the zenoh relay.
+                                    let endpoint = ack
+                                        .direct_endpoint(
+                                            peer_addr.ip(),
+                                            cross_data_auth_token().is_some(),
+                                        )
+                                        .unwrap_or_else(|e| {
+                                            tracing::warn!(
+                                                "memory pool: pool {shared_memory_id} on \
+                                                 machine \"{machine_id}\": {e}; writes go \
+                                                 over the zenoh relay"
+                                            );
+                                            None
+                                        });
                                     if let Some(endpoint) = endpoint {
                                         cross_data_endpoints
                                             .lock()
@@ -980,10 +981,10 @@ impl PoolState {
                                         );
                                     });
                                     reply = Ok(());
-                                    direct = ack_direct;
+                                    direct = ack.direct;
                                     break;
                                 }
-                                Ok(Ok((false, _, _, _))) => {
+                                Ok(Ok(_)) => {
                                     reply = Err(format!(
                                         r#"machine "{machine_id}" resolved but remote pool creation failed: remote returned ok=false; cross-machine memory pool not created"#
                                     ));
@@ -1030,19 +1031,19 @@ impl PoolState {
             }
             NodeRequest::Free { shared_memory_id } => {
                 // Drop the cross_pools entry and, when the pool was
-                // cross-machine, publish the targeted `PeerMessage::Free` and unlink
-                // this machine's mirror.
-                let peer = self
-                    .tensor_pool
-                    .unregister_cross_pool(&dataflow_id.to_string(), &shared_memory_id)
-                    .map(|entry| entry.peer_machine);
-                if let Some(peer) = &peer {
-                    release_cross_pool(
+                // cross-machine, unlink the mirror this machine recorded
+                // (if it is the mirror side) and publish the targeted
+                // `PeerMessage::Free` to the pool's other machine.
+                if let Some(entry) = release_cross_pool_entry(
+                    &self.tensor_pool,
+                    &dataflow_id.to_string(),
+                    &shared_memory_id,
+                ) {
+                    publish_cross_pool_free(
                         &svc.zenoh_session(),
                         &svc.clock(),
                         &dataflow_id,
-                        svc.machine_id().unwrap_or_default().as_str(),
-                        peer,
+                        &entry.peer_machine,
                         &shared_memory_id,
                         self.shm_provider.as_deref(),
                     )
@@ -1053,8 +1054,8 @@ impl PoolState {
                 // resolves the segment). Remove it here — and let
                 // `free_tensor_pool` unlink the *actual* sender segment
                 // (the metadata's `shared_memory_name` is the real
-                // `name=`, which the derived-name unlink in
-                // `release_cross_pool` misses, leaving the /dev/shm
+                // `name=`, which the mirror-only unlink in
+                // `release_cross_pool_entry` leaves alone, leaving the /dev/shm
                 // object behind). Not-found (local pools, auto-named
                 // cross-machine pools) is fine — the table is only
                 // populated on the explicit-name path (何勇 review
@@ -1126,17 +1127,10 @@ impl PoolState {
         let shm_provider = self.shm_provider.clone();
         // Auth is read per connection (env lookup), so the daemon needs no
         // state here beyond the option the handshake checks.
-        tokio::spawn(async move {
-            loop {
-                let Ok((stream, peer)) = listener.accept().await else {
-                    // Transient errors (ECONNABORTED) are fine to retry
-                    // immediately, but a persistent one (e.g. EMFILE/ENFILE
-                    // fd exhaustion) would otherwise spin at 100% CPU —
-                    // bound the retry with a short sleep.
-                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-                    continue;
-                };
-                tracing::debug!("memory pool: direct-TCP data connection from {peer}");
+        tokio::spawn(accept_cross_data_connections(
+            listener,
+            cross_data_max_connections(),
+            move |mut stream, peer, slot| {
                 let (tensor_pool, machine_id, session, clock, shm_provider) = (
                     tensor_pool.clone(),
                     machine_id.clone(),
@@ -1144,19 +1138,25 @@ impl PoolState {
                     clock.clone(),
                     shm_provider.clone(),
                 );
-                tokio::spawn(async move {
-                    let mut stream = stream;
-                    // Auth handshake first, once per connection: a peer
-                    // without the shared token is dropped before any frame
-                    // can touch a mirror segment. Only when the daemon
-                    // itself has a token configured (a token-less daemon
-                    // accepts token-less peers — the handshake is a
-                    // configured-deployment option, both ends set it or
-                    // neither does).
-                    if let Err(e) = cross_data_auth_gate(&mut stream).await {
-                        tracing::warn!("memory pool: direct-TCP auth rejected for {peer}: {e}");
-                        return;
-                    }
+                async move {
+                    // Held until the connection is done: it is what counts
+                    // the connection towards the listener's cap.
+                    let _permit = match admit_fresh_cross_data_conn(
+                        &mut stream,
+                        CROSS_DATA_FIRST_FRAME_TIMEOUT,
+                        slot,
+                    )
+                    .await
+                    {
+                        Ok(Some(permit)) => permit,
+                        Ok(None) => return,
+                        Err(e) => {
+                            tracing::warn!(
+                                "memory pool: direct-TCP connection from {peer} dropped: {e}"
+                            );
+                            return;
+                        }
+                    };
                     loop {
                         match serve_cross_data_frame(
                             &tensor_pool,
@@ -1178,9 +1178,9 @@ impl PoolState {
                             }
                         }
                     }
-                });
-            }
-        });
+                }
+            },
+        ));
     }
 
     /// Subscribe to this dataflow's extension topic for the cross-machine
@@ -1282,7 +1282,7 @@ impl PoolState {
         }
         // Fail any cross-machine write replies still pending for this
         // dataflow. Without it a node whose write was in flight at finish
-        // hangs until the 120s safety-net timeout, and a relay entry orphaned
+        // hangs until the ack-timeout safety net, and a relay entry orphaned
         // by a failover (#3193) would leak for the daemon's lifetime.
         //
         // Must run *before* the `CROSS_WRITE_SEQ` retain below: a spawned

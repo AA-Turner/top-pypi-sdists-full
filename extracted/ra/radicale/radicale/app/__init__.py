@@ -151,6 +151,7 @@ class Application(ApplicationPartDelete, ApplicationPartHead,
         self._limit_content = configuration.get("logging", "limit_content")
         logger.debug("log limit for content: %d", self._limit_content)
         self._auth_delay = configuration.get("auth", "delay")
+        logger.info("auth.delay: %f seconds", self._auth_delay)
         self._auth_type = configuration.get("auth", "type")
         self._web_type = configuration.get("web", "type")
         self._internal_server = configuration.get("server", "_internal_server")
@@ -410,7 +411,7 @@ class Application(ApplicationPartDelete, ApplicationPartHead,
             logger_method = logger.info  # default
             if status == 401 or status == 404 or status == 412 or status == 409 or request_method in ["PROPPATCH", "MKCALENDAR", "MKCOL"]:
                 logger_method = logger.notice
-            elif status >= 500 and status < 500:
+            elif status >= 400 and status < 500:
                 logger_method = logger.error
             elif status >= 500:
                 logger_method = logger.critical
@@ -573,6 +574,12 @@ class Application(ApplicationPartDelete, ApplicationPartHead,
                 user = ""
             else:
                 (user, user_groups, info) = self._auth.login(login, password, context)
+                if (len(user) > 0) and (user != login):
+                    # re-check from authentication system returned user
+                    if not app_base._check_user_format(self._storage, user, self._validate_user_value, self._urldecode_username):
+                        info = "returned username %r from authentication backend not compliant to %r" % (user, self._validate_user_value)
+                        user = ""
+
         request_info: dict = {
                               "method": request_method,
                               "login": login, # not 'user' in this step
@@ -660,7 +667,14 @@ class Application(ApplicationPartDelete, ApplicationPartHead,
 
         if self._internal_server:
             # Verify content length
-            content_length = int(environ.get("CONTENT_LENGTH") or 0)
+            try:
+                content_length = int(environ.get("CONTENT_LENGTH") or 0)
+            except ValueError:
+                content_length = -1
+            if content_length < 0:
+                logger.info("Invalid request body length: %r",
+                            environ.get("CONTENT_LENGTH"))
+                return response(*httputils.BAD_REQUEST)
             if content_length:
                 if (self._max_content_length > 0 and
                         content_length > self._max_content_length):
@@ -715,7 +729,14 @@ class Application(ApplicationPartDelete, ApplicationPartHead,
                 else:
                     logger.notice("Access to %r denied for %s", path, repr(user) if user else "anonymous user")
         else:
-            status, headers, answer, xml_request = httputils.NOT_ALLOWED
+            if info and "/error:temp" in info:
+                # flag from radicale/auth/__init__.py
+                status, headers, answer, xml_request = httputils.SERVICE_UNAVAILABLE
+            elif info and "/error:perm" in info:
+                # flag from radicale/auth/__init__.py
+                status, headers, answer, xml_request = httputils.INTERNAL_SERVER_ERROR
+            else:
+                status, headers, answer, xml_request = httputils.NOT_ALLOWED
 
         if ((status, headers, answer, xml_request) == httputils.NOT_ALLOWED and not user and
                 not path.startswith("/.token") and

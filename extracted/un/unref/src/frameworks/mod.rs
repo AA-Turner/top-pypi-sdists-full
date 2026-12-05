@@ -16,12 +16,15 @@ mod alembic;
 mod celery;
 mod click;
 mod dataclasses;
+mod decorators;
 mod django;
 mod fastapi;
 mod flask;
 mod flask_restful;
+mod members;
 mod pydantic;
 mod pytest;
+mod registries;
 mod rest_framework;
 mod sphinx;
 mod sqlalchemy;
@@ -29,11 +32,12 @@ mod stdlib;
 mod strawberry;
 mod typer;
 mod unittest;
+mod zope_interface;
 
 use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::classes::ClassHierarchy;
 use crate::definitions::{Definition, Kind};
@@ -41,6 +45,9 @@ use crate::models::Framework;
 use crate::modules::ModuleName;
 use crate::references::{Hints, Index, ModulePattern, Owner, References};
 use crate::resolver::Names;
+
+use decorators::{DecoratorIndex, Decorators};
+use members::{MemberIndex, Members};
 
 /// The HTTP methods, which name methods of FastAPI's applications and routers, of Flask's
 /// `MethodView`, and of the resources of Flask-RESTful and Flask-RESTX.
@@ -55,14 +62,14 @@ fn has_any(names: &FxHashSet<String>, wanted: &[&str]) -> bool {
     wanted.iter().any(|name| names.contains(*name))
 }
 
-/// Check whether a set of dotted names has a name in a package whose last part ends with one of the
-/// given ends, such as `rest_framework.fields.CharField` in `rest_framework` for `Field`.
+/// Check whether a set of dotted names has a name in a package that ends with one of the given ends,
+/// such as `rest_framework.fields.CharField` in `rest_framework` for `Field`. An end that starts with
+/// a dot ends the name at a dot, such as `.Column` for `sqlalchemy.schema.Column`.
 fn has_end(names: &FxHashSet<String>, package: &str, ends: &[&str]) -> bool {
     names.iter().any(|name| {
         name.strip_prefix(package)
-            .and_then(|rest| rest.strip_prefix('.'))
-            .and_then(|rest| rest.rsplit('.').next())
-            .is_some_and(|last| ends.iter().any(|end| last.ends_with(end)))
+            .filter(|rest| rest.starts_with('.'))
+            .is_some_and(|rest| ends.iter().any(|end| rest.ends_with(end)))
     })
 }
 
@@ -94,6 +101,11 @@ pub(crate) struct Context<'a> {
     /// The name that each file is also imported by from the project root, if it has one.
     root_names: &'a [Option<String>],
     hierarchy: &'a ClassHierarchy,
+    /// The fixtures of pytest, which are found once, when a framework first asks for them.
+    fixtures: OnceCell<pytest::Fixtures>,
+    /// The functions at the top level that return or yield the result of a call, which are found
+    /// once, when a framework first asks for them.
+    returning_functions: OnceCell<FxHashMap<String, (usize, Index)>>,
 }
 
 /// The rules of one framework.
@@ -127,7 +139,19 @@ trait Rules {
     /// Learn what needs every definition of the project to have been seen.
     fn finish(&mut self, _context: &Context) {}
 
-    /// Check whether the framework finds, calls or reads a definition of a module by itself.
+    /// Get the members of the subclasses of some classes that the framework reads or calls by their
+    /// names.
+    fn members(&self) -> &'static [Members] {
+        &[]
+    }
+
+    /// Get the decorators that register what they decorate with the framework.
+    fn decorators(&self) -> &'static [Decorators] {
+        &[]
+    }
+
+    /// Check whether the framework finds, calls or reads a definition of a module by itself, besides
+    /// the members that `members` gives and what the decorators that `decorators` gives register.
     fn uses(&self, context: &Context, definition: &Definition, module: usize) -> bool;
 
     /// Get the TypedDicts that the framework reads whole, as validating or serializing them does, each
@@ -157,6 +181,7 @@ fn make(framework: Framework, context: &Context, settings: &Settings) -> Box<dyn
         Framework::Click => Box::new(click::Click::new(context, settings)),
         Framework::Typer => Box::new(typer::Typer::new(context, settings)),
         Framework::Strawberry => Box::new(strawberry::Strawberry::new(context, settings)),
+        Framework::ZopeInterface => Box::new(zope_interface::ZopeInterface::new(context, settings)),
     }
 }
 
@@ -180,6 +205,10 @@ pub(crate) struct FrameworkRules<'a> {
     context: Context<'a>,
     /// The rules of each framework that applies, in the order of `Framework::ALL`.
     rules: Vec<Box<dyn Rules>>,
+    /// The members that the frameworks that apply read or call by their names.
+    members: MemberIndex,
+    /// The decorators that register what they decorate with the frameworks that apply.
+    decorators: DecoratorIndex,
 }
 
 impl<'a> FrameworkRules<'a> {
@@ -197,6 +226,8 @@ impl<'a> FrameworkRules<'a> {
             module_names,
             root_names,
             hierarchy,
+            fixtures: OnceCell::new(),
+            returning_functions: OnceCell::new(),
         };
         let mut rules: Vec<Box<dyn Rules>> = Framework::ALL
             .iter()
@@ -232,14 +263,28 @@ impl<'a> FrameworkRules<'a> {
                 framework.finish(&context);
             }
         }
-        Self { context, rules }
+        let mut members = MemberIndex::default();
+        let mut decorators = DecoratorIndex::default();
+        for framework in &rules {
+            members.add(framework.members());
+            decorators.add(framework.decorators());
+        }
+        Self {
+            context,
+            rules,
+            members,
+            decorators,
+        }
     }
 
     /// Check whether a framework finds, calls or reads a definition of a module by itself.
     pub(crate) fn uses(&self, definition: &Definition, module: usize) -> bool {
-        self.rules
-            .iter()
-            .any(|framework| framework.uses(&self.context, definition, module))
+        self.members.uses(&self.context, definition, module)
+            || self.decorators.uses(&self.context, definition, module)
+            || self
+                .rules
+                .iter()
+                .any(|framework| framework.uses(&self.context, definition, module))
     }
 
     /// Get the TypedDicts that the frameworks read whole, as `Rules::typed_dict_reads` gets them.
@@ -251,134 +296,26 @@ impl<'a> FrameworkRules<'a> {
     }
 }
 
-/// The instances of some classes, such as the applications of a web framework.
-#[derive(Clone, Default)]
-struct Instances {
-    /// The variables at the top level of a module, by their dotted names.
-    variables: FxHashSet<String>,
-    /// The local variables of functions, each by its module, its function, and its name.
-    locals: FxHashSet<(usize, Index, String)>,
-}
-
 // The small helpers are inlined, as the rules of each framework call them for each definition of the
 // project.
 impl<'a> Context<'a> {
-    /// Check whether a definition is a function that a decorator of one of the given instances, such
-    /// as the applications of a web framework, registers, with a method of one of the given lists.
-    fn registers(
-        &self,
-        definition: &Definition,
-        module: usize,
-        instances: &Instances,
-        methods: &[&[&str]],
-    ) -> bool {
-        definition.kind.is_function() && self.decorated_by(definition, module, instances, methods)
-    }
-
-    /// Check whether a definition, a function or a class, has a decorator that is a method of one of
-    /// the given instances, with a method of one of the given lists.
-    fn decorated_by(
-        &self,
-        definition: &Definition,
-        module: usize,
-        instances: &Instances,
-        methods: &[&[&str]],
-    ) -> bool {
-        // Check the instance that a decorator is a method of, such as `app` for `app.route`. A method
-        // can be that of an attribute of the instance, such as `cli.command`.
-        let any_instance = |name: &str, check: &dyn Fn(&str) -> bool| {
-            methods
-                .iter()
-                .flat_map(|methods| methods.iter())
-                .filter_map(|method| name.strip_suffix(method)?.strip_suffix('.'))
-                .any(check)
-        };
-        for decorator in &definition.decorators {
-            // A local variable or a parameter of the function that the definition is in hides a name
-            // of the module, so it is looked for as it is written.
-            if let Some(function) = definition.owner
-                && any_instance(decorator, &|instance| {
-                    instances
-                        .locals
-                        .contains(&(module, function, instance.to_string()))
-                })
-            {
-                return true;
-            }
-            // A method of an instance of some module whose name matches a pattern, such as
-            // `module.app.get` after `module = import_module(f"apps.{name}")`.
-            if let Some(function) = definition.owner
-                && let Some((root, rest)) = decorator.split_once('.')
-                && let Some(pattern) = self.files[module]
-                    .hints
-                    .local_patterns
-                    .get(&(function, root.to_string()))
-                && self.pattern_modules(module, pattern).any(|matched| {
-                    any_instance(rest, &|instance| {
-                        instances
-                            .variables
-                            .contains(&self.dotted_name(matched, instance))
-                    })
-                })
-            {
-                return true;
-            }
-            for name in self.hierarchy.resolve(module, decorator).iter() {
-                // An instance of the module itself is left as it is written, and is named by its
-                // module.
-                let registered = any_instance(name, &|instance| {
-                    instances.variables.contains(instance)
-                        || (name == decorator
-                            && instances
-                                .variables
-                                .contains(&self.dotted_name(module, instance)))
-                });
-                if registered {
-                    return true;
-                }
-            }
-        }
-        false
-    }
-
-    /// Get the groups of commands of a CLI, such as Click's: the given groups, with the functions that
-    /// a decorator makes into a group, as `makes_group` tells from the groups found so far, until no
-    /// more are found.
-    fn groups(
-        &self,
-        mut groups: Instances,
-        makes_group: impl Fn(&Definition, usize, &Instances) -> bool,
-    ) -> Instances {
-        loop {
-            let mut found = Instances::default();
-            for (module, file) in self.files.iter().enumerate() {
-                for definition in file.definitions {
-                    if definition.kind != Kind::Function
-                        || !makes_group(definition, module, &groups)
-                    {
-                        continue;
-                    }
-                    let name = definition.name.clone();
-                    match definition.owner {
-                        None => found.variables.insert(self.dotted_name(module, &name)),
-                        Some(function) => found.locals.insert((module, function, name)),
-                    };
-                }
-            }
-            let count = groups.variables.len() + groups.locals.len();
-            groups.variables.extend(found.variables);
-            groups.locals.extend(found.locals);
-            if groups.variables.len() + groups.locals.len() == count {
-                return groups;
-            }
-        }
-    }
-
     /// Get the name in its module of the class that a definition of a module is in.
     #[inline]
     fn class_name(&self, definition: &Definition, module: usize) -> Option<&'a str> {
         let class = definition.class?;
         Some(&self.files[module].definitions[class.get()].qualified_name)
+    }
+
+    /// Get the fixtures of pytest.
+    fn fixtures(&self) -> &pytest::Fixtures {
+        self.fixtures.get_or_init(|| pytest::Fixtures::new(self))
+    }
+
+    /// Get the functions at the top level that return or yield the result of a call, by their
+    /// dotted names, each with its module and its index.
+    fn returning_functions(&self) -> &FxHashMap<String, (usize, Index)> {
+        self.returning_functions
+            .get_or_init(|| registries::returning_functions(self))
     }
 
     /// Get the file of a module.
@@ -484,87 +421,6 @@ impl<'a> Context<'a> {
             .annotation
             .as_ref()
             .is_some_and(|annotation| !self.resolves_to(module, annotation, &CLASS_VARIABLES))
-    }
-
-    /// Find the parameters of the functions of the project that are annotated with one of the given
-    /// classes, or with a subclass of one of them, given by their dotted names.
-    fn annotated_parameters(&self, classes: &[&str]) -> FxHashSet<(usize, Index, String)> {
-        let mut parameters = FxHashSet::default();
-        for (module, file) in self.files.iter().enumerate() {
-            for ((function, name), annotation) in &file.hints.annotated_parameters {
-                if self.hierarchy.resolves_to(module, annotation, classes) {
-                    parameters.insert((module, *function, name.clone()));
-                }
-            }
-        }
-        parameters
-    }
-
-    /// Find the local variables of the functions of the project that are set to an instance of one of
-    /// the given classes, or of a subclass of one of them, given by their dotted names.
-    fn local_instances(&self, classes: &[&str]) -> FxHashSet<(usize, Index, String)> {
-        self.local_calls(|module, call| self.hierarchy.resolves_to(module, call, classes))
-    }
-
-    /// Find the local variables of the functions of the project that are set to a call that `makes`
-    /// tells makes an instance, given the module it is in.
-    fn local_calls(
-        &self,
-        makes: impl Fn(usize, &str) -> bool,
-    ) -> FxHashSet<(usize, Index, String)> {
-        let mut instances = FxHashSet::default();
-        for (module, file) in self.files.iter().enumerate() {
-            for ((function, name), called) in &file.hints.local_calls {
-                if called.iter().any(|call| makes(module, call)) {
-                    instances.insert((module, *function, name.clone()));
-                }
-            }
-        }
-        instances
-    }
-
-    /// Find the factories of the given classes, by their dotted names: the functions at the top level
-    /// of a module that return or yield an instance of one of them, or a local variable that is set
-    /// to one. With `names`, only the functions with one of the names, which are also factories when
-    /// they only set a local variable to an instance.
-    fn factories(&self, classes: &[&str], names: Option<&[&str]>) -> FxHashSet<String> {
-        let local = names.map(|_| {
-            self.local_instances(classes)
-                .into_iter()
-                .map(|(module, function, _)| (module, function))
-                .collect::<FxHashSet<_>>()
-        });
-        let mut factories = FxHashSet::default();
-        for (module, file) in self.files.iter().enumerate() {
-            for (index, definition) in file.definitions.iter().enumerate() {
-                let index = Index::new(index);
-                if definition.kind == Kind::Function
-                    && is_top_level(definition)
-                    && names.is_none_or(|names| names.contains(&definition.name.as_str()))
-                    && (local
-                        .as_ref()
-                        .is_some_and(|local| local.contains(&(module, index)))
-                        || file.hints.returned_calls.get(&index).is_some_and(|calls| {
-                            calls
-                                .iter()
-                                .any(|call| self.resolves_to(module, call, classes))
-                        }))
-                {
-                    factories.insert(self.dotted_name(module, &definition.name));
-                }
-            }
-        }
-        factories
-    }
-
-    /// Check whether a call of a module calls one of the given functions, by their dotted names.
-    fn calls_any(&self, module: usize, call: &str, functions: &FxHashSet<String>) -> bool {
-        functions.contains(&self.dotted_name(module, call))
-            || self
-                .hierarchy
-                .resolve(module, call)
-                .iter()
-                .any(|name| functions.contains(name))
     }
 }
 

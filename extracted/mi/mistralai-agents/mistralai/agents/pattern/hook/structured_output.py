@@ -40,9 +40,10 @@ class StructuredOutputHook[T: BaseModel](Hook):
     ``StructuredOutputHook[City]`` and set new defaults for its fields.
 
     The hook asks for a correction only while ``max_retries`` allows it and the turn has an
-    iteration left under the agent's ``max_iterations``. At that limit it accepts the last answer,
-    or, when ``on_limit`` is ``"reject"``, raises ``ValueError``, which fails the turn. Set
-    ``schema_in_prompt`` to ``False`` to leave the JSON Schema out of the user message, for example
+    iteration left under the agent's ``max_iterations``, and never for an answer cut off at the
+    output token limit. When it stops asking, it accepts the invalid answer or, when ``on_limit`` is
+    ``"reject"``, raises ``ValueError``, which fails the turn. A valid answer passes, cut off or not.
+    Set ``schema_in_prompt`` to ``False`` to leave the JSON Schema out of the user message, for example
     when ``output_type`` already gives it to the model; corrections still include it. Set
     ``enabled`` to ``False`` to let answers through unchecked.
 
@@ -53,8 +54,9 @@ class StructuredOutputHook[T: BaseModel](Hook):
     max_retries: int = Field(default=2, ge=0)
     """How many corrections the hook asks for in one turn. Default: ``2``."""
     on_limit: Literal["accept", "reject"] = "accept"
-    """What the hook does at the limit: ``"accept"``, the default, keeps the last answer; ``"reject"``
-    raises ``ValueError``, which fails the turn."""
+    """What the hook does with an invalid answer it no longer corrects, because it ran out of retries
+    or iterations or the answer was cut off at the output token limit: ``"accept"``, the default,
+    keeps it; ``"reject"`` raises ``ValueError``, which fails the turn."""
     schema_in_prompt: bool = True
     """Whether the user message includes the JSON Schema. Default: ``True``. Corrections always include it."""
     enabled: bool = True
@@ -128,12 +130,19 @@ class StructuredOutputHook[T: BaseModel](Hook):
         try:
             output_type.model_validate_json(text)
         except ValidationError as error:
+            failure = _failed_check(text, error)
+            # A correction asks for the same full answer under the same output limit, so it is cut off again.
+            is_cut_off = invocation.finish_reason == "length"
             # The Harness fails the turn when a retry would need more model calls than max_iterations.
             max_iterations = ctx._max_iterations
-            if count.retries < self.max_retries and (max_iterations is None or count.model_calls < max_iterations):
+            if (
+                not is_cut_off
+                and count.retries < self.max_retries
+                and (max_iterations is None or count.model_calls < max_iterations)
+            ):
                 count.retries += 1
                 feedback = (
-                    f"Your previous answer {_failed_check(text, error)}. Return only a corrected JSON object.\n\n"
+                    f"Your previous answer {failure}. Return only a corrected JSON object.\n\n"
                     f"Validation error:\n{error}\n\n"
                     f"JSON Schema:\n{_schema_text(output_type)}\n\n"
                     f"Previous answer:\n{text}"
@@ -141,10 +150,13 @@ class StructuredOutputHook[T: BaseModel](Hook):
                 return PostLlmCallHookRetry(feedback=[TextContentBlock(text=feedback)])
             if self.on_limit == "reject":
                 # The Harness fails the turn with this message, and every client sees it.
-                corrections = f"{count.retries} correction{'' if count.retries == 1 else 's'}"
                 last_answer = text if len(text) <= _LAST_ANSWER_LIMIT else f"{text[:_LAST_ANSWER_LIMIT]}..."
+                if is_cut_off:
+                    failure = f"was cut off at the output token limit and {failure}"
+                if count.retries:
+                    failure = f"{failure} after {count.retries} correction{'' if count.retries == 1 else 's'}"
                 raise ValueError(
-                    f"The final answer {_failed_check(text, error)} after {corrections}. "
+                    f"The final answer {failure}. "
                     f"Output model: {output_type.__name__}.\n\n"
                     f"Validation error:\n{error}\n\n"
                     f"Last answer:\n{last_answer}"

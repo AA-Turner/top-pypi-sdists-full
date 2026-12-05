@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: daikin-onecta
-Version: 0.7.8
+Version: 0.7.9
 Summary: Async Python client for the Daikin Onecta cloud API
 Author: Johnny Willemsen
 License-Expression: MIT
@@ -15,8 +15,6 @@ Description-Content-Type: text/markdown
 Requires-Dist: aiohttp>=3.9.0
 Requires-Dist: mashumaro>=3.17.0
 Provides-Extra: test
-Requires-Dist: aiohttp<3.14; extra == "test"
-Requires-Dist: aioresponses>=0.7.8; extra == "test"
 Requires-Dist: pytest>=8.0; extra == "test"
 Requires-Dist: pytest-asyncio>=0.24; extra == "test"
 Requires-Dist: pytest-cov>=5.0; extra == "test"

@@ -433,13 +433,13 @@ def test_get_schema_and_sample_data_use_cache_and_skip_bad_rows(monkeypatch) -> 
         def __init__(self) -> None:
             self.executed: list[str] = []
             self.description: list[tuple[str, None]] = []
-            self._rows: list[tuple[str]] = []
+            self._rows: list[tuple[str, ...]] = []
             self._row: tuple[int, str] | None = None
 
         def execute(self, query: str) -> None:
             self.executed.append(query)
             if "information_schema.columns" in query:
-                self._rows = [("orders(id int)",), ("users(name text)",)]
+                self._rows = [("orders", "id", "int"), ("users", "name", "text")]
                 return
             if query == "SHOW TABLES":
                 self._rows = [("orders",), ("broken",), ("empty",)]
@@ -456,7 +456,7 @@ def test_get_schema_and_sample_data_use_cache_and_skip_bad_rows(monkeypatch) -> 
                 return
             raise AssertionError(f"unexpected query: {query}")
 
-        def fetchall(self) -> list[tuple[str]]:
+        def fetchall(self) -> list[tuple[str, ...]]:
             return self._rows
 
         def fetchone(self) -> tuple[int, str] | None:
@@ -471,6 +471,59 @@ def test_get_schema_and_sample_data_use_cache_and_skip_bad_rows(monkeypatch) -> 
     assert get_sample_data(cast(Any, cursor), "mysql", 10, 100) == sample_data
     assert cursor.executed.count("SHOW TABLES") == 1
     assert sum(1 for query in cursor.executed if "information_schema.columns" in query) == 1
+
+
+def test_clear_llm_cache_refreshes_schema_and_sample_data(monkeypatch) -> None:
+    llm_module.SCHEMA_DATA_CACHE.clear()
+    llm_module.SAMPLE_DATA_CACHE.clear()
+    monkeypatch.setattr(llm_module.click, 'echo', lambda message: None)
+
+    class DummyCursor:
+        def __init__(self) -> None:
+            self.executed: list[str] = []
+            self.tables = ['orders']
+            self.description: list[tuple[str, None]] = []
+            self._rows: list[tuple[str, ...]] = []
+            self._row: tuple[int] | None = None
+
+        def execute(self, query: str) -> None:
+            self.executed.append(query)
+            if 'information_schema.columns' in query:
+                self._rows = [(table, 'id', 'int') for table in self.tables]
+            elif query == 'SHOW TABLES':
+                self._rows = [(table,) for table in self.tables]
+            else:
+                self.description = [('id', None)]
+                self._row = (len(self.tables),)
+
+        def fetchall(self) -> list[tuple[str, ...]]:
+            return self._rows
+
+        def fetchone(self) -> tuple[int] | None:
+            return self._row
+
+    cursor = DummyCursor()
+
+    assert get_schema(cast(Any, cursor), 'shop', 0) == 'orders(id int)'
+    assert get_sample_data(cast(Any, cursor), 'shop', 0, 0) == {'orders': [('id', 1)]}
+    cursor.tables.append('refunds')
+    assert get_schema(cast(Any, cursor), 'shop', 0) == 'orders(id int)'
+    assert get_sample_data(cast(Any, cursor), 'shop', 0, 0) == {'orders': [('id', 1)]}
+
+    llm_module.clear_llm_cache()
+
+    assert get_schema(cast(Any, cursor), 'shop', 0) == 'orders(id int)\nrefunds(id int)'
+    assert get_sample_data(cast(Any, cursor), 'shop', 0, 0) == {
+        'orders': [('id', 2)],
+        'refunds': [('id', 2)],
+    }
+    assert sum('information_schema.columns' in query for query in cursor.executed) == 2
+    assert cursor.executed.count('SHOW TABLES') == 2
+
+    llm_module.clear_llm_cache()
+
+    assert llm_module.SCHEMA_DATA_CACHE == {}
+    assert llm_module.SAMPLE_DATA_CACHE == {}
 
 
 # Test sql_using_llm with dummy cursor and fenced SQL output
@@ -488,7 +541,7 @@ def test_sql_using_llm_success(mock_run_cmd):
         def execute(self, query):
             self.executed.append(query)
             if "information_schema.columns" in query:
-                self._last = [("table1(col1 int,col2 text)",), ("table2(colA varchar(20))",)]
+                self._last = [("table1", "col1", "int"), ("table1", "col2", "text"), ("table2", "colA", "varchar(20)")]
             elif query.strip().upper().startswith("SHOW TABLES"):
                 self._last = [("table1",), ("table2",)]
             elif query.strip().upper().startswith("SELECT * FROM"):
@@ -517,7 +570,7 @@ def test_sql_using_llm_success(mock_run_cmd):
         llm_module.LLM_TEMPLATE_NAME,
         "--param",
         "db_schema",
-        "table1(col1 int,col2 text)\ntable2(colA varchar(20))",
+        "table1(col1 int, col2 text)\ntable2(colA varchar(20))",
         "--param",
         "sample_data",
         {"table1": [("col1", 1), ("col2", "abc")], "table2": [("col1", 1), ("col2", "abc")]},
@@ -559,3 +612,30 @@ def test_handle_llm_registered_aliases_without_args(prefix, executor, monkeypatc
     with pytest.raises(llm_module.FinishIteration) as exc_info:
         handle_llm(prefix, executor, 'mysql', 0, 0)
     assert exc_info.value.results == [SQLResult(preamble=USAGE)]
+
+
+def test_get_schema_groups_columns_without_group_concat_truncation(monkeypatch) -> None:
+    llm_module.SCHEMA_DATA_CACHE.clear()
+    monkeypatch.setattr(llm_module.click, "echo", lambda message: None)
+    columns = [f"column_{i:03d}" for i in range(100)]
+
+    class DummyCursor:
+        def __init__(self) -> None:
+            self.executed: list[str] = []
+
+        def execute(self, query: str) -> None:
+            self.executed.append(query)
+
+        def fetchall(self) -> list[tuple[str, str, str]]:
+            return [("wide", column, "varchar(255)") for column in columns] + [("narrow", "id", "int")]
+
+    cursor = DummyCursor()
+
+    schema = get_schema(cast(Any, cursor), "wide_db", 0)
+
+    assert "GROUP_CONCAT" not in cursor.executed[0]
+    assert "ordinal_position" in cursor.executed[0]
+    assert schema.splitlines() == [
+        "wide(" + ", ".join(f"{column} varchar(255)" for column in columns) + ")",
+        "narrow(id int)",
+    ]

@@ -393,6 +393,7 @@ class _CloudLogger:
       end_time: Optional[datetime.datetime],
       overlap_seconds: float,
       known_entry_ids: Collection[str],
+      start_time: Optional[datetime.datetime] = None,
   ) -> tuple[
       list[Any],
       tuple[Optional[datetime.datetime], Optional[str]],
@@ -409,13 +410,15 @@ class _CloudLogger:
 
     Args:
       last_entry_info: `(timestamp, insert_id)` of the newest entry read so
-        far, or None to read everything within the retention period.
+        far, or None to read everything after `start_time`.
       end_time: Inclusive upper bound of the query window, or None for the
         current time.
       overlap_seconds: How far before the cursor to re-check for late entries.
         With 0 the read starts right after the cursor, as before.
       known_entry_ids: insertIds already in the cache; such entries are
         dropped.
+      start_time: Exclusive lower bound of the query window when there is no
+        cursor, or None to read everything within the retention period.
 
     Returns:
       A tuple of the new entry payloads in ascending timestamp order, the
@@ -431,7 +434,7 @@ class _CloudLogger:
       )
       filter_msg = self._get_filter_msg(window_start, end_time)
     else:
-      filter_msg = self._get_filter_msg(None, end_time, last_entry_info)
+      filter_msg = self._get_filter_msg(start_time, end_time, last_entry_info)
     entries = self.logger.list_entries(
         filter_=filter_msg,
         order_by=google.cloud.logging.ASCENDING,
@@ -457,6 +460,11 @@ class _CloudLogger:
 
     self._update_job_start_time(payloads)
     return payloads, (cursor_ts, cursor_id), entry_ids
+
+
+def _opt_float(value: Optional[float]) -> Optional[float]:
+  """Coerces an optional number to a JSON-serializable float."""
+  return None if value is None else float(value)
 
 
 class GoodputRecorder:
@@ -544,20 +552,135 @@ class GoodputRecorder:
         _STEP_START_TIME: start_time.timestamp(),
     })
 
-  def record_checkpoint_progress(self, step, checkpoint_start_time):
-    """Main recorder function to log information on a successful checkpoint.
+  def record_checkpoint_save_stats(
+      self,
+      *,
+      step: int,
+      directory: str,
+      checkpoint_manager_blocking_start_time: float,
+      checkpoint_manager_blocking_duration_secs: float,
+      synchronous: bool = False,
+      wait_for_prev_start_time: Optional[float] = None,
+      wait_for_prev_duration_secs: float = 0.0,
+      get_old_steps_start_time: Optional[float] = None,
+      get_old_steps_duration_secs: float = 0.0,
+      checkpointer_blocking_start_time: Optional[float] = None,
+      checkpointer_blocking_duration_secs: float = 0.0,
+  ):
+    """Main recorder function to log the blocking time of one checkpoint save.
 
-    This method is intended to log the progress for a checkpoint (last step
-    included in the checkpoint) and when the checkpoint starts. This information
-    will be retrieved in the future to determine whether training progress from
-    a completed step contributes to Goodput or wasted progress Badput.
+    Use this from checkpointing frameworks other than Orbax (which writes this
+    entry itself) so the save shows up in `UNPRODUCTIVE_CHECKPOINT_SAVE_TIME`.
+    Write at most one entry per step: entries for the same step are averaged,
+    entries for different steps are summed. A non-positive blocking duration
+    is dropped with a warning, since such an entry would dilute the per-step
+    average in the calculator.
 
     Args:
-      step: The step count of the last step included in the saved checkpoint.
-      checkpoint_start_time: Timestamp at which the checkpoint containing
-        progress upto "step" starts to save.
+      step: The training step the checkpoint was saved at.
+      directory: The checkpoint directory; a `gs://` path counts as a
+        persistent save, anything else as a local save.
+      checkpoint_manager_blocking_start_time: UTC POSIX timestamp at which the
+        training loop started blocking on the save.
+      checkpoint_manager_blocking_duration_secs: Total time the training loop
+        was blocked, in seconds.
+      synchronous: Whether the save ran synchronously (no async upload).
+      wait_for_prev_start_time: Start of waiting for the previous async save.
+      wait_for_prev_duration_secs: Time spent waiting for the previous save.
+      get_old_steps_start_time: Start of removing old checkpoints.
+      get_old_steps_duration_secs: Time spent removing old checkpoints.
+      checkpointer_blocking_start_time: Start of the blocking part of the write
+        (for example the device to host copy).
+      checkpointer_blocking_duration_secs: Time spent in that blocking part.
     """
-    pass
+    if checkpoint_manager_blocking_duration_secs <= 0:
+      logger.warning(
+          'Ignoring checkpoint save stats for step %s: non-positive blocking'
+          ' duration %s.',
+          step,
+          checkpoint_manager_blocking_duration_secs,
+      )
+      return
+    if self._cloud_logger is None:
+      return
+    self._cloud_logger.write_cloud_logging_entry({
+        _JOB_NAME: self.job_name,
+        'event_type': checkpoint_badput_calculator.OPERATION_TYPE_SAVE,
+        'step': int(step),
+        'directory': directory,
+        'synchronous': bool(synchronous),
+        'checkpoint_manager_blocking_start_time': float(
+            checkpoint_manager_blocking_start_time
+        ),
+        'checkpoint_manager_blocking_duration_secs': float(
+            checkpoint_manager_blocking_duration_secs
+        ),
+        'wait_for_prev_start_time': _opt_float(wait_for_prev_start_time),
+        'wait_for_prev_duration_secs': float(wait_for_prev_duration_secs),
+        'get_old_steps_start_time': _opt_float(get_old_steps_start_time),
+        'get_old_steps_duration_secs': float(get_old_steps_duration_secs),
+        'checkpointer_blocking_start_time': _opt_float(
+            checkpointer_blocking_start_time
+        ),
+        'checkpointer_blocking_duration_secs': float(
+            checkpointer_blocking_duration_secs
+        ),
+    })
+
+  def record_checkpoint_restore_stats(
+      self,
+      *,
+      step: int,
+      directory: str,
+      checkpoint_manager_start_time: float,
+      checkpoint_manager_duration_secs: float,
+      checkpointer_duration_secs: Optional[float] = None,
+      broadcast_duration_secs: Optional[float] = None,
+  ):
+    """Main recorder function to log the time of one checkpoint restore.
+
+    Use this from checkpointing frameworks other than Orbax (which writes this
+    entry itself) so the restore shows up in
+    `UNPRODUCTIVE_CHECKPOINT_RESTORE_TIME`. A non-positive duration is dropped
+    with a warning.
+
+    Args:
+      step: The training step that was restored.
+      directory: The checkpoint directory, recorded as given; `gs://` paths
+        are grouped as persistent restores.
+      checkpoint_manager_start_time: UTC POSIX timestamp at which the restore
+        started.
+      checkpoint_manager_duration_secs: Total restore time, in seconds.
+      checkpointer_duration_secs: Time spent reading the checkpoint itself;
+        defaults to the total.
+      broadcast_duration_secs: Time spent broadcasting the restored state to
+        other replicas, if any.
+    """
+    if checkpoint_manager_duration_secs <= 0:
+      logger.warning(
+          'Ignoring checkpoint restore stats for step %s: non-positive'
+          ' duration %s.',
+          step,
+          checkpoint_manager_duration_secs,
+      )
+      return
+    if self._cloud_logger is None:
+      return
+    if checkpointer_duration_secs is None:
+      checkpointer_duration_secs = checkpoint_manager_duration_secs
+    self._cloud_logger.write_cloud_logging_entry({
+        _JOB_NAME: self.job_name,
+        'event_type': checkpoint_badput_calculator.OPERATION_TYPE_RESTORE,
+        'step': int(step),
+        'directory': directory,
+        'checkpoint_manager_start_time': float(checkpoint_manager_start_time),
+        'checkpoint_manager_duration_secs': float(
+            checkpoint_manager_duration_secs
+        ),
+        'checkpointer_start_time': float(checkpoint_manager_start_time),
+        'checkpointer_duration_secs': float(checkpointer_duration_secs),
+        'broadcast_duration_secs': _opt_float(broadcast_duration_secs),
+    })
 
   def record_job_start_time(
       self, start_time: Optional[datetime.datetime] = None
@@ -819,6 +942,10 @@ class GoodputCalculator(goodput_exclusion.GoodputExclusion):
     self._last_interval_entry_info: Optional[
         tuple[datetime.datetime, str]
     ] = None
+    # insertId -> log timestamp of the window's entries, and the timestamp from
+    # which on every entry's id is known; see `_get_interval_log_entries`.
+    self._interval_recent_entry_ids: dict[str, datetime.datetime] = {}
+    self._interval_ids_since: Optional[datetime.datetime] = None
     self._last_interval_start_time: Optional[datetime.datetime] = None
     self._last_interval_end_time: Optional[datetime.datetime] = None
     if cloud_logger is not None:
@@ -2115,7 +2242,22 @@ class GoodputCalculator(goodput_exclusion.GoodputExclusion):
   def _get_interval_log_entries(
       self, start_time: datetime.datetime, end_time: datetime.datetime
   ):
-    """Helper function to get log entries from an interval window incrementally."""
+    """Helper function to get log entries from an interval window incrementally.
+
+    A window that slides forward is read incrementally like the cumulative
+    timeline: the read starts `read_overlap_seconds` before the cursor (capped
+    to the window whose insertIds are known), drops the insertIds already read
+    and stops `read_lag_seconds` before `end_time`, so entries that became
+    queryable late are picked up exactly once and inserted in chronological
+    order; see `_CloudLogger.read_new_entries`.
+
+    Args:
+      start_time: Exclusive start of the window.
+      end_time: Inclusive end of the window.
+
+    Raises:
+      ValueError: If a bound is missing or the window holds no entries.
+    """
     if start_time is None or end_time is None:
       raise ValueError(
           'Start and end times are required to get log entries from an interval'
@@ -2130,31 +2272,40 @@ class GoodputCalculator(goodput_exclusion.GoodputExclusion):
         and start_time >= self._last_interval_start_time
     )
 
-    if not is_sequential:
-      # Reset cache for non-sequential (arbitrary/jump) queries
-      self._interval_cache = []
-      self._last_interval_entry_info = None
-
-    if not self._interval_cache or self._last_interval_entry_info is None:
-      # Full query for cold start or non-sequential query
-      entries, last_info = self._cloud_logger.read_cloud_logging_entries(
-          start_time=start_time,
-          end_time=end_time,
+    if (
+        not is_sequential
+        or not self._interval_cache
+        or self._last_interval_entry_info is None
+    ):
+      # Full query for cold start or non-sequential query. Cloud Logging
+      # returns entries in log-time order; sort them like a slide does so the
+      # window's order does not depend on how it was read.
+      self._reset_interval_cache()
+      entries, cursor, entry_ids = self._cloud_logger.read_new_entries(
+          None, end_time, 0.0, (), start_time=start_time
       )
-      self._interval_cache = entries
-      self._last_interval_entry_info = last_info
+      self._interval_cache = goodput_utils.sort_chronologically(entries)
+      self._interval_ids_since = start_time
+      self._advance_interval_cursor(cursor, entry_ids)
     else:
-      # Incremental query: fetch only delta since last timestamp
-      last_ts, _ = self._last_interval_entry_info
-      if last_ts and end_time > last_ts:
-        new_entries, last_info = self._cloud_logger.read_cloud_logging_entries(
-            start_time=last_ts,
-            end_time=end_time,
-            last_entry_info=self._last_interval_entry_info,
+      # Incremental query: fetch the delta since the cursor, re-checking the
+      # overlap window before it for entries that became queryable late.
+      read_end_time = max(
+          start_time,
+          end_time - datetime.timedelta(seconds=self._read_lag_seconds),
+      )
+      if read_end_time > self._last_interval_entry_info[0]:
+        new_entries, cursor, entry_ids = self._cloud_logger.read_new_entries(
+            self._last_interval_entry_info,
+            read_end_time,
+            self._interval_read_overlap_seconds(),
+            self._interval_recent_entry_ids,
         )
-        self._interval_cache.extend(new_entries)
-        if last_info and last_info[0] is not None:
-          self._last_interval_entry_info = last_info
+        if new_entries:
+          self._interval_cache = goodput_utils.sort_chronologically(
+              self._interval_cache + new_entries
+          )
+        self._advance_interval_cursor(cursor, entry_ids)
 
     # Slide the window in-memory: discard older entries
     self._interval_cache = [
@@ -2173,6 +2324,63 @@ class GoodputCalculator(goodput_exclusion.GoodputExclusion):
           'No log entries found within the interval window between %s and %s.'
           % (start_time, end_time)
       )
+
+  def _reset_interval_cache(self):
+    """Forgets the interval window's entries, cursor and known insertIds."""
+    self._interval_cache = []
+    self._last_interval_entry_info = None
+    self._interval_recent_entry_ids = {}
+    self._interval_ids_since = None
+
+  def _interval_read_overlap_seconds(self) -> float:
+    """Returns how far before the cursor the next interval read may start.
+
+    Capped at the window whose insertIds are known, like
+    `GoodputCache.get_read_overlap_seconds`, so entries read before ids were
+    tracked are not added a second time. Zero when there is no cursor.
+    """
+    if (
+        self._last_interval_entry_info is None
+        or self._interval_ids_since is None
+    ):
+      return 0.0
+    known_window = (
+        self._last_interval_entry_info[0] - self._interval_ids_since
+    ).total_seconds()
+    return max(0.0, min(self._read_overlap_seconds, known_window))
+
+  def _advance_interval_cursor(
+      self,
+      cursor: tuple[Optional[datetime.datetime], Optional[str]],
+      entry_ids: list[tuple[str, datetime.datetime]],
+  ):
+    """Remembers the insertIds just read and advances the interval cursor.
+
+    Ids older than `read_overlap_seconds` before the cursor are forgotten, as
+    no later overlapping read returns their entries.
+
+    Args:
+      cursor: `(timestamp, insert_id)` of the newest entry read so far, as
+        returned by `_CloudLogger.read_new_entries`; ignored when None.
+      entry_ids: `(insert_id, timestamp)` of every entry the read returned.
+    """
+    for insert_id, timestamp in entry_ids:
+      self._interval_recent_entry_ids[insert_id] = timestamp
+    cursor_ts, cursor_id = cursor
+    if cursor_ts is None or cursor_id is None:
+      return
+    self._last_interval_entry_info = (cursor_ts, cursor_id)
+    ids_since = cursor_ts - datetime.timedelta(
+        seconds=self._read_overlap_seconds
+    )
+    if self._interval_ids_since is not None:
+      ids_since = max(ids_since, self._interval_ids_since)
+    self._interval_ids_since = ids_since
+    self._interval_recent_entry_ids = {
+        insert_id: timestamp
+        for insert_id, timestamp in self._interval_recent_entry_ids.items()
+        if timestamp >= ids_since
+    }
 
   def _sanitize_unproductive_times(
       self,

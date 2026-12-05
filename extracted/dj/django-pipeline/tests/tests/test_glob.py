@@ -18,13 +18,13 @@ class GlobTest(TestCase):
 
     def mktemp(self, *parts):
         filename = self.normpath(*parts)
-        base, file = os.path.split(filename)
+        base, _file = os.path.split(filename)
         base = os.path.join(self.storage.location, base)
         if not os.path.exists(base):
             os.makedirs(base)
         self.storage.save(filename, ContentFile(""))
 
-    def assertSequenceEqual(self, l1, l2):
+    def assertContentsEqual(self, l1, l2):
         self.assertEqual(set(l1), set(l2))
 
     def setUp(self):
@@ -50,44 +50,40 @@ class GlobTest(TestCase):
         glob.staticfiles_storage = self.old_storage
 
     def test_glob_literal(self):
-        self.assertSequenceEqual(self.glob("a"), [self.normpath("a")])
-        self.assertSequenceEqual(self.glob("a", "D"), [self.normpath("a", "D")])
-        self.assertSequenceEqual(self.glob("aab"), [self.normpath("aab")])
+        self.assertContentsEqual(self.glob("a"), [self.normpath("a")])
+        self.assertContentsEqual(self.glob("a", "D"), [self.normpath("a", "D")])
+        self.assertContentsEqual(self.glob("aab"), [self.normpath("aab")])
 
     def test_glob_one_directory(self):
-        self.assertSequenceEqual(
-            self.glob("a*"), map(self.normpath, ["a", "aab", "aaa"])
-        )
-        self.assertSequenceEqual(self.glob("*a"), map(self.normpath, ["a", "aaa"]))
-        self.assertSequenceEqual(self.glob("aa?"), map(self.normpath, ["aaa", "aab"]))
-        self.assertSequenceEqual(
-            self.glob("aa[ab]"), map(self.normpath, ["aaa", "aab"])
-        )
-        self.assertSequenceEqual(self.glob("*q"), [])
+        self.assertContentsEqual(self.glob("a*"), map(self.normpath, ["a", "aab", "aaa"]))
+        self.assertContentsEqual(self.glob("*a"), map(self.normpath, ["a", "aaa"]))
+        self.assertContentsEqual(self.glob("aa?"), map(self.normpath, ["aaa", "aab"]))
+        self.assertContentsEqual(self.glob("aa[ab]"), map(self.normpath, ["aaa", "aab"]))
+        self.assertContentsEqual(self.glob("*q"), [])
 
     def test_glob_nested_directory(self):
         if os.path.normcase("abCD") == "abCD":
             # case-sensitive filesystem
-            self.assertSequenceEqual(
+            self.assertContentsEqual(
                 self.glob("a", "bcd", "E*"), [self.normpath("a", "bcd", "EF")]
             )
         else:
             # case insensitive filesystem
-            self.assertSequenceEqual(
+            self.assertContentsEqual(
                 self.glob("a", "bcd", "E*"),
                 [self.normpath("a", "bcd", "EF"), self.normpath("a", "bcd", "efg")],
             )
-        self.assertSequenceEqual(
+        self.assertContentsEqual(
             self.glob("a", "bcd", "*g"), [self.normpath("a", "bcd", "efg")]
         )
 
     def test_glob_directory_names(self):
-        self.assertSequenceEqual(self.glob("*", "D"), [self.normpath("a", "D")])
-        self.assertSequenceEqual(self.glob("*", "*a"), [])
-        self.assertSequenceEqual(
+        self.assertContentsEqual(self.glob("*", "D"), [self.normpath("a", "D")])
+        self.assertContentsEqual(self.glob("*", "*a"), [])
+        self.assertContentsEqual(
             self.glob("a", "*", "*", "*a"), [self.normpath("a", "bcd", "efg", "ha")]
         )
-        self.assertSequenceEqual(
+        self.assertContentsEqual(
             self.glob("?a?", "*F"),
             map(self.normpath, [os.path.join("aaa", "zzzF"), os.path.join("aab", "F")]),
         )

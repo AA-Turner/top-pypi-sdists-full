@@ -1,15 +1,15 @@
 //! Celery's workers run the tasks that `shared_task` registers, and those that the `task` decorator
-//! of an application registers: of a variable that is set to `Celery()`, or to an instance of a
-//! subclass of it, at the top level of a module, or in the function that the decorated function is
-//! defined in, of a parameter of that function that is annotated as one, and of `current_app`. A
-//! task runs by its name, such as from the schedule of Celery beat, so it needs no reference.
-//! Celery calls the `run` method and the handlers, such as `on_failure`, of the subclasses of
-//! `Task`, and the receivers that the `connect` decorator of its signals, such as `task_prerun`,
-//! connects.
+//! of an application, a `Celery` or `current_app`, registers. A task runs by its name, such as from
+//! the schedule of Celery beat, so it needs no reference. Celery calls the `run` method and the
+//! handlers, such as `on_failure`, of the subclasses of `Task`, and the receivers that the `connect`
+//! decorator of its signals, such as `task_prerun`, connects.
 
-use crate::definitions::{Definition, Kind};
+use crate::definitions::Definition;
 
-use super::{Call, Context, Instances, Rules, Settings, has_any};
+use super::decorators::Decorators;
+use super::members::{Dotted, Members, Names};
+use super::registries::Registry;
+use super::{Call, Context, Rules, Settings};
 
 /// The class of Celery's applications, as `celery` gives it out, and where it is defined.
 const CELERY_APPS: [&str; 3] = [
@@ -39,26 +39,29 @@ const CELERY_TASK_METHODS: [&str; 6] = [
     "on_retry",
     "after_return",
 ];
+/// The members of Celery's tasks that it calls.
+const CELERY_MEMBERS: &[Members] = &[Members::methods(
+    Names::Are(&CELERY_TASK_METHODS),
+    &[Dotted::Is(&CELERY_TASKS)],
+)];
 
-/// The module of Celery's signals, each of whose `connect` method connects the function it decorates
-/// as a receiver.
-const CELERY_SIGNALS: &str = "celery.signals";
+/// The decorators that register a function: `shared_task`, and the `connect` method of each signal
+/// of `celery.signals`, which connects the function as a receiver.
+const CELERY_DECORATORS: &[Decorators] = &[
+    Decorators::functions(Dotted::Is(&CELERY_SHARED_TASKS)),
+    Decorators::functions(Dotted::Ends("celery.signals", &[".connect"])),
+];
 
 /// The rules of Celery.
 pub(super) struct Celery {
     /// The applications.
-    apps: Instances,
+    apps: Registry,
 }
 
 impl Rules for Celery {
-    fn new(context: &Context, _settings: &Settings) -> Self {
-        let mut locals = context.local_instances(&CELERY_APPS);
-        locals.extend(context.annotated_parameters(&CELERY_APPS));
+    fn new(_context: &Context, _settings: &Settings) -> Self {
         Self {
-            apps: Instances {
-                variables: CELERY_CURRENT_APP.map(String::from).into_iter().collect(),
-                locals,
-            },
+            apps: Registry::new(&CELERY_APPS, &CELERY_CURRENT_APP),
         }
     }
 
@@ -69,42 +72,20 @@ impl Rules for Celery {
         variable: &Definition,
         call: &Call,
     ) {
-        if has_any(call.resolved(context, module), &CELERY_APPS) {
-            let app = context.dotted_name(module, &variable.qualified_name);
-            self.apps.variables.insert(app);
-        }
+        self.apps.variable_call(context, module, variable, call);
     }
 
-    /// Check whether Celery runs or calls a definition by itself.
+    fn members(&self) -> &'static [Members] {
+        CELERY_MEMBERS
+    }
+
+    fn decorators(&self) -> &'static [Decorators] {
+        CELERY_DECORATORS
+    }
+
+    /// Check whether Celery runs a definition by itself.
     fn uses(&self, context: &Context, definition: &Definition, module: usize) -> bool {
-        if definition.kind == Kind::Method
-            && let Some(class) = context.class_name(definition, module)
-            && CELERY_TASK_METHODS.contains(&definition.name.as_str())
-            && context.inherits(module, class, &CELERY_TASKS)
-        {
-            return true;
-        }
-        (definition.kind.is_function()
-            && context.is_decorated(definition, module, &CELERY_SHARED_TASKS))
-            || context.registers(definition, module, &self.apps, &[&CELERY_TASK_DECORATORS])
-            || (definition.kind.is_function()
-                && definition
-                    .decorators
-                    .iter()
-                    .any(|decorator| connects_signal(context, module, decorator)))
+        self.apps
+            .registers(context, definition, module, &[&CELERY_TASK_DECORATORS])
     }
-}
-
-/// Check whether a decorator is the `connect` method of a signal of Celery, such as
-/// `task_prerun.connect`.
-fn connects_signal(context: &Context, module: usize, decorator: &str) -> bool {
-    context
-        .hierarchy
-        .resolve(module, decorator)
-        .iter()
-        .any(|name| {
-            name.strip_prefix(CELERY_SIGNALS)
-                .and_then(|rest| rest.strip_prefix('.')?.strip_suffix(".connect"))
-                .is_some_and(|signal| !signal.contains('.'))
-        })
 }

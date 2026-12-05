@@ -31,3 +31,6 @@ class BenchmarkListItem(BaseModel):
   updated_at: datetime
 
   eval_run_count: int = 0
+
+  copied_from_public_spec: bool = False
+  """Whether this spec was copied from the Public specs catalog."""

@@ -1163,10 +1163,41 @@ class CTE:
         # if we don't need to source any concepts from anywhere
         # render without from
         # most likely to happen from inlining constants
-        if not any(v for v in self.source_map.values()):
+        if not any(v for v in self.source_map.values()) and not self._reads_kept_rows:
             return False
         base = self.source.base_datasource
         return not (isinstance(base, BuildDatasource) and base.name == CONSTANT_DATASET)
+
+    @property
+    def _reads_kept_rows(self) -> bool:
+        """A sole parent that filters or limits decides how many rows this CTE
+        has, even when every column renders inline (a constant rowset under a
+        HAVING that keeps nothing). So does one that holds a row at most: it
+        may hold none, once pushdown moved its WHERE below it or a gate it
+        joins keeps nothing."""
+        if len(self.parent_ctes) != 1:
+            return False
+        parent = self.parent_ctes[0]
+        if not isinstance(parent, CTE):
+            return False
+        if parent.condition is not None or parent.limit is not None:
+            return True
+        return parent.render_from_clause and parent.at_most_one_row
+
+    @property
+    def at_most_one_row(self) -> bool:
+        """Whether this CTE holds one row at most: no FROM, a group with no
+        key, or a join of such CTEs (one may hold none)."""
+        if self.group_to_grain and not self.group_concepts:
+            return True
+        if (
+            self.parent_ctes
+            and not self.inlined_parents
+            and not any(isinstance(d, BuildDatasource) for d in self.source.datasources)
+            and all(isinstance(p, CTE) and p.at_most_one_row for p in self.parent_ctes)
+        ):
+            return True
+        return not self.render_from_clause
 
     @property
     def inlined_alias_map(self) -> dict[str, str]:

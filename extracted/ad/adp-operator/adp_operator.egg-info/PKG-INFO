@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: adp-operator
-Version: 1.3.3
+Version: 1.3.5
 Summary: ADP operator management and C2C runtime tools
 Requires-Python: >=3.9
 Description-Content-Type: text/markdown

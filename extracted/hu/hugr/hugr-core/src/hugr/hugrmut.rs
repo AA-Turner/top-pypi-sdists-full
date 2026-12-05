@@ -59,6 +59,8 @@ pub trait HugrMut: HugrMutInternals {
 
     /// Returns a metadata entry associated with a node.
     ///
+    /// Inserts a JSON null value if the key is not already present.
+    ///
     /// # Panics
     ///
     /// If the node is not in the graph.
@@ -149,14 +151,14 @@ pub trait HugrMut: HugrMutInternals {
     ///
     /// # Panics
     ///
-    /// If the node is not in the graph, or if the node is the root node.
+    /// If the node is not in the graph, or if the node is the entrypoint.
     fn remove_node(&mut self, node: Self::Node) -> OpType;
 
     /// Remove a node from the graph, along with all its descendants in the hierarchy.
     ///
     /// # Panics
     ///
-    /// If the node is not in the graph, or is the root (this would leave an empty Hugr).
+    /// If the node is not in the graph, or if the subtree contains the entrypoint.
     fn remove_subtree(&mut self, node: Self::Node);
 
     /// Copies the strict descendants of `root` to under the `new_parent`, optionally applying a
@@ -218,14 +220,15 @@ pub trait HugrMut: HugrMutInternals {
     /// Adds a non-dataflow edge between two nodes. The kind is given by the
     /// operation's [`OpTrait::other_input`] or [`OpTrait::other_output`].
     ///
-    /// Returns the offsets of the new input and output ports.
+    /// Returns the existing output and input ports used for the edge, in that order.
     ///
     /// [`OpTrait::other_input`]: crate::ops::OpTrait::other_input
     /// [`OpTrait::other_output`]: crate::ops::OpTrait::other_output
     ///
     /// # Panics
     ///
-    /// If the node is not in the graph, or if the port is invalid.
+    /// If either node is not in the graph, or if the source has no non-dataflow
+    /// output port or the destination has no non-dataflow input port.
     fn add_other_edge(&mut self, src: Self::Node, dst: Self::Node) -> (OutgoingPort, IncomingPort);
 
     /// Insert another hugr into this one, under a given parent node. Edges into the
@@ -382,23 +385,29 @@ pub trait HugrMut: HugrMutInternals {
         rw.apply(self)
     }
 
-    /// Registers a new extension in the set used by the hugr, keeping the one
-    /// most recent one if the extension already exists.
+    /// Registers a new extension in the set used by the hugr.
+    ///
+    /// For each extension ID, incompatible versions are retained together.
+    /// Within each semver-compatible group, only the highest version is retained.
+    /// If the same ID and version are already registered, the supplied definition
+    /// replaces the existing one.
     ///
     /// These can be queried using [`HugrView::extensions`].
     ///
     /// See [`ExtensionRegistry::register`] for more information.
     fn use_extension(&mut self, extension: impl Into<Arc<Extension>>);
 
-    /// Extend the set of extensions used by the hugr with the extensions in the
+    /// Extends the set of extensions used by the hugr with the extensions in the
     /// registry.
     ///
-    /// For each extension, keeps the most recent version if the id already
-    /// exists.
+    /// For each extension ID, incompatible versions are retained together.
+    /// Within each semver-compatible group, only the highest version is retained.
+    /// If the same ID and version are already registered, the existing definition
+    /// is kept.
     ///
     /// These can be queried using [`HugrView::extensions`].
     ///
-    /// See [`ExtensionRegistry::register`] for more information.
+    /// See [`ExtensionRegistry::register_if_new`] for more information.
     fn use_extensions<Reg>(&mut self, registry: impl IntoIterator<Item = Reg>)
     where
         ExtensionRegistry: Extend<Reg>;
@@ -663,6 +672,10 @@ impl HugrMut for Hugr {
         // Update the optypes and metadata, taking them from the other graph.
         //
         // No need to compute each node's extensions here, as we merge `other.extensions` directly.
+        #[expect(
+            clippy::iter_over_hash_type,
+            reason = "updating per-node payloads is independent for each node"
+        )]
         for (&node, &new_node) in &inserted.node_map {
             let node_pg = node.into_portgraph();
             let new_node_pg = new_node.into_portgraph();
@@ -686,6 +699,10 @@ impl HugrMut for Hugr {
         // Update the optypes and metadata, copying them from the other graph.
         //
         // No need to compute each node's extensions here, as we merge `other.extensions` directly.
+        #[expect(
+            clippy::iter_over_hash_type,
+            reason = "updating per-node payloads is independent for each node"
+        )]
         for (&node, &new_node) in &inserted.node_map {
             let nodetype = other.get_optype(node);
             self.op_types

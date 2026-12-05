@@ -1,7 +1,7 @@
 Metadata-Version: 2.4
 Name: scalo
-Version: 2.32.16
-Summary: The runtime layer for Python control-plane services: config, logging, metrics, health, secrets and a service CLI.
+Version: 2.32.18
+Summary: Python services from config file to container image: a generated Dockerfile and deployment contract, redacted logs, metrics, health probes, secrets and a service CLI.
 Keywords: observability,structured-logging,configuration,dynaconf,prometheus,opentelemetry,metrics,tracing,secrets-management,vault,kafka,cel,asyncio,httpx,fastapi,kubernetes,docker,containerization
 Author: HyperI Team
 Author-email: HyperI Team <dev@hyperi.io>
@@ -21,19 +21,19 @@ Classifier: Topic :: System :: Logging
 Requires-Dist: dynaconf>=3.2.13
 Requires-Dist: loguru>=0.7.3
 Requires-Dist: python-dotenv>=1.0.0
-Requires-Dist: pyyaml>=6.0.3
+Requires-Dist: pyyaml>=6.0.4
 Requires-Dist: mergedeep>=1.3.4
 Requires-Dist: tomli-w>=1.0.0
 Requires-Dist: typer>=0.25.0
 Requires-Dist: dulwich>=1.2.15
 Requires-Dist: anyio>=4.14.2
 Requires-Dist: asyncer>=0.0.17
-Requires-Dist: grippo>=0.2.2,<0.3
+Requires-Dist: grippo>=0.3.1,<0.4
 Requires-Dist: fastapi>=0.142.2 ; extra == 'api'
-Requires-Dist: pydantic>=2.13.0 ; extra == 'api'
+Requires-Dist: pydantic>=2.14.4 ; extra == 'api'
 Requires-Dist: typer>=0.25.0 ; extra == 'cli'
 Requires-Dist: jmespath>=1.1.0 ; extra == 'cli'
-Requires-Dist: pydantic>=2.13.0 ; extra == 'deployment'
+Requires-Dist: pydantic>=2.14.4 ; extra == 'deployment'
 Requires-Dist: cryptography>=50.0.0 ; extra == 'dev'
 Requires-Dist: pytest>=9.1.1 ; extra == 'dev'
 Requires-Dist: pytest-cov>=7.0.0 ; extra == 'dev'
@@ -44,7 +44,7 @@ Requires-Dist: stamina>=26.1.0 ; extra == 'dev'
 Requires-Dist: boto3>=1.43.0 ; extra == 'dev'
 Requires-Dist: aiobotocore>=3.6.0 ; extra == 'dev'
 Requires-Dist: moto[secretsmanager]>=5.2.0 ; extra == 'dev'
-Requires-Dist: pydantic>=2.13.0 ; extra == 'dev'
+Requires-Dist: pydantic>=2.14.4 ; extra == 'dev'
 Requires-Dist: ruff>=0.16.0 ; extra == 'dev'
 Requires-Dist: ty>=0.0.34 ; extra == 'dev'
 Requires-Dist: mypy>=2.4.0 ; extra == 'dev'
@@ -63,7 +63,7 @@ Requires-Dist: sphinx-autobuild>=2025.8.25 ; extra == 'docs'
 Requires-Dist: common-expression-language>=0.10.0 ; extra == 'expression'
 Requires-Dist: httpx>=0.28.0 ; extra == 'http'
 Requires-Dist: stamina>=26.1.0 ; extra == 'http'
-Requires-Dist: confluent-kafka>=2.14.0 ; extra == 'kafka'
+Requires-Dist: confluent-kafka>=2.16.2 ; extra == 'kafka'
 Requires-Dist: genson>=1.3.0 ; extra == 'kafka'
 Requires-Dist: scalo[api] ; extra == 'mcp'
 Requires-Dist: mcp>=2.3.0 ; extra == 'mcp'
@@ -97,7 +97,7 @@ Requires-Dist: stamina>=26.1.0 ; extra == 'secrets-kubernetes'
 Requires-Dist: httpx>=0.28.0 ; extra == 'secrets-vault'
 Maintainer: HyperI Team
 Maintainer-email: HyperI Team <dev@hyperi.io>
-Requires-Python: >=3.14
+Requires-Python: >=3.15
 Project-URL: Homepage, https://github.com/hyperi-io/scalo-py
 Project-URL: Documentation, https://github.com/hyperi-io/scalo-py/tree/main/docs
 Project-URL: Repository, https://github.com/hyperi-io/scalo-py
@@ -127,7 +127,7 @@ Description-Content-Type: text/markdown
 
 # scalo
 
-The runtime layer for Python control-plane services: config, logging, metrics, health, secrets and a service CLI. It comes wired together: subclass one class and your service reads its config, logs in the right format for where it runs, and serves its health probes.
+Python services from config file to container image. scalo generates the Dockerfile and deployment contract, and services get redacted logs, metrics, health probes, secrets and a service CLI built in. It comes wired together: subclass one class and your service reads its config, logs in the right format for where it runs, and serves its health probes.
 
 It is built for APIs, orchestrators, CLI tools and integration glue. For the hot path there is a Rust sister library, [scalo-rs](https://github.com/hyperi-io/scalo-rs), with the same conventions and a different API.
 

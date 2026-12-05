@@ -77,8 +77,10 @@ def sync_detailed(
     """Read how this plan renews (auto or by hand, and by which method).
 
      The one per-plan "How this renews" read: `mode` (`auto` or `by_hand`), the `method` an automatic
-    renewal uses (`card`, `paypal` or `crypto`; null when by hand) and the paid-until date, which no
-    change of method ever moves. Requires `billing.payment.manage`; another tenant's plan is 404.
+    renewal uses (`card` or `paypal`), or `crypto` under `by_hand` when the customer asked for a crypto
+    payment link with each renewal invoice (P6c-026; null when by hand otherwise), and the paid-until
+    date, which no change of method ever moves. Requires `billing.payment.manage`; another tenant's plan
+    is 404.
 
     Args:
         subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -111,8 +113,10 @@ def sync(
     """Read how this plan renews (auto or by hand, and by which method).
 
      The one per-plan "How this renews" read: `mode` (`auto` or `by_hand`), the `method` an automatic
-    renewal uses (`card`, `paypal` or `crypto`; null when by hand) and the paid-until date, which no
-    change of method ever moves. Requires `billing.payment.manage`; another tenant's plan is 404.
+    renewal uses (`card` or `paypal`), or `crypto` under `by_hand` when the customer asked for a crypto
+    payment link with each renewal invoice (P6c-026; null when by hand otherwise), and the paid-until
+    date, which no change of method ever moves. Requires `billing.payment.manage`; another tenant's plan
+    is 404.
 
     Args:
         subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -140,8 +144,10 @@ async def asyncio_detailed(
     """Read how this plan renews (auto or by hand, and by which method).
 
      The one per-plan "How this renews" read: `mode` (`auto` or `by_hand`), the `method` an automatic
-    renewal uses (`card`, `paypal` or `crypto`; null when by hand) and the paid-until date, which no
-    change of method ever moves. Requires `billing.payment.manage`; another tenant's plan is 404.
+    renewal uses (`card` or `paypal`), or `crypto` under `by_hand` when the customer asked for a crypto
+    payment link with each renewal invoice (P6c-026; null when by hand otherwise), and the paid-until
+    date, which no change of method ever moves. Requires `billing.payment.manage`; another tenant's plan
+    is 404.
 
     Args:
         subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -172,8 +178,10 @@ async def asyncio(
     """Read how this plan renews (auto or by hand, and by which method).
 
      The one per-plan "How this renews" read: `mode` (`auto` or `by_hand`), the `method` an automatic
-    renewal uses (`card`, `paypal` or `crypto`; null when by hand) and the paid-until date, which no
-    change of method ever moves. Requires `billing.payment.manage`; another tenant's plan is 404.
+    renewal uses (`card` or `paypal`), or `crypto` under `by_hand` when the customer asked for a crypto
+    payment link with each renewal invoice (P6c-026; null when by hand otherwise), and the paid-until
+    date, which no change of method ever moves. Requires `billing.payment.manage`; another tenant's plan
+    is 404.
 
     Args:
         subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

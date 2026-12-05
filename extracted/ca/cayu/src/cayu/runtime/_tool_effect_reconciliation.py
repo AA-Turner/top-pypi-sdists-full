@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from hashlib import sha256
 from typing import Any
@@ -21,6 +21,7 @@ from cayu.runtime.tool_effects import (
     ToolEffectReconciliationRegistration,
     ToolEffectReconciliationRequest,
     ToolEffectReconciliationResult,
+    tool_effect_arguments_digest,
 )
 from cayu.tools._operation_boundary import (
     BoundedInvocationOperationRegistry,
@@ -222,11 +223,14 @@ class ToolEffectReconciliationOwner:
         record: ToolEffectRecord,
         run_epoch: int,
         registered: RegisteredToolEffectReconciler | None,
+        arguments: Mapping[str, Any] | None = None,
     ) -> _PreparedToolEffectReconciliation:
         """Validate exact unresolved authority without dispatch or reservation.
 
         Recovery uses this before extension setup; reconcile repeats it against
         current durable authority immediately before invoking application code.
+        ``arguments`` reach the reconciler only when they hash to the intent's
+        ``arguments_digest``, so redacted or changed arguments never do.
         """
         if type(request) is not ToolEffectReconciliationRequest:
             raise TypeError("Reconciliation requires an exact request.")
@@ -285,6 +289,8 @@ class ToolEffectReconciliationOwner:
             },
             intent_digest=_reconciliation_digest(intent.model_dump(mode="json")),
             record_revision=record.revision,
+            arguments=_matching_arguments(arguments, intent.arguments_digest),
+            dispatched_at=record.dispatched_at,
         )
         request_digest = reconciliation_request_digest(request)
         if registered is not None and request.receipt is not None:
@@ -303,9 +309,14 @@ class ToolEffectReconciliationOwner:
         record: ToolEffectRecord,
         run_epoch: int,
         registered: RegisteredToolEffectReconciler | None,
+        arguments: Mapping[str, Any] | None = None,
     ) -> AcceptedToolEffectReconciliation:
         prepared = self.prepare(
-            request=request, record=record, run_epoch=run_epoch, registered=registered
+            request=request,
+            record=record,
+            run_epoch=run_epoch,
+            registered=registered,
+            arguments=arguments,
         )
         request, context, request_digest = (
             prepared.request,
@@ -364,6 +375,18 @@ class ToolEffectReconciliationOwner:
         if outcome.result is None:
             raise RuntimeError("Effect reconciliation produced no outcome.")
         return AcceptedToolEffectReconciliation(context, request_digest, outcome.result)
+
+
+def _matching_arguments(arguments: Mapping[str, Any] | None, digest: str) -> dict[str, Any] | None:
+    """``arguments`` when they are the call's own, else ``None``; the context detaches them."""
+    if arguments is None:
+        return None
+    candidate = dict(arguments)
+    try:
+        matches = tool_effect_arguments_digest(candidate) == digest
+    except (TypeError, ValueError):
+        return None
+    return candidate if matches else None
 
 
 def _unsupported() -> ToolEffectReconciliationResult:

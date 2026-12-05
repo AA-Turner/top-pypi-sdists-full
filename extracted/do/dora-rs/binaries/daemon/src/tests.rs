@@ -3,10 +3,11 @@ use crate::coordinator_events::{
     apply_state_catch_up_entries, deliver_param_delete_strict, deliver_param_update_strict,
 };
 use crate::node_exit::{DEFAULT_FINISH_DRAIN_GRACE, parse_finish_drain_grace};
-use crate::pending::DataflowStatus;
+use crate::pending::{DataflowStatus, PendingNodes};
 use crate::running_dataflow::{HandleReplacement, StopProcessPolicy};
+use crate::test_tracing::LevelCapture;
+use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
-use std::sync::{Arc, Mutex};
 
 use aligned_vec::AVec;
 use crossbeam::queue::ArrayQueue;
@@ -15,13 +16,14 @@ use dora_message::{
     coordinator_to_daemon::{StateCatchUpEntry, StateCatchUpOperation},
     daemon_to_node::{NodeConfig, NodeEvent},
     descriptor::{Descriptor, RestartPolicy},
+    id::OperatorId,
     metadata,
 };
 use std::sync::atomic::{AtomicBool, AtomicU64};
 
-fn test_dataflow() -> RunningDataflow {
+pub(super) fn test_dataflow() -> RunningDataflow {
     let descriptor = Descriptor::new(vec![]);
-    RunningDataflow::new(Uuid::nil(), DaemonId::new(None), descriptor)
+    RunningDataflow::new(Uuid::nil(), descriptor)
 }
 
 // dora-rs/dora: a node added to an already-running dataflow (via
@@ -119,6 +121,26 @@ async fn start_marks_dataflow_started() {
     assert!(!df.dataflow_started);
     df.start(&events_tx, &clock).await.unwrap();
     assert!(df.dataflow_started);
+}
+
+// The health check measures silence from the first barrier release, so a
+// later `start()` (e.g. from `AddNode`) must not move the stamp.
+#[tokio::test]
+async fn start_stamps_started_at_only_on_first_start() {
+    let mut df = test_dataflow();
+    let clock = Arc::new(HLC::default());
+    let (events_tx, _events_rx) = mpsc::channel(8);
+
+    assert_eq!(df.started_at_millis, 0);
+    let before = crate::node_communication::current_millis();
+    df.start(&events_tx, &clock).await.unwrap();
+    let after = crate::node_communication::current_millis();
+    let stamped = df.started_at_millis;
+    assert!((before..=after).contains(&stamped));
+
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    df.start(&events_tx, &clock).await.unwrap();
+    assert_eq!(df.started_at_millis, stamped);
 }
 
 fn test_logger(clock: Arc<HLC>) -> DaemonLogger {
@@ -304,6 +326,145 @@ async fn spawn_rejects_invalid_timing_fields() {
     assert!(!daemon.running.contains_key(&dataflow_id));
 }
 
+/// A daemon that could not bind the dynamic-node port must refuse a dataflow
+/// with a dynamic node: the node would connect to whatever holds the port
+/// (another daemon or `dora run`) and never join this dataflow.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn spawn_rejects_dynamic_node_without_listener() {
+    let (coordinator_sender, _coordinator_rx) = coordinator::CoordinatorSender::for_test();
+    let mut daemon = daemon_reporting_to(coordinator_sender, Arc::new(HLC::default())).await;
+    daemon.dynamic_node_port_unavailable = Some(53291);
+
+    let descriptor: Descriptor =
+        serde_json::from_str(r#"{ "nodes": [ { "id": "dyn", "path": "dynamic" } ] }"#).unwrap();
+    let nodes = descriptor.resolve_aliases_and_set_defaults().unwrap();
+    let spawn_nodes = nodes.keys().cloned().collect();
+    let dataflow_id = Uuid::new_v4();
+    let err = daemon
+        .spawn_dataflow(
+            None,
+            dataflow_id,
+            std::env::temp_dir(),
+            nodes,
+            descriptor,
+            spawn_nodes,
+            false,
+            None,
+        )
+        .await
+        .err()
+        .expect("spawn must reject a dynamic node it cannot listen for");
+    let msg = format!("{err:#}");
+    assert!(msg.contains("`dyn` is a dynamic node"), "{msg}");
+    assert!(msg.contains("53291"), "{msg}");
+    assert!(msg.contains("DORA_DAEMON_LOCAL_LISTEN_PORT"), "{msg}");
+    assert!(!daemon.running.contains_key(&dataflow_id));
+}
+
+/// `AddNode` and `ReplaceNode` must refuse a dynamic node too when the
+/// dynamic-node port is taken, with the same error as a spawn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn add_and_replace_reject_dynamic_node_without_listener() {
+    let (coordinator_sender, _coordinator_rx) = coordinator::CoordinatorSender::for_test();
+    let mut daemon = daemon_reporting_to(coordinator_sender, Arc::new(HLC::default())).await;
+    daemon.dynamic_node_port_unavailable = Some(53291);
+
+    let descriptor: Descriptor =
+        serde_json::from_str(r#"{ "nodes": [ { "id": "dyn", "path": "dynamic" } ] }"#).unwrap();
+    let resolved = descriptor
+        .resolve_aliases_and_set_defaults()
+        .unwrap()
+        .into_values()
+        .next()
+        .unwrap();
+    let dataflow_id = Uuid::new_v4();
+    daemon.running.insert(dataflow_id, test_dataflow());
+
+    let (reply_tx, reply_rx) = oneshot::channel();
+    let _status = daemon
+        .handle_coordinator_event(
+            DaemonCoordinatorEvent::AddNode {
+                dataflow_id,
+                node: resolved.clone(),
+                uv: false,
+            },
+            reply_tx,
+        )
+        .await
+        .expect("AddNode must not fail the daemon loop");
+    match reply_rx.await.expect("a reply must be sent") {
+        Some(DaemonCoordinatorReply::AddNodeResult(Err(err))) => {
+            assert!(err.contains("dynamic-node port 53291"), "{err}");
+        }
+        other => panic!("expected an AddNode error, got {other:?}"),
+    }
+
+    let (reply_tx, reply_rx) = oneshot::channel();
+    let _status = daemon
+        .handle_coordinator_event(
+            DaemonCoordinatorEvent::ReplaceNode {
+                dataflow_id,
+                node: resolved,
+                unresolved_node: descriptor.nodes[0].clone(),
+                uv: false,
+                grace_duration: None,
+            },
+            reply_tx,
+        )
+        .await
+        .expect("ReplaceNode must not fail the daemon loop");
+    match reply_rx.await.expect("a reply must be sent") {
+        Some(DaemonCoordinatorReply::ReplaceNodeResult(Err(err))) => {
+            assert!(err.contains("dynamic-node port 53291"), "{err}");
+        }
+        other => panic!("expected a ReplaceNode error, got {other:?}"),
+    }
+}
+
+/// Same for an operator id that is not a valid `DataId` segment: the daemon
+/// would panic in `DataId::from` building the runtime node's input/output ids.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn spawn_rejects_invalid_operator_id() {
+    let (coordinator_sender, _coordinator_rx) = coordinator::CoordinatorSender::for_test();
+    let mut daemon = daemon_reporting_to(coordinator_sender, Arc::new(HLC::default())).await;
+
+    let descriptor: Descriptor = serde_json::from_str(
+        r#"{ "nodes": [ { "id": "rt", "operators": [
+            { "id": "op", "python": "op.py", "outputs": ["out"] }
+        ] } ] }"#,
+    )
+    .unwrap();
+    // Current resolution rejects the bad id, so plant it after resolving, as
+    // an older coordinator's `Spawn` could carry it.
+    let mut nodes = descriptor.resolve_aliases_and_set_defaults().unwrap();
+    for node in nodes.values_mut() {
+        if let dora_core::descriptor::CoreNodeKind::Runtime(runtime) = &mut node.kind {
+            runtime.operators[0].id = "my op".to_string().into();
+        }
+    }
+    let spawn_nodes = nodes.keys().cloned().collect();
+    let dataflow_id = Uuid::new_v4();
+    let err = daemon
+        .spawn_dataflow(
+            None,
+            dataflow_id,
+            std::env::temp_dir(),
+            nodes,
+            descriptor,
+            spawn_nodes,
+            false,
+            None,
+        )
+        .await
+        .err()
+        .expect("spawn must reject an invalid operator id");
+    assert!(
+        format!("{err:#}").contains("invalid operator id"),
+        "{err:#}"
+    );
+    assert!(!daemon.running.contains_key(&dataflow_id));
+}
+
 /// A daemon whose coordinator connection is `coordinator_sender`. The one
 /// place these tests call `build_daemon`, so a signature change touches only
 /// this.
@@ -311,7 +472,16 @@ async fn daemon_reporting_to(
     coordinator_sender: coordinator::CoordinatorSender,
     clock: Arc<HLC>,
 ) -> Daemon {
-    let (daemon, _events_rx) = Daemon::build_daemon(
+    daemon_and_events_rx(coordinator_sender, clock).await.0
+}
+
+/// Like [`daemon_reporting_to`], but also returns the receiver half of the
+/// daemon's internal event channel (`events_tx`), which `run_inner` drains.
+pub(super) async fn daemon_and_events_rx(
+    coordinator_sender: coordinator::CoordinatorSender,
+    clock: Arc<HLC>,
+) -> (Daemon, mpsc::Receiver<Timestamped<Event>>) {
+    Daemon::build_daemon(
         None,
         Some(coordinator_sender),
         DaemonId::new(None),
@@ -327,10 +497,331 @@ async fn daemon_reporting_to(
         ZenohBind::Derived(LOCALHOST),
         false,
         false,
+        Default::default(),
     )
     .await
-    .expect("daemon should build");
+    .expect("daemon should build")
+}
+
+/// `handle_node_stop` runs on the daemon's main loop, which is the only
+/// reader of `events_tx`. If that channel is full (e.g. chatty nodes filling
+/// it with `LogBroadcast` events while the loop was busy), awaiting a send of
+/// `NodeStopped` into it would wait forever for a slot only the waiting task
+/// can free, hanging the whole daemon.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn node_stop_does_not_block_on_a_full_event_channel() {
+    let (coordinator_sender, _coordinator_rx) = coordinator::CoordinatorSender::for_test();
+    let clock = Arc::new(HLC::default());
+    let (mut daemon, mut events_rx) = daemon_and_events_rx(coordinator_sender, clock.clone()).await;
+
+    let filler = || Timestamped {
+        inner: Event::NodeStopped {
+            dataflow_id: Uuid::new_v4(),
+            node_id: NodeId::from("filler".to_string()),
+        },
+        timestamp: clock.new_timestamp(),
+    };
+    let mut queued = 0;
+    while daemon.events_tx.try_send(filler()).is_ok() {
+        queued += 1;
+    }
+
+    let dataflow_id = Uuid::new_v4();
+    let node_id = NodeId::from("node".to_string());
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        daemon.handle_node_stop(dataflow_id, &node_id, false, true),
+    )
+    .await
+    .expect("handle_node_stop must not wait for the main loop to drain its own channel")
+    .expect("an unknown dataflow is benign");
+
+    // The `NodeStopped` notification is still delivered once the loop drains.
+    for _ in 0..queued {
+        events_rx.recv().await.expect("filler event");
+    }
+    let event = tokio::time::timeout(Duration::from_secs(5), events_rx.recv())
+        .await
+        .expect("NodeStopped must still be delivered")
+        .expect("channel open");
+    assert!(
+        matches!(
+            event.inner,
+            Event::NodeStopped { dataflow_id: id, node_id: ref n } if id == dataflow_id && *n == node_id
+        ),
+        "unexpected event: {}",
+        event.inner.kind()
+    );
+}
+
+/// A `dora/logs` subscriber whose channel closed (its node crashed) must keep
+/// its subscription: once the restarted node re-subscribes it has to receive
+/// log inputs again. The broadcast used to prune the subscriber entry along
+/// with the dead channel, and nothing ever re-added it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn log_subscriber_receives_logs_again_after_restart() {
+    let (coordinator_sender, _coordinator_rx) = coordinator::CoordinatorSender::for_test();
+    let clock = Arc::new(HLC::default());
+    let mut daemon = daemon_reporting_to(coordinator_sender, clock.clone()).await;
+    let mut dataflow = test_dataflow();
+    let dataflow_id = dataflow.id;
+    let monitor = NodeId::from("monitor".to_string());
+    dataflow
+        .log_subscribers
+        .push(crate::running_dataflow::LogSubscriber {
+            node_id: monitor.clone(),
+            input_id: DataId::from("logs".to_string()),
+            filter: dora_message::config::LogSubscriptionFilter {
+                min_level: None,
+                node_filter: None,
+            },
+        });
+    // The crashed incarnation's listener is gone, but its sender is still
+    // registered until the restarted node subscribes again.
+    let (dead_tx, dead_rx) = mpsc::channel(NODE_EVENT_CHANNEL_CAPACITY);
+    drop(dead_rx);
+    dataflow.subscribe_channels.insert(monitor.clone(), dead_tx);
+    daemon.running.insert(dataflow_id, dataflow);
+
+    let log_message = || dora_message::common::LogMessage {
+        build_id: None,
+        dataflow_id: Some(dataflow_id),
+        node_id: Some(NodeId::from("other".to_string())),
+        daemon_id: None,
+        level: dora_core::build::LogLevelOrStdout::LogLevel(LogLevel::Info),
+        target: None,
+        module_path: None,
+        file: None,
+        line: None,
+        message: "hello".into(),
+        timestamp: chrono::Utc::now(),
+        fields: None,
+    };
     daemon
+        .handle_dora_event(DoraEvent::LogBroadcast {
+            dataflow_id,
+            log_message: log_message(),
+        })
+        .await
+        .unwrap();
+
+    // The restarted incarnation re-subscribes.
+    let (tx, mut rx) = mpsc::channel(NODE_EVENT_CHANNEL_CAPACITY);
+    let dataflow = daemon.running.get_mut(&dataflow_id).unwrap();
+    Daemon::subscribe(dataflow, monitor.clone(), tx, &clock).await;
+    daemon
+        .handle_dora_event(DoraEvent::LogBroadcast {
+            dataflow_id,
+            log_message: log_message(),
+        })
+        .await
+        .unwrap();
+
+    let event = rx.try_recv().map(|event| event.inner);
+    assert!(
+        matches!(event, Ok(NodeEvent::Input { .. })),
+        "restarted log subscriber received {event:?}"
+    );
+}
+
+/// A `send_stdout_as` output is produced by the daemon, not the node, and
+/// must be routed like any node output: to local receivers (refreshing their
+/// input deadline) and to consumers on other daemons. The `Logs` handler used
+/// to deliver to local receivers only, so a consumer on another machine never
+/// received anything.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn stdout_output_reaches_local_and_remote_consumers() {
+    let (coordinator_sender, _coordinator_rx) = coordinator::CoordinatorSender::for_test();
+    let clock = Arc::new(HLC::default());
+    let mut daemon = daemon_reporting_to(coordinator_sender, clock.clone()).await;
+    let mut dataflow = test_dataflow();
+    let dataflow_id = dataflow.id;
+    let producer = NodeId::from("producer".to_string());
+    let output_id = OutputId(producer, DataId::from("stdout".to_string()));
+    let local = NodeId::from("local".to_string());
+    let input = DataId::from("logs".to_string());
+    dataflow
+        .mappings
+        .entry(output_id.clone())
+        .or_default()
+        .insert((local.clone(), input.clone()));
+    dataflow.input_deadlines.insert(
+        (local.clone(), input.clone()),
+        InputDeadline {
+            timeout: Duration::from_secs(60),
+            last_received: None,
+        },
+    );
+    let (tx, mut rx) = mpsc::channel(NODE_EVENT_CHANNEL_CAPACITY);
+    dataflow.subscribe_channels.insert(local.clone(), tx);
+    // A consumer of this output runs on another daemon.
+    dataflow.open_external_mappings.insert(output_id.clone());
+    daemon.running.insert(dataflow_id, dataflow);
+
+    daemon
+        .handle_dora_event(DoraEvent::Logs {
+            dataflow_id,
+            output_id: output_id.clone(),
+            message: DataMessage::Vec(AVec::from_slice(128, b"hello")),
+            metadata: metadata::Metadata::new(clock.new_timestamp()),
+        })
+        .await
+        .unwrap();
+
+    let event = rx.try_recv().map(|event| event.inner);
+    assert!(
+        matches!(event, Ok(NodeEvent::Input { ref id, .. }) if *id == input),
+        "local consumer received {event:?}"
+    );
+    let dataflow = &daemon.running[&dataflow_id];
+    assert!(
+        dataflow.input_deadlines[&(local, input)]
+            .last_received
+            .is_some(),
+        "delivery must refresh the consumer's input deadline"
+    );
+    assert!(
+        dataflow.publishers.contains_key(&output_id),
+        "the line must be published for the consumer on the other daemon"
+    );
+}
+
+/// Stdout/log capture starts when the process spawns, before the ready
+/// barrier, so a consumer that is spawned but has not subscribed yet (a slow
+/// import) misses lines without anything having gone wrong. Routing captured
+/// lines through `send_out` (#3923) must not turn that into the #3201
+/// routing-loss path — locally or on the consumer's daemon when the producer
+/// runs elsewhere: no warning and no drop, which on a backpressure input
+/// would fail `--fail-on-lost-backpressure-messages` (dora-rs/dora#3935).
+/// Once the consumer has subscribed, a missing stream is a loss again.
+#[test]
+fn stdout_line_to_unsubscribed_consumer_is_not_a_lost_message() {
+    use dora_message::config::QueuePolicy;
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    let clock = Arc::new(HLC::default());
+    let (coordinator_sender, _coordinator_rx) = coordinator::CoordinatorSender::for_test();
+    let mut daemon = rt.block_on(daemon_reporting_to(coordinator_sender, clock.clone()));
+    let mut dataflow = test_dataflow();
+    let dataflow_id = dataflow.id;
+    let local = OutputId(
+        NodeId::from("producer".to_string()),
+        DataId::from("stdout".to_string()),
+    );
+    // Same output name on a producer that runs on another daemon.
+    let remote = OutputId(
+        NodeId::from("remote".to_string()),
+        DataId::from("stdout".to_string()),
+    );
+    let consumer = NodeId::from("consumer".to_string());
+    let mut inputs = BTreeMap::new();
+    for (output, input) in [(&local, "logs"), (&remote, "remote_logs")] {
+        let input = DataId::from(input.to_string());
+        dataflow
+            .mappings
+            .entry(output.clone())
+            .or_default()
+            .insert((consumer.clone(), input.clone()));
+        inputs.insert(
+            input,
+            user_input(
+                output.0.as_ref(),
+                output.1.as_ref(),
+                Some(QueuePolicy::Backpressure),
+            ),
+        );
+    }
+    // Spawned (in `running_nodes`) but not subscribed yet.
+    dataflow
+        .running_nodes
+        .insert(consumer.clone(), running_node_with(inputs, None));
+    dataflow.pending_nodes.insert(consumer);
+    daemon.running.insert(dataflow_id, dataflow);
+
+    let logs = |clock: &HLC| DoraEvent::Logs {
+        dataflow_id,
+        output_id: local.clone(),
+        message: DataMessage::Vec(AVec::from_slice(128, b"hello")),
+        metadata: metadata::Metadata::new(clock.new_timestamp()),
+    };
+    // Capture only the delivery, not the daemon's startup.
+    let capture = LevelCapture::new();
+    tracing::subscriber::with_default(capture.clone(), || {
+        rt.block_on(async {
+            for _ in 0..2 {
+                daemon.handle_dora_event(logs(&clock)).await.unwrap();
+            }
+            daemon
+                .handle_inter_daemon_event(InterDaemonEvent::Output {
+                    dataflow_id,
+                    node_id: remote.0.clone(),
+                    output_id: remote.1.clone(),
+                    metadata: metadata::Metadata::new(clock.new_timestamp()),
+                    data: Some(AVec::from_slice(128, b"hello")),
+                })
+                .await
+                .unwrap();
+        });
+    });
+    let dropped = |daemon: &Daemon| {
+        daemon
+            .ft_stats
+            .dropped_messages
+            .load(atomic::Ordering::Relaxed)
+    };
+    let lost = |daemon: &Daemon| {
+        daemon
+            .ft_stats
+            .lost_backpressure_messages
+            .load(atomic::Ordering::Relaxed)
+    };
+    assert_eq!(dropped(&daemon), 0);
+    assert_eq!(lost(&daemon), 0);
+    let levels = capture.levels.lock().unwrap().clone();
+    assert!(
+        !levels.contains(&tracing::Level::WARN),
+        "no warning for a consumer that has not subscribed yet: {levels:?}"
+    );
+
+    // Subscribed since (no longer gating the barrier), then lost its stream
+    // without re-subscribing: the #3201 mode, which must stay visible.
+    daemon.running.get_mut(&dataflow_id).unwrap().pending_nodes = PendingNodes::new(dataflow_id);
+    rt.block_on(daemon.handle_dora_event(logs(&clock))).unwrap();
+    assert_eq!(dropped(&daemon), 1);
+    assert_eq!(lost(&daemon), 1);
+}
+
+/// `AddNode` re-registers a node's `dora/logs` inputs. An entry left by an
+/// earlier incarnation (kept across a crash, see the test above) must be
+/// replaced, not duplicated, or every log line reaches the node twice.
+#[test]
+fn unsubscribe_node_from_logs_drops_only_that_nodes_entries() {
+    let subscriber = |node: &str, input: &str| crate::running_dataflow::LogSubscriber {
+        node_id: NodeId::from(node.to_string()),
+        input_id: DataId::from(input.to_string()),
+        filter: dora_message::config::LogSubscriptionFilter {
+            min_level: None,
+            node_filter: None,
+        },
+    };
+    let mut dataflow = test_dataflow();
+    dataflow.log_subscribers = vec![
+        subscriber("monitor", "logs"),
+        subscriber("monitor", "old_logs"),
+        subscriber("other", "logs"),
+    ];
+
+    dataflow.unsubscribe_node_from_logs(&NodeId::from("monitor".to_string()));
+
+    let remaining: Vec<_> = dataflow
+        .log_subscribers
+        .iter()
+        .map(|sub| (sub.node_id.to_string(), sub.input_id.to_string()))
+        .collect();
+    assert_eq!(remaining, [("other".to_string(), "logs".to_string())]);
 }
 
 /// The coordinator sends `Logs` with `send_and_receive`, and the WS layer
@@ -361,6 +852,136 @@ async fn logs_for_unknown_dataflow_replies_with_an_error() {
             assert!(err.contains(&dataflow_id.to_string()), "{err}");
         }
         other => panic!("expected a Logs error reply, got {other:?}"),
+    }
+}
+
+/// A node with its own working directory (`deploy.working_dir`, or a git/hub
+/// clone dir) writes its log there, so `Logs` must read it from there and
+/// not from the dataflow's base working directory.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn logs_are_read_from_the_nodes_own_working_dir() {
+    let (coordinator_sender, _coordinator_rx) = coordinator::CoordinatorSender::for_test();
+    let mut daemon = daemon_reporting_to(coordinator_sender, Arc::new(HLC::default())).await;
+
+    let base = tempfile::tempdir().unwrap();
+    let node_dir = base.path().join("sub");
+    let dataflow_id = Uuid::new_v4();
+    let node_id = NodeId::from("node".to_string());
+    let log_file = log::log_path(&node_dir, &dataflow_id, &node_id);
+    std::fs::create_dir_all(log_file.parent().unwrap()).unwrap();
+    std::fs::write(&log_file, b"from the node dir\n").unwrap();
+
+    daemon
+        .working_dir
+        .insert(dataflow_id, base.path().to_path_buf());
+    daemon
+        .node_log_dirs
+        .entry(dataflow_id)
+        .or_default()
+        .insert(node_id.clone(), node_dir);
+
+    let (reply_tx, reply_rx) = oneshot::channel();
+    let _status = daemon
+        .handle_coordinator_event(
+            DaemonCoordinatorEvent::Logs {
+                dataflow_id,
+                node_id,
+                tail: None,
+            },
+            reply_tx,
+        )
+        .await
+        .expect("Logs must not fail the daemon loop");
+
+    match reply_rx.await.expect("a reply must be sent") {
+        Some(DaemonCoordinatorReply::Logs(Ok(contents))) => {
+            assert_eq!(contents, b"from the node dir\n");
+        }
+        other => panic!("expected the node's log, got {other:?}"),
+    }
+}
+
+/// The spawn path is what records a node's own working dir for `Logs`
+/// above: a `deploy.working_dir` node must end up with its directory
+/// registered, a node without one must not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn spawn_records_the_log_dir_of_a_node_with_its_own_working_dir() {
+    let (coordinator_sender, _coordinator_rx) = coordinator::CoordinatorSender::for_test();
+    let mut daemon = daemon_reporting_to(coordinator_sender, Arc::new(HLC::default())).await;
+
+    let base = tempfile::tempdir().unwrap();
+    let descriptor: Descriptor = serde_json::from_value(serde_json::json!({
+        "nodes": [
+            { "id": "in-sub", "path": "/nonexistent/node", "deploy": { "working_dir": "sub" } },
+            { "id": "in-base", "path": "/nonexistent/node" },
+        ]
+    }))
+    .unwrap();
+    let nodes = descriptor.resolve_aliases_and_set_defaults().unwrap();
+    let spawn_nodes = nodes.keys().cloned().collect();
+    let dataflow_id = Uuid::new_v4();
+    // The node binaries do not exist, so the spawn itself may fail; the
+    // directories are recorded before that.
+    let _ = daemon
+        .spawn_dataflow(
+            None,
+            dataflow_id,
+            base.path().to_path_buf(),
+            nodes,
+            descriptor,
+            spawn_nodes,
+            false,
+            None,
+        )
+        .await;
+
+    let dirs = daemon
+        .node_log_dirs
+        .get(&dataflow_id)
+        .expect("the `deploy.working_dir` node must be recorded");
+    assert_eq!(
+        dirs.get(&NodeId::from("in-sub".to_string())),
+        Some(&base.path().join("sub"))
+    );
+    assert!(!dirs.contains_key(&NodeId::from("in-base".to_string())));
+}
+
+/// The coordinator stops a dataflow's daemons one after another, so the
+/// dataflow can finish on a later daemon before that daemon's stop arrives.
+/// The stop must then succeed rather than fail `dora stop` / `dora cluster
+/// restart` with "no running dataflow" (dora-rs/dora#3888), while a stop for
+/// a dataflow the daemon never ran still fails.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn stop_of_a_just_finished_dataflow_succeeds() {
+    let (coordinator_sender, _coordinator_rx) = coordinator::CoordinatorSender::for_test();
+    let mut daemon = daemon_reporting_to(coordinator_sender, Arc::new(HLC::default())).await;
+
+    let finished = Uuid::new_v4();
+    daemon.running.insert(finished, test_dataflow());
+    daemon
+        .finish_dataflow(finished)
+        .await
+        .expect("the report is queued for the writer");
+
+    for (dataflow_id, expect_ok) in [(finished, true), (Uuid::new_v4(), false)] {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        let _status = daemon
+            .handle_coordinator_event(
+                DaemonCoordinatorEvent::StopDataflow {
+                    dataflow_id,
+                    grace_duration: None,
+                    force: false,
+                },
+                reply_tx,
+            )
+            .await
+            .expect("StopDataflow must not fail the daemon loop");
+        match reply_rx.await.expect("a reply must be sent") {
+            Some(DaemonCoordinatorReply::StopResult(result)) => {
+                assert_eq!(result.is_ok(), expect_ok, "{dataflow_id}: {result:?}");
+            }
+            other => panic!("expected a StopResult reply, got {other:?}"),
+        }
     }
 }
 
@@ -546,7 +1167,7 @@ fn dynamic_join_dials_both_local_producers_and_consumers() {
         );
     }
     let (_, plan) = df
-        .dynamic_node_config(&joining, Some("tcp/127.0.0.1:12000"))
+        .dynamic_node_config(&joining, Some("tcp/127.0.0.1:12000"), &BTreeSet::new())
         .unwrap();
     assert_eq!(
         plan.connect,
@@ -557,12 +1178,41 @@ fn dynamic_join_dials_both_local_producers_and_consumers() {
         ]
     );
     assert!(plan.listen.starts_with("tcp/127.0.0.1:"));
-    let again = df.dynamic_node_config(&joining, None).unwrap().1;
+    let again = df
+        .dynamic_node_config(&joining, None, &BTreeSet::new())
+        .unwrap()
+        .1;
     assert_ne!(
         again.listen, plan.listen,
         "a restarted node must not inherit a port nothing held while it was down"
     );
     assert_eq!(df.zenoh_peering[&joining].listen, [again.listen]);
+}
+
+/// A planned Zenoh port is free until its node binds it, so the endpoints
+/// a node IPC listener must avoid come from every running dataflow, not just
+/// the one being spawned (#4242).
+#[test]
+fn planned_zenoh_endpoints_cover_every_running_dataflow() {
+    let plan = |port: u16| crate::spawn::NodeZenohPeering {
+        listen: vec![format!("tcp/127.0.0.1:{port}")],
+        connect: vec![],
+        routable: false,
+    };
+    let mut a = test_dataflow();
+    Arc::make_mut(&mut a.zenoh_peering).insert("a1".to_owned().into(), plan(13001));
+    let mut b = test_dataflow();
+    Arc::make_mut(&mut b.zenoh_peering).insert("b1".to_owned().into(), plan(13002));
+    Arc::make_mut(&mut b.zenoh_peering).insert("b2".to_owned().into(), plan(13003));
+
+    assert_eq!(
+        crate::running_dataflow::planned_zenoh_endpoints([&a, &b]),
+        BTreeSet::from([
+            "tcp/127.0.0.1:13001".to_owned(),
+            "tcp/127.0.0.1:13002".to_owned(),
+            "tcp/127.0.0.1:13003".to_owned(),
+        ])
+    );
 }
 
 #[test]
@@ -577,8 +1227,14 @@ fn dynamic_join_publishes_listener_before_next_configuration_request() {
         df.running_nodes.insert(id.clone(), node);
     }
     add_input(&mut df, "b", "in", "a");
-    let first = df.dynamic_node_config(&a, None).unwrap().1;
-    let second = df.dynamic_node_config(&b, None).unwrap().1;
+    let first = df
+        .dynamic_node_config(&a, None, &BTreeSet::new())
+        .unwrap()
+        .1;
+    let second = df
+        .dynamic_node_config(&b, None, &BTreeSet::new())
+        .unwrap()
+        .1;
     assert_eq!(
         second.connect.as_slice(),
         std::slice::from_ref(&first.listen)
@@ -586,7 +1242,10 @@ fn dynamic_join_publishes_listener_before_next_configuration_request() {
     assert_ne!(first.listen, second.listen);
     // Once both have asked, either order of reconnect has explicit endpoints.
     assert_eq!(
-        df.dynamic_node_config(&a, None).unwrap().1.connect,
+        df.dynamic_node_config(&a, None, &BTreeSet::new())
+            .unwrap()
+            .1
+            .connect,
         [second.listen]
     );
 }
@@ -597,7 +1256,7 @@ fn dynamic_join_rejects_static_nodes_and_stopping_dataflows() {
     let id = NodeId::from("test".to_owned());
     df.running_nodes.insert(id.clone(), test_running_node());
     assert!(
-        df.dynamic_node_config(&id, None)
+        df.dynamic_node_config(&id, None, &BTreeSet::new())
             .unwrap_err()
             .to_string()
             .contains("not dynamic")
@@ -606,12 +1265,66 @@ fn dynamic_join_rejects_static_nodes_and_stopping_dataflows() {
     df.running_nodes.get_mut(&id).unwrap().node_config.dynamic = true;
     df.stop_sent = true;
     assert!(
-        df.dynamic_node_config(&id, None)
+        df.dynamic_node_config(&id, None, &BTreeSet::new())
             .unwrap_err()
             .to_string()
             .contains("stopping")
     );
     assert!(df.zenoh_peering.is_empty());
+}
+
+fn dataflow_with_node(id: Uuid, node: &NodeId, dynamic: bool) -> RunningDataflow {
+    let mut df = RunningDataflow::new(id, Descriptor::new(vec![]));
+    let mut running = test_running_node();
+    running.node_config.node_id = node.clone();
+    running.node_config.dynamic = dynamic;
+    df.running_nodes.insert(node.clone(), running);
+    df
+}
+
+#[test]
+fn dynamic_join_ignores_a_static_node_with_the_same_id_elsewhere() {
+    use crate::node_events::dataflow_for_dynamic_node;
+    let camera = NodeId::from("camera".to_owned());
+    let (static_id, dynamic_id) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut running = HashMap::new();
+    running.insert(static_id, dataflow_with_node(static_id, &camera, false));
+    running.insert(dynamic_id, dataflow_with_node(dynamic_id, &camera, true));
+    // Whatever the map's iteration order, the dynamic declaration wins.
+    let picked = dataflow_for_dynamic_node(&mut running, &camera).unwrap();
+    assert_eq!(picked.id, dynamic_id);
+
+    // Two dynamic declarations are still ambiguous.
+    let other = Uuid::new_v4();
+    running.insert(other, dataflow_with_node(other, &camera, true));
+    let err = dataflow_for_dynamic_node(&mut running, &camera)
+        .err()
+        .unwrap();
+    assert!(err.contains("multiple dataflows"), "{err}");
+
+    // ... unless one of them is already stopping.
+    running.get_mut(&other).unwrap().stop_sent = true;
+    let picked = dataflow_for_dynamic_node(&mut running, &camera).unwrap();
+    assert_eq!(picked.id, dynamic_id);
+    running.remove(&other);
+
+    // Only static declarations: hand one back so the caller reports it is
+    // not dynamic, rather than calling it ambiguous.
+    running.retain(|id, _| *id == static_id);
+    running.insert(other, dataflow_with_node(other, &camera, false));
+    let picked = dataflow_for_dynamic_node(&mut running, &camera).unwrap();
+    assert!(
+        picked
+            .dynamic_node_config(&camera, None, &BTreeSet::new())
+            .unwrap_err()
+            .to_string()
+            .contains("not dynamic")
+    );
+
+    let err = dataflow_for_dynamic_node(&mut running, &NodeId::from("lidar".to_owned()))
+        .err()
+        .unwrap();
+    assert!(err.contains("no node with ID"), "{err}");
 }
 
 fn user_input(
@@ -740,6 +1453,155 @@ fn backpressure_consumer_is_refused_only_for_an_unpinned_running_producer() {
         None,
         "a self-loop is the entering node's own routing"
     );
+}
+
+/// Runtime edge wiring (`dora node connect`) refuses edges whose producer
+/// can publish directly over Zenoh because dynamically added consumers
+/// do not have corresponding Zenoh subscriptions established (issue #4063).
+#[test]
+fn check_add_mapping_refuses_direct_zenoh_and_non_running_sources() {
+    use dora_message::daemon_to_node::OutputRouting;
+    let mut df = test_dataflow();
+    let src = NodeId::from("src".to_string());
+    let sink = NodeId::from("sink".to_string());
+    let val = DataId::from("val".to_string());
+    let inp = DataId::from("inp".to_string());
+
+    // 1. Source not running on this daemon (pending/exited/cross-daemon) -> Err
+    let err = df.check_add_mapping(&src, &val, &sink, &inp).unwrap_err();
+    assert!(err.contains("is not running on this daemon"), "{err}");
+
+    // 2. Source running but output does not exist on producer -> Err
+    let missing_out = DataId::from("missing".to_string());
+    let direct = BTreeMap::from([(val.clone(), OutputRouting::default())]);
+    df.running_nodes.insert(
+        src.clone(),
+        running_node_with(BTreeMap::new(), Some(direct)),
+    );
+    let err = df
+        .check_add_mapping(&src, &missing_out, &sink, &inp)
+        .unwrap_err();
+    assert!(err.contains("node `src` has no output `missing`"), "{err}");
+
+    // 3. Source running with unpinned output (may publish directly over Zenoh) -> Err
+    let err = df.check_add_mapping(&src, &val, &sink, &inp).unwrap_err();
+    assert!(err.contains("may publish directly over Zenoh"), "{err}");
+
+    // 4. Source running with pinned daemon_only output -> Ok
+    let pinned = BTreeMap::from([(
+        val.clone(),
+        OutputRouting {
+            daemon_only: true,
+            ..Default::default()
+        },
+    )]);
+    df.running_nodes.insert(
+        src.clone(),
+        running_node_with(BTreeMap::new(), Some(pinned)),
+    );
+    assert!(df.check_add_mapping(&src, &val, &sink, &inp).is_ok());
+
+    // 5. Source running with no routing table (legacy unconfigured) -> Ok
+    df.running_nodes
+        .insert(src.clone(), running_node_with(BTreeMap::new(), None));
+    assert!(df.check_add_mapping(&src, &val, &sink, &inp).is_ok());
+
+    // 6. Edge already in mappings (idempotent retry) -> Ok even if unpinned
+    let direct = BTreeMap::from([(val.clone(), OutputRouting::default())]);
+    df.running_nodes.insert(
+        src.clone(),
+        running_node_with(BTreeMap::new(), Some(direct)),
+    );
+    df.mappings
+        .entry(OutputId(src.clone(), val.clone()))
+        .or_default()
+        .insert((sink.clone(), inp.clone()));
+    assert!(df.check_add_mapping(&src, &val, &sink, &inp).is_ok());
+}
+
+/// Covers the `DaemonCoordinatorEvent::AddMapping` handler wiring on the daemon event loop.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn add_mapping_coordinator_event_wiring() {
+    use dora_message::{
+        coordinator_to_daemon::DaemonCoordinatorEvent,
+        daemon_to_coordinator::DaemonCoordinatorReply, daemon_to_node::OutputRouting,
+    };
+    let (coordinator_sender, _coordinator_rx) = coordinator::CoordinatorSender::for_test();
+    let mut daemon = daemon_reporting_to(coordinator_sender, Arc::new(HLC::default())).await;
+    let dataflow_id = Uuid::new_v4();
+    let mut df = test_dataflow();
+
+    let src = NodeId::from("src".to_string());
+    let sink = NodeId::from("sink".to_string());
+    let val = DataId::from("val".to_string());
+    let inp = DataId::from("inp".to_string());
+
+    // Producer with unpinned direct-capable output
+    let direct = BTreeMap::from([(val.clone(), OutputRouting::default())]);
+    df.running_nodes.insert(
+        src.clone(),
+        running_node_with(BTreeMap::new(), Some(direct)),
+    );
+    daemon.running.insert(dataflow_id, df);
+
+    // 1. Should reject unpinned output via AddMappingResult(Err(...))
+    let (reply_tx, reply_rx) = oneshot::channel();
+    let _ = daemon
+        .handle_coordinator_event(
+            DaemonCoordinatorEvent::AddMapping {
+                dataflow_id,
+                source_node: src.clone(),
+                source_output: val.clone(),
+                target_node: sink.clone(),
+                target_input: inp.clone(),
+            },
+            reply_tx,
+        )
+        .await
+        .expect("AddMapping must not fail the daemon loop");
+    match reply_rx.await.expect("a reply must be sent") {
+        Some(DaemonCoordinatorReply::AddMappingResult(Err(err))) => {
+            assert!(err.contains("may publish directly over Zenoh"), "{err}");
+        }
+        other => panic!("expected AddMapping error for direct output, got {other:?}"),
+    }
+
+    // 2. Repin output to daemon_only -> Should succeed with AddMappingResult(Ok(()))
+    let pinned = BTreeMap::from([(
+        val.clone(),
+        OutputRouting {
+            daemon_only: true,
+            ..Default::default()
+        },
+    )]);
+    daemon
+        .running
+        .get_mut(&dataflow_id)
+        .unwrap()
+        .running_nodes
+        .insert(
+            src.clone(),
+            running_node_with(BTreeMap::new(), Some(pinned)),
+        );
+
+    let (reply_tx, reply_rx) = oneshot::channel();
+    let _ = daemon
+        .handle_coordinator_event(
+            DaemonCoordinatorEvent::AddMapping {
+                dataflow_id,
+                source_node: src.clone(),
+                source_output: val.clone(),
+                target_node: sink.clone(),
+                target_input: inp.clone(),
+            },
+            reply_tx,
+        )
+        .await
+        .expect("AddMapping must not fail the daemon loop");
+    match reply_rx.await.expect("a reply must be sent") {
+        Some(DaemonCoordinatorReply::AddMappingResult(Ok(()))) => {}
+        other => panic!("expected AddMapping success for pinned output, got {other:?}"),
+    }
 }
 
 /// dora-rs/dora#2988 review, finding 1 (still upheld) and dora-rs/dora#2997:
@@ -933,6 +1795,88 @@ fn teardown_rejects_matching_handle_replacement() {
     let _ = node.process.take();
 }
 
+/// A force stop after a graceful one must kill the nodes now, even though the
+/// graceful stop already moved their process handles into its grace timers
+/// (dora-rs/dora#3969).
+#[tokio::test(start_paused = true)]
+async fn force_stop_after_graceful_stop_kills_immediately() {
+    let clock = Arc::new(HLC::default());
+    let mut daemon_logger = test_logger(clock.clone());
+    let mut logger = daemon_logger.for_dataflow(Uuid::nil());
+    let mut df = test_dataflow();
+    let node_id: NodeId = "test".to_string().into();
+    let (op_tx, op_rx) = flume::bounded(4);
+    let mut node = test_running_node();
+    node.process = Some(ProcessHandle::new(op_tx));
+    df.running_nodes.insert(node_id.clone(), node);
+
+    let _ = df
+        .stop_all(&mut None, &clock, None, false, &mut logger)
+        .await
+        .unwrap();
+    tokio::task::yield_now().await;
+    assert!(
+        op_rx.try_recv().is_err(),
+        "a graceful stop waits out the grace"
+    );
+
+    let _ = df
+        .stop_all(&mut None, &clock, None, true, &mut logger)
+        .await
+        .unwrap();
+    assert!(matches!(op_rx.try_recv(), Ok(ProcessOperation::Kill)));
+    assert!(
+        df.grace_duration_kills.contains(&(node_id, 7)),
+        "the kill must be classified as daemon-initiated"
+    );
+}
+
+/// A restart replacement that lost the race against a graceful stop is in a
+/// grace timer too, so a later force stop must reach it as well.
+#[tokio::test(start_paused = true)]
+async fn force_stop_kills_a_replacement_stopped_gracefully() {
+    let clock = Arc::new(HLC::default());
+    let mut daemon_logger = test_logger(clock.clone());
+    let mut logger = daemon_logger.for_dataflow(Uuid::nil());
+    let mut df = test_dataflow();
+    df.stop_process_policy = Some(StopProcessPolicy::Graceful(Duration::from_secs(4)));
+    let node_id: NodeId = "test".to_string().into();
+    let (op_tx, op_rx) = flume::bounded(4);
+    df.stop_rejected_replacement(&node_id, 8, ProcessHandle::new(op_tx));
+    tokio::task::yield_now().await;
+    assert!(
+        op_rx.try_recv().is_err(),
+        "a graceful stop waits out the grace"
+    );
+
+    let _ = df
+        .stop_all(&mut None, &clock, None, true, &mut logger)
+        .await
+        .unwrap();
+    assert!(matches!(op_rx.try_recv(), Ok(ProcessOperation::Kill)));
+    assert!(df.grace_duration_kills.contains(&(node_id, 8)));
+}
+
+/// The force-stop kill must not block when the op channel is full: the
+/// process task leaves it unread while its log forwarding drains.
+#[tokio::test(start_paused = true)]
+async fn force_stop_does_not_block_on_a_full_op_channel() {
+    let clock = Arc::new(HLC::default());
+    let mut daemon_logger = test_logger(clock.clone());
+    let mut logger = daemon_logger.for_dataflow(Uuid::nil());
+    let mut df = test_dataflow();
+    let node_id: NodeId = "test".to_string().into();
+    let (op_tx, _op_rx) = flume::bounded(1);
+    op_tx.send(ProcessOperation::SoftKill).unwrap();
+    df.graceful_stops.push((node_id.clone(), 7, op_tx));
+
+    let _ = df
+        .stop_all(&mut None, &clock, None, true, &mut logger)
+        .await
+        .unwrap();
+    assert!(df.grace_duration_kills.contains(&(node_id, 7)));
+}
+
 #[tokio::test(start_paused = true)]
 async fn teardown_replacement_uses_configured_grace_period() {
     let mut dataflow = test_dataflow();
@@ -1042,20 +1986,22 @@ fn stop_debug_stream_scan_cleans_up_watchers() {
     let sub_b = uuid::Uuid::new_v4();
 
     // Two subs, both watching out_1; only sub_a watches out_2.
-    df.debug_topic_watchers
-        .entry(OutputId(node_a.clone(), out_1.clone()))
-        .or_default()
-        .extend([sub_a, sub_b]);
-    df.debug_topic_watchers
-        .entry(OutputId(node_a.clone(), out_2.clone()))
-        .or_default()
-        .insert(sub_a);
+    df.add_debug_topic_watcher(OutputId(node_a.clone(), out_1.clone()), sub_a);
+    df.add_debug_topic_watcher(OutputId(node_a.clone(), out_1.clone()), sub_b);
+    df.add_debug_topic_watcher(OutputId(node_a.clone(), out_2.clone()), sub_a);
 
-    // Mirror the production stop path exactly.
-    df.debug_topic_watchers.retain(|_output_id, watchers| {
-        watchers.remove(&sub_a);
-        !watchers.is_empty()
-    });
+    df.remove_debug_topic_subscription(sub_a);
+
+    // The set shared with the debug subscriber tasks mirrors the map's keys,
+    // so out_2 samples are dropped before they are copied (dora-rs/dora#3781).
+    assert!(
+        df.debug_watched_outputs
+            .contains(&OutputId(node_a.clone(), out_1.clone()))
+    );
+    assert!(
+        !df.debug_watched_outputs
+            .contains(&OutputId(node_a.clone(), out_2.clone()))
+    );
 
     // out_1 still has sub_b → entry retained with just sub_b.
     let out_1_watchers = df
@@ -1339,7 +2285,7 @@ async fn restart_clears_connected_marker() {
 /// covers both a `restart_policy` respawn and `dora node restart`.
 #[test]
 fn restart_exit_reset_clears_dropped_event_stream_marker() {
-    let capture = LevelCapture::default();
+    let capture = LevelCapture::new();
     let rt = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
@@ -1583,6 +2529,7 @@ fn forget_node_bookkeeping_purges_only_that_node() {
             OutputId(node.clone(), output_m.clone()),
             BTreeSet::from([uuid::Uuid::new_v4()]),
         );
+        df.dynamic_nodes.insert(node.clone());
     }
 
     df.forget_node_bookkeeping(&node_a);
@@ -1601,6 +2548,10 @@ fn forget_node_bookkeeping_purges_only_that_node() {
     // `node_a` incarnation is classified by its own failure, not a stale
     // upstream cause (dora-rs/dora#2927).
     assert_eq!(df.cascading_error_causes.error_caused_by(&node_a), None);
+    // … and its dynamic-node marker, so a static re-add under the same id
+    // is not still treated as dynamic (refused by `dora node replace`,
+    // skipped as a required startup acker).
+    assert!(!df.dynamic_nodes.contains(&node_a));
     // … but NOT its debug-topic watchers. This cleanup runs on both the
     // `RemoveNode` and `ReplaceNode` paths, and neither re-registers a
     // watcher afterwards (only a fresh `StartTopicDebugStream` does). Since
@@ -1626,6 +2577,7 @@ fn forget_node_bookkeeping_purges_only_that_node() {
             .contains_key(&(node_b.clone(), input_x.clone()))
     );
     assert!(df.node_stderr_most_recent.contains_key(&node_b));
+    assert!(df.dynamic_nodes.contains(&node_b));
     assert_eq!(
         df.cascading_error_causes.error_caused_by(&node_b),
         Some(&upstream)
@@ -2086,31 +3038,126 @@ async fn data_bytes_returned_with_and_without_local_receivers() {
     assert!(matches_event(&events[0], "Input"));
 }
 
+/// A `--debug` dataflow, as `send_out` sees it: a daemon running one
+/// dataflow with debug inspection on and no mapped receivers.
+async fn debug_dataflow_daemon() -> (Daemon, Uuid, Arc<HLC>) {
+    let (coordinator_sender, _coordinator_rx) = coordinator::CoordinatorSender::for_test();
+    let clock = Arc::new(HLC::default());
+    let mut daemon = daemon_reporting_to(coordinator_sender, clock.clone()).await;
+    let dataflow_id = Uuid::new_v4();
+    let mut dataflow = test_dataflow();
+    dataflow.id = dataflow_id;
+    dataflow.enable_debug_inspection = true;
+    daemon.running.insert(dataflow_id, dataflow);
+    (daemon, dataflow_id, clock)
+}
+
+async fn send_debug_output(daemon: &mut Daemon, dataflow_id: Uuid, clock: &HLC) {
+    daemon
+        .send_out(
+            dataflow_id,
+            NodeId::from("sender".to_string()),
+            DataId::from("output".to_string()),
+            metadata::Metadata::new(clock.new_timestamp()),
+            Some(DataMessage::Vec(AVec::from_slice(128, &[1u8, 2, 3, 4]))),
+            None,
+        )
+        .await
+        .unwrap();
+}
+
+/// With nobody subscribed to an output's control topic, a `--debug`
+/// dataflow must not copy, serialize and publish it: no remote daemon has
+/// it mapped, and dora's own inspection is served by `debug_topic_watchers`.
+#[tokio::test(flavor = "multi_thread")]
+async fn debug_inspection_does_not_publish_without_subscribers() {
+    let (mut daemon, dataflow_id, clock) = debug_dataflow_daemon().await;
+    send_debug_output(&mut daemon, dataflow_id, &clock).await;
+    send_debug_output(&mut daemon, dataflow_id, &clock).await;
+
+    // Anything handed to the drain task would be counted once published.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let sent = daemon.running[&dataflow_id]
+        .net_messages_sent
+        .load(std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(sent, 0, "published to a control topic nobody subscribes to");
+}
+
+/// A user's own zenoh subscriber on the control topic of a `--debug`
+/// dataflow keeps receiving its outputs, as documented for the flag, also
+/// when it joins after the output was first sent: the publisher then
+/// already exists, and only its matching listener can notice the subscriber.
+#[tokio::test(flavor = "multi_thread")]
+async fn debug_inspection_publishes_to_a_zenoh_subscriber() {
+    let (mut daemon, dataflow_id, clock) = debug_dataflow_daemon().await;
+    send_debug_output(&mut daemon, dataflow_id, &clock).await;
+
+    let topic = dora_core::topics::zenoh_daemon_control_topic(
+        dataflow_id,
+        &NodeId::from("sender".to_string()),
+        &DataId::from("output".to_string()),
+    );
+    let subscriber = daemon
+        .zenoh_session
+        .declare_subscriber(topic)
+        .await
+        .unwrap();
+
+    // The subscriber's declaration reaches the publisher's matching status
+    // asynchronously, so earlier outputs may be skipped.
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        send_debug_output(&mut daemon, dataflow_id, &clock).await;
+        if let Ok(Some(_)) =
+            tokio::time::timeout(Duration::from_millis(100), subscriber.recv_async())
+                .await
+                .map(Result::ok)
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the zenoh subscriber never received an output"
+        );
+    }
+}
+
+/// Local delivery must not depend on zenoh: if declaring the debug control
+/// publisher fails, a `--debug` dataflow's output still reaches its local
+/// receivers.
+#[tokio::test(flavor = "multi_thread")]
+async fn debug_publisher_failure_does_not_block_local_delivery() {
+    let (mut daemon, dataflow_id, clock) = debug_dataflow_daemon().await;
+    let receiver: NodeId = "receiver".to_string().into();
+    let (tx, mut rx) = mpsc::channel(NODE_EVENT_CHANNEL_CAPACITY);
+    {
+        let dataflow = daemon.running.get_mut(&dataflow_id).unwrap();
+        dataflow
+            .mappings
+            .entry(OutputId(
+                NodeId::from("sender".to_string()),
+                DataId::from("output".to_string()),
+            ))
+            .or_default()
+            .insert((receiver.clone(), DataId::from("input".to_string())));
+        dataflow.subscribe_channels.insert(receiver, tx);
+    }
+    // Every declaration on a closed session fails.
+    daemon.zenoh_session.close().await.unwrap();
+
+    send_debug_output(&mut daemon, dataflow_id, &clock).await;
+
+    let events = drain_events(&mut rx);
+    assert_eq!(
+        events.len(),
+        1,
+        "the local receiver must still get the output"
+    );
+    assert!(matches_event(&events[0], "Input"));
+}
+
 // -- Regression tests for dora-rs/dora#3201: a receiver whose event
 //    stream is gone must not be silently starved. --
-
-/// Minimal `tracing::Subscriber` that records the level of every event it
-/// receives, so a test can assert whether (and how often) a warning fires.
-#[derive(Clone, Default)]
-struct LevelCapture {
-    levels: Arc<Mutex<Vec<tracing::Level>>>,
-}
-
-impl tracing::Subscriber for LevelCapture {
-    fn enabled(&self, _metadata: &tracing::Metadata<'_>) -> bool {
-        true
-    }
-    fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
-        tracing::span::Id::from_u64(1)
-    }
-    fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
-    fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
-    fn event(&self, event: &tracing::Event<'_>) {
-        self.levels.lock().unwrap().push(*event.metadata().level());
-    }
-    fn enter(&self, _span: &tracing::span::Id) {}
-    fn exit(&self, _span: &tracing::span::Id) {}
-}
 
 /// With the receiver's event channel full, a `backpressure` input's message
 /// is handed back for the producer's listener to deliver once there is room,
@@ -2120,7 +3167,7 @@ impl tracing::Subscriber for LevelCapture {
 #[test]
 fn full_channel_defers_backpressure_inputs_and_counts_the_rest() {
     use dora_message::config::QueuePolicy;
-    let capture = LevelCapture::default();
+    let capture = LevelCapture::new();
     let rt = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
@@ -2248,11 +3295,7 @@ fn full_channel_defers_backpressure_inputs_and_counts_the_rest() {
 #[test]
 fn full_channel_of_a_given_up_receiver_is_a_counted_drop() {
     use dora_message::config::QueuePolicy;
-    // Run under a scoped subscriber like the other tests that reach
-    // `send_output_to_local_receivers`: a first hit of its log callsites on a
-    // thread with none caches their interest as `never`, and a concurrently
-    // running test's `LevelCapture` then sees none of their events.
-    let capture = LevelCapture::default();
+    let capture = LevelCapture::new();
     let rt = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
@@ -2404,6 +3447,347 @@ fn missing_event_stream_drops_are_counted_per_message() {
     });
 }
 
+/// A dataflow with one `receiver` that has a `queue_policy: backpressure`
+/// input per entry of `inputs`, each fed by its own producer
+/// `<input>-src/out`, and whose event channel is one slot short of the
+/// control-event headroom: a message to it is held, not delivered.
+fn full_backpressure_receiver(
+    inputs: &[&str],
+) -> (
+    RunningDataflow,
+    NodeId,
+    mpsc::Receiver<Timestamped<NodeEvent>>,
+    Arc<crate::local_delivery::DrainSignal>,
+) {
+    use dora_message::config::QueuePolicy;
+    let mut df = test_dataflow();
+    let clock = test_clock();
+    let receiver: NodeId = "receiver".to_string().into();
+    let mut configs = BTreeMap::new();
+    for input in inputs {
+        let input: DataId = input.to_string().into();
+        let source = format!("{input}-src");
+        df.mappings.insert(
+            OutputId(source.clone().into(), "out".to_string().into()),
+            BTreeSet::from([(receiver.clone(), input.clone())]),
+        );
+        df.open_inputs
+            .entry(receiver.clone())
+            .or_default()
+            .insert(input.clone());
+        configs.insert(
+            input,
+            user_input(&source, "out", Some(QueuePolicy::Backpressure)),
+        );
+    }
+    df.running_nodes
+        .insert(receiver.clone(), running_node_with(configs, None));
+    let (tx, rx) = mpsc::channel(NODE_EVENT_CHANNEL_CAPACITY);
+    for _ in 0..NODE_EVENT_CHANNEL_CAPACITY - (CONTROL_EVENT_HEADROOM - 1) {
+        tx.try_send(Timestamped {
+            inner: NodeEvent::Stop,
+            timestamp: clock.new_timestamp(),
+        })
+        .unwrap();
+    }
+    df.subscribe_channels.insert(receiver.clone(), tx);
+    df.pending_messages
+        .insert(receiver.clone(), Arc::new(AtomicU64::new(0)));
+    let drained = Arc::new(crate::local_delivery::DrainSignal::default());
+    df.drain_signals.insert(receiver.clone(), drained.clone());
+    (df, receiver, rx, drained)
+}
+
+/// Sends one message on `<input>-src/out` to the full receiver, and runs
+/// the delivery that is held for it the way the producer's listener does.
+async fn send_held(
+    df: &mut RunningDataflow,
+    input: &str,
+    clock: &HLC,
+    ft_stats: &Arc<FaultToleranceStats>,
+) -> tokio::task::JoinHandle<()> {
+    let mut deferred = Vec::new();
+    send_output_to_local_receivers(
+        &OutputId(format!("{input}-src").into(), "out".to_string().into()),
+        df,
+        &metadata::Metadata::new(clock.new_timestamp()),
+        None,
+        clock,
+        Some(ft_stats.as_ref()),
+        false,
+        Some(&mut deferred),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        deferred.len(),
+        1,
+        "the message is held for the full receiver"
+    );
+    let ft_stats = ft_stats.clone();
+    let task = tokio::spawn(async move {
+        let last_activity = AtomicU64::new(0);
+        for delivery in deferred {
+            crate::node_communication::deliver_when_room(delivery, &last_activity, &ft_stats).await;
+        }
+    });
+    // Let it find no room and start waiting.
+    tokio::task::yield_now().await;
+    task
+}
+
+/// What the receiver saw besides the filler: inputs and closes, in order.
+fn seen(events: &[NodeEvent]) -> Vec<String> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            NodeEvent::Input { id, .. } => Some(format!("Input({id})")),
+            NodeEvent::InputClosed { id } => Some(format!("InputClosed({id})")),
+            NodeEvent::AllInputsClosed => Some("AllInputsClosed".to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The receiver takes everything out of its channel, and its listener wakes
+/// the held deliveries (`Listener::note_drained`); then the held delivery
+/// finishes and the receiver takes what it put in.
+async fn drain_and_finish(
+    rx: &mut mpsc::Receiver<Timestamped<NodeEvent>>,
+    drained: &crate::local_delivery::DrainSignal,
+    held: tokio::task::JoinHandle<()>,
+) -> Vec<NodeEvent> {
+    let mut events = drain_events(rx);
+    drained.notify.notify_waiters();
+    tokio::time::timeout(Duration::from_secs(5), held)
+        .await
+        .expect("the held delivery finishes once the receiver has room")
+        .unwrap();
+    events.extend(drain_events(rx));
+    events
+}
+
+fn lost(ft_stats: &FaultToleranceStats) -> u64 {
+    ft_stats
+        .lost_backpressure_messages
+        .load(atomic::Ordering::Relaxed)
+}
+
+/// A producer that exits while one of its messages is held for a full
+/// backpressure receiver must not lose that message, and the receiver must
+/// not see it after the input's `InputClosed`: the close (and the
+/// `AllInputsClosed` behind it) waits until the held message is in
+/// (dora-rs/dora#3619).
+#[tokio::test]
+async fn held_message_lands_before_its_input_closed() {
+    let _log = tracing::subscriber::set_default(LevelCapture::new());
+    let (mut df, receiver, mut rx, drained) = full_backpressure_receiver(&["a"]);
+    let clock = test_clock();
+    let ft_stats = Arc::new(FaultToleranceStats::default());
+    let held = send_held(&mut df, "a", &clock, &ft_stats).await;
+
+    // The producer exits: `send_output_closed_events` closes its inputs.
+    close_input(&mut df, &receiver, &"a".to_string().into(), &clock);
+    assert!(df.open_inputs(&receiver).is_empty());
+
+    let events = drain_and_finish(&mut rx, &drained, held).await;
+    assert_eq!(
+        seen(&events),
+        ["Input(a)", "InputClosed(a)", "AllInputsClosed"]
+    );
+    assert_eq!(lost(&ft_stats), 0, "nothing promised was lost");
+    assert_eq!(
+        df.pending_messages[&receiver].load(atomic::Ordering::Relaxed),
+        3,
+        "the held message and both closes count as pending"
+    );
+}
+
+/// `AllInputsClosed` must not overtake a close that waits for a held
+/// message, even when the input whose close finishes the node had nothing
+/// held (dora-rs/dora#3619).
+#[tokio::test]
+async fn all_inputs_closed_waits_for_a_held_message() {
+    let _log = tracing::subscriber::set_default(LevelCapture::new());
+    let (mut df, receiver, mut rx, drained) = full_backpressure_receiver(&["a", "b"]);
+    let clock = test_clock();
+    let ft_stats = Arc::new(FaultToleranceStats::default());
+    let held = send_held(&mut df, "a", &clock, &ft_stats).await;
+
+    close_input(&mut df, &receiver, &"a".to_string().into(), &clock);
+    close_input(&mut df, &receiver, &"b".to_string().into(), &clock);
+
+    let events = drain_and_finish(&mut rx, &drained, held).await;
+    assert_eq!(
+        seen(&events),
+        [
+            "InputClosed(b)",
+            "Input(a)",
+            "InputClosed(a)",
+            "AllInputsClosed"
+        ]
+    );
+    assert_eq!(lost(&ft_stats), 0);
+}
+
+/// An input that is mapped again (`dora node connect`, reload) while its
+/// close still waits for a held message is open after all: the close it
+/// was waiting to send, and the `AllInputsClosed` behind it, are dropped.
+#[tokio::test]
+async fn remapping_an_input_cancels_its_waiting_close() {
+    let _log = tracing::subscriber::set_default(LevelCapture::new());
+    let (mut df, receiver, mut rx, drained) = full_backpressure_receiver(&["a"]);
+    let clock = test_clock();
+    let ft_stats = Arc::new(FaultToleranceStats::default());
+    let input: DataId = "a".to_string().into();
+    let held = send_held(&mut df, "a", &clock, &ft_stats).await;
+
+    close_input(&mut df, &receiver, &input, &clock);
+    df.add_mapping(
+        "other".to_string().into(),
+        "out".to_string().into(),
+        receiver.clone(),
+        input.clone(),
+    );
+
+    let events = drain_and_finish(&mut rx, &drained, held).await;
+    assert_eq!(seen(&events), ["Input(a)"]);
+    assert!(df.open_inputs(&receiver).contains(&input));
+    assert_eq!(lost(&ft_stats), 0);
+}
+
+/// A receiver that frees no room for the stall limit still loses the held
+/// message (the documented give-up, counted), and its waiting close goes out
+/// then instead of never.
+#[tokio::test(start_paused = true)]
+async fn waiting_close_goes_out_when_the_held_delivery_gives_up() {
+    let _log = tracing::subscriber::set_default(LevelCapture::new());
+    let (mut df, receiver, mut rx, _drained) = full_backpressure_receiver(&["a"]);
+    let clock = test_clock();
+    let ft_stats = Arc::new(FaultToleranceStats::default());
+    let held = send_held(&mut df, "a", &clock, &ft_stats).await;
+    let channel = df.subscribe_channels[&receiver].clone();
+    let room = || channel.capacity();
+    let before = room();
+
+    close_input(&mut df, &receiver, &"a".to_string().into(), &clock);
+    assert_eq!(room(), before, "the close waits for the held message");
+
+    held.await.unwrap();
+    assert_eq!(lost(&ft_stats), 1, "the stall limit's drop is counted");
+    assert_eq!(
+        seen(&drain_events(&mut rx)),
+        ["InputClosed(a)", "AllInputsClosed"]
+    );
+}
+
+/// The finish drain clock starts when `AllInputsClosed` is sent, not when
+/// the daemon loop decides it: the event can wait behind a held message for
+/// up to a stall limit per delivery queued ahead of it, possibly for another
+/// receiver, and the straggler watchdog must not count that against this one
+/// (dora-rs/dora#3623 review).
+#[tokio::test]
+async fn drain_clock_starts_when_all_inputs_closed_is_sent() {
+    let _log = tracing::subscriber::set_default(LevelCapture::new());
+    let (mut df, receiver, mut rx, drained) = full_backpressure_receiver(&["a"]);
+    let clock = test_clock();
+    let ft_stats = Arc::new(FaultToleranceStats::default());
+    let held = send_held(&mut df, "a", &clock, &ft_stats).await;
+
+    close_input(&mut df, &receiver, &"a".to_string().into(), &clock);
+    assert!(df.all_inputs_closed_at.contains_key(&receiver));
+    assert_eq!(
+        df.drained_for(&receiver),
+        None,
+        "not drained while AllInputsClosed waits"
+    );
+    // However long the receiver has been silent, the straggler watchdog
+    // leaves it alone: it cannot act on a close it has not been sent.
+    df.connected_nodes.insert(receiver.clone());
+    df.data_inputs
+        .entry(receiver.clone())
+        .or_default()
+        .insert("a".to_string().into());
+    let an_hour_later = crate::node_communication::current_millis() + 3_600_000;
+    assert!(
+        df.finish_stragglers(Duration::from_millis(1), an_hour_later)
+            .is_empty(),
+        "a receiver whose AllInputsClosed waits is not escalated"
+    );
+
+    let waited = Duration::from_millis(200);
+    std::thread::sleep(waited);
+    let events = drain_and_finish(&mut rx, &drained, held).await;
+    assert_eq!(
+        seen(&events),
+        ["Input(a)", "InputClosed(a)", "AllInputsClosed"]
+    );
+    let drained_for = df
+        .drained_for(&receiver)
+        .expect("drained once AllInputsClosed is sent");
+    assert!(
+        drained_for < waited,
+        "the clock starts at the send, not the decision: {drained_for:?}"
+    );
+}
+
+/// A receiver whose event channel closes while a close waits for a held
+/// message (it crashed, or is being torn down) ends the wait at once: the
+/// held message is lost to the closed channel like any other, and nothing
+/// hangs on the close. The listener's own teardown is covered by
+/// `node_communication::tests::listener_teardown_ends_held_deliveries`.
+#[tokio::test]
+async fn closed_receiver_ends_a_waiting_close() {
+    let _log = tracing::subscriber::set_default(LevelCapture::new());
+    let (mut df, receiver, rx, drained) = full_backpressure_receiver(&["a"]);
+    let clock = test_clock();
+    let ft_stats = Arc::new(FaultToleranceStats::default());
+    let held = send_held(&mut df, "a", &clock, &ft_stats).await;
+
+    close_input(&mut df, &receiver, &"a".to_string().into(), &clock);
+    // As the receiver's listener does on teardown.
+    drop(rx);
+    drained.notify.notify_waiters();
+
+    tokio::time::timeout(Duration::from_secs(5), held)
+        .await
+        .expect("the held delivery sees the channel closed")
+        .unwrap();
+    assert_eq!(lost(&ft_stats), 1);
+}
+
+/// The circuit breaker does not break an input while a message for it is
+/// held for the receiver's full channel: the break's `InputClosed` could land
+/// ahead of that message, and the producer is alive anyway. Once the held
+/// delivery is done, the timeout fires as usual (dora-rs/dora#3623 review).
+#[test]
+fn input_timeout_waits_for_a_held_delivery() {
+    let mut df = test_dataflow();
+    let node: NodeId = "node".to_string().into();
+    let input: DataId = "input".to_string().into();
+    df.input_deadlines.insert(
+        (node.clone(), input.clone()),
+        InputDeadline {
+            timeout: Duration::from_millis(1),
+            last_received: Some(Instant::now() - Duration::from_secs(10)),
+        },
+    );
+    let drained = Arc::new(crate::local_delivery::DrainSignal::default());
+    df.drain_signals.insert(node.clone(), drained.clone());
+
+    let held = drained.hold(&input);
+    assert!(
+        df.timed_out_inputs().is_empty(),
+        "an input with a held message must not be broken"
+    );
+
+    drop(held);
+    assert_eq!(
+        df.timed_out_inputs(),
+        vec![(node, input, Duration::from_millis(1))]
+    );
+}
+
 /// A receiver whose event channel is still registered but closed (its
 /// listener died without `EventStreamDropped`, which would have unregistered
 /// it first) loses the message that finds it closed. That message is a
@@ -2473,7 +3857,7 @@ fn closed_event_channel_drop_is_counted() {
 /// of silently starving the consumer (dora-rs/dora#3201).
 #[test]
 fn receiver_missing_channel_is_skipped_with_once_per_edge_warning() {
-    let capture = LevelCapture::default();
+    let capture = LevelCapture::new();
     let rt = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
@@ -2531,7 +3915,7 @@ fn receiver_missing_channel_is_skipped_with_once_per_edge_warning() {
 /// one is warned about exactly once.
 #[test]
 fn healthy_receiver_still_receives_when_peer_channel_is_missing() {
-    let capture = LevelCapture::default();
+    let capture = LevelCapture::new();
     let rt = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
@@ -2594,7 +3978,7 @@ fn healthy_receiver_still_receives_when_peer_channel_is_missing() {
 /// is an expected dead edge, not #3201 symptomatology — it must NOT WARN.
 #[test]
 fn finished_receiver_does_not_warn() {
-    let capture = LevelCapture::default();
+    let capture = LevelCapture::new();
     let rt = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
@@ -2646,7 +4030,7 @@ fn finished_receiver_does_not_warn() {
 /// still-running window (dora-rs/dora#3556).
 #[test]
 fn finished_but_still_running_receiver_does_not_warn() {
-    let capture = LevelCapture::default();
+    let capture = LevelCapture::new();
     let rt = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
@@ -2995,12 +4379,12 @@ fn param_update_fails_on_closed_channel() {
 
 #[test]
 fn strict_param_update_fails_when_node_not_connected() {
-    let df = test_dataflow();
+    let mut df = test_dataflow();
     let clock = test_clock();
     let node_id: NodeId = "node_missing".to_string().into();
 
     let err = deliver_param_update_strict(
-        &df,
+        &mut df,
         &node_id,
         "threshold".into(),
         serde_json::json!(1),
@@ -3063,7 +4447,7 @@ fn state_catch_up_stops_at_first_full_channel_and_returns_applied_prefix() {
     dataflow.subscribe_channels.insert(node_b.clone(), tx_b);
 
     let applied_through = apply_state_catch_up_entries(
-        &dataflow,
+        &mut dataflow,
         &[
             StateCatchUpEntry {
                 sequence: 1,
@@ -3101,11 +4485,11 @@ fn state_catch_up_stops_at_first_full_channel_and_returns_applied_prefix() {
 #[test]
 fn state_catch_up_returns_zero_when_first_entry_cannot_be_delivered() {
     let clock = test_clock();
-    let dataflow = test_dataflow();
+    let mut dataflow = test_dataflow();
     let node_id: NodeId = "node_a".to_string().into();
 
     let applied_through = apply_state_catch_up_entries(
-        &dataflow,
+        &mut dataflow,
         &[StateCatchUpEntry {
             sequence: 7,
             operation: StateCatchUpOperation::SetParam {
@@ -3141,7 +4525,7 @@ fn strict_param_delete_fails_when_channel_full() {
         assert!(sent);
     }
 
-    let err = deliver_param_delete_strict(&df, &node_id, "threshold".into(), &clock)
+    let err = deliver_param_delete_strict(&mut df, &node_id, "threshold".into(), &clock)
         .expect_err("strict delivery should fail when node channel is full");
     assert!(err.to_string().contains("channel full"));
 }
@@ -3246,5 +4630,286 @@ fn reclaim_drops_owned_entries_and_notifies_readers() {
                 if namespace == "dora-tensor-pool" && key == "pool_owner_1"
         ),
         "reader must be notified exactly once: {events:?}"
+    );
+}
+
+// -- Reload delivery errors (PR #3215, reload-only scope) -------------------
+//
+// The `Reload` control request (sent by `dora start --hot-reload`'s file
+// watcher) used to report success whatever happened to the event: a full
+// per-node channel dropped it, a closed one was pruned, and a local node
+// without a subscription was skipped. The coordinator turns a
+// `ReloadResult(Err)` into a visible CLI failure, so these tests drive the
+// real `Daemon::send_reload` and pin the error text.
+
+/// A dataflow with one subscribed local node `node`, plus its event receiver.
+fn reload_dataflow_with_subscribed_node() -> (
+    RunningDataflow,
+    NodeId,
+    mpsc::Receiver<Timestamped<NodeEvent>>,
+) {
+    let mut dataflow = test_dataflow();
+    let node_id = NodeId::from("node".to_string());
+    let (tx, rx) = mpsc::channel(NODE_EVENT_CHANNEL_CAPACITY);
+    dataflow.subscribe_channels.insert(node_id.clone(), tx);
+    dataflow
+        .pending_messages
+        .insert(node_id.clone(), Arc::new(AtomicU64::new(0)));
+    dataflow
+        .running_nodes
+        .insert(node_id.clone(), test_running_node());
+    (dataflow, node_id, rx)
+}
+
+/// A live local subscription must still receive the `Reload` event, and the
+/// delivery must be counted as pending so the listener's decrement balances.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn reload_to_a_live_local_node_is_delivered_and_counted() {
+    let (coordinator_sender, _coordinator_rx) = coordinator::CoordinatorSender::for_test();
+    let clock = Arc::new(HLC::default());
+    let mut daemon = daemon_reporting_to(coordinator_sender, clock.clone()).await;
+    let (dataflow, node_id, mut rx) = reload_dataflow_with_subscribed_node();
+    let dataflow_id = dataflow.id;
+    daemon.running.insert(dataflow_id, dataflow);
+
+    let operator_id = Some(OperatorId::from("op".to_string()));
+    daemon
+        .send_reload(dataflow_id, node_id.clone(), operator_id.clone())
+        .await
+        .expect("a live local subscription must accept the reload");
+
+    let events = drain_events(&mut rx);
+    assert!(
+        matches!(
+            events.as_slice(),
+            [NodeEvent::Reload { operator_id: got }] if *got == operator_id
+        ),
+        "the node must receive exactly one Reload event: {events:?}"
+    );
+    let pending =
+        daemon.running[&dataflow_id].pending_messages[&node_id].load(atomic::Ordering::Relaxed);
+    assert_eq!(pending, 1, "a delivered reload must be counted as pending");
+}
+
+/// A full per-node channel drops the event. The caller must learn about it
+/// instead of getting a success reply for a reload the node never saw.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn reload_to_a_full_local_channel_reports_an_error() {
+    let (coordinator_sender, _coordinator_rx) = coordinator::CoordinatorSender::for_test();
+    let clock = Arc::new(HLC::default());
+    let mut daemon = daemon_reporting_to(coordinator_sender, clock.clone()).await;
+    let (dataflow, node_id, mut rx) = reload_dataflow_with_subscribed_node();
+    let dataflow_id = dataflow.id;
+
+    // Fill the channel to capacity without draining it.
+    let filler = || Timestamped {
+        inner: NodeEvent::Stop,
+        timestamp: clock.new_timestamp(),
+    };
+    let mut queued = 0;
+    while dataflow.subscribe_channels[&node_id]
+        .try_send(filler())
+        .is_ok()
+    {
+        queued += 1;
+    }
+    assert_eq!(queued, NODE_EVENT_CHANNEL_CAPACITY);
+    daemon.running.insert(dataflow_id, dataflow);
+
+    let err = daemon
+        .send_reload(dataflow_id, node_id.clone(), None)
+        .await
+        .expect_err("a dropped reload must not be reported as success");
+    let message = format!("{err:#}");
+    assert!(
+        message.contains("full"),
+        "the error must say the channel was full: {message}"
+    );
+    assert!(
+        message.contains(&node_id.to_string()),
+        "the error must name the node: {message}"
+    );
+
+    // The subscription itself is still valid: only the event was dropped.
+    assert!(
+        daemon.running[&dataflow_id]
+            .subscribe_channels
+            .contains_key(&node_id),
+        "a full channel must not be pruned"
+    );
+    let pending =
+        daemon.running[&dataflow_id].pending_messages[&node_id].load(atomic::Ordering::Relaxed);
+    assert_eq!(
+        pending, 0,
+        "a dropped reload must not be counted as pending"
+    );
+    assert_eq!(
+        drain_events(&mut rx).len(),
+        queued,
+        "the dropped reload must not have been queued behind the fillers"
+    );
+}
+
+/// A closed channel (the node's event stream is gone) must be reported, and
+/// the dead entry must still be cleaned up so later sends do not retry it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn reload_to_a_closed_local_channel_reports_an_error_and_prunes_it() {
+    let (coordinator_sender, _coordinator_rx) = coordinator::CoordinatorSender::for_test();
+    let clock = Arc::new(HLC::default());
+    let mut daemon = daemon_reporting_to(coordinator_sender, clock.clone()).await;
+    let (dataflow, node_id, rx) = reload_dataflow_with_subscribed_node();
+    let dataflow_id = dataflow.id;
+    drop(rx);
+    daemon.running.insert(dataflow_id, dataflow);
+
+    let err = daemon
+        .send_reload(dataflow_id, node_id.clone(), None)
+        .await
+        .expect_err("a closed channel must not be reported as success");
+    let message = format!("{err:#}");
+    assert!(
+        message.contains("closed"),
+        "the error must say the channel was closed: {message}"
+    );
+    assert!(
+        message.contains(&node_id.to_string()),
+        "the error must name the node: {message}"
+    );
+    assert!(
+        !daemon.running[&dataflow_id]
+            .subscribe_channels
+            .contains_key(&node_id),
+        "the dead channel must still be pruned"
+    );
+}
+
+/// A node this daemon hosts but that has not subscribed yet (still starting
+/// up, or it dropped its event stream) cannot receive the reload.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn reload_to_a_local_node_without_a_subscription_explains_why() {
+    let (coordinator_sender, _coordinator_rx) = coordinator::CoordinatorSender::for_test();
+    let clock = Arc::new(HLC::default());
+    let mut daemon = daemon_reporting_to(coordinator_sender, clock.clone()).await;
+    let mut dataflow = test_dataflow();
+    let dataflow_id = dataflow.id;
+    let node_id = NodeId::from("node".to_string());
+    // Hosted here, but no `subscribe_channels` entry.
+    dataflow
+        .running_nodes
+        .insert(node_id.clone(), test_running_node());
+    daemon.running.insert(dataflow_id, dataflow);
+
+    let err = daemon
+        .send_reload(dataflow_id, node_id.clone(), None)
+        .await
+        .expect_err("an unsubscribed local node cannot receive the reload");
+    let message = format!("{err:#}");
+    assert!(
+        message.contains(&node_id.to_string()),
+        "the error must name the node: {message}"
+    );
+    assert!(
+        message.contains("not connected") || message.contains("not subscribed"),
+        "the error must explain that the node has no subscription: {message}"
+    );
+}
+
+/// A node that runs on another daemon is not this daemon's to reload: the
+/// coordinator fans the request out, and the hosting daemon answers for it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn reload_for_a_node_hosted_elsewhere_is_not_an_error() {
+    let (coordinator_sender, _coordinator_rx) = coordinator::CoordinatorSender::for_test();
+    let clock = Arc::new(HLC::default());
+    let mut daemon = daemon_reporting_to(coordinator_sender, clock.clone()).await;
+    let mut dataflow = test_dataflow();
+    let dataflow_id = dataflow.id;
+    let remote_node = NodeId::from("remote".to_string());
+    // The node exists in the graph (it feeds a local consumer) but is not in
+    // `running_nodes`: it is spawned by another daemon.
+    dataflow.add_mapping(
+        remote_node.clone(),
+        DataId::from("out".to_string()),
+        NodeId::from("local".to_string()),
+        DataId::from("in".to_string()),
+    );
+    daemon.running.insert(dataflow_id, dataflow);
+
+    daemon
+        .send_reload(dataflow_id, remote_node, None)
+        .await
+        .expect("a node hosted on another daemon is not this daemon's to reload");
+}
+
+/// An unknown dataflow is still an error, and the message keeps naming it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn reload_for_an_unknown_dataflow_still_errors() {
+    let (coordinator_sender, _coordinator_rx) = coordinator::CoordinatorSender::for_test();
+    let clock = Arc::new(HLC::default());
+    let mut daemon = daemon_reporting_to(coordinator_sender, clock.clone()).await;
+    let dataflow_id = Uuid::new_v4();
+
+    let err = daemon
+        .send_reload(dataflow_id, NodeId::from("node".to_string()), None)
+        .await
+        .expect_err("an unknown dataflow must be reported");
+    let message = format!("{err:#}");
+    assert!(
+        message.contains(&dataflow_id.to_string()),
+        "the error must name the dataflow: {message}"
+    );
+}
+
+/// An `OutputClosed` for a remote consumer must survive a full inter-daemon
+/// publish queue. Nothing re-sends it, so dropping it like a data message
+/// left the remote consumer's input open until `dora stop`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn output_closed_waits_for_a_full_publish_queue() {
+    let (coordinator_sender, _coordinator_rx) = coordinator::CoordinatorSender::for_test();
+    let clock = Arc::new(HLC::default());
+    let mut daemon = daemon_reporting_to(coordinator_sender, clock.clone()).await;
+
+    // A one-slot queue that nothing drains, already full.
+    let (publish_tx, mut publish_rx) = mpsc::channel(1);
+    daemon.zenoh_publish_tx = publish_tx;
+    let dataflow_id = Uuid::new_v4();
+    let node_id = NodeId::from("producer".to_string());
+    let output_id = OutputId(node_id.clone(), DataId::from("out".to_string()));
+    let mut dataflow = test_dataflow();
+    dataflow.open_external_mappings.insert(output_id.clone());
+    daemon.running.insert(dataflow_id, dataflow);
+    daemon
+        .send_to_remote_receivers(
+            dataflow_id,
+            &output_id,
+            b"filler".to_vec(),
+            crate::node_events::RemoteDelivery::BestEffort,
+        )
+        .await
+        .unwrap();
+
+    daemon
+        .send_output_closed_events(dataflow_id, node_id, vec![output_id.1.clone()])
+        .await
+        .unwrap();
+    assert_eq!(
+        daemon
+            .ft_stats
+            .dropped_messages
+            .load(atomic::Ordering::Relaxed),
+        0,
+        "a control event is not a dropped data message"
+    );
+
+    let filler = publish_rx.recv().await.unwrap();
+    assert_eq!(filler.serialized, b"filler");
+    let closed = tokio::time::timeout(Duration::from_secs(5), publish_rx.recv())
+        .await
+        .expect("OutputClosed must be queued once a slot frees")
+        .unwrap();
+    let event = Timestamped::<InterDaemonEvent>::deserialize_inter_daemon_event(&closed.serialized)
+        .unwrap();
+    assert!(
+        matches!(event.inner, InterDaemonEvent::OutputClosed { output_id: ref o, .. } if *o == output_id.1),
+        "unexpected event"
     );
 }

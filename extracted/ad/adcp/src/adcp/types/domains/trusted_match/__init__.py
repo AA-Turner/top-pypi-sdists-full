@@ -16,7 +16,7 @@ schema module's ``from ...<domain> import <sibling>`` from re-entering a
 half-initialized module through this package (#1784).
 
 Auto-generated from the generated domain tree. DO NOT EDIT MANUALLY.
-Generation date: 2026-11-01 23:49:37 UTC
+Generation date: 2026-12-04 06:15:54 UTC
 """
 
 # ruff: noqa: E501, I001
@@ -28,12 +28,14 @@ if TYPE_CHECKING:
     from adcp.types.domains.trusted_match.available_package import AvailablePackage
     from adcp.types.domains.trusted_match.context_match_request import (
         ArtifactRef,
+        ContentPolicy,
         ContextMatchRequest,
         ContextSignals,
         Geo,
         Keyword,
         Metro,
         Sentiment,
+        Topic,
         Type,
     )
     from adcp.types.domains.trusted_match.context_match_response import (
@@ -64,11 +66,14 @@ if TYPE_CHECKING:
     )
     from adcp.types.domains.trusted_match.provider_registration import (
         Country,
+        MatchKey,
+        MatchKey3,
         Status,
         TmpProviderRegistration,
         TmpProviderRegistration1,
         TmpProviderRegistration2,
         TmpxSlot,
+        Use,
     )
     from adcp.types.domains.trusted_match.publisher_targeting_kv_config import (
         PublisherTargetingKvMapping,
@@ -83,6 +88,7 @@ __all__ = [
     "AvailablePackage",
     "Code",
     "Consent",
+    "ContentPolicy",
     "ContextMatchRequest",
     "ContextMatchResponseProviderRouter",
     "ContextMatchResponseRouterPublisher",
@@ -95,6 +101,8 @@ __all__ = [
     "IdentityMatchResponseProviderRouter",
     "IdentityMatchResponseRouterPublisher",
     "Keyword",
+    "MatchKey",
+    "MatchKey3",
     "Metro",
     "Model",
     "Offer",
@@ -112,7 +120,9 @@ __all__ = [
     "TmpxChunk",
     "TmpxProviders",
     "TmpxSlot",
+    "Topic",
     "Type",
+    "Use",
     "VerificationLevel",
 ]
 
@@ -124,6 +134,7 @@ _DECLARED_IN = {
     "AvailablePackage": "adcp.types.domains.trusted_match.available_package",
     "Code": "adcp.types.domains.trusted_match.error",
     "Consent": "adcp.types.domains.trusted_match.identity_match_request",
+    "ContentPolicy": "adcp.types.domains.trusted_match.context_match_request",
     "ContextMatchRequest": "adcp.types.domains.trusted_match.context_match_request",
     "ContextMatchResponseProviderRouter": "adcp.types.domains.trusted_match.provider_context_match_response",
     "ContextMatchResponseRouterPublisher": "adcp.types.domains.trusted_match.context_match_response",
@@ -136,6 +147,8 @@ _DECLARED_IN = {
     "IdentityMatchResponseProviderRouter": "adcp.types.domains.trusted_match.provider_identity_match_response",
     "IdentityMatchResponseRouterPublisher": "adcp.types.domains.trusted_match.identity_match_response",
     "Keyword": "adcp.types.domains.trusted_match.context_match_request",
+    "MatchKey": "adcp.types.domains.trusted_match.provider_registration",
+    "MatchKey3": "adcp.types.domains.trusted_match.provider_registration",
     "Metro": "adcp.types.domains.trusted_match.context_match_request",
     "Model": "adcp.types.domains.trusted_match.offer_price",
     "Offer": "adcp.types.domains.trusted_match.offer",
@@ -153,7 +166,9 @@ _DECLARED_IN = {
     "TmpxChunk": "adcp.types.domains.trusted_match.tmpx_chunk",
     "TmpxProviders": "adcp.types.domains.trusted_match.identity_match_response",
     "TmpxSlot": "adcp.types.domains.trusted_match.provider_registration",
+    "Topic": "adcp.types.domains.trusted_match.context_match_request",
     "Type": "adcp.types.domains.trusted_match.context_match_request",
+    "Use": "adcp.types.domains.trusted_match.provider_registration",
     "VerificationLevel": "adcp.types.domains.trusted_match.identity_match_request",
 }
 

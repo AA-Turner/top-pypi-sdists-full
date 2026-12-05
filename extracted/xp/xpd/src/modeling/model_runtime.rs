@@ -258,8 +258,8 @@ impl WorkflowSurvey for ModelingWorkflow<'_> {
                 .collect(),
             "model",
         );
-        Ok(SurveyOutput {
-            read: ModelRead {
+        Ok(SurveyOutput::new(
+            ModelRead {
                 message: models
                     .is_empty()
                     .then_some("No models found in the selected Python files."),
@@ -270,7 +270,7 @@ impl WorkflowSurvey for ModelingWorkflow<'_> {
             },
             findings,
             checklist,
-        })
+        ))
     }
 }
 

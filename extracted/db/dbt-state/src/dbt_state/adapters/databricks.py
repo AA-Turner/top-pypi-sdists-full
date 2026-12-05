@@ -4,6 +4,7 @@ import typing as t
 from collections import defaultdict
 from datetime import datetime, timezone
 
+from dbt.adapters.contracts.relation import RelationType
 from query_cache_common.utils import extract_fqn_parts
 from sqlglot import exp
 
@@ -16,11 +17,6 @@ from dbt_state.adapters.common import (
     group_tables_by_catalog,
 )
 from dbt_state.utils import find_tables
-
-try:
-    from dbt.adapters.contracts.relation import RelationType
-except ImportError:
-    from dbt.adapters.base.relation import RelationType
 
 
 def contains_unqualified_table_references(query: exp.Expr) -> bool:

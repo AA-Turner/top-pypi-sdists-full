@@ -63,10 +63,10 @@ pub struct BitAndFn;
 /// Variadic: false
 /// Signature: BITAND(arg1: number@scalar, arg2: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for BitAndFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "BITAND"
     }
@@ -147,10 +147,10 @@ pub struct BitOrFn;
 /// Variadic: false
 /// Signature: BITOR(arg1: number@scalar, arg2: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for BitOrFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "BITOR"
     }
@@ -231,10 +231,10 @@ pub struct BitXorFn;
 /// Variadic: false
 /// Signature: BITXOR(arg1: number@scalar, arg2: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for BitXorFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "BITXOR"
     }
@@ -315,10 +315,10 @@ pub struct BitLShiftFn;
 /// Variadic: false
 /// Signature: BITLSHIFT(arg1: number@scalar, arg2: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for BitLShiftFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "BITLSHIFT"
     }
@@ -417,10 +417,10 @@ pub struct BitRShiftFn;
 /// Variadic: false
 /// Signature: BITRSHIFT(arg1: number@scalar, arg2: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for BitRShiftFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "BITRSHIFT"
     }
@@ -2370,10 +2370,10 @@ pub struct ErfcPreciseFn;
 /// Variadic: false
 /// Signature: ERFC.PRECISE(arg1: any@scalar)
 /// Arg schema: arg1{kinds=any,required=true,shape=scalar,by_ref=false,coercion=None,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for ErfcPreciseFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "ERFC.PRECISE"
     }
@@ -2515,7 +2515,7 @@ impl Function for BesselIFn {
         args: &'c [ArgumentHandle<'a, 'b>],
         _ctx: &dyn FunctionContext<'b>,
     ) -> Result<crate::traits::CalcValue<'b>, ExcelError> {
-        eval_bessel(args, transcendental::bessel_i)
+        eval_bessel(args, transcendental::worksheet_i)
     }
 }
 
@@ -2580,7 +2580,7 @@ impl Function for BesselJFn {
         args: &'c [ArgumentHandle<'a, 'b>],
         _ctx: &dyn FunctionContext<'b>,
     ) -> Result<crate::traits::CalcValue<'b>, ExcelError> {
-        eval_bessel(args, transcendental::bessel_j)
+        eval_bessel(args, transcendental::worksheet_j)
     }
 }
 
@@ -2643,7 +2643,7 @@ impl Function for BesselKFn {
         args: &'c [ArgumentHandle<'a, 'b>],
         _ctx: &dyn FunctionContext<'b>,
     ) -> Result<crate::traits::CalcValue<'b>, ExcelError> {
-        eval_bessel(args, transcendental::bessel_k)
+        eval_bessel(args, transcendental::worksheet_k)
     }
 }
 
@@ -2708,7 +2708,7 @@ impl Function for BesselYFn {
         args: &'c [ArgumentHandle<'a, 'b>],
         _ctx: &dyn FunctionContext<'b>,
     ) -> Result<crate::traits::CalcValue<'b>, ExcelError> {
-        eval_bessel(args, transcendental::bessel_y)
+        eval_bessel(args, transcendental::worksheet_y)
     }
 }
 
@@ -2751,10 +2751,10 @@ pub struct ErfPreciseFn;
 /// Variadic: false
 /// Signature: ERF.PRECISE(arg1: any@scalar)
 /// Arg schema: arg1{kinds=any,required=true,shape=scalar,by_ref=false,coercion=None,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for ErfPreciseFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "ERF.PRECISE"
     }
@@ -2867,76 +2867,52 @@ fn parse_complex(s: &str) -> Result<(f64, f64, Option<char>), ExcelError> {
     }
 }
 
-/// Clean up floating point noise by rounding values very close to integers
-fn clean_float(val: f64) -> f64 {
-    let rounded = val.round();
-    if (val - rounded).abs() < 1e-10 {
-        rounded
-    } else {
-        val
+fn complex_component_text(value: f64) -> String {
+    let plain = crate::coercion::number_to_text(value);
+    if !(0.0 < value && value < 1e-4 || value >= 1e15 && value.is_finite()) {
+        return plain;
     }
+
+    let (integer, fractional) = plain.split_once('.').unwrap_or((&plain, ""));
+    let (digits, exponent) = if integer == "0" {
+        let significant = fractional.trim_start_matches('0');
+        (
+            significant.to_owned(),
+            significant.len() as i32 - fractional.len() as i32 - 1,
+        )
+    } else {
+        (format!("{integer}{fractional}"), integer.len() as i32 - 1)
+    };
+    let digits = digits.trim_end_matches('0');
+    let Some((first, rest)) = digits.split_at_checked(1) else {
+        return plain;
+    };
+    let separator = if rest.is_empty() { "" } else { "." };
+    format!("{first}{separator}{rest}E{exponent:+03}")
 }
 
-/// Format a complex number as a string
+/// Format each component at worksheet precision before assembling the complex text.
 fn format_complex(real: f64, imag: f64, suffix: char) -> String {
-    // Clean up floating point noise
-    let real = clean_float(real);
-    let imag = clean_float(imag);
-
-    // Handle special cases for cleaner output
-    let real_is_zero = real.abs() < 1e-15;
-    let imag_is_zero = imag.abs() < 1e-15;
-
-    if real_is_zero && imag_is_zero {
-        return "0".to_string();
+    let mut result = String::new();
+    if real != 0.0 || imag == 0.0 {
+        if real < 0.0 {
+            result.push('-');
+        }
+        result.push_str(&complex_component_text(real.abs()));
     }
-
-    if imag_is_zero {
-        // Purely real
-        if real == real.trunc() && real.abs() < 1e15 {
-            return format!("{}", real as i64);
+    if imag != 0.0 {
+        if imag < 0.0 {
+            result.push('-');
+        } else if real != 0.0 {
+            result.push('+');
         }
-        return format!("{}", real);
+        let magnitude = complex_component_text(imag.abs());
+        if magnitude != "1" {
+            result.push_str(&magnitude);
+        }
+        result.push(suffix);
     }
-
-    if real_is_zero {
-        // Purely imaginary
-        if (imag - 1.0).abs() < 1e-15 {
-            return format!("{}", suffix);
-        }
-        if (imag + 1.0).abs() < 1e-15 {
-            return format!("-{}", suffix);
-        }
-        if imag == imag.trunc() && imag.abs() < 1e15 {
-            return format!("{}{}", imag as i64, suffix);
-        }
-        return format!("{}{}", imag, suffix);
-    }
-
-    // Both parts are non-zero
-    let real_str = if real == real.trunc() && real.abs() < 1e15 {
-        format!("{}", real as i64)
-    } else {
-        format!("{}", real)
-    };
-
-    let imag_str = if (imag - 1.0).abs() < 1e-15 {
-        format!("+{}", suffix)
-    } else if (imag + 1.0).abs() < 1e-15 {
-        format!("-{}", suffix)
-    } else if imag > 0.0 {
-        if imag == imag.trunc() && imag.abs() < 1e15 {
-            format!("+{}{}", imag as i64, suffix)
-        } else {
-            format!("+{}{}", imag, suffix)
-        }
-    } else if imag == imag.trunc() && imag.abs() < 1e15 {
-        format!("{}{}", imag as i64, suffix)
-    } else {
-        format!("{}{}", imag, suffix)
-    };
-
-    format!("{}{}", real_str, imag_str)
+    result
 }
 
 /// Coerce a LiteralValue to a complex number string
@@ -3771,7 +3747,7 @@ impl Function for ImProductFn {
 ///
 /// # Remarks
 /// - Inputs are coerced to complex-number text before parsing.
-/// - Returns `#DIV/0!` when the divisor is `0+0i`.
+/// - Returns `#NUM!` when the divisor is `0+0i`.
 /// - Invalid complex text returns `#NUM!`.
 ///
 /// # Examples
@@ -3784,7 +3760,7 @@ impl Function for ImProductFn {
 /// ```yaml,sandbox
 /// title: "Division by zero complex"
 /// formula: "=IMDIV(\"2+i\",\"0\")"
-/// expected: "#DIV/0!"
+/// expected: "#NUM!"
 /// ```
 /// ```yaml,docs
 /// related:
@@ -3792,8 +3768,8 @@ impl Function for ImProductFn {
 ///   - IMSUB
 ///   - IMCONJUGATE
 /// faq:
-///   - q: "When does `IMDIV` return `#DIV/0!`?"
-///     a: "If the divisor is `0+0i` (denominator magnitude near zero), division is undefined and returns `#DIV/0!`."
+///   - q: "When does `IMDIV` return `#NUM!`?"
+///     a: "If both coefficients of the divisor are zero, division is undefined and returns `#NUM!`."
 /// ```
 #[derive(Debug)]
 pub struct ImDivFn;
@@ -3858,17 +3834,27 @@ impl Function for ImDivFn {
             Err(e) => return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(e))),
         };
 
-        // Division by zero check - returns #DIV/0! for Excel compatibility
-        let denom = c * c + d * d;
-        if denom.abs() < 1e-15 {
+        if c == 0.0 && d == 0.0 {
             return Ok(crate::traits::CalcValue::Scalar(LiteralValue::Error(
-                ExcelError::new_div(),
+                ExcelError::new_num(),
             )));
         }
 
         // (a + bi) / (c + di) = ((ac + bd) + (bc - ad)i) / (c^2 + d^2)
+        let denom = c * c + d * d;
+        let (a, b, c, d, denom) = if denom.is_normal() {
+            (a, b, c, d, denom)
+        } else {
+            let scale = c.abs().max(d.abs());
+            let c = c / scale;
+            let d = d / scale;
+            (a / scale, b / scale, c, d, c * c + d * d)
+        };
         let real = (a * c + b * d) / denom;
         let imag = (b * c - a * d) / denom;
+        if !real.is_finite() || !imag.is_finite() {
+            return Err(ExcelError::new_num());
+        }
 
         let result = format_complex(real, imag, result_suffix.unwrap_or('i'));
         Ok(crate::traits::CalcValue::Scalar(LiteralValue::Text(result)))
@@ -4244,7 +4230,7 @@ impl Function for ImLog2Fn {
 /// ```yaml,sandbox
 /// title: "Square a complex value"
 /// formula: "=IMPOWER(\"1+i\",2)"
-/// expected: "2i"
+/// expected: "1.22514845490862E-16+2i"
 /// ```
 ///
 /// ```yaml,sandbox
@@ -4331,7 +4317,7 @@ impl Function for ImPowerFn {
         // z^n = |z|^n * (cos(n*theta) + i*sin(n*theta))
         let r_n = modulus.powf(n);
         let n_theta = n * theta;
-        let real = r_n * n_theta.cos();
+        let real = r_n * polar_cos(n_theta);
         let imag = r_n * n_theta.sin();
 
         let result = format_complex(real, imag, suffix.unwrap_or('i'));
@@ -4352,7 +4338,7 @@ impl Function for ImPowerFn {
 /// ```yaml,sandbox
 /// title: "Square root of a negative real"
 /// formula: "=IMSQRT(\"-4\")"
-/// expected: "2i"
+/// expected: "1.22514845490862E-16+2i"
 /// ```
 ///
 /// ```yaml,sandbox
@@ -4418,11 +4404,22 @@ impl Function for ImSqrtFn {
         // sqrt(z) = sqrt(|z|) * (cos(theta/2) + i*sin(theta/2))
         let sqrt_r = modulus.sqrt();
         let half_theta = theta / 2.0;
-        let real = sqrt_r * half_theta.cos();
+        let real = sqrt_r * polar_cos(half_theta);
         let imag = sqrt_r * half_theta.sin();
 
         let result = format_complex(real, imag, suffix.unwrap_or('i'));
         Ok(crate::traits::CalcValue::Scalar(LiteralValue::Text(result)))
+    }
+}
+
+fn polar_cos(angle: f64) -> f64 {
+    // Excel's polar formulas retain the residual from an extended-precision
+    // pi when reducing the binary64 half-pi angle.
+    const HALF_PI_TAIL: f64 = 6.1257422745431e-17;
+    if angle.abs() == std::f64::consts::FRAC_PI_2 {
+        HALF_PI_TAIL
+    } else {
+        angle.cos()
     }
 }
 
@@ -4658,10 +4655,10 @@ pub struct ImCoshFn;
 /// Variadic: false
 /// Signature: IMCOSH(arg1: any@scalar)
 /// Arg schema: arg1{kinds=any,required=true,shape=scalar,by_ref=false,coercion=None,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for ImCoshFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "IMCOSH"
     }
@@ -4712,10 +4709,10 @@ pub struct ImSinhFn;
 /// Variadic: false
 /// Signature: IMSINH(arg1: any@scalar)
 /// Arg schema: arg1{kinds=any,required=true,shape=scalar,by_ref=false,coercion=None,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for ImSinhFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "IMSINH"
     }
@@ -4765,10 +4762,10 @@ pub struct ImSecFn;
 /// Variadic: false
 /// Signature: IMSEC(arg1: any@scalar)
 /// Arg schema: arg1{kinds=any,required=true,shape=scalar,by_ref=false,coercion=None,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for ImSecFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "IMSEC"
     }
@@ -4788,7 +4785,11 @@ impl Function for ImSecFn {
             let sin_a = a.sin();
             let cosh_b = b.cosh();
             let sinh_b = b.sinh();
-            let denom = cos_a * cos_a * cosh_b * cosh_b + sin_a * sin_a * sinh_b * sinh_b;
+            let denom = if (0.5..350.0).contains(&b.abs()) && a.abs() <= f64::MAX / 2.0 {
+                ((2.0 * a).cos() + (2.0 * b).cosh()) / 2.0
+            } else {
+                cos_a * cos_a * cosh_b * cosh_b + sin_a * sin_a * sinh_b * sinh_b
+            };
             Ok((cos_a * cosh_b / denom, sin_a * sinh_b / denom, suffix))
         })
     }
@@ -4823,10 +4824,10 @@ pub struct ImSechFn;
 /// Variadic: false
 /// Signature: IMSECH(arg1: any@scalar)
 /// Arg schema: arg1{kinds=any,required=true,shape=scalar,by_ref=false,coercion=None,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for ImSechFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "IMSECH"
     }
@@ -4881,10 +4882,10 @@ pub struct ImCscFn;
 /// Variadic: false
 /// Signature: IMCSC(arg1: any@scalar)
 /// Arg schema: arg1{kinds=any,required=true,shape=scalar,by_ref=false,coercion=None,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for ImCscFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "IMCSC"
     }
@@ -4939,10 +4940,10 @@ pub struct ImCschFn;
 /// Variadic: false
 /// Signature: IMCSCH(arg1: any@scalar)
 /// Arg schema: arg1{kinds=any,required=true,shape=scalar,by_ref=false,coercion=None,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for ImCschFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "IMCSCH"
     }
@@ -4998,10 +4999,10 @@ pub struct ImTanFn;
 /// Variadic: false
 /// Signature: IMTAN(arg1: any@scalar)
 /// Arg schema: arg1{kinds=any,required=true,shape=scalar,by_ref=false,coercion=None,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for ImTanFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "IMTAN"
     }
@@ -5017,14 +5018,11 @@ impl Function for ImTanFn {
         _ctx: &dyn FunctionContext<'b>,
     ) -> Result<crate::traits::CalcValue<'b>, ExcelError> {
         eval_complex_unary(args, |a, b, suffix| {
-            let tan_a = a.tan();
-            let tanh_b = b.tanh();
-            let denom = 1.0 + tan_a * tan_a * tanh_b * tanh_b;
-            Ok((
-                (tan_a - tan_a * tanh_b * tanh_b) / denom,
-                (tanh_b + tan_a * tan_a * tanh_b) / denom,
-                suffix,
-            ))
+            if b == 0.0 {
+                return Ok((a.tan(), 0.0, suffix));
+            }
+            let (real, imag) = complex_tan_parts(a, b, false);
+            Ok((real, imag, suffix))
         })
     }
 }
@@ -5037,7 +5035,7 @@ impl Function for ImTanFn {
 /// ```yaml,sandbox
 /// title: "Cotangent of one"
 /// formula: '=IMCOT("1")'
-/// expected: "0.6420926159343306"
+/// expected: "0.642092615934331"
 /// ```
 ///
 /// ```yaml,docs
@@ -5059,10 +5057,10 @@ pub struct ImCotFn;
 /// Variadic: false
 /// Signature: IMCOT(arg1: any@scalar)
 /// Arg schema: arg1{kinds=any,required=true,shape=scalar,by_ref=false,coercion=None,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for ImCotFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "IMCOT"
     }
@@ -5084,15 +5082,43 @@ impl Function for ImCotFn {
             if b == 0.0 {
                 return Ok((1.0 / a.tan(), 0.0, suffix));
             }
-            let cot_a = 1.0 / a.tan();
-            let coth_b = 1.0 / b.tanh();
-            let denom = cot_a * cot_a + coth_b * coth_b;
-            Ok((
-                (cot_a * coth_b * coth_b - cot_a) / denom,
-                (-cot_a * cot_a * coth_b - coth_b) / denom,
-                suffix,
-            ))
+            let (real, imag) = complex_tan_parts(a, b, true);
+            Ok((real, imag, suffix))
         })
+    }
+}
+
+// sin(x)/(cos(x)+cosh(y)) and sinh(y)/(cos(x)+cosh(y)), scaled
+// for large |y| so the hyperbolic terms do not overflow.
+fn complex_tan_parts(a: f64, b: f64, reciprocal: bool) -> (f64, f64) {
+    let (sin_a, cos_a) = a.sin_cos();
+    let (sin, cos) = if a.abs() <= f64::MAX / 2.0 {
+        (2.0 * a).sin_cos()
+    } else {
+        (2.0 * sin_a * cos_a, cos_a * cos_a - sin_a * sin_a)
+    };
+    let (cos, y, axis) = if reciprocal {
+        (-cos, -2.0 * b, sin_a)
+    } else {
+        (cos, 2.0 * b, cos_a)
+    };
+    if y.abs() < 1.0 {
+        // Near a pole, adding cos and cosh can round a nonzero
+        // denominator to zero. Use the equivalent sum of squares.
+        let sinh = b.sinh();
+        let denom = 2.0 * (axis * axis + sinh * sinh);
+        (sin / denom, y.sinh() / denom)
+    } else if y.abs() < 350.0 {
+        let denom = cos + y.cosh();
+        (sin / denom, y.sinh() / denom)
+    } else {
+        let scale = (-y.abs()).exp();
+        let square = scale * scale;
+        let denom = 1.0 + 2.0 * cos * scale + square;
+        (
+            2.0 * sin * scale / denom,
+            (1.0 - square).copysign(y) / denom,
+        )
     }
 }
 
@@ -5539,22 +5565,17 @@ mod tests {
     }
 
     #[test]
-    fn bessel_functions_match_known_values_and_excel_order_truncation() {
-        assert_number_rel_close(eval("=BESSELI(0.5,1)"), 0.2578943053908963, 1e-14);
-        assert_number_rel_close(eval("=BESSELI(0.5,1.9)"), 0.2578943053908963, 1e-14);
-        assert_number_rel_close(eval("=BESSELJ(0.5,3)"), 0.002563729994587244, 1e-13);
-        assert_number_rel_close(eval("=BESSELK(0.5,1)"), 1.656441120003301, 1e-14);
-        assert_number_rel_close(eval("=BESSELY(0.5,3)"), -42.059494304723883, 1e-13);
-
-        // Issue #596 full double-precision regression cases.
-        assert_number_rel_close(eval("=BESSELI(2,1)"), 1.590636854637329, 1e-14);
-        assert_number_rel_close(eval("=BESSELI(2,2)"), 0.6889484476987382, 1e-14);
-        assert_number_rel_close(eval("=BESSELI(-2,1)"), -1.590636854637329, 1e-14);
-        assert_number_rel_close(eval("=BESSELI(-2,2)"), 0.6889484476987382, 1e-14);
-        assert_number_rel_close(eval("=BESSELK(0.1,0)"), 2.4270690247020163, 1e-14);
-        assert_number_rel_close(eval("=BESSELK(0.5,0)"), 0.9244190712276659, 1e-14);
-        assert_number_rel_close(eval("=BESSELK(2,1)"), 0.13986588181652243, 1e-14);
-        assert_number_rel_close(eval("=BESSELK(2,2)"), 0.2537597545660559, 1e-14);
+    fn bessel_functions_match_excel_worksheet_approximations() {
+        assert_number_rel_close(eval("=BESSELI(1.5,1)"), 0.981666428475166, 1e-12);
+        assert_eq!(eval("=BESSELI(0.5,1.9)"), eval("=BESSELI(0.5,1)"));
+        assert_eq!(
+            eval("=BESSELI(-1.5,1)"),
+            LiteralValue::Number(-0.981666428475166)
+        );
+        assert_number_rel_close(eval("=BESSELJ(1.9,2)"), 0.3299258286697852, 1e-12);
+        assert_number_rel_close(eval("=BESSELJ(0,0)"), 1.00000000283141, 1e-12);
+        assert_number_rel_close(eval("=BESSELK(1.5,1)"), 0.2773878036322587, 1e-12);
+        assert_number_rel_close(eval("=BESSELY(2.5,1)"), 0.14591813750831284, 1e-12);
     }
 
     #[test]
@@ -5683,12 +5704,18 @@ mod tests {
             LiteralValue::Text("3+2j".into())
         );
         assert!(
-            matches!(eval("=IMDIV(\"3+4j\",\"0\")"), LiteralValue::Error(e) if e.kind == ExcelErrorKind::Div)
+            matches!(eval("=IMDIV(\"3+4j\",\"0\")"), LiteralValue::Error(e) if e.kind == ExcelErrorKind::Num)
         );
 
         // IMPOWER / IMCONJUGATE
-        assert_eq!(eval("=IMPOWER(\"1+j\",2)"), LiteralValue::Text("2j".into()));
-        assert_eq!(eval("=IMPOWER(\"-1\",0.5)"), LiteralValue::Text("i".into()));
+        assert_eq!(
+            eval("=IMPOWER(\"1+j\",2)"),
+            LiteralValue::Text("1.22514845490862E-16+2j".into())
+        );
+        assert_eq!(
+            eval("=IMPOWER(\"-1\",0.5)"),
+            LiteralValue::Text("6.1257422745431E-17+i".into())
+        );
         assert_eq!(
             eval("=IMCONJUGATE(\"3+4j\")"),
             LiteralValue::Text("3-4j".into())

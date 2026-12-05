@@ -549,6 +549,9 @@ class DirectoryConfigStore:
         except yaml.YAMLError as e:
             logger.warning(f"Failed to parse YAML {path}: {e}")
             return None
+        except UnicodeDecodeError as e:
+            logger.warning(f"YAML file is not UTF-8: {path}: {e}")
+            return None
         except OSError as e:
             logger.warning(f"Failed to read {path}: {e}")
             return None
@@ -684,9 +687,9 @@ class DirectoryConfigStore:
     # -- Internal: Git (dulwich) ----------------------------------------
 
     def _open_git_repo(self) -> bool:
-        """Try to open the directory as a dulwich git repo."""
+        """Open the directory as a dulwich git repo, never a repo above it, as scalo-rs does."""
         try:
-            self._repo = DulwichRepo.discover(str(self._directory))
+            self._repo = DulwichRepo(str(self._directory))
             return True
         except NotGitRepository:
             self._repo = None

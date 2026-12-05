@@ -169,6 +169,13 @@ def canonical_source(source_path: str, out_name: str) -> str:
         return source_path
 
 
+#: The module directory each fatbin path :func:`build` is compiling belongs to. Only the real
+#: :func:`nvcc_fatbin` reads it, so a plan's or another shard's stand-in never preprocesses.
+_BUILDING: dict[str, str] = {}
+#: Module directories whose fatbin was the share's build of the same preprocessed text.
+_PP_COPIED: set[str] = set()
+
+
 def nvcc_fatbin(
     source_path: str, out_path: str, include_paths: list[str], cflags: list[str]
 ) -> None:
@@ -186,6 +193,44 @@ def nvcc_fatbin(
         out_path,
         canonical_source(source_path, os.path.basename(out_path)),
     ]
+    if _preprocessed_twin(cmd, include_paths):
+        return
+    _run_nvcc(cmd, out_path)
+
+
+def _preprocessed_twin(cmd: list[str], include_paths: list[str]) -> bool:
+    """Whether the share's build of this command's preprocessed text was copied to its output.
+
+    TKV_KERNEL_SHARE_PP. A content key digests every header a variant's TU includes, so an edit
+    inside an ``#if`` branch other variants compile (a relative-bias form, one loader) moves every
+    variant's key; their preprocessed text, what cicc and ptxas are handed, does not move.
+    """
+    out_path = cmd[cmd.index("-o") + 1]
+    directory = _BUILDING.get(out_path)
+    from tkv.config import tkv_flags
+
+    if directory is None or not tkv_flags().kernel_share_pp:
+        return False
+    from tkv.kernels import _jit_pp
+    from tkv.kernels import _jit_share as share
+
+    roles = {f"I{i}": p for i, p in enumerate(include_paths)}
+    roles.update(
+        CUDA=device_cuda_home(), SRC=os.path.dirname(cmd[-1]), BUILD=os.path.dirname(out_path)
+    )
+    name = os.path.basename(out_path).rsplit(".", 1)[0]
+    copied = share.pp_copy(
+        directory,
+        name,
+        lambda: _jit_pp.device_pp_key(cmd, generation=device_generation(), roles=roles),
+        out_path,
+    )
+    if copied:
+        _PP_COPIED.add(directory)
+    return copied
+
+
+def _run_nvcc(cmd: list[str], out_path: str) -> None:
     # Run from the build directory: a bake's memory sampler attributes a
     # compile to its module by the compiler's working directory
     # (scripts/ci/tkv_bake_memory.py, ``tree_rss_by_module``).
@@ -254,10 +299,13 @@ def build(
             src = os.path.join(tmp, "dev.cu")
             with open(src, "w", encoding="utf-8") as fh:
                 fh.write(source)
-            # Resolved per call, so the bake manifest's stub is seen.
-            globals()["nvcc_fatbin"](
-                src, os.path.join(tmp, f"{name}{suffix}"), include_paths, build_cflags or cflags
-            )
+            out = os.path.join(tmp, f"{name}{suffix}")
+            _BUILDING[out] = directory
+            try:
+                # Resolved per call, so the bake manifest's stub is seen.
+                globals()["nvcc_fatbin"](src, out, include_paths, build_cflags or cflags)
+            finally:
+                _BUILDING.pop(out, None)
             return None
 
         publish.build_and_publish(compile_into, directory, name)
@@ -265,7 +313,10 @@ def build(
             # The bake manifest's stub compiles nothing: the plan is the answer.
             return os.path.join(directory, f"{name}{suffix}")
         _record_device_toolchain(directory)
-        share.note_build(name, directory, time.monotonic() - started)
+        if directory in _PP_COPIED:
+            _PP_COPIED.discard(directory)  # the copy was logged as a share hit
+        else:
+            share.note_build(name, directory, time.monotonic() - started)
         share.offer(directory, name)
         return publish.artifact(directory, name) or os.path.join(directory, f"{name}{suffix}")
 

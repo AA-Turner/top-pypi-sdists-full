@@ -343,6 +343,56 @@ class TestLoadDataset:
                 load_dataset("test", version="v99")
 
 
+class TestLoadDatasetRefusals:
+    """load_dataset raises by the code serve's 404 states, over a real client."""
+
+    @pytest.fixture
+    def answer_404(self, monkeypatch):
+        import httpx
+
+        from cmpnd import _http, configuration, datasets
+
+        sent: list[httpx.Request] = []
+
+        def serve_with(body):
+            def handler(request: httpx.Request) -> httpx.Response:
+                sent.append(request)
+                return httpx.Response(404, json=body)
+
+            real = _http.new_client
+            monkeypatch.setattr(
+                datasets._http, "new_client", lambda **kw: real(transport=httpx.MockTransport(handler), **kw)
+            )
+            config = configuration.Config(api_key="k", endpoint="http://serve")
+            monkeypatch.setattr(datasets.configuration, "require_config", lambda: config)
+            return sent
+
+        return serve_with
+
+    def test_a_version_the_dataset_lacks_raises_version_not_found(self, answer_404):
+        from cmpnd.datasets import VersionNotFoundError, load_dataset
+
+        sent = answer_404(
+            {
+                "error": 'Dataset "qa" has no version 9. Its versions are 1 through 3.',
+                "error_code": "dataset_version_not_found",
+                "name": "qa",
+                "version": "9",
+                "current_version": 3,
+            }
+        )
+        with pytest.raises(VersionNotFoundError):
+            load_dataset("qa", version=9)
+        assert sent[0].url.params["version"] == "9"
+
+    def test_a_name_no_dataset_has_raises_dataset_not_found(self, answer_404):
+        from cmpnd.datasets import DatasetNotFoundError, load_dataset
+
+        answer_404({"error": "dataset not found", "error_code": "dataset_name_not_found", "name": "qa"})
+        with pytest.raises(DatasetNotFoundError):
+            load_dataset("qa", version=2)
+
+
 class TestDSPyCompatibility:
     """Test that loaded datasets work with DSPy patterns."""
 

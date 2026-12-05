@@ -8,9 +8,9 @@ Copyright 2026 Vlad Emelianov
 Usage::
 
     ```python
-    from types_boto3_marketplace_reporting.literals import MarketplaceReportingServiceServiceName
+    from types_boto3_marketplace_reporting.literals import DeliveryMethodType
 
-    data: MarketplaceReportingServiceServiceName = "marketplace-reporting"
+    data: DeliveryMethodType = "S3"
     ```
 """
 
@@ -21,8 +21,21 @@ if sys.version_info >= (3, 12):
 else:
     from typing_extensions import Literal
 
-__all__ = ("MarketplaceReportingServiceServiceName", "ResourceServiceName", "ServiceName")
+__all__ = (
+    "DeliveryMethodType",
+    "DeliveryStatusType",
+    "ListDataSubscriptionsPaginatorName",
+    "MarketplaceReportingServiceServiceName",
+    "PaginatorName",
+    "ResourceServiceName",
+    "ServiceName",
+)
 
+DeliveryMethodType = Literal["S3"]
+DeliveryStatusType = Literal[
+    "Create_Failed", "Created", "Delete_Failed", "Deleted", "Initiated", "Pending"
+]
+ListDataSubscriptionsPaginatorName = Literal["list_data_subscriptions"]
 MarketplaceReportingServiceServiceName = Literal["marketplace-reporting"]
 ServiceName = Literal[
     "abuse-signal",
@@ -337,6 +350,7 @@ ServiceName = Literal[
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
     "partnercentral-marketing",
@@ -483,3 +497,4 @@ ServiceName = Literal[
 ResourceServiceName = Literal[
     "cloudformation", "cloudwatch", "dynamodb", "ec2", "glacier", "iam", "s3", "sns", "sqs"
 ]
+PaginatorName = Literal["list_data_subscriptions"]

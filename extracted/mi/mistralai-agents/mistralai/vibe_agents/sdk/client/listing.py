@@ -10,8 +10,9 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime
+from pathlib import Path
 from types import TracebackType
-from typing import TYPE_CHECKING, Literal, Self, get_args
+from typing import TYPE_CHECKING, Annotated, Literal, Self, get_args
 from uuid import UUID
 
 import httpx
@@ -19,8 +20,10 @@ import httpx
 from mistralai.vibe.harness.app_server import session as harness_session
 from mistralai.vibe.harness.app_server.session.local_record import LocalSessionProcedureError
 from mistralai.vibe.harness.runtime.agents.control_plane import SessionControlPlaneError
+from mistralai.vibe.harness.session_values import EXPERIMENTAL
 from mistralai.vibe_agents.sdk.authoring import errors as sdk_errors
 from mistralai.vibe_agents.sdk.authoring.experimental import warn_experimental
+from mistralai.vibe_agents.sdk.client.protocol_errors import protocol_error
 from mistralai.vibe_agents.sdk.client.records import (
     CancelledTermination,
     CompletedTermination,
@@ -29,7 +32,6 @@ from mistralai.vibe_agents.sdk.client.records import (
     Termination,
     UnknownTermination,
 )
-from mistralai.vibe_agents.sdk.client.turn_reads import protocol_error
 from mistralai.vibe_agents.sdk.client.unknown_values import read_value
 from mistralai.vibe_agents.sdk.transport import local
 from mistralai.vibe_agents.sdk.transport import remote as remote_transport
@@ -74,20 +76,30 @@ class LocalRuntime:
     it is idle, and frees its sandbox.
     """
 
-    __slots__ = ("_journals", "_program_policy")
+    __slots__ = ("_event_log_directory", "_journals", "_program_policy")
 
     def __init__(
         self,
         *,
         program_timeout_seconds: float | None = None,
-        journal_factory: Callable[[str], JsonFileSessionJournal] | None = None,
+        journal_factory: Annotated[Callable[[str], JsonFileSessionJournal] | None, EXPERIMENTAL] = None,
+        event_log_directory: Annotated[Path | str | None, EXPERIMENTAL] = None,
     ) -> None:
+        """Takes the arguments of ``agents.local_runtime``.
+
+        Args:
+            journal_factory: Experimental; see ``agents.local_runtime``.
+            event_log_directory: Experimental; see ``agents.local_runtime``.
+        """
         self._program_policy = (
             local._program_policy(program_timeout_seconds) if program_timeout_seconds is not None else None
         )
         if journal_factory is not None:
             warn_experimental("journal_factory=", stacklevel=2)
         self._journals = journal_factory
+        if event_log_directory is not None:
+            warn_experimental("event_log_directory=", stacklevel=2)
+        self._event_log_directory = Path(event_log_directory) if event_log_directory is not None else None
 
     @property
     def program_timeout_seconds(self) -> float:
@@ -96,7 +108,8 @@ class LocalRuntime:
 
         It is the budget of the loop's runtime, or 60 seconds while it has not started, as the next
         local session would get. The ``program_timeout_seconds`` given to ``agents.local_runtime`` applies
-        when the ``async with`` block is entered.
+        when the ``async with`` block is entered. An agent that sets its own ``program_timeout_seconds``
+        runs with that instead.
         """
         runtime = local._running_process_runtime()
         policy = runtime.program_policy if runtime is not None else local._program_policy(None)
@@ -155,7 +168,11 @@ class LocalRuntime:
             ) from error
 
     async def __aenter__(self) -> Self:
-        local._enter_process_runtime(program_policy=self._program_policy, journals=self._journals)
+        local._enter_process_runtime(
+            program_policy=self._program_policy,
+            journals=self._journals,
+            event_log_directory=self._event_log_directory,
+        )
         return self
 
     async def __aexit__(
@@ -172,18 +189,22 @@ class LocalRuntime:
             arguments.append(f"program_timeout_seconds={self._program_policy.elapsed_budget_ms / 1000:g}")
         if self._journals is not None:
             arguments.append(f"journal_factory={self._journals!r}")
+        if self._event_log_directory is not None:
+            arguments.append(f"event_log_directory={str(self._event_log_directory)!r}")
         return f"LocalRuntime({', '.join(arguments)})"
 
 
 def local_runtime(
     *,
     program_timeout_seconds: float | None = None,
-    journal_factory: Callable[[str], JsonFileSessionJournal] | None = None,
+    journal_factory: Annotated[Callable[[str], JsonFileSessionJournal] | None, EXPERIMENTAL] = None,
+    event_log_directory: Annotated[Path | str | None, EXPERIMENTAL] = None,
 ) -> LocalRuntime:
     """Return the local runtime of the running event loop, for the calls on local sessions only.
 
     ``program_timeout_seconds`` sets the time budget of each program, the code the model runs with
-    ``run_typescript``, in every local session of the event loop. It defaults to 60 seconds and
+    ``run_typescript``, in every local session of the event loop, unless the agent sets its own
+    ``program_timeout_seconds``. It defaults to 60 seconds and
     must be greater than 0 and at most 4 hours (14400 seconds). It applies when the ``async
     with`` block is entered, and the budget is fixed when the loop's runtime starts, so enter the
     block before the first local session: ``async with
@@ -196,13 +217,26 @@ def local_runtime(
 
     Args:
         program_timeout_seconds: The time budget, in seconds, of each program the model runs with
-            ``run_typescript``. Defaults to 60 seconds.
+            ``run_typescript``, unless the agent sets its own ``program_timeout_seconds``. Defaults
+            to 60 seconds.
         journal_factory: Experimental; see ``experimental.JsonFileSessionJournal``.
+        event_log_directory: Experimental, as the log's format may change; passing it warns
+            ``ExperimentalWarning`` once per process. Appends each committed event of every local
+            session of the event loop, subagents included, as one JSON line to
+            ``<event_log_directory>/<session id>/events.jsonl``; the file stays after the process
+            stops. Fixed when the loop's runtime starts: entering the block while the runtime runs
+            with another directory raises ``SdkError``. Defaults to ``None``: no file is written.
     """
+    # Here as well, so the warning points at the caller's line; the constructor's is then silent.
     if journal_factory is not None:
-        # Here as well, so the warning points at the caller's line; the constructor's is then silent.
         warn_experimental("journal_factory=", stacklevel=2)
-    return LocalRuntime(program_timeout_seconds=program_timeout_seconds, journal_factory=journal_factory)
+    if event_log_directory is not None:
+        warn_experimental("event_log_directory=", stacklevel=2)
+    return LocalRuntime(
+        program_timeout_seconds=program_timeout_seconds,
+        journal_factory=journal_factory,
+        event_log_directory=event_log_directory,
+    )
 
 
 def list_sessions(

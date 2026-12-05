@@ -8,31 +8,50 @@ import importlib
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from mistralai.agents.experimental import session_protocol
-    from mistralai.vibe.harness.runtime.hosts.workflows import (
-        WorkflowSandboxExecuteRequest as CustomSandboxExecuteRequest,
+    from mistralai.agents.experimental import channels, pattern, session_protocol
+    from mistralai.vibe.harness.runtime.sandbox import SandboxExecuteRequest as CustomSandboxExecuteRequest
+    from mistralai.vibe.harness.runtime.sandbox import SandboxExecuteResult as CustomSandboxExecuteResult
+    from mistralai.vibe.harness.runtime.sandbox import SandboxReadFileRequest as CustomSandboxReadFileRequest
+    from mistralai.vibe.harness.runtime.sandbox import SandboxReadFileResult as CustomSandboxReadFileResult
+    from mistralai.vibe.harness.runtime.sandbox import SandboxWriteFilesRequest as CustomSandboxWriteFilesRequest
+    from mistralai.vibe.harness.runtime.sandbox import SandboxWriteFilesResult as CustomSandboxWriteFilesResult
+    from mistralai.vibe.harness.runtime.sandbox import resolve_file_source
+    from mistralai.vibe_agents.sdk.assembly.mocked_tools import MockedTool
+    from mistralai.vibe_agents.sdk.authoring.agent import with_mocked_tools
+    from mistralai.vibe_agents.sdk.authoring.contracts import (
+        CustomSandbox,
+        HookSessionClient,
+        agent_settings,
+        hook_session_client,
+        sandbox_exists,
     )
-    from mistralai.vibe.harness.runtime.hosts.workflows import (
-        WorkflowSandboxExecuteResult as CustomSandboxExecuteResult,
+    from mistralai.vibe_agents.sdk.authoring.errors import (
+        FileUploadError,
+        SandboxPreparationFailedError,
+        SessionDecryptionError,
+        SessionEncryptionMismatchError,
+        SessionEncryptionRequiredError,
     )
-    from mistralai.vibe.harness.runtime.hosts.workflows import (
-        WorkflowSandboxReadFileRequest as CustomSandboxReadFileRequest,
-    )
-    from mistralai.vibe.harness.runtime.hosts.workflows import (
-        WorkflowSandboxReadFileResult as CustomSandboxReadFileResult,
-    )
-    from mistralai.vibe.harness.runtime.hosts.workflows import (
-        WorkflowSandboxWriteFilesRequest as CustomSandboxWriteFilesRequest,
-    )
-    from mistralai.vibe.harness.runtime.hosts.workflows import (
-        WorkflowSandboxWriteFilesResult as CustomSandboxWriteFilesResult,
-    )
-    from mistralai.vibe.harness.runtime.hosts.workflows.sandbox_files import resolve_file_source
-    from mistralai.vibe_agents.sdk.authoring.contracts import CustomSandbox
+    from mistralai.vibe_agents.sdk.authoring.notices import notice
+    from mistralai.vibe_agents.sdk.authoring.progress import OperationProgress, progress
+    from mistralai.vibe_agents.sdk.authoring.subagent import with_idle_starts
+    from mistralai.vibe_agents.sdk.client.uploads import upload_file
+    from mistralai.vibe_agents.sdk.sandbox.blokhus import BlokhusSandbox, BlokhusVolume
+    from mistralai.vibe_agents.sdk.sandbox.socket import SocketSandbox
     from mistralai.vibe_agents.sdk.transport.session_journal import JsonFileSessionJournal
+    from mistralai.vibe_agents.sdk.transport.socket import SocketSessionTransport, create_socket_session
+    from mistralai.vibe_agents.session_workflow.outputs import (
+        AgentFailureCode,
+        GitProviderFailureCode,
+        WorkspacePersistenceFailureCode,
+        WorkspaceSetupFailureCode,
+    )
 
 
 __all__ = [
+    "AgentFailureCode",
+    "BlokhusSandbox",
+    "BlokhusVolume",
     "CustomSandbox",
     "CustomSandboxExecuteRequest",
     "CustomSandboxExecuteResult",
@@ -40,26 +59,78 @@ __all__ = [
     "CustomSandboxReadFileResult",
     "CustomSandboxWriteFilesRequest",
     "CustomSandboxWriteFilesResult",
+    "FileUploadError",
+    "GitProviderFailureCode",
+    "HookSessionClient",
     "JsonFileSessionJournal",
+    "MockedTool",
+    "OperationProgress",
+    "SandboxPreparationFailedError",
+    "SessionDecryptionError",
+    "SessionEncryptionMismatchError",
+    "SessionEncryptionRequiredError",
+    "SocketSandbox",
+    "SocketSessionTransport",
+    "WorkspacePersistenceFailureCode",
+    "WorkspaceSetupFailureCode",
+    "agent_settings",
+    "channels",
+    "create_socket_session",
+    "hook_session_client",
+    "notice",
+    "pattern",
+    "progress",
     "resolve_file_source",
+    "sandbox_exists",
     "session_protocol",
+    "upload_file",
+    "with_idle_starts",
+    "with_mocked_tools",
 ]
 
-_SUBMODULES = frozenset({"session_protocol"})
+_SUBMODULES = frozenset({"channels", "pattern", "session_protocol"})
 
-_HARNESS_WORKFLOWS = "mistralai.vibe.harness.runtime.hosts.workflows"
+_HARNESS_SANDBOX = "mistralai.vibe.harness.runtime.sandbox"
 
-# The module and the name that define each name. The harness names the sandbox requests after its Workflow host.
+# The module and the name that define each name.
 _SOURCES = {
+    "BlokhusSandbox": ("mistralai.vibe_agents.sdk.sandbox.blokhus", "BlokhusSandbox"),
+    "BlokhusVolume": ("mistralai.vibe_agents.sdk.sandbox.blokhus", "BlokhusVolume"),
     "CustomSandbox": ("mistralai.vibe_agents.sdk.authoring.contracts", "CustomSandbox"),
-    "CustomSandboxExecuteRequest": (_HARNESS_WORKFLOWS, "WorkflowSandboxExecuteRequest"),
-    "CustomSandboxExecuteResult": (_HARNESS_WORKFLOWS, "WorkflowSandboxExecuteResult"),
-    "CustomSandboxReadFileRequest": (_HARNESS_WORKFLOWS, "WorkflowSandboxReadFileRequest"),
-    "CustomSandboxReadFileResult": (_HARNESS_WORKFLOWS, "WorkflowSandboxReadFileResult"),
-    "CustomSandboxWriteFilesRequest": (_HARNESS_WORKFLOWS, "WorkflowSandboxWriteFilesRequest"),
-    "CustomSandboxWriteFilesResult": (_HARNESS_WORKFLOWS, "WorkflowSandboxWriteFilesResult"),
+    "CustomSandboxExecuteRequest": (_HARNESS_SANDBOX, "SandboxExecuteRequest"),
+    "CustomSandboxExecuteResult": (_HARNESS_SANDBOX, "SandboxExecuteResult"),
+    "CustomSandboxReadFileRequest": (_HARNESS_SANDBOX, "SandboxReadFileRequest"),
+    "CustomSandboxReadFileResult": (_HARNESS_SANDBOX, "SandboxReadFileResult"),
+    "CustomSandboxWriteFilesRequest": (_HARNESS_SANDBOX, "SandboxWriteFilesRequest"),
+    "CustomSandboxWriteFilesResult": (_HARNESS_SANDBOX, "SandboxWriteFilesResult"),
+    "HookSessionClient": ("mistralai.vibe_agents.sdk.authoring.contracts", "HookSessionClient"),
     "JsonFileSessionJournal": ("mistralai.vibe_agents.sdk.transport.session_journal", "JsonFileSessionJournal"),
-    "resolve_file_source": (f"{_HARNESS_WORKFLOWS}.sandbox_files", "resolve_file_source"),
+    "FileUploadError": ("mistralai.vibe_agents.sdk.authoring.errors", "FileUploadError"),
+    "SessionDecryptionError": ("mistralai.vibe_agents.sdk.authoring.errors", "SessionDecryptionError"),
+    "SessionEncryptionMismatchError": ("mistralai.vibe_agents.sdk.authoring.errors", "SessionEncryptionMismatchError"),
+    "SessionEncryptionRequiredError": ("mistralai.vibe_agents.sdk.authoring.errors", "SessionEncryptionRequiredError"),
+    "SandboxPreparationFailedError": ("mistralai.vibe_agents.sdk.authoring.errors", "SandboxPreparationFailedError"),
+    "AgentFailureCode": ("mistralai.vibe_agents.session_workflow.outputs", "AgentFailureCode"),
+    "GitProviderFailureCode": ("mistralai.vibe_agents.session_workflow.outputs", "GitProviderFailureCode"),
+    "WorkspacePersistenceFailureCode": (
+        "mistralai.vibe_agents.session_workflow.outputs",
+        "WorkspacePersistenceFailureCode",
+    ),
+    "WorkspaceSetupFailureCode": ("mistralai.vibe_agents.session_workflow.outputs", "WorkspaceSetupFailureCode"),
+    "SocketSandbox": ("mistralai.vibe_agents.sdk.sandbox.socket", "SocketSandbox"),
+    "SocketSessionTransport": ("mistralai.vibe_agents.sdk.transport.socket", "SocketSessionTransport"),
+    "agent_settings": ("mistralai.vibe_agents.sdk.authoring.contracts", "agent_settings"),
+    "create_socket_session": ("mistralai.vibe_agents.sdk.transport.socket", "create_socket_session"),
+    "hook_session_client": ("mistralai.vibe_agents.sdk.authoring.contracts", "hook_session_client"),
+    "resolve_file_source": (f"{_HARNESS_SANDBOX}.files", "resolve_file_source"),
+    "sandbox_exists": ("mistralai.vibe_agents.sdk.authoring.contracts", "sandbox_exists"),
+    "notice": ("mistralai.vibe_agents.sdk.authoring.notices", "notice"),
+    "progress": ("mistralai.vibe_agents.sdk.authoring.progress", "progress"),
+    "OperationProgress": ("mistralai.vibe_agents.sdk.authoring.progress", "OperationProgress"),
+    "upload_file": ("mistralai.vibe_agents.sdk.client.uploads", "upload_file"),
+    "with_idle_starts": ("mistralai.vibe_agents.sdk.authoring.subagent", "with_idle_starts"),
+    "with_mocked_tools": ("mistralai.vibe_agents.sdk.authoring.agent", "with_mocked_tools"),
+    "MockedTool": ("mistralai.vibe_agents.sdk.assembly.mocked_tools", "MockedTool"),
 }
 
 
@@ -68,24 +139,14 @@ def __getattr__(name: str) -> object:
     if name not in __all__:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     if name in _SUBMODULES:
-        # The submodule applies the Temporal passthrough and the log quieting itself, since a
-        # direct `import mistralai.agents.experimental.session_protocol` does not come through here.
+        # The submodule imports through `_silence.sdk_imports()` itself, since a direct
+        # `import mistralai.agents.experimental.session_protocol` does not come through here.
         return importlib.import_module(f"{__name__}.{name}")
     module_name, attribute = _SOURCES[name]
-    import temporalio.workflow  # noqa: PLC0415
-
     from mistralai.agents import _silence  # noqa: PLC0415
 
-    # The same Temporal passthrough and log quieting as the names of `mistralai.agents`.
-    with temporalio.workflow.unsafe.imports_passed_through():
-        _silence.presilence()
-        try:
-            from mistralai.vibe_agents.sdk.quiet import quiet_local_sdk_logs  # noqa: PLC0415
-
-            quiet_local_sdk_logs()
-            module = importlib.import_module(module_name)
-        finally:
-            _silence.restore_runtime_warning_levels()
+    with _silence.sdk_imports():
+        module = importlib.import_module(module_name)
     value = getattr(module, attribute)
     globals()[name] = value
     return value

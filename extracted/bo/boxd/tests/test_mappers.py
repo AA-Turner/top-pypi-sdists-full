@@ -310,6 +310,61 @@ def test_proxy_reports_the_effective_port_and_a_machine_readable_mode():
     assert not hasattr(entry, "port_display")
 
 
+def test_proxy_reports_its_sign_in_and_where_it_comes_from():
+    entry = m.proxy(
+        api_pb2.ProxyInfo(
+            name="admin",
+            vm_id="vm-1",
+            vm_name="alpha",
+            effective_port=8080,
+            port_mode="locked",
+            auth=True,
+            auth_setting="inherit",
+            auth_source="org",
+        )
+    )
+    assert (entry.auth, entry.auth_setting, entry.auth_source) == (True, "inherit", "org")
+
+    own = m.proxy(api_pb2.ProxyInfo(name="api", auth_setting="off", auth_source="proxy"))
+    assert (own.auth, own.auth_setting, own.auth_source) == (False, "off", "proxy")
+    assert entry.auth_preflight is False
+
+
+def test_proxy_reports_whether_preflights_pass_without_a_sign_in():
+    entry = m.proxy(
+        api_pb2.ProxyInfo(name="api", auth=True, auth_setting="on", auth_preflight=True)
+    )
+    assert entry.auth_preflight is True
+    resolved = m.proxy_auth(
+        api_pb2.SetProxyAuthResponse(
+            auth=True, auth_setting="on", auth_source="proxy", auth_preflight=True
+        )
+    )
+    assert (resolved.auth, resolved.auth_preflight) == (True, True)
+
+
+def test_proxy_from_a_server_without_sign_in_reads_as_inheriting_an_off_default():
+    # Such a server sends neither field, and none of its proxies asks for one.
+    entry = m.proxy(api_pb2.ProxyInfo(name="api", effective_port=3000))
+    assert (entry.auth, entry.auth_setting, entry.auth_source) == (False, "inherit", "org")
+    created = m.created_proxy(api_pb2.CreateProxyResponse(name="api", port=3000))
+    assert (created.auth, created.auth_setting, created.auth_source) == (
+        False,
+        "inherit",
+        "org",
+    )
+
+
+def test_created_proxy_echoes_its_sign_in():
+    created = m.created_proxy(
+        api_pb2.CreateProxyResponse(
+            name="admin", port=8080, auth=True, auth_setting="inherit", auth_source="org"
+        )
+    )
+    assert (created.name, created.port) == ("admin", 8080)
+    assert (created.auth, created.auth_setting, created.auth_source) == (True, "inherit", "org")
+
+
 def test_proxy_with_a_pinned_port_reports_mode_locked():
     entry = m.proxy(
         api_pb2.ProxyInfo(
@@ -788,3 +843,25 @@ def test_invites_carry_their_email_status():
         )
     )
     assert [i.email_status for i in members.invites] == ["bounced", ""]
+
+    # An admin's view names each member's machines the org pays for.
+    roster = m.org_members(
+        api_pb2.GetOrgMembersResponse(
+            members=[
+                api_pb2.OrgMemberInfo(
+                    user_id="usr_1",
+                    role="member",
+                    machines=[
+                        api_pb2.OrgMemberMachine(id="vm-1", name="db", shared=False),
+                        api_pb2.OrgMemberMachine(id="vm-2", name="web", shared=True),
+                    ],
+                ),
+                api_pb2.OrgMemberInfo(user_id="usr_2", role="owner"),
+            ]
+        )
+    )
+    assert [(vm.name, vm.shared) for vm in roster.members[0].machines] == [
+        ("db", False),
+        ("web", True),
+    ]
+    assert roster.members[1].machines == []

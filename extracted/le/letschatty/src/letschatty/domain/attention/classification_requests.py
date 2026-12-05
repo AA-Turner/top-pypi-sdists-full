@@ -78,6 +78,10 @@ class ClassificationRequest(BaseModel):
     # 0.6.108 — Bienvenida «La arma la IA»: the entry did NOT send the fixed welcome because the AI writes it; the
     # reason applied when the classifier answers carries it in its turn (api-chatty `ApplyReason`).
     welcome_by_ai: Optional[bool] = None
+    # 0.6.120 — Recepción propia por motivo (`Motivo.recepcion`, 0.6.57.8): some candidate reason has its own reception,
+    # so the entry sent NEITHER the welcome NOR the closed notice; the reason applied when the classifier answers sends
+    # ITS reception (api-chatty `ApplyReason`).
+    reception_deferred: Optional[bool] = None
     other_fields: Dict[str, Any] = Field(default_factory=dict)
 
 

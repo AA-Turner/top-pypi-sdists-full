@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from contextvars import Token
 from dataclasses import dataclass, field
 from types import TracebackType
-from typing import TYPE_CHECKING, Literal, Protocol, Self
+from typing import TYPE_CHECKING, Literal, Protocol, Self, TypedDict
 
 from opentelemetry import context as context_api
 from opentelemetry.context import Context
@@ -19,6 +19,7 @@ from opentelemetry.trace import (
     StatusCode,
     TraceFlags,
     TraceState,
+    get_current_span,
     set_span_in_context,
 )
 from opentelemetry.util.types import AttributeValue
@@ -50,6 +51,7 @@ _STRUCTURED_OPERATION_SPAN_FIELDS = frozenset(
         c.ATTR_GEN_AI_TOOL_DEFINITIONS,
         c.ATTR_GEN_AI_TOOL_CALL_ARGUMENTS,
         c.ATTR_GEN_AI_TOOL_CALL_RESULT,
+        c.ATTR_GEN_AI_INPUT_MESSAGES,
     }
 )
 
@@ -133,6 +135,21 @@ class ChatCompletionAdapter(Protocol):
         """Completion or output token count reported by the provider."""
         ...
 
+    @property
+    def metadata(self) -> "ChatCompletionMetadata":
+        """Typed request, timing, cache usage, and framework metadata."""
+        ...
+
+    @property
+    def system_instructions(self) -> EventAttributeValue | None:
+        """Prepared instructions sent separately from the message list."""
+        ...
+
+    @property
+    def tool_definitions(self) -> EventAttributeValue | None:
+        """Tool definitions from the prepared request."""
+        ...
+
 
 def _empty_attributes() -> dict[str, AttributeValue]:
     return {}
@@ -140,6 +157,34 @@ def _empty_attributes() -> dict[str, AttributeValue]:
 
 def _empty_extended_attributes() -> dict[str, EventAttributeValue]:
     return {}
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ChatCompletionRequest:
+    """Effective scalar settings from a prepared model request."""
+
+    model: str | None = None
+    max_tokens: int | None = None
+    temperature: float | None = None
+    top_p: float | None = None
+    reasoning_level: str | None = None
+    stream: bool | None = None
+    server_address: str | None = None
+    server_port: int | None = None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ChatCompletionMetadata:
+    """Completion observations that may exist even when a model call fails."""
+
+    request: ChatCompletionRequest | None = None
+    response_time_to_first_chunk: float | None = None
+    cache_read_input_tokens: int | None = None
+    cache_creation_input_tokens: int | None = None
+    reasoning_output_tokens: int | None = None
+    error_type: str | None = None
+    """Low-cardinality failure type when the model call did not succeed."""
+    attributes: ExtendedAttributes = field(default_factory=_empty_extended_attributes)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -153,6 +198,9 @@ class ChatCompletionDetails:
     finish_reasons: Sequence[str] | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
+    metadata: ChatCompletionMetadata = field(default_factory=ChatCompletionMetadata)
+    system_instructions: EventAttributeValue | None = None
+    tool_definitions: EventAttributeValue | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -182,6 +230,7 @@ class Features:
 class ObservabilityConfig:
     """Configuration for isolated OpenTelemetry providers and exporters."""
 
+    enabled: bool = True
     service_name: str = "mistralai-otel-observability"
     service_version: str | None = None
     endpoint: str | None = None
@@ -195,6 +244,43 @@ class ObservabilityConfig:
     sampler: "Sampler | None" = None
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class SpanReference:
+    """A parent identity without an operation payload or recording span object."""
+
+    name: str
+    span_context: SpanContext
+    conversation_id: str | None = None
+    conversation_compacted: bool | None = None
+
+    @property
+    def otel_context(self) -> Context:
+        """Build an isolated context containing only the saved span identity."""
+        return set_span_in_context(NonRecordingSpan(self.span_context), Context())
+
+
+class OperationFields(TypedDict, total=False):
+    """Optional standard operation fields accepted when an operation is created."""
+
+    span_name: str | None
+    request_max_tokens: int | None
+    request_temperature: float | None
+    request_top_p: float | None
+    request_reasoning_level: str | None
+    request_stream: bool | None
+    response_model: str | None
+    response_id: str | None
+    response_time_to_first_chunk: float | None
+    cache_read_input_tokens: int | None
+    cache_creation_input_tokens: int | None
+    reasoning_output_tokens: int | None
+    input_messages: Sequence[GenAiMessage] | None
+    system_instructions: EventAttributeValue | None
+    tool_definitions: EventAttributeValue | None
+    server_address: str | None
+    server_port: int | None
+
+
 @dataclass(kw_only=True)
 class Operation:
     """User-facing GenAI operation that owns or references a span.
@@ -206,7 +292,7 @@ class Operation:
     """
 
     name: str
-    parent: "Operation | None" = None
+    parent: "Operation | SpanReference | None" = None
     context: Context | None = None
     trace_id: str | int | None = None
     span_id: str | int | None = None
@@ -250,19 +336,22 @@ class Operation:
     tool_type: str | None = None
     tool_call_arguments: EventAttributeValue | None = None
     tool_call_result: EventAttributeValue | None = None
+    input_messages: Sequence[GenAiMessage] | None = None
     system_instructions: EventAttributeValue | None = None
     tool_definitions: EventAttributeValue | None = None
     server_address: str | None = None
     server_port: int | None = None
     duration_metric: OperationDurationMetric = "client_operation"
     include_content: bool = False
-    attributes: Attributes = field(default_factory=_empty_attributes)
+    attributes: ExtendedAttributes = field(default_factory=_empty_extended_attributes)
     _observability: "ObservabilitySDK | None" = field(default=None, init=False, repr=False, compare=False)
     _span: Span | None = field(default=None, init=False, repr=False, compare=False)
     _span_context: Context | None = field(default=None, init=False, repr=False, compare=False)
     _context_token: Token[Context] | None = field(default=None, init=False, repr=False, compare=False)
+    _operation_token: Token["Operation | None"] | None = field(default=None, init=False, repr=False, compare=False)
     _started_at: float | None = field(default=None, init=False, repr=False, compare=False)
     _start_time_unix_nano: int | None = field(default=None, init=False, repr=False, compare=False)
+    _error_type: str | None = field(default=None, init=False, repr=False, compare=False)
     _duration_recorded: bool = field(default=False, init=False, repr=False, compare=False)
 
     def _sdk(self) -> "ObservabilitySDK":
@@ -282,7 +371,7 @@ class Operation:
         name: str,
         *,
         kind: SpanKind = SpanKind.INTERNAL,
-        attributes: Mapping[str, AttributeValue] | None = None,
+        attributes: ExtendedAttributes | None = None,
     ) -> Generator[Span]:
         """Start a non-GenAI child span scoped to this operation."""
         with self._sdk().span(
@@ -303,6 +392,15 @@ class Operation:
         else:
             message = "operation has no active span or trace_id/span_id"
             raise RuntimeError(message)
+
+    def reference(self) -> SpanReference:
+        """Retain this operation's parent identity without retaining its payload."""
+        return SpanReference(
+            name=self.name,
+            span_context=get_current_span(self.otel_context).get_span_context(),
+            conversation_id=self.conversation_id,
+            conversation_compacted=self.conversation_compacted,
+        )
 
     @property
     def is_started(self) -> bool:
@@ -326,7 +424,7 @@ class Operation:
         self,
         *,
         context: Context | None = None,
-        parent: "Operation | None" = None,
+        parent: "Operation | SpanReference | None" = None,
         set_current_context: bool = True,
         span_id: str | int | None = None,
         start_time_unix_nano: int | None = None,
@@ -385,9 +483,11 @@ class Operation:
         self._span_context = set_span_in_context(span)
         if set_current_context:
             self._context_token = context_api.attach(self._span_context)
+            self._operation_token = sdk.activate_operation(self)
         self._started_at = sdk.clock()
         self._start_time_unix_nano = start_time_unix_nano
         self._duration_recorded = False
+        self._error_type = None
         return self
 
     def end(
@@ -406,7 +506,8 @@ class Operation:
         exceptions, such as a provider error or an outcome carried in a payload;
         exceptions raised inside the context manager are recorded separately.
 
-        `error_message` requires `error_type` and sets the span status description
+        `error_message` requires `error_type`, given here or already recorded by
+        `completion` or `tool_result`, and sets the span status description
         after the configured operation-data transformations. A dropped or
         non-string transformed value leaves the description unset. The message
         is never added to metrics, and returned failures do not create exception
@@ -425,6 +526,7 @@ class Operation:
         if self._span is None:
             return
 
+        error_type = error_type or self._error_type
         if error_message is not None and error_type is None:
             message = "error_message requires error_type"
             raise ValueError(message)
@@ -461,6 +563,9 @@ class Operation:
         if end_time_unix_nano is not None and self._start_time_unix_nano is not None:
             duration_s = (end_time_unix_nano - self._start_time_unix_nano) / 1_000_000_000
         self.operation_duration(duration_s, error_type=error_type)
+        if self._operation_token is not None:
+            self._sdk().reset_current_operation(self._operation_token)
+            self._operation_token = None
         if self._context_token is not None:
             context_api.detach(self._context_token)
             self._context_token = None
@@ -479,16 +584,27 @@ class Operation:
     ) -> None:
         """Record exceptions and end the operation span on block exit."""
         if exc is not None and self._span is not None:
-            self._sdk().record_operation_exception(self._active_span(), exc, operation_name=self.name)
-            self._finish(error_type=exc_type.__name__ if exc_type is not None else type(exc).__name__)
+            error_type = self._error_type or type(exc).__name__
+            self._sdk().record_operation_exception(
+                self._active_span(), exc, operation_name=self.name, error_type=error_type
+            )
+            self._finish(error_type=error_type)
         else:
             self.end()
 
-    def set_attribute(self, key: str, value: AttributeValue) -> None:
+    def _record_failure(self, error_type: str, *, attributes: ExtendedAttributes | None = None) -> None:
+        # The error type also labels the duration metric when the operation ends.
+        self._error_type = error_type
+        self._active_span().set_status(Status(StatusCode.ERROR))
+        self.set_attribute(c.ATTR_ERROR_TYPE, error_type)
+        if attributes is not None:
+            self.set_attributes(attributes)
+
+    def set_attribute(self, key: str, value: EventAttributeValue) -> None:
         """Set one attribute on the active span."""
         self._set_attribute(key, value, already_transformed=False)
 
-    def _set_attribute(self, key: str, value: AttributeValue, *, already_transformed: bool) -> None:
+    def _set_attribute(self, key: str, value: EventAttributeValue, *, already_transformed: bool) -> None:
         transformed = value
         if not already_transformed:
             transformed = self._sdk().operation_data_transformers.transform(
@@ -501,13 +617,13 @@ class Operation:
         if attribute is not None:
             self._active_span().set_attribute(key, attribute)
 
-    def set_attributes(self, attributes: Mapping[str, AttributeValue]) -> None:
+    def set_attributes(self, attributes: ExtendedAttributes) -> None:
         """Set multiple attributes on the active span."""
         self._set_transformed_attributes(attributes)
 
     def _set_transformed_attributes(
         self,
-        attributes: Mapping[str, AttributeValue],
+        attributes: ExtendedAttributes,
         *,
         already_transformed: frozenset[str] = frozenset(),
     ) -> None:
@@ -516,17 +632,21 @@ class Operation:
 
     def tool_result(
         self,
-        result: EventAttributeValue,
+        result: EventAttributeValue | None,
         *,
-        attributes: Mapping[str, AttributeValue] | None = None,
+        error_type: str | None = None,
+        attributes: ExtendedAttributes | None = None,
     ) -> None:
-        """Record the tool call result on the active span.
+        """Record how the tool call ended on the active span.
 
         The result is serialized and passed through the data transformers, the
-        same structured path tool arguments use at operation start. Use this for
-        results that are only known when the tool finishes.
+        same structured path tool arguments use at operation start. An
+        ``error_type`` marks the call failed; the duration metric carries it
+        when the operation ends.
         """
-        span_attributes: dict[str, AttributeValue] = {}
+        if error_type is not None:
+            self._record_failure(error_type)
+        span_attributes: dict[str, EventAttributeValue] = {}
         _set_operation_structured_span_attribute(
             span_attributes,
             self,
@@ -797,10 +917,11 @@ class Operation:
         """
         from .mistral import MistralChatCompletionAdapter
 
-        self._sdk().record_completion(self, MistralChatCompletionAdapter(response, input_messages=messages))
+        self.completion(MistralChatCompletionAdapter(response, input_messages=messages))
 
     def completion(
         self,
+        adapter: ChatCompletionAdapter | None = None,
         *,
         response_model: str | None = None,
         response_id: str | None = None,
@@ -809,15 +930,46 @@ class Operation:
         finish_reasons: Sequence[str] | None = None,
         input_tokens: int | None = None,
         output_tokens: int | None = None,
-        attributes: Mapping[str, AttributeValue] | None = None,
+        cache_read_input_tokens: int | None = None,
+        cache_creation_input_tokens: int | None = None,
+        reasoning_output_tokens: int | None = None,
+        response_time_to_first_chunk: float | None = None,
+        error_type: str | None = None,
+        attributes: ExtendedAttributes | None = None,
     ) -> None:
-        """Record completion metadata on this operation.
+        """Record how this operation's model call ended.
 
         This method is the span/metric counterpart to `inference_details(...)`:
         it enriches the operation span with response metadata and usage, records
         token metrics, and only copies supplied content to the span when
-        `include_content=True`.
+        `include_content=True`. Pass a typed adapter as the positional argument
+        to convert a framework outcome at this boundary. Adapter data cannot be
+        mixed with explicit completion fields; custom attributes can be added.
+        An ``error_type``, explicit or from the adapter's metadata, marks the
+        operation failed; the duration metric carries it when the operation ends.
         """
+        if adapter is not None:
+            if any(
+                value is not None
+                for value in (
+                    response_model,
+                    response_id,
+                    input_messages,
+                    output_messages,
+                    finish_reasons,
+                    input_tokens,
+                    output_tokens,
+                    cache_read_input_tokens,
+                    cache_creation_input_tokens,
+                    reasoning_output_tokens,
+                    response_time_to_first_chunk,
+                    error_type,
+                )
+            ):
+                message = "a completion adapter cannot be combined with explicit completion fields"
+                raise ValueError(message)
+            self._sdk().record_completion(self, adapter, attributes=attributes)
+            return
         resolved_response_model = response_model if response_model is not None else self.response_model
         resolved_response_id = response_id if response_id is not None else self.response_id
         resolved_finish_reasons = finish_reasons if finish_reasons is not None else self.finish_reasons
@@ -832,6 +984,13 @@ class Operation:
                 finish_reasons=resolved_finish_reasons,
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
+                metadata=ChatCompletionMetadata(
+                    cache_read_input_tokens=cache_read_input_tokens,
+                    cache_creation_input_tokens=cache_creation_input_tokens,
+                    reasoning_output_tokens=reasoning_output_tokens,
+                    response_time_to_first_chunk=response_time_to_first_chunk,
+                    error_type=error_type,
+                ),
             ),
             attributes=attributes,
         )
@@ -973,7 +1132,7 @@ def operation_attributes(
     transformers: OperationDataTransformers | None = None,
 ) -> dict[str, AttributeValue]:
     """Build span attributes for an operation from semconv fields."""
-    attributes: dict[str, AttributeValue] = {
+    attributes: dict[str, EventAttributeValue] = {
         c.ATTR_GEN_AI_OPERATION_NAME: operation.name,
     }
     attributes.update(_common_gen_ai_attributes(operation))
@@ -981,11 +1140,7 @@ def operation_attributes(
     _set_if_not_none(attributes, c.ATTR_GEN_AI_RESPONSE_ID, operation.response_id)
     _set_if_not_none(attributes, c.ATTR_GEN_AI_USAGE_INPUT_TOKENS, operation.input_tokens)
     _set_if_not_none(attributes, c.ATTR_GEN_AI_USAGE_CACHE_READ_INPUT_TOKENS, operation.cache_read_input_tokens)
-    _set_if_not_none(
-        attributes,
-        c.ATTR_GEN_AI_USAGE_CACHE_CREATION_INPUT_TOKENS,
-        operation.cache_creation_input_tokens,
-    )
+    _set_cache_creation_tokens(attributes, operation.cache_creation_input_tokens)
     _set_if_not_none(attributes, c.ATTR_GEN_AI_USAGE_OUTPUT_TOKENS, operation.output_tokens)
     _set_if_not_none(attributes, c.ATTR_GEN_AI_USAGE_REASONING_OUTPUT_TOKENS, operation.reasoning_output_tokens)
     _set_if_not_none(attributes, c.ATTR_GEN_AI_RESPONSE_FINISH_REASONS, operation.finish_reasons)
@@ -1008,6 +1163,15 @@ def operation_attributes(
         transformers,
         overrides=operation.attributes,
     )
+    if operation.include_content:
+        _set_operation_structured_span_attribute(
+            attributes,
+            operation,
+            c.ATTR_GEN_AI_INPUT_MESSAGES,
+            operation.input_messages,
+            transformers,
+            overrides=operation.attributes,
+        )
     _set_prompt_variable_attributes(attributes, operation.prompt_variables)
     _set_agent_span_attributes(attributes, operation)
     _set_tool_span_attributes(attributes, operation, transformers)
@@ -1023,23 +1187,38 @@ def operation_attributes(
             already_transformed=_STRUCTURED_OPERATION_SPAN_FIELDS - operation.attributes.keys(),
         )
         return normalize_otel_attributes(transformed)
-    return attributes
+    return normalize_otel_attributes(attributes)
 
 
 def completion_span_attributes(
     operation: Operation,
     completion: ChatCompletionAdapter,
     *,
-    attributes: Mapping[str, AttributeValue] | None = None,
+    attributes: ExtendedAttributes | None = None,
     transformers: OperationDataTransformers | None = None,
-) -> dict[str, AttributeValue]:
+) -> dict[str, EventAttributeValue]:
     """Build span attributes for a chat completion payload."""
-    span_attributes: dict[str, AttributeValue] = {}
+    span_attributes: dict[str, EventAttributeValue] = {}
     _set_if_not_none(span_attributes, c.ATTR_GEN_AI_RESPONSE_MODEL, operation.response_model)
     _set_if_not_none(span_attributes, c.ATTR_GEN_AI_RESPONSE_ID, operation.response_id)
     _set_if_not_none(span_attributes, c.ATTR_GEN_AI_RESPONSE_FINISH_REASONS, operation.finish_reasons)
     _set_if_not_none(span_attributes, c.ATTR_GEN_AI_USAGE_INPUT_TOKENS, completion.input_tokens)
     _set_if_not_none(span_attributes, c.ATTR_GEN_AI_USAGE_OUTPUT_TOKENS, completion.output_tokens)
+    _set_if_not_none(span_attributes, c.ATTR_GEN_AI_USAGE_CACHE_READ_INPUT_TOKENS, operation.cache_read_input_tokens)
+    _set_cache_creation_tokens(span_attributes, operation.cache_creation_input_tokens)
+    _set_if_not_none(span_attributes, c.ATTR_GEN_AI_USAGE_REASONING_OUTPUT_TOKENS, operation.reasoning_output_tokens)
+    _set_if_not_none(
+        span_attributes, c.ATTR_GEN_AI_RESPONSE_TIME_TO_FIRST_CHUNK, operation.response_time_to_first_chunk
+    )
+    if completion.metadata.request is not None:
+        _set_if_not_none(span_attributes, c.ATTR_GEN_AI_REQUEST_MODEL, operation.request_model)
+        _set_if_not_none(span_attributes, c.ATTR_GEN_AI_REQUEST_MAX_TOKENS, operation.request_max_tokens)
+        _set_if_not_none(span_attributes, c.ATTR_GEN_AI_REQUEST_TEMPERATURE, operation.request_temperature)
+        _set_if_not_none(span_attributes, c.ATTR_GEN_AI_REQUEST_TOP_P, operation.request_top_p)
+        _set_if_not_none(span_attributes, c.ATTR_GEN_AI_REQUEST_REASONING_LEVEL, operation.request_reasoning_level)
+        _set_if_not_none(span_attributes, c.ATTR_GEN_AI_REQUEST_STREAM, operation.request_stream)
+        _set_if_not_none(span_attributes, c.ATTR_SERVER_ADDRESS, operation.server_address)
+        _set_if_not_none(span_attributes, c.ATTR_SERVER_PORT, operation.server_port)
     if operation.include_content:
         _set_operation_structured_span_attribute(
             span_attributes,
@@ -1057,6 +1236,13 @@ def completion_span_attributes(
             transformers,
             overrides=attributes,
         )
+        for key, value in (
+            (c.ATTR_GEN_AI_SYSTEM_INSTRUCTIONS, completion.system_instructions),
+            (c.ATTR_GEN_AI_TOOL_DEFINITIONS, completion.tool_definitions),
+        ):
+            _set_operation_structured_span_attribute(
+                span_attributes, operation, key, value, transformers, overrides=attributes
+            )
     span_attributes.update(attributes or {})
     return span_attributes
 
@@ -1072,11 +1258,7 @@ def inference_attributes(details: InferenceDetails) -> dict[str, EventAttributeV
     _set_if_not_none(attributes, c.ATTR_GEN_AI_RESPONSE_TIME_TO_FIRST_CHUNK, details.response_time_to_first_chunk)
     _set_if_not_none(attributes, c.ATTR_GEN_AI_USAGE_INPUT_TOKENS, details.input_tokens)
     _set_if_not_none(attributes, c.ATTR_GEN_AI_USAGE_CACHE_READ_INPUT_TOKENS, details.cache_read_input_tokens)
-    _set_if_not_none(
-        attributes,
-        c.ATTR_GEN_AI_USAGE_CACHE_CREATION_INPUT_TOKENS,
-        details.cache_creation_input_tokens,
-    )
+    _set_cache_creation_tokens(attributes, details.cache_creation_input_tokens)
     _set_if_not_none(attributes, c.ATTR_GEN_AI_USAGE_OUTPUT_TOKENS, details.output_tokens)
     _set_if_not_none(attributes, c.ATTR_GEN_AI_USAGE_REASONING_OUTPUT_TOKENS, details.reasoning_output_tokens)
     _set_if_not_none(attributes, c.ATTR_SERVER_ADDRESS, details.server_address)
@@ -1152,7 +1334,9 @@ def _common_gen_ai_attributes(obj: CommonGenAiAttributes) -> dict[str, Attribute
     return attributes
 
 
-def _set_inference_span_attributes(attributes: dict[str, AttributeValue], obj: Operation | InferenceDetails) -> None:
+def _set_inference_span_attributes(
+    attributes: dict[str, EventAttributeValue], obj: Operation | InferenceDetails
+) -> None:
     _set_if_not_none(attributes, c.ATTR_GEN_AI_REQUEST_MAX_TOKENS, obj.request_max_tokens)
     _set_if_not_none(attributes, c.ATTR_GEN_AI_REQUEST_CHOICE_COUNT, obj.request_choice_count)
     _set_if_not_none(attributes, c.ATTR_GEN_AI_REQUEST_TEMPERATURE, obj.request_temperature)
@@ -1193,7 +1377,7 @@ def _set_inference_event_attributes(
     _set_if_not_none(attributes, c.ATTR_GEN_AI_PROMPT_VERSION, obj.prompt_version)
 
 
-def _set_agent_span_attributes(attributes: dict[str, AttributeValue], obj: Operation) -> None:
+def _set_agent_span_attributes(attributes: dict[str, EventAttributeValue], obj: Operation) -> None:
     _set_if_not_none(attributes, c.ATTR_GEN_AI_AGENT_ID, obj.agent_id)
     _set_if_not_none(attributes, c.ATTR_GEN_AI_AGENT_NAME, obj.agent_name)
     _set_if_not_none(attributes, c.ATTR_GEN_AI_AGENT_DESCRIPTION, obj.agent_description)
@@ -1208,7 +1392,7 @@ def _set_agent_event_attributes(attributes: dict[str, EventAttributeValue], obj:
 
 
 def _set_tool_span_attributes(
-    attributes: dict[str, AttributeValue],
+    attributes: dict[str, EventAttributeValue],
     obj: Operation,
     transformers: OperationDataTransformers | None,
 ) -> None:
@@ -1235,13 +1419,13 @@ def _set_tool_span_attributes(
 
 
 def _set_operation_structured_span_attribute(
-    attributes: dict[str, AttributeValue],
+    attributes: dict[str, EventAttributeValue],
     operation: Operation,
     field: str,
     value: EventAttributeValue | None,
     transformers: OperationDataTransformers | None,
     *,
-    overrides: Mapping[str, AttributeValue] | None,
+    overrides: ExtendedAttributes | None,
 ) -> None:
     if overrides is not None and field in overrides:
         return
@@ -1298,13 +1482,18 @@ def _set_if_not_none[SetValue](attributes: dict[str, SetValue], key: str, value:
     attributes[key] = value
 
 
+def _set_cache_creation_tokens(attributes: dict[str, AttributeValue], value: int | None) -> None:
+    _set_if_not_none(attributes, c.ATTR_GEN_AI_USAGE_CACHE_CREATION_INPUT_TOKENS, value)
+    _set_if_not_none(attributes, c.ATTR_GEN_AI_USAGE_CACHE_CREATION_INPUT_TOKENS_LEGACY, value)
+
+
 def _sdk() -> "ObservabilitySDK":
     from .sdk import require_configured
 
     return require_configured()
 
 
-def _operation_context(context: Context | None, parent: Operation | None) -> Context | None:
+def _operation_context(context: Context | None, parent: Operation | SpanReference | None) -> Context | None:
     if context is not None and parent is not None:
         message = "context cannot be combined with parent"
         raise ValueError(message)

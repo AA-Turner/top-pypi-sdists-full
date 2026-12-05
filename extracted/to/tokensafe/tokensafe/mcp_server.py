@@ -60,7 +60,7 @@ from tokensafe.session_context import current_root, current_session_id
 
 SERVER_INFO = {
     "name": "tokensafe-mcp",
-    "version": "5.6.0"
+    "version": "5.9.0"
 }
 
 # MCP client attribution: the initialize handshake carries clientInfo, which
@@ -163,9 +163,16 @@ def _flush_delivered_snapshot() -> None:
     """Writes pending deliveries, if any (timer, exit, tests)."""
     global _delivered_timer
     with _DELIVERED_LOCK:
+        timer = _delivered_timer
         _delivered_timer = None
         if _delivered_dirty:
             _save_delivered_snapshot()
+    if timer is not None:
+        # A manual/exit flush supersedes the scheduled one. Left running, that
+        # stale timer fires early and writes in the middle of the next batch,
+        # which both defeats the debounce window and made the coalescing test
+        # order-dependent under load.
+        timer.cancel()
 
 
 def _schedule_delivered_save() -> None:
@@ -1247,9 +1254,9 @@ TOOLS = [{'name': 'smart_read_file',
                                                                                                        'items': {'type': 'string'}},
                                                                                                        'start_line': {'type': 'integer'},
                                                                                                        'end_line': {'type': 'integer'},
-                                                                                                       'replace_all': {'type': 'boolean'}},
-                                                                                        'required': ['target',
-                                                                                                     'replacement']}}},
+                                                                                                       'replace_all': {'type': 'boolean'},
+                                                                                                       'match_whitespace': {'type': 'boolean'}},
+                                                                                        'required': ['replacement']}}},
                                                      }},
                                  'path': {'type': 'string',
                                           'description': 'Single-file shorthand: fills the path of every edit '
@@ -1453,7 +1460,7 @@ TOOLS = [{'name': 'smart_read_file',
                                             'description': 'expand: 0-based line offset for paging a large restore'},
                                  'limit': {'type': 'integer',
                                            'minimum': 1,
-                                           'description': 'expand: maximum lines to return (omit for the rest)'},
+                                           'description': 'expand: max lines per page (omit: as many as fit one response)'},
                                  'image_path': {'type': 'string'},
                                  'max_edge': {'type': 'integer'},
                                  'prompt': {'type': 'string'},
@@ -1483,21 +1490,53 @@ def _tighten_apply_edits_schema() -> None:
             continue
         hunks = tool["inputSchema"]["properties"]["edits"]["items"]["properties"]["hunks"]
         hunks["description"] = (
-            "Replacement hunks. Each item is an object with `target`/`replacement` "
-            "(+ optional `start_line`/`end_line`/`replace_all`); never place a bare "
+            "Replacement hunks. Each item is an object with `replacement` and either "
+            "`target` (exact text) or both `start_line`+`end_line` (replaces exactly those "
+            "lines: the cheapest edit, no old text to emit); never place a bare "
             "`{end_line: N}` object in this array. Copy start_line/end_line from the read "
             "slice header (`// --- Lx-Ly`): a target that occurs more than once is rejected "
             "with the occurrence lines and a scoped retry, and a ranged hunk is never "
-            "ambiguous. The tool auto-scopes when the last read window contains exactly "
-            "one occurrence."
+            "ambiguous. A target that misses gets a diff and the exact lines to retry on. "
+            "The tool auto-scopes when the last read window contains exactly one occurrence."
+        )
+        hunks["items"]["properties"]["target"]["description"] = (
+            "Exact text to replace. Omit it and give both start_line and end_line to "
+            "replace exactly those lines"
         )
         hunks["items"]["properties"]["start_line"]["description"] = (
             "1-based first line to search; take it from the slice header (// --- Lx-Ly)"
         )
-        hunks["items"]["properties"]["end_line"]["description"] = "1-based last line to search"
+        hunks["items"]["properties"]["end_line"]["description"] = (
+            "1-based last line to search, or of the lines to replace when target is omitted"
+        )
+        hunks["items"]["properties"]["match_whitespace"]["description"] = (
+            "Apply at the block equal to target modulo whitespace (blank lines, indentation, "
+            "trailing space) instead of failing; only when exactly one block matches"
+        )
 
 
 _tighten_apply_edits_schema()
+
+
+def _tighten_run_helper_schema() -> None:
+    """`root` names the project for the helpers that resolve one (dict above all).
+
+    The dict root fell back to the server cwd — the installed package dir — and
+    the schema offered no way to name the project, so two dict calls in the
+    2026-12-04 transcripts dead-ended there and the catalogs were read raw.
+    """
+    for tool in TOOLS:
+        if tool.get("name") != "run_helper":
+            continue
+        props = tool["inputSchema"]["properties"]
+        props["root"] = {
+            "type": "string",
+            "description": "Project root for dict/deps/diff/compute when the server cwd is not the project",
+        }
+        props["cwd"] = {"type": "string", "description": "Alias of root"}
+
+
+_tighten_run_helper_schema()
 
 # The full profile is the legacy-compatible surface; it must still expose the
 # turn-footer tool, or a host that reconnects with TOKENSAFE_MCP_PROFILE=full
@@ -1786,6 +1825,57 @@ _GRAPH_TOOLS = {
     "smart_bundle",
     "slice_external_type",
 }
+
+
+def _input_error(
+    tool_name: str,
+    reason: str,
+    *,
+    fix: str,
+    example: Optional[Dict[str, Any]] = None,
+) -> dict:
+    """Actionable error for caller-fixable bad arguments; never suggests abandoning the tool."""
+    clean_reason = (reason or "invalid input").strip()
+    clean_fix = (fix or "check the tool parameters and retry").strip()
+    lines = [f"✖ {tool_name}: {clean_reason}", f"Fix: {clean_fix}"]
+    if example is not None:
+        lines.append(f"Retry with: {json.dumps(example, ensure_ascii=False)}")
+    try:
+        _get_safe_tracker().record_event(
+            session_id=_mcp_session_id(),
+            event_type="COMMAND_SHAPE",
+            original_tokens=0,
+            optimized_tokens=0,
+            details={"tool": tool_name, "error_class": "invalid_input", "invalid_input": True},
+        )
+    except Exception:
+        pass
+    return {"isError": True, "content": [{"type": "text", "text": "\n".join(lines)}]}
+
+def _apply_edit_miss_kind(error: str) -> str:
+    """Class of one failed apply_edits hunk, for the meter."""
+    if "whitespace_only" in error:
+        return "whitespace_only"
+    if "content_differs" in error:
+        return "content_differs"
+    if "occurs" in error or "places" in error:
+        return "ambiguous"
+    if "not found" in error:
+        return "not_found"
+    return "other"
+
+
+def _dict_error(message: str) -> dict:
+    """An error of run_helper(action='dict') that does not point at a raw read.
+
+    `_fallback_error` advises "fall back to standard read_file"; for a string
+    catalog that is the most expensive way to get a value, and the digest trap
+    of the 2026-12-04 transcripts ended exactly there.
+    """
+    return {
+        "isError": True,
+        "content": [{"type": "text", "text": f"⚠️ TokenSafe run_helper(action='dict'): {message}"}],
+    }
 
 
 def _fallback_error(tool_name: str, reason: str, hint: str = "") -> dict:
@@ -2927,7 +3017,12 @@ def _project_memory_action(action: str, args: dict) -> dict:
     if action == "remember":
         text = str(args.get("text") or args.get("content") or "").strip()
         if not text:
-            return _fallback_error("session_context", "remember needs `text`")
+            return _input_error(
+                "session_context",
+                "remember needs `text`",
+                fix="pass non-empty `text` (e.g. a decision or preference note)",
+                example={"action": "remember", "kind": "decision", "text": "Use UTC timestamps"},
+            )
         try:
             entry = memory.remember(
                 str(args.get("kind") or "decision"),
@@ -2935,7 +3030,12 @@ def _project_memory_action(action: str, args: dict) -> dict:
                 files=args.get("files") if isinstance(args.get("files"), list) else None,
             )
         except ValueError as exc:
-            return _fallback_error("session_context", str(exc))
+            return _input_error(
+                "session_context",
+                str(exc),
+                fix="use kind='decision'|'note'|'preference' (preferences require 'key=value')",
+                example={"action": "remember", "kind": "decision", "text": text},
+            )
         payload = {"ok": True, "action": "remember", "entry": entry, "stored_at": memory.path}
     elif action == "recall":
         payload = memory.recall(str(args.get("query") or ""), limit=int(args.get("limit") or 10))
@@ -3161,7 +3261,7 @@ def handle_tool_call(name: str, args: dict) -> dict:
                 if not is_ts_payload:
                     _remember_delivered(abs_path, symbol, eff_dep_mode, cur_hash)
                     # Never overwrite cached skeleton with a firewall header or pointer hit
-                    if not text_out.startswith("// [TokenSafe Subagent Firewall:"):
+                    if not AgentFirewall.is_cache_hit_header(text_out):
                         try:
                             AgentFirewall.record_cache(
                                 session_id=_mcp_session_id(),
@@ -3475,14 +3575,24 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
     elif name == "repo_map":
         view = str(args.get("view") or "graph").strip().lower()
         if view not in _REPO_MAP_ACTIONS:
-            return _fallback_error("repo_map", f"unknown view '{view}' (expected graph|api|tree|importers)")
+            return _input_error(
+                "repo_map",
+                f"unknown view '{view}' (expected graph|api|tree|importers)",
+                fix="pass view='graph'|'api'|'tree'|'importers'",
+                example={"view": "graph", "project_path": args.get("project_path") or "."},
+            )
         mapped = _REPO_MAP_ACTIONS[view]
         if view == "tree" and not args.get("path"):
             args = dict(args, path=args.get("project_path") or ".")
         elif view in ("graph", "api") and not args.get("project_path") and args.get("path"):
             args = dict(args, project_path=args.get("path"))
         elif view == "importers" and not args.get("path"):
-            return _fallback_error("repo_map", "importers needs `path` (the file to inspect)")
+            return _input_error(
+                "repo_map",
+                "importers needs `path` (the file to inspect)",
+                fix="pass `path` pointing to a repository file",
+                example={"view": "importers", "path": "src/index.ts"},
+            )
         name = mapped
     elif name == "session_context":
         action = str(args.get("action") or "budget").strip().lower()
@@ -3493,12 +3603,22 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
         if action in ("ingress_show", "ingress_stats"):
             return _ingress_action(args)
         if action not in _SESSION_CONTEXT_ACTIONS:
-            return _fallback_error("session_context", f"unknown action '{action}'")
+            return _input_error(
+                "session_context",
+                f"unknown action '{action}'",
+                fix="pass a valid action: budget|compact|prune|mistakes|metrics|turn|remember|recall|forget|recall_transcript|ingress_show|ingress_stats",
+                example={"action": "budget"},
+            )
         name = _SESSION_CONTEXT_ACTIONS[action]
     elif name == "oumv":
         action = str(args.get("action") or "status").strip().lower()
         if action not in _OUMV_ACTIONS:
-            return _fallback_error("oumv", f"unknown action '{action}'")
+            return _input_error(
+                "oumv",
+                f"unknown action '{action}'",
+                fix="pass a valid action: status|observe|brief|understand|verify|mutate|graph|index|preview|build|cancel",
+                example={"action": "status"},
+            )
         oumv_call_meta["action"] = action
         # Target-repo routing: the MCP server inherits the host's cwd, so an agent
         # inspecting a second repo (workspace_dir, or `path` for the read actions)
@@ -3523,7 +3643,12 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
             ),
         )
         if ws_err:
-            return _fallback_error("oumv", ws_err)
+            return _input_error(
+                "oumv",
+                ws_err,
+                fix="pass workspace_dir pointing to the target project root",
+                example={"action": action, "workspace_dir": "/abs/path/to/repo"},
+            )
         if file_target:
             # NB: no local `from ... import GraphEngine` here — a function-local import
             # shadows the module-level name for the WHOLE of _dispatch_tool_call, and
@@ -3547,7 +3672,12 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
         if action == "compute":
             return _run_compute_action(args)
         if action not in _HELPER_ACTIONS:
-            return _fallback_error("run_helper", f"unknown action '{action}'")
+            return _input_error(
+                "run_helper",
+                f"unknown action '{action}'",
+                fix="pass a valid action: sanitize|guard|diff|deps|web|expand|image|compress|dict|bundle-probe|compute|review",
+                example={"action": "guard", "command": "ls -la"},
+            )
         name = _HELPER_ACTIONS[action]
 
     tracker = _get_safe_tracker()
@@ -3563,6 +3693,11 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
     try:
         from tokensafe.protocol_enforcement import mark_mcp_server_alive
         mark_mcp_server_alive(_workspace_root() or "")
+    except Exception:
+        pass
+    try:
+        from tokensafe.mcp_status import touch
+        touch()
     except Exception:
         pass
     if requested_name != "session_context":
@@ -3608,10 +3743,20 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
             elif isinstance(end_line, bool):
                 raise TypeError("end_line cannot be bool")
         except (TypeError, ValueError):
-            return _fallback_error("smart_read_file", "start_line/end_line must be integers")
+            return _input_error(
+                "smart_read_file",
+                "start_line/end_line must be integers",
+                fix="pass integer line numbers for start_line and end_line",
+                example={"path": str(args.get("path") or "src/app.py"), "start_line": 1, "end_line": 80},
+            )
 
         if end_line is not None and end_line < 1:
-            return _fallback_error("smart_read_file", "end_line must be >= 1")
+            return _input_error(
+                "smart_read_file",
+                "end_line must be >= 1",
+                fix="pass a positive 1-based end_line (>= 1)",
+                example={"path": str(args.get("path") or "src/app.py"), "start_line": 1, "end_line": 80},
+            )
         if start_line is not None:
             start_line = max(1, start_line)
 
@@ -3637,17 +3782,36 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                 must_exist=True,
             )
             if resolve_err:
-                return {"isError": True, "content": [{"type": "text", "text": f"File not found: {path}. {resolve_err}"}]}
+                return _input_error(
+                    "smart_read_file",
+                    f"File not found: {path}. {resolve_err}",
+                    fix="pass a valid repository-relative path with root='/abs/repo' or an existing absolute path",
+                    example={"path": path, "root": active_ws or "/abs/repo"},
+                )
             path = resolved
 
         if not path or not os.path.exists(path):
-            return {"isError": True, "content": [{"type": "text", "text": f"File not found: {path}"}]}
+            return _input_error(
+                "smart_read_file",
+                f"File not found: {path or '<empty>'}",
+                fix="pass `path` (or `endpoint` / `targets` / `package_name`+`symbol`) pointing to an existing file",
+                example={"path": "src/app.py", "symbol": "main"},
+            )
         if is_plugin_or_system_dir(path):
-            return _fallback_error("smart_read_file", f"refusing to read from system root or plugin dir '{path}'")
+            return _input_error(
+                "smart_read_file",
+                f"refusing to read from system root or plugin dir '{path}'",
+                fix="pass a file inside your project workspace instead of a system or plugin directory",
+            )
         try:
             st = os.stat(path)
             if not stat.S_ISREG(st.st_mode):
-                return _fallback_error("smart_read_file", f"path is not a regular file: {path}")
+                return _input_error(
+                    "smart_read_file",
+                    f"path is not a regular file: {path}",
+                    fix="pass a file path (use repo_map(view='tree', path=...) to inspect directories)",
+                    example={"path": f"{path}/<filename>"},
+                )
         except OSError as e:
             return _fallback_error("smart_read_file", f"cannot stat path: {e}")
 
@@ -3762,9 +3926,11 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
 
         if os.path.splitext(path)[1].lower() in _IMAGE_EXTENSIONS:
             if not args.get("include_image"):
-                return _fallback_error(
+                return _input_error(
                     "smart_read_file",
                     f"'{os.path.basename(path)}' is an image; pass include_image=true to attach a downscaled preview",
+                    fix="set include_image=true to inspect an image file",
+                    example={"path": path, "include_image": True},
                 )
             return _render_image_peek(path, args, tracker)
 
@@ -3825,9 +3991,11 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                 pass
 
         # String catalogs (i18n messages): 100% payload, AST folding cannot help.
-        # A digest + reversible anchor replaces the whole file.
+        # A digest + reversible anchor replaces the whole file — unless the caller
+        # named a line range: that is a read (v5.8.0; the digest used to come back
+        # for it too, while advising exactly that ranged read).
         from tokensafe.format_parsers.i18n_strings import StringCatalogReducer
-        if StringCatalogReducer.is_string_catalog(path):
+        if StringCatalogReducer.is_string_catalog(path) and start_line is None and end_line is None:
             try:
                 with open(path, "r", encoding="utf-8", errors="replace") as f:
                     raw_cat_text = f.read()
@@ -3987,28 +4155,43 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                     return {"content": [{"type": "text", "text": deduped}]}
             content, err = _read_line_slice(path, start_line, end_line)
             if err:
-                return _fallback_error("smart_read_file", err)
-            slice_lines = (content or "").splitlines()
+                example = {"path": path, "start_line": 1, "end_line": 80}
+                if (
+                    isinstance(start_line, int) and isinstance(end_line, int)
+                    and end_line > 0 and start_line > end_line
+                ):
+                    # The caller's own bounds, in order (v5.8.0): "lines 1-80" sent a
+                    # start=200/end=100 request nowhere near what it asked for.
+                    example = {"path": path, "start_line": end_line, "end_line": start_line}
+                return _input_error(
+                    "smart_read_file",
+                    err,
+                    fix="adjust start_line/end_line to valid 1-based bounds within the file (start_line <= end_line)",
+                    example=example,
+                )
+            requested_lines = (content or "").splitlines()
             slice_first = start_line if start_line is not None else 1
-            slice_last = slice_first + len(slice_lines) - 1 if slice_lines else max(1, slice_first - 1)
-            _remember_read_window(path, slice_first, slice_last)
-            range_label = f"{slice_first}-{slice_last}" if slice_lines else str(slice_first)
+            requested_last = slice_first + len(requested_lines) - 1 if requested_lines else max(1, slice_first - 1)
             prefetch_block = ""
             if not sym_clean or eff_dep_mode == "full":
                 prefetch_block, _ = DependencyPrefetcher.prefetch_for_file(path)
-            slice_header = f"// [TOCP Raw Slice: lines {range_label} of {os.path.basename(path)}]\n"
-            slice_hint = ""
-            try:
-                with _LAST_READ_WINDOWS_LOCK:
-                    window_count = len(_LAST_READ_WINDOWS.get(os.path.realpath(path), []))
-                if window_count == 4:
-                    slice_hint = (
-                        f"\n// [TokenSafe: 4 line slices of {os.path.basename(path)} this "
-                        f"session — consider symbol=... or targets=[...] to cut round trips]"
-                    )
-            except OSError:
-                pass
-            delivered = (prefetch_block or "") + slice_header + (content or "") + slice_hint
+            # One response, filled from the top and cut at the end (v5.8.0): 51
+            # ranged reads in the 2026-12-04 transcripts came back as 20 head +
+            # 15 tail lines with a hole in the middle. The prelude goes first.
+            prefetch_block, page_text, cut = _page_range_slice(
+                prefetch_block, os.path.basename(path), slice_first, content or ""
+            )
+            slice_last = cut - 1 if cut else requested_last
+            # Only the delivered lines count as read: hunk auto-scoping and the
+            # slice dedup must not trust a line the caller never saw.
+            _remember_read_window(path, slice_first, slice_last)
+            range_label = f"{slice_first}-{slice_last}" if requested_lines else str(slice_first)
+            delivered = (
+                (prefetch_block or "")
+                + f"// [TOCP Raw Slice: lines {range_label} of {os.path.basename(path)}]\n"
+                + page_text
+                + (_slice_continuation(cut, requested_last) if cut else "")
+            )
             # A requested line range is a read, not an optimization: the caller already
             # knew what it wanted and any agent does the same with offset/limit. Charging
             # the whole file as the counterfactual credited 257k tokens to a 30-line read
@@ -4020,7 +4203,8 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                 original_tokens=delivered_tokens,
                 optimized_tokens=delivered_tokens,
                 details={"file": os.path.basename(path), "lines": range_label,
-                         "symbol": sym_clean[:120], "counterfactual": "same_range"}
+                         "symbol": sym_clean[:120], "counterfactual": "same_range",
+                         "paged": bool(cut)}
             )
             return {"content": [{"type": "text", "text": delivered}]}
 
@@ -4147,9 +4331,18 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
     elif name == "smart_bundle":
         targets = args.get("targets")
         if not isinstance(targets, list) or not targets:
-            return _fallback_error("smart_bundle", "missing required 'targets' array of {path, symbol} objects")
+            return _input_error(
+                "smart_read_file",
+                "missing required 'targets' array of {path, symbol} objects",
+                fix="pass a non-empty `targets` list of {path, symbol} objects",
+                example={"targets": [{"path": "src/a.py", "symbol": "Foo"}]},
+            )
         if len(targets) > 8:
-            return _fallback_error("smart_bundle", "too many targets (max 8)")
+            return _input_error(
+                "smart_read_file",
+                "too many targets (max 8)",
+                fix="split `targets` into batches of at most 8 items",
+            )
         if is_quota_exceeded:
             LicenseManager.should_emit_quota_banner(tracker, session_id=_mcp_session_id(), every_n_turns=5)
             tier_msg = _tier_quota_limit_msg(quota)
@@ -4168,7 +4361,12 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
         unresolved: List[str] = []
         for t in targets:
             if not isinstance(t, dict) or not str(t.get("path") or "").strip():
-                return _fallback_error("smart_bundle", "each target must be {path: str, symbol?: str}")
+                return _input_error(
+                    "smart_read_file",
+                    "each target must be {path: str, symbol?: str}",
+                    fix="ensure every item in `targets` is an object with a non-empty `path`",
+                    example={"targets": [{"path": "src/a.py", "symbol": "Foo"}]},
+                )
             raw_p = str(t["path"]).strip()
             if os.path.isabs(raw_p):
                 target_p = os.path.abspath(raw_p)
@@ -4181,7 +4379,11 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                     continue
                 target_p = resolved_p
             if is_plugin_or_system_dir(target_p):
-                return _fallback_error("smart_bundle", f"refusing to read from system root or plugin dir '{raw_p}'")
+                return _input_error(
+                    "smart_read_file",
+                    f"refusing to read from system root or plugin dir '{raw_p}'",
+                    fix="pass project file paths inside your workspace",
+                )
             by_file.setdefault(target_p, []).append(str(t.get("symbol") or "").strip())
 
         missing = unresolved + [p for p in by_file if not os.path.isfile(p)]
@@ -4412,22 +4614,29 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                     val = "1"
                 flags[key.replace("-", "_")] = val
             i += 1
-        root = str(
-            args.get("cwd") or args.get("root") or args.get("path")
-            or flags.get("root") or safe_getcwd()
-        )
+        explicit_root = args.get("root") or args.get("cwd") or args.get("path") or flags.get("root")
+        root = str(explicit_root or safe_getcwd())
         messages_dir = _dict.resolve_messages_dir(root)
+        tried = [root]
+        if not messages_dir and not explicit_root:
+            # The server cwd is often the installed package, not the project.
+            # Retry once in the repo of the current turn (as a 0-match search does).
+            fallback = _recent_hook_workspace(exclude=root)
+            if fallback:
+                tried.append(fallback)
+                messages_dir = _dict.resolve_messages_dir(fallback)
+                root = fallback
         if not messages_dir:
-            return _fallback_error(
-                "run_helper",
-                f"dict: no message catalog found under {root} (pass cwd or --root)",
+            return _dict_error(
+                f"no message catalog found under: {', '.join(tried)}. "
+                "Pass the project: run_helper(action='dict', command='lint --locale <l>', root='<project>')"
             )
         try:
             text, payload = _dict.run_command(messages_dir, sub, flags)
         except ValueError as exc:
-            return _fallback_error("run_helper", f"dict: {exc}")
+            return _dict_error(str(exc))
         except Exception as exc:
-            return _fallback_error("run_helper", f"dict failed: {type(exc).__name__}: {exc}")
+            return _dict_error(f"failed: {type(exc).__name__}: {exc}")
 
         # Measured: the catalog bytes the agent did not have to read.
         locale = flags.get("locale", "")
@@ -4660,7 +4869,12 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
             }
         target_file = str(args.get("path") or args.get("file_path") or "").strip()
         if not target_file:
-            return _fallback_error("repo_map", "importers needs `path` (the file to inspect)")
+            return _input_error(
+                "repo_map",
+                "importers needs `path` (the file to inspect)",
+                fix="pass `path` pointing to a repository file",
+                example={"view": "importers", "path": "src/index.ts"},
+            )
         graph = GraphEngine.get_instance(target_abs)
         limit = args.get("limit")
         try:
@@ -4807,7 +5021,12 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
             args.get("root") or args.get("project_path") or args.get("root_dir")
         )
         if not path and not explicit_root:
-            return _fallback_error("list_dir", "missing required 'path' argument")
+            return _input_error(
+                "list_dir",
+                "missing required 'path' argument",
+                fix="pass `path` (or `project_path`/`root`) pointing to a directory",
+                example={"path": "."},
+            )
 
         # An explicit project_path is the base for a relative path. Before this,
         # `path` shadowed it and joined to the session workspace, so repo_map
@@ -4826,7 +5045,12 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
 
         base_dir = _abs_candidate(str(explicit_root)) if explicit_root else None
         if base_dir and not os.path.isdir(base_dir):
-            return _fallback_error("list_dir", f"project_path not found or not a directory: '{explicit_root}'")
+            return _input_error(
+                "list_dir",
+                f"project_path not found or not a directory: '{explicit_root}'",
+                fix="pass an existing directory path in `project_path` or `root`",
+                example={"path": ".", "project_path": "/abs/path/to/repo"},
+            )
 
         if not path:
             abs_path = base_dir
@@ -4839,9 +5063,18 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
 
         if not os.path.isdir(abs_path):
             where = f" (resolved from '{path}' under '{base_dir}')" if base_dir and not os.path.isabs(path) else ""
-            return _fallback_error("list_dir", f"directory not found: {abs_path}{where}")
+            return _input_error(
+                "list_dir",
+                f"directory not found: {abs_path}{where}",
+                fix="pass an existing directory in `path` (with `root` if relative to another repo)",
+                example={"path": ".", "root": str(base_dir or active_ws or "/abs/repo")},
+            )
         if is_plugin_or_system_dir(abs_path):
-            return _fallback_error("list_dir", f"refusing to inspect system root or plugin dir '{path}'")
+            return _input_error(
+                "list_dir",
+                f"refusing to inspect system root or plugin dir '{path}'",
+                fix="pass a directory inside your project workspace",
+            )
         system_roots = {"/", "/Users", "/home", "/root", os.path.expanduser("~")}
         depth = _safe_int(args.get("depth"), 2, lo=1, hi=4)
         if abs_path in system_roots:
@@ -4865,7 +5098,12 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
     elif name == "scoped_search":
         query = args.get("query") or args.get("q") or args.get("pattern") or args.get("text") or ""
         if not query:
-            return _fallback_error("scoped_search", "missing required 'query' argument")
+            return _input_error(
+                "scoped_search",
+                "missing required 'query' argument",
+                fix="pass a non-empty `query` string (or `queries=[...]` for batch search)",
+                example={"query": "MySymbol", "scope": "code"},
+            )
 
         raw_scope = str(args.get("scope") or "all").strip()
         raw_path = args.get("project_path") or args.get("path") or args.get("root_dir") or args.get("directory")
@@ -4882,7 +5120,12 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
             else:
                 base_dir = os.path.abspath(str(raw_cwd))
             if not os.path.isdir(base_dir):
-                return _fallback_error("scoped_search", f"invalid 'cwd': '{raw_cwd}' is not a directory")
+                return _input_error(
+                    "scoped_search",
+                    f"invalid 'cwd': '{raw_cwd}' is not a directory",
+                    fix="pass an existing repository root directory in `root`/`cwd`",
+                    example={"query": query, "root": active_ws or "/abs/repo"},
+                )
         else:
             base_dir = active_ws
 
@@ -4904,11 +5147,12 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                         None,
                     )
                     tried = os.path.abspath(os.path.join(scope_root, raw_path)) if scope_root else raw_path
-                    return _fallback_error(
+                    return _input_error(
                         "scoped_search",
                         f"path '{raw_path}' does not exist (resolved to '{tried}' from '{scope_root or 'no root'}'). "
-                        f"Pass the repo root as 'cwd' plus a repo-relative path, or an absolute path."
-                        + (f" {_resolve_err}" if _resolve_err and "ambiguous" in _resolve_err else ""),
+                        + (f"{_resolve_err}" if _resolve_err and "ambiguous" in _resolve_err else ""),
+                        fix="pass the repo root as 'root'/'cwd' plus a repo-relative 'path', or an absolute path",
+                        example={"query": query, "path": ".", "root": scope_root or "/abs/repo"},
                     )
                 target_path = resolved
             else:
@@ -4926,18 +5170,31 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                     inside_base = False
                 target_path = os.path.abspath(str(base_dir)) if inside_base else os.path.dirname(single_file)
             if is_plugin_or_system_dir(target_path):
-                return _fallback_error("scoped_search", f"refusing to search system root or plugin dir '{raw_path}'")
+                return _input_error(
+                    "scoped_search",
+                    f"refusing to search system root or plugin dir '{raw_path}'",
+                    fix="pass a file or directory inside your project workspace",
+                )
         elif raw_cwd and base_dir:
             # An explicit cwd/root is the search root. `_resolve_project_root`
             # never reads `cwd`, so `scoped_search(cwd=X, query=...)` searched
             # the session root (possibly another repo) instead of X.
             target_path = base_dir
             if is_plugin_or_system_dir(target_path):
-                return _fallback_error("scoped_search", f"refusing to search system root or plugin dir '{raw_cwd}'")
+                return _input_error(
+                    "scoped_search",
+                    f"refusing to search system root or plugin dir '{raw_cwd}'",
+                    fix="pass a project root directory in `root`/`cwd`",
+                )
         else:
             resolved_path, err = _resolve_project_root(args)
             if err or not resolved_path:
-                return _fallback_error("scoped_search", err or "unspecified project_path")
+                return _input_error(
+                    "scoped_search",
+                    err or "unspecified project_path",
+                    fix="pass `root` or `project_path` pointing to the repository directory",
+                    example={"query": query, "root": "/abs/path/to/repo"},
+                )
             target_path = resolved_path
 
         # 2. Smart scope routing: handle agents passing subdirectories or extensions in `scope`
@@ -4951,13 +5208,23 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                 within_base = False
             if os.path.isdir(candidate_subdir):
                 if not within_base or is_plugin_or_system_dir(candidate_subdir):
-                    return _fallback_error("scoped_search", f"refusing to search outside target directory via scope '{raw_scope}'")
+                    return _input_error(
+                        "scoped_search",
+                        f"refusing to search outside target directory via scope '{raw_scope}'",
+                        fix="use scope='code'|'config'|'all' or a relative subdirectory inside the repo root",
+                        example={"query": query, "scope": "code"},
+                    )
                 target_path = candidate_subdir
                 scope = "all"
             elif "/" in raw_scope or "\\" in raw_scope:
                 if os.path.exists(candidate_subdir):
                     if not within_base or is_plugin_or_system_dir(candidate_subdir):
-                        return _fallback_error("scoped_search", f"refusing to search outside target directory via scope '{raw_scope}'")
+                        return _input_error(
+                            "scoped_search",
+                            f"refusing to search outside target directory via scope '{raw_scope}'",
+                            fix="use scope='code'|'config'|'all' or a relative path inside the repo root",
+                            example={"query": query, "scope": "code"},
+                        )
                     target_path = candidate_subdir
                     if os.path.isfile(target_path):
                         single_file = target_path
@@ -5060,7 +5327,7 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
         if not raw_hash:
             return _fallback_error("expand_ref", "missing required 'hash' argument")
         try:
-            from tokensafe.stash import retrieve_block_page
+            from tokensafe.stash import get_stash_dir, retrieve_block, retrieve_block_page
             try:
                 offset = max(0, int(args.get("offset") or 0))
             except (TypeError, ValueError):
@@ -5072,13 +5339,29 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                     limit = max(1, int(raw_limit))
                 except (TypeError, ValueError):
                     limit = None
-            content, total_lines, _total_chars = retrieve_block_page(
-                str(raw_hash), offset=offset, limit=limit)
-            if content is None:
+            full = retrieve_block(str(raw_hash))
+            if full is None:
                 return {
                     "isError": True,
                     "content": [{"type": "text", "text": f"Error: Stashed reference '{raw_hash}' not found or expired (retention is 7 days)."}]
                 }
+            # One page per response (v5.8.0): an uncapped restore was cut in
+            # the middle by the host above ~10K chars — 15 of 28 expands in the
+            # 2026-12-04 transcripts. A block that fits still comes back exact.
+            if offset == 0 and limit is None and _wire_bytes(full) <= _expand_page_bytes():
+                return {"content": [{"type": "text", "text": full}]}
+            fits = _expand_page_lines(full, offset, _expand_page_bytes())
+            if limit is None or limit > fits:
+                limit = fits
+            content, total_lines, _total_chars = retrieve_block_page(
+                str(raw_hash), offset=offset, limit=limit)
+            if content and _wire_bytes(content) > _expand_page_bytes():
+                # One line longer than a page: show its start and name the stash.
+                content = (
+                    _fit_prefix(content, _expand_page_bytes() - 400)
+                    + f"\n[TokenSafe: line {offset + 1} is longer than one page; the full line is in "
+                    f"{get_stash_dir()}/ — read it from there in parts]"
+                )
             if offset or limit is not None:
                 start_line = offset + 1 if total_lines else 0
                 end_line = min(total_lines, offset + (total_lines - offset if limit is None else limit))
@@ -5491,7 +5774,12 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
             from tokensafe.batch_editor import execute_batch_edits
             edits = args.get("edits")
             if not edits:
-                return _fallback_error("apply_edits", "missing required 'edits' list")
+                return _input_error(
+                    "apply_edits",
+                    "missing required 'edits' list",
+                    fix="pass a non-empty `edits` array of {path, hunks:[{target, replacement}]} objects",
+                    example={"edits": [{"path": "src/app.py", "hunks": [{"target": "old", "replacement": "new"}]}]},
+                )
             # Single-file shorthand: a top-level `path` fills every edit that omits one.
             # ZCode validates tool input against this schema before dispatch, so rejecting
             # {path, edits:[{hunks}]} costs a whole round trip and the model re-emits the
@@ -5501,12 +5789,34 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                 for edit in edits:
                     if isinstance(edit, dict) and not edit.get("path"):
                         edit["path"] = shorthand_path
+            elif (
+                isinstance(edits, list)
+                and len(edits) == 1
+                and isinstance(edits[0], dict)
+                and not str(edits[0].get("path") or "").strip()
+                and (args.get("cwd") or args.get("root"))
+            ):
+                alias_vals = []
+                for alias_key in ("file", "filename", "target_file"):
+                    for container in (args, edits[0]):
+                        val = container.get(alias_key)
+                        if isinstance(val, str) and val.strip() and val.strip() not in alias_vals:
+                            alias_vals.append(val.strip())
+                if len(alias_vals) == 1:
+                    edits[0]["path"] = alias_vals[0]
             if isinstance(edits, list):
                 for index, edit in enumerate(edits):
                     if not (isinstance(edit, dict) and str(edit.get("path") or "").strip()):
-                        return _fallback_error(
+                        suggested_root = args.get("root") or args.get("cwd") or _workspace_root() or "/abs/repo"
+                        return _input_error(
                             "apply_edits",
                             f"edits[{index}].path is required (or pass a top-level path)",
+                            fix=f"either set `edits[{index}].path` or pass a top-level `path` shorthand (alongside `cwd`/`root`)",
+                            example={
+                                "root": suggested_root,
+                                "path": "src/app.py",
+                                "edits": [{"path": "src/app.py", "hunks": [{"target": "old", "replacement": "new"}]}],
+                            },
                         )
             best_effort = bool(args.get("best_effort", False))
             dry_run = bool(args.get("dry_run", False))
@@ -5538,7 +5848,12 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
             # the resolver rebases them to repo-relative values and names the root.
             edits, abs_base, abs_err = rebase_edits(edits, cwd=raw_cwd)
             if abs_err:
-                return _fallback_error("apply_edits", abs_err)
+                return _input_error(
+                    "apply_edits",
+                    abs_err,
+                    fix="pass `root`/`cwd` pointing to one repository root with repo-relative paths inside it",
+                    example={"root": active_ws or "/abs/repo", "edits": [{"path": "src/app.py", "hunks": [{"target": "old", "replacement": "new"}]}]},
+                )
             if abs_base:
                 cwd = abs_base
             elif raw_cwd:
@@ -5546,9 +5861,18 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
             else:
                 cwd, err = _resolve_project_root(args)
                 if err or not cwd:
-                    return _fallback_error("apply_edits", err or "unspecified project workspace cwd")
+                    return _input_error(
+                        "apply_edits",
+                        err or "unspecified project workspace cwd",
+                        fix="pass `root` or `cwd` pointing to the repository root directory",
+                        example={"root": "/abs/path/to/repo", "edits": edits},
+                    )
             if is_plugin_or_system_dir(cwd):
-                return _fallback_error("apply_edits", f"refusing to run apply_edits in system root or plugin dir '{cwd}'")
+                return _input_error(
+                    "apply_edits",
+                    f"refusing to run apply_edits in system root or plugin dir '{cwd}'",
+                    fix="pass `root`/`cwd` pointing to your project repository",
+                )
             foreign_note = _foreign_root_note(cwd)
 
             # Deterministic recovery for a repeated hunk target: if the session just
@@ -5573,11 +5897,30 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                     optimized_tokens=0,
                     details={"cmd": str(verify or "")[:100], "reason": str(res.get("error") or "")}
                 )
-                return _fallback_error("apply_edits", str(res.get("error") or "verify command blocked"))
+                return _input_error(
+                    "apply_edits",
+                    str(res.get("error") or "verify command blocked"),
+                    fix="pass a safe project test command in `verify` or set verify='off'",
+                    example={"root": cwd, "edits": edits, "verify": "off"},
+                )
             applied_files = res.get("applied_files") or []
             lines = []
             verify_red = isinstance(res.get("verify"), dict) and res["verify"].get("passed") is False
             edit_errors = int(res.get("failed_count") or 0)
+            if edit_errors:
+                # Why the hunks missed (v5.8.0 meter): a later review reads the classes
+                # instead of reconstructing them from the transcripts.
+                kinds = set()
+                for failed in res.get("failed_files") or []:
+                    error = str(failed.get("error") or "")
+                    kinds.add(_apply_edit_miss_kind(error))
+                tracker.record_event(
+                    session_id=_mcp_session_id(),
+                    event_type="APPLY_EDIT_MISS",
+                    original_tokens=0,
+                    optimized_tokens=0,
+                    details={"files": edit_errors, "kinds": sorted(kinds)},
+                )
             if res.get("success"):
                 action_desc = "Validated" if dry_run else "Applied"
                 lines.append(f"✔ {action_desc} {res.get('applied_count', 0)} file(s) successfully.")
@@ -5591,9 +5934,15 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
             elif verify_red and not edit_errors and res.get("rolled_back"):
                 lines.append("✖ Inline verify failed — edits rolled back (strict_verify).")
             else:
-                lines.append(f"✖ Batch edits failed ({edit_errors} error(s)).")
-                for f in res.get("failed_files", []):
-                    lines.append(f"  - `{f.get('path')}`: {f.get('error')}")
+                top_err = str(res.get("error") or "").strip()
+                if top_err and not edit_errors:
+                    lines.append(f"✖ Batch edits failed: {top_err}")
+                else:
+                    lines.append(f"✖ Batch edits failed ({edit_errors} error(s)).")
+                    if top_err:
+                        lines.append(f"  {top_err}")
+                    for f in res.get("failed_files", []):
+                        lines.append(f"  - `{f.get('path')}`: {f.get('error')}")
 
             if res.get("applied_files"):
                 if not res.get("success") and edit_errors:
@@ -5610,6 +5959,13 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                             f"  ↳ hunk #{entry.get('hunk')}: target was unique but lived on line "
                             f"{entry.get('actual_line')} (declared "
                             f"{entry.get('declared_start')}..{entry.get('declared_end')}); applied there."
+                        )
+                    for entry in f.get("range_hunks") or []:
+                        # A range hunk carries no target, so nothing else would say
+                        # what it replaced: name the lines (v5.8.x).
+                        lines.append(
+                            f"  ↳ hunk #{entry.get('hunk')}: replaced lines "
+                            f"{entry.get('start_line')}-{entry.get('end_line')} without a target."
                         )
             for note in scope_notes:
                 lines.append(f"  ↳ {note}")
@@ -5780,7 +6136,12 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                     q_spec["type"] = "regex" if q_spec.pop("use_regex") else "text"
                 queries = [q_spec]
             if not queries:
-                return _fallback_error("batch_search", "missing required 'queries' list")
+                return _input_error(
+                    "batch_search",
+                    "missing required 'queries' list",
+                    fix="pass a non-empty `queries` list of {pattern, type?, path?, glob?} objects",
+                    example={"queries": [{"pattern": "MySymbol", "type": "text"}]},
+                )
 
             raw_cwd = args.get("root") or args.get("cwd") or args.get("project_path") or args.get("path")
             active_ws = _workspace_root()
@@ -5789,14 +6150,28 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                     raw_cwd, base=active_ws, mode="read", must_exist=True
                 )
                 if resolve_err:
-                    return _fallback_error("batch_search", resolve_err)
+                    return _input_error(
+                        "batch_search",
+                        resolve_err,
+                        fix="pass a valid repository root directory in `root`/`cwd`",
+                        example={"queries": queries, "root": active_ws or "/abs/repo"},
+                    )
                 cwd = os.path.dirname(resolved) if os.path.isfile(resolved) else resolved
             else:
                 cwd, err = _resolve_project_root(args)
                 if err or not cwd:
-                    return _fallback_error("batch_search", err or "unspecified project_path")
+                    return _input_error(
+                        "batch_search",
+                        err or "unspecified project_path",
+                        fix="pass `root` or `project_path` pointing to the repository root",
+                        example={"queries": queries, "root": "/abs/repo"},
+                    )
             if is_plugin_or_system_dir(cwd):
-                return _fallback_error("batch_search", f"refusing to search system root or plugin dir '{cwd}'")
+                return _input_error(
+                    "batch_search",
+                    f"refusing to search system root or plugin dir '{cwd}'",
+                    fix="pass `root`/`cwd` pointing to your project workspace",
+                )
 
             safe_queries: List[Dict[str, Any]] = []
             real_cwd = os.path.realpath(cwd)
@@ -5815,10 +6190,10 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                 if sub_p:
                     sub_abs = os.path.realpath(os.path.normpath(os.path.join(cwd, str(sub_p))))
                     if is_plugin_or_system_dir(sub_abs):
-                        return _fallback_error(
+                        return _input_error(
                             "batch_search",
-                            f"refusing subquery path in a system/plugin dir '{sub_abs}' "
-                            f"(project root '{real_cwd}')",
+                            f"refusing subquery path in a system/plugin dir '{sub_abs}' (project root '{real_cwd}')",
+                            fix="pass subquery paths inside your project root",
                         )
                     try:
                         inside = os.path.commonpath([real_cwd, sub_abs]) == real_cwd
@@ -5826,11 +6201,11 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                         inside = False
                     if not inside:
                         if not os.path.isabs(str(sub_p)):
-                            return _fallback_error(
+                            return _input_error(
                                 "batch_search",
-                                f"subquery path '{sub_p}' resolves to '{sub_abs}', outside project root "
-                                f"'{real_cwd}'. One call searches one root: pass that repo as cwd/project_path "
-                                f"with repo-relative paths, and split queries for other repos into separate calls.",
+                                f"subquery path '{sub_p}' resolves to '{sub_abs}', outside project root '{real_cwd}'.",
+                                fix="pass that repo as `root`/`cwd` with repo-relative subquery paths, and split other repos into separate calls",
+                                example={"root": real_cwd, "queries": [{"pattern": "foo", "path": "."}]},
                             )
                         outside.append(sub_abs)
                     path_abs[len(q_copies)] = sub_abs
@@ -5845,11 +6220,11 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                         if len(outside) != len(path_abs)
                         else "they share no single enclosing project directory"
                     )
-                    return _fallback_error(
+                    return _input_error(
                         "batch_search",
-                        f"subquery paths resolve outside project root '{real_cwd}' and {detail}. "
-                        f"One call searches one root: pass that repo as cwd/project_path with "
-                        f"repo-relative paths, and split queries for other repos into separate calls.",
+                        f"subquery paths resolve outside project root '{real_cwd}' and {detail}.",
+                        fix="pass that repo as `root`/`cwd` with repo-relative paths, and split queries for other repos into separate calls",
+                        example={"root": real_cwd, "queries": [{"pattern": "foo", "path": "."}]},
                     )
                 rebased_from = cwd
                 cwd = shared_root
@@ -6244,6 +6619,24 @@ def _fold_text_for_guard(
                 if _wire_bytes(folded) <= limit_bytes:
                     return folded
 
+    # A raw line slice keeps its order: fill the budget from the top and cut
+    # at the end. Head+tail once answered 51 ranged reads with a hole in the
+    # middle (v5.8.0).
+    if tool_name in _SLICE_TOOLS and clean_text.startswith("// [TOCP Raw Slice: lines "):
+        head_line, _, body = clean_text.partition("\n")
+        note = "\n... [lines folded by TokenSafe Zero-Spill Guard; the rest is in the stash below] ...\n"
+        room = budget - _wire_bytes(head_line + "\n" + note + footer)
+        kept: List[str] = []
+        used = 0
+        for line in body.splitlines():
+            need = _wire_bytes(line + "\n")
+            if used + need > room:
+                break
+            kept.append(line)
+            used += need
+        if kept:
+            return head_line + "\n" + "\n".join(kept) + "\n" + note + footer
+
     lines = clean_text.splitlines()
     if len(lines) > 35:
         head = lines[:20]
@@ -6340,6 +6733,79 @@ def _cap_mcp_output_size(
     new_res = dict(result)
     new_res["content"] = new_content
     return new_res
+
+
+# One response carries this many wire bytes of text: the cap minus the envelope
+# headroom `_cap_mcp_output_size` reserves.
+_RESPONSE_BUDGET_BYTES = 8800 - _ENVELOPE_HEADROOM_BYTES
+
+
+def _slice_continuation(next_line: int, last_line: int) -> str:
+    """Tells the caller exactly where a paged line range continues."""
+    return (
+        f"// [TokenSafe: lines {next_line}-{last_line} of the requested range are not delivered "
+        f"(response budget) — re-read with start_line={next_line}, end_line={last_line}]\n"
+    )
+
+
+def _page_range_slice(
+    prefetch_block: str, name: str, first: int, content: str
+) -> Tuple[str, str, Optional[int]]:
+    """Cuts a requested line range to the leading lines that fit one response.
+
+    The page is filled from the top and cut at the end, never through the
+    middle, and the dependency prelude is dropped before any requested line.
+    Returns ``(prefetch, page_text, cut)``: `page_text` is the exact content
+    when everything fits, otherwise its first lines, and `cut` is the first
+    line that was left out (None when nothing was).
+    """
+    lines = content.splitlines()
+    whole = f"// [TOCP Raw Slice: lines {first}-{first + len(lines) - 1} of {name}]\n" + content
+    if _wire_bytes(prefetch_block + whole) <= _RESPONSE_BUDGET_BYTES:
+        return prefetch_block, content, None
+    if _wire_bytes(whole) <= _RESPONSE_BUDGET_BYTES:
+        return "", content, None
+
+    def _fits(count: int) -> bool:
+        last = first + count - 1
+        text = "".join(line + "\n" for line in lines[:count])
+        tail = _slice_continuation(first + count, first + len(lines) - 1)
+        return _wire_bytes(f"// [TOCP Raw Slice: lines {first}-{last} of {name}]\n" + text + tail) <= _RESPONSE_BUDGET_BYTES
+
+    low, high = 0, len(lines)  # an empty page fits, the whole range does not
+    while high - low > 1:
+        middle = (low + high) // 2
+        if _fits(middle):
+            low = middle
+        else:
+            high = middle
+    count = max(1, low)
+    return "", "".join(line + "\n" for line in lines[:count]), first + count
+
+
+def _expand_page_bytes() -> int:
+    """Wire bytes one expand page may carry (TOKENSAFE_EXPAND_MAX_BYTES, default
+    8600). Antigravity cuts any tool output above ~10K chars in the middle; a
+    page under this budget is never cut."""
+    try:
+        value = int(os.environ.get("TOKENSAFE_EXPAND_MAX_BYTES") or _RESPONSE_BUDGET_BYTES)
+    except (TypeError, ValueError):
+        value = _RESPONSE_BUDGET_BYTES
+    return max(512, value)
+
+
+def _expand_page_lines(text: str, offset: int, budget: int) -> int:
+    """How many lines of `text` from `offset` fit one page, footer included."""
+    room = budget - 160  # the "[TokenSafe: lines A-B of T — call expand_ref with offset=N …]" line
+    count = 0
+    used = 0
+    for line in text.splitlines()[offset:]:
+        need = _wire_bytes(line + "\n")
+        if count and used + need > room:
+            break
+        count += 1
+        used += need
+    return max(1, count)
 
 
 def _verify_default_enabled() -> bool:
@@ -6983,6 +7449,100 @@ def _shape_result(tool_name: str, raw: Any, tool_args: Optional[Dict[str, Any]] 
     return shaped
 
 
+# Anti-stuck for a repeated identical failure (v5.8.0). Three transcripts showed the
+# same failing apply_edits sent three times in a row: the error's retry advice (a line
+# range) could not fix a wrong target text. The second identical failure now says so
+# at the top of the result, before the error itself.
+_FAILED_CALLS: "OrderedDict[str, Tuple[int, str, float]]" = OrderedDict()
+_FAILED_CALLS_LOCK = threading.Lock()
+_FAILED_CALLS_MAX = 256
+_ANTI_STUCK_WINDOW_S = 1800.0
+_ANTI_STUCK_ERROR_CHARS = 2000
+
+
+def _call_fingerprint(tool_name: str, tool_args: Any) -> str:
+    try:
+        payload = json.dumps([tool_name, tool_args], sort_keys=True, default=str, ensure_ascii=False)
+    except Exception:
+        payload = f"{tool_name}:{tool_args!r}"
+    return hashlib.sha1(payload.encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def _result_error_text(result: Any) -> str:
+    if not isinstance(result, dict) or not result.get("isError"):
+        return ""
+    parts = [str(b.get("text") or "") for b in (result.get("content") or []) if isinstance(b, dict)]
+    # An error with no text is still the same error on the repeat.
+    return "\n".join(parts).strip()[:_ANTI_STUCK_ERROR_CHARS] or "(no message)"
+
+
+def _anti_stuck_mark(tool_name: str, tool_args: Any, result: Any) -> Any:
+    """Prefixes the second identical failing call with an Anti-Stuck line.
+
+    An identical call that just failed with the same error cannot succeed when
+    repeated, so the second failure gets a first line that says so and a row in
+    the project mistakes ledger (source `mcp_repeat`). A success or a different
+    error resets the counter. The counter lives in this MCP process.
+    """
+    error_text = _result_error_text(result)
+    key = _call_fingerprint(tool_name, tool_args)
+    with _FAILED_CALLS_LOCK:
+        if not error_text:
+            _FAILED_CALLS.pop(key, None)
+            return result
+        now = time.monotonic()
+        prev = _FAILED_CALLS.get(key)
+        same = bool(prev and now - prev[2] <= _ANTI_STUCK_WINDOW_S and prev[1] == error_text)
+        repeat = (prev[0] + 1) if same else 1
+        _FAILED_CALLS[key] = (repeat, error_text, now)
+        _FAILED_CALLS.move_to_end(key)
+        while len(_FAILED_CALLS) > _FAILED_CALLS_MAX:
+            _FAILED_CALLS.popitem(last=False)
+    if repeat < 2:
+        return result
+    note = (
+        f"[TokenSafe Anti-Stuck] This exact {tool_name} call has now failed {repeat}x in a row "
+        "with the same result: repeating it cannot succeed. Change the call — follow the "
+        "'Next:' step in the error when there is one."
+    )
+    marked = dict(result) if isinstance(result, dict) else {"isError": True}
+    content = [dict(b) if isinstance(b, dict) else b for b in (marked.get("content") or [])]
+    if content and isinstance(content[0], dict):
+        content[0]["text"] = note + "\n" + str(content[0].get("text") or "")
+    else:
+        content = [{"type": "text", "text": note}]
+    marked["content"] = content
+    _record_anti_stuck_event(tool_name, repeat)
+    try:
+        args = tool_args if isinstance(tool_args, dict) else {}
+        target = next((str(args[k]) for k in ("path", "file_path", "command") if args.get(k)), tool_name)
+        from tokensafe.mistakes import MistakesLedger
+        MistakesLedger.record_failure(
+            summary=f"{tool_name} failed {repeat}x in a row with the same arguments",
+            file_path=target,
+            source="mcp_repeat",
+            details=error_text[:500],
+            project_root=_workspace_root(),
+        )
+    except Exception:
+        pass
+    return marked
+
+
+def _record_anti_stuck_event(tool_name: str, repeat: int) -> None:
+    try:
+        from tokensafe.metrics import MetricsTracker
+        MetricsTracker().record_event(
+            session_id=_mcp_session_id(),
+            event_type="ANTI_STUCK",
+            original_tokens=0,
+            optimized_tokens=0,
+            details={"tool": tool_name, "repeat": repeat},
+        )
+    except Exception:
+        pass
+
+
 def _supervise_call(call: _ToolCall) -> None:
     """Supervisor thread: waits for the runner, enforces timeout and cancellation."""
     tool_name = call.tool_name
@@ -7055,7 +7615,9 @@ def _supervise_call(call: _ToolCall) -> None:
         elif call.result is None:
             result = _shape_result(tool_name, _fallback_error(tool_name, "empty result returned"), call.args)
         else:
-            result = _shape_result(tool_name, call.result, call.args)
+            # Before shaping: the note stays inside the wire budget, and the failure
+            # text is compared before any fold marker is added.
+            result = _shape_result(tool_name, _anti_stuck_mark(tool_name, call.args, call.result), call.args)
     except Exception as exc:
         fallback = _fallback_error(tool_name, f"{type(exc).__name__}: {str(exc)}")
         try:
@@ -7474,6 +8036,22 @@ def run_mcp_server():
     _LAST_ACTIVITY = time.time()
     _RELOAD_PENDING = False
     _SERVER_ACTIVE = True
+    # Every launch path (tokensafe-mcp, `tokensafe mcp`) reaches run_mcp_server;
+    # self-heal belongs here so an upgrade cannot be bypassed.
+    try:
+        if "unittest" not in sys.modules and "pytest" not in sys.modules:
+            from tokensafe.installer import AgentInstaller
+            AgentInstaller.spawn_self_heal_background()
+    except Exception:
+        pass
+    # Versioned liveness record: doctor can compare the engine a host is
+    # actually running with the one installed (see tokensafe.mcp_status).
+    try:
+        from tokensafe.mcp_status import register
+        from tokensafe.version_checker import CURRENT_VERSION as _server_version
+        register(_server_version, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+    except Exception:
+        pass
     # Cross-process liveness for strict hook enforcement: the PreToolUse hook
     # treats a fresh marker as proof the MCP tools are reachable and keeps
     # denying raw reads instead of degrading to advise.
@@ -7566,16 +8144,17 @@ def run_mcp_server():
             if auto_reload and _get_watched_mtimes() != initial_mtimes:
                 _RELOAD_PENDING = True
     finally:
+        try:
+            from tokensafe.mcp_status import unregister
+            unregister()
+        except Exception:
+            pass
         _drain_calls(_drain_seconds())
         _SERVER_ACTIVE = False
 
 def main():
-    if "unittest" not in sys.modules and "pytest" not in sys.modules:
-        try:
-            from tokensafe.installer import AgentInstaller
-            AgentInstaller.spawn_self_heal_background()
-        except Exception:
-            pass
+    # Self-heal is spawned by run_mcp_server itself so `tokensafe mcp` (which
+    # calls it directly) cannot bypass the post-upgrade repair.
     run_mcp_server()
 
 if __name__ == "__main__":

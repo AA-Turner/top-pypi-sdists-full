@@ -778,6 +778,7 @@ fn adjacent_damage(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::streaming::mux_factory::mirror::MirrorTarget;
     use crate::terminal::Terminal;
     use parking_lot::RwLock;
     use std::collections::{HashMap, HashSet};
@@ -788,7 +789,13 @@ mod tests {
     fn buffering_link() -> Arc<MirrorLink> {
         Arc::new(MirrorLink {
             pane: Arc::new(Mutex::new(1)),
-            window: Mutex::new("@0".to_string()),
+            target: Mutex::new(MirrorTarget {
+                pane: 1,
+                window: "@0".to_string(),
+                status: None,
+                process: None,
+                cwd: None,
+            }),
             follows_active: false,
             daemon_stamp: "test".to_string(),
             terminal: Arc::new(RwLock::new(Terminal::with_scrollback(80, 24, 100))),
@@ -799,9 +806,6 @@ mod tests {
             sink: Mutex::new(Sink::Buffering(Vec::new())),
             sent_images: Mutex::new(HashSet::new()),
             graphics_panes: Arc::new(Mutex::new(HashMap::new())),
-            status: Mutex::new(None),
-            process: Mutex::new(None),
-            cwd: Mutex::new(None),
             session: RwLock::new(None),
             output_fence: Mutex::new(None),
         })
@@ -812,6 +816,86 @@ mod tests {
             Sink::Buffering(v) => v.iter().map(|c| c.data.as_str()).collect(),
             Sink::Live(_) | Sink::Closed => String::new(),
         }
+    }
+
+    /// A retarget swaps the five descriptor cells as ONE value under one
+    /// guard (ARC-002): a reader holding the descriptor guard — the same
+    /// guard input routing takes via [`MirrorLink::pane`] — must always
+    /// see a coherent snapshot (pane, window, status, process and cwd all
+    /// from one side), never a half-applied swap where input types into
+    /// the new pane while viewers still paint the old one. Regression
+    /// against the 17-cell layout whose separate locks allowed that tear.
+    #[test]
+    fn a_retarget_is_never_observed_half_applied() {
+        let link = buffering_link();
+        // The constructor's placeholder descriptor (window "@0", the rest
+        // None) matches neither swap side; land the link on a coherent A
+        // before the writer starts so every observation is classified.
+        link.set_target(MirrorTarget {
+            pane: 1,
+            window: "@1".to_string(),
+            status: Some((ServerMessage::Bell, Vec::new())),
+            process: Some(ServerMessage::Bell),
+            cwd: Some(("cwd-1".to_string(), None)),
+        });
+        let writer = Arc::clone(&link);
+        let handle = std::thread::spawn(move || {
+            for i in 0..4_000u32 {
+                let (pane, window, status, process, cwd) = if i % 2 == 0 {
+                    (
+                        1u32,
+                        "@1".to_string(),
+                        Some((ServerMessage::Bell, Vec::new())),
+                        Some(ServerMessage::Bell),
+                        Some(("cwd-1".to_string(), None)),
+                    )
+                } else {
+                    (
+                        2u32,
+                        "@2".to_string(),
+                        Some((ServerMessage::Pong, Vec::new())),
+                        Some(ServerMessage::Pong),
+                        Some(("cwd-2".to_string(), None)),
+                    )
+                };
+                writer.set_target(MirrorTarget {
+                    pane,
+                    window,
+                    status,
+                    process,
+                    cwd,
+                });
+            }
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let mut checks = 0u64;
+        while checks < 20_000 && std::time::Instant::now() < deadline {
+            let guard = link.target.lock();
+            let coherent = match guard.pane {
+                1 => {
+                    guard.window == "@1"
+                        && matches!(guard.status, Some((ServerMessage::Bell, _)))
+                        && matches!(guard.process, Some(ServerMessage::Bell))
+                        && guard.cwd.as_ref().map(|(d, _)| d.as_str()) == Some("cwd-1")
+                }
+                2 => {
+                    guard.window == "@2"
+                        && matches!(guard.status, Some((ServerMessage::Pong, _)))
+                        && matches!(guard.process, Some(ServerMessage::Pong))
+                        && guard.cwd.as_ref().map(|(d, _)| d.as_str()) == Some("cwd-2")
+                }
+                _ => false,
+            };
+            drop(guard);
+            assert!(
+                coherent,
+                "torn retarget observed: pane/window/status/process/cwd from different swaps"
+            );
+            checks += 1;
+        }
+        handle.join().expect("the writer thread finishes");
+        assert!(link.pane() == 1 || link.pane() == 2);
+        assert!(checks >= 1_000, "the reader made real progress: {checks}");
     }
 
     /// A glyph severed at a relay chunk seam must survive: the first chunk
@@ -877,7 +961,13 @@ mod tests {
     async fn forward_drops_nothing_when_the_output_channel_is_full() {
         let link = Arc::new(MirrorLink {
             pane: Arc::new(Mutex::new(3)),
-            window: Mutex::new("@0".to_string()),
+            target: Mutex::new(MirrorTarget {
+                pane: 3,
+                window: "@0".to_string(),
+                status: None,
+                process: None,
+                cwd: None,
+            }),
             follows_active: false,
             daemon_stamp: "test".to_string(),
             terminal: Arc::new(RwLock::new(Terminal::with_scrollback(80, 24, 100))),
@@ -888,9 +978,6 @@ mod tests {
             pending_utf8: Mutex::new(Vec::new()),
             sent_images: Mutex::new(HashSet::new()),
             graphics_panes: Arc::new(Mutex::new(HashMap::new())),
-            status: Mutex::new(None),
-            process: Mutex::new(None),
-            cwd: Mutex::new(None),
             output_fence: Mutex::new(None),
             session: RwLock::new(None),
         });
@@ -1282,7 +1369,13 @@ mod tests {
             h.chunks().iter().map(|c| c.0.as_str()).collect::<Vec<_>>(),
             vec!["after", "after-error"]
         );
-        let status = h.link.status.lock().clone().expect("status row applied");
+        let status = h
+            .link
+            .target
+            .lock()
+            .status
+            .clone()
+            .expect("status row applied");
         assert_eq!(status.1, vec!["a".to_string(), "b".to_string()]);
         match status.0 {
             ServerMessage::PaneSizeStatus {
@@ -1327,11 +1420,11 @@ mod tests {
         ]);
         h.wait_for("the output", |h| !h.chunks().is_empty());
         assert!(h.link.alive.load(Ordering::Relaxed));
-        assert!(h.link.process.lock().is_none());
+        assert!(h.link.target.lock().process.is_none());
         // The link's own pane exit is published; its window close kills it.
         h.send(&["%pane-exited %1 3"]);
-        h.wait_for("the pane exit", |h| h.link.process.lock().is_some());
-        match h.link.process.lock().clone() {
+        h.wait_for("the pane exit", |h| h.link.target.lock().process.is_some());
+        match h.link.target.lock().process.clone() {
             Some(ServerMessage::PaneProcessState {
                 pane_id,
                 state,

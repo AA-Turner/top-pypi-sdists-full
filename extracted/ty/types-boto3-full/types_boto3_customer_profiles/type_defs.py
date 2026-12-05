@@ -157,6 +157,8 @@ __all__ = (
     "CreateCalculatedAttributeDefinitionResponseTypeDef",
     "CreateDomainLayoutRequestTypeDef",
     "CreateDomainLayoutResponseTypeDef",
+    "CreateDomainReplicaDefinitionRequestTypeDef",
+    "CreateDomainReplicaDefinitionResponseTypeDef",
     "CreateDomainRequestTypeDef",
     "CreateDomainResponseTypeDef",
     "CreateEventStreamRequestTypeDef",
@@ -229,6 +231,7 @@ __all__ = (
     "DiversityConfigTypeDef",
     "DomainObjectTypeFieldTypeDef",
     "DomainObjectTypesListItemTypeDef",
+    "DomainReplicaDefinitionTypeDef",
     "DomainStatsTypeDef",
     "EngagementPreferencesOutputTypeDef",
     "EngagementPreferencesTypeDef",
@@ -275,6 +278,8 @@ __all__ = (
     "GetDomainLayoutResponseTypeDef",
     "GetDomainObjectTypeRequestTypeDef",
     "GetDomainObjectTypeResponseTypeDef",
+    "GetDomainReplicaDefinitionRequestTypeDef",
+    "GetDomainReplicaDefinitionResponseTypeDef",
     "GetDomainRequestTypeDef",
     "GetDomainResponseTypeDef",
     "GetEventStreamRequestTypeDef",
@@ -369,6 +374,9 @@ __all__ = (
     "ListDomainObjectTypesRequestPaginateTypeDef",
     "ListDomainObjectTypesRequestTypeDef",
     "ListDomainObjectTypesResponseTypeDef",
+    "ListDomainReplicaDefinitionsRequestPaginateTypeDef",
+    "ListDomainReplicaDefinitionsRequestTypeDef",
+    "ListDomainReplicaDefinitionsResponseTypeDef",
     "ListDomainsRequestTypeDef",
     "ListDomainsResponseTypeDef",
     "ListEventStreamsRequestPaginateTypeDef",
@@ -544,6 +552,8 @@ __all__ = (
     "UpdateCalculatedAttributeDefinitionResponseTypeDef",
     "UpdateDomainLayoutRequestTypeDef",
     "UpdateDomainLayoutResponseTypeDef",
+    "UpdateDomainReplicaDefinitionRequestTypeDef",
+    "UpdateDomainReplicaDefinitionResponseTypeDef",
     "UpdateDomainRequestTypeDef",
     "UpdateDomainResponseTypeDef",
     "UpdateEventTriggerRequestTypeDef",
@@ -804,6 +814,21 @@ class CreateDomainLayoutRequestTypeDef(TypedDict):
     Layout: str
     IsDefault: NotRequired[bool]
     Tags: NotRequired[Mapping[str, str]]
+
+
+class CreateDomainReplicaDefinitionRequestTypeDef(TypedDict):
+    DomainName: str
+    Region: str
+    KmsKey: str
+    DeadLetterQueueUrl: NotRequired[str]
+
+
+class DomainReplicaDefinitionTypeDef(TypedDict):
+    Region: str
+    KmsKey: str
+    CreatedAt: datetime
+    LastUpdatedAt: datetime
+    DeadLetterQueueUrl: NotRequired[str]
 
 
 class DataStoreRequestTypeDef(TypedDict):
@@ -1114,6 +1139,11 @@ class GetDomainLayoutRequestTypeDef(TypedDict):
 class GetDomainObjectTypeRequestTypeDef(TypedDict):
     DomainName: str
     ObjectTypeName: str
+
+
+class GetDomainReplicaDefinitionRequestTypeDef(TypedDict):
+    DomainName: str
+    Region: str
 
 
 class GetDomainRequestTypeDef(TypedDict):
@@ -1451,6 +1481,12 @@ class ListDomainLayoutsRequestTypeDef(TypedDict):
 
 
 class ListDomainObjectTypesRequestTypeDef(TypedDict):
+    DomainName: str
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+
+class ListDomainReplicaDefinitionsRequestTypeDef(TypedDict):
     DomainName: str
     MaxResults: NotRequired[int]
     NextToken: NotRequired[str]
@@ -1820,6 +1856,12 @@ class UpdateDomainLayoutRequestTypeDef(TypedDict):
     IsDefault: NotRequired[bool]
     LayoutType: NotRequired[Literal["PROFILE_EXPLORER"]]
     Layout: NotRequired[str]
+
+
+class UpdateDomainReplicaDefinitionRequestTypeDef(TypedDict):
+    DomainName: str
+    Region: str
+    DeadLetterQueueUrl: str
 
 
 class AddProfileKeyResponseTypeDef(TypedDict):
@@ -2280,6 +2322,27 @@ class DataStoreResponseTypeDef(TypedDict):
     Readiness: NotRequired[ReadinessTypeDef]
 
 
+class CreateDomainReplicaDefinitionResponseTypeDef(TypedDict):
+    DomainReplicaDefinition: DomainReplicaDefinitionTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class GetDomainReplicaDefinitionResponseTypeDef(TypedDict):
+    DomainReplicaDefinition: DomainReplicaDefinitionTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class ListDomainReplicaDefinitionsResponseTypeDef(TypedDict):
+    DomainReplicaDefinitions: list[DomainReplicaDefinitionTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class UpdateDomainReplicaDefinitionResponseTypeDef(TypedDict):
+    DomainReplicaDefinition: DomainReplicaDefinitionTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 class CreateRecommenderSchemaRequestTypeDef(TypedDict):
     DomainName: str
     RecommenderSchemaName: str
@@ -2575,6 +2638,11 @@ class ListDomainLayoutsRequestPaginateTypeDef(TypedDict):
 
 
 class ListDomainObjectTypesRequestPaginateTypeDef(TypedDict):
+    DomainName: str
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListDomainReplicaDefinitionsRequestPaginateTypeDef(TypedDict):
     DomainName: str
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 

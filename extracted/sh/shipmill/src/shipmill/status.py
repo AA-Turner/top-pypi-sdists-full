@@ -238,6 +238,7 @@ ISSUE_LINES = (
             "ASSIGN_DUE",  # spec 036: assign a person's item to its roles' users
             "OFF_MILESTONE",  # spec 022: a build issue outside its feature's milestone
             "PARKED_DUE",  # spec 092: triaged with nothing new for [agents] parked_days, decided again
+            "OPPORTUNITY_CLOSED",  # #2054: a request grouped into an opportunity that closed, to close
         ),
     ),
     ("to build", ("NEEDS_PR", "UNBLOCKED")),
@@ -337,6 +338,9 @@ class Issue:
     # (labelled opportunity or goal-plan), and the open opportunity issues that name a request
     proposal: bool = False
     grouped: tuple[int, ...] = ()
+    # S-104-7: its line's title, as GitHub gave it, None on a line without one; shown text, so it
+    # takes no part in comparing two lines
+    title: str | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -492,8 +496,11 @@ def parse_issues(text: str) -> list[Issue]:
         if parent is not None and (not isinstance(parent, str) or PARENT_REF.fullmatch(parent) is None):
             raise ReleaseError(f"triage_state.py printed a parent that is no owner/name#N: {r!r}")
         proposal, grouped = intake_of(r, verdict)
+        title = r.get("title")
+        if title is not None and not isinstance(title, str):
+            raise ReleaseError(f"triage_state.py printed a title that isn't a string: {r!r}")
         number, state, note, closed = int(r["number"]), str(r["state"]), str(r["note"]), r.get("closed") is True
-        issues.append(Issue(number, state, note, people, closed, teams, verdict, parent, proposal, grouped))
+        issues.append(Issue(number, state, note, people, closed, teams, verdict, parent, proposal, grouped, title))
     return issues
 
 

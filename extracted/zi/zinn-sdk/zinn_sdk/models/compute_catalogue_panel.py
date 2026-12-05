@@ -5,7 +5,10 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from attrs import define as _attrs_define
 
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
+    from ..models.compute_catalogue_panel_image_providers import ComputeCataloguePanelImageProviders
     from ..models.compute_panel_build_wait_type_0 import ComputePanelBuildWaitType0
 
 
@@ -31,6 +34,11 @@ class ComputeCataloguePanel:
                 measured typical build when there is no recent sample) per full round of slots ahead plus this order's own,
                 rounded up to 5. Null when the panel is not offered on the range or the queue could not be read — never a
                 guessed estimate. Cached for 60 seconds.
+            image_providers (ComputeCataloguePanelImageProviders | Unset): TESTSERVER r1 (2026-12-04). An image in `images`
+                that the panel is proven on in only some data centres maps to the provider ids (as in `data[].id`) that may take
+                it with the panel; an image absent here has no such limit. The picker hides the image with the panel on any
+                other data centre, and the order refuses that pair `422` (`refusal.compute.panelImageNotSupported`) before
+                anything is charged.
     """
 
     offered: bool
@@ -38,6 +46,7 @@ class ComputeCataloguePanel:
     images: list[str]
     refusal: None | str
     build_wait: ComputePanelBuildWaitType0 | None
+    image_providers: ComputeCataloguePanelImageProviders | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.compute_panel_build_wait_type_0 import ComputePanelBuildWaitType0  # noqa: PLC0415
@@ -57,6 +66,10 @@ class ComputeCataloguePanel:
         else:
             build_wait = self.build_wait
 
+        image_providers: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.image_providers, Unset):
+            image_providers = self.image_providers.to_dict()
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -68,11 +81,14 @@ class ComputeCataloguePanel:
                 "build_wait": build_wait,
             }
         )
+        if image_providers is not UNSET:
+            field_dict["image_providers"] = image_providers
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.compute_catalogue_panel_image_providers import ComputeCataloguePanelImageProviders  # noqa: PLC0415
         from ..models.compute_panel_build_wait_type_0 import ComputePanelBuildWaitType0  # noqa: PLC0415
 
         d = dict(src_dict)
@@ -104,12 +120,20 @@ class ComputeCataloguePanel:
 
         build_wait = _parse_build_wait(d.pop("build_wait"))
 
+        _image_providers = d.pop("image_providers", UNSET)
+        image_providers: ComputeCataloguePanelImageProviders | Unset
+        if isinstance(_image_providers, Unset):
+            image_providers = UNSET
+        else:
+            image_providers = ComputeCataloguePanelImageProviders.from_dict(_image_providers)
+
         compute_catalogue_panel = cls(
             offered=offered,
             min_ram_mb=min_ram_mb,
             images=images,
             refusal=refusal,
             build_wait=build_wait,
+            image_providers=image_providers,
         )
 
         return compute_catalogue_panel

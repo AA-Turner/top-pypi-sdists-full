@@ -484,11 +484,11 @@ impl WorkflowSurvey for MathOptWorkflow<'_> {
         for entry in &mut findings {
             entry.source_rule = source_rules.get(&entry.finding.key).cloned();
         }
-        Ok(SurveyOutput {
-            read: OptRead { problems, facts },
+        Ok(SurveyOutput::new(
+            OptRead { problems, facts },
             findings,
             checklist,
-        })
+        ))
     }
 }
 

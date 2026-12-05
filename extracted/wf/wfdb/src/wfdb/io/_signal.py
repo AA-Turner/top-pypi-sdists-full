@@ -12,6 +12,7 @@ MAX_I32 = 2147483647
 MIN_I32 = -2147483648
 
 CHECKSUM_MODULUS = 65536
+_FORMAT8_PREFIX_CHUNK_BYTES = 8 * 1024 * 1024
 
 # Formats in which all samples align with integer (power-of-two) boundaries
 ALIGNED_FMTS = ["8", "16", "32", "61", "80", "160"]
@@ -163,6 +164,70 @@ def _digital_checksums(values, *, expanded=False):
     return _checksums(values)
 
 
+def _digital_feature_values(values, samps_per_frame=None, *, expanded=False):
+    """Derive frame and channel counts, initial values, and checksums."""
+    if expanded:
+        sig_len = int(len(values[0]) / samps_per_frame[0])
+        n_sig = len(values)
+    else:
+        sig_len, n_sig = values.shape
+    return (
+        sig_len,
+        n_sig,
+        _digital_initial_values(values, expanded=expanded),
+        _digital_checksums(values, expanded=expanded),
+    )
+
+
+def _adc_inplace(p_signal, adc_gain, baseline, d_nan):
+    """Convert one physical array using the existing WFDB rounding rule."""
+    nanlocs = np.isnan(p_signal)
+    markerless = (
+        d_nan is None if p_signal.ndim == 1 else any(marker is None for marker in d_nan)
+    )
+    if markerless:
+        if p_signal.ndim == 1 and np.any(nanlocs):
+            raise ValueError("format without a missing-sample marker cannot encode NaN")
+        if p_signal.ndim == 2:
+            for channel, marker in enumerate(d_nan):
+                if marker is None and np.any(nanlocs[:, channel]):
+                    raise ValueError(
+                        "format without a missing-sample marker cannot encode NaN"
+                    )
+    p_signal = p_signal.astype("float64", copy=False)
+    np.multiply(p_signal, adc_gain, p_signal)
+    np.add(p_signal, baseline, p_signal)
+    np.round(p_signal, 0, p_signal)
+    if not markerless:
+        np.copyto(p_signal, d_nan, where=nanlocs)
+    elif p_signal.ndim == 2:
+        for channel, marker in enumerate(d_nan):
+            if marker is not None and np.any(nanlocs[:, channel]):
+                p_signal[nanlocs[:, channel], channel] = marker
+    return p_signal.astype("int64", copy=False)
+
+
+def _adc_values(values, formats, adc_gain, baseline, *, expanded=False, inplace=False):
+    """Convert explicit physical arrays to digital arrays."""
+    d_nans = _digi_nan(formats)
+    if expanded:
+        if inplace:
+            for ch, channel in enumerate(values):
+                values[ch] = _adc_inplace(
+                    channel, adc_gain[ch], baseline[ch], d_nans[ch]
+                )
+            return values
+        return [
+            _adc_inplace(
+                channel.astype("float64"), adc_gain[ch], baseline[ch], d_nans[ch]
+            )
+            for ch, channel in enumerate(values)
+        ]
+    if not inplace:
+        values = values.astype("float64")
+    return _adc_inplace(values, adc_gain, baseline, d_nans)
+
+
 def _resolved_write_checksums(values, previous, *, expanded=False):
     """Keep omitted or modulo-equivalent declarations when writing samples."""
     checksums = _digital_checksums(values, expanded=expanded)
@@ -248,134 +313,36 @@ class SignalMixin:
         N/A
 
         """
-        # Using list of arrays e_d_signal
-        if expanded:
-            if signal_snapshot is None:
-                # Preserve the direct method's historical defaulting behavior.
-                spf = self.samps_per_frame
-                for ch in range(len(spf)):
-                    if spf[ch] is None:
-                        spf[ch] = 1
-            else:
-                spf = [
-                    channel.samps_per_frame or 1 for channel in signal_snapshot.channels
-                ]
+        values = self.e_d_signal if expanded else self.d_signal
+        _check_dat_values(
+            signal_snapshot,
+            values,
+            expanded,
+            self.sig_len,
+            n_sig=self.n_sig,
+            formats=self.fmt,
+            samps_per_frame=self.samps_per_frame,
+        )
+        if self.n_sig <= 0:
+            return
 
-            # Match the actual signal shape against stated length and number of channels
-            if self.n_sig != len(self.e_d_signal):
-                raise ValueError("n_sig does not match the length of e_d_signal")
-            for ch in range(self.n_sig):
-                if len(self.e_d_signal[ch]) != spf[ch] * self.sig_len:
-                    raise ValueError(
-                        f"Length of channel {ch} does not match "
-                        f"samps_per_frame[{ch}]*sig_len"
-                    )
-
-            # For each channel (if any), make sure the digital format has no values out
-            # of bounds
-            for ch in range(self.n_sig):
-                fmt = (
-                    signal_snapshot.channels[ch].fmt
-                    if signal_snapshot is not None
-                    else self.fmt[ch]
+        # Direct callers may request checks of declared values. wr_dats passes
+        # an empty write_fields list and therefore skips these checks.
+        signal_field = "e_d_signal" if expanded else "d_signal"
+        if "checksum" in write_fields:
+            realchecksum = _digital_checksums(values, expanded=expanded)
+            if self.checksum != realchecksum:
+                print(f"The actual checksum of {signal_field} is: ", realchecksum)
+                raise ValueError(
+                    f"checksum field does not match actual checksum of {signal_field}"
                 )
-                dmin, dmax = _digi_bounds(fmt)
-
-                chmin = np.min(self.e_d_signal[ch])
-                chmax = np.max(self.e_d_signal[ch])
-                if (chmin < dmin) or (chmax > dmax):
-                    raise IndexError(
-                        "Channel "
-                        + str(ch)
-                        + " contain values outside allowed range ["
-                        + str(dmin)
-                        + ", "
-                        + str(dmax)
-                        + "] for fmt "
-                        + str(fmt)
-                    )
-
-            # Ensure that the checksums and initial value fields match the digital
-            # signal (if the fields are present)
-            if self.n_sig > 0:
-                if "checksum" in write_fields:
-                    realchecksum = _digital_checksums(
-                        self.e_d_signal, expanded=expanded
-                    )
-                    if self.checksum != realchecksum:
-                        print(
-                            "The actual checksum of e_d_signal is: ",
-                            realchecksum,
-                        )
-                        raise ValueError(
-                            "checksum field does not match actual checksum of e_d_signal"
-                        )
-                if "init_value" in write_fields:
-                    realinit_value = _digital_initial_values(
-                        self.e_d_signal, expanded=expanded
-                    )
-                    if self.init_value != realinit_value:
-                        print(
-                            "The actual init_value of e_d_signal is: ",
-                            realinit_value,
-                        )
-                        raise ValueError(
-                            "init_value field does not match actual init_value of e_d_signal"
-                        )
-
-        # Using uniform d_signal
-        else:
-            # Match the actual signal shape against stated length and number of channels
-            if (self.sig_len, self.n_sig) != self.d_signal.shape:
-                print("sig_len: ", self.sig_len)
-                print("n_sig: ", self.n_sig)
-                print("d_signal.shape: ", self.d_signal.shape)
-                raise ValueError("sig_len and n_sig do not match shape of d_signal")
-
-            # For each channel (if any), make sure the digital format has no values out
-            # of bounds
-            for ch in range(self.n_sig):
-                fmt = (
-                    signal_snapshot.channels[ch].fmt
-                    if signal_snapshot is not None
-                    else self.fmt[ch]
+        if "init_value" in write_fields:
+            realinit_value = _digital_initial_values(values, expanded=expanded)
+            if self.init_value != realinit_value:
+                print(f"The actual init_value of {signal_field} is: ", realinit_value)
+                raise ValueError(
+                    f"init_value field does not match actual init_value of {signal_field}"
                 )
-                dmin, dmax = _digi_bounds(fmt)
-
-                chmin = np.min(self.d_signal[:, ch])
-                chmax = np.max(self.d_signal[:, ch])
-                if (chmin < dmin) or (chmax > dmax):
-                    raise IndexError(
-                        "Channel "
-                        + str(ch)
-                        + " contain values outside allowed range ["
-                        + str(dmin)
-                        + ", "
-                        + str(dmax)
-                        + "] for fmt "
-                        + str(fmt)
-                    )
-
-            # Ensure that the checksums and initial value fields match the digital
-            # signal (if the fields are present)
-            if self.n_sig > 0:
-                if "checksum" in write_fields:
-                    realchecksum = _digital_checksums(self.d_signal)
-                    if self.checksum != realchecksum:
-                        print("The actual checksum of d_signal is: ", realchecksum)
-                        raise ValueError(
-                            "checksum field does not match actual checksum of d_signal"
-                        )
-                if "init_value" in write_fields:
-                    realinit_value = _digital_initial_values(self.d_signal)
-                    if self.init_value != realinit_value:
-                        print(
-                            "The actual init_value of d_signal is: ",
-                            realinit_value,
-                        )
-                        raise ValueError(
-                            "init_value field does not match actual init_value of d_signal"
-                        )
 
     def set_p_features(self, do_dac=False, expanded=False):
         """Set n_sig and sig_len using properties of the physical signal.
@@ -518,12 +485,11 @@ class SignalMixin:
 
             # Use e_d_signal to set fields
             self.check_field("e_d_signal", "all")
-            self.sig_len = int(len(self.e_d_signal[0]) / self.samps_per_frame[0])
-            self.n_sig = len(self.e_d_signal)
-            self.init_value = _digital_initial_values(
-                self.e_d_signal, expanded=expanded
+            self.sig_len, self.n_sig, self.init_value, self.checksum = (
+                _digital_feature_values(
+                    self.e_d_signal, self.samps_per_frame, expanded=True
+                )
             )
-            self.checksum = _digital_checksums(self.e_d_signal, expanded=expanded)
         else:
             # adc is performed.
             if do_adc:
@@ -565,10 +531,9 @@ class SignalMixin:
 
             # Use d_signal to set fields
             self.check_field("d_signal")
-            self.sig_len = self.d_signal.shape[0]
-            self.n_sig = self.d_signal.shape[1]
-            self.init_value = _digital_initial_values(self.d_signal)
-            self.checksum = _digital_checksums(self.d_signal)
+            self.sig_len, self.n_sig, self.init_value, self.checksum = (
+                _digital_feature_values(self.d_signal)
+            )
 
     def adc(self, expanded=False, inplace=False):
         """Perform analogue to digital conversion of the physical signal.
@@ -610,69 +575,24 @@ class SignalMixin:
         >>> record.dac(inplace=True)
 
         """
-        # The digital NAN values for each channel
-        d_nans = _digi_nan(self.fmt)
-
-        # To do: choose the minimum return res needed
-        intdtype = "int64"
-
-        # Convert a physical (1D or 2D) signal array to digital.  Note that
-        # the input array is modified!
-        def adc_inplace(p_signal, adc_gain, baseline, d_nan):
-            nanlocs = np.isnan(p_signal)
-            # Convert to float64 for precise arithmetic to avoid precision loss
-            # that can occur with float32 input at digital value boundaries
-            p_signal = p_signal.astype("float64", copy=False)
-            np.multiply(p_signal, adc_gain, p_signal)
-            np.add(p_signal, baseline, p_signal)
-            np.round(p_signal, 0, p_signal)
-            np.copyto(p_signal, d_nan, where=nanlocs)
-            d_signal = p_signal.astype(intdtype, copy=False)
-            return d_signal
-
-        # Do inplace conversion and set relevant variables.
+        values = self.e_p_signal if expanded else self.p_signal
+        digital = _adc_values(
+            values,
+            self.fmt,
+            self.adc_gain,
+            self.baseline,
+            expanded=expanded,
+            inplace=inplace,
+        )
         if inplace:
             if expanded:
-                for ch, ch_p_signal in enumerate(self.e_p_signal):
-                    ch_d_signal = adc_inplace(
-                        ch_p_signal,
-                        self.adc_gain[ch],
-                        self.baseline[ch],
-                        d_nans[ch],
-                    )
-                    self.e_p_signal[ch] = ch_d_signal
-                self.e_d_signal = self.e_p_signal
+                self.e_d_signal = digital
                 self.e_p_signal = None
             else:
-                self.d_signal = adc_inplace(
-                    self.p_signal,
-                    self.adc_gain,
-                    self.baseline,
-                    d_nans,
-                )
+                self.d_signal = digital
                 self.p_signal = None
-
-        # Return the variable
-        else:
-            if expanded:
-                e_d_signal = []
-                for ch, ch_p_signal in enumerate(self.e_p_signal):
-                    ch_d_signal = adc_inplace(
-                        ch_p_signal.astype("float64"),
-                        self.adc_gain[ch],
-                        self.baseline[ch],
-                        d_nans[ch],
-                    )
-                    e_d_signal.append(ch_d_signal)
-                return e_d_signal
-
-            else:
-                return adc_inplace(
-                    self.p_signal.astype("float64"),
-                    self.adc_gain,
-                    self.baseline,
-                    d_nans,
-                )
+            return None
+        return digital
 
     def dac(self, expanded=False, return_res=64, inplace=False):
         """Perform the digital to analogue conversion of the signal.
@@ -720,70 +640,22 @@ class SignalMixin:
         >>> record.adc(inplace=True)
 
         """
-        # The digital NAN values for each channel
-        d_nans = _digi_nan(self.fmt)
+        from wfdb.io._read_model import _dac_values
 
-        # Get the appropriate float dtype
-        if return_res == 64:
-            floatdtype = "float64"
-        elif return_res == 32:
-            floatdtype = "float32"
-        else:
-            floatdtype = "float16"
-
-        # Do inplace conversion and set relevant variables.
+        values = self.e_d_signal if expanded else self.d_signal
+        physical = _dac_values(
+            values, self.fmt, self.adc_gain, self.baseline, expanded, return_res
+        )
         if inplace:
             if expanded:
-                for ch in range(self.n_sig):
-                    # NAN locations for the channel
-                    ch_nanlocs = self.e_d_signal[ch] == d_nans[ch]
-                    self.e_d_signal[ch] = self.e_d_signal[ch].astype(
-                        floatdtype, copy=False
-                    )
-                    np.subtract(
-                        self.e_d_signal[ch],
-                        self.baseline[ch],
-                        self.e_d_signal[ch],
-                    )
-                    np.divide(
-                        self.e_d_signal[ch],
-                        self.adc_gain[ch],
-                        self.e_d_signal[ch],
-                    )
-                    self.e_d_signal[ch][ch_nanlocs] = np.nan
+                self.e_d_signal[:] = physical
                 self.e_p_signal = self.e_d_signal
                 self.e_d_signal = None
             else:
-                nanlocs = self.d_signal == d_nans
-                # Do float conversion immediately to avoid potential under/overflow
-                # of efficient int dtype
-                self.d_signal = self.d_signal.astype(floatdtype, copy=False)
-                np.subtract(self.d_signal, self.baseline, self.d_signal)
-                np.divide(self.d_signal, self.adc_gain, self.d_signal)
-                self.d_signal[nanlocs] = np.nan
-                self.p_signal = self.d_signal
+                self.p_signal = physical
                 self.d_signal = None
-
-        # Return the variable
-        else:
-            if expanded:
-                p_signal = []
-                for ch in range(self.n_sig):
-                    # NAN locations for the channel
-                    ch_nanlocs = self.e_d_signal[ch] == d_nans[ch]
-                    ch_p_signal = self.e_d_signal[ch].astype(floatdtype, copy=False)
-                    np.subtract(ch_p_signal, self.baseline[ch], ch_p_signal)
-                    np.divide(ch_p_signal, self.adc_gain[ch], ch_p_signal)
-                    ch_p_signal[ch_nanlocs] = np.nan
-                    p_signal.append(ch_p_signal)
-            else:
-                nanlocs = self.d_signal == d_nans
-                p_signal = self.d_signal.astype(floatdtype, copy=False)
-                np.subtract(p_signal, self.baseline, p_signal)
-                np.divide(p_signal, self.adc_gain, p_signal)
-                p_signal[nanlocs] = np.nan
-
-            return p_signal
+            return None
+        return physical
 
     def calc_adc_gain_baseline(self, ch, minvals, maxvals):
         """Compute adc_gain and baseline parameters for a given channel.
@@ -1025,11 +897,11 @@ class SignalMixin:
         values = self.e_d_signal if expanded else self.d_signal
         return _digital_checksums(values, expanded=expanded)
 
-    # Temporary pre-refactor path for #866 differential tests and direct calls.
-    def _legacy_wr_dat_files(
+    # Keep direct Record.wr_dat_files calls working without a write snapshot.
+    def _write_dat_files_from_record(
         self, expanded=False, write_dir="", wfdb_archive=None, *, signal_snapshot=None
     ):
-        """Write dat files through the legacy field-grouping path."""
+        """Write dat files from a Record without a prepared write snapshot."""
         # Get the set of dat files to be written, and
         # the channels to be written to each file.
         storage = signal_snapshot.storage if signal_snapshot is not None else None
@@ -1110,7 +982,7 @@ class SignalMixin:
 
         """
         if signal_snapshot is None:
-            return self._legacy_wr_dat_files(
+            return self._write_dat_files_from_record(
                 expanded=expanded, write_dir=write_dir, wfdb_archive=wfdb_archive
             )
         values = self.e_d_signal if expanded else self.d_signal
@@ -1131,83 +1003,10 @@ class SignalMixin:
             Tranformed expanded signal into uniform signal.
 
         """
-        spf = self.samps_per_frame[:]
-        for ch in range(len(spf)):
-            if spf[ch] is None:
-                spf[ch] = 1
+        from wfdb.io._read_model import _smooth_frame_values
 
-        # The output data type should be the smallest type that can
-        # represent any input sample value.  The intermediate data type
-        # must be able to represent the sum of spf[ch] sample values.
-
-        if sigtype == "physical":
-            expanded_signal = self.e_p_signal
-            intermediate_dtype = np.dtype("float64")
-            allowed_dtypes = [
-                np.dtype("float32"),
-                np.dtype("float64"),
-            ]
-        elif sigtype == "digital":
-            expanded_signal = self.e_d_signal
-            intermediate_dtype = np.dtype("int64")
-            allowed_dtypes = [
-                np.dtype("int8"),
-                np.dtype("int16"),
-                np.dtype("int32"),
-                np.dtype("int64"),
-            ]
-        else:
-            raise ValueError("sigtype must be 'physical' or 'digital'")
-
-        n_sig = len(expanded_signal)
-        sig_len = len(expanded_signal[0]) // spf[0]
-        input_dtypes = set()
-        for ch in range(n_sig):
-            if len(expanded_signal[ch]) != sig_len * spf[ch]:
-                raise ValueError(
-                    "length mismatch: signal %d has %d samples,"
-                    " expected %dx%d" % (ch, len(expanded_signal), sig_len, spf[ch])
-                )
-            input_dtypes.add(expanded_signal[ch].dtype)
-
-        for output_dtype in allowed_dtypes:
-            if all(dt <= output_dtype for dt in input_dtypes):
-                break
-
-        signal = np.empty((sig_len, n_sig), dtype=output_dtype)
-
-        # Large input arrays will be processed in chunks to avoid the need
-        # to allocate a single huge temporary array.
-        CHUNK_SIZE = 65536
-
-        for ch in range(n_sig):
-            if spf[ch] == 1:
-                signal[:, ch] = expanded_signal[ch]
-            else:
-                # As in the WFDB library, a frame with an invalid sample gives
-                # an invalid value. Physical samples are already NaN.
-                invalid = None
-                if sigtype == "digital" and self.fmt and self.fmt[ch]:
-                    invalid = _digi_nan(self.fmt[ch])
-                frames = expanded_signal[ch].reshape(-1, spf[ch])
-                for chunk_start in range(0, sig_len, CHUNK_SIZE):
-                    chunk_end = chunk_start + CHUNK_SIZE
-                    chunk = frames[chunk_start:chunk_end, :]
-                    signal_sum = np.sum(chunk, axis=1, dtype=intermediate_dtype)
-                    if sigtype == "digital":
-                        # Match WFDB C low-resolution mode: nearest integer,
-                        # with exact halfway cases rounded upward. Divide
-                        # before rounding to avoid overflowing int64 sums.
-                        quotient, remainder = np.divmod(signal_sum, spf[ch])
-                        quotient += remainder >= (spf[ch] + 1) // 2
-                        signal[chunk_start:chunk_end, ch] = quotient
-                    else:
-                        signal[chunk_start:chunk_end, ch] = signal_sum / spf[ch]
-                    if invalid is not None:
-                        has_invalid = np.any(chunk == invalid, axis=1)
-                        signal[chunk_start:chunk_end, ch][has_invalid] = invalid
-
-        return signal
+        values = self.e_p_signal if sigtype == "physical" else self.e_d_signal
+        return _smooth_frame_values(values, self.samps_per_frame, self.fmt, sigtype)
 
 
 # ------------------- Reading Signals -------------------#
@@ -1389,6 +1188,39 @@ def _rd_segment(
     return signals
 
 
+def _format8_prefix_sums(
+    file_name,
+    dir_name,
+    pn_dir,
+    byte_offset,
+    samps_per_frame,
+    sampfrom,
+    wfdb_archive,
+):
+    """Sum preceding format-8 differences with bounded memory use."""
+    tsamps_per_frame = sum(samps_per_frame)
+    chunk_frames = max(1, _FORMAT8_PREFIX_CHUNK_BYTES // tsamps_per_frame)
+    sums = np.zeros(len(samps_per_frame), dtype="int64")
+    for first in range(0, sampfrom, chunk_frames):
+        count = min(chunk_frames, sampfrom - first)
+        differences = _rd_dat_file(
+            file_name,
+            dir_name,
+            pn_dir,
+            "8",
+            byte_offset + first * tsamps_per_frame,
+            count * tsamps_per_frame,
+            wfdb_archive=wfdb_archive,
+        ).reshape(count, tsamps_per_frame)
+        offset = 0
+        for channel, width in enumerate(samps_per_frame):
+            sums[channel] += np.sum(
+                differences[:, offset : offset + width], dtype="int64"
+            )
+            offset += width
+    return sums
+
+
 def _rd_dat_signals(
     file_name,
     dir_name,
@@ -1466,6 +1298,23 @@ def _rd_dat_signals(
     tsamps_per_frame = sum(samps_per_frame)
     # The signal length to read (per channel)
     read_len = sampto - sampfrom
+    # Format 8 stores differences, so a window needs their sum before its
+    # first frame. The WFDB C rdsamp seeks directly and restarts from initval
+    # for a later window; that differs from slicing a full read. We retain the
+    # actual samples by reading the prefix in bounded chunks.
+    prefix_sums = (
+        _format8_prefix_sums(
+            file_name,
+            dir_name,
+            pn_dir,
+            byte_offset,
+            samps_per_frame,
+            sampfrom,
+            wfdb_archive,
+        )
+        if fmt == "8" and sampfrom > 0 and not no_file
+        else None
+    )
 
     # Calculate parameters used to read and process the dat file
     (
@@ -1557,15 +1406,8 @@ def _rd_dat_signals(
         elif fmt == "160":
             sig_data = (sig_data.astype("int32") - 32768).astype("int16")
 
-    # For format 8, convert sample differences to absolute samples.  Note
-    # that if sampfrom is not 0, the results will be wrong, since we can't
-    # know the starting value without reading the entire record from the
-    # beginning - an inherent limitation of the format, and the use of
-    # format 8 is discouraged for this reason!  However, the following is
-    # consistent with the behavior of the WFDB library: the initial value
-    # specified by the header file is used as the starting sample value,
-    # regardless of where in the record we begin reading.  Therefore, the
-    # following should give the same results as rdsamp.
+    # For format 8, convert sample differences to absolute samples using the
+    # initial value and the sum of preceding differences in each channel.
     if fmt == "8":
         dif_frames = sig_data.reshape(-1, tsamps_per_frame)
         abs_frames = np.empty(dif_frames.shape, dtype="int32")
@@ -1576,7 +1418,9 @@ def _rd_dat_signals(
             ch_dif_signal = dif_frames[:, ch_start:ch_end]
             # Convert to a 1D array of absolute samples
             ch_abs_signal = ch_dif_signal.cumsum(dtype=abs_frames.dtype)
-            ch_abs_signal += init_value[ch]
+            ch_abs_signal += init_value[ch] + (
+                0 if prefix_sums is None else prefix_sums[ch]
+            )
             # Transfer to the output array
             ch_abs_signal = ch_abs_signal.reshape(ch_dif_signal.shape)
             abs_frames[:, ch_start:ch_end] = ch_abs_signal
@@ -2190,7 +2034,11 @@ def _skew_sig(sig, skew, n_sig, read_len, fmt, nan_replace, samps_per_frame=None
             # Insert nans where skewed signal overran dat file
             for ch in range(n_sig):
                 if nan_replace[ch] > 0:
-                    sig[ch][-nan_replace[ch] :] = _digi_nan(fmt)
+                    count = nan_replace[ch] * samps_per_frame[ch]
+                    # Format 8 has no reserved missing value. The modern reader
+                    # carries this tail in its mask; zero is only a placeholder.
+                    marker = _digi_nan(fmt)
+                    sig[ch][-count:] = 0 if marker is None else marker
         # Uniform array
         else:
             # Shift the channel samples
@@ -2203,7 +2051,8 @@ def _skew_sig(sig, skew, n_sig, read_len, fmt, nan_replace, samps_per_frame=None
             # Insert nans where skewed signal overran dat file
             for ch in range(n_sig):
                 if nan_replace[ch] > 0:
-                    sig[-nan_replace[ch] :, ch] = _digi_nan(fmt)
+                    marker = _digi_nan(fmt)
+                    sig[-nan_replace[ch] :, ch] = 0 if marker is None else marker
 
     return sig
 
@@ -2439,6 +2288,65 @@ def _np_dtype(bit_res, discrete):
     else:
         # No float8 dtype
         return "float" + str(max(np_res, 16))
+
+
+def _check_dat_values(
+    signal_snapshot,
+    values,
+    expanded,
+    sig_len,
+    *,
+    n_sig=None,
+    formats=None,
+    samps_per_frame=None,
+):
+    """Check digital shapes and format bounds from explicit values."""
+    if n_sig is None and signal_snapshot is not None:
+        n_sig = signal_snapshot.n_channels
+    if expanded:
+        if signal_snapshot is None:
+            # Direct Record calls have historically filled this list in place.
+            spf = samps_per_frame
+            for ch in range(len(spf)):
+                if spf[ch] is None:
+                    spf[ch] = 1
+        else:
+            spf = [channel.samps_per_frame or 1 for channel in signal_snapshot.channels]
+        if n_sig != len(values):
+            raise ValueError("n_sig does not match the length of e_d_signal")
+        for ch in range(n_sig):
+            if len(values[ch]) != spf[ch] * sig_len:
+                raise ValueError(
+                    f"Length of channel {ch} does not match "
+                    f"samps_per_frame[{ch}]*sig_len"
+                )
+    elif (sig_len, n_sig) != values.shape:
+        print("sig_len: ", sig_len)
+        print("n_sig: ", n_sig)
+        print("d_signal.shape: ", values.shape)
+        raise ValueError("sig_len and n_sig do not match shape of d_signal")
+
+    for ch in range(n_sig):
+        fmt = (
+            signal_snapshot.channels[ch].fmt
+            if signal_snapshot is not None
+            else formats[ch]
+        )
+        dmin, dmax = _digi_bounds(fmt)
+        samples = values[ch] if expanded else values[:, ch]
+        chmin = np.min(samples)
+        chmax = np.max(samples)
+        if chmin < dmin or chmax > dmax:
+            raise IndexError(
+                "Channel "
+                + str(ch)
+                + " contain values outside allowed range ["
+                + str(dmin)
+                + ", "
+                + str(dmax)
+                + "] for fmt "
+                + str(fmt)
+            )
 
 
 def _write_dat_files(signal_snapshot, values, expanded, write_dir, wfdb_archive):

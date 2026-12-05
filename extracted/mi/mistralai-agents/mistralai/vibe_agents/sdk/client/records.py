@@ -43,6 +43,7 @@ from mistralai.vibe_agents.sdk.authoring import tool as tool_authoring
 from mistralai.vibe_agents.sdk.authoring.errors import ObservationLost, SdkError
 from mistralai.vibe_agents.sdk.authoring.tool_result import ToolResult
 from mistralai.vibe_agents.sdk.client.approval_requests import ApprovalRequest
+from mistralai.vibe_agents.sdk.client.protocol_errors import ProtocolError
 from mistralai.vibe_agents.sdk.client.unknown_values import UnknownValue
 from mistralai.vibe_agents.sdk.transport.client_tools import ClientToolCall
 from mistralai.vibe_agents.sdk.transport.results import ToolCall
@@ -90,10 +91,12 @@ class _TurnRecord:
     turn_id: str
     """The ID of the turn."""
     cursor: str
-    """The ID of the position in the session's log that the record was read at.
+    """The ID of the position in the session's log that the record describes: ``after=`` it gives
+    the events that come after the record.
 
-    For a ``Running`` or ``Blocked`` that a wait with ``on_event`` returns, it is the position the
-    handler's events reached, when that differs.
+    A ``Running`` or ``Blocked`` record is at the session's last event when it was read, or, when a
+    wait with ``on_event`` returns it, at the position the handler's events reached. A ``Completed``,
+    ``Interrupted``, ``Failed`` or ``UnknownOutcome`` record is at its ``TurnEnded``'s ``id``.
     """
     text: str | None
     """The turn's latest assistant text at that position, or ``None`` before the first one."""
@@ -228,7 +231,7 @@ class OpenClientToolCall(OpenCallback, Generic[_P, _R]):
 
 # TODO: a new callback kind breaks an older client that cannot answer it. Gate each new kind
 # behind a flag the client sets at session creation, so an older client never gets a kind it
-# cannot handle (user, 3 Nov). Linear: https://linear.app/mistral-ai/issue/AGE-2316/session-v1-an-older-client-never-gets-a-callback-kind-it-cannot-answer
+# cannot handle.
 @dataclass(frozen=True, slots=True, kw_only=True, match_args=False)
 class UnknownOpenCallback(OpenCallback):
     """A callback of a kind with no type of its own in your SDK version.
@@ -270,7 +273,17 @@ _T_co = TypeVar("_T_co", covariant=True)
 
 @dataclass(frozen=True, slots=True, kw_only=True, match_args=False)
 class Completed(_TurnRecord, Generic[_T_co]):
-    """The turn completed, possibly early: see ``stop_reason``.
+    """The turn completed, possibly early: ``stop_reason`` says why.
+
+    | ``stop_reason`` | When |
+    | --- | --- |
+    | ``None`` | The turn ended normally. |
+    | ``"iteration_limit"`` | The turn reached its iteration limit. |
+    | ``"skipped"`` | A hook skipped the turn. |
+    | ``"rejected"`` | A hook rejected the reply. |
+    | ``"output_limit"`` | The model's last reply hit the output token limit, after up to 6 asks for a shorter one. |
+    | ``"repeated_tool_failure"`` | **Experimental**: the agent's ``max_identical_tool_failures`` was reached. |
+    | an :class:`UnknownValue` | A stop reason added after your SDK version. |
 
     With ``output_type``, ``output`` is ``None`` when the turn ended early, so there is no answer to
     parse. Without ``output_type``, it is the turn's text, also when the turn ended early (a skipped
@@ -283,11 +296,10 @@ class Completed(_TurnRecord, Generic[_T_co]):
     output: _T_co | InvalidOutput | None
     """The turn's text; with ``output_type``, that text parsed, :class:`InvalidOutput` when it does not
     validate, or ``None`` when the turn ended early."""
-    stop_reason: str | None = None
-    """``"iteration_limit"`` (the turn reached its iteration limit), ``"skipped"`` (a hook skipped it),
-    ``"rejected"`` (a hook rejected the reply), ``"output_limit"`` (the model's last reply stopped at the output
-    token limit, after the agent asked it for a shorter reply up to 6 times), ``None`` when the turn ended
-    normally, or a stop reason added after your SDK version."""
+    stop_reason: (
+        Literal["iteration_limit", "skipped", "rejected", "output_limit", "repeated_tool_failure"] | UnknownValue | None
+    ) = None
+    """Why the turn ended early, or ``None`` when it ended normally: see the table of stop reasons above."""
     tool_calls: tuple[ToolCall, ...] = ()
     """The turn's own tool calls, in the order the session history records them; a subagent's calls are not included."""
 
@@ -306,63 +318,8 @@ class Interrupted(_TurnRecord):
     cause: str
     """Why the turn stopped: ``"interrupted"`` (a client interrupted the turn), ``"cancelled"`` (a client
     cancelled or closed the turn's session), ``"lifetime_limit"`` or ``"idle_limit"`` (the session reached one
-    of its limits), or a cause added after your SDK version."""
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class ProtocolError:
-    """An error from where the session runs, such as the one a turn failed with.
-
-    The ``code`` of a failed turn's error says what failed, so you can match on it:
-
-    - ``"completion_rejected"``: the model provider refused the request with an HTTP 4xx status other than 401,
-      403, 408, 409 and 429, for example an unknown model or an invalid parameter: fix the request.
-    - ``"completion_unauthorized"``: the model provider refused the credentials (HTTP 401 or 403). Not retryable.
-    - ``"completion_rate_limited"``: more requests than your rate limit allows (HTTP 429 with reason
-      ``rate_limited``). Retryable.
-    - ``"completion_unavailable"``: the model provider could not serve the request: no model capacity (HTTP 409,
-      or any other 429), an outage or a server error. Retryable for a transient cause, such as HTTP 502, 503 or
-      504.
-    - ``"completion_timed_out"``: the provider answered HTTP 408, the model stopped producing output, or the
-      call ran past its time limit. Retryable, except for a call past its time limit.
-    - ``"completion_context_too_large"``: the request is larger than the model's context window. Not
-      retryable, except when the provider refuses it again right after a context compaction, or refuses even
-      the smallest compaction request (``details.reason`` is ``"after_compaction"`` or
-      ``"minimal_summary_request"``).
-    - ``"completion_billing_denied"``: billing refused the request, for example because the budget is spent.
-      Not retryable.
-    - ``"completion_failed"``: the model call failed without an HTTP status, for example a lost connection or
-      a stream that ended early. Retryable.
-    - ``"completion_failed_permanently"``: the model call failed without an HTTP status and a retry will not
-      help, for example a reply that reports no token usage: an OpenAI-compatible server must support
-      ``stream_options.include_usage``. Not retryable.
-    - ``"remote_session_failed"``: a served or deployed session failed or reached its time limit. The session
-      has ended: start a new one.
-    - ``"capability_execution_failed"``: a hook other than ``pre_tool_call`` or ``post_tool_call`` raised an
-      exception, or its saved state was too large. The message ends with the exception's text. Not retryable.
-    - ``"tool_raised"``: a tool raised an exception other than ``agents.ToolError`` on an agent with
-      ``tool_errors="raise"``. The message names the tool and the exception's type. Not retryable.
-    - ``"tool_output_schema_mismatch"``: a tool's result did not match its ``output_schema=`` on an agent with
-      ``tool_errors="raise"``. Not retryable.
-    - ``"invalid_compaction_summary"``: a context compaction failed: the model's summary was empty, had
-      malformed ``<summary>`` delimiters, called tools, or reached the output token limit. Not retryable.
-    - ``"compaction_request_too_large"``: a context compaction could not start, because the context it must
-      send does not fit under the compaction threshold. Not retryable.
-    - ``"compaction_replacement_too_large"``: the summary and the context the turn needs do not fit under the
-      compaction threshold. Not retryable.
-    - ``"turn_failed"``: a served agent's error that has no code of its own.
-    """
-
-    message: str
-    """What went wrong."""
-    code: str | None = None
-    """The error's code, such as ``"completion_rate_limited"``, or ``None`` when it has none."""
-    retryable: bool = False
-    """``True`` when sending the same request again may succeed, for example after a model stream timeout."""
-    details: dict[str, JsonValue] | None = None
-    """The structured data that came with the error, such as
-    ``{"reason": "invalid_request_error", "status_code": 422}`` from the model provider, or ``None`` when
-    none came (data that is not a JSON object is left out)."""
+    of its limits), ``"budget_limit"`` (the session spent its model budget; no SDK host sets a budget yet), or a
+    cause added after your SDK version."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True, match_args=False)
@@ -471,12 +428,16 @@ class CompletedTermination:
 
     __match_args__ = ("stop_reason",)
 
-    stop_reason: Literal["iteration_limit", "skipped", "rejected", "output_limit"] | UnknownValue | None = None
+    stop_reason: (
+        Literal["iteration_limit", "skipped", "rejected", "output_limit", "repeated_tool_failure"] | UnknownValue | None
+    ) = None
     """``"iteration_limit"`` when it reached its iteration limit, ``"skipped"`` when a hook skipped its work,
-    ``"rejected"`` when a ``post_llm_call`` hook rejected the reply, ``"output_limit"`` when the model's last
-    reply stopped at the output token limit, ``None`` when it ended normally, and an :class:`UnknownValue` for a
-    stop reason added after your SDK version. Always ``None`` in a deployed session's record: read the reason in the
-    turn's ``Completed.stop_reason``."""
+    ``"rejected"`` when a ``post_llm_call`` or ``post_agent_turn`` hook rejected the reply, ``"output_limit"``
+    when the model's last reply stopped at the output token limit, ``"repeated_tool_failure"`` (**Experimental**,
+    with ``Agent(max_identical_tool_failures=)`` or ``AgentSettings.max_identical_tool_failures``) when the same
+    tool call failed the same way too many times in a row, ``None`` when it ended normally, and an
+    :class:`UnknownValue` for a stop reason added after your SDK version. Always ``None`` in a deployed session's
+    record: read the reason in the turn's ``Completed.stop_reason``."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True, match_args=False)

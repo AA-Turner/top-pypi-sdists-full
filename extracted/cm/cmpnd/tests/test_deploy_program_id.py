@@ -59,13 +59,21 @@ class TestDeployWithoutAnId:
     def test_the_signature_shows_no_program_id(self):
         assert "program_id" not in inspect.signature(deployment.deploy_bundle).parameters
 
-    def test_a_serve_that_requires_an_id_is_refused_with_the_create_guidance(self):
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            {"error": "Name the program this deployment is for.", "error_code": "program_id_required"},
+            {"error": "program_id is required: create one with POST /api/v1/programs"},
+        ],
+        ids=["by-code", "older-serve-by-text"],
+    )
+    def test_a_serve_that_requires_an_id_is_refused_with_the_create_guidance(self, answer):
         _configure()
         sent: list[httpx.Request] = []
 
         def handle(request: httpx.Request) -> httpx.Response:
             sent.append(request)
-            return httpx.Response(400, json={"error": "program_id is required: create one with POST /api/v1/programs"})
+            return httpx.Response(400, json=answer)
 
         real = httpx.Client
         with (
@@ -78,6 +86,23 @@ class TestDeployWithoutAnId:
         assert "cmpnd.Program" in str(refused.value)
         (create,) = sent
         assert "program_id" not in json.loads(create.content)
+
+    def test_a_coded_refusal_is_read_by_its_code_not_its_text(self):
+        _configure()
+
+        def handle(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                400, json={"error": "program_id is required to be a p_ id", "error_code": "program_id_invalid"}
+            )
+
+        real = httpx.Client
+        with (
+            mock.patch.object(
+                deployment.httpx, "Client", lambda **kwargs: real(**kwargs, transport=httpx.MockTransport(handle))
+            ),
+            pytest.raises(RuntimeError, match="program_id is required to be a p_ id"),
+        ):
+            deployment.deploy_bundle(b"zip", authored.ProgramFacts.minimal(), config=configuration.require_config())
 
     def test_another_refusal_keeps_the_servers_words(self):
         _configure()

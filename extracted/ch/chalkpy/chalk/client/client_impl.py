@@ -194,6 +194,7 @@ from chalk.config.auth_config import load_token
 from chalk.config.project_config import load_project_config
 from chalk.config.web_identity import (
     WEB_IDENTITY_TOKEN_FILE_ENV_VAR,
+    WebIdentityTokenError,
     get_web_identity_token,
     invalidate_web_identity_token,
     web_identity_token_file_from_env,
@@ -1219,6 +1220,18 @@ def _get_overlay_graph_b64() -> str | None:
     return overlay_graph_b64
 
 
+def _auth_failure_detail(response: requests.Response) -> str:
+    """`HTTP <status>: <server message>` for an auth failure, without response headers."""
+    message = None
+    try:
+        body = response.json()
+        if isinstance(body, Mapping):
+            message = body.get("detail") or body.get("message")
+    except Exception:
+        pass
+    return f"HTTP {response.status_code}: {message}" if message else f"HTTP {response.status_code}"
+
+
 class ChalkAPIClientImpl(ChalkClient):
     __name__ = "ChalkClient"
     __qualname__ = "chalk.client.ChalkClient"
@@ -1323,6 +1336,8 @@ class ChalkAPIClientImpl(ChalkClient):
         self._env_id_to_engine_url_map: Mapping[str, str] | None = None
         self._env_id_to_env_name_map: Mapping[str, str] | None = None
         self._env_name_to_env_id_map: Mapping[str, str] | None = None
+        self._token_primary_environment: str | None = None
+        """The environment the last credential exchange said the token belongs to."""
         self._access_token: str | None = None
         self._grpc_clients: dict[EnvironmentId | None, ChalkGRPCClient] = {}
 
@@ -1339,6 +1354,9 @@ class ChalkAPIClientImpl(ChalkClient):
         self._caller_supplied_authorization = any(k.lower() == "authorization" for k in (additional_headers or {}))
 
         self._primary_environment: EnvironmentId | None = environment
+        # Whether the caller chose the environment in code, so an auth error can say
+        # `Remove environment="..."`. Otherwise it came from env vars or `chalk login`.
+        self._environment_from_argument = environment is not None
 
         # Rotating auth is resolved here rather than lazily in
         # `_exchange_credentials`, which only consults `load_token` when one of the
@@ -1461,6 +1479,16 @@ class ChalkAPIClientImpl(ChalkClient):
             ).dict(),
             timeout=self.default_request_timeout,
         )
+        if resp.status_code in (401, 403):
+            # The exchange checks the client ID and secret together, and its response doesn't
+            # say which one failed. Raised as HTTPError, as before this message existed, so
+            # callers that catch HTTPError and read its response still do.
+            raise HTTPError(
+                f"Chalk rejected client ID {self._client_id} with its client secret: one of them is wrong, "
+                + "or the secret has expired. Nothing was run. Check both, or run `chalk login` again. "
+                + f"({_auth_failure_detail(resp)})",
+                response=resp,
+            )
         resp.raise_for_status()
         response_json = resp.json()
         try:
@@ -1476,6 +1504,7 @@ class ChalkAPIClientImpl(ChalkClient):
     def _save_credentials_response(self, creds: ExchangeCredentialsResponse):
         self._access_token = creds.access_token
         self._default_headers["Authorization"] = f"Bearer {creds.access_token}"
+        self._token_primary_environment = creds.primary_environment
         if self._primary_environment is None:
             self._primary_environment = creds.primary_environment
         self._env_id_to_engine_url_map = creds.engines
@@ -1545,15 +1574,9 @@ https://docs.chalk.ai/docs/debugging-queries#resolver-replay
                     _logger.info(message)
 
     @staticmethod
-    def _raise_if_http_error(response: requests.Response, environment_override_warning: bool = False):
+    def _raise_if_http_error(response: requests.Response):
         if response.status_code < 400:
             return
-
-        if response.status_code == 403 and environment_override_warning:
-            raise ChalkBaseException(
-                errors=None,
-                detail="403: Cannot override environment when `client_id` and `client_secret` are set.",
-            )
 
         def _standardized_raise():
             try:
@@ -1847,6 +1870,123 @@ https://docs.chalk.ai/docs/debugging-queries#resolver-replay
     def _has_authorization_header(self) -> bool:
         return self._caller_supplied_authorization
 
+    def _environment_label(self, environment: str) -> str:
+        """The environment's name when the exchange told us one, else what we were given."""
+        if self._env_id_to_env_name_map is not None:
+            return self._env_id_to_env_name_map.get(environment, environment)
+        return environment
+
+    def _is_same_environment(self, a: str, b: str) -> bool:
+        """Whether `a` and `b` name the same environment, by ID or by name."""
+        if a == b:
+            return True
+        names = self._env_id_to_env_name_map or {}
+        return names.get(a) == b or names.get(b) == a
+
+    def _token_cannot_access(self, requested: str) -> Tuple[bool, Optional[str]]:
+        """Whether the exchanged token evidently can't reach `requested`.
+
+        Returns (mismatch, the token's own environment if known). Only service tokens
+        are bound to one environment; a `chalk login` token's primary environment is
+        just its default, so it is only checked against the environments it can see.
+        """
+        token_env = self._token_primary_environment
+        is_service_token = self._client_id is not None and self._client_id.startswith("token-")
+        if is_service_token and token_env is not None and not self._is_same_environment(requested, token_env):
+            return True, token_env
+        names = self._env_id_to_env_name_map
+        if names and requested not in names and requested not in names.values():
+            return True, token_env if is_service_token else None
+        return False, None
+
+    def _auth_rejected_exception(
+        self, r: requests.Response, *, environment_override: Optional[str]
+    ) -> ChalkCustomException:
+        """Explain a 401/403 that survived the retry, by the credential that failed.
+
+        Each message says what was rejected, that nothing ran, and what to change.
+        The status and server message go in `detail`; response headers are left out.
+        """
+        detail = _auth_failure_detail(r)
+        requested = environment_override or self._primary_environment
+        from_argument = environment_override is not None or self._environment_from_argument
+
+        if self._web_identity_token_file is not None:
+            path = self._web_identity_token_file
+            try:
+                token = get_web_identity_token(path)
+            except WebIdentityTokenError:
+                token = None
+            if token is not None and token.expires_at is not None and token.expires_at <= time.time():
+                expired_at = datetime.fromtimestamp(token.expires_at, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+                return ChalkCustomException(
+                    f"The token in {path} expired at {expired_at}. Nothing was run. "
+                    + f"Check that the process writing {WEB_IDENTITY_TOKEN_FILE_ENV_VAR} is still refreshing it.",
+                    detail=detail,
+                )
+            if (
+                token is not None
+                and token.environment_id is not None
+                and requested is not None
+                and not self._is_same_environment(requested, token.environment_id)
+            ):
+                # Without the exchange's name map, `requested` may be the token's own environment
+                # given by name, so this states both facts instead of asserting a mismatch.
+                token_env = token.environment_id
+                use = (
+                    f'Change environment="{requested}" to environment="{token_env}"'
+                    if from_argument
+                    else f"Use environment {token_env}"
+                )
+                return ChalkCustomException(
+                    f"Chalk rejected the token in {path}. It is for environment {token_env}, and this request "
+                    + f"asked for {requested}. Nothing was run. {use}, or write a token for {requested} to this file.",
+                    detail=detail,
+                )
+            return ChalkCustomException(
+                f"Chalk rejected the token in {path} (named by {WEB_IDENTITY_TOKEN_FILE_ENV_VAR}). Nothing was run. "
+                + "Check that the process writing this file writes a current token"
+                + (f" for environment {requested}." if requested else "."),
+                detail=detail,
+            )
+
+        if self._has_authorization_header():
+            return ChalkCustomException(
+                "Chalk rejected the Authorization header passed in additional_headers. Nothing was run. "
+                + "Pass a current bearer token, or remove the header so the client signs in with its client ID and secret.",
+                detail=detail,
+            )
+
+        if requested is not None:
+            mismatch, token_env = self._token_cannot_access(requested)
+            if mismatch and token_env is not None:
+                fix = (
+                    f'Change environment="{requested}" to environment="{token_env}", '
+                    + f"or create an access token for {requested}."
+                    if from_argument
+                    else f"Use environment {self._environment_label(token_env)}, or create an access token for {requested}."
+                )
+                return ChalkCustomException(
+                    f"This access token belongs to environment {self._environment_label(token_env)}, "
+                    + f"so it can't run in {requested}. Nothing was run. {fix}",
+                    detail=detail,
+                )
+            if mismatch:
+                return ChalkCustomException(
+                    f"This token can't access environment {requested}, so nothing was run. "
+                    + (f'Check environment="{requested}", or use' if from_argument else "Use")
+                    + f" an access token created for {requested}.",
+                    detail=detail,
+                )
+
+        environment_clause = f" for environment {self._environment_label(requested)}" if requested else ""
+        return ChalkCustomException(
+            f"Chalk rejected the access token for client ID {self._client_id or '<unknown>'}{environment_clause} "
+            + f"(API server {self._api_server or '<unknown>'}). Nothing was run. "
+            + "Run `chalk login` again, or check that this client ID has access to that environment.",
+            detail=detail,
+        )
+
     def _request(
         self,
         method: str,
@@ -1937,76 +2077,8 @@ https://docs.chalk.ai/docs/debugging-queries#resolver-replay
                 connect_timeout=connect_timeout,
             )
         if r.status_code in (401, 403):
-            message = None
-            try:
-                response_json = r.json()
-                message = response_json.get("detail") or response_json.get("message")
-            except Exception:
-                pass
-            # Consider filtering sensitive headers
-            sensitive_headers = {
-                "set-cookie",
-                "cookie",
-                "authorization",
-                "x-api-key",
-                "x-auth-token",
-            }
-            safe_headers = {k: v for k, v in r.headers.items() if k.lower() not in sensitive_headers}
-            formatted_headers = "\n".join([f"  {k}: {v}" for k, v in safe_headers.items()])
-            # If still authenticated, raise a nice exception
-            if self._web_identity_token_file is not None:
-                # Client id, client secret, and `chalk login` are all meaningless under
-                # rotating auth: point at the token file instead.
-                attempted_credentials = f"""\
-    Token File:    {self._web_identity_token_file}
-    Branch:        {self._branch or "<none>"}
-    Environment:   {self._primary_environment or "<none>"}
-    API Server:    {self._api_server or "<none>"}
-    chalkpy:       v{chalkpy_version}"""
-                remediation = f"""\
-The bearer token was read from the file named by {WEB_IDENTITY_TOKEN_FILE_ENV_VAR}. Check that the producer
-is writing a current, unexpired token, and that the environment above matches the token's environment_id
-claim. If you are still having trouble, please contact Chalk support."""
-            else:
-                attempted_credentials = f"""\
-    Client ID:     {self._client_id or "<missing>"}
-    Client Secret: {"*" * len(self._client_secret or "<missing>")}
-    Branch:        {self._branch or "<none>"}
-    Environment:   {self._primary_environment or "<none>"}
-    API Server:    {self._api_server or "<none>"}
-    chalkpy:       v{chalkpy_version}"""
-                remediation = f"""\
-If these credentials look incorrect to you, try running
-
->>> chalk login
-
-from the command line from '{os.getcwd()}'. If you are still having trouble, please contact Chalk support."""
-            raise ChalkCustomException(
-                f"""\
-We weren't able to authenticate you with the Chalk API. Authentication was attempted with the following credentials:
-
-{attempted_credentials}
-
-{remediation}
-
-Additional Details:
-Response Status Code: {r.status_code}
-{f"Reason for Failure: {r.reason}" if r.reason else ""}
-{f"Error Message: {message}" if message else ""}
-Response Headers: {formatted_headers}
-""",
-            )
-        environment_override_warning = False
-        is_service_account = self._client_id is not None and self._client_id.startswith("token-")
-        if (
-            is_service_account
-            and environment_override is not None
-            and self._primary_environment is not None
-            and environment_override != self._primary_environment
-        ):
-            environment_override_warning = True
-
-        self._raise_if_http_error(response=r, environment_override_warning=environment_override_warning)
+            raise self._auth_rejected_exception(r, environment_override=environment_override)
+        self._raise_if_http_error(response=r)
         if response is None:
             return r
         try:
@@ -4050,6 +4122,22 @@ https://docs.chalk.ai/cli/apply
         # turns into a raised exception before parsing — so a returned model is always a success.
         return self._request(
             method="POST",
+            uri=f"/v1/dataset/{revision_id}/iceberg",
+            response=DatasetIcebergConversionResponse,
+            json=None,
+            environment_override=environment,
+            preview_deployment_id=None,
+            branch=None,
+            metadata_request=False,
+        )
+
+    def get_revision_iceberg_table(
+        self,
+        environment: EnvironmentId,
+        revision_id: str | uuid.UUID,
+    ) -> DatasetIcebergConversionResponse:
+        return self._request(
+            method="GET",
             uri=f"/v1/dataset/{revision_id}/iceberg",
             response=DatasetIcebergConversionResponse,
             json=None,

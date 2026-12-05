@@ -222,13 +222,20 @@ class TestStaleNotice:
         folder = copy_path(home)
         folder.mkdir(parents=True)
         (folder / install.RECORD_NAME).write_text('{"cli_version": "0.1.0", "files": {}}')
+        # A source checkout reports 0.0.0+source, which no installed skill is older than,
+        # so the child reports a released CLI.
+        released_cli = (
+            "import importlib.metadata as metadata; real = metadata.version; "
+            "metadata.version = lambda name: '0.124.1' if name == 'cmpnd' else real(name); "
+            "import cmpnd.cli; cmpnd.cli.main()"
+        )
         result = subprocess.run(
-            [sys.executable, "-c", "import cmpnd.cli; cmpnd.cli.main()", "--version"],
+            [sys.executable, "-c", released_cli, "--version"],
             capture_output=True,
             text=True,
             env={"HOME": str(home), "PATH": "/usr/bin:/bin"},
         )
         assert result.returncode == 0
-        assert result.stdout.startswith("cmpnd ")
+        assert result.stdout == "cmpnd 0.124.1\n"
         assert len(result.stdout.splitlines()) == 1
         assert "The Cmpnd skill at ~/.agents/skills/cmpnd is 0.1.0." in result.stderr

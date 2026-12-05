@@ -54,6 +54,28 @@ def _bake_capability() -> tuple[int, int] | None:
     return (int(major), int(minor or 0)) if major.isdigit() and minor.isdigit() else None
 
 
+def _keep_cells(variants: list[dict], cells: dict) -> list[dict]:
+    "The variants whose (tile_tokens, min_blocks, hpw) a served table names, per range (full, swa)."
+    from tkv.kernels.turbo_attn_decode import _RANGE_SWA
+
+    def named(v: dict, want: set) -> bool:
+        return any(
+            v["tile_tokens"] == tt
+            and (mb is None or v["min_blocks_per_sm"] == mb)
+            and (hpw is None or v["hpw"] == hpw)
+            for tt, mb, hpw in want
+        )
+
+    def rng(v: dict) -> str:
+        return "swa" if v["range_policy"] == _RANGE_SWA else "full"
+
+    keep: list[dict] = []
+    for r in {rng(v) for v in variants}:
+        mine = [v for v in variants if rng(v) == r]
+        keep += [v for v in mine if named(v, cells.get(r) or set())] or mine
+    return [v for v in variants if v in keep]
+
+
 def compile_decode_and_cs(
     head_dim: int,
     num_kv_heads: int,
@@ -66,7 +88,6 @@ def compile_decode_and_cs(
     fuse_oscar_out: bool = False,
     k_nc: bool,
     include_swa: bool = False,
-    include_lse: bool = False,
     mtp_block_ms=None,
     vq_mode_k: bool = False,
     vq_mode_v: bool = False,
@@ -74,8 +95,13 @@ def compile_decode_and_cs(
     softcap: float = 0.0,
     alibi: bool = False,
     relbias: bool = False,
+    decode_cells: dict | None = None,
 ) -> int:
-    "Compile or retrieve decode and compress-store kernels for a shape and bit-width combination."
+    """Compile or retrieve decode and compress-store kernels for a shape and bit-width combination.
+
+    ``decode_cells`` (``{"full"|"swa": {(tile_tokens, min_blocks, hpw)}}``, ``None`` on an axis
+    matching any value) keeps only the single-token decode cells a served table names; a range it
+    leaves without a cell builds its whole ladder. ``None`` builds every cell the sweep can time."""
     from functools import partial
 
     from tkv.kernels._parallel_bake import run_bake_tasks
@@ -95,7 +121,6 @@ def compile_decode_and_cs(
         verify_mma_keep_band,
     )
 
-    lse_variants = (False, True) if include_lse else (False,)
     # The codec build of a head that is not a power of two: its lane width,
     # an exact head's logical width, Q rotated unfused and no ring (TKVCore).
     vec_size, logical = codec_decode_shape(head_dim)
@@ -108,25 +133,27 @@ def compile_decode_and_cs(
     # set through one pool. Each variant is an independent translation unit
     # with its own build dir + lock, so nothing but this loop serialises
     # them.
+    variants = single_token_decode_variants(
+        gqa,
+        vec_size,
+        k_bw,
+        v_bw,
+        fuse_q_rot=fuse_q_rot,
+        fuse_oscar_q=fuse_oscar_q,
+        fuse_oscar_out=fuse_oscar_out,
+        vq_mode_k=vq_mode_k,
+        vq_mode_v=vq_mode_v,
+        include_swa=include_swa,
+        ring=ring,
+        softcap=softcap,
+        alibi=alibi,
+        relbias=relbias,
+    )
+    if decode_cells is not None:
+        variants = _keep_cells(variants, decode_cells)
     tasks: list = [
         partial(_get_unified_splitk_module, gqa, vec_size, k_bw, v_bw, **kw, **shape_kw)
-        for kw in single_token_decode_variants(
-            gqa,
-            vec_size,
-            k_bw,
-            v_bw,
-            fuse_q_rot=fuse_q_rot,
-            fuse_oscar_q=fuse_oscar_q,
-            fuse_oscar_out=fuse_oscar_out,
-            vq_mode_k=vq_mode_k,
-            vq_mode_v=vq_mode_v,
-            include_swa=include_swa,
-            lse_variants=lse_variants,
-            ring=ring,
-            softcap=softcap,
-            alibi=alibi,
-            relbias=relbias,
-        )
+        for kw in variants
     ]
     score_mod = {
         **({"softcap": float(softcap)} if softcap else {}),
@@ -163,8 +190,8 @@ def compile_decode_and_cs(
             )
         ):
             _mtp_fq = (True, False)
-        for mtp_tt, lse, rw, rg, mtp_fq in itertools.product(
-            _tt_candidates, lse_variants, _rw_candidates, ring_builds(ring), _mtp_fq
+        for mtp_tt, rw, rg, mtp_fq in itertools.product(
+            _tt_candidates, _rw_candidates, ring_builds(ring), _mtp_fq
         ):
             # row_tile is a COMPILE key and is resolved from tile_tokens, so it
             # has to be resolved here too. Omitting it defaults the module to
@@ -193,7 +220,6 @@ def compile_decode_and_cs(
                         tile_tokens=mtp_tt,
                         range_policy=rng,
                         emit_aging_scores=False,
-                        emit_lse=lse,
                         fuse_q_rot=mtp_fq,
                         fuse_oscar_q=fuse_oscar_q,
                         fuse_oscar_out=fuse_oscar_out,
@@ -268,15 +294,6 @@ def main() -> int:
             "MTP speculative tokens (n_draft). >0 also bakes the MTP "
             "split-K verify kernel at block_m = 1 + num_spec_tokens "
             "(mirrors precompile.py --num-spec-tokens). 0 = no spec decode."
-        ),
-    )
-    ap.add_argument(
-        "--include-lse",
-        action="store_true",
-        help=(
-            "Also bake the LSE-emitting decode/MTP variants. Required for "
-            "speculative decode (verify merges per-split partial attention), "
-            "so set this together with --num-spec-tokens."
         ),
     )
     ap.add_argument(
@@ -394,7 +411,7 @@ def main() -> int:
     print(
         f"=== TKV bake_grid === arch={arch} shapes={shapes} bits={bits} combos={combos} "
         f"fuse_q_rot={fq} ring={args.ring} "
-        f"mtp_block_ms={list(mtp_block_ms)} include_lse={args.include_lse} "
+        f"mtp_block_ms={list(mtp_block_ms)} "
         f"include_swa={args.include_swa} vq={args.vq} softcap={args.softcap} alibi={args.alibi} relbias={args.relbias}",
         flush=True,
     )
@@ -411,7 +428,6 @@ def main() -> int:
                 fuse_q_rot=fq,
                 k_nc=k_nc,
                 include_swa=args.include_swa,
-                include_lse=args.include_lse,
                 mtp_block_ms=mtp_block_ms,
                 vq_mode_k=vq_k,
                 vq_mode_v=vq_v,

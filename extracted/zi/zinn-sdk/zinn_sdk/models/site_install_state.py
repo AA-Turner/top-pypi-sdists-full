@@ -9,6 +9,7 @@ from attrs import define as _attrs_define
 from ..models.site_install_state_state import SiteInstallStateState
 
 if TYPE_CHECKING:
+    from ..models.site_install_state_application import SiteInstallStateApplication
     from ..models.site_install_state_retry import SiteInstallStateRetry
 
 
@@ -23,6 +24,10 @@ class SiteInstallState:
     when the account is not in good standing.
 
         Attributes:
+            application (SiteInstallStateApplication): PROVFIX r2. `required: true` on a failed (or stalled) PHP application
+                site created with no application: it cannot build until one is chosen, so the screen shows the picker and a
+                plain Retry is refused (`refusal.sites.retryNeedsApplication`). `choices` is what may be sent as `application`
+                on `retrySiteProvisioning` (empty when not required).
             state (SiteInstallStateState):
             started_at (datetime.datetime | None):
             elapsed_seconds (int):
@@ -37,6 +42,7 @@ class SiteInstallState:
             retry (SiteInstallStateRetry):
     """
 
+    application: SiteInstallStateApplication
     state: SiteInstallStateState
     started_at: datetime.datetime | None
     elapsed_seconds: int
@@ -47,6 +53,8 @@ class SiteInstallState:
     retry: SiteInstallStateRetry
 
     def to_dict(self) -> dict[str, Any]:
+        application = self.application.to_dict()
+
         state = self.state.value
 
         started_at: None | str
@@ -71,6 +79,7 @@ class SiteInstallState:
 
         field_dict.update(
             {
+                "application": application,
                 "state": state,
                 "started_at": started_at,
                 "elapsed_seconds": elapsed_seconds,
@@ -86,9 +95,12 @@ class SiteInstallState:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.site_install_state_application import SiteInstallStateApplication  # noqa: PLC0415
         from ..models.site_install_state_retry import SiteInstallStateRetry  # noqa: PLC0415
 
         d = dict(src_dict)
+        application = SiteInstallStateApplication.from_dict(d.pop("application"))
+
         state = SiteInstallStateState(d.pop("state"))
 
         def _parse_started_at(data: object) -> datetime.datetime | None:
@@ -119,6 +131,7 @@ class SiteInstallState:
         retry = SiteInstallStateRetry.from_dict(d.pop("retry"))
 
         site_install_state = cls(
+            application=application,
             state=state,
             started_at=started_at,
             elapsed_seconds=elapsed_seconds,

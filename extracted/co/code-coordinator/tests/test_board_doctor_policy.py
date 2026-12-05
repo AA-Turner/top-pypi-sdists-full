@@ -3777,6 +3777,42 @@ class TestMergeQueueRowHeadUnmovedAndStalePendingClassification:
 
         assert rows == []
 
+    def test_stale_merging_entry_gets_flagged(self) -> None:
+        """#4332 (follow-up on #4120's own "Expected #1"): a row still
+        `merging` past the staleness floor means the single `process()`
+        call that set `state=MERGING`/`last_attempt=now` right before
+        attempting the merge never returned — a crash, not a live
+        attempt — so it gets the SAME `CAUSE_MERGE_PENDING_STUCK`
+        candidate a stale `pending` row does, not silence."""
+        from coord import merge_queue as mq
+
+        entry = self._entry(state=mq.MERGING, last_attempt=1000.0)
+
+        rows = merge_queue_rows([entry], now=1000.0 + MERGE_PENDING_STALE_AFTER_SECONDS)
+
+        assert len(rows) == 1
+        assert rows[0].cause == CAUSE_MERGE_PENDING_STUCK
+
+    def test_freshly_attempted_merging_entry_is_not_this_doctors_problem(self) -> None:
+        # A merge attempt that is still genuinely in flight — must never
+        # be flagged just because its state happens to read `merging`.
+        from coord import merge_queue as mq
+
+        entry = self._entry(state=mq.MERGING, last_attempt=1000.0)
+
+        rows = merge_queue_rows([entry], now=1000.0 + 60.0)
+
+        assert rows == []
+
+    def test_merging_entry_never_attempted_is_not_this_doctors_problem(self) -> None:
+        from coord import merge_queue as mq
+
+        entry = self._entry(state=mq.MERGING, last_attempt=None)
+
+        rows = merge_queue_rows([entry], now=1_000_000.0)
+
+        assert rows == []
+
 
 class TestConfirmMergePendingStuck:
     """#3887 review: `merge_queue_rows`'s ``last_attempt``-staleness read is
@@ -3813,6 +3849,22 @@ class TestConfirmMergePendingStuck:
 
     def test_keeps_the_cause_when_the_live_gate_reads_ready(self) -> None:
         entry = self._entry()
+        confirmed = _confirm_merge_pending_stuck(
+            [self._row()], [entry], board=Board(), config=_widgets_config(),
+        )
+        assert len(confirmed) == 1
+        assert confirmed[0].cause == CAUSE_MERGE_PENDING_STUCK
+
+    def test_keeps_the_cause_for_a_merging_candidate_when_the_live_gate_reads_ready(
+        self,
+    ) -> None:
+        """#4332: `_entry_gate_status` never reads the entry's own stored
+        ``state`` (see its docstring) — a candidate `merge_queue_rows`
+        minted off a stale ``merging`` row is confirmed through the exact
+        same live re-check as a stale ``pending`` one."""
+        from coord import merge_queue as mq
+
+        entry = self._entry(state=mq.MERGING)
         confirmed = _confirm_merge_pending_stuck(
             [self._row()], [entry], board=Board(), config=_widgets_config(),
         )
@@ -3857,6 +3909,104 @@ class TestConfirmMergePendingStuck:
             [other], [], board=Board(), config=_widgets_config(),
         )
         assert confirmed == [other]
+
+    def test_confirms_the_row_on_a_verdictless_ci_failure_with_everything_else_clear(
+        self, monkeypatch,
+    ) -> None:
+        """#4120 (quadraui#3009): every gate `entry_gate_status` checks
+        before CI already read clear — only its `CI_FAILED_PREFIX` block
+        remains — and the failing check is classified verdictless (never
+        assigned a runner). This is NOT `PLAN_READY`, but it is the exact
+        shape a live drive's own #1892 auto-rerun would already have
+        handled; this sweep must confirm it too, so a dead drive does not
+        leave it permanently stuck."""
+        from coord import merge_queue as mq
+        from coord.ci_store import JobRun
+
+        entry = self._entry(pr_number=42)
+        monkeypatch.setattr(
+            mq, "entry_gate_status",
+            lambda *a, **k: (
+                mq.PLAN_BLOCKED,
+                f"{mq.CI_FAILED_PREFIX} wheel (macos-latest) (cancelled)",
+            ),
+        )
+
+        class _FakeCi:
+            is_available = True
+
+            def list_checks_for_pr(self, repo, number):
+                return [
+                    CheckRun(
+                        name="wheel (macos-latest)", status="completed",
+                        conclusion="cancelled", url="", run_id="999",
+                        started_at=None, completed_at=None,
+                    ),
+                ]
+
+            def list_jobs_for_run(self, repo, run_id):
+                return [
+                    JobRun(
+                        name="wheel (macos-latest)", conclusion="cancelled",
+                        runner_name="", steps=[],
+                    ),
+                ]
+
+        monkeypatch.setattr("coord.ci_store.build_ci_store", lambda *a, **k: _FakeCi())
+
+        confirmed = _confirm_merge_pending_stuck(
+            [self._row()], [entry], board=Board(), config=_widgets_config(),
+        )
+
+        assert len(confirmed) == 1
+        assert confirmed[0].cause == CAUSE_MERGE_PENDING_STUCK
+        assert any("#4120" in e for e in confirmed[0].evidence)
+
+    def test_does_not_confirm_a_plain_ci_failed_block_that_is_not_verdictless(
+        self, monkeypatch,
+    ) -> None:
+        """A genuinely red check (a real test failure, not a never-assigned
+        runner) must NOT be confirmed by the #4120 fallback — only
+        `coord.merge_queue.ci_infra_reason` saying so makes this row safe
+        to hand to `process()` outside a live drive."""
+        from coord import merge_queue as mq
+        from coord.ci_store import JobRun, JobStep
+
+        entry = self._entry(pr_number=42)
+        monkeypatch.setattr(
+            mq, "entry_gate_status",
+            lambda *a, **k: (
+                mq.PLAN_BLOCKED,
+                f"{mq.CI_FAILED_PREFIX} pytest (failure)",
+            ),
+        )
+
+        class _FakeCi:
+            is_available = True
+
+            def list_checks_for_pr(self, repo, number):
+                return [
+                    CheckRun(
+                        name="pytest", status="completed", conclusion="failure",
+                        url="", run_id="999", started_at=None, completed_at=None,
+                    ),
+                ]
+
+            def list_jobs_for_run(self, repo, run_id):
+                return [
+                    JobRun(
+                        name="pytest", conclusion="failure", runner_name="r1",
+                        steps=[JobStep(name="Run pytest", conclusion="failure")],
+                    ),
+                ]
+
+        monkeypatch.setattr("coord.ci_store.build_ci_store", lambda *a, **k: _FakeCi())
+
+        confirmed = _confirm_merge_pending_stuck(
+            [self._row()], [entry], board=Board(), config=_widgets_config(),
+        )
+
+        assert confirmed == []
 
 
 class TestReclassifyStaleLatch:

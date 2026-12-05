@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Optional, Union
 
@@ -18,6 +19,7 @@ from ...coordinate.transform import (
     to_opendrive,
 )
 from ...entity_role import EntityRole
+from ...measures import bumpers_of
 from ...metrics import _driving_lane_at
 from ..base import ScenarioResult, find_actor_by_role_name
 from ..comparison import ScalarComparisonRule
@@ -30,6 +32,21 @@ logger = logging.getLogger(__name__)
 
 # A set, not a frozenset: Codon has none (docs/typecheck.md).
 _VALID_FIELDS = {"s", "t"}
+
+#: The points of an entity a position condition can read: its origin (the
+#: actor's location), or the middle of its front bumper (its origin moved
+#: forward along its heading by the front of its bounding box), where a stop
+#: short of a line is judged.
+REFERENCE_POINTS = ("origin", "front_bumper")
+
+
+def refuse_unknown_reference_point(reference_point: str) -> None:
+    """Raise :class:`ValueError` unless *reference_point* is in :data:`REFERENCE_POINTS`."""
+    if reference_point not in REFERENCE_POINTS:
+        raise ValueError(
+            f"reference_point must be one of {REFERENCE_POINTS},"
+            f" got {reference_point!r}"
+        )
 
 
 class EntityLanePositionCondition(CompositionCondition):
@@ -64,7 +81,7 @@ class EntityLanePositionCondition(CompositionCondition):
     :func:`~autoware_carla_scenario.coordinate.transform.to_opendrive`.  Doing
     it here rather than in each caller is deliberate: an OpenDRIVE road is *not*
     a lane, and a caller that resolved only the road turned "the entity is on
-    lanelet 183" into "the entity is anywhere on road 80" -- which is also true
+    lanelet 183" into "the entity is anywhere on road 83" -- which is also true
     while it sits in the neighbouring lane 184, so a cut-in scenario passed
     without the cut-in.
 
@@ -92,10 +109,16 @@ class EntityLanePositionCondition(CompositionCondition):
             against.
         rules: Optional comparison rules applied to the ``s`` and/or ``t``
             coordinates of the resolved :class:`OpenDrivePose`.
+        reference_point: Which point of the entity is matched, one of
+            :data:`REFERENCE_POINTS`: ``"origin"`` (the actor's location, the
+            default) or ``"front_bumper"`` (its origin moved forward along its
+            heading to the front of its bounding box; the origin for an actor
+            without one).
         label: Human-readable name for the condition.
 
     Raises:
-        ValueError: If any rule has a ``field`` other than ``'s'`` or ``'t'``.
+        ValueError: If any rule has a ``field`` other than ``'s'`` or ``'t'``,
+            or *reference_point* is not one of :data:`REFERENCE_POINTS`.
     """
 
     # Declared for the static check (docs/typecheck.md).
@@ -104,6 +127,7 @@ class EntityLanePositionCondition(CompositionCondition):
     _lanelet_id: Optional[int]
     _lanelet_ids: list[int]
     _rules: list[ScalarComparisonRule]
+    _reference_point: str
 
     def __init__(
         self,
@@ -111,6 +135,7 @@ class EntityLanePositionCondition(CompositionCondition):
         position: Union[Lanelet2Pose, OpenDrivePose, CarlaWorldPose],
         rules: Optional[list[ScalarComparisonRule]] = None,
         *,
+        reference_point: str = "origin",
         label: str,
     ) -> None:
         address = to_opendrive(position)
@@ -138,6 +163,8 @@ class EntityLanePositionCondition(CompositionCondition):
                 raise ValueError(
                     f"ScalarComparisonRule field must be 's' or 't', got '{rule.field}'"
                 )
+        self._reference_point = "origin"
+        self._use_reference_point(reference_point)
 
     @classmethod
     def anywhere_on_road(
@@ -146,6 +173,7 @@ class EntityLanePositionCondition(CompositionCondition):
         road_id: str,
         rules: Optional[list[ScalarComparisonRule]] = None,
         *,
+        reference_point: str = "origin",
         label: str,
     ) -> "EntityLanePositionCondition":
         """Build a condition satisfied on any lane of *road_id*.
@@ -165,6 +193,8 @@ class EntityLanePositionCondition(CompositionCondition):
             entity_name: The ``role_name`` attribute of the actor to track.
             road_id: The OpenDRIVE road the entity must be on.
             rules: Optional comparison rules on ``s`` and/or ``t``.
+            reference_point: Which point of the entity is matched, as for
+                the constructor.
             label: Human-readable name for the condition.
         """
         # An address always names a lane, so one is supplied and then dropped:
@@ -175,6 +205,7 @@ class EntityLanePositionCondition(CompositionCondition):
             entity_name,
             OpenDrivePose(road_id=road_id, lane_id=0, s=0.0),
             rules,
+            reference_point=reference_point,
             label=label,
         )
         condition._match_any_lane()
@@ -183,6 +214,21 @@ class EntityLanePositionCondition(CompositionCondition):
     def _match_any_lane(self) -> None:
         """Match on the road alone, whichever of its lanes the entity is in."""
         self._lane_id = None
+
+    def _use_reference_point(self, reference_point: str) -> None:
+        """Match *reference_point* of the entity (:data:`REFERENCE_POINTS`)."""
+        refuse_unknown_reference_point(reference_point)
+        self._reference_point = reference_point
+
+    def _point_judged(self) -> str:
+        """The point the messages say was judged, as a prefix of the entity.
+
+        Nothing for the origin, so its messages read as they always have;
+        ``"front bumper of "`` for the front bumper.
+        """
+        if self._reference_point == "origin":
+            return ""
+        return self._reference_point.replace("_", " ") + " of "
 
     def get_details(self) -> dict[str, Any]:
         details = super().get_details()
@@ -193,6 +239,7 @@ class EntityLanePositionCondition(CompositionCondition):
                 "road_id": self._road_id,
                 "lane_id": self._lane_id,
                 "rules": [r.to_dict() for r in self._rules],
+                "reference_point": self._reference_point,
             }
         )
         return details
@@ -217,7 +264,16 @@ class EntityLanePositionCondition(CompositionCondition):
             return None
 
         loc = entity.get_location()
-        carla_pose = CarlaWorldPose(x=loc.x, y=loc.y, z=loc.z)
+        x = float(loc.x)
+        y = float(loc.y)
+        if self._reference_point == "front_bumper":
+            # Forward is (cos yaw, sin yaw) in CARLA's frame, as
+            # Transform.get_forward_vector() gives it, less the pitch.
+            front = bumpers_of(entity).front
+            yaw = math.radians(float(entity.get_transform().rotation.yaw))
+            x += front * math.cos(yaw)
+            y += front * math.sin(yaw)
+        carla_pose = CarlaWorldPose(x=x, y=y, z=loc.z)
 
         if self._lanelet_id is not None:
             return self._check_on_lanelet(carla_pose, elapsed)
@@ -229,8 +285,8 @@ class EntityLanePositionCondition(CompositionCondition):
                 "EntityLanePositionCondition: '%s' is on no driving lane "
                 "at (%.1f, %.1f, %.1f) t=%.2fs",
                 self._entity_name,
-                loc.x,
-                loc.y,
+                x,
+                y,
                 loc.z,
                 elapsed,
             )
@@ -248,8 +304,8 @@ class EntityLanePositionCondition(CompositionCondition):
                 od_pose.road_id,
                 od_pose.lane_id,
                 self._road_id,
-                loc.x,
-                loc.y,
+                x,
+                y,
                 loc.z,
                 elapsed,
             )
@@ -293,12 +349,14 @@ class EntityLanePositionCondition(CompositionCondition):
 
         lane_desc = "(any lane)" if self._lane_id is None else f"lane {self._lane_id}"
         msg = (
-            f"Entity '{self._entity_name}' is on road '{self._road_id}'"
+            f"{self._point_judged()}Entity '{self._entity_name}'"
+            f" is on road '{self._road_id}'"
             f" {lane_desc} (s={od_pose.s:.2f}, t={od_pose.t:.2f}) at {elapsed:.2f}s"
         )
         logger.info(
-            "EntityLanePositionCondition: MATCHED — '%s' on road='%s' %s"
+            "EntityLanePositionCondition: MATCHED — %s'%s' on road='%s' %s"
             " (s=%.2f, t=%.2f)",
+            self._point_judged(),
             self._entity_name,
             self._road_id,
             lane_desc,
@@ -362,11 +420,14 @@ class EntityLanePositionCondition(CompositionCondition):
                 return None
 
         msg = (
-            f"Entity '{self._entity_name}' is on lanelet {lanelet_id}"
+            f"{self._point_judged()}Entity '{self._entity_name}'"
+            f" is on lanelet {lanelet_id}"
             f" (s={ll2_pose.s:.2f}, t={ll2_pose.t:.2f}) at {elapsed:.2f}s"
         )
         logger.info(
-            "EntityLanePositionCondition: MATCHED — '%s' on lanelet %d (s=%.2f, t=%.2f)",
+            "EntityLanePositionCondition: MATCHED — %s'%s' on lanelet %d"
+            " (s=%.2f, t=%.2f)",
+            self._point_judged(),
             self._entity_name,
             lanelet_id,
             ll2_pose.s,

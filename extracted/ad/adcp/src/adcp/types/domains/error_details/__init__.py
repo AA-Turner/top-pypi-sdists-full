@@ -16,7 +16,7 @@ schema module's ``from ...<domain> import <sibling>`` from re-entering a
 half-initialized module through this package (#1784).
 
 Auto-generated from the generated domain tree. DO NOT EDIT MANUALLY.
-Generation date: 2026-11-01 23:49:37 UTC
+Generation date: 2026-11-13 21:42:00 UTC
 """
 
 # ruff: noqa: E501, I001
@@ -31,6 +31,7 @@ if TYPE_CHECKING:
         FailureKind1,
         Violation,
     )
+    from adcp.types.domains.error_details.account_ambiguous import AccountAmbiguousDetails
     from adcp.types.domains.error_details.account_moved import AccountMovedDetails
     from adcp.types.domains.error_details.account_setup_required import AccountSetupRequiredDetails
     from adcp.types.domains.error_details.action_not_allowed import ActionNotAllowedDetails
@@ -43,8 +44,16 @@ if TYPE_CHECKING:
         BillingNotPermittedForAgentDetails,
     )
     from adcp.types.domains.error_details.billing_not_supported import BillingNotSupportedDetails
-    from adcp.types.domains.error_details.budget_too_low import BudgetTooLowDetails
+    from adcp.types.domains.error_details.budget_too_low import Basis, BudgetTooLowDetails
     from adcp.types.domains.error_details.conflict import ConflictDetails
+    from adcp.types.domains.error_details.creative_live_update_unsupported import (
+        CreativeLiveUpdateUnsupportedDetails,
+        LivePackageId,
+    )
+    from adcp.types.domains.error_details.creative_merge_rejected import (
+        CreativeMergeRejectedDetails,
+        Rejection,
+    )
     from adcp.types.domains.error_details.creative_rejected import CreativeRejectedDetails
     from adcp.types.domains.error_details.creative_representation_unresolved import (
         CreativeRepresentationUnresolvedDetails,
@@ -54,7 +63,6 @@ if TYPE_CHECKING:
     )
     from adcp.types.domains.error_details.execution_requirement_unmet import (
         ExecutionRequirementUnmetDetails,
-        Reason,
         UnmetRequirement,
     )
     from adcp.types.domains.error_details.governance_agent_not_accepted import (
@@ -79,8 +87,10 @@ if TYPE_CHECKING:
         Upstream,
     )
     from adcp.types.domains.error_details.unsupported_refinement_dimension import (
-        SupportedDimension,
         UnsupportedRefinementDimensionDetails,
+    )
+    from adcp.types.domains.error_details.unsupported_targeting_dimension import (
+        UnsupportedTargetingDimensionDetails,
     )
     from adcp.types.domains.error_details.vast_version_mismatch import (
         DocumentRole,
@@ -105,17 +115,21 @@ if TYPE_CHECKING:
 # Explicit exports
 __all__ = [
     "AccessibilityViolationDetails",
+    "AccountAmbiguousDetails",
     "AccountMovedDetails",
     "AccountSetupRequiredDetails",
     "ActionNotAllowedDetails",
     "AgentPermissionDeniedDetails",
     "AudienceTooSmallDetails",
     "AuthorizationRequiredDetails",
+    "Basis",
     "BillingNotPermittedForAgentDetails",
     "BillingNotSupportedDetails",
     "BudgetTooLowDetails",
     "Codes",
     "ConflictDetails",
+    "CreativeLiveUpdateUnsupportedDetails",
+    "CreativeMergeRejectedDetails",
     "CreativeRejectedDetails",
     "CreativeRepresentationUnresolvedDetails",
     "CreativeRevisionContentMismatchDetails",
@@ -129,21 +143,22 @@ __all__ = [
     "GovernanceAgentNotAcceptedDetails",
     "GovernanceAgentNotAcceptedDetails1",
     "GovernanceAgentNotAcceptedDetails2",
+    "LivePackageId",
     "MacroResolutionFailedDetails",
     "MismatchReason",
     "Origin",
     "OriginalError",
     "PolicyViolationDetails",
     "RateLimitedDetails",
-    "Reason",
     "Recovery",
+    "Rejection",
     "RequoteRequiredDetails",
     "StaleResponseDetails",
-    "SupportedDimension",
     "SupportedMajor",
     "SupportedVersion",
     "UnmetRequirement",
     "UnsupportedRefinementDimensionDetails",
+    "UnsupportedTargetingDimensionDetails",
     "Upstream",
     "VastVersionMismatchDetails",
     "VastVersionMismatchDetails1",
@@ -159,17 +174,21 @@ __all__ = [
 #: The schema module that declares each name, for the lazy binding below.
 _DECLARED_IN = {
     "AccessibilityViolationDetails": "adcp.types.domains.error_details.accessibility_violation",
+    "AccountAmbiguousDetails": "adcp.types.domains.error_details.account_ambiguous",
     "AccountMovedDetails": "adcp.types.domains.error_details.account_moved",
     "AccountSetupRequiredDetails": "adcp.types.domains.error_details.account_setup_required",
     "ActionNotAllowedDetails": "adcp.types.domains.error_details.action_not_allowed",
     "AgentPermissionDeniedDetails": "adcp.types.domains.error_details.agent_permission_denied",
     "AudienceTooSmallDetails": "adcp.types.domains.error_details.audience_too_small",
     "AuthorizationRequiredDetails": "adcp.types.domains.error_details.authorization_required",
+    "Basis": "adcp.types.domains.error_details.budget_too_low",
     "BillingNotPermittedForAgentDetails": "adcp.types.domains.error_details.billing_not_permitted_for_agent",
     "BillingNotSupportedDetails": "adcp.types.domains.error_details.billing_not_supported",
     "BudgetTooLowDetails": "adcp.types.domains.error_details.budget_too_low",
     "Codes": "adcp.types.domains.error_details.vendor_error_codes",
     "ConflictDetails": "adcp.types.domains.error_details.conflict",
+    "CreativeLiveUpdateUnsupportedDetails": "adcp.types.domains.error_details.creative_live_update_unsupported",
+    "CreativeMergeRejectedDetails": "adcp.types.domains.error_details.creative_merge_rejected",
     "CreativeRejectedDetails": "adcp.types.domains.error_details.creative_rejected",
     "CreativeRepresentationUnresolvedDetails": "adcp.types.domains.error_details.creative_representation_unresolved",
     "CreativeRevisionContentMismatchDetails": "adcp.types.domains.error_details.creative_revision_content_mismatch",
@@ -183,21 +202,22 @@ _DECLARED_IN = {
     "GovernanceAgentNotAcceptedDetails": "adcp.types.domains.error_details.governance_agent_not_accepted",
     "GovernanceAgentNotAcceptedDetails1": "adcp.types.domains.error_details.governance_agent_not_accepted",
     "GovernanceAgentNotAcceptedDetails2": "adcp.types.domains.error_details.governance_agent_not_accepted",
+    "LivePackageId": "adcp.types.domains.error_details.creative_live_update_unsupported",
     "MacroResolutionFailedDetails": "adcp.types.domains.error_details.macro_resolution_failed",
     "MismatchReason": "adcp.types.domains.error_details.vast_version_mismatch",
     "Origin": "adcp.types.domains.error_details.policy_violation",
     "OriginalError": "adcp.types.domains.error_details.stale_response",
     "PolicyViolationDetails": "adcp.types.domains.error_details.policy_violation",
     "RateLimitedDetails": "adcp.types.domains.error_details.rate_limited",
-    "Reason": "adcp.types.domains.error_details.execution_requirement_unmet",
     "Recovery": "adcp.types.domains.error_details.vendor_error_codes",
+    "Rejection": "adcp.types.domains.error_details.creative_merge_rejected",
     "RequoteRequiredDetails": "adcp.types.domains.error_details.requote_required",
     "StaleResponseDetails": "adcp.types.domains.error_details.stale_response",
-    "SupportedDimension": "adcp.types.domains.error_details.unsupported_refinement_dimension",
     "SupportedMajor": "adcp.types.domains.error_details.version_unsupported",
     "SupportedVersion": "adcp.types.domains.error_details.version_unsupported",
     "UnmetRequirement": "adcp.types.domains.error_details.execution_requirement_unmet",
     "UnsupportedRefinementDimensionDetails": "adcp.types.domains.error_details.unsupported_refinement_dimension",
+    "UnsupportedTargetingDimensionDetails": "adcp.types.domains.error_details.unsupported_targeting_dimension",
     "Upstream": "adcp.types.domains.error_details.stale_response",
     "VastVersionMismatchDetails": "adcp.types.domains.error_details.vast_version_mismatch",
     "VastVersionMismatchDetails1": "adcp.types.domains.error_details.vast_version_mismatch",

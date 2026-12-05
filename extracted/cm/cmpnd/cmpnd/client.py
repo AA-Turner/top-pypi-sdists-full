@@ -599,11 +599,13 @@ class Client:
         """Submit one run on this client's account, and return the accepted run envelope without waiting.
 
         ``entrypoint`` and ``lm`` select the module and model and travel beside
-        ``inputs``. ``metadata``, ``tags`` and ``labels`` label the run's traces, and
-        are checked before sending, as ``run_deployment``'s are. Read the outcome with ``wait_deployment_run``.
+        ``inputs``. ``inputs`` holds only the program's inputs, so this is the call for a
+        program whose input is named ``lm`` or ``program_name``, which
+        ``run_deployment`` cannot take as keywords. ``metadata``, ``tags`` and ``labels``
+        label the run's traces, and are checked before sending, as ``run_deployment``'s
+        are. Read the outcome with ``wait_deployment_run``.
         """
         self._check_active()
-        _refuse_program_name_selector(inputs, "submit_deployment_run")
         from . import deployment_runs
 
         return deployment_runs.submit_deployment_run(

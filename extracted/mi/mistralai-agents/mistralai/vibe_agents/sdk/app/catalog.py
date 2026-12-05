@@ -19,25 +19,35 @@ class CatalogError(Exception):
     pass
 
 
-async def list_workspace_agents_from_env() -> list[AgentResponse]:
+async def list_workspace_agents_from_env(*, include_shutdown: bool = False) -> list[AgentResponse]:
     """This workspace's agents, served or managed, with the environment's control plane and API key."""
     try:
         settings = config.load_control_plane_settings()
     except config.SettingsError as exc:
         raise CatalogError(str(exc)) from exc
-    return await list_workspace_agents(api_key=settings.api_key, server_url=settings.deploy_control_plane_url)
+    return await list_workspace_agents(
+        api_key=settings.api_key, server_url=settings.deploy_control_plane_url, include_shutdown=include_shutdown
+    )
 
 
 async def list_workspace_agents(
-    *, api_key: str, server_url: str, transport: httpx.AsyncBaseTransport | None = None
+    *,
+    api_key: str,
+    server_url: str,
+    transport: httpx.AsyncBaseTransport | None = None,
+    include_shutdown: bool = False,
 ) -> list[AgentResponse]:
-    """Every page of the workspace's own agents, in name order. Built-ins and other kinds are left out."""
+    """Every page of the workspace's own agents, in name order. Built-ins and other kinds are left out.
+
+    With ``include_shutdown``, shut-down agents are included too, flagged with ``shutdown=True``
+    and their ``active_session_count``.
+    """
     agents: list[AgentResponse] = []
     cursor: str | None = None
     async with AgentsClient(base_url=server_url, api_key=api_key, transport=transport) as client:
         while True:
             try:
-                page = await client.list_agents(limit=_PAGE_SIZE, cursor=cursor)
+                page = await client.list_agents(limit=_PAGE_SIZE, cursor=cursor, include_shutdown=include_shutdown)
             except httpx.HTTPStatusError as exc:
                 detail = exc.response.text.strip()
                 message = f"Failed to list agents (HTTP {exc.response.status_code})"

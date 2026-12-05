@@ -29,13 +29,10 @@ fn weekday_index_from_serial(system: DateSystem, serial: i64) -> i64 {
     }
 }
 
-/// Day of year in a standard 365-day (non-leap) year.
-/// Feb 29 dates are clamped to Feb 28 (day 59).
+/// Day of year on a 365-day calendar with February 29 rolled to March 1.
 fn non_leap_day_of_year(month: u32, day: u32) -> i64 {
-    const CUM: [i64; 12] = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
-    const DAYS: [u32; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-    let capped = day.min(DAYS[(month - 1) as usize]);
-    CUM[(month - 1) as usize] + capped as i64
+    const DAYS_BEFORE_MONTH: [i64; 12] = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+    DAYS_BEFORE_MONTH[(month - 1) as usize] + i64::from(day)
 }
 
 fn coerce_to_serial(arg: &ArgumentHandle, system: DateSystem) -> Result<f64, ExcelError> {
@@ -99,10 +96,10 @@ pub struct WeekdayFn;
 /// Variadic: true
 /// Signature: WEEKDAY(arg1: number@scalar, arg2...: number@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=DateTimeSerial,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=NumberLenientText,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for WeekdayFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn family_kernel(&self) -> Option<crate::function::FamilyKernel> {
         Some(crate::function::FamilyKernel::Weekday)
     }
@@ -396,10 +393,10 @@ pub struct DatedifFn;
 /// Variadic: false
 /// Signature: DATEDIF(arg1: number@scalar, arg2: number@scalar, arg3: any@scalar)
 /// Arg schema: arg1{kinds=number,required=true,shape=scalar,by_ref=false,coercion=DateTimeSerial,max=None,repeating=None,default=false}; arg2{kinds=number,required=true,shape=scalar,by_ref=false,coercion=DateTimeSerial,max=None,repeating=None,default=false}; arg3{kinds=any,required=true,shape=scalar,by_ref=false,coercion=None,max=None,repeating=None,default=false}
-/// Caps: PURE
+/// Caps: PURE, ELEMENTWISE
 /// [formualizer-docgen:schema:end]
 impl Function for DatedifFn {
-    func_caps!(PURE);
+    func_caps!(PURE, ELEMENTWISE);
     fn name(&self) -> &'static str {
         "DATEDIF"
     }
@@ -510,8 +507,7 @@ impl Function for DatedifFn {
                 months
             }
             "YD" => {
-                // Days ignoring years: use day-of-year in a non-leap context
-                // to match Excel/LibreOffice behavior (consistent 365-day year)
+                // Compare the month and day on a common 365-day calendar.
                 let start_doy = non_leap_day_of_year(start_date.month(), start_date.day());
                 let end_doy = non_leap_day_of_year(end_date.month(), end_date.day());
                 if end_doy >= start_doy {
@@ -711,6 +707,53 @@ fn collect_holidays(
 
 /// Convert `collect_holidays` errors into a scalar error value while keeping
 /// cancellation as an `Err`.
+/// The date `days` working days after `start` (before it when negative),
+/// where `is_workday` excludes weekends and holidays. A result outside the
+/// date system's range is `#NUM!`; that is decided before stepping when even
+/// `days` calendar days would leave the range, so the walk is never longer
+/// than the range itself.
+fn step_workdays(
+    start: NaiveDate,
+    days: i64,
+    system: DateSystem,
+    ctx: &dyn FunctionContext<'_>,
+    is_workday: impl Fn(&NaiveDate) -> bool,
+) -> Result<NaiveDate, ExcelError> {
+    let forward = days >= 0;
+    let limit = if forward {
+        try_serial_to_date_for(system, formualizer_common::max_excel_serial_for(system))?
+    } else {
+        try_serial_to_date_for(system, 0.0)?
+    };
+    let room = if forward {
+        (limit - start).num_days()
+    } else {
+        (start - limit).num_days()
+    };
+    let mut remaining = days.unsigned_abs();
+    if remaining > u64::try_from(room).unwrap_or(0) {
+        return Err(ExcelError::new_num());
+    }
+    let mut poll = crate::builtins::utils::WorkPoll::new(ctx.cancellation_token());
+    let mut current = start;
+    while remaining > 0 {
+        if current == limit {
+            return Err(ExcelError::new_num());
+        }
+        poll.tick()?;
+        current = if forward {
+            current.succ_opt()
+        } else {
+            current.pred_opt()
+        }
+        .ok_or_else(ExcelError::new_num)?;
+        if is_workday(&current) {
+            remaining -= 1;
+        }
+    }
+    Ok(current)
+}
+
 fn collect_holidays_or_scalar_error(
     args: &[ArgumentHandle],
     arg_start: usize,
@@ -855,11 +898,16 @@ impl Function for NetworkdaysFn {
 
         let mut count = 0i64;
         let mut current = start;
+        let mut poll = crate::builtins::utils::WorkPoll::new(ctx.cancellation_token());
         while current <= end {
+            poll.tick()?;
             if !is_weekend(&current) && holidays.binary_search(&current).is_err() {
                 count += 1;
             }
-            current = current.succ_opt().unwrap_or(current);
+            let Some(next) = current.succ_opt() else {
+                break;
+            };
+            current = next;
         }
 
         Ok(CalcValue::Scalar(LiteralValue::Int(count * sign)))
@@ -949,21 +997,9 @@ impl Function for WorkdayFn {
             Err(err_val) => return Ok(err_val),
         };
 
-        let mut current = start_date;
-        let mut remaining = days.abs();
-        let direction: i64 = if days >= 0 { 1 } else { -1 };
-
-        while remaining > 0 {
-            current = if direction > 0 {
-                current.succ_opt().ok_or_else(ExcelError::new_num)?
-            } else {
-                current.pred_opt().ok_or_else(ExcelError::new_num)?
-            };
-
-            if !is_weekend(&current) && holidays.binary_search(&current).is_err() {
-                remaining -= 1;
-            }
-        }
+        let current = step_workdays(start_date, days, system, ctx, |current| {
+            !is_weekend(current) && holidays.binary_search(current).is_err()
+        })?;
 
         Ok(CalcValue::Scalar(LiteralValue::Number(date_to_serial_for(
             system, &current,
@@ -1089,11 +1125,16 @@ impl Function for NetworkdaysIntlFn {
 
         let mut count = 0i64;
         let mut current = start;
+        let mut poll = crate::builtins::utils::WorkPoll::new(ctx.cancellation_token());
         while current <= end {
+            poll.tick()?;
             if !is_weekend_masked(&current, &mask) && holidays.binary_search(&current).is_err() {
                 count += 1;
             }
-            current = current.succ_opt().unwrap_or(current);
+            let Some(next) = current.succ_opt() else {
+                break;
+            };
+            current = next;
         }
 
         Ok(CalcValue::Scalar(LiteralValue::Int(count * sign)))
@@ -1210,21 +1251,9 @@ impl Function for WorkdayIntlFn {
             Err(err_val) => return Ok(err_val),
         };
 
-        let mut current = start_date;
-        let mut remaining = days.abs();
-        let direction: i64 = if days >= 0 { 1 } else { -1 };
-
-        while remaining > 0 {
-            current = if direction > 0 {
-                current.succ_opt().ok_or_else(ExcelError::new_num)?
-            } else {
-                current.pred_opt().ok_or_else(ExcelError::new_num)?
-            };
-
-            if !is_weekend_masked(&current, &mask) && holidays.binary_search(&current).is_err() {
-                remaining -= 1;
-            }
-        }
+        let current = step_workdays(start_date, days, system, ctx, |current| {
+            !is_weekend_masked(current, &mask) && holidays.binary_search(current).is_err()
+        })?;
 
         Ok(CalcValue::Scalar(LiteralValue::Number(date_to_serial_for(
             system, &current,

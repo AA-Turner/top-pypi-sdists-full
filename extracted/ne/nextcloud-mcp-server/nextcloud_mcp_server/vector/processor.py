@@ -99,12 +99,20 @@ from nextcloud_mcp_server.vector.qdrant_client import (
 )
 from nextcloud_mcp_server.vector.scanner import DocumentTask, _discover_tagged_files
 from nextcloud_mcp_server.vector.sharing_state import (
+    SHARED_TEXT_DOC_TYPES,
+    VERSION_CLAIMED,
     claim_existing_index,
+    claim_shared_version,
     existing_principals,
     file_title_from_path,
     release_document_for_user,
 )
 from nextcloud_mcp_server.vector.spool import download_ceiling, spooled_document
+from nextcloud_mcp_server.vector.text_content import (
+    content_hash,
+    deck_card_location,
+    deck_card_text,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1327,6 +1335,36 @@ async def _index_document_inner(
     image_vector: list[float] | None = None
     image_skip: str | None = None
 
+    # Cross-worker race guard for shared text documents (Deck cards, notes):
+    # two readers' scans can both queue the same card before either task runs.
+    # Whichever runs second finds this version already indexed, records its
+    # reader's access and skips the fetch and the embedding. A task without a
+    # modification time (0) is never claimed here, so it always indexes.
+    if (
+        doc_task.doc_type in SHARED_TEXT_DOC_TYPES
+        and doc_task.modified_at
+        and await claim_shared_version(
+            doc_task.doc_id,
+            doc_task.doc_type,
+            doc_task.user_id,
+            doc_task.modified_at,
+        )
+        == VERSION_CLAIMED
+    ):
+        await delete_placeholder_point(
+            doc_id=doc_task.doc_id,
+            doc_type=doc_task.doc_type,
+            user_id=doc_task.user_id,
+        )
+        logger.info(
+            "%s %s already indexed at this version; claimed for user %s "
+            "without reprocessing (no embedding/usage recorded)",
+            doc_task.doc_type,
+            doc_task.doc_id,
+            doc_task.user_id,
+        )
+        return None
+
     # Fetch document content
     with trace_operation(
         "vector_sync.fetch_content",
@@ -1498,21 +1536,46 @@ async def _index_document_inner(
             assert board is not None
             assert stack is not None
 
-            # Build content from card title and description
-            content_parts = [card.title]
-            if card.description:
-                content_parts.append(card.description)
-            content = "\n\n".join(content_parts)
+            # Build content from card title and description (shared with the
+            # scanner, whose unchanged-text check must hash the same string).
+            content = deck_card_text(card.title, card.description)
             title = card.title
+            location = deck_card_location(board, stack, card)
+            text_hash = content_hash(content)
+
+            # A task queued for a bare lastModified bump (a webhook, or a scan
+            # that raced the one that refreshed it) finds the same text
+            # already embedded: update the location fields and stop here.
+            if (
+                doc_task.modified_at
+                and await claim_shared_version(
+                    doc_task.doc_id,
+                    doc_task.doc_type,
+                    doc_task.user_id,
+                    doc_task.modified_at,
+                    content_hash=text_hash,
+                    refresh=location,
+                )
+                == VERSION_CLAIMED
+            ):
+                await delete_placeholder_point(
+                    doc_id=doc_task.doc_id,
+                    doc_type=doc_task.doc_type,
+                    user_id=doc_task.user_id,
+                )
+                logger.info(
+                    "deck_card %s text unchanged; metadata updated for user %s "
+                    "without reprocessing (no embedding/usage recorded)",
+                    doc_task.doc_id,
+                    doc_task.user_id,
+                )
+                return None
 
             # Store deck-specific metadata
             file_metadata = {
-                "board_id": board.id,
-                "board_title": board.title,
-                "stack_id": stack.id,
-                "stack_title": stack.title,
+                **location,
+                payload_keys.CONTENT_HASH: text_hash,
                 "card_type": card.type,
-                "duedate": (card.duedate.isoformat() if card.duedate else None),
                 "archived": card.archived,
                 "owner": (
                     card.owner.uid if hasattr(card.owner, "uid") else str(card.owner)
@@ -2396,17 +2459,16 @@ async def _index_document_inner(
     _acl_hash = compute_acl_hash([("user", doc_task.user_id)])
 
     # Observed-access ACL principals (computed once per document, not per chunk).
-    # Seed with the indexer (and owner, if distinct). For files — the only type
-    # with cross-user dedup and globally-unique IDs (Nextcloud fileid) — union in
-    # any principals already recorded so re-indexing after a content change
-    # preserves visibility for readers who had previously claimed the file. For
-    # note/news_item/deck_card, IDs are per-user (not globally unique) and point
-    # IDs are user-agnostic, so merging another user's principals on an ID
-    # collision would wrongly cross-surface their content; those types are
-    # seeded with the indexer only.
+    # Seed with the indexer (and owner, if distinct). For the types more than one
+    # user can see — files (Nextcloud fileid), Deck cards on a shared board and
+    # notes in a shared folder (SHARED_TEXT_DOC_TYPES) — union in the principals
+    # already recorded, so re-indexing after a content change keeps the document
+    # visible to every reader who had claimed it. Their ids are instance-global,
+    # so the same id is the same document. News items and mail messages are
+    # per-user rows that no second user can see; they keep the indexer only.
     _prior_principals = (
         await existing_principals(doc_task.doc_id, doc_task.doc_type)
-        if doc_task.doc_type == "file"
+        if doc_task.doc_type == "file" or doc_task.doc_type in SHARED_TEXT_DOC_TYPES
         else []
     )
     _acl_principals = sorted(
@@ -2571,6 +2633,9 @@ async def _index_document_inner(
                 "card_type": file_metadata.get("card_type"),
                 "duedate": file_metadata.get("duedate"),
                 "owner": file_metadata.get("owner"),
+                # Lets the scanner skip a card whose lastModified moved but
+                # whose text did not (see claim_shared_version).
+                payload_keys.CONTENT_HASH: file_metadata.get(payload_keys.CONTENT_HASH),
             }
             if doc_task.doc_type == "deck_card"
             else {}

@@ -50,6 +50,14 @@ def _box_rect(values: Iterable) -> FloatRect:
     return (b[0], b[1], b[2], b[3])
 
 
+def has_acroform(pdf: Pdf) -> bool:
+    """Return True if the open PDF has an interactive form (AcroForm or XFA)."""
+    return (
+        bool(pdf.Root.get_list(NamePath.AcroForm.Fields))
+        or NamePath.AcroForm.XFA in pdf.Root
+    )
+
+
 def simplify_textboxes(
     miner_page: LTPage, textbox_getter: Callable[[LTPage], Iterator[LTTextBox]]
 ) -> Iterator[TextboxInfo]:
@@ -437,13 +445,8 @@ class PdfInfo:
         with Pdf.open(infile, conversion_mode='explicit') as pdf:
             if pdf.is_encrypted:
                 raise EncryptedPdfError()  # Triggered by encryption with empty passwd
-            pscript5_mode = str(pdf.docinfo.get(Name.Creator, "")).startswith(
-                'PScript5'
-            )
             self._miner_state = (
-                PdfMinerState(infile, pscript5_mode)
-                if detailed_analysis
-                else nullcontext()
+                PdfMinerState(infile) if detailed_analysis else nullcontext()
             )
             with self._miner_state as miner_state:
                 self._pages = _pdf_pageinfo_concurrent(
@@ -460,10 +463,7 @@ class PdfInfo:
             self._needs_rendering = pdf.Root.get_bool(
                 Name.NeedsRendering, False, coerce=True
             )
-            self._has_acroform = (
-                bool(pdf.Root.get_list(NamePath.AcroForm.Fields))
-                or NamePath.AcroForm.XFA in pdf.Root
-            )
+            self._has_acroform = has_acroform(pdf)
             self._has_signature = bool(
                 pdf.Root.get_int(NamePath.AcroForm.SigFlags, 0, coerce=True) & 1
             )

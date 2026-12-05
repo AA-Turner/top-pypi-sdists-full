@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: sigfig
-Version: 1.4.0
+Version: 1.4.1
 Summary: Python library for rounding numbers (with expected results)
 Author-email: Michael Busuttil <mike.busuttil@gmail.com>, Travis Valdez <valdezt@gmail.com>
 Maintainer-email: Michael Busuttil <mike.busuttil@gmail.com>

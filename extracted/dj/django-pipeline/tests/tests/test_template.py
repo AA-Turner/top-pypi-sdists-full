@@ -14,9 +14,9 @@ class JinjaTest(TestCase):
         )
 
     def test_no_package(self):
-        template = self.env.from_string("""{% stylesheet "unknow" %}""")
+        template = self.env.from_string("""{% stylesheet "unknown" %}""")
         self.assertEqual("", template.render())
-        template = self.env.from_string("""{% javascript "unknow" %}""")
+        template = self.env.from_string("""{% javascript "unknown" %}""")
         self.assertEqual("", template.render())
 
     def test_package_css(self):
@@ -32,35 +32,35 @@ class JinjaTest(TestCase):
         self.assertEqual(
             """<link href="/static/pipeline/css/first.css" rel="stylesheet" type="text/css" />
 <link href="/static/pipeline/css/second.css" rel="stylesheet" type="text/css" />
-<link href="/static/pipeline/css/urls.css" rel="stylesheet" type="text/css" />""",  # noqa
+<link href="/static/pipeline/css/urls.css" rel="stylesheet" type="text/css" />""",
             template.render(),
         )
 
     def test_package_js(self):
         template = self.env.from_string("""{% javascript "scripts" %}""")
         self.assertEqual(
-            '<script type="text/javascript" src="/static/scripts.js" charset="utf-8"></script>',  # noqa
+            '<script type="text/javascript" src="/static/scripts.js" charset="utf-8"></script>',
             template.render(),
         )
 
     def test_package_js_async(self):
         template = self.env.from_string("""{% javascript "scripts_async" %}""")
         self.assertEqual(
-            '<script async type="text/javascript" src="/static/scripts_async.js" charset="utf-8"></script>',  # noqa
+            '<script async type="text/javascript" src="/static/scripts_async.js" charset="utf-8"></script>',
             template.render(),
         )
 
     def test_package_js_defer(self):
         template = self.env.from_string("""{% javascript "scripts_defer" %}""")
         self.assertEqual(
-            '<script defer type="text/javascript" src="/static/scripts_defer.js" charset="utf-8"></script>',  # noqa
+            '<script defer type="text/javascript" src="/static/scripts_defer.js" charset="utf-8"></script>',
             template.render(),
         )
 
     def test_package_js_async_defer(self):
         template = self.env.from_string("""{% javascript "scripts_async_defer" %}""")
         self.assertEqual(
-            '<script async defer type="text/javascript" src="/static/scripts_async_defer.js" charset="utf-8"></script>',  # noqa
+            '<script async defer type="text/javascript" src="/static/scripts_async_defer.js" charset="utf-8"></script>',
             template.render(),
         )
 
@@ -71,7 +71,7 @@ class DjangoTest(TestCase):
 
     def test_compressed_empty(self):
         rendered = self.render_template(
-            """{% load pipeline %}{% stylesheet "unknow" %}""",
+            """{% load pipeline %}{% stylesheet "unknown" %}""",
         )
         self.assertEqual("", rendered)
 
@@ -80,7 +80,7 @@ class DjangoTest(TestCase):
             """{% load pipeline %}{% stylesheet "screen" %}""",
         )
         self.assertEqual(
-            '<link href="/static/screen.css" rel="stylesheet" type="text/css" media="all" />',  # noqa
+            '<link href="/static/screen.css" rel="stylesheet" type="text/css" media="all" />',
             rendered,
         )
 
@@ -89,7 +89,7 @@ class DjangoTest(TestCase):
             """{% load pipeline %}{% stylesheet "screen_media" %}""",
         )
         self.assertEqual(
-            '<link href="/static/screen_media.css" rel="stylesheet" type="text/css" media="screen and (min-width:500px)" />',  # noqa
+            '<link href="/static/screen_media.css" rel="stylesheet" type="text/css" media="screen and (min-width:500px)" />',
             rendered,
         )
 
@@ -98,7 +98,7 @@ class DjangoTest(TestCase):
             """{% load pipeline %}{% stylesheet "screen_title" %}""",
         )
         self.assertEqual(
-            '<link href="/static/screen_title.css" rel="stylesheet" type="text/css" media="all" title="Default Style" />',  # noqa
+            '<link href="/static/screen_title.css" rel="stylesheet" type="text/css" media="all" title="Default Style" />',
             rendered,
         )
 
@@ -107,7 +107,7 @@ class DjangoTest(TestCase):
             """{% load pipeline %}{% javascript "scripts" %}""",
         )
         self.assertEqual(
-            '<script type="text/javascript" src="/static/scripts.js" charset="utf-8"></script>',  # noqa
+            '<script type="text/javascript" src="/static/scripts.js" charset="utf-8"></script>',
             rendered,
         )
 
@@ -116,7 +116,7 @@ class DjangoTest(TestCase):
             """{% load pipeline %}{% javascript "scripts_async" %}""",
         )
         self.assertEqual(
-            '<script async type="text/javascript" src="/static/scripts_async.js" charset="utf-8"></script>',  # noqa
+            '<script async type="text/javascript" src="/static/scripts_async.js" charset="utf-8"></script>',
             rendered,
         )
 
@@ -125,7 +125,7 @@ class DjangoTest(TestCase):
             """{% load pipeline %}{% javascript "scripts_defer" %}""",
         )
         self.assertEqual(
-            '<script defer type="text/javascript" src="/static/scripts_defer.js" charset="utf-8"></script>',  # noqa
+            '<script defer type="text/javascript" src="/static/scripts_defer.js" charset="utf-8"></script>',
             rendered,
         )
 
@@ -134,6 +134,6 @@ class DjangoTest(TestCase):
             """{% load pipeline %}{% javascript "scripts_async_defer" %}""",
         )
         self.assertEqual(
-            '<script async defer type="text/javascript" src="/static/scripts_async_defer.js" charset="utf-8"></script>',  # noqa
+            '<script async defer type="text/javascript" src="/static/scripts_async_defer.js" charset="utf-8"></script>',
             rendered,
         )

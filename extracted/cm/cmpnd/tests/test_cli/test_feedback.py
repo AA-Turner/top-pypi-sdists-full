@@ -95,13 +95,15 @@ def test_feedback_when_disabled(monkeypatch, capsys):
 
 
 def test_feedback_when_route_unmounted(monkeypatch, capsys):
-    answer = lambda _r: httpx.Response(404, text="404 page not found\n")  # noqa: E731
+    answer = lambda _r: httpx.Response(  # noqa: E731
+        404, json={"error": "Cmpnd has no route at this path.", "error_code": "route_not_found"}
+    )
     with pytest.raises(SystemExit) as exit_:
         _run(["feedback", "--problem", "x"], answer, monkeypatch)
     assert exit_.value.code != 0
     err = capsys.readouterr().err
     assert DISABLED in err
-    assert "page not found" not in err
+    assert "no route" not in err
 
 
 def test_feedback_help_points_to_assessments():

@@ -35,7 +35,7 @@ from surya.table_rec import TableRecPredictor
 
 logger = get_logger()
 
-SURYA_VERSION = "0.24.0"
+SURYA_VERSION = "0.24.1"
 MAX_SIDE = 1600
 MODES = ("full_page", "block_ocr", "layout", "table_rec")
 
@@ -633,7 +633,7 @@ footer{padding:18px 24px;border-top:var(--hairline) solid var(--rule);display:fl
  <div class="brand"><img class="mark" src="data:image/png;base64,__LOGO__" alt="Datalab">Datalab<span class="sep">/</span><span class="prod">Surya 2.5</span></div>
  <span class="ver" id="ver"></span><span class="ver" id="mdl" hidden></span>
  <div class="sp"></div>
- <nav><a href="https://github.com/datalab-to/surya" target="_blank" rel="noopener">GitHub</a><a href="https://documentation.datalab.to" target="_blank" rel="noopener">Docs</a><a class="cta" href="https://www.datalab.to/?utm_source=surya-viewer" target="_blank" rel="noopener">Try Chandra on Datalab</a></nav>
+ <nav><a href="https://github.com/datalab-to/surya" target="_blank" rel="noopener">GitHub</a><a href="https://docs.datalab.to" target="_blank" rel="noopener">Docs</a><a class="cta" href="https://www.datalab.to/?utm_source=surya-viewer" target="_blank" rel="noopener">Try Chandra on Datalab</a></nav>
 </div>
 <div class="wrap">
 <aside>
@@ -767,7 +767,7 @@ function setBanner(state,title,sub,pct,indet){
 function stopTimer(){if(timerId){clearInterval(timerId);timerId=null;}}
 
 fetch('/info').then(r=>r.json()).then(i=>{
- $('#ver').textContent='v'+(i.version||'0.24.0');
+ $('#ver').textContent='v'+(i.version||'0.24.1');
  if(i.model){$('#mdl').textContent=String(i.model);$('#mdl').hidden=false;}
  const d=i.defaults||{};
  setMode(d.mode||'full_page');
@@ -958,7 +958,7 @@ function render(p,beforeEl){
 
 
 @click.command(help="Launch the Surya 2.5 interactive web viewer.")
-@click.version_option(version="0.24.0", prog_name="surya-ocr")
+@click.version_option(version="0.24.1", prog_name="surya-ocr")
 @click.option("--port", type=int, default=8000, help="Port to run the viewer on.")
 @click.option("--host", type=str, default="127.0.0.1", help="Host to bind the viewer to.")
 @click.option(

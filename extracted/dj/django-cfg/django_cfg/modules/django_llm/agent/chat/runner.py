@@ -17,7 +17,9 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from django_cfg.models.django.chat import ChatProviderConfig
+    from django_cfg.modules.django_llm.agent.runtime.bounded_model import BoundedAttempt
 
+from asgiref.sync import sync_to_async
 from pydantic_ai import Agent
 from pydantic_ai.models import Model
 
@@ -70,11 +72,16 @@ def tool_categories(tools: Sequence[Any]) -> dict[str, str]:
     return found
 
 
-def build_model(chain: tuple[str, ...], *, provider: "ChatProviderConfig | None" = None) -> Model:
+def build_model(
+    chain: tuple[str, ...], *, provider: "ChatProviderConfig | None" = None,
+    paid_attempt: "BoundedAttempt | None" = None,
+) -> Model:
     """The real model for a chain of slugs: the first, with the rest as fall-over (API errors and malformed bodies)."""
     from django_cfg.modules.django_llm.agent.runtime.model_builder import build_fallback_model
 
-    return build_fallback_model(chain[0], tuple(chain[1:]), provider=provider)
+    if paid_attempt is None:
+        return build_fallback_model(chain[0], tuple(chain[1:]), provider=provider)
+    return build_fallback_model(chain[0], tuple(chain[1:]), provider=provider, paid_attempt=paid_attempt)
 
 
 async def kind_source(
@@ -88,6 +95,7 @@ async def kind_source(
     pricer: Pricer | None = None,
     price_timeout_s: float = 3.0,
     trace: "Recorder | None" = None,
+    paid_attempt: "BoundedAttempt | None" = None,
 ) -> AsyncIterator[SSEEvent]:
     """Events of one answer, ending in exactly one `DoneEvent` or `ErrorEvent`.
 
@@ -103,6 +111,23 @@ async def kind_source(
     try:
         from pydantic_ai.capabilities import PrepareTools, ProcessHistory
 
+        if paid_attempt is not None:
+            from django_cfg.modules.django_llm.agent.runtime.bounded_model import PaidBoundaryError, validate_paid_kind
+
+            validate_paid_kind(paid_attempt.config, paid_attempt.provider, kind, (paid_attempt.config.rate.model,))
+            if not paid_attempt.owns_model(model) or type(prompt) is not str:
+                raise PaidBoundaryError("Paid chat requires its admitted text-only model.")
+            # Even trusted headless callers must not replay old database
+            # tool results after a collection permission changes.
+            from django.apps import apps
+            if apps.ready and apps.is_installed("django_cfg.apps.tools.knowledge"):
+                from django_cfg.apps.tools.knowledge.service import NativeGroupKnowledgeBinding
+                if type(kind.knowledge) is NativeGroupKnowledgeBinding and any(
+                    item.get("tool_calls") for item in history
+                ):
+                    raise PaidBoundaryError("Database knowledge requires fresh tool reads.")
+
+
         extra: dict[str, Any] = {}
         caps: list[Any] = []
         instructions = kind.build_instructions(deps)
@@ -111,7 +136,10 @@ async def kind_source(
         if kind.knowledge is not None and kind.knowledge is not False:
             from django_cfg.modules.django_llm.agent.chat import knowledge as kb_mod
 
-            kb = kb_mod.runtime(kind.knowledge, deps)
+            kb = await sync_to_async(kb_mod.runtime)(
+                kind.knowledge, deps, question=prompt if isinstance(prompt, str) else None,
+                tool_result_chars=limits.tool_result_chars,
+            )
         if kb is not None:
             clash = sorted({_tool_name(t) for t in tools} & set(kb.tool_names()))
             if clash:
@@ -120,7 +148,11 @@ async def kind_source(
                     f"set knowledge=Knowledge(tool_prefix='library_') (any other prefix) or rename the kind's tool"
                 )
             instructions = f"{instructions}\n\n{kb.prompt}"  # the tree comes after the kind's own text: stable bytes, cache-friendly
+            if paid_attempt is not None:
+                paid_attempt.approve_tools(tools, knowledge_tools=kb.tools)
             tools += kb.tools
+        elif paid_attempt is not None:
+            paid_attempt.approve_tools(tools)
         if limits.tool_calls_soft is not None:
             caps.append(PrepareTools(soft_cap(limits.tool_calls_soft)))
         keep = limits.keep_tool_results
@@ -131,6 +163,9 @@ async def kind_source(
         guard = tool_guard_capability(timeouts=tool_timeouts(tools), default_timeout_s=limits.tool_timeout_s)
         if trace is not None and trace.level > 0:
             declared = {**(kb.trace_tools() if kb is not None else {}), **(kind.trace_tools or {})}
+            if kb is not None and kb.session.precise_citations:
+                declared.update(kb.trace_tools())  # private database reads never log query/path/content
+
             caps[:0] = [lenient_json_args_capability(), TraceCapability(trace, declared, tool_categories(tools)), guard]
         else:
             caps[:0] = [lenient_json_args_capability(), guard]
@@ -144,7 +179,10 @@ async def kind_source(
             deps_type=type(deps),
             instructions=instructions,
             tools=tools,
-            model_settings={**(limits.model_settings or {}), "max_tokens": limits.max_tokens},
+            model_settings={
+                **(limits.model_settings or {}),
+                "max_tokens": min(limits.max_tokens, paid_attempt.config.max_output_tokens) if paid_attempt else limits.max_tokens,
+            },
             **extra,
         )
     except Exception:  # noqa: BLE001 - the stream ends with one `error` frame; the cause goes to the log
@@ -165,7 +203,10 @@ async def kind_source(
         out=out,
         log_prefix=f"chat:{kind.name}",
         wire="widget",
-        limits=RunLimits(request_limit=limits.request_limit, tool_calls_limit=limits.tool_calls_limit),
+        limits=RunLimits(
+            request_limit=min(limits.request_limit, paid_attempt.config.max_requests) if paid_attempt else limits.request_limit,
+            tool_calls_limit=limits.tool_calls_limit,
+        ),
         payload_kinds=kind.payload_kinds,
         phase_for_tool=kind.phase_for_tool,
         emit_reasoning=kind.stream_reasoning,
@@ -181,7 +222,7 @@ async def kind_source(
             if isinstance(event, TextDeltaEvent):
                 said.append(event.delta)
             elif isinstance(event, DoneEvent):
-                if kb is not None and (note := kb.note_for("".join(said))):
+                if kb is not None and (note := await sync_to_async(kb.note_for)("".join(said))):
                     log.warning("chat:%s: answer cites a knowledge file it did not open", kind.name)
                     said.append(note)
                     yield TextDeltaEvent(delta=note)

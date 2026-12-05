@@ -1,6 +1,6 @@
 [project]
 name = "composio-client"
-version = "2.2.0"
+version = "2.4.0"
 description = "The official Python library for the Composio API, generated from the v3.1 OpenAPI spec with hey-api"
 readme = "README.md"
 license = "Apache-2.0"
@@ -32,11 +32,9 @@ packages = ["src/composio_client"]
 
 [dependency-groups]
 dev = [
-  "mypy>=1.13",
   "pytest>=8.3",
   "pytest-asyncio>=0.24",
   "respx>=0.21",
-  "ruff>=0.7",
 ]
 
 [tool.ruff]
@@ -50,19 +48,12 @@ extend-exclude = ["src/composio_client/_generated", "src/composio_client/types"]
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "W"]
 
-[tool.mypy]
-python_version = "3.10"
-strict = true
-# The generated models are alpha hey-api output; type-check the hand-written
-# runtime against them but don't hold the generated file itself to strict mode.
-exclude = ["src/composio_client/_generated/"]
+[tool.ty.environment]
+python-version = "3.10"
+extra-paths = ["../demo/python"]
 
-[[tool.mypy.overrides]]
-# Pull the generated models' types when the runtime imports them, but don't
-# hold hey-api's alpha output to strict mode itself.
-module = "composio_client._generated.*"
-follow_imports = "silent"
-ignore_errors = true
+[tool.ty.src]
+exclude = ["src/composio_client/_generated"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

@@ -135,6 +135,10 @@ class ComputeServer:
             architecture (ComputeServerArchitecture | Unset): s1014 VPS-RANGES r15. The CPU family the machine was built on.
                 An `arm` machine takes only the add-ons proven on Arm (`AddOnOffer.arm_supported_images`).
             panel_message_refusal (ComputePanelMessageRefusal | None | Unset):
+            panel_lsws_offered (bool | Unset): TESTSERVER r3: LiteSpeed Enterprise IS offered on this machine although its
+                Zinn® panel serves sites with OpenLiteSpeed — the panel is built (`panel_state: managed`) and the OpenLiteSpeed
+                -> LiteSpeed Enterprise switch is on for this organisation. False otherwise; the dashboard hides the LiteSpeed
+                add-ons on a panel machine unless this is true.
     """
 
     id: UUID
@@ -187,6 +191,7 @@ class ComputeServer:
     terminated_at: datetime.datetime | None | Unset = UNSET
     architecture: ComputeServerArchitecture | Unset = UNSET
     panel_message_refusal: ComputePanelMessageRefusal | None | Unset = UNSET
+    panel_lsws_offered: bool | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.compute_panel_message_refusal import ComputePanelMessageRefusal  # noqa: PLC0415
@@ -311,6 +316,8 @@ class ComputeServer:
         else:
             panel_message_refusal = self.panel_message_refusal
 
+        panel_lsws_offered = self.panel_lsws_offered
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -364,6 +371,8 @@ class ComputeServer:
             field_dict["architecture"] = architecture
         if panel_message_refusal is not UNSET:
             field_dict["panel_message_refusal"] = panel_message_refusal
+        if panel_lsws_offered is not UNSET:
+            field_dict["panel_lsws_offered"] = panel_lsws_offered
 
         return field_dict
 
@@ -607,6 +616,8 @@ class ComputeServer:
 
         panel_message_refusal = _parse_panel_message_refusal(d.pop("panel_message_refusal", UNSET))
 
+        panel_lsws_offered = d.pop("panel_lsws_offered", UNSET)
+
         compute_server = cls(
             id=id,
             name=name,
@@ -646,6 +657,7 @@ class ComputeServer:
             terminated_at=terminated_at,
             architecture=architecture,
             panel_message_refusal=panel_message_refusal,
+            panel_lsws_offered=panel_lsws_offered,
         )
 
         return compute_server

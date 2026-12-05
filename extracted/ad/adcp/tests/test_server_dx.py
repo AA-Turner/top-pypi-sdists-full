@@ -860,7 +860,10 @@ def test_controller_scenarios_match_packaged_schema():
         if "if" in condition and "scenario" in condition["if"].get("properties", {})
     }
 
-    assert set(SCENARIOS) == documented
+    # reset_state takes no params, so the request schema describes it in the
+    # scenario description rather than an if/then branch (AdCP 3.3.0-beta.4).
+    assert "reset_state" in schema["properties"]["scenario"]["description"]
+    assert set(SCENARIOS) - {"reset_state"} == documented
 
 
 class TestTestControllerError:
@@ -1044,6 +1047,28 @@ class TestHandleTestController:
                 None,
                 {"operation": "advance_time", "target_health": "delayed"},
             ),
+            (
+                "reporting_subscription_probe",
+                {
+                    "operation": "reduce_grant",
+                    "account_id": "acct-1",
+                    "allowed_tasks": ["get_reporting_status", "sync_reporting_receipts"],
+                },
+                None,
+                {"operation": "reduce_grant", "account_id": "acct-1"},
+            ),
+            (
+                "reporting_subscription_probe",
+                {"operation": "set_account_timezone", "account_id": "acct-1", "timezone": "UTC"},
+                None,
+                {"timezone": "UTC"},
+            ),
+            (
+                "reporting_subscription_probe",
+                {"operation": "advance_time", "target_time": "2026-11-01T00:00:00Z"},
+                None,
+                {"target_time": "2026-11-01T00:00:00Z"},
+            ),
         ],
     )
     @pytest.mark.asyncio
@@ -1134,6 +1159,18 @@ class TestHandleTestController:
                 "reporting_core_lifecycle_probe",
                 {"operation": "prepare", "target_health": "delayed"},
             ),
+            ("reporting_subscription_probe", {"operation": "revoke_grant"}),
+            ("reporting_subscription_probe", {"operation": "reduce_grant", "account_id": "a"}),
+            (
+                "reporting_subscription_probe",
+                {"operation": "regrant", "account_id": "a", "allowed_tasks": ["x"]},
+            ),
+            (
+                "reporting_subscription_probe",
+                {"operation": "revoke_grant", "account_id": "a", "timezone": "UTC"},
+            ),
+            ("reporting_subscription_probe", {"operation": "advance_time"}),
+            ("reporting_subscription_probe", {"operation": "publish_adjustment"}),
         ],
     )
     @pytest.mark.asyncio
@@ -1447,7 +1484,8 @@ class TestRegisterTestController:
         from adcp.validation.schema_loader import get_mcp_schema
 
         mcp = MCPServer("test")
-        register_test_controller(mcp, MinimalStore())
+        # The exact schema is the "inline" listing; the default is lean.
+        register_test_controller(mcp, MinimalStore(), schema_mode="inline")
 
         tool = mcp._tool_manager._tools["comply_test_controller"]
         assert tool.parameters == get_mcp_schema("comply_test_controller", "request")
@@ -1626,8 +1664,10 @@ class TestPydanticSchemas:
             assert status_variants[0]["const"] == "completed"
             advertised_statuses = {status_variants[0]["const"], *status_variants[1]["enum"]}
             assert advertised_statuses == media_buy_statuses
+            # The null arm left the published schema with the never-null marker
+            # (#1547), so the property is the enum reference itself.
             media_buy_status = _deref(
-                _PYDANTIC_OUTPUT_SCHEMAS[tool], properties["media_buy_status"]["anyOf"][0]
+                _PYDANTIC_OUTPUT_SCHEMAS[tool], properties["media_buy_status"]
             )
             assert set(media_buy_status["enum"]) == media_buy_statuses
 

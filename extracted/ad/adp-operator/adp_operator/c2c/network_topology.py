@@ -13,6 +13,7 @@ from adp_operator.c2c.node_context import C2CNodeTransport
 
 
 TOPOLOGY_EVENTS: set[str] = set()
+NODE_LIFECYCLE_EVENTS = {"node_online", "node_offline"}
 RECONCILE_INTERVAL = 360
 VIRTUAL_NODE_METADATA = {
     "scope", "owner_instance_id", "via", "entry_instance_id",
@@ -36,6 +37,7 @@ class C2CNetworkTopology:
         self._sync_thread: threading.Thread | None = None
         self._revision = 0
         self._complete = False
+        self._offline_generations: dict[str, int] = {}
 
     def add_listener(self, listener: Callable[[dict], None]) -> None:
         self._listeners.append(listener)
@@ -371,7 +373,112 @@ class C2CNetworkTopology:
         return discovered, stable_networks, discovered_links
 
     def consume(self, envelope: dict) -> bool:
-        return False
+        event = dict(envelope.get("event") or {})
+        event_type = event.get("type")
+        if event_type not in NODE_LIFECYCLE_EVENTS:
+            return False
+
+        instance_id = event.get("instance_id")
+        generation = event.get("generation")
+        if (
+            not isinstance(instance_id, str)
+            or not instance_id
+            or not isinstance(generation, int)
+        ):
+            return True
+
+        removed = set()
+        with self.lock:
+            if event_type == "node_online":
+                offline_generation = self._offline_generations.get(
+                    instance_id
+                )
+                if (
+                    offline_generation is not None
+                    and generation <= offline_generation
+                ):
+                    return True
+                previous = self.nodes.get(instance_id) or {}
+                previous_lifecycle_generation = previous.get(
+                    "_lifecycle_generation"
+                )
+                previous_generation = (
+                    previous_lifecycle_generation
+                    if isinstance(previous_lifecycle_generation, int)
+                    else -1
+                )
+                if generation < previous_generation:
+                    return True
+                self._offline_generations.pop(instance_id, None)
+                node = {
+                    key: value for key, value in previous.items()
+                    if key not in VIRTUAL_NODE_METADATA
+                }
+                node.update({
+                    key: value
+                    for key, value in (event.get("node") or {}).items()
+                    if key not in VIRTUAL_NODE_METADATA
+                })
+                node.update({
+                    "node_id": event.get("node_id") or node.get("node_id"),
+                    "instance_id": instance_id,
+                    "status": "online",
+                    "_lifecycle_generation": generation,
+                })
+                if "observer_instances" not in node and isinstance(
+                    event.get("observers"), list
+                ):
+                    node["observer_instances"] = list(event["observers"])
+                self.nodes[instance_id] = node
+                self._physical_instances.add(instance_id)
+            else:
+                previous = self.nodes.pop(instance_id, None)
+                previous_lifecycle_generation = (previous or {}).get(
+                    "_lifecycle_generation"
+                )
+                previous_generation = (
+                    previous_lifecycle_generation
+                    if isinstance(previous_lifecycle_generation, int)
+                    else -1
+                )
+                if (
+                    event.get("reason") != "graceful_leave"
+                    and generation < previous_generation
+                ):
+                    if previous is not None:
+                        self.nodes[instance_id] = previous
+                    return True
+                self._offline_generations[instance_id] = max(
+                    generation,
+                    previous_generation,
+                    self._offline_generations.get(instance_id, -1),
+                )
+                self._physical_instances.discard(instance_id)
+                for link_key in tuple(self.virtual_links):
+                    if instance_id in link_key:
+                        self.virtual_links.pop(link_key, None)
+                stale_identifiers = {
+                    instance_id,
+                    event.get("node_id"),
+                    (previous or {}).get("node_id"),
+                } - {None}
+                for node in self.nodes.values():
+                    for field in (
+                        "observer_instances", "tcp_neighbors", "neighbors",
+                        "bridge_neighbors",
+                    ):
+                        values = node.get(field)
+                        if isinstance(values, list):
+                            node[field] = [
+                                value for value in values
+                                if value not in stale_identifiers
+                            ]
+                removed.add(instance_id)
+            self._relabel_locked(set(self.nodes))
+            self._complete = False
+
+        self._notify("topology_reconciled", {}, removed)
+        return True
 
     def snapshot(self, reachable_only: bool = False) -> list[dict]:
         with self.lock:

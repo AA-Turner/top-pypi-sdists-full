@@ -1,4 +1,4 @@
-//! `xpd enhance`: durable coordinator over `harden`, `discover`, `untangle`, and `optimize`.
+//! `xpd enhance`: durable coordinator over `untangle`, `harden`, `discover`, and `optimize`.
 //!
 //! Without a subcommand, `xpd enhance [paths]` surveys all four improvement workflows in parallel,
 //! reads any existing recorded ledger debt, and recommends which tracks merit work while letting
@@ -14,12 +14,12 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::rusqlite_provider::RusqliteProvider;
 use anyhow::{Context, Result, ensure};
 use clap::{Subcommand, ValueEnum};
-use duroxide::providers::sqlite::SqliteProvider;
 use duroxide::runtime::Runtime;
 use duroxide::runtime::registry::{ActivityRegistry, OrchestrationRegistry};
-use duroxide::{Client, OrchestrationContext, OrchestrationStatus};
+use duroxide::{Client, OrchestrationContext};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -44,16 +44,16 @@ const WAIT_TIMEOUT: Duration = Duration::from_secs(3600);
 )]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum Track {
+    Untangle,
     Harden,
     Discover,
-    Untangle,
     Optimize,
 }
 
 impl Track {
     /// All four enhancement tracks in recommended default review order.
     pub(crate) const ALL: &'static [Self] =
-        &[Self::Harden, Self::Discover, Self::Untangle, Self::Optimize];
+        &[Self::Untangle, Self::Harden, Self::Discover, Self::Optimize];
 
     /// Underlying registered ledger workflow for this track.
     pub(crate) const fn workflow(self) -> WorkflowId {
@@ -107,17 +107,16 @@ impl Track {
 
 Rule interactions:
   Change                                 Can trigger
-  mixed-responsibilities                 single-use-module, orphaned-module, reexport-hop
   copy, near-copy, look-alike            volatile-import, constant-parameter,
-                                         one-caller-parameter, pass-through
-  one-value-branch or inlining a helper  python/function-too-large, python/module-too-large,
+                                         one-caller-parameter
+  inlining a helper                      python/function-too-large, python/module-too-large,
                                          python/multi-line-call-argument
   loop-invariant-call, matrix-reduced    default-argument or untangle structural findings"
 )]
 pub(crate) struct EnhanceArgs {
     #[command(subcommand)]
     command: Option<EnhanceCommand>,
-    /// Files or directories to triage across harden, discover, untangle, and optimize.
+    /// Files or directories to triage across untangle, harden, discover, and optimize.
     #[arg(default_value = ".")]
     paths: Vec<PathBuf>,
     /// Output format. Default: text on a terminal, json otherwise.
@@ -133,7 +132,7 @@ enum EnhanceCommand {
         /// Files or directories to survey across the enhancement tracks.
         #[arg(default_value = ".")]
         paths: Vec<PathBuf>,
-        /// Explicitly choose a subset of tracks (comma-separated: harden,discover,untangle,optimize).
+        /// Explicitly choose a subset of tracks (comma-separated: untangle,harden,discover,optimize).
         #[arg(long, value_enum, value_delimiter = ',', conflicts_with = "all")]
         workflows: Vec<Track>,
         /// Select all four enhancement tracks regardless of static finding counts.
@@ -147,7 +146,7 @@ enum EnhanceCommand {
     Select {
         /// The run UUID returned by `xpd enhance start`.
         run: Uuid,
-        /// Tracks to run (comma-separated: harden,discover,untangle,optimize).
+        /// Tracks to run (comma-separated: untangle,harden,discover,optimize).
         #[arg(long, value_enum, value_delimiter = ',', conflicts_with = "all")]
         workflows: Vec<Track>,
         /// Select all four enhancement tracks.
@@ -205,6 +204,9 @@ pub(crate) struct TrackSignal {
     pub(crate) command: String,
     pub(crate) purpose: String,
     pub(crate) findings: usize,
+    /// The findings of kinds that do not block, which no run or audit counts.
+    #[serde(default)]
+    pub(crate) advice: usize,
     pub(crate) checklist_items: usize,
     pub(crate) by_kind: BTreeMap<String, usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -224,14 +226,7 @@ pub(crate) struct TriageReport {
 }
 
 /// Progress status of one selected track inside a durable enhance run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum TrackStatus {
-    Pending,
-    Active,
-    Completed,
-    Skipped,
-}
+type TrackStatus = durable::QueueWireStatus;
 
 /// One selected track tracked by the durable `xpd enhance` run.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -350,6 +345,7 @@ pub(crate) fn scan_tracks(root: &Path, paths: &[PathBuf]) -> Result<TriageReport
             .cmp(&left.recommended)
             .then_with(|| right.open_fixes.cmp(&left.open_fixes))
             .then_with(|| right.findings.cmp(&left.findings))
+            .then_with(|| right.advice.cmp(&left.advice))
             .then_with(|| left.track.cmp(&right.track))
     });
 
@@ -814,13 +810,19 @@ fn build_signal(track: Track, survey: &AuditSurvey, debt: Option<&RecordedDebt>)
     let open_fixes = debt.map_or(0, |entry| entry.open_fixes);
     let ledger_status = debt.map(|entry| entry.status.clone());
     let has_running_ledger = ledger_status.as_deref() == Some("running");
-    let recommended = findings > 0 || open_fixes > 0 || has_running_ledger;
+    let advice = survey.advice.len();
+    let recommended = findings > 0 || advice > 0 || open_fixes > 0 || has_running_ledger;
     let reason = if has_running_ledger {
         format!(
             "active recorded ledger ({open_fixes} open fixes, {findings} current static findings)"
         )
     } else if findings > 0 {
         format!("{findings} static findings across {}", track.purpose())
+    } else if advice > 0 {
+        format!(
+            "{advice} advice findings, which no run has to clear, across {}",
+            track.purpose()
+        )
     } else {
         format!(
             "0 static findings; optional for manual checklist review of {}",
@@ -828,7 +830,7 @@ fn build_signal(track: Track, survey: &AuditSurvey, debt: Option<&RecordedDebt>)
         )
     };
     let mut by_kind = BTreeMap::new();
-    for finding in &survey.findings {
+    for finding in survey.findings.iter().chain(&survey.advice) {
         *by_kind.entry(finding.kind.clone()).or_insert(0) += 1;
     }
     TrackSignal {
@@ -836,6 +838,7 @@ fn build_signal(track: Track, survey: &AuditSurvey, debt: Option<&RecordedDebt>)
         command: track.command().to_owned(),
         purpose: track.purpose().to_owned(),
         findings,
+        advice,
         checklist_items: survey.checklist_items,
         by_kind,
         ledger_status,
@@ -902,7 +905,27 @@ fn compute_next_command(state: &EnhanceRun) -> Option<String> {
             .selected
             .iter()
             .find(|item| item.status == TrackStatus::Active)
-            .map(|item| format!("{} start {paths}", item.command)),
+            .map(|item| {
+                let is_empty = state
+                    .signals
+                    .iter()
+                    .find(|signal| signal.track == item.track)
+                    .is_some_and(|signal| {
+                        signal.findings == 0
+                            && signal.advice == 0
+                            && signal.open_fixes == 0
+                            && signal.ledger_status.as_deref() != Some("running")
+                    });
+                if is_empty {
+                    format!(
+                        "xpd enhance advance {} --track {} --skip --note \"no findings\"",
+                        state.run,
+                        item.track.as_str()
+                    )
+                } else {
+                    format!("{} start {paths}", item.command)
+                }
+            }),
         EnhanceStage::Scanning | EnhanceStage::Complete | EnhanceStage::Error => None,
     }
 }
@@ -918,7 +941,7 @@ async fn orchestrate(ctx: OrchestrationContext, start: StartInput) -> Result<Enh
         next_command: None,
         error: None,
     };
-    ctx.set_custom_status(serde_json::to_string(&state).map_err(|err| err.to_string())?);
+    durable::publish_workflow_state(&ctx, &state)?;
 
     let report: TriageReport = match ctx
         .schedule_activity_typed::<_, TriageReport>(ACT_SCAN, &start.paths)
@@ -985,42 +1008,57 @@ async fn apply_decision(
                 "cannot advance before selecting tracks with `xpd enhance select`"
             );
             let target_idx = match track {
-                Some(wanted) => state
-                    .selected
-                    .iter()
-                    .position(|item| item.track == wanted)
-                    .with_context(|| {
-                        format!("track `{}` is not selected in this run", wanted.as_str())
-                    })?,
-                None => state
-                    .selected
-                    .iter()
-                    .position(|item| item.status == TrackStatus::Active)
-                    .context("no active track left to advance")?,
+                Some(wanted) => Some(
+                    state
+                        .selected
+                        .iter()
+                        .position(|item| item.track == wanted)
+                        .with_context(|| {
+                            format!("track `{}` is not selected in this run", wanted.as_str())
+                        })?,
+                ),
+                None => None,
             };
-            state.selected[target_idx].status = if skip {
-                TrackStatus::Skipped
-            } else {
-                TrackStatus::Completed
-            };
-            if note.is_some() {
-                state.selected[target_idx].note = note;
-            }
             refresh_signals(ctx, state).await?;
-            if let Some(next_idx) = state
-                .selected
-                .iter()
-                .position(|item| item.status == TrackStatus::Pending)
-            {
-                state.selected[next_idx].status = TrackStatus::Active;
-                state.stage = EnhanceStage::Active;
-            } else if state
-                .selected
-                .iter()
-                .all(|item| matches!(item.status, TrackStatus::Completed | TrackStatus::Skipped))
-            {
-                state.stage = EnhanceStage::Complete;
+            let mut queue = durable::TrackQueue::from_wire(
+                std::mem::take(&mut state.selected)
+                    .into_iter()
+                    .map(|item| {
+                        let status = item.status;
+                        (item, status)
+                    })
+                    .collect(),
+            );
+            let outcome = if skip {
+                durable::QueueOutcome::Skipped
+            } else {
+                durable::QueueOutcome::Completed
+            };
+            let result = queue.advance(target_idx, outcome, |settled| {
+                ensure!(
+                    skip || settled.ledger_status.as_deref() != Some("running"),
+                    "the recorded `{}` ledger is still running; finish it with `{} finish`, or pass --skip with --note",
+                    settled.track.as_str(),
+                    settled.command
+                );
+                Ok(())
+            });
+            state.selected = queue
+                .into_wire()
+                .into_iter()
+                .map(|(mut item, status)| {
+                    item.status = status;
+                    item
+                })
+                .collect();
+            let (settled_idx, next_stage) = result?;
+            if note.is_some() {
+                state.selected[settled_idx].note = note;
             }
+            state.stage = match next_stage {
+                durable::QueueStage::Active => EnhanceStage::Active,
+                durable::QueueStage::Complete => EnhanceStage::Complete,
+            };
         }
         Decision::Resume => {
             refresh_signals(ctx, state).await?;
@@ -1092,29 +1130,25 @@ fn run_workflow(command: EnhanceCommand, default_format: Format) -> Result<ExitC
     })
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum StoreMode {
-    Create,
-    Existing,
-}
-
 async fn execute(command: EnhanceCommand, root: PathBuf, run_id: &str) -> Result<EnhanceRun> {
     let mode = if matches!(command, EnhanceCommand::Start { .. }) {
-        StoreMode::Create
+        durable::LocalStoreMode::Create
     } else {
-        StoreMode::Existing
+        durable::LocalStoreMode::Existing
     };
-    let db = store_path(&root, run_id, mode)?;
-    let sqlite_mode = match mode {
-        StoreMode::Create => "rwc",
-        StoreMode::Existing => "rw",
-    };
-    let url = format!("sqlite:{}?mode={sqlite_mode}", db.display());
-    let provider = Arc::new(SqliteProvider::new(&url, None).await?);
-    let client = Client::new(Arc::<SqliteProvider>::clone(&provider));
+    let (_, provider, client) = durable::open_local_workflow_store(
+        &root,
+        "xpd/enhance",
+        run_id,
+        mode,
+        "enhance",
+        "enhance run",
+    )
+    .await?;
 
     if matches!(command, EnhanceCommand::Status { .. }) {
-        return read_state(client.get_orchestration_status(run_id).await?)?
+        return durable::read_mirrored_workflow_state(&client, run_id, None, "enhance")
+            .await?
             .with_context(|| format!("enhance run {run_id} has no saved state"));
     }
 
@@ -1189,13 +1223,8 @@ async fn wait_for_receipt(client: &Client, run_id: &str, receipt: &str) -> Resul
     .await
 }
 
-async fn start_worker(provider: Arc<SqliteProvider>, root: Arc<Path>) -> Arc<Runtime> {
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into()),
-        )
-        .with_writer(std::io::stderr)
-        .try_init();
+async fn start_worker(provider: Arc<RusqliteProvider>, root: Arc<Path>) -> Arc<Runtime> {
+    durable::init_workflow_tracing("warn");
     let scan_root = Arc::clone(&root);
     let activities = ActivityRegistry::builder()
         .register_typed(ACT_SCAN, move |_, paths: Vec<String>| {
@@ -1213,25 +1242,6 @@ async fn start_worker(provider: Arc<SqliteProvider>, root: Arc<Path>) -> Arc<Run
         .register_typed(ORCHESTRATION, orchestrate)
         .build();
     Runtime::start_with_store(provider, activities, orchestrations).await
-}
-
-fn read_state(status: OrchestrationStatus) -> Result<Option<EnhanceRun>> {
-    durable::read_workflow_state(status, "enhance")
-}
-
-fn store_path(root: &Path, run: &str, mode: StoreMode) -> Result<PathBuf> {
-    let store_mode = match mode {
-        StoreMode::Create => durable::LocalStoreMode::Create,
-        StoreMode::Existing => durable::LocalStoreMode::Existing,
-    };
-    durable::local_run_store_path(
-        root,
-        "xpd/enhance",
-        run,
-        store_mode,
-        "enhance",
-        "enhance run",
-    )
 }
 
 fn print_triage(report: &TriageReport, format: Format) -> Result<()> {
@@ -1316,9 +1326,10 @@ fn print_run(state: &EnhanceRun, format: Format) -> Result<()> {
                         "optional"
                     };
                     println!(
-                        "  [{tag}] {:<8} {} findings ({})",
+                        "  [{tag}] {:<8} {} findings, {} advice ({})",
                         signal.track.as_str(),
                         signal.findings,
+                        signal.advice,
                         signal.command
                     );
                 }

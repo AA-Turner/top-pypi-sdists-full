@@ -8,16 +8,8 @@ from time import perf_counter
 
 import agate
 from dbt.adapters.base.relation import BaseRelation, RelationType
-from sqlglot import exp, parse_one
-from sqlglot.errors import SqlglotError
-
-try:
-    from dbt.adapters.contracts.connection import AdapterResponse
-    from dbt.artifacts.resources.v1.components import DeferRelation
-except ImportError:
-    from dbt.contracts.connection import AdapterResponse  # type: ignore
-    from dbt.contracts.graph.nodes import DeferRelation  # type: ignore[no-redef]
-
+from dbt.adapters.contracts.connection import AdapterResponse
+from dbt.artifacts.resources.v1.components import DeferRelation
 from dbt.config.runtime import RuntimeConfig
 from dbt.contracts.graph.manifest import Manifest
 from dbt.contracts.graph.nodes import (
@@ -30,12 +22,7 @@ from dbt.contracts.graph.nodes import (
     SnapshotNode,
 )
 from dbt.contracts.results import RunResult, RunStatus
-
-try:
-    from dbt_common.clients import agate_helper
-except ImportError:
-    from dbt.clients import agate_helper  # type: ignore
-
+from dbt_common.clients import agate_helper
 from query_cache_common.constants import NO_OP_STATUS, SUPPORTED_DIALECT_TIME_TRAVEL_DEFAULTS
 from query_cache_common.models import shared_models
 from query_cache_common.models.services import (
@@ -43,6 +30,8 @@ from query_cache_common.models.services import (
     execution_service_models,
     sql_service_models,
 )
+from sqlglot import exp, parse_one
+from sqlglot.errors import SqlglotError
 
 from dbt_state import events
 from dbt_state._typing import MODEL_OR_SNAPSHOT_OR_TEST_NODE

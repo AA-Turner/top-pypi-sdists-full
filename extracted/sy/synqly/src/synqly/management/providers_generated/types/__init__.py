@@ -9,6 +9,26 @@ if typing.TYPE_CHECKING:
     from .abuse_ipdb_credential import AbuseIpdbCredential, AbuseIpdbCredential_Token, AbuseIpdbCredential_TokenId
     from .amazon_security_lake_custom_log_sources_config import AmazonSecurityLakeCustomLogSourcesConfig
     from .amazon_security_lake_ocsf_event_classes import AmazonSecurityLakeOcsfEventClasses
+    from .anthropic_admin_credential import (
+        AnthropicAdminCredential,
+        AnthropicAdminCredential_Token,
+        AnthropicAdminCredential_TokenId,
+    )
+    from .anthropic_compliance_credential import (
+        AnthropicComplianceCredential,
+        AnthropicComplianceCredential_Token,
+        AnthropicComplianceCredential_TokenId,
+    )
+    from .anthropic_enterprise_credential import (
+        AnthropicEnterpriseCredential,
+        AnthropicEnterpriseCredential_Token,
+        AnthropicEnterpriseCredential_TokenId,
+    )
+    from .anthropic_enterprise_groups_credential import (
+        AnthropicEnterpriseGroupsCredential,
+        AnthropicEnterpriseGroupsCredential_Token,
+        AnthropicEnterpriseGroupsCredential_TokenId,
+    )
     from .api_config import ApiConfig
     from .api_region import ApiRegion
     from .app_sec_service_now import AppSecServiceNow
@@ -31,6 +51,7 @@ if typing.TYPE_CHECKING:
         ArmisCredential_Token,
         ArmisCredential_TokenId,
     )
+    from .artemis_api_credential import ArtemisApiCredential, ArtemisApiCredential_Token, ArtemisApiCredential_TokenId
     from .ashby_credential import AshbyCredential, AshbyCredential_Token, AshbyCredential_TokenId
     from .assets_armis_centrix import AssetsArmisCentrix
     from .assets_armis_centrix_mock import AssetsArmisCentrixMock
@@ -115,6 +136,7 @@ if typing.TYPE_CHECKING:
     )
     from .bmc_helix_credential import BmcHelixCredential, BmcHelixCredential_Basic, BmcHelixCredential_BasicId
     from .channel_join_behavior import ChannelJoinBehavior
+    from .chat_anthropic_claude import ChatAnthropicClaude
     from .chat_microsoft_copilot import ChatMicrosoftCopilot
     from .chat_microsoft_teams import ChatMicrosoftTeams
     from .chat_open_ai_chat_gpt import ChatOpenAiChatGpt
@@ -320,6 +342,8 @@ if typing.TYPE_CHECKING:
     )
     from .http_request_body_format import HttpRequestBodyFormat
     from .huntress_credential import HuntressCredential, HuntressCredential_Basic, HuntressCredential_BasicId
+    from .identity_anthropic_claude import IdentityAnthropicClaude
+    from .identity_anthropic_platform import IdentityAnthropicPlatform
     from .identity_ashby import IdentityAshby
     from .identity_aws_iam import IdentityAwsIam
     from .identity_crowd_strike import IdentityCrowdStrike
@@ -491,6 +515,7 @@ if typing.TYPE_CHECKING:
         ProviderConfig_AssetsTaniumCloudMock,
         ProviderConfig_AssetsTenableCloud,
         ProviderConfig_AssetsTenableCloudMock,
+        ProviderConfig_ChatAnthropicClaude,
         ProviderConfig_ChatMicrosoftCopilot,
         ProviderConfig_ChatMicrosoftTeams,
         ProviderConfig_ChatOpenaiChatgpt,
@@ -537,6 +562,8 @@ if typing.TYPE_CHECKING:
         ProviderConfig_EndpointmanagementNinjaone,
         ProviderConfig_GrcDrata,
         ProviderConfig_GrcSecureframe,
+        ProviderConfig_IdentityAnthropicClaude,
+        ProviderConfig_IdentityAnthropicPlatform,
         ProviderConfig_IdentityAshby,
         ProviderConfig_IdentityAwsIam,
         ProviderConfig_IdentityCrowdstrike,
@@ -567,12 +594,15 @@ if typing.TYPE_CHECKING:
         ProviderConfig_NotificationsSlackWebhook,
         ProviderConfig_NotificationsTeams,
         ProviderConfig_SecurityawarenessKnowbe4,
+        ProviderConfig_SecurityawarenessMimecastCloudGateway,
         ProviderConfig_SiemAmazonSecurityLake,
+        ProviderConfig_SiemArtemis,
         ProviderConfig_SiemCrowdstrike,
         ProviderConfig_SiemDatadog,
         ProviderConfig_SiemElasticsearch,
         ProviderConfig_SiemGoogleChronicle,
         ProviderConfig_SiemGoogleSecurityOperations,
+        ProviderConfig_SiemHuntress,
         ProviderConfig_SiemMockSiem,
         ProviderConfig_SiemOpensearch,
         ProviderConfig_SiemPanther,
@@ -672,6 +702,7 @@ if typing.TYPE_CHECKING:
     )
     from .secureframe_region import SecureframeRegion
     from .security_awareness_know_be_4 import SecurityAwarenessKnowBe4
+    from .security_awareness_mimecast_cloud_gateway import SecurityAwarenessMimecastCloudGateway
     from .sentinel_credential import (
         SentinelCredential,
         SentinelCredential_OAuthClient,
@@ -698,11 +729,13 @@ if typing.TYPE_CHECKING:
     )
     from .sevco_credential import SevcoCredential, SevcoCredential_Token, SevcoCredential_TokenId
     from .siem_amazon_security_lake import SiemAmazonSecurityLake
+    from .siem_artemis import SiemArtemis
     from .siem_crowdstrike import SiemCrowdstrike
     from .siem_datadog import SiemDatadog
     from .siem_elasticsearch import SiemElasticsearch
     from .siem_google_chronicle import SiemGoogleChronicle
     from .siem_google_security_operations import SiemGoogleSecurityOperations
+    from .siem_huntress import SiemHuntress
     from .siem_mock import SiemMock
     from .siem_open_search import SiemOpenSearch
     from .siem_panther import SiemPanther
@@ -898,6 +931,18 @@ _dynamic_imports: typing.Dict[str, str] = {
     "AbuseIpdbCredential_TokenId": ".abuse_ipdb_credential",
     "AmazonSecurityLakeCustomLogSourcesConfig": ".amazon_security_lake_custom_log_sources_config",
     "AmazonSecurityLakeOcsfEventClasses": ".amazon_security_lake_ocsf_event_classes",
+    "AnthropicAdminCredential": ".anthropic_admin_credential",
+    "AnthropicAdminCredential_Token": ".anthropic_admin_credential",
+    "AnthropicAdminCredential_TokenId": ".anthropic_admin_credential",
+    "AnthropicComplianceCredential": ".anthropic_compliance_credential",
+    "AnthropicComplianceCredential_Token": ".anthropic_compliance_credential",
+    "AnthropicComplianceCredential_TokenId": ".anthropic_compliance_credential",
+    "AnthropicEnterpriseCredential": ".anthropic_enterprise_credential",
+    "AnthropicEnterpriseCredential_Token": ".anthropic_enterprise_credential",
+    "AnthropicEnterpriseCredential_TokenId": ".anthropic_enterprise_credential",
+    "AnthropicEnterpriseGroupsCredential": ".anthropic_enterprise_groups_credential",
+    "AnthropicEnterpriseGroupsCredential_Token": ".anthropic_enterprise_groups_credential",
+    "AnthropicEnterpriseGroupsCredential_TokenId": ".anthropic_enterprise_groups_credential",
     "ApiConfig": ".api_config",
     "ApiRegion": ".api_region",
     "AppSecServiceNow": ".app_sec_service_now",
@@ -918,6 +963,9 @@ _dynamic_imports: typing.Dict[str, str] = {
     "ArmisCredential_OAuthClientId": ".armis_credential",
     "ArmisCredential_Token": ".armis_credential",
     "ArmisCredential_TokenId": ".armis_credential",
+    "ArtemisApiCredential": ".artemis_api_credential",
+    "ArtemisApiCredential_Token": ".artemis_api_credential",
+    "ArtemisApiCredential_TokenId": ".artemis_api_credential",
     "AshbyCredential": ".ashby_credential",
     "AshbyCredential_Token": ".ashby_credential",
     "AshbyCredential_TokenId": ".ashby_credential",
@@ -996,6 +1044,7 @@ _dynamic_imports: typing.Dict[str, str] = {
     "BmcHelixCredential_Basic": ".bmc_helix_credential",
     "BmcHelixCredential_BasicId": ".bmc_helix_credential",
     "ChannelJoinBehavior": ".channel_join_behavior",
+    "ChatAnthropicClaude": ".chat_anthropic_claude",
     "ChatMicrosoftCopilot": ".chat_microsoft_copilot",
     "ChatMicrosoftTeams": ".chat_microsoft_teams",
     "ChatOpenAiChatGpt": ".chat_open_ai_chat_gpt",
@@ -1184,6 +1233,8 @@ _dynamic_imports: typing.Dict[str, str] = {
     "HuntressCredential": ".huntress_credential",
     "HuntressCredential_Basic": ".huntress_credential",
     "HuntressCredential_BasicId": ".huntress_credential",
+    "IdentityAnthropicClaude": ".identity_anthropic_claude",
+    "IdentityAnthropicPlatform": ".identity_anthropic_platform",
     "IdentityAshby": ".identity_ashby",
     "IdentityAwsIam": ".identity_aws_iam",
     "IdentityCrowdStrike": ".identity_crowd_strike",
@@ -1363,6 +1414,7 @@ _dynamic_imports: typing.Dict[str, str] = {
     "ProviderConfig_AssetsTaniumCloudMock": ".provider_config",
     "ProviderConfig_AssetsTenableCloud": ".provider_config",
     "ProviderConfig_AssetsTenableCloudMock": ".provider_config",
+    "ProviderConfig_ChatAnthropicClaude": ".provider_config",
     "ProviderConfig_ChatMicrosoftCopilot": ".provider_config",
     "ProviderConfig_ChatMicrosoftTeams": ".provider_config",
     "ProviderConfig_ChatOpenaiChatgpt": ".provider_config",
@@ -1409,6 +1461,8 @@ _dynamic_imports: typing.Dict[str, str] = {
     "ProviderConfig_EndpointmanagementNinjaone": ".provider_config",
     "ProviderConfig_GrcDrata": ".provider_config",
     "ProviderConfig_GrcSecureframe": ".provider_config",
+    "ProviderConfig_IdentityAnthropicClaude": ".provider_config",
+    "ProviderConfig_IdentityAnthropicPlatform": ".provider_config",
     "ProviderConfig_IdentityAshby": ".provider_config",
     "ProviderConfig_IdentityAwsIam": ".provider_config",
     "ProviderConfig_IdentityCrowdstrike": ".provider_config",
@@ -1439,12 +1493,15 @@ _dynamic_imports: typing.Dict[str, str] = {
     "ProviderConfig_NotificationsSlackWebhook": ".provider_config",
     "ProviderConfig_NotificationsTeams": ".provider_config",
     "ProviderConfig_SecurityawarenessKnowbe4": ".provider_config",
+    "ProviderConfig_SecurityawarenessMimecastCloudGateway": ".provider_config",
     "ProviderConfig_SiemAmazonSecurityLake": ".provider_config",
+    "ProviderConfig_SiemArtemis": ".provider_config",
     "ProviderConfig_SiemCrowdstrike": ".provider_config",
     "ProviderConfig_SiemDatadog": ".provider_config",
     "ProviderConfig_SiemElasticsearch": ".provider_config",
     "ProviderConfig_SiemGoogleChronicle": ".provider_config",
     "ProviderConfig_SiemGoogleSecurityOperations": ".provider_config",
+    "ProviderConfig_SiemHuntress": ".provider_config",
     "ProviderConfig_SiemMockSiem": ".provider_config",
     "ProviderConfig_SiemOpensearch": ".provider_config",
     "ProviderConfig_SiemPanther": ".provider_config",
@@ -1538,6 +1595,7 @@ _dynamic_imports: typing.Dict[str, str] = {
     "SecureframeCredential_BasicId": ".secureframe_credential",
     "SecureframeRegion": ".secureframe_region",
     "SecurityAwarenessKnowBe4": ".security_awareness_know_be_4",
+    "SecurityAwarenessMimecastCloudGateway": ".security_awareness_mimecast_cloud_gateway",
     "SentinelCredential": ".sentinel_credential",
     "SentinelCredential_OAuthClient": ".sentinel_credential",
     "SentinelCredential_OAuthClientId": ".sentinel_credential",
@@ -1558,11 +1616,13 @@ _dynamic_imports: typing.Dict[str, str] = {
     "SevcoCredential_Token": ".sevco_credential",
     "SevcoCredential_TokenId": ".sevco_credential",
     "SiemAmazonSecurityLake": ".siem_amazon_security_lake",
+    "SiemArtemis": ".siem_artemis",
     "SiemCrowdstrike": ".siem_crowdstrike",
     "SiemDatadog": ".siem_datadog",
     "SiemElasticsearch": ".siem_elasticsearch",
     "SiemGoogleChronicle": ".siem_google_chronicle",
     "SiemGoogleSecurityOperations": ".siem_google_security_operations",
+    "SiemHuntress": ".siem_huntress",
     "SiemMock": ".siem_mock",
     "SiemOpenSearch": ".siem_open_search",
     "SiemPanther": ".siem_panther",
@@ -1792,6 +1852,18 @@ __all__ = [
     "AbuseIpdbCredential_TokenId",
     "AmazonSecurityLakeCustomLogSourcesConfig",
     "AmazonSecurityLakeOcsfEventClasses",
+    "AnthropicAdminCredential",
+    "AnthropicAdminCredential_Token",
+    "AnthropicAdminCredential_TokenId",
+    "AnthropicComplianceCredential",
+    "AnthropicComplianceCredential_Token",
+    "AnthropicComplianceCredential_TokenId",
+    "AnthropicEnterpriseCredential",
+    "AnthropicEnterpriseCredential_Token",
+    "AnthropicEnterpriseCredential_TokenId",
+    "AnthropicEnterpriseGroupsCredential",
+    "AnthropicEnterpriseGroupsCredential_Token",
+    "AnthropicEnterpriseGroupsCredential_TokenId",
     "ApiConfig",
     "ApiRegion",
     "AppSecServiceNow",
@@ -1812,6 +1884,9 @@ __all__ = [
     "ArmisCredential_OAuthClientId",
     "ArmisCredential_Token",
     "ArmisCredential_TokenId",
+    "ArtemisApiCredential",
+    "ArtemisApiCredential_Token",
+    "ArtemisApiCredential_TokenId",
     "AshbyCredential",
     "AshbyCredential_Token",
     "AshbyCredential_TokenId",
@@ -1890,6 +1965,7 @@ __all__ = [
     "BmcHelixCredential_Basic",
     "BmcHelixCredential_BasicId",
     "ChannelJoinBehavior",
+    "ChatAnthropicClaude",
     "ChatMicrosoftCopilot",
     "ChatMicrosoftTeams",
     "ChatOpenAiChatGpt",
@@ -2078,6 +2154,8 @@ __all__ = [
     "HuntressCredential",
     "HuntressCredential_Basic",
     "HuntressCredential_BasicId",
+    "IdentityAnthropicClaude",
+    "IdentityAnthropicPlatform",
     "IdentityAshby",
     "IdentityAwsIam",
     "IdentityCrowdStrike",
@@ -2257,6 +2335,7 @@ __all__ = [
     "ProviderConfig_AssetsTaniumCloudMock",
     "ProviderConfig_AssetsTenableCloud",
     "ProviderConfig_AssetsTenableCloudMock",
+    "ProviderConfig_ChatAnthropicClaude",
     "ProviderConfig_ChatMicrosoftCopilot",
     "ProviderConfig_ChatMicrosoftTeams",
     "ProviderConfig_ChatOpenaiChatgpt",
@@ -2303,6 +2382,8 @@ __all__ = [
     "ProviderConfig_EndpointmanagementNinjaone",
     "ProviderConfig_GrcDrata",
     "ProviderConfig_GrcSecureframe",
+    "ProviderConfig_IdentityAnthropicClaude",
+    "ProviderConfig_IdentityAnthropicPlatform",
     "ProviderConfig_IdentityAshby",
     "ProviderConfig_IdentityAwsIam",
     "ProviderConfig_IdentityCrowdstrike",
@@ -2333,12 +2414,15 @@ __all__ = [
     "ProviderConfig_NotificationsSlackWebhook",
     "ProviderConfig_NotificationsTeams",
     "ProviderConfig_SecurityawarenessKnowbe4",
+    "ProviderConfig_SecurityawarenessMimecastCloudGateway",
     "ProviderConfig_SiemAmazonSecurityLake",
+    "ProviderConfig_SiemArtemis",
     "ProviderConfig_SiemCrowdstrike",
     "ProviderConfig_SiemDatadog",
     "ProviderConfig_SiemElasticsearch",
     "ProviderConfig_SiemGoogleChronicle",
     "ProviderConfig_SiemGoogleSecurityOperations",
+    "ProviderConfig_SiemHuntress",
     "ProviderConfig_SiemMockSiem",
     "ProviderConfig_SiemOpensearch",
     "ProviderConfig_SiemPanther",
@@ -2432,6 +2516,7 @@ __all__ = [
     "SecureframeCredential_BasicId",
     "SecureframeRegion",
     "SecurityAwarenessKnowBe4",
+    "SecurityAwarenessMimecastCloudGateway",
     "SentinelCredential",
     "SentinelCredential_OAuthClient",
     "SentinelCredential_OAuthClientId",
@@ -2452,11 +2537,13 @@ __all__ = [
     "SevcoCredential_Token",
     "SevcoCredential_TokenId",
     "SiemAmazonSecurityLake",
+    "SiemArtemis",
     "SiemCrowdstrike",
     "SiemDatadog",
     "SiemElasticsearch",
     "SiemGoogleChronicle",
     "SiemGoogleSecurityOperations",
+    "SiemHuntress",
     "SiemMock",
     "SiemOpenSearch",
     "SiemPanther",

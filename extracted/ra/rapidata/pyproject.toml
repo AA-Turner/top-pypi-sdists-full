@@ -1,6 +1,6 @@
 [project]
 name = "rapidata"
-version = "3.31.8"
+version = "3.31.10"
 description = "Official Python SDK for Rapidata: human feedback, preference data for RLHF, model evaluation and data labeling from real people."
 authors = [{ name = "Rapidata AG", email = "info@rapidata.ai" }]
 requires-python = ">=3.10,<4"
@@ -19,9 +19,9 @@ dependencies = [
     "authlib>=1.8.0,<2",
     "httpx2>=2.12.0,<3",
     "packaging>=16.0.0",
-    "opentelemetry-api>=1.27.0",
-    "opentelemetry-sdk>=1.27.0",
-    "opentelemetry-exporter-otlp>=1.27.0",
+    "opentelemetry-api>=1.27.0,<1.46",
+    "opentelemetry-sdk>=1.27.0,<1.46",
+    "opentelemetry-exporter-otlp>=1.27.0,<1.46",
     "diskcache>=5.6.3,<6",
     "hatchling>=1.28.0",
     "qrcode>=8.0,<9",

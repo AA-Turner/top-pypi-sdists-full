@@ -1,6 +1,6 @@
 [package]
 name = "uv-auth"
-version = "0.0.104"
+version = "0.0.105"
 description = "This is an internal component crate of uv"
 edition = { workspace = true }
 rust-version = { workspace = true }
@@ -49,6 +49,7 @@ url = { workspace = true }
 [dev-dependencies]
 insta = { workspace = true }
 tempfile = { workspace = true }
+test-case = { workspace = true }
 test-log = { workspace = true }
 tokio = { workspace = true }
 wiremock = { workspace = true }

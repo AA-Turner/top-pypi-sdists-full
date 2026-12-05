@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+import time
 from contextlib import asynccontextmanager, contextmanager
+from datetime import timedelta
 from typing import Any, AsyncGenerator, Generator
 from unittest.mock import AsyncMock, patch
 
+import httpx
 import pytest
 from pydantic_core import to_json
 from temporalio.client import WorkflowFailureError
+from temporalio.common import RetryPolicy
 from temporalio.converter import DataConverter
 from temporalio.testing import WorkflowEnvironment
+from temporalio.worker import UnsandboxedWorkflowRunner
 
 from mistralai.workflows.core._registration.execution_registration_interceptor import (
     ExecutionRegistrationInterceptor,
@@ -19,6 +24,7 @@ from mistralai.workflows.core._registration.execution_registration_interceptor i
 )
 from mistralai.workflows.core._registration.registration_activity import (
     _register_execution,
+    _retry_after,
 )
 from mistralai.workflows.core.definition.workflow_definition import get_workflow_definition
 from mistralai.workflows.core.temporal.context_handler_interceptor import (
@@ -28,6 +34,8 @@ from mistralai.workflows.core.temporal.payload_converter import (
     MistralWorkflowsPayloadConverter,
 )
 from mistralai.workflows.models import PayloadWithContext, WorkflowContext
+from mistralai.workflows.worker_client.errors.no_response_error import NoResponseError
+from mistralai.workflows.worker_client.errors.responsevalidationerror import ResponseValidationError
 from mistralai.workflows.worker_client.errors.sdkerror import SDKError
 from mistralai.workflows.worker_client.models import RegisterExecutionResponse
 from mistralai.workflows.worker_client.sdk import PrivateWorkerClient
@@ -61,12 +69,20 @@ from .fixtures_execution_registration import (
 from .utils import create_test_worker
 
 _REGISTER_PATCH = "mistralai.workflows.core._registration.registration_activity.get_worker_client"
+_HEADERS_PATCH = "mistralai.workflows.core._registration.registration_activity.get_deployment_headers"
+_RETRY_POLICY_PATCH = (
+    "mistralai.workflows.core._registration.execution_registration_interceptor._REGISTRATION_RETRY_POLICY"
+)
+_SANDBOX_PATCH = "mistralai.workflows.testing.test_worker.SandboxedWorkflowRunner"
 
 
-def _sdk_error(status_code: int) -> SDKError:
-    response = AsyncMock()
-    response.status_code = status_code
-    return SDKError("error", response)
+def _sdk_error(status_code: int, headers: dict[str, str] | None = None) -> SDKError:
+    return SDKError("error", httpx.Response(status_code, headers=headers))
+
+
+def _unparseable_response_error() -> ResponseValidationError:
+    cause = ValueError("missing execution_id")
+    return ResponseValidationError("Response validation failed", httpx.Response(200), cause)
 
 
 @pytest.fixture(autouse=True)
@@ -295,12 +311,7 @@ class TestExecutionRegistration:
         hashes = [c["execution_token_hash"] for c in tracker.calls]
         assert hashes[0] != hashes[1]
 
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("status_code", [404, 405, 500])
-    async def test_registration_error_retries_then_fails_workflow(self, status_code: int) -> None:
-        tracker = _RegistrationTracker()
-        tracker._mock_client.register_execution_async.side_effect = _sdk_error(status_code)
-
+    async def _run_single_activity_workflow(self, tracker: _RegistrationTracker, workflow_id: str) -> None:
         async with _env_with_converter() as env:
             with tracker.activate():
                 async with create_test_worker(
@@ -313,13 +324,123 @@ class TestExecutionRegistration:
                     handle = await env.client.start_workflow(
                         wf.name,
                         _make_initial_arg(),
-                        id="test-reg-error",
+                        id=workflow_id,
                         task_queue="test-task-queue",
                     )
-                    with pytest.raises(WorkflowFailureError):
-                        await handle.result()
+                    await handle.result()
 
-        assert tracker._mock_client.register_execution_async.await_count == 3
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "error",
+        [
+            _sdk_error(400),
+            _sdk_error(403),
+            _sdk_error(404),
+            _sdk_error(405),
+            _sdk_error(409),
+            _sdk_error(422),
+            _unparseable_response_error(),
+            RuntimeError("unexpected"),
+        ],
+        ids=["400", "403", "404", "405", "409", "422", "unparseable-200", "unexpected"],
+    )
+    async def test_non_transient_registration_error_fails_workflow_without_retry(self, error: Exception) -> None:
+        tracker = _RegistrationTracker()
+        tracker._mock_client.register_execution_async.side_effect = error
+
+        with pytest.raises(WorkflowFailureError):
+            await self._run_single_activity_workflow(tracker, "test-reg-permanent-error")
+
+        assert tracker._mock_client.register_execution_async.await_count == 1
+        assert _fixtures._observed_tokens == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "error",
+        [
+            _sdk_error(429),
+            _sdk_error(408),
+            _sdk_error(503),
+            NoResponseError("connection reset"),
+            httpx.ConnectError("connection refused"),
+        ],
+        ids=["429", "408", "503", "no-response", "connect-error"],
+    )
+    async def test_transient_registration_error_is_retried_until_it_succeeds(self, error: Exception) -> None:
+        tracker = _RegistrationTracker()
+        registered = RegisterExecutionResponse(execution_id="test-reg-transient-error", created=True)
+        tracker._mock_client.register_execution_async.side_effect = [error, error, error, registered]
+
+        await self._run_single_activity_workflow(tracker, "test-reg-transient-error")
+
+        assert tracker._mock_client.register_execution_async.await_count == 4
+        assert len(_fixtures._observed_tokens) == 1
+
+    @pytest.mark.asyncio
+    async def test_retry_after_sets_the_wait_before_the_next_attempt(self) -> None:
+        tracker = _RegistrationTracker()
+        call_times: list[float] = []
+        registered = RegisterExecutionResponse(execution_id="test-reg-retry-after", created=True)
+        outcomes: list[Exception | RegisterExecutionResponse] = [_sdk_error(429, {"Retry-After": "3"}), registered]
+
+        async def _register(**_: Any) -> RegisterExecutionResponse:
+            call_times.append(time.monotonic())
+            outcome = outcomes.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+        tracker._mock_client.register_execution_async.side_effect = _register
+
+        await self._run_single_activity_workflow(tracker, "test-reg-retry-after")
+
+        assert len(call_times) == 2
+        # The policy alone would wait 1 s before the second attempt.
+        assert call_times[1] - call_times[0] >= 2.5
+
+    @pytest.mark.parametrize(
+        ("error", "expected"),
+        [
+            (_sdk_error(429, {"Retry-After": "7"}), timedelta(seconds=7)),
+            (_sdk_error(503, {"Retry-After": "1.5"}), timedelta(seconds=1.5)),
+            (_sdk_error(429, {"Retry-After": "3600"}), timedelta(seconds=60)),
+            (_sdk_error(429), None),
+            (_sdk_error(429, {"Retry-After": "0"}), None),
+            (_sdk_error(429, {"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"}), None),
+            (_sdk_error(429, {"Retry-After": "inf"}), None),
+            (NoResponseError("connection reset"), None),
+        ],
+        ids=["seconds", "fractional", "capped", "missing", "zero", "http-date", "infinite", "no-response"],
+    )
+    def test_retry_after_parsing(self, error: Exception, expected: timedelta | None) -> None:
+        assert _retry_after(error) == expected
+
+    @pytest.mark.asyncio
+    async def test_unreadable_credentials_fail_workflow_without_calling_the_api(self) -> None:
+        tracker = _RegistrationTracker()
+
+        with patch(_HEADERS_PATCH, side_effect=ValueError("malformed credentials file")):
+            with pytest.raises(WorkflowFailureError):
+                await self._run_single_activity_workflow(tracker, "test-reg-bad-credentials")
+
+        assert tracker._mock_client.register_execution_async.await_count == 0
+        assert _fixtures._observed_tokens == []
+
+    @pytest.mark.asyncio
+    async def test_transient_registration_error_fails_workflow_once_attempts_are_spent(self) -> None:
+        tracker = _RegistrationTracker()
+        tracker._mock_client.register_execution_async.side_effect = _sdk_error(429)
+        short_policy = RetryPolicy(initial_interval=timedelta(milliseconds=10), maximum_attempts=4)
+
+        # The sandbox re-imports the interceptor module, so a patched policy only reaches an unsandboxed run.
+        with (
+            patch(_SANDBOX_PATCH, lambda **_: UnsandboxedWorkflowRunner()),
+            patch(_RETRY_POLICY_PATCH, short_policy),
+        ):
+            with pytest.raises(WorkflowFailureError):
+                await self._run_single_activity_workflow(tracker, "test-reg-attempts-spent")
+
+        assert tracker._mock_client.register_execution_async.await_count == 4
         assert _fixtures._observed_tokens == []
 
     @pytest.mark.asyncio

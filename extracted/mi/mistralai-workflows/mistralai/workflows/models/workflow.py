@@ -50,6 +50,8 @@ class WorkflowCodeDefinition(BaseModel):
     execution_timeout: timedelta = Field(
         default=timedelta(hours=1),
         description="Maximum total execution time including retries and continue-as-new",
+        # Speakeasy cannot generate a default for a `format: duration` field, so keep it out of the schema.
+        json_schema_extra=lambda schema: schema.pop("default", None),  # type: ignore[arg-type]
     )
     plugin_metadata: Dict[str, Any] | None = Field(
         default=None,

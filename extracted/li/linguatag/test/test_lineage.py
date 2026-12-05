@@ -128,6 +128,49 @@ def test_a_lineage_edge_names_its_source(tag, parent, cited):
     assert cited in data["sources"][tag]
 
 
+@pytest.mark.parametrize("tag, chain, cited", [
+    ("de-DE", ["gmh", "goh"], "developing from Old High German and into Early New High German"),
+    ("gmh", ["goh"], "Scherer's scheme"),
+    ("dum", ["odt"], "1100 - 1500 Middle Dutch"),
+    ("nl-NL", ["dum", "odt"], "500 - 1100 Old West Low Franconian"),
+])
+def test_modern_german_and_dutch_descend_through_their_middle_stage(tag, chain, cited):
+    assert ancestors(tag)[:len(chain)] == chain
+    assert cited in _raw_data("genealogy.json")["sources"][tag]
+
+
+@pytest.mark.parametrize("tag, chain", [
+    ("fr-FR", ["x-clade-cent2283", "x-clade-oila1234", "x-clade-gallorom", "la-x-gallia"]),
+    ("pcd", ["x-clade-cent2283", "x-clade-oila1234", "x-clade-gallorom", "la-x-gallia"]),
+    ("wa", ["x-clade-oila1234", "x-clade-gallorom", "la-x-gallia"]),
+    ("nrf", ["x-clade-oila1234", "x-clade-gallorom", "la-x-gallia"]),
+    ("frp", ["x-clade-gallorom", "la-x-gallia"]),
+    ("oc", ["x-clade-gallorom", "la-x-gallia"]),
+])
+def test_the_oil_languages_sit_under_the_oil_clade(tag, chain):
+    assert ancestors(tag)[:len(chain)] == chain
+    assert family_path(tag) == ("Indo-European", "Italic", "Romance", "Gallo-Romance")
+    assert _raw_data("genealogy.json")["sources"][tag]
+
+
+def test_the_oil_clades_carry_their_glottocodes():
+    assert catalog_ids("x-clade-oila1234") == {"glottolog_code": "oila1234"}
+    assert catalog_ids("x-clade-cent2283") == {"glottolog_code": "cent2283"}
+
+
+@pytest.mark.parametrize("tag", ["cy", "br", "kw"])
+def test_a_brittonic_language_descends_from_common_brittonic(tag):
+    assert ancestors(tag)[:2] == ["cel-x-brittoni", "x-clade-bryt1239"]
+    assert "Common Brittonic is ancestral to Western and Southwestern Brittonic" in _raw_data("genealogy.json")["sources"][tag]
+
+
+def test_common_brittonic_is_a_language_node_with_no_start_year():
+    node = _raw_data("genealogy.json")["nodes"]["cel-x-brittoni"]
+    assert not node.get("clade") and node["parent"] == "x-clade-bryt1239"
+    assert "cel-x-brittoni" not in _raw_data("times.json")["years"]
+    assert "Jackson 1953 was not read" in _raw_data("genealogy.json")["sources"]["cel-x-brittoni"]
+
+
 def test_every_edge_source_belongs_to_a_node():
     data = json.loads((Path(__file__).parent.parent / "linguatag" / "data" / "genealogy.json").read_text(encoding="utf-8"))
     assert set(data["sources"]) <= set(data["nodes"])
@@ -192,7 +235,7 @@ def test_a_chain_terminates_on_a_cycle(monkeypatch):
 def test_lects_hold_the_private_use_tags_of_the_genealogy():
     lects = linguatag._bcp47._raw_data("lects.json")["lects"]
     nodes = linguatag._bcp47._raw_data("genealogy.json")["nodes"]
-    assert len(lects) == 209
+    assert len(lects) == 210
     assert all(tag in nodes and "-x-" in tag for tag in lects)
     assert all(set(entry) == {"name", "regions", "islands", "cities"} for entry in lects.values())
 
@@ -208,6 +251,44 @@ def test_a_lect_region_is_a_subdivision_of_the_lect_country():
         assert all(code.startswith(country + "-") for code in entry["regions"]), tag
         checked += 1
     assert checked >= 101
+
+
+# A lect whose region node is not among its ancestors, with the reason.
+REGION_NODE_EXCEPTIONS = {
+    **{tag: "the data has no node for the language in that region" for tag in (
+        "afb-SA-x-dawasir", "afb-SA-x-sharqiya", "apc-TR-x-cukurova", "ar-IQ-x-qeltu", "ar-SA-x-janubi",
+        "ar-SA-x-rijal-alma", "ar-SA-x-tihama-qahtan", "ar-TR-x-kinderib", "ast-ES-x-leon",
+        "ast-PT-x-guadrami", "ast-PT-x-medieval", "ast-PT-x-rionor", "ext-PT-x-barranco")},
+    **{tag: "an emigrant lect: it descends from the lect of the home region of its speakers" for tag in (
+        "pt-US-x-calif", "pt-US-x-micaelen", "pt-US-x-mineiro")},
+    **{tag: "the medieval stage is an ancestor of the modern node, not its descendant" for tag in (
+        "es-ES-x-medieval", "pt-PT-x-medieval")},
+    **{tag: "an Italo-Romance dialect group, not a variety of standard Italian" for tag in (
+        "it-IT-x-abruzzo", "it-IT-x-calabria", "it-IT-x-puglia")},
+    "es-PE-x-lima": "parent es-ES; no source in the data places the edge under es-PE",
+}
+
+
+def test_a_lect_descends_from_the_node_of_its_region():
+    lects = linguatag._bcp47._raw_data("lects.json")["lects"]
+    missing, checked = set(), 0
+    for tag in lects:
+        match = re.match(r"([a-z]{2,3}(?:-[A-Z][a-z]{3})?-(?:[A-Z]{2}|\d{3}))(?:-|$)", tag)
+        if not match:
+            continue
+        checked += 1
+        if match.group(1) not in ancestors(tag):
+            missing.add(tag)
+    assert sorted(missing - set(REGION_NODE_EXCEPTIONS)) == []
+    assert sorted(set(REGION_NODE_EXCEPTIONS) - missing) == []
+    assert checked == 105
+
+
+@pytest.mark.parametrize("tag, parent", [
+    ("es-CO-x-paisa", "es-CO"), ("es-CO-x-costa", "es-CO"), ("es-MX-x-costa", "es-MX")])
+def test_a_spanish_lect_sits_under_its_country(tag, parent):
+    assert linguatag.parent(tag) == parent
+    assert _raw_data("genealogy.json")["sources"][tag]
 
 
 @pytest.mark.parametrize("tag, name, parent, cities", [
@@ -268,9 +349,9 @@ def test_every_lect_place_cites_a_listed_work():
                                 "características…»"),
     ("es-CL-x-andino", "CL-TA", "Espinosa 2003: PDF p. 6 «El español andino de Chile presenta casi las mismas "
                                 "características…»"),
-    ("es-AR-x-litoral", "AR-W", "Wingeyer & Trevisán 2013: 95 «2. Nordeste (provincias de Misiones, Corrientes, "
+    ("es-AR-x-nordeste", "AR-W", "Wingeyer & Trevisán 2013: 95 «2. Nordeste (provincias de Misiones, Corrientes, "
                                 "este de las de Formosa y Chaco, nordeste de la de Santa Fe y norte de Entre Ríos)»"),
-    ("es-AR-x-litoral", "AR-N", "Wingeyer & Trevisán 2013: 95 «2. Nordeste (provincias de Misiones, Corrientes, "
+    ("es-AR-x-nordeste", "AR-N", "Wingeyer & Trevisán 2013: 95 «2. Nordeste (provincias de Misiones, Corrientes, "
                                 "este de las de Formosa y Chaco, nordeste de la de Santa Fe y norte de Entre Ríos)»"),
 ])
 def test_lect_region_refs_carry_the_source_quote(tag, place, ref):
@@ -296,10 +377,11 @@ def test_lect_region_refs_carry_the_source_quote(tag, place, ref):
     ("es-AR-x-patagoni", ["AR-U", "AR-Q", "AR-R"], [], []),
     ("es-EC-x-costa", ["EC-E", "EC-G", "EC-R", "EC-M"], [], []),
     ("es-CL-x-andino", ["CL-AP", "CL-TA"], [], []),
-    ("es-AR-x-litoral", ["AR-W", "AR-N"], [], []),
+    ("es-AR-x-nordeste", ["AR-W", "AR-N"], [], []),
     ("de-x-alemanni", ["DE-BW", "DE-BY"], [], ["Freiburg i. Breisgau", "Augsburg"]),
     ("pt-BR-x-pr", ["BR-PR"], [], ["Curitiba"]),
     ("pt-PT-x-algarve", ["PT-08"], [], []),
+    ("fr-FR-x-midi", [], [], ["Douzens"]),
 ])
 def test_lect_coverage(tag, regions, islands, cities):
     entry = linguatag._bcp47._raw_data("lects.json")["lects"][tag]
@@ -397,21 +479,18 @@ def test_an_inner_indo_aryan_language_is_nearer_to_hindi_than_english_is(other):
 
 def test_a_retired_variety_has_no_node():
     # ISO 639-3 retired bbz in 2020, and Glottolog retired baba1273 as non-existent.
-    assert parent("ar-TD-x-babalia") is None
-    assert family("ar-TD-x-babalia") == ""
+    assert "ar-TD-x-babalia" not in _raw_data("genealogy.json")["nodes"]
+    assert family("ar-TD-x-babalia") == family("ar-TD")
 
 
 def test_no_sourced_lineage_edge_is_not_found():
     data = _raw_data("genealogy.json")
-    assert len(data["sources"]) == 95
+    assert len(data["sources"]) == 114
     assert not [tag for tag, source in data["sources"].items() if source.startswith("NOT FOUND")]
 
 
 @pytest.mark.parametrize("tag", [
-    "pt", "hi", "bn", "mwr", "pt-BR", "nl", "es", "fr", "it", "da", "kab",
-    *[pytest.param(tag, marks=pytest.mark.xfail(strict=True, raises=AssertionError,
-                                                reason="issue #270: the parent edge has no source"))
-      for tag in ("de", "es-CO")],
+    "pt", "hi", "bn", "mwr", "pt-BR", "nl", "de", "es", "fr", "it", "da", "kab", "es-CO",
 ])
 def test_a_leader_language_has_a_sourced_edge_to_its_parent(tag):
     data = _raw_data("genealogy.json")
@@ -426,6 +505,9 @@ def test_a_leader_language_has_a_sourced_edge_to_its_parent(tag):
     ("hi", "Hindustani [hind1270]"), ("bn", "Gauda-Banga [gaud1238]"),
     ("es", "Old Spanish [olds1249]"), ("rwr", "Rajasthani [raja1256]"),
     ("mve", "Rajasthani [raja1256]"), ("dhd", "Rajasthani [raja1256]"),
+    ("es-CO", "tal bipartición en Colombia"), ("kab", "Group 3. Kabyle"),
+    ("it", "no scholarly source found"), ("da", "no scholarly source found"),
+    ("es", "\"name\": \"Castilic\", \"id\": \"cast1243\""),
 ])
 def test_a_leader_edge_cites_its_glottolog_parent(tag, cited):
     assert cited in _raw_data("genealogy.json")["sources"][_key(tag)]
@@ -573,3 +655,40 @@ def test_rajasthani_sits_with_its_members_not_directly_under_sanskrit():
     assert "inc-x-owr" in ancestors("mwr")
     assert ancestry_similarity("raj", "mwr") > ancestry_similarity("raj", "hi")
     assert ancestry_similarity("raj", "mwr") > ancestry_similarity("mwr", "hi")
+
+
+KNOWN_DEFECTS = json.loads((Path(__file__).parent / "data" / "lineage_known_defects.json").read_text())
+
+
+def _genealogy():
+    return json.loads((Path(linguatag.__file__).parent / "data" / "genealogy.json").read_text())["nodes"]
+
+
+def _skip_clades(nodes, tag):
+    """The nearest ancestor of ``tag``, itself included, that is not a clade; the
+    weighted ancestors of ``ancestry_similarity`` skip clades the same way."""
+    seen = set()
+    while tag in nodes and tag not in seen:
+        seen.add(tag)
+        if not nodes[tag].get("clade"):
+            return tag
+        tag = nodes[tag].get("parent")
+    return None
+
+
+def test_parent_is_the_first_weighted_link_except_pinned():
+    nodes = _genealogy()
+    disagree = {tag for tag, node in nodes.items()
+                if node.get("ancestors") and node.get("parent") != node["ancestors"][0][0]
+                and _skip_clades(nodes, node.get("parent")) != node["ancestors"][0][0]}
+    assert sorted(disagree - set(KNOWN_DEFECTS["parent_vs_first_link"])) == []
+    assert sorted(set(KNOWN_DEFECTS["parent_vs_first_link"]) - disagree) == []
+
+
+def test_no_node_starts_before_its_parent_except_pinned():
+    nodes = _genealogy()
+    years = _raw_data("times.json")["years"]
+    early = {tag for tag, node in nodes.items()
+             if tag in years and node.get("parent") in years and years[tag][0] < years[node["parent"]][0]}
+    assert sorted(early - set(KNOWN_DEFECTS["starts_before_parent"])) == []
+    assert sorted(set(KNOWN_DEFECTS["starts_before_parent"]) - early) == []

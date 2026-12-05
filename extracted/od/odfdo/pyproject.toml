@@ -1,6 +1,6 @@
 [project]
 name = "odfdo"
-version = "3.27.4"
+version = "3.28.0"
 description = "Python library for OpenDocument Format"
 license = "Apache-2.0"
 license-files = [
@@ -19,7 +19,6 @@ classifiers = [
     "Environment :: Console",
     "Intended Audience :: Developers",
     "Programming Language :: Python",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -28,12 +27,10 @@ classifiers = [
     "Operating System :: OS Independent",
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
-requires-python = ">=3.10, <4"
+requires-python = ">=3.11, <4"
 dependencies = [
-    "lxml >=4.8.0, <7; python_version == '3.10'",
     "lxml >=4.9.4, <7; python_version >= '3.11' and python_version < '3.13'",
     "lxml >=5.3.0, <7; python_version >= '3.13'",
-    "typing-extensions >=4.15.0",
 ]
 
 [[project.authors]]
@@ -81,18 +78,17 @@ dev = [
     "numpy>=2.2.6",
     "openpyxl>=3.1.5",
     "pandas>=2.3.3",
-    "pillow>=13.0.0; python_version >= '3.11'",
-    "pillow>=12.3.0, <13; python_version == '3.10'",
+    "pillow>=13.0.0",
     "polars>=2.0.0",
     "pyexcel>=0.7.6",
     "pytest>=9.2.0",
     "pytest-xdist>=3.8.0",
-    "coverage>=7.16.1",
+    "coverage>=7.18.0",
     "pytest-cov>=7.0.0",
     "tabulate>=0.10.0",
-    "tox>=4.65.0",
+    "tox>=4.67.20",
     "ruff>=0.17.6",
-    "ty>=0.0.112",
+    "ty>=1.2.0",
 ]
 
 [tool.uv]
@@ -105,7 +101,7 @@ default-groups = [
 source-exclude = [".DS_Store"]
 
 [tool.ty.environment]
-python-version = "3.10"
+python-version = "3.11"
 
 [tool.ty.src]
 exclude = ["tests"]
@@ -122,7 +118,7 @@ not-subscriptable = "ignore"
 missing-union-attribute = "ignore"
 
 [tool.ruff]
-target-version = "py310"
+target-version = "py311"
 exclude = [".venv"]
 line-length = 88
 indent-width = 4

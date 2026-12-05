@@ -105,6 +105,9 @@ async function run() {
     // One native Stagehand instance owns the extension at a time. Release it
     // before the agent connects, preserving Chrome and the exact capture tab.
     await disconnect();
+    // Native close logs are emitted before disconnect completes. Record the
+    // handoff separately so a model/tool stall is not mistaken for CDP cleanup.
+    console.error("Stagehand disconnected; starting OpenCode task");
     agentResult = await runTask({
       prompt: instructions,
       model: config.STAGEHAND_MODEL,
@@ -121,6 +124,7 @@ async function run() {
           config.STAGEHAND_LLM_MODEL || config.STAGEHAND_MODEL,
       },
     });
+    console.error("OpenCode task completed; reconnecting Stagehand");
     await connectStagehand();
   }
   const result = await evaluate(summaryExpression);

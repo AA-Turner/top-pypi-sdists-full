@@ -227,6 +227,25 @@ def prepend_path(directory: Path) -> None:
             fh.write(f"{entry}\n")
 
 
+def export_env(pairs: dict[str, str]) -> None:
+    """Set each variable here, and in later steps through ``$GITHUB_ENV`` when it is set.
+
+    Raises:
+        ValueError: A value holds a line break, which would set a second
+            variable. Nothing is changed.
+
+    """
+    for key, value in pairs.items():
+        if "\n" in value or "\r" in value:
+            raise ValueError(f"environment value for {key!r} holds a line break")
+    os.environ.update(pairs)
+    gh_env = os.environ.get("GITHUB_ENV")
+    if gh_env:
+        with Path(gh_env).open("a", encoding="utf-8", newline="\n") as fh:
+            for key, value in pairs.items():
+                fh.write(f"{key}={value}\n")
+
+
 def is_linux() -> bool:
     """Detect if running on Linux."""
     return sys.platform.startswith("linux")
@@ -704,6 +723,8 @@ _CURL_BACKSTOP = 20
 # curl exit codes: a protocol --proto refuses, an HTTP status of 400 or more
 # under -f, and a transfer past --max-time.
 _CURL_UNSUPPORTED_PROTOCOL = 1
+# An option this curl was built without, such as --tlsv1.3 on macOS's own curl.
+_CURL_FEATURE_MISSING = 4
 _CURL_HTTP_ERROR = 22
 _CURL_TIMED_OUT = 28
 # The protocols a fetch and its redirects may use.
@@ -759,7 +780,7 @@ def _curl_retryable(result: subprocess.CompletedProcess[str]) -> bool:
     Every failure is, except a refused protocol and an HTTP status that asking
     again cannot change. An HTTP error with no readable status is retried.
     """
-    if result.returncode == _CURL_UNSUPPORTED_PROTOCOL:
+    if result.returncode in (_CURL_UNSUPPORTED_PROTOCOL, _CURL_FEATURE_MISSING):
         return False
     status = (result.stdout or "").strip()
     if result.returncode != _CURL_HTTP_ERROR or not status.isdigit():
@@ -837,6 +858,11 @@ def curl_fetch(
         result = _curl_attempt(cmd, max_time)
         if result.returncode == 0:
             return result
+        if result.returncode == _CURL_FEATURE_MISSING and "--tlsv1.3" in cmd:
+            # macOS's system curl can't require 1.3, and 1.2 is the floor there.
+            info(f"{shown}: this curl cannot require TLS 1.3, so it requires 1.2")
+            cmd = ["--tlsv1.2" if arg == "--tlsv1.3" else arg for arg in cmd]
+            continue
         reason = (result.stderr or "").strip() or f"curl exit {result.returncode}"
         delay = backoff(retry + 1)
         # The wait before a retry counts toward the window.

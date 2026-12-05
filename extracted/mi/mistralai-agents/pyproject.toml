@@ -19,25 +19,34 @@ classifiers = [
     "License :: OSI Approved :: Apache Software License",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Software Development :: Libraries :: Python Modules",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 dependencies = [
-    # Backs the per-worker Koyeb sandbox secret cache.
+    # Backs the per-worker MistralSandbox secret cache.
     "cachetools>=7.1.6,<8",
     "httpx>=0.28.1",
+    # Evaluates Channels session keys and inbound matches as Triggers and the agents controller do (channel_routing).
+    "jmespath>=1.1.0",
+    # Converts the HTML pages that `pattern.tool.web_fetch` reads to markdown.
+    "markdownify>=1.2.2",
     # `agents serve` refuses to start without payload compression. Compatible with both 2.x and 3.x.
     "mistralai[workflow-payload-compression]>=2.8.0,<4",
-    "mistralai-otel-observability>=0.5.0",
-    "mistralai-vibe-harness[workflows,observability]==0.1.22",
-    "mistralai-vibe-sdk>=0.14.0,<0.15",
-    # 3.16.0 ships the public OTLP exporter factory.
-    "mistralai-workflows>=3.16.0,<4",
-    "mistralai-workflows-plugins-mistralai>=3.0.0a1,<4.0.0",
+    "mistralai-otel-observability>=0.5.2",
+    "mistralai-vibe-harness[workflows,observability]==0.1.35",
+    "mistralai-workflows>=4.0.0,<5",
+    "mistralai-workflows-plugins-mistralai>=4.0.0,<5",
+    # The typed GitHub payloads the built-in GitHub inbounds read.
+    "mistralai-workflows-plugins-triggers>=0.2.0,<0.3",
     "packaging>=24.1",
     "pydantic>=2.13.4",
     "PyYAML>=6.0",
     "structlog>=25.5.0,<26",
+    # Workflows 4 reads a patch after a local activity at run start: below 1.37, a query at start splits
+    # that task and the Session no longer replays.
+    "temporalio>=1.37.0",
     # Backs the `agents` console script, which is declared unconditionally.
     "typer>=0.15",
     "typing-extensions>=4.16.0",
@@ -54,29 +63,41 @@ cli = [
 bashkit = [
     "bashkit>=0.18,<0.20",
 ]
+# Retained so `[sessions-client]` keeps resolving: the package installs both already.
 sessions-client = [
     "httpx>=0.28.1",
-    "mistralai-vibe-harness==0.1.22",
+    "mistralai-vibe-harness==0.1.35",
 ]
+# MistralSandbox.
+cloud = [
+    "koyeb-sdk>=1.6.0,<2"
+]
+# Retained so `[koyeb]` keeps resolving: the former name of `[cloud]`.
 koyeb = [
-    "koyeb-sdk>=1.5.5,<2"
+    "koyeb-sdk>=1.6.0,<2"
+]
+# Experimental, as BlokhusSandbox is: a minor release may change or remove it.
+# Keep in sync with `_BLOKHUS_SDK_VERSIONS`.
+blokhus = [
+    "mistralai-blokhus>=0.214.0,<1"
 ]
 
 [dependency-groups]
 dev = [
-    # Nothing shipped imports nuage_v2, but Agent still exposes `_open_session` and
-    # `_to_nuage_agent_config` for the retained Nuage Session runtime, and the tests covering them
-    # need its closure present. Dev-only: the published distribution does not depend on it.
+    # Nothing shipped imports nuage_v2, but Agent still exposes `_open_session` for the retained
+    # Nuage Session runtime, and the tests covering it need its closure present. Dev-only: the
+    # published distribution does not depend on it.
     "mistralai-workflows-plugins-nuage-v2",
     # The skill tests run a real Bashkit sandbox: without it they would test nothing in CI.
     "bashkit>=0.18,<0.20",
-    "mistralai-otel-observability>=0.5.0",
+    "mistralai-otel-observability>=0.5.2",
     "typer>=0.15",
     "rich>=13",
     "types-PyYAML>=6.0",
     # scripts/api_reference.py reads the public API's signatures and docstrings with it.
     "griffe>=1.15",
     "cachetools>=7.1.6,<8",
+    "mistralai-blokhus>=0.214.0,<1",
     "hypothesis>=6.170.1",
     "ovide",
     "pytest>=9.1.1",
@@ -86,42 +107,8 @@ dev = [
     "pytest-httpx>=0.36.2",
     "ruff>=0.15.20",
     "mypy>=1.20.2",
-]
-
-[tool.uv.sources]
-mistralai-vibe-harness = { path = "../harness/runtimes/python", editable = true }
-mistralai-vibe-sdk = { index = "socket" }
-mistralai-webhook-provider-contracts = { path = "../../connectors-webhook/provider-contracts", editable = true }
-mistralai-workflows = { path = "../../workflow_sdk", editable = true }
-mistralai-workflows-plugins-mistralai = { path = "../../workflow_sdk/plugins/mistralai", editable = true }
-mistralai-workflows-plugins-nuage-v2 = { path = "../agents_controller/nuage_v2", editable = true }
-vibe-code-workflow = { path = "../vibe_code_workflow", editable = true }
-ovide = { path = "../../workflow_sdk/ovide", editable = true }
-
-[tool.uv]
-exclude-newer = "2 days"
-index-strategy = "first-index"
-# Enforce the security floors this changelog documents at the project level, so a
-# later lock refresh cannot drift back onto the vulnerable lines (joserfc GHSA
-# CVE-2026-1181, msgpack GHSA CVE-2026-1220).
-constraint-dependencies = [
-    "joserfc>=1.7.6",
-    "msgpack>=1.2.3",
-]
-# `mistralai-workflows` requires `mistralai>=2.9.3` and `nuage_v2` pins a
-# freshly-published `koyeb-sdk`; allow both past the rolling cutoff so this
-# project's dev lock can resolve them.
-exclude-newer-package = { mistralai = false, koyeb-sdk = false, mistralai-vibe-sdk = false, mistralai-otel-observability = false }
-# mistralai[workflow-payload-encryption] caps cryptography <47, but every version <50.0.0 is
-# affected by an open advisory. Override the transitive cap up to the patched line; the cryptography
-# API mistralai uses is stable across this range (same override already ships in jarvis/worker).
-# The mistralai entry stays below 3 because an override replaces every mistralai requirement in this
-# lock, including the `<3` cap of the dev-only nuage_v2 plugin (agents_controller/nuage_v2). The
-# published wheel allows mistralai <4, and mistralai-workflows and its Mistral plugin allow 3.x, so
-# this dev lock tests 2.x only; lift the entry once nuage_v2 leaves the dev group or supports 3.x.
-override-dependencies = [
-    "mistralai[agents,workflow-payload-encryption,workflow-payload-compression]>=2.7.2,<3",
-    "cryptography>=50.0.0",
+    "pytest-xdist>=3.8.0",
+    "types-jmespath>=1.0.2",
 ]
 
 [tool.hatch.build.targets.wheel]
@@ -131,6 +118,9 @@ packages = ["mistralai"]
 # Hatchling always adds the nearest .gitignore. agents/agents_sdk/.gitignore stops it from picking the root one.
 [tool.hatch.build.targets.sdist]
 only-include = ["mistralai", "README.md", "CHANGELOG.md"]
+
+# Publishes pyproject.toml without the uv tables, which only the monorepo's dev lock uses (hatch_build.py).
+[tool.hatch.build.targets.sdist.hooks.custom]
 
 [tool.hatch.version]
 source = "uv-dynamic-versioning"
@@ -144,7 +134,7 @@ pattern-prefix = "agents-sdk/"
 line-length = 120
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "Q", "I", "S"]
+select = ["E", "F", "W", "Q", "I", "S", "TID251"]
 ignore = ["E203"]
 fixable = ["ALL"]
 
@@ -153,6 +143,9 @@ fixable = ["ALL"]
 "tests/**" = ["S101", "S105", "S106", "S603"]
 "tests/sandbox/test_koyeb.py" = ["S101", "S105", "S106", "S603", "S604"]
 "examples/**" = ["S101"]
+"examples/pr_reviewer/pr_reviewer.py" = ["S101", "S603", "S607"]  # a CI job: it runs git and gh
+# The version skew check runs fixed git, uv and Python command lines.
+"scripts/wire_skew.py" = ["S603", "S607"]
 # Diagram generators: the long lines are canvas copy, and the preview tool shells out to
 # qlmanage and writes PNGs under /tmp.
 "docs/architecture/**" = ["E501"]
@@ -165,6 +158,10 @@ fixable = ["ALL"]
 "mistralai/vibe_agents/sdk/app/worker/serve.py" = ["S101"]
 # Koyeb provider values are environment-variable names and a fixed runtime path, not credentials.
 "mistralai/vibe_agents/sdk/sandbox/koyeb_proxy.py" = ["S105", "S108"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"temporalio.workflow.patched".msg = "Workflow code is pinned (0017-use-pinned-workflow-code-as-the-private-compatibility-boundary.md): change it without a patch."
+"temporalio.workflow.deprecate_patch".msg = "Workflow code is pinned (0017-use-pinned-workflow-code-as-the-private-compatibility-boundary.md): change it without a patch."
 
 [tool.ruff.lint.isort]
 known-first-party = ["mistralai"]
@@ -216,6 +213,7 @@ markers = [
     "integration: real httpx client driven against an in-process fake ASGI server",
     "benchmark: informational perf microbenchmarks (deselected from the default run)",
     "fuzz: property-based Hypothesis tests over the parse/fold surfaces",
+    "batched_event_posts: posts each Session event batch in one request, as a worker does (conftest posts per event)",
 ]
 
 [tool.coverage.run]

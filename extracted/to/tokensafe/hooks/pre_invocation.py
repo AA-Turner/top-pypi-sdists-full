@@ -1,0 +1,499 @@
+#!/usr/bin/env python3
+"""
+Antigravity Lifecycle Hook: PreInvocation
+Fires before the LLM is invoked.
+1. Intercepts lastUserInput and compresses it to TOCP Intent IR
+2. Folds multi-turn history into Consolidated State Ledger if turns >= 3
+3. Records metrics in SQLite
+4. Injects compressed context and visual savings badge
+
+One-shot session concerns (quota/bloat banners, protocol directives, version
+check) live in session_start.py per the SessionStart hook contract — this
+hook stays per-turn lean.
+"""
+
+import sys
+import os
+import json
+import hashlib
+
+HOOK_DIR = os.path.dirname(os.path.realpath(__file__))
+PROJECT_ROOT = os.path.dirname(HOOK_DIR)
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
+
+from tokensafe.adapter_core import (
+    TOKENSAFE_DIRECTIVES as PROTOCOL_DIRECTIVES,
+    record_turn_start,
+    resolve_event_model,
+)
+from tokensafe.license_manager import LicenseManager
+from tokensafe.metrics import MetricsTracker
+from tokensafe.paths import resolve_data_dir
+
+def _model_name(payload: dict) -> str:
+    """hooks.md contract: all payload keys are camelCase, the model arrives as
+    'modelName'. Tolerate the legacy 'model' key and env fallbacks."""
+    return (
+        payload.get("modelName")
+        or payload.get("model")
+        or os.environ.get("AGY_MODEL")
+        or os.environ.get("MODEL")
+        or ""
+    )
+
+def _proxy_is_active() -> bool:
+    """True when the local tokensafe-proxy recently served agent traffic.
+
+    The proxy REPLACES the last user message with its TOCP form (real
+    replace-mode); injecting a second compressed copy from the hook would
+    duplicate the optimization and double-count it in metrics."""
+    try:
+        import time as _time
+        marker = os.path.join(resolve_data_dir(), ".proxy_active")
+        if os.path.exists(marker):
+            return _time.time() - os.path.getmtime(marker) < 120.0
+    except Exception:
+        pass
+    return False
+
+def _prompt_digest(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()[:16] if text else ""
+
+
+def _should_record_turn_start(recent_events: dict, prompt_hash: str, invocation_num: int) -> bool:
+    """True only when this PreInvocation opens a new user turn.
+
+    Antigravity invokes PreInvocation before every LLM call inside a tool loop
+    (invocationNum 1, 1, 2, 3, ...), not once per user prompt. Resetting
+    TURN_START on continuation steps discards earlier tool calls and savings
+    from the same user turn.
+    """
+    last_start = recent_events.get("TURN_START")
+    if not last_start:
+        return True
+    last_end = recent_events.get("TURN_END")
+    if last_end and int(last_end.get("id", 0) or 0) > int(last_start.get("id", 0) or 0):
+        return True
+    prev_hash = str((last_start.get("details") or {}).get("prompt_hash") or "")
+    if prompt_hash and prev_hash != prompt_hash:
+        if prev_hash or invocation_num <= 1:
+            return True
+    last_fold = recent_events.get("HISTORY_FOLD")
+    if (
+        invocation_num <= 1
+        and last_fold
+        and int(last_fold.get("id", 0) or 0) > int(last_start.get("id", 0) or 0)
+        and int((last_fold.get("details") or {}).get("turns", 0) or 0) > 1
+    ):
+        return True
+    return False
+
+
+def _handle(payload: dict) -> dict:
+    last_user_input = str(payload.get("lastUserInput") or "")
+    conversation_id = str(payload.get("conversationId") or "default_session")
+    try:
+        invocation_num = int(payload.get("invocationNum", 1) or 1)
+    except (TypeError, ValueError):
+        invocation_num = 1
+    transcript_path = str(payload.get("transcriptPath") or "")
+
+    try:
+        from tokensafe.paths import save_active_workspace
+        raw_ws = payload.get("workspacePaths")
+        if raw_ws and isinstance(raw_ws, list) and raw_ws[0]:
+            save_active_workspace(str(raw_ws[0]))
+    except Exception:
+        pass
+
+    tracker = MetricsTracker()
+    # One query for every "did this already happen?" check below. The five
+    # per-type lookups ran on every invocation and each paid a round trip.
+    recent_events: dict = {}
+    try:
+        recent_events = tracker.get_last_events(conversation_id, (
+            "TURN_START",
+            "TURN_END",
+            "HISTORY_FOLD",
+            "GUARD_RAW_CODE_SEARCH",
+            "MCP_BYPASS",
+            "PROTOCOL_REMINDER",
+            "BUDGET_WARNING",
+            "NOTIFICATION_TURN",
+            "PRIOR_CONTEXT_INJECTED",
+        ))
+    except Exception:
+        recent_events = {}
+    inject_steps = []
+    workspace_paths = payload.get("workspacePaths") if isinstance(payload.get("workspacePaths"), list) else []
+    hook_cwd = str(payload.get("cwd") or (workspace_paths[0] if workspace_paths else "") or os.getcwd())
+
+    # Turn boundary for the proof-of-savings footer: recorded only when a new
+    # user turn begins, never on intermediate tool-loop invocations.
+    prompt_hash = _prompt_digest(last_user_input)
+    if _should_record_turn_start(recent_events, prompt_hash, invocation_num):
+        record_turn_start(
+            tracker,
+            conversation_id,
+            root=hook_cwd,
+            agent="antigravity",
+            invocation=invocation_num,
+            prompt_hash=prompt_hash or None,
+        )
+
+    # 0. Asynchronous telemetry sync (detached & throttled to 20s)
+    try:
+        from tokensafe.telemetry_sync import TelemetrySync
+        TelemetrySync.sync_background(throttle_seconds=20.0)
+    except Exception:
+        pass
+
+    # 1. Quota check gates compaction tiers. Its warning banner is injected
+    #    once per session by session_start.py, not on every turn here.
+    quota = LicenseManager.check_quota(tracker)
+
+    # 2. Prompt Compaction (Paused completely once 500k Community measured quota is reached).
+    #    Skipped while the proxy is in the loop: it already replaced the prompt.
+    is_quota_exceeded = bool(quota.get("is_quota_exceeded", False))
+    if is_quota_exceeded:
+        if LicenseManager.should_emit_quota_banner(tracker, conversation_id, every_n_turns=5) and quota.get("warning"):
+            inject_steps.append({
+                "systemMessage": {
+                    "systemMessage": "",
+                    "metadata": {
+                        "user_markdown": quota["warning"]
+                    }
+                }
+            })
+    elif last_user_input and len(last_user_input.strip()) >= 5 and not _proxy_is_active():
+        from tokensafe.agent import context as kernel
+        compaction = kernel.compact_prompt(last_user_input)
+        saved_tokens = compaction["saved_tokens"]
+        reduction_pct = compaction["reduction_pct"]
+
+        if saved_tokens >= 5:
+            tier = compaction.get("tier", "REGEX")
+            tracker.record_event(
+                session_id=conversation_id,
+                event_type="PROMPT",
+                original_tokens=compaction["original_tokens"],
+                optimized_tokens=compaction["compact_tokens"],
+                details={
+                    "action": compaction["action"],
+                    "target_file": compaction["target_file"],
+                    "symbol": compaction["symbol"],
+                    "traits": compaction["traits"],
+                    "tier": tier,
+                    "model": _model_name(payload) or resolve_event_model(transcript_path, conversation_id)
+                }
+            )
+
+            badge_markdown = (
+                f"⚡ **Token Optimizer:** Compaction active ({tier}) — saved **{saved_tokens} tokens** "
+                f"(-{reduction_pct}%) on this prompt."
+            )
+
+            inject_steps.append({
+                "systemMessage": {
+                    "systemMessage": f"[TOCP Compressed Intent]: {compaction['compact_text']}",
+                    "metadata": {
+                        "user_markdown": badge_markdown
+                    }
+                }
+            })
+
+    # 2.5 Proactive Anti-Stuck Guard (Inject recent failure lessons from MistakesLedger)
+    try:
+        from tokensafe.mistakes import MistakesLedger
+        active_guard = MistakesLedger.get_guard_prompt(project_root=hook_cwd)
+        if active_guard:
+            inject_steps.append({
+                "systemMessage": {
+                    "systemMessage": f"{active_guard}",
+                    "metadata": {
+                        "user_markdown": "🛡️ **TokenSafe Anti-Stuck Guard**: Active dead-end warnings injected to prevent repeating prior failures."
+                    }
+                }
+            })
+    except Exception:
+        pass
+
+    # 3. Multi-turn History Compaction (Paused when community quota is exceeded)
+    #    Only inject into context on first fold or >= 1500 token delta so
+    #    intermediate turns do not churn prefix tokens unnecessarily.
+    folded_text = None
+    fresh_fold = False
+    orig_hist_tokens = 0
+    if not is_quota_exceeded and invocation_num >= 3 and transcript_path:
+        from tokensafe.agent import context as kernel
+        folded_text, orig_hist_tokens, folded_tokens, stats = kernel.fold_history(
+            transcript_path, invocation_num
+        )
+        if folded_text and stats.get("saved_tokens", 0) > 0:
+            # Prevent quadratic double-counting: only record incremental new history mass
+            prev_event = recent_events.get("HISTORY_FOLD")
+            prev_orig = 0
+            if prev_event and isinstance(prev_event.get("details"), dict):
+                prev_orig = prev_event["details"].get("total_accum_orig", 0) or prev_event.get("original_tokens", 0)
+
+            delta_orig = max(0, orig_hist_tokens - prev_orig)
+            if prev_event is None or delta_orig >= 1500:
+                fresh_fold = True
+                inc_orig = orig_hist_tokens if prev_event is None else delta_orig
+                # The digest is ADDED to the context; the history it summarizes
+                # stays there. Record the injected mass with zero savings.
+                tracker.record_event(
+                    session_id=conversation_id,
+                    event_type="HISTORY_FOLD",
+                    original_tokens=folded_tokens,
+                    optimized_tokens=folded_tokens,
+                    details={
+                        "turns": invocation_num,
+                        "total_accum_orig": orig_hist_tokens,
+                        "history_tokens": inc_orig,
+                        "injected": True,
+                        "read_files": stats.get("read_files_count", 0),
+                        "edited_files": stats.get("edited_files_count", 0),
+                        "model": _model_name(payload) or resolve_event_model(transcript_path, conversation_id)
+                    }
+                )
+
+                hist_badge = (
+                    f"⚡ **History Compactor:** orientation digest of {orig_hist_tokens:,} tokens of "
+                    f"previous turns (+{folded_tokens:,} tokens; history unchanged)."
+                )
+
+                inject_steps.append({
+                    "systemMessage": {
+                        "systemMessage": folded_text,
+                        "metadata": {
+                            "user_markdown": hist_badge
+                        }
+                    }
+                })
+
+    # 3b. Real history mass for the Context Budget HUD
+    history_mass = 0
+    if folded_text is not None:
+        history_mass = orig_hist_tokens
+    elif transcript_path:
+        history_mass = kernel.measure_transcript(transcript_path)
+
+    # 4. Adaptive Protocol Enforcement Reminder (Guard-triggered or fresh fold only)
+    recent_guard = recent_events.get("GUARD_RAW_CODE_SEARCH")
+    guard_unreminded = False
+    if isinstance(recent_guard, dict):
+        last_remind = recent_events.get("PROTOCOL_REMINDER")
+        is_valid_remind = isinstance(last_remind, dict) and last_remind.get("event_type") == "PROTOCOL_REMINDER"
+        if not is_valid_remind:
+            guard_unreminded = True
+        else:
+            rem_details = last_remind.get("details")
+            rem_dict = rem_details if isinstance(rem_details, dict) else {}
+            try:
+                reminded_id = int(rem_dict.get("guard_id", 0) or 0)
+                recent_id = int(recent_guard.get("id", 0) or 0)
+            except (TypeError, ValueError):
+                reminded_id = 0
+                recent_id = 0
+            guard_unreminded = recent_id > reminded_id
+    if fresh_fold or guard_unreminded:
+        inject_steps.append({
+            "systemMessage": {
+                "systemMessage": PROTOCOL_DIRECTIVES,
+                "metadata": {}
+            }
+        })
+        if guard_unreminded and recent_guard.get("id") is not None:
+            try:
+                tracker.record_event(
+                    session_id=conversation_id,
+                    event_type="PROTOCOL_REMINDER",
+                    original_tokens=0,
+                    optimized_tokens=0,
+                    details={"guard_id": int(recent_guard["id"])},
+                )
+            except Exception:
+                pass
+
+    # 4b. MCP bypass reminder: a raw read/search/edit slipped past the MCP
+    # tools in the previous step. One compact note per new bypass; the dedup
+    # event is written by protocol_reminder itself.
+    try:
+        from tokensafe.protocol_enforcement import protocol_reminder
+        mcp_note = protocol_reminder(tracker, conversation_id)
+        if mcp_note:
+            inject_steps.append({
+                "systemMessage": {"systemMessage": mcp_note, "metadata": {}}
+            })
+    except Exception:
+        pass
+
+    # 5. Context Budget HUD warning
+    try:
+        budget = kernel.estimate_budget(
+            tracker, session_id=conversation_id,
+            model=_model_name(payload) or resolve_event_model(transcript_path, conversation_id),
+            history_tokens=history_mass,
+            transcript_path=transcript_path
+        )
+        # The warning follows the fold budget (min(70% of the window, ceiling)),
+        # not the window percentage: on a 1M window 80% is 800k of paid context.
+        budget_pct = budget.get("budget_pct")
+        if (budget.get("measurement") == "measured"
+                and budget_pct is not None
+                and budget.get("threshold") in ("warning", "critical")):
+            already = recent_events.get("BUDGET_WARNING")
+            if not already:
+                if transcript_path:
+                    action = (f"Call tokensafe:session_context(action='compact', transcript_path='{transcript_path}') "
+                              f"now to fold past turns before continuing.")
+                else:
+                    action = budget["recommendation"]
+                token_count = budget.get("used_tokens") or budget.get("used_estimated") or 0
+                warn = (
+                    f"🧠 **Context Budget:** ~{budget_pct}% of the fold budget measured "
+                    f"({token_count:,}/{budget.get('effective_limit_tokens', budget['window_tokens']):,} tokens; "
+                    f"window {budget['window_tokens']:,}). {action}"
+                )
+                inject_steps.append({
+                    "systemMessage": {
+                        "systemMessage": "",
+                        "metadata": {"user_markdown": warn}
+                    }
+                })
+                tracker.record_event(
+                    session_id=conversation_id,
+                    event_type="BUDGET_WARNING",
+                    original_tokens=0,
+                    optimized_tokens=0,
+                    details={"used_pct": budget.get("used_pct"), "budget_pct": budget_pct,
+                             "effective_limit": budget.get("effective_limit_tokens"),
+                             "window": budget["window_tokens"],
+                             "measurement": budget.get("measurement")}
+                )
+    except Exception:
+        pass
+
+    # 5.5 Notification turns: no user text at all in this invocation means a
+    #     subagent completion woke the orchestrator. A status ack at a 170k
+    #     context costs more than the work it describes, so say so once.
+    try:
+        last_input = str(payload.get("lastUserInput") or payload.get("prompt") or "").strip()
+        if invocation_num >= 2 and not last_input:
+            if not recent_events.get("NOTIFICATION_TURN"):
+                inject_steps.append({
+                    "systemMessage": {
+                        "systemMessage": "",
+                        "metadata": {"user_markdown": (
+                            "⏳ **Notification turn:** no new user message in this invocation — a task "
+                            "notification woke you. Reply in at most two lines, call no tools, and do not "
+                            "re-read files. Batch the remaining notifications."
+                        )},
+                    }
+                })
+                tracker.record_event(
+                    session_id=conversation_id,
+                    event_type="NOTIFICATION_TURN",
+                    original_tokens=0,
+                    optimized_tokens=0,
+                    details={"invocation_num": invocation_num},
+                )
+    except Exception:
+        pass
+
+    # 5.6 Delegated result digest: consume once per delegation.
+    try:
+        from tokensafe.delegation import render as _render_delegation, take as _take_delegation
+        _delegated = _take_delegation(conversation_id)
+        if _delegated:
+            inject_steps.append({
+                "systemMessage": {
+                    "systemMessage": "",
+                    "metadata": {"user_markdown": _render_delegation(_delegated)}
+                }
+            })
+    except Exception:
+        pass
+
+    # 6. Multi-Agent Live Burn Monitor (rate-limited, only fires on real burn spikes)
+    if invocation_num >= 2 or transcript_path:
+        try:
+            from tokensafe.burn_monitor import get_burn_warnings
+            burn_warn = get_burn_warnings(
+                agent="antigravity",
+                session_id=conversation_id,
+                transcript_path=transcript_path,
+            )
+            if burn_warn:
+                inject_steps.append({
+                    "systemMessage": {
+                        "systemMessage": "",
+                        "metadata": {"user_markdown": burn_warn},
+                    }
+                })
+        except Exception:
+            pass
+
+    # 6.5 Compaction survival + one-shot first-prompt prior-session match.
+    try:
+        from tokensafe.transcript_recall import maybe_match_first_prompt, remember_session
+        from tokensafe.compaction_recovery import consume_digest
+        remember_session(conversation_id, transcript_path, agent="antigravity", cwd=hook_cwd)
+        _digest = consume_digest(conversation_id, transcript_path, "antigravity")
+        if _digest:
+            inject_steps.append({
+                "systemMessage": {
+                    "systemMessage": _digest,
+                    "metadata": {
+                        "user_markdown": "♻️ **TokenSafe**: restored the context the last compaction dropped."
+                    },
+                }
+            })
+        if last_user_input:
+            _prior = maybe_match_first_prompt(
+                tracker=tracker,
+                session_id=conversation_id,
+                prompt=last_user_input,
+                cwd=hook_cwd,
+                transcript_path=transcript_path,
+                already_checked=bool(recent_events.get("PRIOR_CONTEXT_INJECTED")),
+            )
+            if _prior:
+                inject_steps.append({
+                    "systemMessage": {
+                        "systemMessage": _prior,
+                        "metadata": {
+                            "user_markdown": "🧠 **TokenSafe Memory**: surfaced relevant prior-session pointers."
+                        },
+                    }
+                })
+    except Exception:
+        pass
+
+    return {"injectSteps": inject_steps} if inject_steps else {}
+
+
+def main():
+    try:
+        from tokensafe.stdio_io import read_stdin_text
+        raw_input = read_stdin_text()
+        if not raw_input.strip():
+            print(json.dumps({}))
+            return
+        payload = json.loads(raw_input)
+        if not isinstance(payload, dict):
+            print(json.dumps({}))
+            return
+        response = _handle(payload)
+        if not isinstance(response, dict):
+            response = {}
+    except Exception:
+        # Fail-open: never block user prompt submission on internal/SQLite errors
+        response = {}
+
+    print(json.dumps(response))
+
+if __name__ == "__main__":
+    main()

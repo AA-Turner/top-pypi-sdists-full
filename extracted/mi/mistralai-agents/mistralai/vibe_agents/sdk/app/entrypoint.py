@@ -36,7 +36,7 @@ def resolve_agent(spec: str, root: Path) -> Agent:
             raise
         except Exception as exc:
             raise errors.AgentProjectError(
-                f"Cannot import {module_name!r} from {root}: {type(exc).__name__}: {exc}"
+                f"Cannot import {module_name!r} from {root}: {type(exc).__name__}: {exc}{_import_hint(exc)}"
             ) from exc
 
     try:
@@ -54,11 +54,24 @@ def resolve_agent(spec: str, root: Path) -> Agent:
     if agent.name == DEFAULT_AGENT_NAME or not agent.name.strip():
         raise errors.AgentProjectError(
             f"{spec} must set an explicit name: `agents.Agent(model=..., name=...)`. "
-            "The name is the deployed workflow name. Set it in code even when you pass `--name`."
+            "`agents serve` and `agents deploy` register the agent under this name. "
+            "Set it in code even when you pass `--name`."
         )
     if is_reserved_agent_name(agent.name):
         raise errors.reserved_agent_name(agent.name)
     return agent
+
+
+def _import_hint(exc: Exception) -> str:
+    """How to fix an import error that the module raises at its top level because the CLI imports it."""
+
+    # `asyncio.run(main())` at the top level of the module runs on import, inside the CLI's event loop.
+    if isinstance(exc, RuntimeError) and "asyncio.run() cannot be called from a running event loop" in str(exc):
+        return (
+            ". The module calls asyncio.run() when it is imported, and the CLI imports it inside its own"
+            ' event loop. Put the call under `if __name__ == "__main__":`.'
+        )
+    return ""
 
 
 def resolve_agent_name(defined_name: str, override: str | None) -> str:

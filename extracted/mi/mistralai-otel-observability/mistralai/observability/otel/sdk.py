@@ -1,17 +1,21 @@
 """OpenTelemetry provider ownership, exporting, and SDK facade."""
 
+import logging
 import os
+import threading
 import time
 import traceback
 from collections.abc import Generator, Mapping, Sequence
-from contextlib import ExitStack, contextmanager
-from contextvars import ContextVar
+from contextlib import ExitStack, contextmanager, suppress
+from contextvars import ContextVar, Token
 from importlib.metadata import PackageNotFoundError, version
-from typing import Protocol
+from typing import Protocol, Unpack
 from urllib.parse import urlsplit, urlunsplit
 
 from opentelemetry import context as context_api
+from opentelemetry._logs import NoOpLoggerProvider
 from opentelemetry.context import Context
+from opentelemetry.metrics import NoOpMeterProvider
 from opentelemetry.sdk._logs import LoggerProvider
 from opentelemetry.sdk._logs.export import BatchLogRecordProcessor, LogRecordExporter
 from opentelemetry.sdk.metrics import MeterProvider
@@ -23,6 +27,7 @@ from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter
 from opentelemetry.sdk.trace.id_generator import IdGenerator, RandomIdGenerator
 from opentelemetry.trace import (
     Link,
+    NoOpTracerProvider,
     Span,
     SpanKind,
     Status,
@@ -38,6 +43,7 @@ from .hooks import OperationDataTransformer, OperationDataTransformers
 from .models import (
     DEFAULT_METRIC_HISTOGRAM_BOUNDARIES,
     ChatCompletionAdapter,
+    ChatCompletionRequest,
     EvaluationResult,
     EventAttributeValue,
     ExtendedAttributes,
@@ -46,6 +52,8 @@ from .models import (
     ObservabilityConfig,
     Operation,
     OperationDuration,
+    OperationFields,
+    SpanReference,
     StreamingChunk,
     TokenUsage,
     completion_span_attributes,
@@ -62,6 +70,8 @@ PACKAGE_NAME = "mistralai-otel-observability"
 INSTRUMENTATION_NAME = "mistralai.observability.otel"
 MISTRAL_TELEMETRY_ENDPOINT = "https://api.mistral.ai/telemetry"
 MISTRAL_API_KEY_ENV = "MISTRAL_API_KEY"
+
+type SpanParent = Operation | SpanReference
 
 
 def _instrumentation_version() -> str | None:
@@ -132,6 +142,8 @@ class Clock(Protocol):
 
 
 _configured: "ObservabilitySDK | None" = None
+_configured_lock = threading.Lock()
+_logger = logging.getLogger(__name__)
 _conversation_context: ContextVar[tuple[str, bool | None] | None] = ContextVar(
     "mistralai_observability_conversation_context",
     default=None,
@@ -139,15 +151,58 @@ _conversation_context: ContextVar[tuple[str, bool | None] | None] = ContextVar(
 
 
 def require_configured() -> "ObservabilitySDK":
-    """Return the configured SDK or raise a clear setup error."""
-    if _configured is None:
-        message = "mistralai.observability.otel.observability.configure() must be called before recording telemetry"
-        raise RuntimeError(message)
-    return _configured
+    """Return the configured SDK, lazily installing a disabled pipeline when needed."""
+    global _configured
+
+    if _configured is not None:
+        return _configured
+    with _configured_lock:
+        if _configured is None:
+            _logger.debug("observability.configure() was not called; recording into a disabled pipeline")
+            _configured = ObservabilitySDK(ObservabilityConfig(enabled=False))
+        return _configured
 
 
 class Observability:
-    """Process-wide facade used by applications to configure and record telemetry."""
+    """Facade used by applications to configure and record telemetry.
+
+    The module-level ``observability`` facade records through the process-wide
+    SDK that ``configure`` installs. ``Observability.create`` returns a facade
+    bound to SDK pipelines of its own, for an owner that needs an independent
+    lifetime; its ``configure`` and ``shutdown`` affect only those pipelines.
+    """
+
+    def __init__(self) -> None:
+        """Create a facade that records through the process-wide SDK."""
+        self._bound_sdk: ObservabilitySDK | None = None
+
+    @classmethod
+    def create(
+        cls,
+        config: ObservabilityConfig | None = None,
+        *,
+        operation_data_transformers: Sequence[OperationDataTransformer] | None = None,
+        span_exporter: SpanExporter | None = None,
+        span_processors: Sequence[SpanProcessor] | None = None,
+        metric_reader: MetricReader | None = None,
+        metric_exporter: MetricExporter | None = None,
+        log_exporter: LogRecordExporter | None = None,
+    ) -> "Observability":
+        """Create a facade bound to its own isolated trace, metric, and log pipelines."""
+        facade = cls()
+        facade._bound_sdk = ObservabilitySDK(
+            config,
+            operation_data_transformers=operation_data_transformers,
+            span_exporter=span_exporter,
+            span_processors=span_processors,
+            metric_reader=metric_reader,
+            metric_exporter=metric_exporter,
+            log_exporter=log_exporter,
+        )
+        return facade
+
+    def _sdk(self) -> "ObservabilitySDK":
+        return self._bound_sdk if self._bound_sdk is not None else require_configured()
 
     @contextmanager
     def conversation(
@@ -177,7 +232,9 @@ class Observability:
         metric_exporter: MetricExporter | None = None,
         log_exporter: LogRecordExporter | None = None,
     ) -> None:
-        """Configure the process-wide observability SDK instance.
+        """Configure the SDK instance this facade records through.
+
+        On the module-level facade this is the process-wide instance.
 
         The configured instance owns isolated OpenTelemetry trace, metric, and
         log providers. Reconfiguring shuts down the previous owned providers
@@ -189,9 +246,7 @@ class Observability:
         """
         global _configured
 
-        if _configured is not None:
-            _configured.shutdown()
-        _configured = ObservabilitySDK(
+        sdk = ObservabilitySDK(
             config,
             operation_data_transformers=operation_data_transformers,
             span_exporter=span_exporter,
@@ -200,6 +255,18 @@ class Observability:
             metric_exporter=metric_exporter,
             log_exporter=log_exporter,
         )
+        if self._bound_sdk is not None:
+            self._bound_sdk.shutdown()
+            self._bound_sdk = sdk
+            return
+        with _configured_lock:
+            previous, _configured = _configured, sdk
+        if previous is not None:
+            previous.shutdown()
+
+    def current_operation(self) -> Operation | None:
+        """Return the operation active in the current execution context, if any."""
+        return self._sdk().current_operation()
 
     def configure_mistral(
         self,
@@ -244,7 +311,7 @@ class Observability:
         name: str,
         *,
         context: Context | None = None,
-        parent: Operation | None = None,
+        parent: SpanParent | None = None,
         trace_id: str | int | None = None,
         parent_span_id: str | int | None = None,
         model: str | None = None,
@@ -253,7 +320,8 @@ class Observability:
         conversation_compacted: bool | None = None,
         include_content: bool = False,
         features: Features | None = None,
-        attributes: Mapping[str, AttributeValue] | None = None,
+        attributes: ExtendedAttributes | None = None,
+        **fields: Unpack[OperationFields],
     ) -> Operation:
         """Create a GenAI operation object without starting its span yet.
 
@@ -261,7 +329,7 @@ class Observability:
         `end()` explicitly. The operation can also be used as a reference object
         with stored trace/span ids for delayed logs and evaluations.
         """
-        return require_configured().operation(
+        return self._sdk().operation(
             name,
             context=context,
             parent=parent,
@@ -274,6 +342,7 @@ class Observability:
             include_content=include_content,
             features=features,
             attributes=attributes,
+            **fields,
         )
 
     @contextmanager
@@ -282,11 +351,11 @@ class Observability:
         name: str,
         *,
         context: Context | None = None,
-        parent: Operation | None = None,
+        parent: SpanParent | None = None,
         trace_id: str | int | None = None,
         parent_span_id: str | int | None = None,
         kind: SpanKind = SpanKind.INTERNAL,
-        attributes: Mapping[str, AttributeValue] | None = None,
+        attributes: ExtendedAttributes | None = None,
     ) -> Generator[Span]:
         """Start an arbitrary span through the SDK's isolated tracer.
 
@@ -295,7 +364,7 @@ class Observability:
         provider response parsing. The span is still exported by this SDK's
         private pipeline and can parent or be parented by GenAI operations.
         """
-        with require_configured().span(
+        with self._sdk().span(
             name,
             context=context,
             parent=parent,
@@ -311,7 +380,7 @@ class Observability:
         name: str | None = None,
         *,
         context: Context | None = None,
-        parent: Operation | None = None,
+        parent: SpanParent | None = None,
         trace_id: str | int | None = None,
         parent_span_id: str | int | None = None,
         agent_id: str | None = None,
@@ -321,11 +390,9 @@ class Observability:
         provider: str | None = None,
         conversation_id: str | None = None,
         conversation_compacted: bool | None = None,
-        system_instructions: EventAttributeValue | None = None,
-        server_address: str | None = None,
-        server_port: int | None = None,
         features: Features | None = None,
-        attributes: Mapping[str, AttributeValue] | None = None,
+        attributes: ExtendedAttributes | None = None,
+        **fields: Unpack[OperationFields],
     ) -> Operation:
         """Create a span-ready operation for provisioning a hosted GenAI agent.
 
@@ -334,7 +401,7 @@ class Observability:
         returns a normal `Operation`, so callers can use it as a context manager
         and attach logs, evaluations, and custom attributes just like chat spans.
         """
-        return require_configured().create_agent(
+        return self._sdk().create_agent(
             name,
             context=context,
             parent=parent,
@@ -347,11 +414,9 @@ class Observability:
             provider=provider,
             conversation_id=conversation_id,
             conversation_compacted=conversation_compacted,
-            system_instructions=system_instructions,
-            server_address=server_address,
-            server_port=server_port,
             features=features,
             attributes=attributes,
+            **fields,
         )
 
     def agent(
@@ -359,7 +424,7 @@ class Observability:
         name: str | None = None,
         *,
         context: Context | None = None,
-        parent: Operation | None = None,
+        parent: SpanParent | None = None,
         trace_id: str | int | None = None,
         parent_span_id: str | int | None = None,
         agent_id: str | None = None,
@@ -370,8 +435,10 @@ class Observability:
         conversation_id: str | None = None,
         conversation_compacted: bool | None = None,
         remote: bool = False,
+        include_content: bool = False,
         features: Features | None = None,
-        attributes: Mapping[str, AttributeValue] | None = None,
+        attributes: ExtendedAttributes | None = None,
+        **fields: Unpack[OperationFields],
     ) -> Operation:
         """Create a span-ready operation for invoking an agent.
 
@@ -380,7 +447,7 @@ class Observability:
         this records an internal `invoke_agent` span for in-process frameworks;
         pass `remote=True` when the boundary is a remote hosted agent service.
         """
-        return require_configured().agent(
+        return self._sdk().agent(
             name,
             context=context,
             parent=parent,
@@ -395,7 +462,9 @@ class Observability:
             conversation_compacted=conversation_compacted,
             remote=remote,
             features=features,
+            include_content=include_content,
             attributes=attributes,
+            **fields,
         )
 
     def tool(
@@ -403,7 +472,7 @@ class Observability:
         name: str,
         *,
         context: Context | None = None,
-        parent: Operation | None = None,
+        parent: SpanParent | None = None,
         trace_id: str | int | None = None,
         parent_span_id: str | int | None = None,
         call_id: str | None = None,
@@ -415,7 +484,8 @@ class Observability:
         conversation_id: str | None = None,
         conversation_compacted: bool | None = None,
         features: Features | None = None,
-        attributes: Mapping[str, AttributeValue] | None = None,
+        attributes: ExtendedAttributes | None = None,
+        **fields: Unpack[OperationFields],
     ) -> Operation:
         """Create a span-ready operation for executing one tool call.
 
@@ -424,7 +494,7 @@ class Observability:
         Arguments and result may contain sensitive data, so pass only the fields
         that are appropriate for the configured telemetry destination.
         """
-        return require_configured().tool(
+        return self._sdk().tool(
             name,
             context=context,
             parent=parent,
@@ -440,6 +510,7 @@ class Observability:
             conversation_compacted=conversation_compacted,
             features=features,
             attributes=attributes,
+            **fields,
         )
 
     def plan(
@@ -447,13 +518,14 @@ class Observability:
         agent_name: str | None = None,
         *,
         context: Context | None = None,
-        parent: Operation | None = None,
+        parent: SpanParent | None = None,
         trace_id: str | int | None = None,
         parent_span_id: str | int | None = None,
         conversation_id: str | None = None,
         conversation_compacted: bool | None = None,
         features: Features | None = None,
-        attributes: Mapping[str, AttributeValue] | None = None,
+        attributes: ExtendedAttributes | None = None,
+        **fields: Unpack[OperationFields],
     ) -> Operation:
         """Create a span-ready operation for an agent planning phase.
 
@@ -462,7 +534,7 @@ class Observability:
         plan span but no plan duration metric, so ending this operation exports
         the span without recording a synthetic duration metric.
         """
-        return require_configured().plan(
+        return self._sdk().plan(
             agent_name,
             context=context,
             parent=parent,
@@ -472,20 +544,34 @@ class Observability:
             conversation_compacted=conversation_compacted,
             features=features,
             attributes=attributes,
+            **fields,
         )
+
+    def set_span_attributes(
+        self, span: Span, attributes: ExtendedAttributes, *, parent: SpanParent | None = None
+    ) -> None:
+        """Update an ordinary span through the SDK's data transformers."""
+        self._sdk().set_span_attributes(span, attributes, parent=parent)
 
     def flush(self, timeout_millis: int = 30_000) -> bool:
         """Flush all owned span, metric, and log pipelines."""
-        return require_configured().flush(timeout_millis=timeout_millis)
+        return self._sdk().flush(timeout_millis=timeout_millis)
 
     def shutdown(self, timeout_millis: int = 30_000) -> None:
-        """Flush and close the configured SDK instance if one exists."""
+        """Flush and close the configured SDK instance if one exists.
+
+        A bound facade keeps recording afterwards into a disabled pipeline.
+        """
         global _configured
 
-        if _configured is None:
+        if self._bound_sdk is not None:
+            self._bound_sdk.shutdown(timeout_millis=timeout_millis)
+            self._bound_sdk = ObservabilitySDK(ObservabilityConfig(enabled=False))
             return
-        _configured.shutdown(timeout_millis=timeout_millis)
-        _configured = None
+        with _configured_lock:
+            previous, _configured = _configured, None
+        if previous is not None:
+            previous.shutdown(timeout_millis=timeout_millis)
 
 
 observability = Observability()
@@ -512,30 +598,45 @@ class ObservabilitySDK:
             (RegexRedactionPolicy(),) if operation_data_transformers is None else tuple(operation_data_transformers)
         )
         self.operation_data_transformers = OperationDataTransformers(transformers=configured_transformers)
-        self._resource = self._build_resource(self.config)
 
         self._id_generator = _OperationIdGenerator()
-        self.tracer_provider = TracerProvider(
-            resource=self._resource,
-            shutdown_on_exit=False,
-            sampler=self.config.sampler,
-            id_generator=self._id_generator,
+        self._current_operation: ContextVar[Operation | None] = ContextVar(
+            "mistralai_observability_current_operation", default=None
         )
-        for span_processor in span_processors or ():
-            self.tracer_provider.add_span_processor(span_processor)
-        self.tracer_provider.add_span_processor(BatchSpanProcessor(span_exporter or self._build_span_exporter()))
-        self.tracer = self.tracer_provider.get_tracer(INSTRUMENTATION_NAME, INSTRUMENTATION_VERSION)
+        self.tracer_provider: TracerProvider | NoOpTracerProvider
+        self.meter_provider: MeterProvider | NoOpMeterProvider
+        self.logger_provider: LoggerProvider | NoOpLoggerProvider
+        if self.config.enabled:
+            resource = self._build_resource(self.config)
+            self.tracer_provider = TracerProvider(
+                resource=resource,
+                shutdown_on_exit=False,
+                sampler=self.config.sampler,
+                id_generator=self._id_generator,
+            )
+            for span_processor in span_processors or ():
+                self.tracer_provider.add_span_processor(span_processor)
+            self.tracer_provider.add_span_processor(BatchSpanProcessor(span_exporter or self._build_span_exporter()))
+            reader = metric_reader or PeriodicExportingMetricReader(
+                metric_exporter or self._build_metric_exporter(),
+                export_interval_millis=self.config.export_interval_millis,
+            )
+            self.meter_provider = MeterProvider(
+                resource=resource,
+                metric_readers=[reader],
+                shutdown_on_exit=False,
+                views=self._build_metric_views(self.config),
+            )
+            self.logger_provider = LoggerProvider(resource=resource, shutdown_on_exit=False)
+            self.logger_provider.add_log_record_processor(
+                BatchLogRecordProcessor(log_exporter or self._build_log_exporter())
+            )
+        else:
+            self.tracer_provider = NoOpTracerProvider()
+            self.meter_provider = NoOpMeterProvider()
+            self.logger_provider = NoOpLoggerProvider()
 
-        resolved_metric_reader = metric_reader or PeriodicExportingMetricReader(
-            metric_exporter or self._build_metric_exporter(),
-            export_interval_millis=self.config.export_interval_millis,
-        )
-        self.meter_provider = MeterProvider(
-            resource=self._resource,
-            metric_readers=[resolved_metric_reader],
-            shutdown_on_exit=False,
-            views=self._build_metric_views(self.config),
-        )
+        self.tracer = self.tracer_provider.get_tracer(INSTRUMENTATION_NAME, INSTRUMENTATION_VERSION)
         self.meter = self.meter_provider.get_meter(INSTRUMENTATION_NAME, INSTRUMENTATION_VERSION)
         self._operation_duration = self.meter.create_histogram(
             c.METRIC_GEN_AI_CLIENT_OPERATION_DURATION,
@@ -568,10 +669,6 @@ class ObservabilitySDK:
             description="Duration of GenAI tool executions.",
         )
 
-        self.logger_provider = LoggerProvider(resource=self._resource, shutdown_on_exit=False)
-        self.logger_provider.add_log_record_processor(
-            BatchLogRecordProcessor(log_exporter or self._build_log_exporter())
-        )
         self.logger = self.logger_provider.get_logger(INSTRUMENTATION_NAME, INSTRUMENTATION_VERSION)
         self._shutdown = False
 
@@ -590,6 +687,24 @@ class ObservabilitySDK:
         """Associate an SDK-created operation without exposing it in the constructor."""
         operation._observability = self  # pyright: ignore[reportPrivateUsage]
         return operation
+
+    def activate_operation(self, operation: Operation) -> Token[Operation | None]:
+        """Make an SDK operation discoverable by provider adapters in this context."""
+        return self._current_operation.set(operation)
+
+    def reset_current_operation(self, token: Token[Operation | None]) -> None:
+        """Restore the operation that was active before a nested operation started.
+
+        An operation ended from another context, such as a stream finished by
+        another task, cannot restore this one; like ``context_api.detach``, that
+        is not an error, so the operation still ends.
+        """
+        with suppress(ValueError):
+            self._current_operation.reset(token)
+
+    def current_operation(self) -> Operation | None:
+        """Return the operation active in the current execution context, if any."""
+        return self._current_operation.get()
 
     def start_operation_span(
         self,
@@ -637,7 +752,7 @@ class ObservabilitySDK:
         name: str,
         *,
         context: Context | None = None,
-        parent: Operation | None = None,
+        parent: SpanParent | None = None,
         trace_id: str | int | None = None,
         parent_span_id: str | int | None = None,
         model: str | None = None,
@@ -646,7 +761,8 @@ class ObservabilitySDK:
         conversation_compacted: bool | None = None,
         include_content: bool = False,
         features: Features | None = None,
-        attributes: Mapping[str, AttributeValue] | None = None,
+        attributes: ExtendedAttributes | None = None,
+        **fields: Unpack[OperationFields],
     ) -> Operation:
         """Create an unstarted operation using this configured SDK."""
         return self.create_operation(
@@ -662,6 +778,7 @@ class ObservabilitySDK:
             include_content=include_content,
             features=features,
             attributes=attributes,
+            **fields,
         )
 
     def create_operation(
@@ -669,7 +786,7 @@ class ObservabilitySDK:
         name: str,
         *,
         context: Context | None = None,
-        parent: Operation | None = None,
+        parent: SpanParent | None = None,
         trace_id: str | int | None = None,
         parent_span_id: str | int | None = None,
         model: str | None = None,
@@ -678,7 +795,8 @@ class ObservabilitySDK:
         conversation_compacted: bool | None = None,
         include_content: bool = False,
         features: Features | None = None,
-        attributes: Mapping[str, AttributeValue] | None = None,
+        attributes: ExtendedAttributes | None = None,
+        **fields: Unpack[OperationFields],
     ) -> Operation:
         """Build a generic GenAI operation with common high-level fields."""
         resolved_parent = _operation_parent(parent, trace_id, parent_span_id)
@@ -695,6 +813,7 @@ class ObservabilitySDK:
                 attributes,
                 features=features,
             ),
+            **fields,
         )
         return self._bind_operation(operation)
 
@@ -703,7 +822,7 @@ class ObservabilitySDK:
         name: str | None = None,
         *,
         context: Context | None = None,
-        parent: Operation | None = None,
+        parent: SpanParent | None = None,
         trace_id: str | int | None = None,
         parent_span_id: str | int | None = None,
         agent_id: str | None = None,
@@ -713,11 +832,9 @@ class ObservabilitySDK:
         provider: str | None = None,
         conversation_id: str | None = None,
         conversation_compacted: bool | None = None,
-        system_instructions: EventAttributeValue | None = None,
-        server_address: str | None = None,
-        server_port: int | None = None,
         features: Features | None = None,
-        attributes: Mapping[str, AttributeValue] | None = None,
+        attributes: ExtendedAttributes | None = None,
+        **fields: Unpack[OperationFields],
     ) -> Operation:
         """Build a `create_agent` operation backed by this configured SDK."""
         resolved_parent = _operation_parent(parent, trace_id, parent_span_id)
@@ -734,14 +851,12 @@ class ObservabilitySDK:
             agent_name=name,
             agent_description=description,
             agent_version=version,
-            system_instructions=system_instructions,
-            server_address=server_address,
-            server_port=server_port,
             duration_metric="client_operation",
             attributes=_operation_attributes(
                 attributes,
                 features=features,
             ),
+            **fields,
         )
         return self._bind_operation(operation)
 
@@ -750,7 +865,7 @@ class ObservabilitySDK:
         name: str | None = None,
         *,
         context: Context | None = None,
-        parent: Operation | None = None,
+        parent: SpanParent | None = None,
         trace_id: str | int | None = None,
         parent_span_id: str | int | None = None,
         agent_id: str | None = None,
@@ -761,8 +876,10 @@ class ObservabilitySDK:
         conversation_id: str | None = None,
         conversation_compacted: bool | None = None,
         remote: bool = False,
+        include_content: bool = False,
         features: Features | None = None,
-        attributes: Mapping[str, AttributeValue] | None = None,
+        attributes: ExtendedAttributes | None = None,
+        **fields: Unpack[OperationFields],
     ) -> Operation:
         """Build an `invoke_agent` operation backed by this configured SDK."""
         resolved_parent = _operation_parent(parent, trace_id, parent_span_id)
@@ -780,10 +897,12 @@ class ObservabilitySDK:
             agent_description=description,
             agent_version=version,
             duration_metric="client_operation" if remote else "invoke_agent",
+            include_content=include_content,
             attributes=_operation_attributes(
                 attributes,
                 features=features,
             ),
+            **fields,
         )
         return self._bind_operation(operation)
 
@@ -792,7 +911,7 @@ class ObservabilitySDK:
         name: str,
         *,
         context: Context | None = None,
-        parent: Operation | None = None,
+        parent: SpanParent | None = None,
         trace_id: str | int | None = None,
         parent_span_id: str | int | None = None,
         call_id: str | None = None,
@@ -804,7 +923,8 @@ class ObservabilitySDK:
         conversation_id: str | None = None,
         conversation_compacted: bool | None = None,
         features: Features | None = None,
-        attributes: Mapping[str, AttributeValue] | None = None,
+        attributes: ExtendedAttributes | None = None,
+        **fields: Unpack[OperationFields],
     ) -> Operation:
         """Build an `execute_tool` operation backed by this configured SDK."""
         resolved_parent = _operation_parent(parent, trace_id, parent_span_id)
@@ -827,6 +947,7 @@ class ObservabilitySDK:
                 attributes,
                 features=features,
             ),
+            **fields,
         )
         return self._bind_operation(operation)
 
@@ -835,13 +956,14 @@ class ObservabilitySDK:
         agent_name: str | None = None,
         *,
         context: Context | None = None,
-        parent: Operation | None = None,
+        parent: SpanParent | None = None,
         trace_id: str | int | None = None,
         parent_span_id: str | int | None = None,
         conversation_id: str | None = None,
         conversation_compacted: bool | None = None,
         features: Features | None = None,
-        attributes: Mapping[str, AttributeValue] | None = None,
+        attributes: ExtendedAttributes | None = None,
+        **fields: Unpack[OperationFields],
     ) -> Operation:
         """Build a `plan` operation backed by this configured SDK."""
         resolved_parent = _operation_parent(parent, trace_id, parent_span_id)
@@ -858,6 +980,7 @@ class ObservabilitySDK:
                 attributes,
                 features=features,
             ),
+            **fields,
         )
         return self._bind_operation(operation)
 
@@ -867,11 +990,11 @@ class ObservabilitySDK:
         name: str,
         *,
         context: Context | None = None,
-        parent: Operation | None = None,
+        parent: SpanParent | None = None,
         trace_id: str | int | None = None,
         parent_span_id: str | int | None = None,
         kind: SpanKind = SpanKind.INTERNAL,
-        attributes: Mapping[str, AttributeValue] | None = None,
+        attributes: ExtendedAttributes | None = None,
     ) -> Generator[Span]:
         """Start a non-GenAI span exported by this SDK's tracer provider.
 
@@ -895,18 +1018,16 @@ class ObservabilitySDK:
                 field="span.name",
             )
             resolved_name = transformed_name if isinstance(transformed_name, str) else c.FALLBACK_CHILD_SPAN_NAME
-            resolved_attributes = normalize_otel_attributes(
-                transformers.transform_attributes(
-                    resolved_attributes,
-                    operation_name=operation_name,
-                    signal="span",
-                )
+            resolved_attributes = transformers.transform_attributes(
+                resolved_attributes,
+                operation_name=operation_name,
+                signal="span",
             )
         with self.tracer.start_as_current_span(
             resolved_name,
             context=span_context,
             kind=kind,
-            attributes=resolved_attributes,
+            attributes=normalize_otel_attributes(resolved_attributes),
             record_exception=False,
             set_status_on_exception=False,
         ) as span:
@@ -925,19 +1046,34 @@ class ObservabilitySDK:
                     )
                 raise
 
+    def set_span_attributes(
+        self, span: Span, attributes: ExtendedAttributes, *, parent: SpanParent | None = None
+    ) -> None:
+        """Transform structured values before updating an ordinary span."""
+        operation = parent if parent is not None else self.current_operation()
+        transformed = self.operation_data_transformers.transform_attributes(
+            attributes,
+            operation_name=operation.name if operation is not None else "span",
+            signal="span",
+        )
+        span.set_attributes(normalize_otel_attributes(transformed))
+
     def record_span_exception(self, span: Span, exc: BaseException) -> None:
         """Record exception status and attributes on a span."""
         span.record_exception(exc)
         span.set_status(Status(StatusCode.ERROR, str(exc)))
         span.set_attribute(c.ATTR_ERROR_TYPE, type(exc).__name__)
 
-    def record_operation_exception(self, span: Span, exc: BaseException, *, operation_name: str) -> None:
+    def record_operation_exception(
+        self, span: Span, exc: BaseException, *, operation_name: str, error_type: str | None = None
+    ) -> None:
         """Record a transformed exception on an operation span."""
         self._record_transformed_exception(
             span,
             exc,
             operation_name=operation_name,
             transformers=self.operation_data_transformers,
+            error_type=error_type,
         )
 
     def _record_transformed_exception(
@@ -947,6 +1083,7 @@ class ObservabilitySDK:
         *,
         operation_name: str,
         transformers: OperationDataTransformers,
+        error_type: str | None = None,
     ) -> None:
         exception_attributes = transformers.transform_attributes(
             {
@@ -965,7 +1102,12 @@ class ObservabilitySDK:
             field="status.description",
         )
         span.set_status(Status(StatusCode.ERROR, description if isinstance(description, str) else None))
-        span.set_attribute(c.ATTR_ERROR_TYPE, type(exc).__name__)
+        error_attributes = transformers.transform_attributes(
+            {c.ATTR_ERROR_TYPE: error_type or type(exc).__name__},
+            operation_name=operation_name,
+            signal="span",
+        )
+        span.set_attributes(normalize_otel_attributes(error_attributes))
 
     def _transform_log_attributes(
         self,
@@ -1032,9 +1174,24 @@ class ObservabilitySDK:
         operation: Operation,
         completion: ChatCompletionAdapter,
         *,
-        attributes: Mapping[str, AttributeValue] | None = None,
+        attributes: ExtendedAttributes | None = None,
     ) -> None:
         """Record completion metadata from a normalized adapter payload."""
+        metadata = completion.metadata
+        request = metadata.request
+        if request is not None:
+            _apply_completion_request(operation, request)
+        if metadata.response_time_to_first_chunk is not None:
+            operation.response_time_to_first_chunk = metadata.response_time_to_first_chunk
+        if metadata.cache_read_input_tokens is not None:
+            operation.cache_read_input_tokens = metadata.cache_read_input_tokens
+        if metadata.cache_creation_input_tokens is not None:
+            operation.cache_creation_input_tokens = metadata.cache_creation_input_tokens
+        if metadata.reasoning_output_tokens is not None:
+            operation.reasoning_output_tokens = metadata.reasoning_output_tokens
+        attributes = {**metadata.attributes, **(attributes or {})}
+        if metadata.error_type is not None:
+            operation._record_failure(metadata.error_type)  # pyright: ignore[reportPrivateUsage]
         response_model = (
             completion.response_model if completion.response_model is not None else operation.response_model
         )
@@ -1063,6 +1220,8 @@ class ObservabilitySDK:
                 {
                     c.ATTR_GEN_AI_INPUT_MESSAGES,
                     c.ATTR_GEN_AI_OUTPUT_MESSAGES,
+                    c.ATTR_GEN_AI_SYSTEM_INSTRUCTIONS,
+                    c.ATTR_GEN_AI_TOOL_DEFINITIONS,
                 }
                 - (attributes or {}).keys()
             ),
@@ -1139,10 +1298,12 @@ class ObservabilitySDK:
 
     def flush(self, timeout_millis: int = 30_000) -> bool:
         """Force-flush owned span, metric, and log providers."""
-        trace_flushed = self.tracer_provider.force_flush(timeout_millis=timeout_millis)
-        metric_flushed = self.meter_provider.force_flush(timeout_millis=timeout_millis)
-        log_flushed = self.logger_provider.force_flush(timeout_millis=timeout_millis)
-        return bool(trace_flushed and metric_flushed and log_flushed)
+        flushed = [
+            provider.force_flush(timeout_millis=timeout_millis)
+            for provider in (self.tracer_provider, self.meter_provider, self.logger_provider)
+            if isinstance(provider, (TracerProvider, MeterProvider, LoggerProvider))
+        ]
+        return all(flushed)
 
     def shutdown(self, timeout_millis: int = 30_000) -> None:
         """Flush and shut down all owned OpenTelemetry providers once."""
@@ -1150,9 +1311,9 @@ class ObservabilitySDK:
             return
         self._shutdown = True
         self.flush(timeout_millis=timeout_millis)
-        self.tracer_provider.shutdown()
-        self.meter_provider.shutdown()
-        self.logger_provider.shutdown()
+        for provider in (self.tracer_provider, self.meter_provider, self.logger_provider):
+            if isinstance(provider, (TracerProvider, MeterProvider, LoggerProvider)):
+                provider.shutdown()
 
     def record_streaming_chunk(
         self,
@@ -1417,6 +1578,25 @@ def _http_signal_endpoint(endpoint: str | None, signal: str) -> str | None:
     return urlunsplit((parts.scheme, parts.netloc, path, parts.query, parts.fragment))
 
 
+def _apply_completion_request(operation: Operation, request: ChatCompletionRequest) -> None:
+    if request.model is not None:
+        operation.request_model = request.model
+    if request.max_tokens is not None:
+        operation.request_max_tokens = request.max_tokens
+    if request.temperature is not None:
+        operation.request_temperature = request.temperature
+    if request.top_p is not None:
+        operation.request_top_p = request.top_p
+    if request.reasoning_level is not None:
+        operation.request_reasoning_level = request.reasoning_level
+    if request.stream is not None:
+        operation.request_stream = request.stream
+    if request.server_address is not None:
+        operation.server_address = request.server_address
+    if request.server_port is not None:
+        operation.server_port = request.server_port
+
+
 @contextmanager
 def _conversation_scope(
     conversation_id: str,
@@ -1432,7 +1612,7 @@ def _conversation_scope(
 
 def _resolve_conversation_id(
     conversation_id: str | None,
-    parent: Operation | None,
+    parent: SpanParent | None,
 ) -> str | None:
     if conversation_id is not None:
         return conversation_id
@@ -1447,7 +1627,7 @@ def _resolve_conversation_id(
 
 def _resolve_conversation_compacted(
     conversation_compacted: bool | None,
-    parent: Operation | None,
+    parent: SpanParent | None,
 ) -> bool | None:
     if conversation_compacted is not None:
         return conversation_compacted
@@ -1461,10 +1641,10 @@ def _resolve_conversation_compacted(
 
 
 def _operation_parent(
-    parent: Operation | None,
+    parent: SpanParent | None,
     trace_id: str | int | None,
     parent_span_id: str | int | None,
-) -> Operation | None:
+) -> SpanParent | None:
     if parent is not None and (trace_id is not None or parent_span_id is not None):
         message = "parent cannot be combined with trace_id or parent_span_id"
         raise ValueError(message)
@@ -1477,7 +1657,7 @@ def _operation_parent(
         return Operation(name="parent", trace_id=trace_id, span_id=parent_span_id)
 
 
-def _span_parent_context(context: Context | None, parent: Operation | None) -> Context | None:
+def _span_parent_context(context: Context | None, parent: SpanParent | None) -> Context | None:
     if context is not None and parent is not None:
         message = "context cannot be combined with parent, trace_id, or parent_span_id"
         raise ValueError(message)
@@ -1487,19 +1667,13 @@ def _span_parent_context(context: Context | None, parent: Operation | None) -> C
         return context
 
 
-def _otel_attributes(attributes: Mapping[str, AttributeValue] | None) -> Mapping[str, AttributeValue]:
-    if attributes is None:
-        return {}
-    return attributes
-
-
 def _operation_attributes(
-    attributes: Mapping[str, AttributeValue] | None,
+    attributes: ExtendedAttributes | None,
     *,
     features: Features | None,
-) -> Mapping[str, AttributeValue]:
-    resolved_attributes: dict[str, AttributeValue] = dict(feature_attributes(features))
-    resolved_attributes.update(_otel_attributes(attributes))
+) -> ExtendedAttributes:
+    resolved_attributes: dict[str, EventAttributeValue] = dict(feature_attributes(features))
+    resolved_attributes.update(_extended_attributes(attributes))
     return resolved_attributes
 
 

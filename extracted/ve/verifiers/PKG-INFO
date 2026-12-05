@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: verifiers
-Version: 0.4.1
+Version: 0.5.0
 Summary: Verifiers: Environments for LLM Reinforcement Learning
 Project-URL: Homepage, https://github.com/primeintellect-ai/verifiers
 Project-URL: Documentation, https://github.com/primeintellect-ai/verifiers
@@ -24,7 +24,6 @@ Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Requires-Python: <3.15,>=3.11
 Requires-Dist: aiohttp>=3.14.1
 Requires-Dist: anthropic>=1.0.0
-Requires-Dist: gepa>=0.0.6
 Requires-Dist: h11>=0.16.0
 Requires-Dist: httpx2>=2.12.0
 Requires-Dist: httpx>=0.27.0
@@ -35,10 +34,10 @@ Requires-Dist: numpy>=2.1.0
 Requires-Dist: openai<3.0.0,>=2.54.0
 Requires-Dist: orjson>=3.10.0
 Requires-Dist: prime-pydantic-config[toml]>=0.4.3
-Requires-Dist: prime-sandboxes>=0.5.5
+Requires-Dist: prime-sandboxes>=0.5.20
 Requires-Dist: prime-tunnel>=0.1.17
 Requires-Dist: pydantic>=2.12.3
-Requires-Dist: renderers[multimodal]>=0.2.0
+Requires-Dist: renderers[multimodal]>=0.3.0
 Requires-Dist: tenacity>=8.5.0
 Requires-Dist: tomli-w>=1.0.0
 Requires-Dist: typing-extensions>=4.12.2
@@ -82,7 +81,7 @@ uv tool install prime
 ## Further reading
 
 - The [docs](docs/) contain short, human-written guides and overviews about the architecture.
-- The [AGENTS.md](AGENTS.md) and [skills](skills/) are for coding agents and go into more details.
+- [AGENTS.md](AGENTS.md) holds the minimal workspace instructions for coding agents.
 
 ## Contributing
 

@@ -92,9 +92,11 @@ def sync_detailed(
     ⛔ **An empty list is the correct answer on the resold range**, not an error. There the supplier
     installs its own managed image and exposes no `user_data` seam, so there is no add-on question to
     answer — and rendering a picker with one disabled option would imply the others are coming. On a
-    range we build that is not Zinn® Cloud (`aws_cloud`, `gcp_cloud`) the list holds only the `managed`
-    row (Server Care, owner 2026-11-22): care is delivered over SSH by our care agent and needs no
-    supplier seam.
+    range we build that is not Zinn® Cloud (`aws_cloud`, `gcp_cloud`) the list holds the `managed` row
+    (Server Care, owner 2026-11-22), `bare` and the software licences we can deliver there (KernelCare,
+    CloudLinux, LiteSpeed Enterprise, Plesk; P3-010): we build the machine, so add-ons install at build
+    or over SSH exactly as on Zinn® Cloud, and the machine keeps a fixed address for licences bound to
+    it.
 
     ⛔ **A row absent from this list in one currency is not sold in that currency**, never converted at
     today's rate: a machine and the add-on beside it must not be quoted from two different sources, or
@@ -143,9 +145,11 @@ def sync(
     ⛔ **An empty list is the correct answer on the resold range**, not an error. There the supplier
     installs its own managed image and exposes no `user_data` seam, so there is no add-on question to
     answer — and rendering a picker with one disabled option would imply the others are coming. On a
-    range we build that is not Zinn® Cloud (`aws_cloud`, `gcp_cloud`) the list holds only the `managed`
-    row (Server Care, owner 2026-11-22): care is delivered over SSH by our care agent and needs no
-    supplier seam.
+    range we build that is not Zinn® Cloud (`aws_cloud`, `gcp_cloud`) the list holds the `managed` row
+    (Server Care, owner 2026-11-22), `bare` and the software licences we can deliver there (KernelCare,
+    CloudLinux, LiteSpeed Enterprise, Plesk; P3-010): we build the machine, so add-ons install at build
+    or over SSH exactly as on Zinn® Cloud, and the machine keeps a fixed address for licences bound to
+    it.
 
     ⛔ **A row absent from this list in one currency is not sold in that currency**, never converted at
     today's rate: a machine and the add-on beside it must not be quoted from two different sources, or
@@ -189,9 +193,11 @@ async def asyncio_detailed(
     ⛔ **An empty list is the correct answer on the resold range**, not an error. There the supplier
     installs its own managed image and exposes no `user_data` seam, so there is no add-on question to
     answer — and rendering a picker with one disabled option would imply the others are coming. On a
-    range we build that is not Zinn® Cloud (`aws_cloud`, `gcp_cloud`) the list holds only the `managed`
-    row (Server Care, owner 2026-11-22): care is delivered over SSH by our care agent and needs no
-    supplier seam.
+    range we build that is not Zinn® Cloud (`aws_cloud`, `gcp_cloud`) the list holds the `managed` row
+    (Server Care, owner 2026-11-22), `bare` and the software licences we can deliver there (KernelCare,
+    CloudLinux, LiteSpeed Enterprise, Plesk; P3-010): we build the machine, so add-ons install at build
+    or over SSH exactly as on Zinn® Cloud, and the machine keeps a fixed address for licences bound to
+    it.
 
     ⛔ **A row absent from this list in one currency is not sold in that currency**, never converted at
     today's rate: a machine and the add-on beside it must not be quoted from two different sources, or
@@ -238,9 +244,11 @@ async def asyncio(
     ⛔ **An empty list is the correct answer on the resold range**, not an error. There the supplier
     installs its own managed image and exposes no `user_data` seam, so there is no add-on question to
     answer — and rendering a picker with one disabled option would imply the others are coming. On a
-    range we build that is not Zinn® Cloud (`aws_cloud`, `gcp_cloud`) the list holds only the `managed`
-    row (Server Care, owner 2026-11-22): care is delivered over SSH by our care agent and needs no
-    supplier seam.
+    range we build that is not Zinn® Cloud (`aws_cloud`, `gcp_cloud`) the list holds the `managed` row
+    (Server Care, owner 2026-11-22), `bare` and the software licences we can deliver there (KernelCare,
+    CloudLinux, LiteSpeed Enterprise, Plesk; P3-010): we build the machine, so add-ons install at build
+    or over SSH exactly as on Zinn® Cloud, and the machine keeps a fixed address for licences bound to
+    it.
 
     ⛔ **A row absent from this list in one currency is not sold in that currency**, never converted at
     today's rate: a machine and the add-on beside it must not be quoted from two different sources, or

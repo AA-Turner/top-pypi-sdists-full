@@ -244,7 +244,7 @@ class InvoicingClient(BaseClient):
         self, **kwargs: Unpack[ListProcurementPortalSuppliersRequestTypeDef]
     ) -> ListProcurementPortalSuppliersResponseTypeDef:
         """
-        Returns the suppliers configured for a specified procurement portal, including
+        Returns the allowlisted suppliers for a specified procurement portal, including
         supplier identifiers and associated metadata.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/invoicing/client/list_procurement_portal_suppliers.html)

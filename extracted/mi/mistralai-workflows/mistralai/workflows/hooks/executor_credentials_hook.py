@@ -7,6 +7,7 @@ import threading
 import time
 from collections.abc import Mapping
 from functools import cached_property
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 from typing import OrderedDict
 
 import httpx
@@ -29,6 +30,11 @@ from mistralai.workflows.worker_client.sdk import PrivateWorkerClient
 logger = get_logger(__name__)
 
 _MISSING_USER_DETAIL = "missing user_id or organization_id"
+
+
+def _refuse_cookies() -> CookieJar:
+    # The exchange client serves every execution: a cookie set in one exchange's answer must not go out with another.
+    return CookieJar(policy=DefaultCookiePolicy(allowed_domains=()))
 
 
 class ExecutorCredentialsHook(abc.ABC):
@@ -95,8 +101,22 @@ class ExecutorCredentialsHook(abc.ABC):
             )
         return None if self._exchange_headers else self._token_provider
 
-    @staticmethod
-    def _raise_if_non_retryable(exc: SDKError) -> None:
+    def _raise_if_non_retryable(self, exc: SDKError) -> None:
+        if 300 <= exc.status_code < 400:
+            location = exc.headers.get("Location")
+            target = f" to {location}" if location else ""
+            raise WorkflowError(
+                f"Executor credentials exchange returned a redirect ({exc.status_code}){target} "
+                f"for {self._server_url}; the exchange does not follow redirects, "
+                "check executor_credentials_server_url points at the https endpoint",
+                non_retryable=True,
+            ) from exc
+        if exc.status_code == 404:
+            url_hint = "" if '"detail"' in exc.body else "; check executor_credentials_server_url"
+            raise WorkflowError(
+                f"Executor credentials exchange returned 404 for {self._server_url}: {exc.body}{url_hint}",
+                non_retryable=True,
+            ) from exc
         if exc.status_code == 400 and _MISSING_USER_DETAIL in exc.body:
             raise WorkflowError(
                 "This workflow runs on behalf of a user, but this run has no user identity. "
@@ -187,6 +207,7 @@ class AsyncExecutorCredentialsHook(ExecutorCredentialsHook):
             server_url=self._server_url,
             async_client=httpx.AsyncClient(
                 headers=self._client_headers,
+                cookies=_refuse_cookies(),
                 event_hooks={
                     "request": self._exchange_request_hooks(
                         provider, AsyncTokenProviderHook, AsyncRefreshHeaderFilesHook
@@ -247,6 +268,7 @@ class SyncExecutorCredentialsHook(ExecutorCredentialsHook):
             server_url=self._server_url,
             client=httpx.Client(
                 headers=self._client_headers,
+                cookies=_refuse_cookies(),
                 event_hooks={
                     "request": self._exchange_request_hooks(provider, TokenProviderHook, RefreshHeaderFilesHook)
                 },

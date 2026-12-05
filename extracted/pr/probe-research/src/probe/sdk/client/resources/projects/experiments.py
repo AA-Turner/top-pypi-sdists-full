@@ -128,6 +128,7 @@ class ExperimentsMixin:
         tags: list[str] | None = None,
         authored_by: str | None = None,
         stage: str | None = None,
+        is_hidden: bool | None = None,
     ) -> dict:
         """Create an experiment in a project. Raises ``ConflictError`` if the slug is taken.
 
@@ -155,7 +156,11 @@ class ExperimentsMixin:
         its description.
 
         ``stage`` is the plan stage its runs default to: sent only to a server with plan
-        stages (else one warning), never failing the create."""
+        stages (else one warning), never failing the create.
+
+        ``is_hidden=True`` creates it hidden from the dashboard's lists, with its runs
+        (``update_experiment(is_hidden=False)`` shows it again). A 409 never changes the
+        existing experiment's flag."""
         if not question:
             raise errors.ValidationError(
                 f"an experiment needs a question: what do you expect {slug} to show?"
@@ -174,6 +179,8 @@ class ExperimentsMixin:
         stage = self._get_stage_to_send(stage)
         if stage is not None:
             body["stage"] = stage
+        if is_hidden is not None:
+            body["hidden"] = bool(is_hidden)
         _put_authorship(body, authored_by)
         row = _from_experiment_api(
             self.transport.post(f"/v1/projects/{project_id}/experiments", body)

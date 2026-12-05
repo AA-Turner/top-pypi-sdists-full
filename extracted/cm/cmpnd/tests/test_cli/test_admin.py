@@ -543,10 +543,6 @@ def _wire(sent: list[httpx.Request]) -> list[tuple[str, str, object]]:
     return [(r.method, r.url.path, json.loads(r.content) if r.content else None) for r in sent]
 
 
-# Go's ServeMux answers an unmounted route with this plain-text 404.
-_UNMOUNTED = httpx.Response(404, text="404 page not found\n")
-
-
 class TestAdminUserApproveWire:
     def test_approve_posts_the_named_org(self):
         client, sent, patch = _serve(lambda _r: httpx.Response(200, json={"newly_approved": True}))
@@ -569,27 +565,7 @@ class TestAdminUserApproveWire:
             ("POST", "/api/v1/admin/users/u_1/approve", {"org_id": "o_1"}),
         ]
 
-    def test_approve_without_org_falls_back_to_patch_on_a_server_without_the_route(self):
-        def answer(request: httpx.Request) -> httpx.Response:
-            if request.method == "GET":
-                return httpx.Response(200, json={"id": "u_1", "org_id": "o_1"})
-            if request.method == "POST":
-                return _UNMOUNTED
-            return httpx.Response(200, json={"id": "u_1", "is_approved": True})
-
-        client, sent, patch = _serve(answer)
-        with patch:
-            result = admin.handle_user_approve(client, _parse("user", "approve", "u_1"))
-        assert _wire(sent)[-1] == ("PATCH", "/api/v1/admin/users/u_1", {"is_approved": True})
-        assert result["is_approved"] is True
-
-    def test_approve_with_org_on_a_server_without_the_route_says_so(self):
-        client, sent, patch = _serve(lambda _r: _UNMOUNTED)
-        with patch, pytest.raises(api_client.CliError, match="--org-id"):
-            admin.handle_user_approve(client, _parse("user", "approve", "u_1", "--org-id", "o_2"))
-        assert [r.method for r in sent] == ["POST"]
-
-    def test_a_missing_membership_is_not_mistaken_for_an_old_server(self):
+    def test_a_missing_membership_keeps_the_servers_words(self):
         def answer(request: httpx.Request) -> httpx.Response:
             if request.method == "GET":
                 return httpx.Response(200, json={"id": "u_1", "org_id": "o_1"})

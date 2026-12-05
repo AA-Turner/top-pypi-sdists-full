@@ -3,7 +3,7 @@ use clonable_command::Command;
 use dora_core::{
     build::managed_python_interpreter,
     descriptor::{
-        DYNAMIC_SOURCE, SHELL_SOURCE, resolve_path, resolve_path_confined, source_is_url,
+        DYNAMIC_SOURCE, SHELL_SOURCE, resolve_node_path, resolve_path_confined, source_is_url,
     },
     get_python_path,
 };
@@ -21,11 +21,12 @@ pub(super) async fn path_spawn_command(
     logger: &mut NodeLogger<'_>,
     node: &dora_core::descriptor::CustomNode,
     permit_url: bool,
+    allow_shell_nodes: bool,
 ) -> eyre::Result<Option<Command>> {
     let cmd = match node.path.as_str() {
         DYNAMIC_SOURCE => return Ok(None),
         SHELL_SOURCE => {
-            if std::env::var("DORA_ALLOW_SHELL_NODES").as_deref() != Ok("true") {
+            if !shell_nodes_allowed(allow_shell_nodes) {
                 eyre::bail!(
                     "Shell nodes are disabled by default (security risk). \
                      Set DORA_ALLOW_SHELL_NODES=true to enable."
@@ -39,13 +40,7 @@ pub(super) async fn path_spawn_command(
                         .to_string(),
                 )
                 .await;
-            if cfg!(target_os = "windows") {
-                let cmd = Command::new("cmd");
-                cmd.args(["/C", &node.args.clone().unwrap_or_default()])
-            } else {
-                let cmd = Command::new("sh");
-                cmd.args(["-c", &node.args.clone().unwrap_or_default()])
-            }
+            shell_command(&node.args.clone().unwrap_or_default())
         }
         source => {
             // a checksum only means anything for a URL download — reject a
@@ -136,7 +131,7 @@ pub(super) async fn path_spawn_command(
                         None
                     }
                 });
-                resolve_path(source.as_ref(), working_dir)
+                resolve_node_path(source.as_ref(), node.path_fallback.as_deref(), working_dir)
                     .wrap_err_with(|| format!("failed to resolve node source `{source}`"))?
             };
 
@@ -228,8 +223,201 @@ pub(super) async fn path_spawn_command(
     Ok(Some(cmd))
 }
 
+/// The command that runs the `args` of a `path: shell` node as a script.
+fn shell_command(script: &str) -> Command {
+    if cfg!(target_os = "windows") {
+        // `to_std_command` passes the script to `cmd` verbatim; `/S` makes `cmd`
+        // strip exactly the outer quotes added there.
+        Command::new("cmd").args(["/S", "/C", script])
+    } else {
+        Command::new("sh").args(["-c", script])
+    }
+}
+
+/// Whether shell nodes may run: enabled through [`crate::EnvOptions`] (the
+/// `--allow-shell-nodes` flag) or by `DORA_ALLOW_SHELL_NODES=true`.
+fn shell_nodes_allowed(allow_shell_nodes: bool) -> bool {
+    allow_shell_nodes || std::env::var("DORA_ALLOW_SHELL_NODES").as_deref() == Ok("true")
+}
+
+/// The script of a Windows shell node, i.e. a `cmd /S /C <script>` command.
+#[cfg(any(windows, test))]
+fn windows_shell_script(command: &Command) -> Option<&std::ffi::OsStr> {
+    let [s, c, script] = command.arguments.as_slice() else {
+        return None;
+    };
+    (command.name == "cmd" && s == "/S" && c == "/C").then_some(script.as_os_str())
+}
+
+/// Convert `command` for spawning.
+///
+/// A Windows shell node's script is handed to `cmd` verbatim, inside one pair of
+/// quotes: `cmd /S /C "<script>"`. `std` would instead escape each `"` in the
+/// script as `\"`, which `cmd` does not understand (`echo "a b"` printed
+/// `\"a b\"`). `/S` makes `cmd` strip exactly the outer pair, so a script that
+/// itself starts with a quote works too.
+pub(super) fn to_std_command(command: &Command) -> std::process::Command {
+    #[cfg(windows)]
+    if let Some(script) = windows_shell_script(command) {
+        use std::os::windows::process::CommandExt as _;
+
+        let mut without_script = command.clone();
+        without_script.arguments.pop();
+        let mut quoted = std::ffi::OsString::from("\"");
+        quoted.push(script);
+        quoted.push("\"");
+        let mut std_command = without_script.to_std();
+        std_command.raw_arg(quoted);
+        return std_command;
+    }
+    command.to_std()
+}
+
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use std::ffi::OsStr;
+
+    /// `--allow-shell-nodes` reaches the spawner as configuration, not as a
+    /// `set_var`ed `DORA_ALLOW_SHELL_NODES` (unsound once other threads may
+    /// read the environment), so the flag alone must enable shell nodes.
+    #[tokio::test]
+    async fn shell_nodes_run_when_allowed_by_config_without_the_env_var() {
+        let logger = crate::log::Logger {
+            destination: crate::log::LogDestination::Tracing,
+            daemon_id: dora_message::common::DaemonId::new(None),
+            clock: std::sync::Arc::new(dora_core::uhlc::HLC::default()),
+        };
+        let mut daemon_logger = logger.for_daemon(dora_message::common::DaemonId::new(None));
+        let mut logger = daemon_logger
+            .for_dataflow(uuid::Uuid::nil())
+            .try_clone()
+            .await
+            .expect("clone dataflow logger")
+            .for_node(dora_core::config::NodeId::from("shell".to_string()));
+        let mut node = dora_core::descriptor::CustomNode::new(SHELL_SOURCE.to_string());
+        node.args = Some("echo hi".into());
+        let working_dir = std::env::temp_dir();
+
+        let command = path_spawn_command(
+            &working_dir,
+            false,
+            None,
+            false,
+            &mut logger,
+            &node,
+            true,
+            true,
+        )
+        .await
+        .expect("config flag allows shell nodes");
+        assert!(command.is_some(), "a shell node must yield a command");
+
+        // The env var is still honoured on its own, so only check the
+        // default-deny half when the environment running the tests does not enable it.
+        if !shell_nodes_allowed(false) {
+            let err = path_spawn_command(
+                &working_dir,
+                false,
+                None,
+                false,
+                &mut logger,
+                &node,
+                true,
+                false,
+            )
+            .await
+            .expect_err("denied without flag or env var");
+            assert!(err.to_string().contains("DORA_ALLOW_SHELL_NODES"), "{err}");
+        }
+    }
+
+    #[test]
+    fn windows_shell_script_recognizes_only_the_shell_node_form() {
+        let script = "echo \"a b\"";
+        let shell = Command::new("cmd").args(["/S", "/C", script]);
+        assert_eq!(windows_shell_script(&shell), Some(OsStr::new(script)));
+
+        // Anything else is an ordinary command and keeps `std`'s quoting.
+        for other in [
+            Command::new("cmd").args(["/C", script]),
+            Command::new("cmd").args(["/S", "/C", script, "extra"]),
+            Command::new("cmd").args(["/S", "/K", script]),
+            Command::new("sh").args(["/S", "/C", script]),
+        ] {
+            assert_eq!(windows_shell_script(&other), None, "{other:?}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn shell_command_has_the_form_the_converter_recognizes() {
+        let command = shell_command("echo hi");
+        assert_eq!(
+            windows_shell_script(&command),
+            Some(OsStr::new("echo hi")),
+            "`shell_command` and `windows_shell_script` must agree"
+        );
+    }
+
+    /// Runs `script` as a shell node would and returns (success, stdout, stderr).
+    fn run_shell_node(script: &str) -> (bool, String, String) {
+        let output = to_std_command(&shell_command(script))
+            .output()
+            .expect("failed to run the shell");
+        (
+            output.status.success(),
+            String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n"),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    }
+
+    #[test]
+    fn shell_node_runs_a_plain_command() {
+        let (ok, stdout, stderr) = run_shell_node("echo hello world");
+        assert!(ok, "{stderr}");
+        assert_eq!(stdout.trim(), "hello world");
+    }
+
+    /// `std` escapes a quote inside an argument as `\"`, which `cmd` does not
+    /// understand: it echoed `\"hello world\"` here.
+    #[cfg(windows)]
+    #[test]
+    fn windows_shell_node_keeps_quotes_in_the_script() {
+        let (ok, stdout, stderr) = run_shell_node(r#"echo "hello world""#);
+        assert!(ok, "{stderr}");
+        assert_eq!(stdout.trim(), r#""hello world""#);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_shell_node_chains_quoted_commands() {
+        let (ok, stdout, stderr) = run_shell_node(r#"echo "a" && echo "b c""#);
+        assert!(ok, "{stderr}");
+        assert_eq!(
+            stdout.lines().map(str::trim).collect::<Vec<_>>(),
+            [r#""a""#, r#""b c""#]
+        );
+    }
+
+    /// A script that starts with a quote (a quoted program path) triggers
+    /// `cmd`'s quote-stripping rule unless `/S` is given.
+    #[cfg(windows)]
+    #[test]
+    fn windows_shell_node_may_start_with_a_quoted_program() {
+        let (ok, stdout, stderr) = run_shell_node(r#""%ComSpec%" /c echo "a b""#);
+        assert!(ok, "{stderr}");
+        assert_eq!(stdout.trim(), r#""a b""#);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_shell_node_keeps_quotes_in_the_script() {
+        let (ok, stdout, stderr) = run_shell_node(r#"echo "a b" && echo 'c d'"#);
+        assert!(ok, "{stderr}");
+        assert_eq!(stdout, "a b\nc d\n");
+    }
+
     #[test]
     fn shlex_splits_quoted_args() {
         let input = "--foo 'hello world' --bar";

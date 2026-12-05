@@ -11,7 +11,8 @@ Each history entry comes as :class:`EntryAdded` when the host adds it, then as
 :class:`EntryCompleted` when it is complete, once each, also when the host adds it complete: a
 message (a :class:`ContextMessage` too), a tool call or a tool's result, or an :class:`UnknownEntry`
 for any other entry. While the model writes a message, its text comes as :class:`TextDelta` events
-between the two, live. A notice comes as :class:`Notice`.
+between the two, live; while it writes a tool call, its arguments come as
+:class:`ToolCallArgumentsDelta` events. A notice comes as :class:`Notice`.
 """
 
 from __future__ import annotations
@@ -21,14 +22,14 @@ import contextlib
 import re
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Any, Literal
 
-import structlog
-from pydantic import JsonValue
+from pydantic import BaseModel, JsonValue
 
 from mistralai.vibe.harness.app_server import session as harness_session
 from mistralai.vibe.harness.app_server.session import SessionClient as _RawSession
 from mistralai.vibe.harness.app_server.session import SessionTransport
+from mistralai.vibe.harness.runtime.logging import get_logger
 from mistralai.vibe_agents.sdk.authoring.errors import mark_caller_error
 from mistralai.vibe_agents.sdk.client.approval_requests import NO_TOOLS, _Tool
 from mistralai.vibe_agents.sdk.client.entries import (
@@ -65,13 +66,14 @@ __all__ = [
     "Notice",
     "SessionUpdated",
     "TextDelta",
+    "ToolCallArgumentsDelta",
     "TurnEnded",
     "TurnStarted",
     "TurnUpdated",
     "UnknownEvent",
 ]
 
-logger = structlog.get_logger(__name__)
+logger = get_logger(__name__)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -98,14 +100,16 @@ class TurnStarted(Event):
 
 @dataclass(frozen=True, slots=True, kw_only=True, match_args=False)
 class TurnEnded(Event):
-    """A turn ended. Sent once, when the turn ends; ``state`` is the final turn record.
+    """A turn ended. Sent when the turn ends; ``state`` is the final turn record, the one the call that
+    gives the event returns: with an output type, its ``Completed.output`` is parsed as on ``agent.run``.
 
-    To read the events after it, pass ``after=`` its ``id``, not ``state.cursor``, which can be later.
+    To read the events after it, pass ``after=`` its ``id``. ``state.cursor`` is the same ID, also for
+    a turn that ended with its session.
     """
 
     __match_args__ = ("state",)
 
-    state: Completed[str] | Interrupted | Failed | UnknownOutcome
+    state: Completed[Any] | Interrupted | Failed | UnknownOutcome
     """The turn's record."""
 
 
@@ -135,18 +139,22 @@ class CallbackResolved(Event):
 
 @dataclass(frozen=True, slots=True, kw_only=True, match_args=False)
 class Notice(Event):
-    """A notice for the developer, which the model does not get.
+    """A notice for the developer or the user, which the model does not get.
 
-    For example, a connector or an MCP server whose tools cannot be used now, or a guessed context
-    window. ``level`` is ``"info"``, ``"warning"`` or ``"error"``, or an :class:`UnknownValue` for a
-    level added after your SDK version. ``source`` names what the notice is about, such as
-    ``"mistral_connectors:notion"`` for one connector, or is ``None``.
+    For example, a connector or an MCP server whose tools cannot be used now, a guessed context
+    window, or a notice that a hook posts with ``experimental.notice`` in a deployed agent or one ``agents serve``
+    runs, which has no ``source`` and no ``details``. ``level`` is ``"info"``, ``"warning"`` or ``"error"``, or an
+    :class:`UnknownValue` for a level added after your SDK version. ``source`` names what the notice is about,
+    such as ``"mistral_connectors:notion"`` for one connector, or is ``None``.
     ``details`` is its data, such as ``{"source_id": "mistral_connectors:notion",
     "connector": "notion", "status": "unavailable", "reason": "..."}`` for a connector; do not
     change it, copy it first. For an MCP server that cannot be used, ``source`` is the server's ID
     and ``details["reason"]`` says why: ``"credential_rejected"`` (HTTP 401 or 403),
+    ``"oauth_required"`` (HTTP 401 with an OAuth challenge to a request without a credential),
     ``"credential_unavailable"``, ``"unreachable"``, ``"timeout"``, ``"invalid_catalog"`` or
-    ``"request_failed"``. A failure of another kind has no ``reason``. ``turn_id`` is the turn this
+    ``"request_failed"``. A failure of another kind has no ``reason``. For an MCP tool whose input
+    schema type is not "object", the session continues without that tool, and
+    ``details["reason"]`` is ``"tool_schema_not_object"``. ``turn_id`` is the turn this
     notice belongs to, or ``None``: the same in every read.
     """
 
@@ -176,8 +184,9 @@ class EntryAdded(Event):
     :class:`ToolCallEntry`, a :class:`ToolResultEntry` (its ``tool_call_id`` is the call's, a
     client tool's too), or an :class:`UnknownEntry` for an entry of a type added after your SDK
     version, or one this version reads only as raw data, such as a checkpoint. It can be
-    incomplete: a message the model is writing has its first text, a tool's result added while the
-    tool runs has no content yet. The whole entry comes as :class:`EntryCompleted`, after it.
+    incomplete: a message the model is writing has its first text, a tool call the model is writing
+    has ``arguments`` ``None``, a tool's result added while the tool runs has no content yet. The
+    whole entry comes as :class:`EntryCompleted`, after it.
     ``turn_id`` is the entry's, the same in every read.
     """
 
@@ -223,6 +232,27 @@ class TextDelta(Event):
     """The ID of the message's entry."""
     text: str
     """The new text."""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True, match_args=False)
+class ToolCallArgumentsDelta(Event):
+    """Arguments the model just wrote, while it writes a tool call.
+
+    ``entry_id`` is the ID of the tool call's entry: the deltas come after its :class:`EntryAdded`,
+    whose ``arguments`` is ``None``, and before its :class:`EntryCompleted`, which has the final
+    arguments. ``json`` is the new raw JSON text: the deltas of one entry, joined, are the
+    arguments written so far, which may not parse until the call is complete. Keep the completed
+    entry's arguments: a call whose stream is cut can complete with none. Deltas are live only,
+    like :class:`TextDelta`: a reader can miss some, or all, of a call's deltas, never its entry
+    events. Only a session whose model streams its tool calls sends them.
+    """
+
+    __match_args__ = ("json",)
+
+    entry_id: str
+    """The ID of the tool call's entry."""
+    json: str
+    """The new raw JSON text of the arguments."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True, match_args=False)
@@ -295,23 +325,35 @@ _LAGGED_END_MAX_SECONDS = 1.0
 
 
 # Their content is the streaming design, still open; they come later as types of their own.
-_ENTRY_CHANGES = frozenset({"history_entry_added", "history_entry_patched", "history_entry_completed"})
+_ENTRY_CHANGES = frozenset(
+    {"history_entry_added", "history_entry_patched", "history_entry_patched_encrypted", "history_entry_completed"}
+)
+# Live content of an entry the model is writing, typed when this SDK maps it to a delta.
+_LIVE_CONTENT = frozenset({"tool_call_arguments_appended"})
 
 # The event types this SDK knows. An event of any other type is an UnknownEvent; one of these that
 # has no type of its own here is left out of the typed stream, with a debug line.
-_KNOWN_TYPES = _ENTRY_CHANGES | {
-    "turn_started",
-    "turn_updated",
-    "turn_terminated",
-    "session_updated",
-    "session_terminated",
-    "callback_opened",
-    "callback_resolved",
-    "prompt_suggested",
-    "artifact_created",
-    "notice",
-    "error",
-}
+_KNOWN_TYPES = (
+    _ENTRY_CHANGES
+    | _LIVE_CONTENT
+    | {
+        "turn_started",
+        "turn_updated",
+        "turn_terminated",
+        "session_updated",
+        "session_usage_updated",
+        "session_retry_updated",
+        "session_terminated",
+        "callback_opened",
+        "callback_resolved",
+        "prompt_suggested",
+        "artifact_created",
+        "notice",
+        "error",
+        "background_processes_updated",
+        "history_rewound",
+    }
+)
 
 
 async def deliver(on_event: EventHandler | None, event: Event) -> None:
@@ -353,10 +395,11 @@ async def follow(
     active_turn_id: str | None,
     active_known: bool = True,
     turn_id: str | None = None,
-    ends: Mapping[str, TurnState[str]] | None = None,
+    ends: Mapping[str, TurnState[Any]] | None = None,
     reconnect: bool = True,
     reread: bool = True,
     tools: Mapping[str, _Tool] = NO_TOOLS,
+    output_type: type[BaseModel] | None = None,
     confirmed: bool = False,
 ) -> AsyncGenerator[tuple[str, Event | None]]:
     """Yield each position of the session's log after ``after``, with its event or ``None``.
@@ -376,7 +419,8 @@ async def follow(
     session's last turn is read (one more request): it ended with the session if it has no end of
     its own. A turn that ended before ``after`` thus gets no second end. Without ``reconnect``, a
     deployment's stream that drops raises at once instead of reconnecting. ``tools`` are the
-    agent's tool objects by tool ID, for the requests of approvals. ``confirmed`` says that the host
+    agent's tool objects by tool ID, for the requests of approvals. ``output_type`` parses the output
+    of a ``TurnEnded``'s ``Completed`` record, as ``read_turn`` does. ``confirmed`` says that the host
     confirmed ``turn_id`` (see ``read_turn_and_start``): its end reads it so too, since the session
     can end before the host lists the turn.
 
@@ -443,11 +487,13 @@ async def follow(
                     if ending is not None:
                         own = confirmed and ending == turn_id
                         state = (ends or {}).get(ending) or await read_turn(
-                            raw, session_id, ending, tools=tools, confirmed=own
+                            raw, session_id, ending, tools=tools, output_type=output_type, confirmed=own
                         )
                         if reread:
                             # The turn's end, or the session's: no turn of an ended session runs.
-                            state = await _read_ended(raw, session_id, ending, state, tools=tools, confirmed=own)
+                            state = await _read_ended(
+                                raw, session_id, ending, state, tools=tools, output_type=output_type, confirmed=own
+                            )
                         # Without ``reread``, a read that still says the turn runs: its end is not given.
                         if not isinstance(state, Running | Blocked):
                             yield cursor, TurnEnded(id=cursor, session_id=session_id, turn_id=ending, state=state)
@@ -465,11 +511,12 @@ async def _read_ended(
     raw: _RawSession,
     session_id: str,
     turn_id: str,
-    state: TurnState[str],
+    state: TurnState[Any],
     *,
     tools: Mapping[str, _Tool],
+    output_type: type[BaseModel] | None,
     confirmed: bool = False,
-) -> TurnState[str]:
+) -> TurnState[Any]:
     """Read the turn again until the record shows the end its events showed.
 
     The events can show the turn's end before the session read does, and the session stays open
@@ -480,7 +527,7 @@ async def _read_ended(
     while isinstance(state, Running | Blocked):
         await asyncio.sleep(delay)
         delay = min(delay * 2, _LAGGED_END_MAX_SECONDS)
-        state = await read_turn(raw, session_id, turn_id, tools=tools, confirmed=confirmed)
+        state = await read_turn(raw, session_id, turn_id, tools=tools, output_type=output_type, confirmed=confirmed)
     return state
 
 
@@ -497,23 +544,24 @@ async def up_to[T](events: AsyncIterator[tuple[str, T]], position: str) -> Async
 
 
 async def up_to_end(
-    events: AsyncGenerator[tuple[str, Event | None]], *, after: str | None, state: TurnState[str]
+    events: AsyncGenerator[tuple[str, Event | None]], *, after: str | None, state: TurnState[Any], until: str
 ) -> AsyncIterator[Event]:
     """The events of a turn that ended, ``state`` its record, from ``follow``ing it after ``after``.
 
-    They are read up to the record's position, as ``up_to`` does, and given once the turn's
-    ``TurnEnded`` is among them. None comes when the turn ended at or before ``after``: the record's
-    position then comes before any ``TurnEnded``, or is ``after`` itself and nothing is read.
+    They are read up to ``until``, the position of the read that gave the record, as ``up_to``
+    does: the host has them already, the turn's end too. They are given once the turn's
+    ``TurnEnded`` is among them. None comes when the turn ended at or before ``after``: ``after``
+    is then the record's position or ``until``, or ``until`` comes before any ``TurnEnded``.
 
     Raises:
         ObservationLost: The events could not be read again, at ``after``: none of them was given.
     """
     held: list[Event] = []
     async with contextlib.aclosing(events) as stream:
-        if after is not None and after == state.cursor:
+        if after is not None and after in (state.cursor, until):
             return
         try:
-            async with contextlib.aclosing(up_to(stream, state.cursor)) as items:
+            async with contextlib.aclosing(up_to(stream, until)) as items:
                 async for _, event in items:
                     if event is not None:
                         held.append(event)
@@ -546,6 +594,18 @@ async def _ended_with_session(raw: _RawSession, session_id: str) -> str | None:
     return last[0].id if last and last[0].status != "terminated" else None
 
 
+@dataclass(frozen=True, slots=True)
+class _LiveEntry:
+    """An entry the model is still writing: its turn, and what streams into it.
+
+    A message's ``text`` comes as its patches, a tool call's ``arguments`` as
+    ``tool_call_arguments_appended`` events.
+    """
+
+    turn_id: str | None
+    kind: Literal["text", "arguments"]
+
+
 class _Turns:
     """Which turn each event belongs to: the one it names, else the one running.
 
@@ -557,8 +617,8 @@ class _Turns:
         self.active = active
         self.known = known
         self._callbacks: dict[str, str] = {}
-        # The model's messages being written, by entry id, with their turns: their patches are deltas.
-        self.streams: dict[str, str | None] = {}
+        # The entries the model is writing, by entry id: what streams into them is a delta.
+        self.live: dict[str, _LiveEntry] = {}
 
     def owner(self, payload: object) -> str | None:
         match payload:
@@ -588,14 +648,18 @@ class _Turns:
                 harness_session.HistoryEntryAddedEvent(entry=entry)
                 | harness_session.HistoryEntryCompletedEvent(entry=entry)
             ):
-                if _writing(entry):
-                    self.streams[entry.id] = entry.turn_id
+                kind = _live_kind(entry)
+                if kind is None:
+                    self.live.pop(entry.id, None)
                 else:
-                    self.streams.pop(entry.id, None)
+                    self.live[entry.id] = _LiveEntry(turn_id=entry.turn_id, kind=kind)
                 # The host writes the turn an entry belongs to: every read gives the same one.
                 return entry.turn_id if entry.turn_id is not None else self.active
-            case harness_session.HistoryEntryPatchedEvent(entry_id=entry_id) if entry_id in self.streams:
-                return self.streams[entry_id] or self.active
+            case (
+                harness_session.HistoryEntryPatchedEvent(entry_id=entry_id)
+                | harness_session.ToolCallArgumentsAppendedEvent(entry_id=entry_id)
+            ) if entry_id in self.live:
+                return self.live[entry_id].turn_id or self.active
             case _:
                 return self.active
 
@@ -607,6 +671,16 @@ def _writing(entry: harness_session.HistoryEntry) -> bool:
         and entry.role == "assistant"
         and entry.generation_status == "generating"
     )
+
+
+def _live_kind(entry: harness_session.HistoryEntry) -> Literal["text", "arguments"] | None:
+    """What streams into ``entry`` while the model writes it: a message's text, a tool call's
+    arguments, or ``None`` for an entry the model is not writing."""
+    if _writing(entry):
+        return "text"
+    if isinstance(entry, harness_session.ToolCallHistoryEntry) and entry.generation_status == "generating":
+        return "arguments"
+    return None
 
 
 def _event(
@@ -628,7 +702,7 @@ def _event(
                 ),
             )
         case _:
-            typed = _other_event(event, turn_id, tools, turns.streams)
+            typed = _other_event(event, turn_id, tools, turns.live)
             return () if typed is None else (typed,)
 
 
@@ -646,11 +720,11 @@ def _other_event(
     event: harness_session.Event,
     turn_id: str | None,
     tools: Mapping[str, _Tool],
-    streams: Mapping[str, str | None],
+    live: Mapping[str, _LiveEntry],
 ) -> Event | None:
     """The typed event for ``event``, not an entry's addition or completion, or ``None``.
-    ``streams`` has the IDs of the messages the model is writing: a patch of one of them is a
-    :class:`TextDelta`."""
+    ``live`` has the entries the model is writing: a patch of a message is a :class:`TextDelta`,
+    and the arguments appended to a tool call are a :class:`ToolCallArgumentsDelta`."""
     base = {"id": event.event_id, "session_id": event.session_id, "turn_id": turn_id}
     match payload := event.payload:
         case harness_session.TurnStartedEvent():
@@ -669,8 +743,16 @@ def _other_event(
                 source=_source(entry.details),
                 details=entry.details,
             )
-        case harness_session.HistoryEntryPatchedEvent(entry_id=entry_id, patches=patches) if entry_id in streams:
+        case harness_session.HistoryEntryPatchedEvent(entry_id=entry_id, patches=patches) if (
+            entry_id in live and live[entry_id].kind == "text"
+        ):
             return _delta(event, turn_id, entry_id, "".join(_added_text(patch) for patch in patches))
+        case harness_session.ToolCallArgumentsAppendedEvent(entry_id=entry_id, json_fragment=json) if (
+            json and entry_id in live and live[entry_id].kind == "arguments"
+        ):
+            # Only after the call's EntryAdded, as for TextDelta: a reader that joined later has no
+            # start to append the end of the arguments to, and gets them from the completed entry.
+            return ToolCallArgumentsDelta(**base, entry_id=entry_id, json=json)
         case harness_session.TurnUpdatedEvent(turn=turn):
             return TurnUpdated(**{**base, "turn_id": turn.id}, status=read_value(turn.status, "TurnUpdated.status"))
         case harness_session.SessionUpdatedEvent(session=session):
@@ -689,7 +771,7 @@ def _other_event(
             event_type = (
                 payload.original_type if isinstance(payload, harness_session.UnknownEventPayload) else payload.type
             )
-            if event_type not in _ENTRY_CHANGES:
+            if event_type not in _ENTRY_CHANGES | _LIVE_CONTENT:
                 # One line per event; the raw protocol client yields the event itself.
                 logger.debug(
                     "Skipped an event this SDK version does not type", event_type=event_type, event_id=event.event_id

@@ -54,6 +54,30 @@ inline void launch(const Variant& v, int role, dim3 grid, dim3 block, size_t sme
                        smem, stream, args...);
 }
 
+// The form of reduce `role` that matches the caller's LSE request: a build of meta ABI 5
+// carries each reduce both with and without the LSE write (kTq*Lse); an older build carries
+// one form, the one its emit_lse named.
+inline int reduce_role(const Variant& v, int role, const float* lse)
+{
+    if (lse == nullptr || v.m.abi < 5) return role;
+    switch (role) {
+    case kTqReduceWarp: return kTqReduceWarpLse;
+    case kTqReduceWarpChunked: return kTqReduceWarpChunkedLse;
+    case kTqReduceSplit: return kTqReduceSplitLse;
+    case kTqReduceSplitChunked: return kTqReduceSplitChunkedLse;
+    case kTqReduceMlaRoundedFloat: return kTqReduceMlaRoundedFloatLse;
+    case kTqMtpReduce: return kTqMtpReduceLse;
+    default: return role;
+    }
+}
+
+// Where an attend kernel that finishes its own rows writes the LSE: the caller's pointer,
+// which the kernel reads at run time; an older build wrote it only as an LSE build.
+inline float* final_lse_ptr(const Variant& v, float* lse)
+{
+    return (v.m.abi >= 5 || v.m.emit_lse) ? lse : nullptr;
+}
+
 inline void set_attr(const void* kernel, cudaFuncAttribute attr, int value)
 {
     cudaFuncSetAttribute(kernel, attr, value);
@@ -325,7 +349,8 @@ inline void split_reduce(const Variant& v, const torch::Tensor& partial_o,
         constexpr int kWarpsPerBlock = 4;
         const int warps = rows * nchunk;
         dim3 grid((warps + kWarpsPerBlock - 1) / kWarpsPerBlock), block(32, kWarpsPerBlock);
-        launch(v, nchunk == 1 ? kTqReduceWarp : kTqReduceWarpChunked, grid, block, 0, stream, po,
+        launch(v, reduce_role(v, nchunk == 1 ? kTqReduceWarp : kTqReduceWarpChunked, lse_ptr), grid,
+               block, 0, stream, po,
                pl, out_ptr, num_splits, num_qo_heads, nchunk, warps, po_s0, po_s1, po_s2, pl_s0,
                pl_s1, pl_s2, out_stride_n, out_stride_h, attn_sink, lse_ptr, lse_stride_n,
                plan_seq);
@@ -336,7 +361,8 @@ inline void split_reduce(const Variant& v, const torch::Tensor& partial_o,
     constexpr int kRedWarps = 8;
     const int red_smem_bytes =
         (2 * kRedWarps + kRedWarps * 32 * (m.head_dim / 32 / nchunk)) * (int)sizeof(float);
-    launch(v, nchunk == 1 ? kTqReduceSplit : kTqReduceSplitChunked, dim3(rows * nchunk),
+    launch(v, reduce_role(v, nchunk == 1 ? kTqReduceSplit : kTqReduceSplitChunked, lse_ptr),
+           dim3(rows * nchunk),
            dim3(32, kRedWarps), red_smem_bytes, stream, po, pl, out_ptr, num_splits, num_qo_heads,
            po_s0, po_s1, po_s2, pl_s0, pl_s1, pl_s2, out_stride_n, out_stride_h, attn_sink,
            lse_ptr, lse_stride_n, (float*)nullptr, (float*)nullptr, 0, 0, 0, 0, 0, 0, 0,
@@ -372,7 +398,8 @@ inline void group_reduce(const Variant& v, const torch::Tensor& partial_o,
 
     const int red_smem_bytes =
         (2 * kRedWarps + kRedWarps * 32 * (m.head_dim / 32 / m.reduce_nchunk)) * (int)sizeof(float);
-    launch(v, kTqReduceSplitChunked, dim3(batch_size * num_qo_heads * m.reduce_nchunk),
+    launch(v, reduce_role(v, kTqReduceSplitChunked, lse_ptr),
+           dim3(batch_size * num_qo_heads * m.reduce_nchunk),
            dim3(32, kRedWarps), red_smem_bytes, stream,
            (const float*)group_o.data_ptr<float>(), (const float*)group_lse.data_ptr<float>(),
            out_ptr, groups, num_qo_heads, (int)group_o.stride(0), (int)group_o.stride(1),
@@ -601,7 +628,7 @@ inline torch::Tensor decode_codec(
         const dim3 grid1(planned ? plan_items * num_kv_heads : batch_size * num_kv_heads * num_splits);
         const dim3 block1(m.bdx, m.c_block / m.bdx, 1);
         void* final_o = (single_final || plan_merge_here) ? red_out.data_ptr() : nullptr;
-        float* final_lse = m.emit_lse ? lse_ptr : nullptr;
+        float* final_lse = final_lse_ptr(v, lse_ptr);
         const void* plan = plan_ptr;
         int* counter = plan_merge_here ? const_cast<int*>(plan_ptr + 4 * (plan_items + batch_size))
                                        : nullptr;
@@ -768,7 +795,7 @@ inline torch::Tensor decode_bypass(
     const dim3 block1(m.bdx, m.b_block / m.bdx, 1);
     const int32_t* plan_ptr = planned ? plan_opt.value().data_ptr<int32_t>() : nullptr;
     void* final_o = plan_merge_here ? out.data_ptr() : nullptr;
-    float* final_lse = m.emit_lse ? lse_ptr : nullptr;
+    float* final_lse = final_lse_ptr(v, lse_ptr);
     const void* plan = plan_ptr;
     int* counter =
         plan_merge_here ? const_cast<int*>(plan_ptr + 4 * (plan_items + batch_size)) : nullptr;
@@ -841,7 +868,8 @@ inline void mtp_reduce(const Variant& v, const torch::Tensor& partial_o,
     // Multi-warp MTP reduce: reduce_nwarps warps per (seq, row, head) block.
     const int nw = m.reduce_nwarps;
     const int red_smem_bytes = (2 * nw + nw * 32 * (m.head_dim / 32)) * (int)sizeof(float);
-    launch(v, kTqMtpReduce, dim3(num_seqs * m.block_m * num_qo_heads), dim3(32, nw),
+    launch(v, reduce_role(v, kTqMtpReduce, lse_ptr), dim3(num_seqs * m.block_m * num_qo_heads),
+           dim3(32, nw),
            red_smem_bytes, stream, (const float*)partial_o.data_ptr<float>(),
            (const float*)partial_lse.data_ptr<float>(), red_out.data_ptr(), num_splits,
            num_qo_heads, m.block_m, (int)partial_o.stride(0), (int)partial_o.stride(1),
@@ -1156,13 +1184,13 @@ inline int latent_mma_smem(int codec, int fixed, int ring_rows, int merge, int64
 inline void block_reduce(const Variant& v, const torch::Tensor& po, const torch::Tensor& pl,
                          void* out_ptr, int out_stride_n, int out_stride_h, int batch_size,
                          int num_qo_heads, int num_splits, Sink sink, float* lse_ptr,
-                         int lse_stride_n, cudaStream_t stream)
+                         int lse_stride_n, cudaStream_t stream, int role = kTqReduceSplitChunked)
 {
     const TqDecodeMeta& m = v.m;
     constexpr int kRedWarps = 8;
     const int red_smem_bytes =
         (2 * kRedWarps + kRedWarps * 32 * (m.head_dim / 32 / m.reduce_nchunk)) * (int)sizeof(float);
-    launch(v, kTqReduceSplitChunked, dim3(batch_size * num_qo_heads * m.reduce_nchunk),
+    launch(v, reduce_role(v, role, lse_ptr), dim3(batch_size * num_qo_heads * m.reduce_nchunk),
            dim3(32, kRedWarps), red_smem_bytes, stream, (const float*)po.data_ptr<float>(),
            (const float*)pl.data_ptr<float>(), out_ptr, num_splits, num_qo_heads,
            (int)po.stride(0), (int)po.stride(1), (int)po.stride(2), (int)pl.stride(0),
@@ -1191,6 +1219,16 @@ inline torch::Tensor shared_latent_decode(
         ? out_opt.value()
         : torch::empty({batch_size, num_qo_heads, head_dim},
                        torch::TensorOptions().dtype(torch::kBFloat16).device(q.device()));
+    const bool wide = out.scalar_type() == torch::kFloat32;
+    TORCH_CHECK(!wide || (role == kTqAttendMla && reduce_groups == 1),
+                "FP32 rounded output requires one-level MLA decode");
+    TORCH_CHECK(out.device() == q.device() && out.dim() == 3 &&
+                out.size(0) == batch_size && out.size(1) == num_qo_heads &&
+                out.size(2) == head_dim && out.stride(2) == 1 &&
+                (wide || out.scalar_type() == torch::kBFloat16), "invalid shared-latent output");
+    // Older device modules have only the BF16 writer. Preserve their public output contract.
+    const bool native_wide = wide && v.k.k[kTqReduceMlaRoundedFloat] != nullptr;
+    auto reduce_out = wide && !native_wide ? torch::empty_like(out, q.options()) : out;
     const auto f32 = torch::TensorOptions().dtype(torch::kFloat32).device(q.device());
     auto partial_o = torch::empty({batch_size, num_splits, num_qo_heads, head_dim}, f32);
     auto partial_lse = torch::empty({batch_size, num_splits, num_qo_heads, 2}, f32);
@@ -1223,14 +1261,15 @@ inline torch::Tensor shared_latent_decode(
 
     const int groups = (reduce_groups < num_splits) ? reduce_groups : num_splits;
     if (groups <= 1) {
-        block_reduce(v, partial_o, partial_lse, out.data_ptr(), (int)out.stride(0),
-                     (int)out.stride(1), batch_size, num_qo_heads, num_splits, sink, lse_ptr,
-                     lse_stride_n, stream);
+        block_reduce(v, partial_o, partial_lse, reduce_out.data_ptr(), (int)reduce_out.stride(0),
+                     (int)reduce_out.stride(1), batch_size, num_qo_heads, num_splits, sink, lse_ptr,
+                     lse_stride_n, stream, native_wide ? kTqReduceMlaRoundedFloat : kTqReduceSplitChunked);
     } else {
-        group_reduce(v, partial_o, partial_lse, out.data_ptr(), (int)out.stride(0),
-                     (int)out.stride(1), batch_size, num_qo_heads, num_splits, groups, sink,
+        group_reduce(v, partial_o, partial_lse, reduce_out.data_ptr(), (int)reduce_out.stride(0),
+                     (int)reduce_out.stride(1), batch_size, num_qo_heads, num_splits, groups, sink,
                      lse_ptr, lse_stride_n, stream);
     }
+    if (wide && !native_wide) out.copy_(reduce_out);
     return out;
 }
 
@@ -1353,6 +1392,13 @@ inline torch::Tensor decode_mtp_mla(
         ? out_opt.value()
         : torch::empty({num_seqs, M, num_qo_heads, head_dim},
                        torch::TensorOptions().dtype(torch::kBFloat16).device(q.device()));
+    const bool wide = out.scalar_type() == torch::kFloat32;
+    TORCH_CHECK(out.device() == q.device() && out.dim() == 4 &&
+                out.size(0) == num_seqs && out.size(1) == M && out.size(2) == num_qo_heads &&
+                out.size(3) == head_dim && out.stride(3) == 1 &&
+                (wide || out.scalar_type() == torch::kBFloat16), "invalid MLA MTP output");
+    // The MTP reducer writes BF16. Widen its rounded values for FP32 callers.
+    auto reduce_out = wide ? torch::empty_like(out, q.options()) : out;
     const auto f32 = torch::TensorOptions().dtype(torch::kFloat32).device(q.device());
     auto partial_o = torch::empty({num_seqs, num_splits, M, num_qo_heads, head_dim}, f32);
     auto partial_lse = torch::empty({num_seqs, num_splits, M, num_qo_heads, 2}, f32);
@@ -1393,8 +1439,9 @@ inline torch::Tensor decode_mtp_mla(
     int lse_stride_seq = 0, lse_stride_tok = 0;
     mtp_lse_out(lse_out_opt, num_seqs, M, num_qo_heads, &lse_ptr, &lse_stride_seq,
                 &lse_stride_tok);
-    mtp_reduce(v, partial_o, partial_lse, out, num_seqs, num_qo_heads, num_splits, sink, lse_ptr,
+    mtp_reduce(v, partial_o, partial_lse, reduce_out, num_seqs, num_qo_heads, num_splits, sink, lse_ptr,
                lse_stride_seq, lse_stride_tok, stream);
+    if (wide) out.copy_(reduce_out);
     return out;
 }
 

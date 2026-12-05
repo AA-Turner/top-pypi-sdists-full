@@ -17,21 +17,20 @@ import shlex
 from collections.abc import Collection, Sequence
 from typing import Protocol
 
-import structlog
 from pydantic import Base64Bytes, BaseModel, ConfigDict, ValidationError
 from temporalio.exceptions import ApplicationError
 
 from mistralai.vibe.harness.app_server.session import MaterializedSkillDefinition
 from mistralai.vibe.harness.runtime.capabilities.skills import SkillSourceFile, local_skill_folder
-from mistralai.vibe.harness.runtime.hosts.workflows import workflow_is_replaying
-from mistralai.vibe.harness.runtime.hosts.workflows.sandbox import (
-    WorkflowSandboxExecuteRequest,
-    WorkflowSandboxExecuteResult,
+from mistralai.vibe.harness.runtime.logging import get_logger
+from mistralai.vibe.harness.runtime.sandbox import (
+    SandboxExecuteRequest,
+    SandboxExecuteResult,
 )
 from mistralai.vibe_agents.sdk.authoring import contracts
 from mistralai.vibe_agents.sdk.authoring.skills import SandboxWorkspaceSkills
 
-logger = structlog.get_logger(__name__)
+logger = get_logger(__name__)
 
 MAX_WORKSPACE_SKILLS = 64
 """Every skill found puts its name and description in the system prompt."""
@@ -162,7 +161,7 @@ class SandboxCommandRunner(Protocol):
     @property
     def workspace(self) -> str | None: ...
 
-    async def execute(self, request: WorkflowSandboxExecuteRequest) -> WorkflowSandboxExecuteResult: ...
+    async def execute(self, request: SandboxExecuteRequest) -> SandboxExecuteResult: ...
 
 
 async def find_workspace_skills(
@@ -204,7 +203,7 @@ async def find_workspace_skills(
 
 async def _find_skill_entries(sandbox: SandboxCommandRunner, root: str, dirs: Sequence[str]) -> _FoundSkills:
     result = await sandbox.execute(
-        WorkflowSandboxExecuteRequest(
+        SandboxExecuteRequest(
             command=shlex.join(
                 [
                     "python3",
@@ -252,9 +251,7 @@ def _workspace_skill_entry(found: _FoundSkill) -> MaterializedSkillDefinition:
 
 
 def _skipped_workspace_skill(path: str, reason: str) -> None:
-    # Workflow code replays, and the skip was logged the first time.
-    if not workflow_is_replaying():
-        logger.warning("Skipped a sandbox workspace skill", path=path, reason=reason)
+    logger.warning("Skipped a sandbox workspace skill", path=path, reason=reason)
 
 
 __all__ = [

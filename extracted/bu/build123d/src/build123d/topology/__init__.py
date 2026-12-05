@@ -37,6 +37,7 @@ from .shape_core import (
     ShapeList,
     topo_distance_to,
     Joint,
+    JointDict,
     SkipClean,
     BoundBox,
     downcast,
@@ -56,12 +57,14 @@ from .one_d import (
     Edge,
     Wire,
     Mixin1D,
+    DrawingViewOutput,
     edges_to_wires,
     topo_explore_connected_edges,
     offset_topods_face,
     topo_explore_connected_faces,
 )
 from .two_d import Face, Shell, Mixin2D, sort_wires_by_build_order
+from .uv_write import UVFrame
 from .three_d import Solid, Mixin3D, DraftAngleError
 from .composite import Compound, Curve, Sketch, Part
 
@@ -71,9 +74,11 @@ __all__ = [
     "DraftAngleError",
     "GroupBy",
     "ShapeList",
+    "DrawingViewOutput",
     "topo_distance_to",
     "ShapeHistory",
     "Joint",
+    "JointDict",
     "SkipClean",
     "BoundBox",
     "downcast",
@@ -95,6 +100,7 @@ __all__ = [
     "topo_explore_connected_faces",
     "Face",
     "Shell",
+    "UVFrame",
     "sort_wires_by_build_order",
     "Solid",
     "Compound",

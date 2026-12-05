@@ -4,7 +4,14 @@ from dataclasses import dataclass
 
 import torch
 
-from tkv.calibrate_online import _lloyd_from_data, _lloyd_from_data_weighted, lloyd_presort
+from tkv.calibrate_online import (
+    CENTROID_GRID,
+    _lloyd_from_data,
+    _lloyd_from_data_weighted,
+    grid_boundaries,
+    lloyd_presort,
+    on_fp16_grid,
+)
 from tkv.codec import TkvCodec
 from tkv.config import tkv_flags
 from tkv.core import compute_codebook, padded_dim
@@ -426,6 +433,7 @@ def _fit_centroids_core(
         "tokens_per_run": tokens_per_run,
         "bit_widths": list(bit_widths),
         "lloyd_seed": "warmstart" if warmstart else "quantile",
+        "centroid_grid": CENTROID_GRID,
     }
     layer_blocks: dict[str, dict] = {}
 
@@ -456,6 +464,9 @@ def _fit_centroids_core(
         _requested if _ld_env else resolve_fit_device(_requested, per_layer_k, per_layer_v)
     )
 
+    def _aslist(x):
+        return x.tolist() if hasattr(x, "tolist") else list(x)
+
     def _calibrate_kind(
         pool: _LloydPool,
         gauss_cent,
@@ -485,12 +496,13 @@ def _fit_centroids_core(
         # baseline. Validation is never gated behind an efficiency flag: with
         # the comparison skipped, a codec that lost is served anyway and
         # nothing reports it.
+        # The analytic codebook competes on the grid the fit is on, so the
+        # served table is on it whichever one wins.
+        gauss_cent = on_fp16_grid(_aslist(gauss_cent))
+        gauss_bound = grid_boundaries(gauss_cent)
         gm = quantize_mse(pooled, gauss_cent, gauss_bound)
         cm = quantize_mse(pooled, pool_cc, pool_cb)
         imp = (1.0 - cm / gm) * 100 if gm > 0 else 0.0
-
-        def _aslist(x):
-            return x.tolist() if hasattr(x, "tolist") else list(x)
 
         forced = tkv_flags().centroid_source
         if forced not in ("auto", *SERVED_SOURCES):

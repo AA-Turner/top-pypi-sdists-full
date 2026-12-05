@@ -4,7 +4,6 @@ from pydantic import BaseModel, Field
 
 from .marcas_de_meta import MarcaDeMeta
 from .no_contactar import NoContactar
-from ..instagram.identity import InstagramIdentity
 
 
 class ChatClientPreview(BaseModel):
@@ -19,12 +18,11 @@ class ChatClientPreview(BaseModel):
     escribe a un contacto que no muestra el teléfono: sin él, enviar a ese chat necesitaría
     otra lectura. `no_contactar` está porque las audiencias y la bandeja filtran los chats por él
     (`client.no_contactar`): sin la copia, filtrar necesitaría unir con `clients`. `marcas_de_meta`, por
-    lo mismo (`client.marcas_de_meta.<tipo>.vence`; ver `marcas_de_meta.py`). `instagram` (cuenta + IGSID),
-    por lo mismo que `user_id`: es con lo que se le escribe por Instagram.
+    lo mismo (`client.marcas_de_meta.<tipo>.vence`; ver `marcas_de_meta.py`).
     """
 
     #: Los campos que se copian de `clients` al chat. Es la lista del fan-out.
-    FIELDS: ClassVar[Tuple[str, ...]] = ("name", "waid", "user_id", "username", "country", "no_contactar", "marcas_de_meta", "instagram")
+    FIELDS: ClassVar[Tuple[str, ...]] = ("name", "waid", "user_id", "username", "country", "no_contactar", "marcas_de_meta")
 
     name: str = Field(default="")
     waid: Optional[str] = Field(default=None, description="Teléfono de WhatsApp")
@@ -33,7 +31,6 @@ class ChatClientPreview(BaseModel):
     country: Optional[str] = Field(default=None)
     no_contactar: Optional[NoContactar] = Field(default=None, frozen=True, description="Copia del de la persona. None = se lo puede contactar")
     marcas_de_meta: Dict[str, MarcaDeMeta] = Field(default_factory=dict, frozen=True, description="Copia de las de la persona (por tipo). Vencidas no valen")
-    instagram: Optional[InstagramIdentity] = Field(default=None, description="Copia de la de la persona: con el IGSID se le escribe sin leer `clients`. None = no es de Instagram (y no se escribe)")
 
     @property
     def se_puede_contactar(self) -> bool:
@@ -47,8 +44,6 @@ class ChatClientPreview(BaseModel):
             document.pop("no_contactar", None)
         if not self.marcas_de_meta:
             document.pop("marcas_de_meta", None)
-        if self.instagram is None:
-            document.pop("instagram", None)
         return document
 
     def get_identity(self) -> Optional[str]:

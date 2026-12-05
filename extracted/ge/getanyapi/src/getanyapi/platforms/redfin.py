@@ -292,8 +292,6 @@ class RedfinNamespace:
         baths, square feet, address, listing agent, description and photos) as
         normalized JSON.
 
-        Price: $0.0008 per request.
-
         Example:
             res = client.redfin.property(url="https://www.redfin.com/TX/Austin/1819-Village-Oak-Ct-78704/home/30981993")
         """
@@ -312,8 +310,6 @@ class RedfinNamespace:
 
         Run a Redfin map search by URL and get matching home listings (price,
         address, beds, baths, status) as normalized JSON.
-
-        Price: $0.0008 per request.
 
         Example:
             res = client.redfin.search(limit=3, url="https://www.redfin.com/city/30818/TX/Austin")
@@ -342,8 +338,6 @@ class AsyncRedfinNamespace:
         baths, square feet, address, listing agent, description and photos) as
         normalized JSON.
 
-        Price: $0.0008 per request.
-
         Example:
             res = client.redfin.property(url="https://www.redfin.com/TX/Austin/1819-Village-Oak-Ct-78704/home/30981993")
         """
@@ -362,8 +356,6 @@ class AsyncRedfinNamespace:
 
         Run a Redfin map search by URL and get matching home listings (price,
         address, beds, baths, status) as normalized JSON.
-
-        Price: $0.0008 per request.
 
         Example:
             res = client.redfin.search(limit=3, url="https://www.redfin.com/city/30818/TX/Austin")

@@ -196,8 +196,6 @@ class PolymarketNamespace:
         liquidity, and end dates) by keyword or sorted by activity, as normalized
         JSON.
 
-        Price: $0.126 per request plus $0.00072 per result (maximum $0.144).
-
         Example:
             res = client.polymarket.markets(limit=10, query="election")
         """
@@ -224,8 +222,6 @@ class AsyncPolymarketNamespace:
         Discover Polymarket prediction markets (question, outcome prices, volume,
         liquidity, and end dates) by keyword or sorted by activity, as normalized
         JSON.
-
-        Price: $0.126 per request plus $0.00072 per result (maximum $0.144).
 
         Example:
             res = client.polymarket.markets(limit=10, query="election")

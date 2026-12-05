@@ -125,6 +125,12 @@ class AIVideoConfigRequest(DataClassJsonMixin):
     rules: "Optional[List[AWSRekognitionRule]]" = dc_field(
         default=None, metadata=dc_config(field_name="rules")
     )
+    audio_config: "Optional[AIAudioConfigRequest]" = dc_field(
+        default=None, metadata=dc_config(field_name="audio_config")
+    )
+    keyframe_config: "Optional[KeyframeConfigRequest]" = dc_field(
+        default=None, metadata=dc_config(field_name="keyframe_config")
+    )
 
 
 @dataclass
@@ -139,6 +145,12 @@ class AIVideoConfigResponse(DataClassJsonMixin):
     )
     ocr_severity_rules: "Optional[List[BodyguardRule]]" = dc_field(
         default=None, metadata=dc_config(field_name="ocr_severity_rules")
+    )
+    audio_config: "Optional[AIAudioConfigResponse]" = dc_field(
+        default=None, metadata=dc_config(field_name="audio_config")
+    )
+    keyframe_config: "Optional[KeyframeConfigResponse]" = dc_field(
+        default=None, metadata=dc_config(field_name="keyframe_config")
     )
 
 
@@ -588,6 +600,10 @@ class ActivityFeedbackEventPayload(DataClassJsonMixin):
 class ActivityFeedbackRequest(DataClassJsonMixin):
     # Whether to hide this activity
     hide: Optional[bool] = dc_field(default=None, metadata=dc_config(field_name="hide"))
+    # From the feed response; attributes the hide to the feed's view
+    request_id: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="request_id")
+    )
     # Whether to show less content like this
     show_less: Optional[bool] = dc_field(
         default=None, metadata=dc_config(field_name="show_less")
@@ -1505,6 +1521,9 @@ class AddActivityRequest(DataClassJsonMixin):
     create_notification_activity: Optional[bool] = dc_field(
         default=None, metadata=dc_config(field_name="create_notification_activity")
     )
+    create_system_feeds: Optional[bool] = dc_field(
+        default=None, metadata=dc_config(field_name="create_system_feeds")
+    )
     create_users: Optional[bool] = dc_field(
         default=None, metadata=dc_config(field_name="create_users")
     )
@@ -1812,7 +1831,7 @@ class AddCommentResponse(DataClassJsonMixin):
 
 @dataclass
 class AddCommentsBatchRequest(DataClassJsonMixin):
-    # List of comments to add
+    # List of comments to add (max 100)
     comments: "List[AddCommentRequest]" = dc_field(
         metadata=dc_config(field_name="comments")
     )
@@ -2430,6 +2449,10 @@ class AppResponseFields(DataClassJsonMixin):
     disable_permissions_checks: bool = dc_field(
         metadata=dc_config(field_name="disable_permissions_checks")
     )
+    # Whether outbound webhook payloads (HTTP, SQS, SNS and Pub/Sub) are gzip-compressed.
+    enable_hook_payload_compression: bool = dc_field(
+        metadata=dc_config(field_name="enable_hook_payload_compression")
+    )
     enforce_unique_usernames: str = dc_field(
         metadata=dc_config(field_name="enforce_unique_usernames")
     )
@@ -2592,6 +2615,10 @@ class AppResponseFields(DataClassJsonMixin):
     # The app's message marks policy: the mark types it defines or overrides, and the privacy switch. The channel type's mark_types says which of them are on in its channels.
     message_marks: "Optional[MessageMarksConfig]" = dc_field(
         default=None, metadata=dc_config(field_name="message_marks")
+    )
+    # The app's message schema settings: how strictly messages and reactions are checked, and the JSON Schemas they are checked against.
+    message_schema: "Optional[MessageSchemaSettings]" = dc_field(
+        default=None, metadata=dc_config(field_name="message_schema")
     )
     moderation_dashboard_preferences: "Optional[ModerationDashboardPreferences]" = (
         dc_field(
@@ -3362,9 +3389,13 @@ class Attachment(DataClassJsonMixin):
 
 @dataclass
 class AttachmentTranscriptResponse(DataClassJsonMixin):
-    # Why the recording could not be transcribed: unsupported_format, too_large, blocked_url, fetch_failed or invalid_response
+    # Why the recording could not be transcribed: too_large, unsupported_format or unavailable. Treat unknown values as unavailable
     error: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="error")
+    )
+    # pending while the recording is queued for transcription, then completed (with text) or failed (with error). Transcripts stored before the status existed have none
+    status: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="status")
     )
     # Transcribed text of the recording
     text: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="text"))
@@ -3404,6 +3435,9 @@ class Audience(DataClassJsonMixin):
     )
     shape: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="shape")
+    )
+    concurrency_max_by_5min: "Optional[ConcurrencyBuckets]" = dc_field(
+        default=None, metadata=dc_config(field_name="concurrency_max_by_5min")
     )
 
 
@@ -3485,6 +3519,14 @@ class AudioSettingsResponse(DataClassJsonMixin):
     )
     noise_cancellation: "Optional[NoiseCancellationSettings]" = dc_field(
         default=None, metadata=dc_config(field_name="noise_cancellation")
+    )
+
+
+@dataclass
+class AutoTranslationConfig(DataClassJsonMixin):
+    # How auto translation picks target languages from the languages of the channel's members
+    detect_member_languages: "Optional[DetectMemberLanguagesConfig]" = dc_field(
+        default=None, metadata=dc_config(field_name="detect_member_languages")
     )
 
 
@@ -3733,6 +3775,10 @@ class BanRequest(DataClassJsonMixin):
     channel_cid: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="channel_cid")
     )
+    # Ban the user from every channel of this type, including channels they join later. Cannot be combined with channel_cid, ip_ban, ban_from_future_channels, delete_messages or delete_reactions
+    channel_type: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="channel_type")
+    )
     # How a ban or user deletion treats the user's messages.
     delete_messages: "Optional[str]" = dc_field(
         default=None, metadata=dc_config(field_name="delete_messages")
@@ -3740,6 +3786,10 @@ class BanRequest(DataClassJsonMixin):
     # Whether to delete reactions by the banned user on other users' messages
     delete_reactions: Optional[bool] = dc_field(
         default=None, metadata=dc_config(field_name="delete_reactions")
+    )
+    # Feed where the ban applies, in group:id format. Cannot be combined with channel scope, shadow, IP bans or message/reaction deletion.
+    feed_fid: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="feed_fid")
     )
     # Whether to ban the user's IP address
     ip_ban: Optional[bool] = dc_field(
@@ -3874,6 +3924,19 @@ class BatchQueryCommentReactionsResponse(DataClassJsonMixin):
     )
     next: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="next"))
     prev: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="prev"))
+
+
+@dataclass
+class BindIngressStreamKeyRequest(DataClassJsonMixin):
+    # ID of the call
+    call_id: str = dc_field(metadata=dc_config(field_name="call_id"))
+    # Type of the call
+    call_type: str = dc_field(metadata=dc_config(field_name="call_type"))
+
+
+@dataclass
+class BindIngressStreamKeyResponse(DataClassJsonMixin):
+    duration: str = dc_field(metadata=dc_config(field_name="duration"))
 
 
 @dataclass
@@ -4376,6 +4439,9 @@ class BroadcastDailyRollup(DataClassJsonMixin):
     poor_viewers_by_cause: "PoorByCause" = dc_field(
         metadata=dc_config(field_name="poor_viewers_by_cause")
     )
+    broadcasts_with_screenshare: Optional[int] = dc_field(
+        default=None, metadata=dc_config(field_name="broadcasts_with_screenshare")
+    )
 
 
 @dataclass
@@ -4466,6 +4532,58 @@ class BrowserDataResponse(DataClassJsonMixin):
     name: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="name"))
     version: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="version")
+    )
+
+
+@dataclass
+class BudgetStatusResponse(DataClassJsonMixin):
+    # Whether exhausting the budget rejects requests with HTTP 429. False when the budget is only measured, or while enforcement is temporarily suspended
+    enforced: bool = dc_field(metadata=dc_config(field_name="enforced"))
+    # Database time in milliseconds the endpoint may use per sliding window
+    limit_ms: int = dc_field(metadata=dc_config(field_name="limit_ms"))
+    # Database time in milliseconds left in the current sliding window, never negative
+    remaining_ms: int = dc_field(metadata=dc_config(field_name="remaining_ms"))
+    # The Unix timestamp at which all usage currently in the window will have expired, if no new usage is added. The current time when no usage is recorded in the window. Can be in the future while used_ms is 0, when earlier usage was refunded
+    reset: int = dc_field(metadata=dc_config(field_name="reset"))
+    # Database time in milliseconds used in the current sliding window, including requests still in flight
+    used_ms: int = dc_field(metadata=dc_config(field_name="used_ms"))
+    # Length of the sliding window in seconds
+    window_seconds: int = dc_field(metadata=dc_config(field_name="window_seconds"))
+
+
+@dataclass
+class BudgetsResponse(DataClassJsonMixin):
+    # Map of endpoint budgets shared by all platforms. Set when budgets are not tracked per platform
+    all: "Optional[Dict[str, BudgetStatusResponse]]" = dc_field(
+        default=None, metadata=dc_config(field_name="all")
+    )
+    # Map of endpoint budgets for the Android platform
+    android: "Optional[Dict[str, BudgetStatusResponse]]" = dc_field(
+        default=None, metadata=dc_config(field_name="android")
+    )
+    # Map of endpoint budgets for the iOS platform
+    ios: "Optional[Dict[str, BudgetStatusResponse]]" = dc_field(
+        default=None, metadata=dc_config(field_name="ios")
+    )
+    # Map of endpoint budgets for the server-side platform
+    server_side: "Optional[Dict[str, BudgetStatusResponse]]" = dc_field(
+        default=None, metadata=dc_config(field_name="server_side")
+    )
+    # Map of endpoint budgets for the Unity platform
+    unity: "Optional[Dict[str, BudgetStatusResponse]]" = dc_field(
+        default=None, metadata=dc_config(field_name="unity")
+    )
+    # Map of endpoint budgets for the Unity console platform
+    unity_console: "Optional[Dict[str, BudgetStatusResponse]]" = dc_field(
+        default=None, metadata=dc_config(field_name="unity_console")
+    )
+    # Map of endpoint budgets for the Unity desktop platform
+    unity_desktop: "Optional[Dict[str, BudgetStatusResponse]]" = dc_field(
+        default=None, metadata=dc_config(field_name="unity_desktop")
+    )
+    # Map of endpoint budgets for the web platform
+    web: "Optional[Dict[str, BudgetStatusResponse]]" = dc_field(
+        default=None, metadata=dc_config(field_name="web")
     )
 
 
@@ -7224,6 +7342,12 @@ class ChannelConfig(DataClassJsonMixin):
     max_message_length: int = dc_field(
         metadata=dc_config(field_name="max_message_length")
     )
+    message_delete_window: int = dc_field(
+        metadata=dc_config(field_name="message_delete_window")
+    )
+    message_edit_window: int = dc_field(
+        metadata=dc_config(field_name="message_edit_window")
+    )
     message_retention: str = dc_field(
         metadata=dc_config(field_name="message_retention")
     )
@@ -7287,6 +7411,10 @@ class ChannelConfig(DataClassJsonMixin):
     )
     mark_types: Optional[List[str]] = dc_field(
         default=None, metadata=dc_config(field_name="mark_types")
+    )
+    # Auto translation settings. Unset fields take the default on a channel type and keep the channel type's value in config overrides.
+    auto_translation: "Optional[AutoTranslationConfig]" = dc_field(
+        default=None, metadata=dc_config(field_name="auto_translation")
     )
     # Sets thresholds for AI moderation
     automod_thresholds: "Optional[Thresholds]" = dc_field(
@@ -7358,6 +7486,10 @@ class ChannelConfigOverrides(DataClassJsonMixin):
     commands: Optional[List[str]] = dc_field(
         default=None, metadata=dc_config(field_name="commands")
     )
+    # Auto translation settings. Unset fields take the default on a channel type and keep the channel type's value in config overrides.
+    auto_translation: "Optional[AutoTranslationConfig]" = dc_field(
+        default=None, metadata=dc_config(field_name="auto_translation")
+    )
     chat_preferences: "Optional[ChatPreferences]" = dc_field(
         default=None, metadata=dc_config(field_name="chat_preferences")
     )
@@ -7391,6 +7523,12 @@ class ChannelConfigWithInfo(DataClassJsonMixin):
     )
     max_message_length: int = dc_field(
         metadata=dc_config(field_name="max_message_length")
+    )
+    message_delete_window: int = dc_field(
+        metadata=dc_config(field_name="message_delete_window")
+    )
+    message_edit_window: int = dc_field(
+        metadata=dc_config(field_name="message_edit_window")
     )
     message_retention: str = dc_field(
         metadata=dc_config(field_name="message_retention")
@@ -7473,6 +7611,10 @@ class ChannelConfigWithInfo(DataClassJsonMixin):
     )
     mark_types: Optional[List[str]] = dc_field(
         default=None, metadata=dc_config(field_name="mark_types")
+    )
+    # Auto translation settings. Unset fields take the default on a channel type and keep the channel type's value in config overrides.
+    auto_translation: "Optional[AutoTranslationConfig]" = dc_field(
+        default=None, metadata=dc_config(field_name="auto_translation")
     )
     # Sets thresholds for AI moderation
     automod_thresholds: "Optional[Thresholds]" = dc_field(
@@ -8350,6 +8492,9 @@ class ChannelOwnCapability:
     SHARE_LOCATION: Final[ChannelOwnCapabilityType] = "share-location"
     SKIP_SLOW_MODE: Final[ChannelOwnCapabilityType] = "skip-slow-mode"
     SLOW_MODE: Final[ChannelOwnCapabilityType] = "slow-mode"
+    TRANSCRIBE_VOICE_MESSAGE: Final[ChannelOwnCapabilityType] = (
+        "transcribe-voice-message"
+    )
     TYPING_EVENTS: Final[ChannelOwnCapabilityType] = "typing-events"
     UPDATE_ANY_MESSAGE: Final[ChannelOwnCapabilityType] = "update-any-message"
     UPDATE_CHANNEL: Final[ChannelOwnCapabilityType] = "update-channel"
@@ -8845,6 +8990,12 @@ class ChannelTypeConfig(DataClassJsonMixin):
     max_message_length: int = dc_field(
         metadata=dc_config(field_name="max_message_length")
     )
+    message_delete_window: int = dc_field(
+        metadata=dc_config(field_name="message_delete_window")
+    )
+    message_edit_window: int = dc_field(
+        metadata=dc_config(field_name="message_edit_window")
+    )
     message_retention: str = dc_field(
         metadata=dc_config(field_name="message_retention")
     )
@@ -8911,6 +9062,10 @@ class ChannelTypeConfig(DataClassJsonMixin):
     )
     mark_types: Optional[List[str]] = dc_field(
         default=None, metadata=dc_config(field_name="mark_types")
+    )
+    # Auto translation settings. Unset fields take the default on a channel type and keep the channel type's value in config overrides.
+    auto_translation: "Optional[AutoTranslationConfig]" = dc_field(
+        default=None, metadata=dc_config(field_name="auto_translation")
     )
     # Sets thresholds for AI moderation
     automod_thresholds: "Optional[Thresholds]" = dc_field(
@@ -9335,6 +9490,10 @@ class ChatMessageResponse(DataClassJsonMixin):
     )
     thread_participants: "Optional[List[UserResponse]]" = dc_field(
         default=None, metadata=dc_config(field_name="thread_participants")
+    )
+    # User response object
+    deleted_by: "Optional[UserResponse]" = dc_field(
+        default=None, metadata=dc_config(field_name="deleted_by")
     )
     draft: "Optional[ChatDraftResponse]" = dc_field(
         default=None, metadata=dc_config(field_name="draft")
@@ -10730,6 +10889,13 @@ class CompositeRecordingResponse(DataClassJsonMixin):
 
 
 @dataclass
+class ConcurrencyBuckets(DataClassJsonMixin):
+    bucket_minutes: int = dc_field(metadata=dc_config(field_name="bucket_minutes"))
+    start: str = dc_field(metadata=dc_config(field_name="start"))
+    max: "List[int]" = dc_field(metadata=dc_config(field_name="max"))
+
+
+@dataclass
 class ConcurrencyMinute(DataClassJsonMixin):
     joins: int = dc_field(metadata=dc_config(field_name="joins"))
     leaves: int = dc_field(metadata=dc_config(field_name="leaves"))
@@ -10799,6 +10965,10 @@ class ConfigOverridesRequest(DataClassJsonMixin):
     # List of available commands
     commands: Optional[List[str]] = dc_field(
         default=None, metadata=dc_config(field_name="commands")
+    )
+    # Auto translation settings. Unset fields take the default on a channel type and keep the channel type's value in config overrides.
+    auto_translation: "Optional[AutoTranslationConfig]" = dc_field(
+        default=None, metadata=dc_config(field_name="auto_translation")
     )
     chat_preferences: "Optional[ChatPreferences]" = dc_field(
         default=None, metadata=dc_config(field_name="chat_preferences")
@@ -11246,6 +11416,14 @@ class CreateChannelTypeRequest(DataClassJsonMixin):
     mark_messages_pending: Optional[bool] = dc_field(
         default=None, metadata=dc_config(field_name="mark_messages_pending")
     )
+    # Seconds after creation during which the author can delete their own message, 0 means no limit
+    message_delete_window: Optional[int] = dc_field(
+        default=None, metadata=dc_config(field_name="message_delete_window")
+    )
+    # Seconds after creation during which the author can edit their own message, 0 means no limit
+    message_edit_window: Optional[int] = dc_field(
+        default=None, metadata=dc_config(field_name="message_edit_window")
+    )
     # Message retention. One of: infinite, numeric
     message_retention: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="message_retention")
@@ -11341,6 +11519,10 @@ class CreateChannelTypeRequest(DataClassJsonMixin):
     permissions: "Optional[List[PolicyRequest]]" = dc_field(
         default=None, metadata=dc_config(field_name="permissions")
     )
+    # Auto translation settings. Unset fields take the default on a channel type and keep the channel type's value in config overrides.
+    auto_translation: "Optional[AutoTranslationConfig]" = dc_field(
+        default=None, metadata=dc_config(field_name="auto_translation")
+    )
     # Sets thresholds for AI moderation
     automod_thresholds: "Optional[Thresholds]" = dc_field(
         default=None, metadata=dc_config(field_name="automod_thresholds")
@@ -11381,6 +11563,12 @@ class CreateChannelTypeResponse(DataClassJsonMixin):
     )
     max_message_length: int = dc_field(
         metadata=dc_config(field_name="max_message_length")
+    )
+    message_delete_window: int = dc_field(
+        metadata=dc_config(field_name="message_delete_window")
+    )
+    message_edit_window: int = dc_field(
+        metadata=dc_config(field_name="message_edit_window")
     )
     message_retention: str = dc_field(
         metadata=dc_config(field_name="message_retention")
@@ -11448,6 +11636,10 @@ class CreateChannelTypeResponse(DataClassJsonMixin):
     )
     mark_types: Optional[List[str]] = dc_field(
         default=None, metadata=dc_config(field_name="mark_types")
+    )
+    # Auto translation settings. Unset fields take the default on a channel type and keep the channel type's value in config overrides.
+    auto_translation: "Optional[AutoTranslationConfig]" = dc_field(
+        default=None, metadata=dc_config(field_name="auto_translation")
     )
     # Sets thresholds for AI moderation
     automod_thresholds: "Optional[Thresholds]" = dc_field(
@@ -11764,6 +11956,27 @@ class CreateImportV2TaskResponse(DataClassJsonMixin):
     )
     settings: "ImportV2TaskSettings" = dc_field(
         metadata=dc_config(field_name="settings")
+    )
+
+
+@dataclass
+class CreateIngressStreamKeyRequest(DataClassJsonMixin):
+    # ID of the stream key, chosen by you. Using the user's ID lets you address the key without storing anything
+    id: str = dc_field(metadata=dc_config(field_name="id"))
+    # User the stream joins the call as. Use a dedicated user per stream key
+    user_id: str = dc_field(metadata=dc_config(field_name="user_id"))
+
+
+@dataclass
+class CreateIngressStreamKeyResponse(DataClassJsonMixin):
+    duration: str = dc_field(metadata=dc_config(field_name="duration"))
+    # The app's ingest URL, pasted into the encoder's Server field
+    ingest_url: str = dc_field(metadata=dc_config(field_name="ingest_url"))
+    # The stream key's secret, pasted into the encoder's Stream Key field
+    secret: str = dc_field(metadata=dc_config(field_name="secret"))
+    # A stream key for the static RTMP ingest URL. The secret is returned only by the create and get endpoints
+    stream_key: "IngressStreamKeyResponse" = dc_field(
+        metadata=dc_config(field_name="stream_key")
     )
 
 
@@ -12706,6 +12919,11 @@ class DeleteImportV2TaskResponse(DataClassJsonMixin):
 
 
 @dataclass
+class DeleteIngressStreamKeyResponse(DataClassJsonMixin):
+    duration: str = dc_field(metadata=dc_config(field_name="duration"))
+
+
+@dataclass
 class DeleteMessageRequestPayload(DataClassJsonMixin):
     # ID of the message to delete (alternative to item_id)
     entity_id: Optional[str] = dc_field(
@@ -13060,6 +13278,18 @@ class DeliveryZoneSegment(DataClassJsonMixin):
 
 
 @dataclass
+class DetectMemberLanguagesConfig(DataClassJsonMixin):
+    # Number of most common member languages to translate into, next to the channel's auto_translation_language. The author's language is skipped without picking another. Between 1 and 5, defaults to 2
+    max_languages: Optional[int] = dc_field(
+        default=None, metadata=dc_config(field_name="max_languages")
+    )
+    # Percentage of all channel members that must have that language set for it to be picked. Between 0 and 100, defaults to 0
+    min_member_share: Optional[int] = dc_field(
+        default=None, metadata=dc_config(field_name="min_member_share")
+    )
+
+
+@dataclass
 class DetectedURLResponse(DataClassJsonMixin):
     # The URL as found.
     url: str = dc_field(metadata=dc_config(field_name="url"))
@@ -13356,6 +13586,41 @@ class EncryptionSettingsResponse(DataClassJsonMixin):
 class EndCallResponse(DataClassJsonMixin):
     # Duration of the request in milliseconds
     duration: str = dc_field(metadata=dc_config(field_name="duration"))
+
+
+@dataclass
+class EngagementRates(DataClassJsonMixin):
+    # dwell_ms / dwell_count, in milliseconds
+    avg_dwell_ms: Optional[float] = dc_field(
+        default=None, metadata=dc_config(field_name="avg_dwell_ms")
+    )
+    # clicks / users (user-days)
+    clicks_per_user: Optional[float] = dc_field(
+        default=None, metadata=dc_config(field_name="clicks_per_user")
+    )
+    # clicks / impressions
+    ctr: Optional[float] = dc_field(default=None, metadata=dc_config(field_name="ctr"))
+    # hides / impressions
+    hide_rate: Optional[float] = dc_field(
+        default=None, metadata=dc_config(field_name="hide_rate")
+    )
+    # impressions / users (user-days)
+    impressions_per_user: Optional[float] = dc_field(
+        default=None, metadata=dc_config(field_name="impressions_per_user")
+    )
+
+
+@dataclass
+class EngagementStatsResult(DataClassJsonMixin):
+    # Empty outside an experiment
+    experiment_id: str = dc_field(metadata=dc_config(field_name="experiment_id"))
+    group_id: str = dc_field(metadata=dc_config(field_name="group_id"))
+    view_id: str = dc_field(metadata=dc_config(field_name="view_id"))
+    # Daily values and total per metric: reads, users, impressions, clicks, dwell_ms, dwell_count, hides. users.total counts user-days
+    metrics: "Dict[str, DailyMetricStatsResponse]" = dc_field(
+        metadata=dc_config(field_name="metrics")
+    )
+    rates: "EngagementRates" = dc_field(metadata=dc_config(field_name="rates"))
 
 
 @dataclass
@@ -13999,6 +14264,50 @@ class ExportUserResponse(DataClassJsonMixin):
 @dataclass
 class ExportUsersRequest(DataClassJsonMixin):
     user_ids: List[str] = dc_field(metadata=dc_config(field_name="user_ids"))
+    # What to export. sent (default) exports the messages the user sent, with their channels. sent_and_received also exports the channels the user is a member of and every message in them that the user could receive: messages from other users, including ones sent before the user joined or after they left. Messages restricted to other users, or shadowed, are not exported. A reply inside the messages_from/messages_to window whose parent is before messages_from is not exported unless it is also shown in the channel. Requires exactly one entry in user_ids. Channels are found from the user's memberships and from the channels they sent messages in, so a soft-deleted channel the user already left is not found unless the user sent a message in it. At most 5000 channels are exported; a user with more fails the export with a permanent error. Members of each channel are listed up to the first 100.
+    direction: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="direction")
+    )
+    # Leave soft-deleted channels, and the messages in them, out of the export, in both directions. Defaults to false, so soft-deleted channels are exported; this is the opposite default of include_soft_deleted_channels on the channel export.
+    exclude_soft_deleted_channels: Optional[bool] = dc_field(
+        default=None, metadata=dc_config(field_name="exclude_soft_deleted_channels")
+    )
+    # Leave soft-deleted messages out of the export, in both directions, including the user's own messages. Defaults to false, so soft-deleted messages are exported.
+    exclude_soft_deleted_messages: Optional[bool] = dc_field(
+        default=None, metadata=dc_config(field_name="exclude_soft_deleted_messages")
+    )
+    # Start of the message window, inclusive: messages with created_at >= messages_from are exported. Reactions are selected by the time they were added, in the same window.
+    messages_from: Optional[datetime] = dc_field(
+        default=None,
+        metadata=dc_config(
+            field_name="messages_from",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        ),
+    )
+    # End of the message window, exclusive: messages with created_at < messages_to are exported. Must be after messages_from. When any of channel_cids, messages_from or messages_to is set, calls are omitted from the export.
+    messages_to: Optional[datetime] = dc_field(
+        default=None,
+        metadata=dc_config(
+            field_name="messages_to",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        ),
+    )
+    # Replace other users' IDs and channel IDs in the export file with deterministic placeholders (user-<hash>, conversation-<hash>) derived from redact_salt, so the same ID maps to the same placeholder across files exported with the same salt. The exported user's own ID is kept. IDs are replaced wherever they appear (structured fields, custom data, attachment URLs, message text) once the export knows them. The export knows a user from the exported records: users the exported user mentioned, and users who pinned or deleted their messages or created their polls or calls; channel members are not loaded unless direction is sent_and_received, which loads them up front. Requires redact_salt and exactly one entry in user_ids. Limits: IDs shorter than 8 characters are replaced only when they are the whole string value, and an ID first seen after a record was written is not replaced in that earlier record.
+    redact_ids: Optional[bool] = dc_field(
+        default=None, metadata=dc_config(field_name="redact_ids")
+    )
+    # Secret used to derive the placeholders (at most 255 characters). Required with redact_ids and rejected without it.
+    redact_salt: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="redact_salt")
+    )
+    # Limit the export to these channels, in type:id form (at most 100, not empty). Without it every channel of the users is exported.
+    channel_cids: Optional[List[str]] = dc_field(
+        default=None, metadata=dc_config(field_name="channel_cids")
+    )
 
 
 @dataclass
@@ -14043,6 +14352,47 @@ class FeatureActivationMode:
     AUTO_ON: Final[FeatureActivationModeType] = "auto-on"
     AVAILABLE: Final[FeatureActivationModeType] = "available"
     DISABLED: Final[FeatureActivationModeType] = "disabled"
+
+
+@dataclass
+class FeedBanResponse(DataClassJsonMixin):
+    # Time the ban was first created
+    created_at: datetime = dc_field(
+        metadata=dc_config(
+            field_name="created_at",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        )
+    )
+    # Feed where the ban applies, in group:id format
+    feed_fid: str = dc_field(metadata=dc_config(field_name="feed_fid"))
+    # Explanation for the ban
+    reason: str = dc_field(metadata=dc_config(field_name="reason"))
+    # ID of the banned user
+    target_user_id: str = dc_field(metadata=dc_config(field_name="target_user_id"))
+    # ID of the moderator who issued the ban, when available
+    created_by_id: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="created_by_id")
+    )
+    # Ban expiry time. Absent for permanent bans.
+    expires: Optional[datetime] = dc_field(
+        default=None,
+        metadata=dc_config(
+            field_name="expires",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        ),
+    )
+    # User response object
+    created_by: "Optional[UserResponse]" = dc_field(
+        default=None, metadata=dc_config(field_name="created_by")
+    )
+    # User response object
+    user: "Optional[UserResponse]" = dc_field(
+        default=None, metadata=dc_config(field_name="user")
+    )
 
 
 @dataclass
@@ -14612,6 +14962,7 @@ class FeedOwnCapability:
     ADD_ACTIVITY_REACTION: Final[FeedOwnCapabilityType] = "add-activity-reaction"
     ADD_COMMENT: Final[FeedOwnCapabilityType] = "add-comment"
     ADD_COMMENT_REACTION: Final[FeedOwnCapabilityType] = "add-comment-reaction"
+    BAN_FEED_MEMBER: Final[FeedOwnCapabilityType] = "ban-feed-member"
     CREATE_FEED: Final[FeedOwnCapabilityType] = "create-feed"
     DELETE_ANY_ACTIVITY: Final[FeedOwnCapabilityType] = "delete-any-activity"
     DELETE_ANY_COMMENT: Final[FeedOwnCapabilityType] = "delete-any-comment"
@@ -15163,6 +15514,10 @@ class FeedsPolicyConfig(DataClassJsonMixin):
     max_age_hours: int = dc_field(metadata=dc_config(field_name="max_age_hours"))
     feed_groups: Optional[List[str]] = dc_field(
         default=None, metadata=dc_config(field_name="feed_groups")
+    )
+    # Activities must match every condition to be deleted.
+    filter_conditions: Optional[Dict[str, object]] = dc_field(
+        default=None, metadata=dc_config(field_name="filter_conditions")
     )
 
 
@@ -16223,6 +16578,10 @@ class FollowUpdatedEvent(DataClassJsonMixin):
 
 @dataclass
 class ForYouConfig(DataClassJsonMixin):
+    # Counts engagement per feed view and experiment. Requires enabled and a plan with activity metrics
+    analytics: Optional[bool] = dc_field(
+        default=None, metadata=dc_config(field_name="analytics")
+    )
     # Turns For You ranking on. Groups: only the non-aggregated 'foryou' group. Views: applies only when read on that group
     enabled: Optional[bool] = dc_field(
         default=None, metadata=dc_config(field_name="enabled")
@@ -16238,6 +16597,9 @@ class ForYouConfig(DataClassJsonMixin):
     dwell: "Optional[ForYouDwellConfig]" = dc_field(
         default=None, metadata=dc_config(field_name="dwell")
     )
+    experiment: "Optional[ForYouExperimentConfig]" = dc_field(
+        default=None, metadata=dc_config(field_name="experiment")
+    )
     exploration: "Optional[ForYouExplorationConfig]" = dc_field(
         default=None, metadata=dc_config(field_name="exploration")
     )
@@ -16252,6 +16614,26 @@ class ForYouDwellConfig(DataClassJsonMixin):
     # Minimum dwell_ms that counts as a long dwell. 1000 to 60000, defaults to 5000
     threshold_ms: Optional[int] = dc_field(
         default=None, metadata=dc_config(field_name="threshold_ms")
+    )
+
+
+@dataclass
+class ForYouExperimentConfig(DataClassJsonMixin):
+    # Experiment identifier, 1 to 64 letters, digits, dashes or underscores
+    id: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="id"))
+    # 2 to 4 feed views with distinct ids; weights are percents summing to 100
+    variants: "Optional[List[ForYouExperimentVariant]]" = dc_field(
+        default=None, metadata=dc_config(field_name="variants")
+    )
+
+
+@dataclass
+class ForYouExperimentVariant(DataClassJsonMixin):
+    # ID of an existing feed view
+    view: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="view"))
+    # Share of users in percent, 1 to 100
+    weight: Optional[int] = dc_field(
+        default=None, metadata=dc_config(field_name="weight")
     )
 
 
@@ -16727,10 +17109,12 @@ class GetBlockListResponse(DataClassJsonMixin):
 class GetBlockedUsersResponse(DataClassJsonMixin):
     # Duration of the request in milliseconds
     duration: str = dc_field(metadata=dc_config(field_name="duration"))
-    # Array of blocked user object
+    # Blocked users on this page, oldest block first
     blocks: "List[BlockedUserResponse]" = dc_field(
         metadata=dc_config(field_name="blocks")
     )
+    # Cursor for the next page. Absent on the last page
+    next: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="next"))
 
 
 @dataclass
@@ -16895,6 +17279,12 @@ class GetChannelTypeResponse(DataClassJsonMixin):
     max_message_length: int = dc_field(
         metadata=dc_config(field_name="max_message_length")
     )
+    message_delete_window: int = dc_field(
+        metadata=dc_config(field_name="message_delete_window")
+    )
+    message_edit_window: int = dc_field(
+        metadata=dc_config(field_name="message_edit_window")
+    )
     message_retention: str = dc_field(
         metadata=dc_config(field_name="message_retention")
     )
@@ -16961,6 +17351,10 @@ class GetChannelTypeResponse(DataClassJsonMixin):
     )
     mark_types: Optional[List[str]] = dc_field(
         default=None, metadata=dc_config(field_name="mark_types")
+    )
+    # Auto translation settings. Unset fields take the default on a channel type and keep the channel type's value in config overrides.
+    auto_translation: "Optional[AutoTranslationConfig]" = dc_field(
+        default=None, metadata=dc_config(field_name="auto_translation")
     )
     # Sets thresholds for AI moderation
     automod_thresholds: "Optional[Thresholds]" = dc_field(
@@ -17352,6 +17746,19 @@ class GetImportV2TaskResponse(DataClassJsonMixin):
 
 
 @dataclass
+class GetIngressStreamKeyResponse(DataClassJsonMixin):
+    duration: str = dc_field(metadata=dc_config(field_name="duration"))
+    # The app's ingest URL, pasted into the encoder's Server field
+    ingest_url: str = dc_field(metadata=dc_config(field_name="ingest_url"))
+    # The stream key's secret, pasted into the encoder's Stream Key field
+    secret: str = dc_field(metadata=dc_config(field_name="secret"))
+    # A stream key for the static RTMP ingest URL. The secret is returned only by the create and get endpoints
+    stream_key: "IngressStreamKeyResponse" = dc_field(
+        metadata=dc_config(field_name="stream_key")
+    )
+
+
+@dataclass
 class GetManyMessagesResponse(DataClassJsonMixin):
     duration: str = dc_field(metadata=dc_config(field_name="duration"))
     # List of messages
@@ -17679,7 +18086,7 @@ class GetOrCreateFeedResponse(DataClassJsonMixin):
     feed: "FeedResponse" = dc_field(metadata=dc_config(field_name="feed"))
     next: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="next"))
     prev: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="prev"))
-    # Signed token identifying this read. Pass it with activity metrics events to attribute them to this read. Only set on feed reads for paid plans with an authenticated user, when the app uses feed impressions (For You exploration, or a For You ranking that uses impressions_bucket)
+    # Signed token identifying this read. Pass it with activity metrics events to attribute them to this read. Only set on feed reads for paid plans with an authenticated user, when the app uses feed impressions (For You exploration, or a For You ranking that uses impressions_bucket) or For You engagement analytics
     request_id: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="request_id")
     )
@@ -17802,6 +18209,9 @@ class GetRateLimitsResponse(DataClassJsonMixin):
     # Map of endpoint rate limits for the Android platform
     android: "Optional[Dict[str, LimitInfoResponse]]" = dc_field(
         default=None, metadata=dc_config(field_name="android")
+    )
+    budgets: "Optional[BudgetsResponse]" = dc_field(
+        default=None, metadata=dc_config(field_name="budgets")
     )
     # Map of endpoint rate limits for the iOS platform
     ios: "Optional[Dict[str, LimitInfoResponse]]" = dc_field(
@@ -18701,6 +19111,101 @@ class IngressStoppedEvent(DataClassJsonMixin):
 
 
 @dataclass
+class IngressStreamKeyRejectedEvent(DataClassJsonMixin):
+    created_at: datetime = dc_field(
+        metadata=dc_config(
+            field_name="created_at",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        )
+    )
+    # Why the connection was rejected: no_binding (the stream key is not bound to a call) or call_ended (the bound call has ended; deleting a call ends it). New reasons may be added
+    reason: str = dc_field(metadata=dc_config(field_name="reason"))
+    # ID of the stream key
+    stream_key_id: str = dc_field(metadata=dc_config(field_name="stream_key_id"))
+    # User of the stream key
+    user_id: str = dc_field(metadata=dc_config(field_name="user_id"))
+    # The type of event: "ingress.stream_key.rejected" in this case
+    type: str = dc_field(
+        default="ingress.stream_key.rejected", metadata=dc_config(field_name="type")
+    )
+    # The call the stream key was bound to, or null
+    call_cid: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="call_cid")
+    )
+
+
+@dataclass
+class IngressStreamKeyRejectionResponse(DataClassJsonMixin):
+    # When the connection was rejected
+    at: datetime = dc_field(
+        metadata=dc_config(
+            field_name="at",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        )
+    )
+    # Why the connection was rejected: no_binding or call_ended. New reasons may be added
+    reason: str = dc_field(metadata=dc_config(field_name="reason"))
+
+
+@dataclass
+class IngressStreamKeyResponse(DataClassJsonMixin):
+    # Creation timestamp
+    created_at: datetime = dc_field(
+        metadata=dc_config(
+            field_name="created_at",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        )
+    )
+    # Unique identifier of the stream key
+    id: str = dc_field(metadata=dc_config(field_name="id"))
+    # Last update timestamp
+    updated_at: datetime = dc_field(
+        metadata=dc_config(
+            field_name="updated_at",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        )
+    )
+    # User the stream joins the call as
+    user_id: str = dc_field(metadata=dc_config(field_name="user_id"))
+    # When the stream key was last bound
+    bound_at: Optional[datetime] = dc_field(
+        default=None,
+        metadata=dc_config(
+            field_name="bound_at",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        ),
+    )
+    # CID of the call the stream key is bound to, or null
+    bound_call_cid: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="bound_call_cid")
+    )
+    # When an encoder last connected with this stream key
+    last_used_at: Optional[datetime] = dc_field(
+        default=None,
+        metadata=dc_config(
+            field_name="last_used_at",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        ),
+    )
+    # Last rejection of a stream key
+    last_rejection: "Optional[IngressStreamKeyRejectionResponse]" = dc_field(
+        default=None, metadata=dc_config(field_name="last_rejection")
+    )
+
+
+@dataclass
 class IngressVideoEncodingOptions(DataClassJsonMixin):
     layers: "List[IngressVideoLayer]" = dc_field(
         metadata=dc_config(field_name="layers")
@@ -18903,6 +19408,38 @@ class Joins(DataClassJsonMixin):
     )
     join_success_rate: Optional[float] = dc_field(
         default=None, metadata=dc_config(field_name="join_success_rate")
+    )
+
+
+@dataclass
+class KeyframeConfigRequest(DataClassJsonMixin):
+    # Stop scoring frames once one reaches the highest action the video rules can produce. The video's action is the same as scoring every frame, but its labels and per-frame results cover only the frames scored. Has no effect while a moderation rule has a video_content, video_rule or ocr_content condition, since those read the labels or text of every frame. Defaults to false
+    early_stop: Optional[bool] = dc_field(
+        default=None, metadata=dc_config(field_name="early_stop")
+    )
+    # Frames sampled per second of video for keyframe moderation. 0 or omitted uses 1.0; otherwise between 0.017 and 1.0. At most 100 frames are taken from a video, spread evenly over its length
+    frames_per_second: Optional[float] = dc_field(
+        default=None, metadata=dc_config(field_name="frames_per_second")
+    )
+    # How sampled frames are chosen for scoring. uniform (default) scores every sampled frame; scene_change scores a sampled frame only when the scene changed, it is the first frame, or 10 s passed since the last scored frame
+    strategy: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="strategy")
+    )
+
+
+@dataclass
+class KeyframeConfigResponse(DataClassJsonMixin):
+    # Stop scoring frames once one reaches the highest action the video rules can produce. The video's action is the same as scoring every frame, but its labels and per-frame results cover only the frames scored. Has no effect while a moderation rule has a video_content, video_rule or ocr_content condition, since those read the labels or text of every frame. Defaults to false
+    early_stop: Optional[bool] = dc_field(
+        default=None, metadata=dc_config(field_name="early_stop")
+    )
+    # Frames sampled per second of video for keyframe moderation. 0 or omitted uses 1.0; otherwise between 0.017 and 1.0. At most 100 frames are taken from a video, spread evenly over its length
+    frames_per_second: Optional[float] = dc_field(
+        default=None, metadata=dc_config(field_name="frames_per_second")
+    )
+    # How sampled frames are chosen for scoring. uniform (default) scores every sampled frame; scene_change scores a sampled frame only when the scene changed, it is the first frame, or 10 s passed since the last scored frame
+    strategy: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="strategy")
     )
 
 
@@ -19564,6 +20101,10 @@ class MarkActivityRequest(DataClassJsonMixin):
 class MarkChannelsReadRequest(DataClassJsonMixin):
     user_id: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="user_id")
+    )
+    # Filter conditions to apply to the query
+    filter_conditions: Optional[Dict[str, object]] = dc_field(
+        default=None, metadata=dc_config(field_name="filter_conditions")
     )
     # Map of channel ID to last read message ID
     read_by_channel: "Optional[Dict[str, str]]" = dc_field(
@@ -21035,6 +21576,68 @@ class MessageResponse(DataClassJsonMixin):
 
 
 @dataclass
+class MessageSchemaSettings(DataClassJsonMixin):
+    # The settings document version to use. When omitted, the latest version is used; an unknown version is rejected
+    document_version: Optional[int] = dc_field(
+        default=None, metadata=dc_config(field_name="document_version")
+    )
+    # How violations are handled: off does not check, report checks and records violations without rejecting the write, enforce rejects writes that violate the schema. Defaults to off
+    mode: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="mode"))
+    # The rules a message is checked against.
+    message: "Optional[MessageValidation]" = dc_field(
+        default=None, metadata=dc_config(field_name="message")
+    )
+    # The rules a reaction is checked against.
+    reaction: "Optional[ReactionValidation]" = dc_field(
+        default=None, metadata=dc_config(field_name="reaction")
+    )
+
+
+@dataclass
+class MessageSchemaViolationEvent(DataClassJsonMixin):
+    # Date/time of creation
+    created_at: datetime = dc_field(
+        metadata=dc_config(
+            field_name="created_at",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        )
+    )
+    # The ID of the message that violated the schema. The event is sent when the write is checked, so the message may never be stored: the write can fail later, and a channel update whose change is a no-op sends no system message
+    message_id: str = dc_field(metadata=dc_config(field_name="message_id"))
+    # The write that was checked: send, update, partial_update, schedule, update_scheduled, live_location or system_message
+    operation: str = dc_field(metadata=dc_config(field_name="operation"))
+    # The schema violations found
+    violations: "List[SchemaViolation]" = dc_field(
+        metadata=dc_config(field_name="violations")
+    )
+    custom: Dict[str, object] = dc_field(metadata=dc_config(field_name="custom"))
+    # The type of event: "message.schema_violation" in this case
+    type: str = dc_field(
+        default="message.schema_violation", metadata=dc_config(field_name="type")
+    )
+    # The CID of the channel the message was written to
+    cid: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="cid"))
+    received_at: Optional[datetime] = dc_field(
+        default=None,
+        metadata=dc_config(
+            field_name="received_at",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        ),
+    )
+    # The ID of the scheduled message, set for scheduled message writes
+    scheduled_message_id: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="scheduled_message_id")
+    )
+    user: "Optional[UserResponseCommonFields]" = dc_field(
+        default=None, metadata=dc_config(field_name="user")
+    )
+
+
+@dataclass
 class MessageStatsResponse(DataClassJsonMixin):
     count_over_time: "Optional[List[CountByMinuteResponse]]" = dc_field(
         default=None, metadata=dc_config(field_name="count_over_time")
@@ -21195,6 +21798,18 @@ class MessageUpdatedEvent(DataClassJsonMixin):
     )
     user: "Optional[UserResponseCommonFields]" = dc_field(
         default=None, metadata=dc_config(field_name="user")
+    )
+
+
+@dataclass
+class MessageValidation(DataClassJsonMixin):
+    # Message document paths that cannot change after the message is created
+    frozen_fields: Optional[List[str]] = dc_field(
+        default=None, metadata=dc_config(field_name="frozen_fields")
+    )
+    # A JSON Schema 2020-12 object validating {message, user}
+    schema: Optional[Dict[str, object]] = dc_field(
+        default=None, metadata=dc_config(field_name="schema")
     )
 
 
@@ -21360,6 +21975,10 @@ class MessageWithChannelResponse(DataClassJsonMixin):
     # List of users who participate in thread
     thread_participants: "Optional[List[UserResponse]]" = dc_field(
         default=None, metadata=dc_config(field_name="thread_participants")
+    )
+    # User response object
+    deleted_by: "Optional[UserResponse]" = dc_field(
+        default=None, metadata=dc_config(field_name="deleted_by")
     )
     draft: "Optional[DraftResponse]" = dc_field(
         default=None, metadata=dc_config(field_name="draft")
@@ -21795,6 +22414,9 @@ class ModerationDashboardPreferences(DataClassJsonMixin):
     )
     disable_flagging_reviewed_entity: Optional[bool] = dc_field(
         default=None, metadata=dc_config(field_name="disable_flagging_reviewed_entity")
+    )
+    disable_review_queue: Optional[bool] = dc_field(
+        default=None, metadata=dc_config(field_name="disable_review_queue")
     )
     enforce_shadow_server_side: Optional[bool] = dc_field(
         default=None, metadata=dc_config(field_name="enforce_shadow_server_side")
@@ -24699,6 +25321,16 @@ class PublishedTrackMetrics(DataClassJsonMixin):
 
 
 @dataclass
+class PublishedTracks(DataClassJsonMixin):
+    audio: bool = dc_field(metadata=dc_config(field_name="audio"))
+    screenshare: bool = dc_field(metadata=dc_config(field_name="screenshare"))
+    screenshare_audio: bool = dc_field(
+        metadata=dc_config(field_name="screenshare_audio")
+    )
+    video: bool = dc_field(metadata=dc_config(field_name="video"))
+
+
+@dataclass
 class PublisherAllMetrics(DataClassJsonMixin):
     audio: "Optional[PublisherAudioMetrics]" = dc_field(
         default=None, metadata=dc_config(field_name="audio")
@@ -24745,6 +25377,9 @@ class PublisherSession(DataClassJsonMixin):
     tool: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="tool"))
     encoding: "Optional[EncodingProfile]" = dc_field(
         default=None, metadata=dc_config(field_name="encoding")
+    )
+    published_tracks: "Optional[PublishedTracks]" = dc_field(
+        default=None, metadata=dc_config(field_name="published_tracks")
     )
 
 
@@ -25476,6 +26111,10 @@ class QueryAggregateCallStatsResponse(DataClassJsonMixin):
 
 @dataclass
 class QueryAppealsRequest(DataClassJsonMixin):
+    # Whether to also return the number of appeals matching the filter (total and capped). Set limit to 0 to get only the count. Not returned for team-scoped moderators, or when the count fails.
+    include_count: Optional[bool] = dc_field(
+        default=None, metadata=dc_config(field_name="include_count")
+    )
     limit: Optional[int] = dc_field(
         default=None, metadata=dc_config(field_name="limit")
     )
@@ -25503,8 +26142,16 @@ class QueryAppealsResponse(DataClassJsonMixin):
     duration: str = dc_field(metadata=dc_config(field_name="duration"))
     # List of Appeal Items
     items: "List[AppealItemResponse]" = dc_field(metadata=dc_config(field_name="items"))
+    # Whether more appeals match than are counted exactly (1,000), so total is a lower bound. Returned when include_count is set.
+    capped: Optional[bool] = dc_field(
+        default=None, metadata=dc_config(field_name="capped")
+    )
     next: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="next"))
     prev: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="prev"))
+    # Number of appeals matching the filter, returned when include_count is set. When capped is true, at least this many appeals match.
+    total: Optional[int] = dc_field(
+        default=None, metadata=dc_config(field_name="total")
+    )
 
 
 @dataclass
@@ -26300,6 +26947,37 @@ class QueryDraftsResponse(DataClassJsonMixin):
 
 
 @dataclass
+class QueryFeedBansRequest(DataClassJsonMixin):
+    # Include expired bans in addition to active bans. Defaults to false.
+    include_expired: Optional[bool] = dc_field(
+        default=None, metadata=dc_config(field_name="include_expired")
+    )
+    # Page size. Defaults to 25; maximum 100.
+    limit: Optional[int] = dc_field(
+        default=None, metadata=dc_config(field_name="limit")
+    )
+    # Cursor for the next page
+    next: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="next"))
+    # Cursor for the previous page
+    prev: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="prev"))
+    # Optionally restrict results to this exact user ID
+    target_user_id: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="target_user_id")
+    )
+
+
+@dataclass
+class QueryFeedBansResponse(DataClassJsonMixin):
+    duration: str = dc_field(metadata=dc_config(field_name="duration"))
+    # Feed bans matching the query
+    bans: "List[FeedBanResponse]" = dc_field(metadata=dc_config(field_name="bans"))
+    # Cursor for the next page
+    next: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="next"))
+    # Cursor for the previous page
+    prev: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="prev"))
+
+
+@dataclass
 class QueryFeedMembersRequest(DataClassJsonMixin):
     limit: Optional[int] = dc_field(
         default=None, metadata=dc_config(field_name="limit")
@@ -26363,6 +27041,37 @@ class QueryFeedModerationTemplatesResponse(DataClassJsonMixin):
     # List of moderation templates
     templates: "List[QueryFeedModerationTemplate]" = dc_field(
         metadata=dc_config(field_name="templates")
+    )
+
+
+@dataclass
+class QueryFeedsEngagementStatsRequest(DataClassJsonMixin):
+    # Feed group to report on
+    group_id: str = dc_field(metadata=dc_config(field_name="group_id"))
+    # Start date in YYYY-MM-DD format (optional, defaults to 29 days before to, so a 30-day range)
+    _from: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="from"))
+    # Only this experiment (optional)
+    experiment_id: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="experiment_id")
+    )
+    # Maximum number of series (one per group, view and experiment), not rows, 1 to 100 (optional, defaults to 100, or 10,000 / days for ranges over 100 days). The limit never cuts a series; a metric's days with no events are omitted from its daily values. limit x days must not exceed 10,000
+    limit: Optional[int] = dc_field(
+        default=None, metadata=dc_config(field_name="limit")
+    )
+    # End date in YYYY-MM-DD format (optional, defaults to today UTC). The range is at most 396 days
+    to: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="to"))
+    # Only this view (optional)
+    view_id: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="view_id")
+    )
+
+
+@dataclass
+class QueryFeedsEngagementStatsResponse(DataClassJsonMixin):
+    duration: str = dc_field(metadata=dc_config(field_name="duration"))
+    # One series per (group, view, experiment), in byte order of experiment, view, then group
+    results: "List[EngagementStatsResult]" = dc_field(
+        metadata=dc_config(field_name="results")
     )
 
 
@@ -26601,7 +27310,7 @@ class QueryLabelResultsRequest(DataClassJsonMixin):
     sort: "Optional[List[SortParamRequest]]" = dc_field(
         default=None, metadata=dc_config(field_name="sort")
     )
-    # Filter conditions
+    # Filter conditions. keyword searches the moderated content: "$q" matches whole words, while "$contains" is a case-insensitive substring match (text inside unspaced CJK sentences, word roots, emoji and symbols). "$contains" requires a date_range or created_at window within the last 7 days, at most 1 day long, or 7 days when the filter also narrows language to at most 3 non-empty values. The 7-day window is best effort: a language that covers most of an app's results can still time out.
     filter: Optional[Dict[str, object]] = dc_field(
         default=None, metadata=dc_config(field_name="filter")
     )
@@ -28082,6 +28791,46 @@ class ReactionResponse(DataClassJsonMixin):
 
 
 @dataclass
+class ReactionSchemaViolationEvent(DataClassJsonMixin):
+    # Date/time of creation
+    created_at: datetime = dc_field(
+        metadata=dc_config(
+            field_name="created_at",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        )
+    )
+    # The ID of the message the reaction belongs to
+    message_id: str = dc_field(metadata=dc_config(field_name="message_id"))
+    # The write that was checked, always reaction
+    operation: str = dc_field(metadata=dc_config(field_name="operation"))
+    # The schema violations found
+    violations: "List[SchemaViolation]" = dc_field(
+        metadata=dc_config(field_name="violations")
+    )
+    custom: Dict[str, object] = dc_field(metadata=dc_config(field_name="custom"))
+    # The type of event: "reaction.schema_violation" in this case
+    type: str = dc_field(
+        default="reaction.schema_violation", metadata=dc_config(field_name="type")
+    )
+    # The CID of the channel the reaction was written to
+    cid: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="cid"))
+    received_at: Optional[datetime] = dc_field(
+        default=None,
+        metadata=dc_config(
+            field_name="received_at",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        ),
+    )
+    user: "Optional[UserResponseCommonFields]" = dc_field(
+        default=None, metadata=dc_config(field_name="user")
+    )
+
+
+@dataclass
 class ReactionUpdatedEvent(DataClassJsonMixin):
     # Date/time of creation
     created_at: datetime = dc_field(
@@ -28139,6 +28888,14 @@ class ReactionUpdatedEvent(DataClassJsonMixin):
     )
     user: "Optional[UserResponseCommonFields]" = dc_field(
         default=None, metadata=dc_config(field_name="user")
+    )
+
+
+@dataclass
+class ReactionValidation(DataClassJsonMixin):
+    # A JSON Schema 2020-12 object validating {reaction, user}
+    schema: Optional[Dict[str, object]] = dc_field(
+        default=None, metadata=dc_config(field_name="schema")
     )
 
 
@@ -30710,6 +31467,16 @@ class ScheduledMessagesFilter(DataClassJsonMixin):
 
 
 @dataclass
+class SchemaViolation(DataClassJsonMixin):
+    # Human-readable explanation of the violation
+    message: str = dc_field(metadata=dc_config(field_name="message"))
+    # JSON Pointer to the offending location in the validated document
+    path: str = dc_field(metadata=dc_config(field_name="path"))
+    # The schema keyword that failed
+    rule: str = dc_field(metadata=dc_config(field_name="rule"))
+
+
+@dataclass
 class ScoreBands(DataClassJsonMixin):
     good: Optional[float] = dc_field(
         default=None, metadata=dc_config(field_name="good")
@@ -30759,7 +31526,7 @@ class ScreensharingSettingsResponse(DataClassJsonMixin):
 class SearchAllChannelsSection(DataClassJsonMixin):
     # Opaque cursor for the next page of this section, present only when more results exist. Pass it back under next.channels with the same query
     next: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="next"))
-    # Channels the caller is a member of whose name starts with the query, in the same shape as the query channels endpoint's results but without messages or members
+    # Channels the caller is a member of whose name starts with the query, in the same shape as the query channels endpoint's results, without messages and with up to 4 members, oldest first. channel.member_count is the channel's total member count
     channels: "Optional[List[ChannelStateResponseFields]]" = dc_field(
         default=None, metadata=dc_config(field_name="channels")
     )
@@ -31481,6 +32248,10 @@ class SetFeedsRetentionPolicyRequest(DataClassJsonMixin):
     feed_groups: Optional[List[str]] = dc_field(
         default=None, metadata=dc_config(field_name="feed_groups")
     )
+    # Limits deletion to activities matching every condition; expires_at supports only $exists: true. Not allowed on old-activities. Omitted or null keeps the stored filter; {} removes it.
+    filter_conditions: Optional[Dict[str, object]] = dc_field(
+        default=None, metadata=dc_config(field_name="filter_conditions")
+    )
 
 
 @dataclass
@@ -31830,6 +32601,9 @@ class SourceHealth(DataClassJsonMixin):
     )
     publisher_sessions: "List[PublisherSession]" = dc_field(
         metadata=dc_config(field_name="publisher_sessions")
+    )
+    screenshare_used: Optional[bool] = dc_field(
+        default=None, metadata=dc_config(field_name="screenshare_used")
     )
 
 
@@ -32259,6 +33033,10 @@ class SubmitActionResponse(DataClassJsonMixin):
     # Present when the appeal was accepted but the entity could not be restored automatically. The moderator should restore it manually.
     auto_restore_warning: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="auto_restore_warning")
+    )
+    # ID of the review queue item the action was performed on
+    item_id: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="item_id")
     )
     appeal_item: "Optional[AppealItemResponse]" = dc_field(
         default=None, metadata=dc_config(field_name="appeal_item")
@@ -33099,7 +33877,7 @@ class TrackActivityMetricsEvent(DataClassJsonMixin):
     position: Optional[int] = dc_field(
         default=None, metadata=dc_config(field_name="position")
     )
-    # The request_id returned by the feed read that showed the activity. An invalid, expired (older than 48h) or future-dated (more than 5 minutes ahead) value fails only this event. Impressions sent with a valid request_id feed ranking, are not added to the activity's metrics.impressions, and must use a delta of 1.
+    # The request_id returned by the feed read that showed the activity. An invalid, expired (older than 48h) or future-dated (more than 5 minutes ahead) value fails only this event. Impressions sent with a valid request_id must use a delta of 1 and feed For You engagement analytics. In apps that use feed impressions (exploration or impressions_bucket) they feed ranking and are not added to the activity's metrics.impressions; with For You analytics on and no feed impressions they are added as without a request_id.
     request_id: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="request_id")
     )
@@ -33147,6 +33925,12 @@ class TrackActivityMetricsResponse(DataClassJsonMixin):
 class TrackStatsResponse(DataClassJsonMixin):
     duration_seconds: int = dc_field(metadata=dc_config(field_name="duration_seconds"))
     track_type: str = dc_field(metadata=dc_config(field_name="track_type"))
+
+
+@dataclass
+class TranscribeMessageResponse(DataClassJsonMixin):
+    # Duration of the request in milliseconds
+    duration: str = dc_field(metadata=dc_config(field_name="duration"))
 
 
 @dataclass
@@ -33433,6 +34217,11 @@ class UnbanRequest(DataClassJsonMixin):
 
 @dataclass
 class UnbanResponse(DataClassJsonMixin):
+    duration: str = dc_field(metadata=dc_config(field_name="duration"))
+
+
+@dataclass
+class UnbindIngressStreamKeyResponse(DataClassJsonMixin):
     duration: str = dc_field(metadata=dc_config(field_name="duration"))
 
 
@@ -34106,6 +34895,10 @@ class UpdateAppRequest(DataClassJsonMixin):
     message_marks: "Optional[MessageMarksConfig]" = dc_field(
         default=None, metadata=dc_config(field_name="message_marks")
     )
+    # The app's message schema settings: how strictly messages and reactions are checked, and the JSON Schemas they are checked against.
+    message_schema: "Optional[MessageSchemaSettings]" = dc_field(
+        default=None, metadata=dc_config(field_name="message_schema")
+    )
     moderation_dashboard_preferences: "Optional[ModerationDashboardPreferences]" = (
         dc_field(
             default=None,
@@ -34541,6 +35334,12 @@ class UpdateChannelTypeRequest(DataClassJsonMixin):
     max_message_length: Optional[int] = dc_field(
         default=None, metadata=dc_config(field_name="max_message_length")
     )
+    message_delete_window: Optional[int] = dc_field(
+        default=None, metadata=dc_config(field_name="message_delete_window")
+    )
+    message_edit_window: Optional[int] = dc_field(
+        default=None, metadata=dc_config(field_name="message_edit_window")
+    )
     message_retention: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="message_retention")
     )
@@ -34619,6 +35418,10 @@ class UpdateChannelTypeRequest(DataClassJsonMixin):
     permissions: "Optional[List[PolicyRequest]]" = dc_field(
         default=None, metadata=dc_config(field_name="permissions")
     )
+    # Auto translation settings. Unset fields take the default on a channel type and keep the channel type's value in config overrides.
+    auto_translation: "Optional[AutoTranslationConfig]" = dc_field(
+        default=None, metadata=dc_config(field_name="auto_translation")
+    )
     # Sets thresholds for AI moderation
     automod_thresholds: "Optional[Thresholds]" = dc_field(
         default=None, metadata=dc_config(field_name="automod_thresholds")
@@ -34658,6 +35461,12 @@ class UpdateChannelTypeResponse(DataClassJsonMixin):
     )
     max_message_length: int = dc_field(
         metadata=dc_config(field_name="max_message_length")
+    )
+    message_delete_window: int = dc_field(
+        metadata=dc_config(field_name="message_delete_window")
+    )
+    message_edit_window: int = dc_field(
+        metadata=dc_config(field_name="message_edit_window")
     )
     message_retention: str = dc_field(
         metadata=dc_config(field_name="message_retention")
@@ -34725,6 +35534,10 @@ class UpdateChannelTypeResponse(DataClassJsonMixin):
     )
     mark_types: Optional[List[str]] = dc_field(
         default=None, metadata=dc_config(field_name="mark_types")
+    )
+    # Auto translation settings. Unset fields take the default on a channel type and keep the channel type's value in config overrides.
+    auto_translation: "Optional[AutoTranslationConfig]" = dc_field(
+        default=None, metadata=dc_config(field_name="auto_translation")
     )
     # Sets thresholds for AI moderation
     automod_thresholds: "Optional[Thresholds]" = dc_field(
@@ -35887,6 +36700,10 @@ class UpsertActivitiesRequest(DataClassJsonMixin):
     activities: "List[ActivityRequest]" = dc_field(
         metadata=dc_config(field_name="activities")
     )
+    # Server-side only. If true, a missing feed whose id is not a user id (e.g. game:123) is created as a system feed with no user owner. Missing feeds named after an existing user are created either way. Built-in groups (such as user, timeline and notification) and notification groups still require a user. Default: false.
+    create_system_feeds: Optional[bool] = dc_field(
+        default=None, metadata=dc_config(field_name="create_system_feeds")
+    )
     # Server-side only. If true, auto-creates users referenced by activity user_id values that don't already exist. Default: false.
     create_users: Optional[bool] = dc_field(
         default=None, metadata=dc_config(field_name="create_users")
@@ -36863,7 +37680,7 @@ class UserIdenticalImageCountParameters(DataClassJsonMixin):
 
 @dataclass
 class UserInterestRequest(DataClassJsonMixin):
-    # The interest tag; trimmed and lower-cased like activity interest_tags
+    # The interest tag; trimmed and lower-cased like activity interest_tags. Avoid commas: removing interests takes a comma-separated list, so a tag that contains a comma cannot be removed
     tag: str = dc_field(metadata=dc_config(field_name="tag"))
     # Ranking weight between -1.0 (dislike) and 1.0 (like). Defaults to 1.0
     weight: Optional[float] = dc_field(

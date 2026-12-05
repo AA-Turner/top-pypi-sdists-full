@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: mistralai-otel-observability
-Version: 0.5.2
+Version: 0.6.0
 Summary: OTLP-first Mistral AI observability SDK
 Project-URL: Homepage, https://mistral.ai
 Project-URL: Documentation, https://docs.mistral.ai
@@ -120,6 +120,47 @@ By default, completion helpers are metadata-only on the span: `gen_ai.input.mess
 omitted unless the operation is created with `include_content=True`. `operation.inference_details(...)` is different: it
 is always explicit and emits the messages, prompt, or completion content that you pass to it.
 
+An operation is created with what is known up front and records its outcome once, when the work ends:
+
+```python
+with observability.operation("chat", model="requested-model", request_max_tokens=2048) as chat:
+    chat.completion(response_id="completion-id", response_model="served-model", input_tokens=100, output_tokens=20)
+```
+
+Standard fields such as request settings, `input_messages`, `system_instructions`, and `tool_definitions` can be
+passed when the operation is created. `completion(...)` and `tool_result(...)` record how the work ended; the context
+manager closes the span. Cache creation usage maps to `gen_ai.usage.cache_write.input_tokens`, also sent under the pre-0.6.0 key `gen_ai.usage.cache_creation.input_tokens`.
+
+A failure returned as data is part of that outcome: pass `error_type` to `completion(...)` or `tool_result(...)`, or
+set it in the adapter's `ChatCompletionMetadata`. The span gets an error status and `error.type`, and the duration
+metric is labeled with it when the operation ends. If an exception then escapes the operation, the span and metric
+keep that error type while the exception event records the actual exception class and message.
+
+Framework integrations can implement `ChatCompletionAdapter` and pass the adapter to
+`operation.completion(adapter)`. The operation owner creates the span with known settings, runs the work,
+records its outcome once, and closes the span. Provider code can accumulate observations locally while
+streaming; it does not need to call the SDK on every chunk.
+
+The adapter exposes standard messages, response identity, finish reasons, and usage. Its typed
+`ChatCompletionMetadata` also carries effective `ChatCompletionRequest` settings, first-chunk timing,
+cache and reasoning usage, a failure type, and custom attributes. These observations can be recorded after a failed
+call even when there is no complete response. Missing counts remain unset. Content properties are read only
+when the operation enables `include_content`; pass native structures and perform provider-specific decoding
+in the adapter. The SDK transforms structures and serializes them only at the OpenTelemetry boundary.
+An adapter cannot be combined with explicit standard completion fields in the same call; the optional
+`attributes` argument can add custom metadata.
+
+Custom span attributes also accept nested dictionaries and lists, including attributes supplied at creation and
+through `set_attribute()`, `completion()`, and `tool_result()`. Pass these values directly rather than JSON
+strings. The SDK applies data transformers to the structured values and converts them to OpenTelemetry attributes
+at the span boundary. Objects and nested arrays become JSON strings there; homogeneous primitive arrays remain
+OpenTelemetry arrays.
+
+Use `parent = operation.reference()` when a child starts after its requesting operation has ended.
+The immutable `SpanReference` keeps span identity, trace flags and state, operation name, and conversation
+metadata. It does not retain the operation, its prompt, or the recording span. Pass it through the same
+`parent=` argument used by operations, tools, agents, and ordinary spans.
+
 The same `Operation` object can also be managed explicitly:
 
 ```python
@@ -137,6 +178,32 @@ try:
 finally:
     chat.end()
 ```
+
+### Independently owned telemetry
+
+Use `Observability.create(...)` when an application hosts independent server lifetimes in
+one Python process. It returns a facade bound to pipelines of its own:
+
+```python
+from mistralai.observability.otel import Observability, ObservabilityConfig
+
+telemetry = Observability.create(
+    ObservabilityConfig(service_name="my-server", endpoint="http://localhost:4318")
+)
+try:
+    with telemetry.operation("chat", span_name="model/chat", request_temperature=0.0) as operation:
+        operation.completion(input_tokens=100, output_tokens=20)
+finally:
+    telemetry.shutdown()
+```
+
+The bound facade has the same API as the module-level `observability` facade. Creation starts its private
+trace, metric, and log providers; operations keep recording through them for completion and child spans.
+`configure()` and `shutdown()` on a bound facade affect only its own pipelines, never the module-level facade
+or another bound facade. After shutdown it records into a disabled pipeline.
+
+Share one bound facade with every session of its owning server and shut it down
+after the server's sessions and background work stop.
 
 Mistral observability feature flags become regular telemetry attributes. Pass a `Features` object when creating the
 operation to add span attributes, or when emitting operation logs to add log attributes:
@@ -234,6 +301,11 @@ and intentionally do not add `gen_ai.*` attributes or GenAI duration metrics. Us
 or pass `parent=operation`, `context=...`, or `trace_id=...` plus `parent_span_id=...` to `observability.span(...)` when
 the span needs an explicit parent.
 
+Use `observability.set_span_attributes(span, attributes)` to record how an ordinary span ended, such as a decision
+known only when its work finishes. This accepts structured values and applies the SDK's data transformers, including
+redaction, before setting the OpenTelemetry attributes. It uses the current
+operation for transformation context, or accepts an explicit `parent=operation`.
+
 Callers that reconstruct a span's identity from serialized or stored records can emit it without a live span handle,
 including across process boundaries. Create the operation with its parent's `trace_id` and `parent_span_id`, start it
 with `set_current_context=False`, a stable 16-hex `span_id`, and `start_time_unix_nano`, then call
@@ -243,6 +315,17 @@ backends can deduplicate repeats. The duration metric uses the recorded timestam
 
 `ObservabilityConfig.sampler` replaces the default parent-based sampler, for example `ALWAYS_ON` for an isolated
 user-facing pipeline whose explicit parents may be unsampled operationally.
+
+When `enabled=False`, the SDK uses OpenTelemetry's `NoOpTracerProvider`,
+`NoOpMeterProvider`, and `NoOpLoggerProvider`. It constructs no export pipelines,
+readers, resources, or span processors. `flush()` succeeds and `shutdown()` is
+safe to repeat for these no-op providers. SDK recording APIs remain available.
+
+Enabled tracing uses the supplied sampler or OpenTelemetry's normal default.
+Parent-based sampling can return a `NonRecordingSpan` for a dropped child.
+Sampling follows the parent's `SpanContext` trace flags; a non-recording parent
+object can still carry a sampled context. The disabled no-op tracer preserves
+that parent context.
 
 For a failure returned in a tool or provider payload, end the operation with its error type and message:
 

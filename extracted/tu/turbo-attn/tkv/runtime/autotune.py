@@ -59,6 +59,7 @@ from tkv.runtime._autotune_dispatch import (
     _seq_len_bucket,
     mtp_verify_closed_form_splits,
     representative_capture_seq_len,
+    window_split_cap,
 )
 from tkv.runtime._autotune_mtp_cache import (
     _MTP_AUTOTUNE_TABLE_VERSION,
@@ -120,6 +121,7 @@ from tkv.runtime._autotune_warm import (
     _alloc_scratch_kv_cache,
     _scratch_n_pages,
     _sweep_cells,
+    bake_decode_cells,
     warm_autotune,
     warm_autotune_layers,
 )
@@ -136,6 +138,7 @@ logger = logging.getLogger(__name__)
 # correct and documents the seam external importers depend on; it also marks
 # the re-imports as intentionally used so linters don't flag them.
 __all__ = [
+    "bake_decode_cells",
     # tile width (shared with MTP verify under TKV_TILE_WIDTH_INVARIANT)
     "TILE_WIDTH_SERVED",
     "resolve_tile_tokens",
@@ -231,6 +234,7 @@ __all__ = [
     "_MTP_UNSWEPT_WARNED",
     "_MTP_SPLITS_MAX",
     "mtp_verify_closed_form_splits",
+    "window_split_cap",
     # facade (single-token per-step pick path, defined below)
     "_kv_tile_tokens",
     "_reference_seq_len",

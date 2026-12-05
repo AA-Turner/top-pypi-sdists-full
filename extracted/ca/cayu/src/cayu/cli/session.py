@@ -61,6 +61,7 @@ from cayu.sessions.store import SessionStore
 from cayu.sessions.transcript_queries import TranscriptQuery
 from cayu.storage import SQLiteSessionStore
 from cayu.storage import migrations as schema
+from cayu.storage._event_chain_heads import MAX_EVENT_CHAIN_HEADS_PAGE
 
 FORMAT_CHOICES = ("json", "table", "jsonl")
 CLI_SCHEMA_VERSION = "9"
@@ -74,6 +75,8 @@ _MAX_TRANSCRIPT_SUMMARY_PARTS = 100
 #: (argparse usage error).
 EXIT_NO_STRUCTURED_OUTPUT = 3
 EXIT_SESSION_NOT_FINISHED = 4
+#: `cayu session verify-chain` exit code when the session's event chain does not hold.
+EXIT_CHAIN_BROKEN = 5
 _UNFINISHED_SESSION_STATUSES = frozenset(
     {SessionStatus.PENDING.value, SessionStatus.RUNNING.value, SessionStatus.INTERRUPTING.value}
 )
@@ -353,6 +356,55 @@ def add_session_parser(subparsers: Any) -> None:
     interactions_parser.add_argument("--limit", type=_positive_limit, default=50)
     add_output_options(interactions_parser, formats=FORMAT_CHOICES)
 
+    chain_parser = commands.add_parser(
+        "verify-chain",
+        help="Check that a session's stored events still match their chain hashes.",
+        description=(
+            "Walk the session's event chain and report that it holds, or the first event "
+            "sequence where it breaks. Exits 5 when it does not hold. See "
+            "docs/event-chain.md for what the chain shows."
+        ),
+    )
+    chain_parser.add_argument("session_id")
+    _add_target_options(chain_parser)
+    chain_parser.add_argument(
+        "--through-sequence",
+        type=_positive_int,
+        metavar="N",
+        help="Stop at event N and report the hash recomputed there.",
+    )
+    add_output_options(chain_parser, formats=FORMAT_CHOICES)
+    head_parser = commands.add_parser(
+        "chain-head",
+        help="Show a session's latest event-chain hash and where its chain starts.",
+        description=(
+            "Show the session's latest event-chain hash, its event sequence and where its "
+            "chain starts. Keep the hash outside the session's database, then check it later "
+            "with `cayu session verify-chain --through-sequence`. See docs/event-chain.md."
+        ),
+    )
+    head_parser.add_argument("session_id")
+    _add_target_options(head_parser)
+    add_output_options(head_parser, formats=FORMAT_CHOICES)
+    heads_parser = commands.add_parser(
+        "chain-heads",
+        help="List the sessions whose latest event-chain hash changed after a cursor.",
+        description=(
+            "List the sessions whose latest event-chain hash changed after --after, oldest "
+            "change first, each once with its latest hash. Pass next_cursor as --after to "
+            "continue. See docs/event-chain.md."
+        ),
+    )
+    _add_target_options(heads_parser)
+    heads_parser.add_argument("--after", metavar="CURSOR", help="Continue after this cursor.")
+    heads_parser.add_argument(
+        "--limit",
+        type=_positive_int,
+        default=MAX_EVENT_CHAIN_HEADS_PAGE,
+        help="Most sessions on the page (default and most: %(default)s).",
+    )
+    add_output_options(heads_parser, formats=FORMAT_CHOICES)
+
     usage_parser = commands.add_parser(
         "usage",
         help="Show per-model-call token usage.",
@@ -564,8 +616,10 @@ def add_session_parser(subparsers: Any) -> None:
             "session is compacted first, and when it still doesn't, the rollover is "
             "refused naming the bound. A session waiting on an approval, an answer, a tool "
             "round or a sleep, or holding peer content, is refused. Apart from that "
-            "compaction the source is left as it was; continue the successor instead. It "
-            "opens the project's application in this process, as `cayu session close` does."
+            "compaction the source is left as it was; continue the successor instead. With "
+            "--application NAME it rolls over a Cayu Cloud Agent's session through the "
+            "Agent's API (developer or admin). Without it, it opens the project's "
+            "application in this process, as `cayu session close` does."
         ),
     )
     rollover_parser.add_argument("session_id")
@@ -577,11 +631,37 @@ def add_session_parser(subparsers: Any) -> None:
             "returns the same successor."
         ),
     )
-    rollover_parser.add_argument(
+    from cayu.cli._read_targets import _positive_seconds
+
+    rollover_target = rollover_parser.add_mutually_exclusive_group()
+    rollover_target.add_argument(
+        "--application",
+        metavar="NAME",
+        help="A Cayu Cloud Agent's id, name or slug, signed in like `cayu cloud` commands.",
+    )
+    rollover_target.add_argument(
         "--target",
         metavar="MODULE:FACTORY",
-        help="Override project discovery with a module:factory target.",
+        help="Override project discovery with a module:factory target (local only).",
     )
+    rollover_parser.add_argument(
+        "--context",
+        type=Path,
+        metavar="PATH",
+        help="Private Cayu Cloud context JSON for --application; defaults to `cayu cloud`'s.",
+    )
+    rollover_parser.add_argument(
+        "--timeout-seconds",
+        type=_positive_seconds,
+        default=30.0,
+        metavar="SECONDS",
+        help=(
+            "With --application: how long the request may take (default: 30). A rollover "
+            "that compacts the session first calls the model; if the request times out, "
+            "running it again returns the same successor."
+        ),
+    )
+    add_wake_options(rollover_parser)
     add_output_options(rollover_parser, formats=("json", "table"))
 
     delete_parser = commands.add_parser(
@@ -811,8 +891,17 @@ def _close_session(args: argparse.Namespace) -> int:
 
 
 def _roll_over_session(args: argparse.Namespace) -> int:
-    rollover = asyncio.run(_roll_over_local_session(args))
-    payload = {"schema_version": CLI_SCHEMA_VERSION, **rollover.model_dump(mode="json")}
+    if args.application is not None:
+        rollover = _roll_over_cloud_session(args)
+    else:
+        if args.context is not None:
+            raise ValueError("--context selects the Cayu Cloud for --application NAME.")
+        rollover = asyncio.run(_roll_over_local_session(args))
+    payload = {
+        "schema_version": CLI_SCHEMA_VERSION,
+        "where": "cloud" if args.application is not None else "local",
+        **rollover.model_dump(mode="json"),
+    }
     if args.output_format == "json":
         _render_detail("json", payload)
     else:
@@ -830,6 +919,43 @@ def _roll_over_session(args: argparse.Namespace) -> int:
             )
         )
     return 0
+
+
+def _roll_over_cloud_session(args: argparse.Namespace) -> SessionRollover:
+    from urllib.parse import quote
+
+    from pydantic import ValidationError
+
+    from cayu.cli._cloud_agent_api import CayuApiError, CayuApiNotFound
+    from cayu.cli._control_plane_actions import open_action_api
+
+    try:
+        api = open_action_api(args)
+    except CayuApiError as exc:
+        raise RuntimeError(str(exc)) from None
+    try:
+        answer = api.mutate(
+            f"/sessions/{quote(args.session_id, safe='')}/rollover",
+            {"successor_session_id": args.successor_id},
+            resource="session rollover",
+        )
+    except CayuApiNotFound:
+        raise ValueError(f"Session not found: {args.session_id}") from None
+    except CayuApiError as exc:
+        if exc.category == "request_rejected" and exc.detail:
+            raise ValueError(exc.detail) from None
+        if exc.category == "outcome_unknown":
+            raise RuntimeError(
+                f"{exc} Running the same rollover again is safe: from the same position it "
+                "returns the same successor."
+            ) from None
+        raise RuntimeError(str(exc)) from None
+    finally:
+        api.close()
+    try:
+        return SessionRollover.model_validate(answer)
+    except ValidationError:
+        raise RuntimeError("The Agent answered the rollover without a rollover result.") from None
 
 
 async def _roll_over_local_session(args: argparse.Namespace) -> SessionRollover:
@@ -1317,6 +1443,25 @@ async def _run_session_command(
             return 0
         if args.session_command == "interactions":
             return await _session_interactions(args, reader)
+        if args.session_command == "verify-chain":
+            result = await reader.event_chain(
+                args.session_id, through_sequence=args.through_sequence
+            )
+            _render_detail(args.output_format, {"schema_version": CLI_SCHEMA_VERSION, **result})
+            return 0 if result.get("holds") is True else EXIT_CHAIN_BROKEN
+        if args.session_command == "chain-head":
+            head = await reader.event_chain_head(args.session_id)
+            _render_detail(args.output_format, {"schema_version": CLI_SCHEMA_VERSION, **head})
+            return 0
+        if args.session_command == "chain-heads":
+            page = await reader.event_chain_heads(after=args.after, limit=args.limit)
+            _render_collection(
+                args.output_format,
+                {"schema_version": CLI_SCHEMA_VERSION, **page},
+                page["heads"],
+                headers=("session_id", "sequence", "chain_hash"),
+            )
+            return 0
         if args.session_command == "usage":
             return await _session_usage(args, reader)
         if args.session_command == "tools":

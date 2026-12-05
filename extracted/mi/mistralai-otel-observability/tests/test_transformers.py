@@ -150,8 +150,11 @@ def test_span_values_are_transformed_before_recording() -> None:
 
 def test_structured_transformer_results_are_serialized_at_otel_boundaries() -> None:
     """Transformer output should always become valid OTel span and metric attributes."""
+    seen: dict[str, OperationDataValue] = {}
 
     def structure_custom_attributes(key: str, value: OperationDataValue) -> OperationDataValue:
+        if key.startswith("custom."):
+            seen[key] = value
         if key in {"custom.sequence", "custom.empty_list", "custom.empty_tuple"}:
             return value
         if key == "custom.nested":
@@ -163,31 +166,59 @@ def test_structured_transformer_results_are_serialized_at_otel_boundaries() -> N
     with _configured_sdk(FieldTransformer(structure_custom_attributes)) as harness:
         with harness.observability.operation(
             "chat",
-            attributes={"custom.operation": "operation"},
+            attributes={"custom.operation": {"nested": {"message": "operation"}}},
         ) as operation:
-            operation.set_attribute("custom.dynamic", "dynamic")
+            operation.set_attribute("custom.dynamic", {"dynamic": True})
+            operation.set_attributes({"custom.bulk": [{"item": 1}]})
+            operation.completion(
+                error_type="test_failure",
+                attributes={"custom.completion": {"request": 42}, "custom.failure": {"reason": "test"}},
+            )
             operation.set_attribute("custom.sequence", ["first", "second"])
             operation.set_attribute("custom.empty_list", [])
             operation.set_attribute("custom.empty_tuple", ())
             operation.set_attribute("custom.nested", "nested")
             operation.token_usage(input_tokens=1, attributes={"custom.metric": "metric"})
-            with operation.span("child", attributes={"custom.child": "child"}):
-                pass
+            with operation.span("child", attributes={"custom.child": {"id": "child"}}) as child:
+                harness.observability.set_span_attributes(child, {"custom.child_late": {"decision": "allow"}})
+
+        with harness.observability.tool("read", attributes={"custom.tool": {"path": "/tmp/file"}}) as tool:
+            tool.tool_result({"result": "done"}, attributes={"custom.result": {"outcome": "success"}})
+        with harness.observability.span("standalone", attributes={"custom.standalone": {"value": 1}}):
+            pass
 
         harness.observability.flush()
         spans = {span.name: span for span in harness.span_exporter.get_finished_spans()}
         operation_attributes = dict(spans["chat"].attributes or {})
         child_attributes = dict(spans["child"].attributes or {})
+        tool_attributes = dict(spans["execute_tool read"].attributes or {})
+        standalone_attributes = dict(spans["standalone"].attributes or {})
         metrics = metrics_by_name(harness.metric_reader.get_metrics_data())
         token_point = histogram_points(metrics[c.METRIC_GEN_AI_CLIENT_TOKEN_USAGE])[0]
 
-        assert operation_attributes["custom.operation"] == '{"value":"operation"}'
-        assert operation_attributes["custom.dynamic"] == '{"value":"dynamic"}'
+        assert seen["custom.operation"] == {"nested": {"message": "operation"}}
+        assert seen["custom.dynamic"] == {"dynamic": True}
+        assert seen["custom.bulk"] == [{"item": 1}]
+        assert seen["custom.completion"] == {"request": 42}
+        assert seen["custom.child"] == {"id": "child"}
+        assert seen["custom.failure"] == {"reason": "test"}
+        assert seen["custom.tool"] == {"path": "/tmp/file"}
+        assert seen["custom.result"] == {"outcome": "success"}
+        assert operation_attributes["custom.operation"] == '{"value":{"nested":{"message":"operation"}}}'
+        assert operation_attributes["custom.dynamic"] == '{"value":{"dynamic":true}}'
+        assert operation_attributes["custom.bulk"] == '{"value":[{"item":1}]}'
+        assert operation_attributes["custom.completion"] == '{"value":{"request":42}}'
+        assert operation_attributes["custom.failure"] == '{"value":{"reason":"test"}}'
         assert operation_attributes["custom.sequence"] == ("first", "second")
         assert operation_attributes["custom.empty_list"] == ()
         assert operation_attributes["custom.empty_tuple"] == ()
         assert operation_attributes["custom.nested"] == '[["nested"]]'
-        assert child_attributes["custom.child"] == '{"value":"child"}'
+        assert child_attributes["custom.child"] == '{"value":{"id":"child"}}'
+        assert seen["custom.child_late"] == {"decision": "allow"}
+        assert child_attributes["custom.child_late"] == '{"value":{"decision":"allow"}}'
+        assert tool_attributes["custom.tool"] == '{"value":{"path":"/tmp/file"}}'
+        assert tool_attributes["custom.result"] == '{"value":{"outcome":"success"}}'
+        assert standalone_attributes["custom.standalone"] == '{"value":1}'
         assert point_attributes(token_point)["custom.metric"] == '{"value":"metric"}'
 
 

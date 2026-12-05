@@ -107,7 +107,8 @@ impl<'m> ProjectSymbolIndex<'m> {
     }
 
     /// Each top-level function or class unreachable from any cross-file reference, decorator,
-    /// quoted string, `main`, dunder, entry-point callable, or module top-level code. Catches
+    /// quoted string, `main`, dunder, entry-point callable, module top-level code, or name in a
+    /// repository file outside the survey. Catches
     /// self-recursive and mutually recursive dead helpers as well as single-mention definitions.
     pub(super) fn unreferenced(&self, entry_points: &EntryPoints) -> Vec<Finding> {
         let mut findings = Vec::new();
@@ -145,6 +146,7 @@ impl<'m> ProjectSymbolIndex<'m> {
                     || name == "main"
                     || name.starts_with("__")
                     || declared_entry
+                    || entry_points.is_named_outside(name)
                     || self.prod_quoted.contains(name)
                     || module.facts.top_level_mentions.contains(name)
                     || mentioned_in_other_prod;
@@ -200,7 +202,9 @@ impl<'m> ProjectSymbolIndex<'m> {
                         &module.shown,
                         name,
                         definition.line,
-                        format!("No live code path in the surveyed Python files reaches {name}."),
+                        format!(
+                            "No live code path in the surveyed Python files reaches {name}, and no documentation, notebook or Python file outside them names it."
+                        ),
                     );
                 }
             }
@@ -285,7 +289,7 @@ impl<'m> ProjectSymbolIndex<'m> {
 /// One call that passes a parameter: the index of the call, and the literal it passes.
 type PassedArg = (usize, Option<String>);
 
-/// Appends a single-symbol line finding (`PassThrough`, `TestOnlyHelper`, or `Unreferenced`).
+/// Appends a single-symbol line finding (`TestOnlyHelper` or `Unreferenced`).
 pub(super) fn push_symbol_finding(
     findings: &mut Vec<Finding>,
     kind: UntangleKind,
@@ -344,46 +348,79 @@ pub(super) fn collect_identifier_refs(
     }
 }
 
-/// Walks down nested field access nodes (e.g. `selector_expression` or `member_expression`) to their root.
-pub(super) fn root_chain_node<'t>(
-    node: &Node<'t>,
-    parent_kind: &str,
-    child_field: &str,
-) -> Option<Node<'t>> {
-    let mut current = node.clone();
-    while current.kind() == parent_kind {
-        current = current.field(child_field)?;
+/// Identifier counts in production files and in test files.
+type ProdAndTestMentions = (HashMap<String, usize>, HashMap<String, usize>);
+
+/// Counts each identifier of `contents`, borrowing the names from it.
+fn identifier_counts(contents: &str) -> HashMap<&str, usize> {
+    let mut counts = HashMap::new();
+    let bytes = contents.as_bytes();
+    let mut idx = 0;
+    while idx < bytes.len() {
+        let b = bytes[idx];
+        if b.is_ascii_alphabetic() || b == b'_' || b == b'$' {
+            let start = idx;
+            idx += 1;
+            while idx < bytes.len()
+                && (bytes[idx].is_ascii_alphanumeric() || bytes[idx] == b'_' || bytes[idx] == b'$')
+            {
+                idx += 1;
+            }
+            *counts.entry(&contents[start..idx]).or_default() += 1;
+        } else {
+            idx += 1;
+        }
     }
-    Some(current)
+    counts
 }
 
-/// Checks whether a call's non-comment arguments forward each `(name, is_variadic)` parameter in order.
-pub(super) fn call_args_match_named_params<'a>(
-    call: &Node<'_>,
-    params: impl ExactSizeIterator<Item = (&'a str, bool)>,
-    variadic_arg_kind: &str,
-) -> bool {
-    let Some(args_node) = call.field("arguments") else {
-        return false;
-    };
-    let args: Vec<_> = args_node
-        .named_children()
-        .filter(|child| child.kind() != "comment")
-        .collect();
-    if args.len() != params.len() {
-        return false;
-    }
-    params.zip(&args).all(|((name, is_variadic), arg)| {
-        if is_variadic {
-            arg.kind() == variadic_arg_kind
-                && arg
-                    .named_children()
-                    .find(|child| child.kind() != "comment")
-                    .is_some_and(|inner| inner.kind() == "identifier" && inner.text() == name)
-        } else {
-            arg.kind() == "identifier" && arg.text() == name
+/// Adds the counts of `from` into `into`.
+fn merge_mentions(mut into: ProdAndTestMentions, from: ProdAndTestMentions) -> ProdAndTestMentions {
+    for (target, source) in [(&mut into.0, from.0), (&mut into.1, from.1)] {
+        for (name, count) in source {
+            *target.entry(name).or_default() += count;
         }
+    }
+    into
+}
+
+/// Counts identifier tokens across repository files outside `surveyed` matching `is_lang`,
+/// split into `(prod_mentions, test_mentions)` so subpath scans respect repo-wide callers. The
+/// files are read in parallel, from one walk of the repository per process.
+pub(super) fn repo_external_mentions(
+    tree: crate::ledger::Tree<'_>,
+    surveyed: &HashSet<&std::path::Path>,
+    is_lang: impl Fn(&std::path::Path) -> bool + Sync,
+    is_test: impl Fn(&std::path::Path) -> bool + Sync,
+) -> ProdAndTestMentions {
+    use rayon::prelude::*;
+    let Some(root) = tree.top else {
+        return (HashMap::new(), HashMap::new());
+    };
+    let external: Vec<std::path::PathBuf> = (crate::ledger::gix_source::walked_repo_files(root)
+        .into_iter())
+    .filter(|path| {
+        is_lang(path)
+            && !surveyed.contains(path.as_path())
+            && !path
+                .strip_prefix(root)
+                .is_ok_and(|rel| surveyed.contains(rel))
     })
+    .collect();
+    external
+        .par_iter()
+        .filter_map(|path| {
+            let contents = std::fs::read_to_string(path).ok()?;
+            let counts: HashMap<String, usize> = (identifier_counts(&contents).into_iter())
+                .map(|(name, count)| (name.to_owned(), count))
+                .collect();
+            Some(if is_test(path) {
+                (HashMap::new(), counts)
+            } else {
+                (counts, HashMap::new())
+            })
+        })
+        .reduce(|| (HashMap::new(), HashMap::new()), merge_mentions)
 }
 
 /// For each parameter, the calls that pass it. `None` when a call cannot be matched to the parameters.

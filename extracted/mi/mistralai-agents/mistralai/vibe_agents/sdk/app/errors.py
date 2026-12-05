@@ -38,7 +38,7 @@ def missing_agent_file(root: Path) -> AgentProjectError:
 def missing_agent_name(root: Path) -> AgentProjectError:
     return AgentProjectError(
         f"agent/agent.py under {root} must set an explicit name: `agents.Agent(model=..., name=...)`. "
-        "The name is the deployed workflow name."
+        "`agents serve` and `agents deploy` register the agent under this name."
     )
 
 

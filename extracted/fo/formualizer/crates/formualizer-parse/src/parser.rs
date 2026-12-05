@@ -294,6 +294,28 @@ pub enum ReferenceType {
     NamedRange(String),
 }
 
+fn escape_table_column(column: &str) -> String {
+    let mut out = String::with_capacity(column.len());
+    for ch in column.chars() {
+        if matches!(ch, '\'' | '[' | ']' | '#' | '@') {
+            out.push('\'');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn write_escaped_table_column(f: &mut fmt::Formatter<'_>, column: &str) -> fmt::Result {
+    for ch in column.chars() {
+        if matches!(ch, '\'' | '[' | ']' | '#' | '@') {
+            write!(f, "'{ch}")?;
+        } else {
+            write!(f, "{ch}")?;
+        }
+    }
+    Ok(())
+}
+
 impl Display for TableSpecifier {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -302,8 +324,12 @@ impl Display for TableSpecifier {
             TableSpecifier::Headers => write!(f, "#Headers"),
             TableSpecifier::Totals => write!(f, "#Totals"),
             TableSpecifier::Row(row) => write!(f, "{row}"),
-            TableSpecifier::Column(column) => write!(f, "{column}"),
-            TableSpecifier::ColumnRange(start, end) => write!(f, "{start}:{end}"),
+            TableSpecifier::Column(column) => write_escaped_table_column(f, column),
+            TableSpecifier::ColumnRange(start, end) => {
+                write_escaped_table_column(f, start)?;
+                write!(f, ":")?;
+                write_escaped_table_column(f, end)
+            }
             TableSpecifier::SpecialItem(item) => write!(f, "{item}"),
             TableSpecifier::Combination(specs) => {
                 // Emit nested bracketed parts so the surrounding Table formatter prints
@@ -319,7 +345,11 @@ impl Display for TableSpecifier {
                     first = false;
                     match spec.as_ref() {
                         TableSpecifier::ColumnRange(start, end) => {
-                            write!(f, "[{start}]:[{end}]")?;
+                            write!(f, "[")?;
+                            write_escaped_table_column(f, start)?;
+                            write!(f, "]:[")?;
+                            write_escaped_table_column(f, end)?;
+                            write!(f, "]")?;
                         }
                         other => write!(f, "[{other}]")?,
                     }
@@ -529,23 +559,27 @@ impl ReferenceType {
                     Some(name) => SheetLocator::from_name(name),
                     None => SheetLocator::Current,
                 };
+                let (start_row, start_row_abs, end_row, end_row_abs) =
+                    Self::normalize_range_axis(*start_row, *start_row_abs, *end_row, *end_row_abs);
+                let (start_col, start_col_abs, end_col, end_col_abs) =
+                    Self::normalize_range_axis(*start_col, *start_col_abs, *end_col, *end_col_abs);
                 let sr = start_row
-                    .and_then(|v| v.checked_sub(1).map(|i| AxisBound::new(i, *start_row_abs)));
+                    .and_then(|v| v.checked_sub(1).map(|i| AxisBound::new(i, start_row_abs)));
                 if start_row.is_some() && sr.is_none() {
                     return None;
                 }
                 let sc = start_col
-                    .and_then(|v| v.checked_sub(1).map(|i| AxisBound::new(i, *start_col_abs)));
+                    .and_then(|v| v.checked_sub(1).map(|i| AxisBound::new(i, start_col_abs)));
                 if start_col.is_some() && sc.is_none() {
                     return None;
                 }
                 let er =
-                    end_row.and_then(|v| v.checked_sub(1).map(|i| AxisBound::new(i, *end_row_abs)));
+                    end_row.and_then(|v| v.checked_sub(1).map(|i| AxisBound::new(i, end_row_abs)));
                 if end_row.is_some() && er.is_none() {
                     return None;
                 }
                 let ec =
-                    end_col.and_then(|v| v.checked_sub(1).map(|i| AxisBound::new(i, *end_col_abs)));
+                    end_col.and_then(|v| v.checked_sub(1).map(|i| AxisBound::new(i, end_col_abs)));
                 if end_col.is_some() && ec.is_none() {
                     return None;
                 }
@@ -583,10 +617,21 @@ impl ReferenceType {
             let (start_col, start_row) = Self::parse_range_part_with_abs(start)?;
             let (end_col, end_row) = Self::parse_range_part_with_abs(end)?;
 
-            let start_col = Self::axis_bound_from_1based(start_col)?;
-            let start_row = Self::axis_bound_from_1based(start_row)?;
-            let end_col = Self::axis_bound_from_1based(end_col)?;
-            let end_row = Self::axis_bound_from_1based(end_row)?;
+            let mut start_col = Self::axis_bound_from_1based(start_col)?;
+            let mut start_row = Self::axis_bound_from_1based(start_row)?;
+            let mut end_col = Self::axis_bound_from_1based(end_col)?;
+            let mut end_row = Self::axis_bound_from_1based(end_row)?;
+
+            if let (Some(sr), Some(er)) = (start_row, end_row)
+                && sr.index > er.index
+            {
+                std::mem::swap(&mut start_row, &mut end_row);
+            }
+            if let (Some(sc), Some(ec)) = (start_col, end_col)
+                && sc.index > ec.index
+            {
+                std::mem::swap(&mut start_col, &mut end_col);
+            }
 
             let range =
                 SheetRangeRef::from_parts(sheet_loc, start_row, start_col, end_row, end_col)
@@ -606,6 +651,22 @@ impl ReferenceType {
 
     fn parse_openformula_sheet_ref(reference: &str) -> Result<SheetRef<'static>, ParsingError> {
         Self::parse_excel_sheet_ref(reference)
+    }
+
+    /// Order a single range axis so `start <= end`, keeping each absolute flag
+    /// attached to its coordinate (matching Excel normalization, e.g. `A7:$A$5` -> `A$5:$A7`).
+    fn normalize_range_axis(
+        start: Option<u32>,
+        start_abs: bool,
+        end: Option<u32>,
+        end_abs: bool,
+    ) -> (Option<u32>, bool, Option<u32>, bool) {
+        if let (Some(s), Some(e)) = (start, end)
+            && s > e
+        {
+            return (Some(e), end_abs, Some(s), start_abs);
+        }
+        (start, start_abs, end, end_abs)
     }
 
     fn axis_bound_from_1based(
@@ -749,6 +810,10 @@ impl ReferenceType {
             let (start_row, start_row_abs) = split(start_row);
             let (end_col, end_col_abs) = split(end_col);
             let (end_row, end_row_abs) = split(end_row);
+            let (start_row, start_row_abs, end_row, end_row_abs) =
+                Self::normalize_range_axis(start_row, start_row_abs, end_row, end_row_abs);
+            let (start_col, start_col_abs, end_col, end_col_abs) =
+                Self::normalize_range_axis(start_col, start_col_abs, end_col, end_col_abs);
 
             Ok(ReferenceType::Range3D {
                 sheet_first: first.to_string(),
@@ -912,6 +977,10 @@ impl ReferenceType {
             let (start_row, start_row_abs) = split(start_row);
             let (end_col, end_col_abs) = split(end_col);
             let (end_row, end_row_abs) = split(end_row);
+            let (start_row, start_row_abs, end_row, end_row_abs) =
+                Self::normalize_range_axis(start_row, start_row_abs, end_row, end_row_abs);
+            let (start_col, start_col_abs, end_col, end_col_abs) =
+                Self::normalize_range_axis(start_col, start_col_abs, end_col, end_col_abs);
 
             if let Some((book_token, sheet_name)) = external_sheet {
                 Ok(ReferenceType::External(ExternalReference {
@@ -1147,14 +1216,21 @@ impl Display for ReferenceType {
                 ReferenceType::External(ext) => ext.raw.clone(),
                 ReferenceType::Table(table_ref) => {
                     if let Some(specifier) = &table_ref.specifier {
-                        // For table references, we need to handle column specifiers specially
-                        // to remove leading/trailing whitespace
                         match specifier {
                             TableSpecifier::Column(column) => {
-                                format!("{}[{}]", table_ref.name, column.trim())
+                                format!(
+                                    "{}[{}]",
+                                    table_ref.name,
+                                    escape_table_column(column.trim())
+                                )
                             }
                             TableSpecifier::ColumnRange(start, end) => {
-                                format!("{}[{}:{}]", table_ref.name, start.trim(), end.trim())
+                                format!(
+                                    "{}[{}:{}]",
+                                    table_ref.name,
+                                    escape_table_column(start.trim()),
+                                    escape_table_column(end.trim())
+                                )
                             }
                             _ => {
                                 // For other specifiers, use the standard formatting
@@ -2023,6 +2099,16 @@ impl ASTNode {
     /// Whether this AST contains any volatile functions.
     pub fn contains_volatile(&self) -> bool {
         self.contains_volatile
+    }
+
+    /// Whether this node was explicitly enclosed in grouping parentheses
+    /// (preserved for `BinaryOp` and `Function` nodes so evaluators can
+    /// distinguish `=(A1-B1)` from `=A1-B1`).
+    pub fn is_parenthesized(&self) -> bool {
+        matches!(
+            self.source_token.as_ref().map(|t| t.token_type),
+            Some(TokenType::Paren)
+        )
     }
 
     /// Structural fingerprint of this tree; the same value as
@@ -3149,7 +3235,7 @@ impl Parser {
             }
             TokenType::Paren if token.subtype == TokenSubType::Open => {
                 self.advance();
-                let expr = self.parse_expression()?;
+                let mut expr = self.parse_expression()?;
                 self.skip_whitespace();
                 if !self.peek_is(TokenType::Paren, TokenSubType::Close) {
                     return Err(ParserError {
@@ -3158,6 +3244,12 @@ impl Parser {
                     });
                 }
                 self.advance();
+                if matches!(
+                    expr.node.node_type,
+                    ASTNodeType::BinaryOp { .. } | ASTNodeType::Function { .. }
+                ) {
+                    expr.node.source_token = Some(self.span_to_token(&token));
+                }
                 Ok(expr)
             }
             TokenType::Array if token.subtype == TokenSubType::Open => {

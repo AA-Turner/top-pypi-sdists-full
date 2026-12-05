@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "llm-runtime-metrics"
-version = "0.0.25"
+version = "0.0.26"
 description = "Rust-backed performance metrics and request tracing"
 readme = "README.md"
 license = { text = "Apache-2.0" }

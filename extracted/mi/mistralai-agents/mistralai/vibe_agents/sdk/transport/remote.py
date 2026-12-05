@@ -5,21 +5,30 @@ import base64
 import warnings
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence, Set
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal, cast
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import UUID, uuid4
 
 import httpx
-import structlog
-from pydantic import JsonValue
+from pydantic import JsonValue, ValidationError
 
-from mistralai.client import SERVER_GLOBAL, SERVERS
 from mistralai.vibe.harness.app_server import session as harness_session
+from mistralai.vibe.harness.app_server.session import transport as harness_transport
+from mistralai.vibe.harness.app_server.session.file_upload import FileUploader
+from mistralai.vibe.harness.runtime.logging import get_logger
+from mistralai.vibe.harness.session_values import EncryptedValue
 from mistralai.vibe_agents import session_workflow as wire
 from mistralai.vibe_agents._http import _header_api_key
-from mistralai.vibe_agents._internal.caller_headers import internal_caller_headers
 from mistralai.vibe_agents.agents_client import AgentsClient
-from mistralai.vibe_agents.sdk.app.config import ControlPlaneSettings, SessionClientSettings, mistral_api_url
+from mistralai.vibe_agents.agents_client.must_understand import must_understand_refusal
+from mistralai.vibe_agents.sdk.app.config import ControlPlaneSettings, SessionClientSettings, mistral_api_root
 from mistralai.vibe_agents.sdk.authoring import errors as sdk_errors
+from mistralai.vibe_agents.sdk.authoring.channels.errors import (
+    ChannelError,
+    ChannelErrorCode,
+    InboundError,
+    _channel_error,
+)
 from mistralai.vibe_agents.sdk.authoring.errors import (
     AgentsError,
     LegacySessionError,
@@ -31,10 +40,22 @@ from mistralai.vibe_agents.sdk.authoring.errors import (
     public_iter_errors,
     sdk_runtime_error,
 )
+from mistralai.vibe_agents.sdk.content_encryption import (
+    ContentKey,
+    opened_callbacks_tree,
+    opened_frame,
+    parse_callback_id,
+    sealed_params,
+)
+from mistralai.vibe_agents.session_workflow import ControllerFeature
 from mistralai.vibe_agents.session_workflow.command_ids import message_command_id, sdk_command_id
+from mistralai.vibe_agents.session_workflow.session_inbounds import (
+    ChannelRefusal,
+    ClassInbound,
+    SessionStartChannelsInput,
+)
 from mistralai.vibe_agents.sessions_client import (
     AgentSessionResponse,
-    AgentSessionStatus,
     SessionCommandRejectedError,
     SessionProtocol,
     SessionsClient,
@@ -44,11 +65,13 @@ from mistralai.vibe_agents.sessions_client import api_models as session_api
 from mistralai.vibe_agents.sessions_client import api_models_v1 as procedure_api
 from mistralai.vibe_agents.sessions_client.client import ProcedureRoute
 
+from . import strict_sources
 from .client_tools import NO_CLIENT_TOOLS, ClientToolRegistry, ClientToolSessionClient
 from .event_ids import (
     _CURSOR_PREFIX,
     _EMPTY_CURSOR,
     _EMPTY_POSITION,
+    _RECONCILED_TURN_MARKER,
     _empty_cursor,
     _encode_base64url,
     _encode_event_id,
@@ -57,16 +80,10 @@ from .event_ids import (
 from .procedures import SESSION_PROCEDURES, refuse_unlisted_procedure
 from .product_session import build_session_from_product
 from .projection_v1 import RelayedPayload, VibeAgentsSessionV1Projection
+from .remote_file_upload import upload_remote_file
 
-logger = structlog.get_logger(__name__)
+logger = get_logger(__name__)
 
-# The x-internal-service identity this transport calls vibe-api with. It reads the same today as
-# the application name it starts Sessions under, but the two are different contracts and each is
-# free to move: keep them as separate literals.
-_ORIGIN_SERVICE = "mistral-agents-sdk-unified-harness"
-# Marks the event id of a Turn termination taken from the product row rather than a frame.
-# `~` is outside the base64url alphabet the cursor is encoded in, so it cannot occur in one.
-_RECONCILED_TURN_MARKER = "~turn"
 _PAGE_CURSOR_PREFIX = "vibe-agents-page:"
 # Also bounds send_message retries of an unknown outcome or a busy Session.
 _OUTCOME_TIMEOUT_SECONDS = 30.0
@@ -90,6 +107,10 @@ _STREAM_STABLE_OPEN_SECONDS = 10.0
 # retried. A full Session Tree answers a 429 with another code, and waiting inside one call does
 # not clear it. A 429 with no code comes from a gateway in front, which applied nothing either.
 _RETRYABLE_BUSY_CODES = frozenset({"session_busy", "intake_overloaded", "session_continuing"})
+# The `detail.code` of the session quota's 429: the caller runs as many sessions at once as its
+# tier allows. Raised as a `RateLimitError`, not busy, and not retried: a slot frees only when one
+# of the caller's running turns ends.
+_QUOTA_LIMIT_CODES = frozenset({"user_concurrent_limit"})
 # A Session start takes seconds, unlike a command acknowledgement, so it has its own slower
 # schedule. The first readiness check is immediate. The next one comes _START_POLL_MIN_SECONDS
 # later, and the wait doubles up to _START_POLL_MAX_SECONDS. A ready Session is noticed at most
@@ -101,6 +122,8 @@ _START_POLL_MAX_SECONDS = 1.0
 _COMMAND_PROCEDURES = frozenset(
     {
         "app_server/session/message/send",
+        "app_server/session/instructions/upsert",
+        "app_server/session/instructions/delete",
         "app_server/session/turn/start",
         "app_server/session/turn/steer",
         "app_server/session/turn/interrupt",
@@ -108,12 +131,11 @@ _COMMAND_PROCEDURES = frozenset(
         "app_server/session/callback/result",
     }
 )
+# Every procedure that changes the bound Session: a client with the key reads it first, to refuse a plain one.
+_WRITE_PROCEDURES = _COMMAND_PROCEDURES | {"app_server/catalog/rename", "app_server/catalog/archive"}
 # A remote Session starts through its Agent Deployment, so `session/start` is the one SDK
 # procedure this transport does not serve.
 _REMOTE_PROCEDURES = tuple(method for method in SESSION_PROCEDURES if method != "app_server/session/start")
-_TERMINAL_PRODUCT_STATUSES = frozenset(
-    {AgentSessionStatus.COMPLETED, AgentSessionStatus.FAILED, AgentSessionStatus.TERMINATED}
-)
 
 
 class RemoteSessionConflictError(AgentsError, RuntimeError):
@@ -156,7 +178,8 @@ class RemoteAgentDeployment:
 
     server_url: str
     api_key: str | None = None
-    principal: wire.Principal | None = None
+    # Authenticates each request and stream open instead of api_key.
+    auth: httpx.Auth | None = field(default=None, repr=False, compare=False)
     agent_deployment_id: UUID | None = None
     agent_deployment_name: str | None = None
     # The connection pool of the agents.Client this handle came from, or None for a connection per request.
@@ -168,6 +191,11 @@ class RemoteAgentDeployment:
     unserved_routes: set[tuple[UUID, ProcedureRoute]] = field(
         default_factory=set, init=False, repr=False, compare=False
     )
+    # The key of encrypted Sessions: every Session started through this handle is encrypted. Experimental.
+    content_key: ContentKey | None = field(default=None, repr=False, compare=False)
+    # The controller features the control plane listed, once read: shared by the handles a client
+    # copies from this one, so a client reads them once.
+    listed_controller_features: set[ControllerFeature] = field(default_factory=set, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         # No identity is a handle that only reattaches: session requests are keyed by the session id.
@@ -175,8 +203,8 @@ class RemoteAgentDeployment:
             raise ValueError("Remote Agent Deployment takes an id or a name, not both")
         if not self.server_url.strip():
             raise ValueError("Remote Agent Deployment server_url must not be blank")
-        if (self.api_key is None) == (self.principal is None):
-            raise ValueError("Remote Agent Deployment requires exactly one of api_key or principal")
+        if (self.api_key is None) == (self.auth is None):
+            raise ValueError("Remote Agent Deployment requires exactly one of api_key or auth")
         if self.api_key is not None and not self.api_key.strip():
             raise ValueError("Remote Agent Deployment api_key must not be blank")
         if self.agent_deployment_name is not None and not self.agent_deployment_name.strip():
@@ -189,21 +217,32 @@ def _sessions_client(
     http_client: httpx.AsyncClient | None = None,
     pool: Callable[[], httpx.AsyncClient | None] | None = None,
 ) -> SessionsClient:
-    if deployment.principal is None:
-        return SessionsClient(
-            base_url=deployment.server_url,
-            api_key=deployment.api_key,
-            transport=http_transport,
-            http_client=http_client,
-            pool=pool,
-        )
     return SessionsClient(
         base_url=deployment.server_url,
-        extra_headers=internal_caller_headers(deployment.principal, origin_service=_ORIGIN_SERVICE),
+        api_key=deployment.api_key,
+        auth=deployment.auth,
         transport=http_transport,
         http_client=http_client,
         pool=pool,
     )
+
+
+# The agent= settings an encrypted Session start sends: the completion's, and the instructions it seals.
+_ENCRYPTED_START_SETTINGS = frozenset(
+    {"model", "reasoning_effort", "additional_instructions", "concurrent_child_turn_limit"}
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _SealedStart:
+    """What a Session start sends: plain, or sealed for an encrypted Session."""
+
+    agent: wire.SessionAgentCustomization | None
+    session_inputs: Mapping[str, JsonValue] | None
+    initial_turn: harness_session.InitialTurn | None
+    content_encrypted: bool = False
+    encrypted_session_inputs: EncryptedValue | None = None
+    encrypted_additional_instructions: EncryptedValue | None = None
 
 
 class VibeAgentsSessionTransport(harness_session.SessionTransport):
@@ -243,8 +282,21 @@ class VibeAgentsSessionTransport(harness_session.SessionTransport):
         self._owns_sessions_client = sessions_client is None
         self._owns_agents_client = agents_client is None and self._agents is not None
         self._resolved_deployment_name = deployment.agent_deployment_name
+        # The ID a start names, for a handle loaded by an agent version's ID, or by the ID of a patch of a non-default
+        # version.
+        self._resolved_agent_id: UUID | None = None
+        # Whether that version is not its name's default: only a control plane that knows non-default versions has one.
+        self._starts_non_default = False
+        # Set when the handle's agent ID names a patched agent: its Sessions start on its base agent with its patch.
+        self._patched_agent_settings: wire.SessionAgentCustomization | None = None
         # Set once the bound Session's row said it uses Session v1: a Session's protocol is fixed at creation.
         self._session_v1_checked = False
+        # Whether the bound Session is encrypted, once its row was read: fixed at creation, like its protocol.
+        self._content_encrypted: bool | None = None
+        # Whether a start request was sent that no answer refused: the Session may have been created.
+        self._start_sent = False
+        # The initial Turn the start's answer names.
+        self._initial_turn_id: str | None = None
         self._read_projection: VibeAgentsSessionV1Projection | None = None
         self._read_projection_lock = asyncio.Lock()
         # Set once the control plane answered that it has no callbacks route: a wait reads the
@@ -266,10 +318,13 @@ class VibeAgentsSessionTransport(harness_session.SessionTransport):
         if self._closed:
             raise sdk_runtime_error("Remote Session transport is closed")
         refuse_unlisted_procedure(method, backend="vibe_agents")
+        if method in _WRITE_PROCEDURES and (content_key := await self._session_content_key()) is not None:
+            # Once, before any retry: every attempt sends the same sealed bytes.
+            params = await sealed_params(params, content_key)
         try:
             return cast(ResultT, await self._dispatch(method, params))
         except httpx.HTTPStatusError as error:
-            if (refusal := _command_refusal(error, method=method)) is not None:
+            if (refusal := command_refusal(error, method=method)) is not None:
                 raise refusal from error
             if error.response.status_code == httpx.codes.NOT_FOUND and method in _COMMAND_PROCEDURES:
                 await self._raise_if_bound_session_missing()
@@ -280,6 +335,67 @@ class VibeAgentsSessionTransport(harness_session.SessionTransport):
             if isinstance(cause, httpx.HTTPStatusError) and cause.response.status_code == httpx.codes.NOT_FOUND:
                 await self._raise_if_bound_session_missing()
             raise
+
+    async def _sealed_start(
+        self,
+        *,
+        agent: wire.SessionAgentCustomization | None,
+        session_inputs: Mapping[str, JsonValue] | None,
+        initial_turn: harness_session.InitialTurn | None,
+    ) -> "_SealedStart":
+        """The start's content, sealed when this handle has the key of encrypted Sessions.
+
+        Raises ``SdkError`` before anything is sent when the control plane does not run encrypted
+        Sessions: an older one would refuse the start or drop its encrypted entries.
+        """
+
+        content_key = self._deployment.content_key
+        if content_key is None:
+            return _SealedStart(agent=agent, session_inputs=session_inputs, initial_turn=initial_turn)
+        if not await self._controller_lists(ControllerFeature.ENCRYPTED_SESSIONS):
+            raise sdk_errors.SdkError(
+                "This Agents API does not run encrypted Sessions: start the Session without an encryption key, "
+                "or upgrade the Agents API"
+            )
+        if agent is not None and (clear := sorted(agent.model_fields_set - _ENCRYPTED_START_SETTINGS)):
+            # The control plane stores these in clear: only the completion's settings are not content.
+            raise sdk_errors.SdkError(
+                f"An encrypted Session takes no agent= {', '.join(clear)}: they would travel in clear. "
+                "Put text in additional_instructions, which is sealed"
+            )
+        instructions = agent.additional_instructions if agent is not None else ""
+        return _SealedStart(
+            agent=agent.model_copy(update={"additional_instructions": ""}) if agent is not None else None,
+            session_inputs=None,
+            initial_turn=(
+                cast(harness_session.InitialTurn, await sealed_params(initial_turn, content_key))
+                if initial_turn is not None
+                else None
+            ),
+            content_encrypted=True,
+            encrypted_session_inputs=(await content_key.seal(dict(session_inputs)) if session_inputs else None),
+            encrypted_additional_instructions=(await content_key.seal(instructions) if instructions else None),
+        )
+
+    async def _session_content_key(self) -> ContentKey | None:
+        """This handle's key, once the bound Session is known to be encrypted; ``None`` without a key."""
+
+        content_key = self._deployment.content_key
+        if content_key is None:
+            return None
+        if self._content_encrypted is None:
+            await self._read_bound_session(self._require_session_id())
+        return content_key
+
+    async def _opened(
+        self, observed: session_api.ObservedControllerEventResponse
+    ) -> session_api.ObservedControllerEventResponse:
+        """``observed`` with its sealed parts opened, when this handle has the key of encrypted Sessions."""
+
+        content_key = self._deployment.content_key
+        if content_key is None:
+            return observed
+        return observed.model_copy(update={"event": await opened_frame(observed.event, content_key)})
 
     async def _raise_if_bound_session_missing(self) -> None:
         """Raise ``SessionNotFoundError`` if the control plane does not know the bound Session.
@@ -303,9 +419,13 @@ class VibeAgentsSessionTransport(harness_session.SessionTransport):
         if method == "app_server/catalog/list" and isinstance(params, harness_session.CatalogListParams):
             return await self._list_catalog(params)
         if method == "app_server/catalog/rename" and isinstance(params, harness_session.CatalogRenameParams):
-            product = await self._sessions.rename_session(
-                agent_session_id=self._require_session_id(params.session_id), title=params.title
-            )
+            session_id = self._require_session_id(params.session_id)
+            if params.title is not None and await self._session_content_key() is not None:
+                # The same error as the Agents API's refusal of a title for an encrypted Session.
+                raise harness_session.SessionEncryptionMismatchError(
+                    "Encrypted sessions take no title: it would be stored in clear"
+                )
+            product = await self._sessions.rename_session(agent_session_id=session_id, title=params.title)
             return harness_session.CatalogRenameResponse(session=build_session_from_product(product))
         if method == "app_server/catalog/archive" and isinstance(params, harness_session.CatalogArchiveParams):
             product = await self._sessions.archive_session(
@@ -326,6 +446,16 @@ class VibeAgentsSessionTransport(harness_session.SessionTransport):
             return await self._list_turns(params)
         if method == "app_server/session/message/send" and isinstance(params, harness_session.MessageSendParams):
             return await self._send_message(params)
+        if method == "app_server/session/instructions/upsert" and isinstance(
+            params, harness_session.InstructionsUpsertParams
+        ):
+            await self._write_instructions(method, params)
+            return harness_session.InstructionsUpsertResponse()
+        if method == "app_server/session/instructions/delete" and isinstance(
+            params, harness_session.InstructionsDeleteParams
+        ):
+            await self._write_instructions(method, params)
+            return harness_session.InstructionsDeleteResponse()
         if method == "app_server/session/turn/start" and isinstance(params, harness_session.TurnStartParams):
             return await self._start_turn(params)
         if method == "app_server/session/turn/steer" and isinstance(params, harness_session.TurnSteerParams):
@@ -349,7 +479,10 @@ class VibeAgentsSessionTransport(harness_session.SessionTransport):
             if self._no_callbacks_tree:
                 raise _tree_unsupported()
             try:
-                return await self._sessions.read_session_callbacks(agent_session_id=session_id)
+                tree = await self._sessions.read_session_callbacks(agent_session_id=session_id)
+                if (content_key := self._deployment.content_key) is not None:
+                    tree = await opened_callbacks_tree(tree, content_key)
+                return tree
             except httpx.HTTPStatusError as error:
                 if _route_missing(error):
                     self._no_callbacks_tree = True
@@ -406,6 +539,7 @@ class VibeAgentsSessionTransport(harness_session.SessionTransport):
         session_inputs: Mapping[str, JsonValue] | None = None,
         until_started: bool = False,
         initial_turn: harness_session.InitialTurn | None = None,
+        channels: Sequence[ClassInbound] = (),
     ) -> harness_session.SessionStartResponse:
         """Create the deployment-bound product Session and wait until it is ready.
 
@@ -416,6 +550,9 @@ class VibeAgentsSessionTransport(harness_session.SessionTransport):
         With ``until_started``, wait only while the Session is still starting. A repeated start
         with an idempotency key returns a Session that may be running a turn or have ended, and
         it may never be idle again.
+
+        ``channels`` are the Session's own inbounds from its start. A start refused for them raises
+        ``ChannelError``, and so does a Session that ended because its worker refused one of them.
         """
 
         if self._closed:
@@ -426,50 +563,110 @@ class VibeAgentsSessionTransport(harness_session.SessionTransport):
             raise RemoteSessionProcedureUnsupportedError(
                 method="Agent.create_session(history=...)",
                 backend="vibe_agents",
-                reason="the current Vibe Agents start contract cannot import canonical history",
+                reason="the current Agents API start contract cannot import canonical history",
             )
-        deployment_name = await self._resolve_deployment_name()
+        if channels and self._deployment.content_key is not None:
+            # An inbound's events would reach the Session in clear.
+            raise InboundError(
+                ChannelErrorCode.ENCRYPTED_SESSION,
+                "An encrypted session cannot start with inbounds: their events would not be encrypted.",
+            )
+        start_channels = None
+        if channels:
+            start_channels = SessionStartChannelsInput(inbounds=[form.model_dump(mode="json") for form in channels])
+        # Read before the start, so that a bad value raises before a Session exists.
+        strict = strict_sources.strict_sources()
+        deployment_name, start_agent_id = await self._resolve_start_target()
+        if self._patched_agent_settings is not None:
+            agent = (
+                self._patched_agent_settings
+                if agent is None
+                else wire.merge_patches(self._patched_agent_settings, agent)
+            )
+        sealed = await self._sealed_start(agent=agent, session_inputs=session_inputs, initial_turn=initial_turn)
+        agent, session_inputs, initial_turn = sealed.agent, sealed.session_inputs, sealed.initial_turn
         # One throttle budget for every create call below.
         throttle_deadline = asyncio.get_running_loop().time() + _OUTCOME_TIMEOUT_SECONDS
 
-        async def create(initial_turn: harness_session.InitialTurn | None) -> StartAgentSessionResponse:
-            return await _retry_throttled_start(
-                lambda: self._sessions.create_session(
+        async def send(initial_turn: harness_session.InitialTurn | None) -> StartAgentSessionResponse:
+            self._start_sent = True
+            try:
+                return await self._sessions.create_session(
                     agent_name=deployment_name,
+                    agent_id=start_agent_id,
                     agent=agent,
                     idempotency_key=idempotency_key,
                     session_inputs=dict(session_inputs) if session_inputs else None,
                     initial_turn=initial_turn,
-                ),
-                deadline=throttle_deadline,
-            )
+                    content_encrypted=sealed.content_encrypted,
+                    encrypted_session_inputs=sealed.encrypted_session_inputs,
+                    encrypted_additional_instructions=sealed.encrypted_additional_instructions,
+                    channels=start_channels,
+                )
+            except httpx.HTTPStatusError as error:
+                # A refusal, such as a 429 or a 422, created nothing; a 5xx may have.
+                if error.response.status_code < httpx.codes.INTERNAL_SERVER_ERROR:
+                    self._start_sent = False
+                raise
+
+        async def create(initial_turn: harness_session.InitialTurn | None) -> StartAgentSessionResponse:
+            return await _retry_throttled_start(lambda: send(initial_turn), deadline=throttle_deadline)
 
         try:
             started = await _create_with_initial_turn(create, initial_turn)
         except httpx.HTTPStatusError as error:
             if idempotency_key is not None and _is_idempotency_conflict(error):
                 raise harness_session.SessionIdempotencyConflictError(idempotency_key=idempotency_key) from error
+            if channels and (refused := _start_channels_refusal(error)) is not None:
+                raise refused from error
+            if (refusal := _encryption_refusal(error)) is not None:
+                raise refusal from error
+            if (unsupported := _agent_feature_unsupported(error)) is not None:
+                raise unsupported from error
+            if (closed := _agent_version_closed(error, start_agent_id)) is not None:
+                raise closed from error
             # A 400 is a start request the control plane refused as invalid, such as a
             # missing session input: the same mistake an in-process start raises as SdkError.
             if error.response.status_code != httpx.codes.BAD_REQUEST:
                 raise
             raise sdk_errors.SdkError(_detail_message(error, "The control plane refused the Session start")) from error
+        if sealed.content_encrypted and not started.agent_session.content_encrypted:
+            # A repeated start returns the Session its key first started, which may be plain. Left
+            # unbound, so nothing more goes to it in clear.
+            if idempotency_key is not None:
+                raise harness_session.SessionIdempotencyConflictError(idempotency_key=idempotency_key)
+            raise sdk_errors.SdkError(
+                f"This encrypted start returned the plain Session {started.agent_session.agent_session_id}: "
+                "the control plane did not start it encrypted"
+            )
         self._session_id = started.agent_session.agent_session_id
+        self._content_encrypted = started.agent_session.content_encrypted
+        self._initial_turn_id = started.initial_turn.id if started.initial_turn is not None else None
         # A repeated start returns the Session its key first started, which a raw client may have started in
         # the legacy task protocol.
         _require_session_v1(started.agent_session)
         self._session_v1_checked = True
-        if until_started and started.agent_session.status in _TERMINAL_PRODUCT_STATUSES:
+        if (until_started or strict) and started.agent_session.has_ended:
             # Only a repeated start returns a Session that has already ended.
             projection = await self._build_projection(started.agent_session)
             ended_turn = projection.turns.get(started.initial_turn.id) if started.initial_turn else None
             # A retry of a start whose message was refused raises, as that start did.
             _raise_if_message_refused(ended_turn)
-            return harness_session.SessionStartResponse(
-                state=projection.state(),
-                last_event_id=_last_event_id(projection),
-                initial_turn=ended_turn,
-            )
+            # So does a retry of a start whose worker refused one of its inbounds.
+            if (refused := _ended_start_refusal(started.agent_session)) is not None:
+                refused.add_note(_ended_start_note(self._session_id))
+                raise refused
+            # So does a retry of a start that the strict check cancelled, at once: without
+            # until_started, the wait below is for an idle Session, which an ended one never is.
+            if strict and (left_out := strict_sources.sources_left_out_error(projection.state())) is not None:
+                left_out.add_note(f"Session {self._session_id} has already ended.")
+                raise left_out
+            if until_started:
+                return harness_session.SessionStartResponse(
+                    state=projection.state(),
+                    last_event_id=_last_event_id(projection),
+                    initial_turn=ended_turn,
+                )
         turn_id: str | None = None
         description = "empty Session initialization"
         if started.initial_turn is not None:
@@ -505,11 +702,15 @@ class VibeAgentsSessionTransport(harness_session.SessionTransport):
         if turn_id is not None:
             turn = projection.turns.get(turn_id)
         _raise_if_message_refused(turn)
-        return harness_session.SessionStartResponse(
+        response = harness_session.SessionStartResponse(
             state=projection.state(),
             last_event_id=_last_event_id(projection),
             initial_turn=turn,
         )
+        # The worker publishes the open's notices before it reports the Session started, so they are
+        # in the projection here.
+        await strict_sources.raise_if_sources_left_out(response, self, strict=strict)
+        return response
 
     @public_iter_errors
     async def read_events(
@@ -592,7 +793,7 @@ class VibeAgentsSessionTransport(harness_session.SessionTransport):
                             lost_stream.stream_recovered()
                             reconnect_delay = _RETRY_INITIAL_SECONDS
                             repeated = projection.has_seen(observed.sequence)
-                            payload = projection.apply(observed)
+                            payload = projection.apply(await self._opened(observed))
                             cursor = projection.product_cursor
                             payloads = ([] if payload is None else [payload]) + projection.take_pending_events()
                             if not payloads:
@@ -631,14 +832,9 @@ class VibeAgentsSessionTransport(harness_session.SessionTransport):
                         break
 
                     product = await self._read_bound_session(session_id)
-                    product_is_terminal = product.status in {
-                        AgentSessionStatus.COMPLETED,
-                        AgentSessionStatus.FAILED,
-                        AgentSessionStatus.TERMINATED,
-                    }
                     if stream_error is None:
                         lost_stream.stream_recovered()
-                    elif not product_is_terminal:
+                    elif not product.has_ended:
                         raise stream_error
             except httpx.HTTPError as error:
                 if self._closed or not _is_transient_read_failure(error):
@@ -656,7 +852,7 @@ class VibeAgentsSessionTransport(harness_session.SessionTransport):
                 # for the client's read timeout.
                 raise lost_stream.lost_error(after_event_id=last_event_id) from error
 
-            if product_is_terminal:
+            if product.has_ended:
                 # v1 excludes session_terminated from the read contract on purpose, so no
                 # terminal event is coming. The product row is the signal: adopt it and let
                 # the loop condition end the stream, rather than time out waiting. Relay the
@@ -712,6 +908,8 @@ class VibeAgentsSessionTransport(harness_session.SessionTransport):
                         if frame == last:
                             continue
                         last = frame
+                        if (content_key := self._deployment.content_key) is not None:
+                            frame = await opened_callbacks_tree(frame, content_key)
                         yield frame
                     if self._closed:
                         return
@@ -733,7 +931,7 @@ class VibeAgentsSessionTransport(harness_session.SessionTransport):
                 if not attempt.expired():
                     raise
                 raise lost_stream.lost_error(after_event_id=None) from error
-            if product.status in _TERMINAL_PRODUCT_STATUSES:
+            if product.has_ended:
                 return
             await asyncio.sleep(reconnect_delay)
             reconnect_delay = min(reconnect_delay * 2, _RETRY_MAX_SECONDS)
@@ -850,7 +1048,8 @@ class VibeAgentsSessionTransport(harness_session.SessionTransport):
 
         def refusal(error: httpx.HTTPStatusError) -> Exception | None:
             refused = _send_message_refusal(error, idempotency_key=idempotency_key)
-            if isinstance(refused, harness_session.SessionTerminatedError):
+            # Context only names no Turn.
+            if isinstance(refused, harness_session.SessionTerminatedError) and params.message is not None:
                 self._refused_turn_ids.add(message_command_id(str(session_id), idempotency_key))
             return refused
 
@@ -865,6 +1064,7 @@ class VibeAgentsSessionTransport(harness_session.SessionTransport):
                     context_messages=params.context_messages,
                     message_entry_id=params.message_entry_id,
                     source=wire.AGENTS_SDK_COMMAND_SOURCE,
+                    output_type=params.output_type,
                 ),
                 classify=_refusing(refusal),
                 outcome_unknown=lambda: _unconfirmed(f"message {idempotency_key}", idempotency_key=idempotency_key),
@@ -877,6 +1077,65 @@ class VibeAgentsSessionTransport(harness_session.SessionTransport):
                 await self._require_session_v1()
             except httpx.HTTPError:
                 # The Session could not be read: the refusal is still the clearest error.
+                raise unsupported from None
+            raise
+
+    async def _write_instructions(
+        self,
+        method: str,
+        params: harness_session.InstructionsUpsertParams | harness_session.InstructionsDeleteParams,
+    ) -> None:
+        """Set or remove the instructions held under one key, as ``_send_message`` sends a message.
+
+        A 500, a 503, a 504, a gateway 502, a lost connection or a busy 429 is retried with the
+        same idempotency key until the outcome budget is spent: the Session replays its first
+        answer. A coded 422 ``instructions_rejected``, or a change too large for the Session,
+        raises ``SessionInstructionsRejectedError``; nothing was applied. There is no fallback on
+        ``/commands``.
+        """
+
+        session_id = self._require_session_id(params.session_id)
+        # One key for every attempt, so the Session deduplicates the retries.
+        idempotency_key = params.idempotency_key or uuid4().hex
+        key = params.key
+
+        if isinstance(params, harness_session.InstructionsUpsertParams):
+            # Sealed by `request` when the Session is encrypted.
+            content = params.content
+
+            async def attempt() -> object:
+                return await self._sessions.upsert_instructions(
+                    agent_session_id=session_id,
+                    key=key,
+                    content=content,
+                    idempotency_key=idempotency_key,
+                    source=wire.AGENTS_SDK_COMMAND_SOURCE,
+                )
+        else:
+
+            async def attempt() -> object:
+                return await self._sessions.delete_instructions(
+                    agent_session_id=session_id,
+                    key=key,
+                    idempotency_key=idempotency_key,
+                    source=wire.AGENTS_SDK_COMMAND_SOURCE,
+                )
+
+        try:
+            await _retry_within_budget(
+                attempt,
+                classify=_refusing(
+                    lambda error: instructions_refusal(error, method=method, idempotency_key=idempotency_key)
+                ),
+                outcome_unknown=lambda: _unconfirmed(
+                    f"the instructions under {key!r}", idempotency_key=idempotency_key
+                ),
+            )
+        except RemoteSessionProcedureUnsupportedError as unsupported:
+            # The control plane refuses the procedure on a legacy Session with a 501: name that cause.
+            try:
+                await self._require_session_v1()
+            except httpx.HTTPError:
                 raise unsupported from None
             raise
 
@@ -916,7 +1175,7 @@ class VibeAgentsSessionTransport(harness_session.SessionTransport):
 
         def outcome_unknown(running_turn_id: str | None = None) -> OutcomeUnknownError:
             confirm = (
-                f"Vibe Agents did not confirm the start of Turn {command_id} "
+                f"The Agents API did not confirm the start of Turn {command_id} "
                 f"within {_OUTCOME_TIMEOUT_SECONDS:g} seconds"
             )
             # An older agent refuses a start while a Turn runs without reporting it, and keeps
@@ -954,7 +1213,10 @@ class VibeAgentsSessionTransport(harness_session.SessionTransport):
             session_id,
             "turn/start",
             procedure_api.TurnStartRequest(
-                message=params.message, idempotency_key=idempotency_anchor, source=wire.AGENTS_SDK_COMMAND_SOURCE
+                message=params.message,
+                idempotency_key=idempotency_anchor,
+                source=wire.AGENTS_SDK_COMMAND_SOURCE,
+                output_type=params.output_type,
             ),
             harness_session.TurnStartResponse,
             refusal=refusal,
@@ -972,6 +1234,7 @@ class VibeAgentsSessionTransport(harness_session.SessionTransport):
                 source=wire.AGENTS_SDK_COMMAND_SOURCE,
                 message=_build_message_input(params.message),
                 command_id=command_id,
+                output_type=params.output_type,
             )
 
         await _retry_within_budget(
@@ -997,7 +1260,6 @@ class VibeAgentsSessionTransport(harness_session.SessionTransport):
         params: harness_session.TurnSteerParams,
     ) -> harness_session.TurnSteerResponse:
         session_id = self._require_session_id(params.session_id)
-        _refuse_context_messages("app_server/session/turn/steer", params.context_messages)
         idempotency_anchor = params.idempotency_key or params.message_entry_id or uuid4().hex
         command_id = sdk_command_id("steer", idempotency_anchor)
         # The route, the fallback submit and the wait for its outcome share one outcome budget.
@@ -1007,6 +1269,7 @@ class VibeAgentsSessionTransport(harness_session.SessionTransport):
             "turn/steer",
             procedure_api.TurnSteerRequest(
                 message=params.message,
+                context_messages=params.context_messages,
                 idempotency_key=idempotency_anchor,
                 expected_turn_id=params.expected_turn_id,
                 source=wire.AGENTS_SDK_COMMAND_SOURCE,
@@ -1018,6 +1281,9 @@ class VibeAgentsSessionTransport(harness_session.SessionTransport):
         )
         if routed is not None:
             return _with_route_cursor(routed, session_id)
+        if params.message is None or params.context_messages:
+            # Only the route carries context messages; /commands would drop them.
+            raise _context_messages_unsupported("app_server/session/turn/steer")
         # FIXME: delete once MAIS 2026.11 is released
         await self._require_session_v1()
         try:
@@ -1135,7 +1401,7 @@ class VibeAgentsSessionTransport(harness_session.SessionTransport):
             session_id = UUID(params.session_id)
         except ValueError as error:
             raise sdk_errors.SdkError(f"Remote Session id must be a UUID: {params.session_id!r}") from error
-        callback_id = _parse_remote_callback_id(params.result.callback_id)
+        callback_id = parse_callback_id(params.result.callback_id)
         loop = asyncio.get_running_loop()
         # The route, the fallback submit and the wait for its acknowledgement share one outcome budget.
         deadline = loop.time() + _OUTCOME_TIMEOUT_SECONDS
@@ -1160,6 +1426,10 @@ class VibeAgentsSessionTransport(harness_session.SessionTransport):
                 return harness_session.CallbackResultResponse(last_event_id=_empty_cursor(session_id))
             return _with_route_cursor(routed, session_id)
         # FIXME: delete once MAIS 2026.11 is released
+        if isinstance(params.result, harness_session.EncryptedCallbackResult):
+            # `/callbacks` reads the plain answer. Every Agents API that runs encrypted Sessions
+            # serves `callback/result`, so this one runs none.
+            raise sdk_errors.SdkError("This Agents API cannot take a sealed callback answer: upgrade the Agents API")
         # A subagent's Session has its root's protocol, so checking the bound Session covers it.
         await self._require_session_v1()
         await self._submit_callback_result(
@@ -1316,6 +1586,33 @@ class VibeAgentsSessionTransport(harness_session.SessionTransport):
             self._deployment.unserved_routes.add((session_id, route))
             return None
 
+    async def _resolve_start_target(self) -> tuple[str | None, UUID | None]:
+        """What a start names: the agent name, or the agent version's ID for a handle loaded by ID.
+
+        A non-default version always starts by its ID: its name resolves to another version. A default version starts
+        by its ID when the control plane lists ``non_default_agents``; an older one keeps one open version per name, so
+        a start by name reaches the same version there.
+        """
+        name = await self._resolve_deployment_name()
+        if self._resolved_agent_id is None:
+            return name, None
+        if self._starts_non_default or await self._controller_lists(ControllerFeature.NON_DEFAULT_AGENTS):
+            return None, self._resolved_agent_id
+        return name, None
+
+    async def _controller_lists(self, feature: ControllerFeature) -> bool:
+        """Whether the control plane lists ``feature``, shared by the handle and its copies.
+
+        Only a listed feature is kept: a control plane that does not list it yet is asked again at the next check, so
+        a rollout is seen without a restart. A control plane older than ``GET /controller`` (None) lists none.
+        """
+        listed = self._deployment.listed_controller_features
+        if feature not in listed:
+            info = await self._sessions.get_controller_info()
+            if info is not None:
+                listed.update(info.features)
+        return feature in listed
+
     async def _resolve_deployment_name(self) -> str:
         if self._resolved_deployment_name is not None:
             return self._resolved_deployment_name
@@ -1332,6 +1629,15 @@ class VibeAgentsSessionTransport(harness_session.SessionTransport):
                     f"Agent Deployment {deployment_id} no longer exists; it may have been shut down"
                 ) from error
             raise
+        if product.base_agent_id is not None:
+            self._patched_agent_settings = _patched_agent_settings(deployment_id, product.settings_patch or {})
+        # A patch of a default version starts by its name, with its patch, so it follows the base's redeploys. A patch
+        # of a non-default version starts by its base's ID: the name resolves to another version.
+        if product.base_agent_id is None:
+            self._resolved_agent_id = deployment_id
+        elif not product.is_default:
+            self._resolved_agent_id = product.base_agent_id
+        self._starts_non_default = not product.is_default
         self._resolved_deployment_name = product.agent_name
         return product.agent_name
 
@@ -1364,18 +1670,27 @@ class VibeAgentsSessionTransport(harness_session.SessionTransport):
         return self._read_projection
 
     async def _read_bound_session(self, session_id: UUID) -> AgentSessionResponse:
-        """Read the row of the Session this transport is bound to.
+        """Read the row of the Session this transport is bound to, and remember whether it is encrypted.
 
         Binding never checked that the Session exists, so a 404 here means the control plane does
         not know it.
         """
 
         try:
-            return await self._sessions.get_session(agent_session_id=session_id)
+            product = await self._sessions.get_session(agent_session_id=session_id)
         except httpx.HTTPStatusError as error:
             if error.response.status_code != httpx.codes.NOT_FOUND:
                 raise
             raise sdk_errors.SessionNotFoundError(str(session_id), _detail_message(error, "")) from error
+        if self._deployment.content_key is not None and not product.content_encrypted:
+            # A client with the key talks only to encrypted Sessions, so nothing it sends goes out in clear.
+            # The same error as the Agents API's refusal of this mistake.
+            raise harness_session.SessionEncryptionMismatchError(
+                f"The Session {session_id} is not encrypted: a client with an encryption key takes only "
+                "encrypted Sessions"
+            )
+        self._content_encrypted = product.content_encrypted
+        return product
 
     async def _build_projection(
         self,
@@ -1458,7 +1773,7 @@ class VibeAgentsSessionTransport(harness_session.SessionTransport):
             for observed in page.events:
                 if observed.sequence == stop_before:
                     return observed_new_event
-                payload = projection.apply(observed)
+                payload = projection.apply(await self._opened(observed))
                 pending = projection.take_pending_events()
                 if observed.sequence == capture_sequence and captured_payloads is not None:
                     if payload is not None:
@@ -1509,7 +1824,7 @@ class VibeAgentsSessionTransport(harness_session.SessionTransport):
         )
         turn = _v1_started_turn(started, command_id)
         if turn is None:
-            raise OutcomeUnknownError(f"Vibe Agents accepted command {command_id} but reported no Turn")
+            raise OutcomeUnknownError(f"The Agents API accepted command {command_id} but reported no Turn")
         return harness_session.TurnStartResponse(turn=turn, last_event_id=_last_event_id(started))
 
     async def _require_session_v1(self) -> None:
@@ -1569,7 +1884,7 @@ class VibeAgentsSessionTransport(harness_session.SessionTransport):
                 return projection
             if loop.time() >= deadline:
                 raise OutcomeUnknownError(
-                    f"Vibe Agents did not retain {description} within {timeout_seconds:g} seconds"
+                    f"The Agents API did not retain {description} within {timeout_seconds:g} seconds"
                 )
             await asyncio.sleep(poll_interval)
             try:
@@ -1597,15 +1912,18 @@ class VibeAgentsSessionTransport(harness_session.SessionTransport):
         ever being ready. Raise the failure the control plane kept, instead of polling until the timeout.
         """
         product = await self._read_bound_session(session_id)
-        if product.status not in _TERMINAL_PRODUCT_STATUSES:
+        if not product.has_ended:
             return
         # A single-turn Session can end just after its Turn ends. Read the events again: the Session
         # published them all before its status changed.
         await self._advance_projection(projection)
         if predicate(projection):
             return
+        if (refused := _ended_start_refusal(product)) is not None:
+            refused.add_note(_ended_start_note(session_id))
+            raise refused
         raise RemoteSessionStartFailedError(
-            f"Session {session_id} ended before it was ready ({product.status.value}): "
+            f"Session {session_id} ended before it was ready ({product.status_text}): "
             f"{product.error or 'no failure was retained'}"
         )
 
@@ -1649,25 +1967,103 @@ async def _create_remote_session(
         await client.adopt_session_snapshot(response.state, response.last_event_id)
     except BaseException as setup_error:
         if initial_turn is not None:
-            _note_initial_turn_goes_on(setup_error, transport._session_id)
+            _note_left_start(setup_error, transport, idempotency_key, call="agent.create_session")
         await _close_client_after_setup_failure(client, setup_error)
         raise
     return client
 
 
-def _note_initial_turn_goes_on(start_error: BaseException, session_id: UUID | str | None) -> None:
-    """Name the Session a start with an initial Turn stopped waiting for, when that Session goes on."""
-
-    session_went_on = not isinstance(
-        start_error,
-        RemoteSessionStartFailedError | SessionStartupTimeoutError | harness_session.SessionMessageRejectedError,
+def left_wait_note(session_id: str, turn_id: str) -> str:
+    """The note on a cancel of a wait on a started turn: the turn's state, and how to stop it."""
+    return (
+        f"Turn {turn_id} of session {session_id} already started; cancelling this call does not stop it. "
+        f"To stop it: await agent.session({session_id!r}).turn({turn_id!r}).interrupt()"
     )
-    if session_id is not None and session_went_on:
-        # As agent.run() does for a Turn it stops waiting for: the Session goes on, so say which one.
-        start_error.add_note(
-            f"Session {session_id} is still starting with its initial Turn: the start stopped waiting for it. "
-            "To stop it, cancel that Session."
+
+
+def left_session_note(session_id: str, cause: str = "cancelling this call") -> str:
+    """The note on an error that ended a call on a created session before its turn was known, and how to end it.
+
+    ``cause`` names what ended the call, such as ``"this error"``.
+    """
+    return (
+        f"Session {session_id} created; {cause} does not end it. To end it: "
+        f"await agent.session({session_id!r}).cancel(). That call can raise OutcomeUnknownError if the cancel "
+        "is not confirmed in time."
+    )
+
+
+def _left_starting_note(session_id: str, turn_id: str, cause: str) -> str:
+    """The note on an error that ended ``agent.run`` after the start answer, before its first turn was seen.
+
+    The answer means the session is stored with a running execution and its first turn accepted: a worker starts
+    them. An interrupt waits while the session starts, so the SDK can raise ``OutcomeUnknownError`` once its
+    budget is spent; the interrupt names the turn, so sending it again is safe. ``cause`` names what ended the
+    call, such as ``"this error"``.
+    """
+    return (
+        f"Session {session_id} created, first turn {turn_id} accepted; {cause} does not stop them. "
+        f"To stop the turn: await agent.session({session_id!r}).turn({turn_id!r}).interrupt(). While the session "
+        f"is starting, that call can raise OutcomeUnknownError after {_OUTCOME_TIMEOUT_SECONDS:g} s; calling it "
+        "again is safe."
+    )
+
+
+def _left_sent_start_note(call: str, idempotency_key: str | None) -> str:
+    """The note on a cancel of ``call``, such as ``"agent.run"``, once its start request was sent and before the answer.
+
+    The control plane completes a request whose client disconnected, so the session may still be starting.
+    """
+    return left_start_note(call, "the session may still be starting", "that session's", idempotency_key)
+
+
+def left_start_note(call: str, state: str, result: str, idempotency_key: str | None) -> str:
+    """The note on a cancel of ``call`` once its start request was sent and before the answer: what a retry does.
+
+    ``state`` says what may exist, such as ``"the session may have started"``, and ``result`` whose result a retry
+    with the same key returns, such as ``"that session's"``.
+    """
+    if idempotency_key is not None:
+        return (
+            f"Ambiguous state: {state}. Calling {call} again with the same idempotency_key={idempotency_key!r} "
+            f"returns {result} result instead of starting a second one."
         )
+    return (
+        f"Ambiguous state: {state}. Calling {call} again starts another one. Pass idempotency_key= to make a "
+        "retry return the first one."
+    )
+
+
+def _note_left_start(
+    error: BaseException, transport: VibeAgentsSessionTransport, idempotency_key: str | None, *, call: str
+) -> None:
+    """Add the one note for where the start of ``call``, such as ``"agent.run"``, was when ``error`` left it.
+
+    Before the start request was sent, nothing started: no note. Once it was sent and before its answer, the
+    state is ambiguous: what a retry does. Once the answer named the session: how to stop it.
+    """
+    left = isinstance(error, asyncio.CancelledError | KeyboardInterrupt)
+    session_id = transport._session_id
+    if session_id is None:
+        if left and transport._start_sent:
+            error.add_note(_left_sent_start_note(call, idempotency_key))
+        return
+    # These errors say the session did not go on.
+    if isinstance(
+        error,
+        RemoteSessionStartFailedError
+        | SessionStartupTimeoutError
+        | harness_session.SessionMessageRejectedError
+        | strict_sources.SourcesLeftOutError,
+    ):
+        return
+    turn_id = transport._initial_turn_id
+    cause = "cancelling this call" if left else "this error"
+    error.add_note(
+        _left_starting_note(str(session_id), turn_id, cause)
+        if turn_id is not None
+        else left_session_note(str(session_id), cause)
+    )
 
 
 def _raise_if_message_refused(turn: harness_session.TurnState | None) -> None:
@@ -1694,12 +2090,16 @@ async def _start_remote_run(
     agent: wire.SessionAgentCustomization | None = None,
     session_inputs: Mapping[str, JsonValue] | None = None,
     initial_turn: harness_session.InitialTurn | None = None,
+    for_run: bool = False,
+    channels: Sequence[ClassInbound] = (),
 ) -> tuple[str, str | None]:
     """Start a Session, with ``initial_turn`` as its first Turn when given, in one request.
 
     Waits only while the Session is starting, attaches no client, and returns the Session's ID and
     its initial Turn's ID. The Turn's ID is ``None`` when the control plane or the Agent predates
-    ``initial_turn``: the Session then starts idle.
+    ``initial_turn``: the Session then starts idle. ``for_run`` says that ``agent.run`` starts it, so
+    that a cancel or an error notes what the run left on the server. ``channels`` are the Session's own
+    inbounds from its start.
     """
 
     transport = VibeAgentsSessionTransport(deployment)
@@ -1712,22 +2112,31 @@ async def _start_remote_run(
             timeout_seconds=SessionClientSettings().session_startup_timeout_seconds,
             until_started=True,
             initial_turn=initial_turn,
+            channels=channels,
         )
     except BaseException as start_error:
-        if initial_turn is not None:
-            _note_initial_turn_goes_on(start_error, transport._session_id)
+        if for_run:
+            _note_left_start(start_error, transport, idempotency_key, call="agent.run")
         try:
             await transport.close()
         except BaseException as cleanup_error:
             start_error.add_note(f"Remote Session cleanup failed: {cleanup_error!r}")
         raise
     session_id = str(transport._require_session_id())
+    turn_id = started.initial_turn.id if started.initial_turn is not None else None
     try:
         await transport.close()
+    except (asyncio.CancelledError, KeyboardInterrupt) as error:
+        if for_run:
+            # The session is ready: the same note as a cancel right after this call.
+            error.add_note(
+                left_wait_note(session_id, turn_id) if turn_id is not None else left_session_note(session_id)
+            )
+        raise
     except Exception:
         # The Session started: losing its ID to a cleanup failure would orphan it.
         logger.warning("remote_session_start_cleanup_failed", session_id=session_id, exc_info=True)
-    return session_id, started.initial_turn.id if started.initial_turn is not None else None
+    return session_id, turn_id
 
 
 def _parse_remote_session_id(session_id: str) -> UUID:
@@ -1737,13 +2146,6 @@ def _parse_remote_session_id(session_id: str) -> UUID:
         raise sdk_errors.SdkError(f"Remote Session id must be a UUID: {session_id!r}") from error
 
 
-def _parse_remote_callback_id(callback_id: str) -> UUID:
-    try:
-        return UUID(callback_id)
-    except ValueError as error:
-        raise sdk_errors.SdkError(f"Remote callback id must be a UUID: {callback_id!r}") from error
-
-
 def _bind_remote_session(deployment: RemoteAgentDeployment, session_id: str) -> VibeAgentsSessionTransport:
     """Return a transport to a remote Session by its ID, without asking the control plane.
 
@@ -1751,6 +2153,63 @@ def _bind_remote_session(deployment: RemoteAgentDeployment, session_id: str) -> 
     ``SessionNotFoundError``.
     """
     return VibeAgentsSessionTransport(deployment, session_id=_parse_remote_session_id(session_id))
+
+
+class DeploymentFileUploader(FileUploader):
+    """The uploader of every Session handle on ``deployment``. Getting one sends no request.
+
+    An upload belongs to its caller, not to a Session, so it ignores the Session it is called for:
+    each call is one ``upload_file``.
+    """
+
+    def __init__(self, deployment: RemoteAgentDeployment) -> None:
+        self._deployment = deployment
+
+    async def __call__(
+        self,
+        session_id: str,
+        source: str | Path | bytes | AsyncIterator[bytes],
+        *,
+        name: str | None,
+        media_type: str | None,
+    ) -> harness_session.ResourceLinkContentBlock:
+        del session_id
+        return await upload_file(self._deployment, source, name=name, media_type=media_type)
+
+
+async def upload_file(
+    deployment: RemoteAgentDeployment,
+    source: str | Path | bytes | AsyncIterator[bytes],
+    *,
+    name: str | None = None,
+    media_type: str | None = None,
+) -> harness_session.ResourceLinkContentBlock:
+    """Upload one file as the deployment's caller, through a control-plane client opened for this upload alone.
+
+    The client borrows the deployment's connection pool when it has one. The upload needs no Session:
+    a message that sends its link attaches it to that message's Session.
+
+    Raises:
+        SdkError: The deployment has the key of encrypted Sessions: the Agents API would store the
+            file in clear. Embed its content in the message, which is sealed.
+    """
+    if deployment.content_key is not None:
+        raise sdk_errors.SdkError(
+            "Encrypted sessions take no file uploads: the file would be stored in clear. "
+            "Embed its content in the message, which is encrypted"
+        )
+    pool = deployment.pool
+    sessions = _sessions_client(deployment, None, pool() if pool is not None else None, pool)
+    try:
+        uploaded = await upload_remote_file(sessions, source, name=name, media_type=media_type)
+    except BaseException as upload_error:
+        try:
+            await sessions.aclose()
+        except BaseException as cleanup_error:
+            upload_error.add_note(f"Remote Session cleanup failed: {cleanup_error!r}")
+        raise
+    await sessions.aclose()
+    return uploaded
 
 
 def _client_urls(server_url: str | None, agents_url: str | None) -> tuple[str, str]:
@@ -1763,13 +2222,11 @@ def _client_urls(server_url: str | None, agents_url: str | None) -> tuple[str, s
     for name, url in (("server_url", server_url), ("agents_url", agents_url)):
         if url is not None and (not isinstance(url, str) or not url.strip()):
             raise sdk_errors.SdkError(f"{name} must be a URL string or None, got {url!r}")
-    root = (server_url or mistral_api_url() or SERVERS[SERVER_GLOBAL]).strip().rstrip("/")
+    root = (server_url or mistral_api_root()).strip().rstrip("/")
     if agents_url is None:
-        settings = ControlPlaneSettings()
-        if server_url is None and "deploy_control_plane_url" in settings.model_fields_set:
-            agents_url = settings.deploy_control_plane_url
-        else:
-            agents_url = f"{root}/v2/agents"
+        # Without server_url, the setting's own default is root + /v2/agents, so the client and the
+        # CLI resolve the same control plane.
+        agents_url = ControlPlaneSettings().deploy_control_plane_url if server_url is None else f"{root}/v2/agents"
     return root, agents_url.strip().rstrip("/")
 
 
@@ -1955,11 +2412,15 @@ def _build_info_response() -> harness_session.InfoResponse:
 
 def _refuse_context_messages(method: str, context_messages: Sequence[harness_session.ContextMessage]) -> None:
     if context_messages:
-        raise RemoteSessionProcedureUnsupportedError(
-            method=method,
-            backend="vibe_agents",
-            reason="no control-plane route takes this procedure, and /commands cannot carry context messages",
-        )
+        raise _context_messages_unsupported(method)
+
+
+def _context_messages_unsupported(method: str) -> "RemoteSessionProcedureUnsupportedError":
+    return RemoteSessionProcedureUnsupportedError(
+        method=method,
+        backend="vibe_agents",
+        reason="no control-plane route takes this procedure, and /commands cannot carry context messages",
+    )
 
 
 # FIXME: delete once MAIS 2026.11 is released
@@ -1979,7 +2440,7 @@ def _subagent_session(child: AgentSessionResponse) -> harness_session.SubagentSe
         raise RemoteSessionProcedureUnsupportedError(
             method="app_server/subagents/list",
             backend="vibe_agents",
-            reason="the Vibe Agents server does not report child agent paths",
+            reason="the Agents API does not report child agent paths",
         )
     return harness_session.SubagentSession(
         session=build_session_from_product(child),
@@ -2149,6 +2610,7 @@ def _turn_conflict(error: httpx.HTTPStatusError) -> RemoteSessionTurnConflictErr
 
 def _turn_steer_refusal(error: httpx.HTTPStatusError, *, idempotency_key: str) -> Exception | None:
     # A steer carries a key, so a 409 for a key reused with another message is not a stale Turn.
+    # TODO(remove when no workflow on a pre-0049 build remains): the 409 below.
     if _is_idempotency_conflict(error):
         return harness_session.SessionIdempotencyConflictError(idempotency_key=idempotency_key)
     conflict = _turn_conflict(error)
@@ -2159,7 +2621,7 @@ def _turn_steer_refusal(error: httpx.HTTPStatusError, *, idempotency_key: str) -
 
 def _unconfirmed(what: str, *, idempotency_key: str | None = None) -> OutcomeUnknownError:
     return OutcomeUnknownError(
-        f"Vibe Agents did not confirm {what} within {_OUTCOME_TIMEOUT_SECONDS:g} seconds",
+        f"The Agents API did not confirm {what} within {_OUTCOME_TIMEOUT_SECONDS:g} seconds",
         idempotency_key=idempotency_key,
     )
 
@@ -2181,14 +2643,23 @@ def _with_route_cursor[ResponseT: _RouteCursorResponse](response: ResponseT, ses
 def _is_retryable_busy(error: httpx.HTTPStatusError) -> bool:
     """Whether a 429 applied nothing and should clear shortly: a busy code, or no code at all.
 
-    The quota 429 is only on a Session start, which ``_retry_throttled_start`` retries by its
-    ``Retry-After`` alone.
+    A quota 429 is not: on a Session start ``_retry_throttled_start`` handles it by its ``Retry-After``
+    alone, and on a message it carries a code in ``_QUOTA_LIMIT_CODES``.
     """
 
     if error.response.status_code != httpx.codes.TOO_MANY_REQUESTS:
         return False
     detail = _response_detail(error)
     return not isinstance(detail, dict) or detail.get("code") in _RETRYABLE_BUSY_CODES
+
+
+def _is_quota_limit(error: httpx.HTTPStatusError) -> bool:
+    """Whether a 429 is the session quota's, which reaches the caller as a ``RateLimitError``."""
+
+    if error.response.status_code != httpx.codes.TOO_MANY_REQUESTS:
+        return False
+    detail = _response_detail(error)
+    return isinstance(detail, dict) and detail.get("code") in _QUOTA_LIMIT_CODES
 
 
 def _detail_message(error: httpx.HTTPStatusError, default: str) -> str:
@@ -2201,6 +2672,8 @@ def _detail_message(error: httpx.HTTPStatusError, default: str) -> str:
 
 
 def _send_message_outcome_unknown(error: httpx.HTTPStatusError) -> bool:
+    if _upload_admission_refusal(error) is not None:
+        return False
     status_code = error.response.status_code
     if status_code in _SEND_MESSAGE_UNKNOWN_OUTCOME_STATUSES:
         return True
@@ -2209,10 +2682,163 @@ def _send_message_outcome_unknown(error: httpx.HTTPStatusError) -> bool:
     return status_code == httpx.codes.BAD_GATEWAY and _response_detail(error) is None
 
 
+def _encryption_refusal(
+    error: httpx.HTTPStatusError,
+) -> harness_session.SessionEncryptionMismatchError | harness_transport.SessionEncryptionRequiredError | None:
+    """Type content refused for its encryption, or return None.
+
+    Producer: controller api/session_commands.py, a 422 coded ``encryption_mismatch`` or
+    ``encryption_required`` on every route that takes content.
+    """
+
+    detail = _response_detail(error)
+    if error.response.status_code != httpx.codes.UNPROCESSABLE_ENTITY or not isinstance(detail, dict):
+        return None
+    code = detail.get("code")
+    if code == harness_session.SessionEncryptionMismatchError.code:
+        return harness_session.SessionEncryptionMismatchError(
+            _detail_message(error, "The request is not in the encryption form of its Session")
+        )
+    if code == harness_transport.SessionEncryptionRequiredError.code:
+        return harness_transport.SessionEncryptionRequiredError(
+            _detail_message(error, "The Agents API takes content only in encrypted sessions")
+        )
+    return None
+
+
+def _start_channels_refusal(error: httpx.HTTPStatusError) -> ChannelError | None:
+    """Type a start refused for its inbounds, or return None.
+
+    Producers: the controller's start route, a 422 coded ``inbound_refused`` with the refusal. A control plane that
+    does not know ``channels`` refuses it as a must-understand setting. A control plane that knows the field but does
+    not run it yet (its ``refuse_until_applied``) answers a ``value_error`` at exactly ``body.channels.inbounds``:
+    ``unsupported`` too, with the server's text, but only when that is the 422's one problem. Any other validation
+    error, such as a later check of one inbound, stays the HTTP error with all its problems.
+    """
+
+    if error.response.status_code != httpx.codes.UNPROCESSABLE_ENTITY:
+        return None
+    detail = _response_detail(error)
+    if isinstance(detail, dict):
+        if detail.get("code") != "inbound_refused":
+            return None
+        try:
+            refusal = ChannelRefusal.model_validate(detail.get("refusal"))
+        except ValidationError:
+            return None
+        return _channel_error(refusal, InboundError)
+    if (unknown := must_understand_refusal(error.response)) is not None:
+        if any(path == "channels" or path.startswith("channels.") for path in unknown.paths):
+            return InboundError(ChannelErrorCode.UNSUPPORTED)
+        return None
+    # TODO: drop once no control plane refuses every inbound of a start.
+    if (
+        isinstance(detail, list)
+        and detail
+        and all(
+            isinstance(item, dict)
+            and item.get("type") == "value_error"
+            and item.get("loc") == ["body", "channels", "inbounds"]
+            for item in detail
+        )
+    ):
+        said = "; ".join(str(item.get("msg")) for item in detail if item.get("msg"))
+        unsupported = str(InboundError(ChannelErrorCode.UNSUPPORTED))
+        return InboundError(
+            ChannelErrorCode.UNSUPPORTED, f"{unsupported} The control plane said: {said}" if said else unsupported
+        )
+    return None
+
+
+def _ended_start_refusal(product: AgentSessionResponse) -> ChannelError | None:
+    """The refusal of a Session that ended because its worker refused an inbound its start gave, or None.
+
+    Producer: the worker ends the Session with the failure code ``channel_refused`` and the refusal as its output's
+    ``start_refusal``, which the controller keeps in ``terminal_output``. None when either is missing, as from an
+    older controller.
+    """
+
+    output = product.terminal_output or {}
+    if output.get("failure_code") != wire.SessionStartFailureCode.CHANNEL_REFUSED.value:
+        return None
+    value = output.get("value")
+    refusal = value.get("start_refusal") if isinstance(value, dict) else None
+    if refusal is None:
+        return None
+    try:
+        return _channel_error(ChannelRefusal.model_validate(refusal), InboundError)
+    except ValidationError:
+        return None
+
+
+def _ended_start_note(session_id: UUID) -> str:
+    """The note on the refusal of a Session that ended for its inbounds: a start with its key raises it again."""
+    return f"Session {session_id} ended: start again with another idempotency_key."
+
+
+def _agent_version_closed(
+    error: httpx.HTTPStatusError, agent_id: UUID | None
+) -> RemoteAgentDeploymentNotFoundError | None:
+    """Type a start by ID on a version that is shut down, or return None.
+
+    Producer: controller api/routes/sessions.py, a 409 coded ``agent_closed``.
+    """
+
+    detail = _response_detail(error)
+    if error.response.status_code != httpx.codes.CONFLICT or not isinstance(detail, dict):
+        return None
+    if detail.get("code") != "agent_closed":
+        return None
+    return RemoteAgentDeploymentNotFoundError(
+        f"Agent version {agent_id} is shut down: load the agent by name, or another version by its ID"
+    )
+
+
+def _agent_feature_unsupported(error: httpx.HTTPStatusError) -> sdk_errors.UnsupportedAgentFeatureError | None:
+    """Type a start the agent's worker cannot run, such as an encrypted one, or return None.
+
+    Producer: controller api/routes/sessions.py, a 422 coded ``agent_feature_unsupported`` with the feature.
+    """
+
+    detail = _response_detail(error)
+    if error.response.status_code != httpx.codes.UNPROCESSABLE_ENTITY or not isinstance(detail, dict):
+        return None
+    feature = detail.get("feature")
+    if detail.get("code") != "agent_feature_unsupported" or not isinstance(feature, str):
+        return None
+    return sdk_errors.UnsupportedAgentFeatureError(
+        feature, _detail_message(error, "The agent's worker does not run this feature")
+    )
+
+
+def _upload_admission_refusal(error: httpx.HTTPStatusError) -> Exception | None:
+    """Type an upload refusal at message admission, which applied nothing, or return None."""
+
+    detail = _response_detail(error)
+    if not isinstance(detail, dict) or not isinstance(detail.get("code"), str):
+        return None
+    # Producer: controller uploads/attachments.py, before Workflow dispatch: storage cannot check a
+    # linked upload now. Retrying the unchanged message later can succeed.
+    if error.response.status_code == httpx.codes.SERVICE_UNAVAILABLE and detail["code"] == "upload_storage_unavailable":
+        return _session_busy(error)
+    # Producer: controller api/session_commands.py::command_http_exception serializes a coded
+    # SessionMessageRejectedError as its SessionMessageRejection, the only coded 422 of the
+    # message routes: any coded 422 is a refusal that committed nothing.
+    if error.response.status_code != httpx.codes.UNPROCESSABLE_ENTITY:
+        return None
+    try:
+        rejection = harness_session.SessionMessageRejection.model_validate(detail)
+    except ValidationError:
+        # A malformed payload is dropped, as the socket client drops it: it is still a refusal.
+        return harness_session.SessionMessageRejectedError(_detail_message(error, "The Session rejected the message"))
+    return harness_session.SessionMessageRejectedError.from_rejection(rejection)
+
+
 def _refusal_detail(error: httpx.HTTPStatusError) -> str | None:
     """The ``detail`` of the control plane's own 422 refusal of a command's content, or None.
 
-    That refusal's ``detail`` is a string. Request validation answers a list, which is a caller bug.
+    That refusal's ``detail`` is a string, or a coded object for a refused Turn format (see
+    ``_message_rejection``). Request validation answers a list, which is a caller bug.
     """
 
     detail = _response_detail(error)
@@ -2221,9 +2847,13 @@ def _refusal_detail(error: httpx.HTTPStatusError) -> str | None:
     return detail
 
 
-def _message_rejection(error: httpx.HTTPStatusError) -> harness_session.SessionMessageRejectedError | None:
+def _message_rejection(error: httpx.HTTPStatusError) -> Exception | None:
     """Type the control plane's own refusal of a rejected or too large message, or return None."""
 
+    if (refusal := _encryption_refusal(error)) is not None:
+        return refusal
+    if (upload_error := _upload_admission_refusal(error)) is not None:
+        return upload_error
     detail = _refusal_detail(error)
     if detail is None:
         return None
@@ -2234,11 +2864,14 @@ def _send_message_refusal(error: httpx.HTTPStatusError, *, idempotency_key: str)
     """Return the typed Session error for a ``send_message`` refusal, or None for any other status.
 
     A 409 is typed only when it carries a ``detail.code`` this SDK knows; any other 409 stays
-    an HTTP error rather than reading as a refusal of this message.
+    an HTTP error rather than reading as a refusal of this message. The session quota's 429 stays
+    an HTTP error too, so the caller gets a ``RateLimitError``.
     """
 
     detail = _response_detail(error)
     status_code = error.response.status_code
+    if _is_quota_limit(error):
+        return None
     if status_code == httpx.codes.TOO_MANY_REQUESTS:
         # Applied nothing, but the code says waiting does not clear it.
         return _session_busy(error)
@@ -2259,6 +2892,53 @@ def _send_message_refusal(error: httpx.HTTPStatusError, *, idempotency_key: str)
             backend="vibe_agents",
             reason="the control plane predates send_message; upgrade it",
         )
+    # TODO(remove when no workflow on a pre-0049 build remains): only an older worker answers this 409.
+    if _is_idempotency_conflict(error):
+        return harness_session.SessionIdempotencyConflictError(idempotency_key=idempotency_key)
+    return None
+
+
+def instructions_refusal(error: httpx.HTTPStatusError, *, method: str, idempotency_key: str) -> Exception | None:
+    """Return the typed Session error for an instructions change the control plane refused, or None.
+
+    Producer: controller api/session_commands.py::command_http_exception. A 422 coded
+    ``instructions_rejected`` is the Session's refusal, in its words; a 422 string is a change too
+    large for the Session. Both applied nothing. A 422 coded ``instructions_unsupported`` is an agent
+    on an Agents SDK older than instructions, refused before anything was sent. A 410 or a child
+    Session's 403 is typed by ``command_refusal``. A 409 ``idempotency_conflict`` comes only from a
+    worker on Harness 0.1.25, which compared a reused key's change.
+    """
+
+    detail = _response_detail(error)
+    status_code = error.response.status_code
+    if status_code == httpx.codes.TOO_MANY_REQUESTS:
+        return _session_busy(error)
+    if status_code == httpx.codes.UNPROCESSABLE_ENTITY:
+        # The agent runs an Agents SDK older than instructions, refused before anything was sent.
+        if isinstance(detail, dict) and detail.get("code") == "instructions_unsupported":
+            return RemoteSessionProcedureUnsupportedError(
+                method=method,
+                backend="vibe_agents",
+                reason=_detail_message(error, "the agent's Agents SDK predates instructions"),
+            )
+        if isinstance(detail, dict) and detail.get("code") == wire.SessionCommandVerdictReason.INSTRUCTIONS_REJECTED:
+            return harness_session.SessionInstructionsRejectedError(
+                _detail_message(error, "The Session refused the instructions")
+            )
+        if isinstance(detail, str):
+            return harness_session.SessionInstructionsRejectedError(detail or "The Session refused the instructions")
+        return None
+    if status_code == httpx.codes.NOT_IMPLEMENTED:
+        return RemoteSessionProcedureUnsupportedError(
+            method=method, backend="vibe_agents", reason=str(detail or "the Session cannot serve instructions")
+        )
+    # The framework's bare 404 for an unknown route; a missing Session names itself in the detail.
+    if status_code == httpx.codes.NOT_FOUND and detail == "Not Found":
+        return RemoteSessionProcedureUnsupportedError(
+            method=method, backend="vibe_agents", reason="the control plane predates instructions; upgrade it"
+        )
+    # Only a worker on Harness 0.1.25, which compared instructions changes, answers this 409.
+    # TODO(remove once the release after the one carrying ADR 0049 for instructions is in production).
     if _is_idempotency_conflict(error):
         return harness_session.SessionIdempotencyConflictError(idempotency_key=idempotency_key)
     return None
@@ -2267,16 +2947,21 @@ def _send_message_refusal(error: httpx.HTTPStatusError, *, idempotency_key: str)
 def _turn_start_refusal(error: httpx.HTTPStatusError, *, idempotency_key: str) -> Exception | None:
     """Return the typed Session error for a Turn start the control plane refused, or None.
 
-    The route and ``/commands`` refuse a start the same way. A 429 that waiting does not clear (a
-    child limit) is busy, as for ``send_message``, and a 409 ``idempotency_conflict`` is a key
-    reused for another message. A 409 ``turn_active`` is a start the Session refused because a
-    Turn runs. When it names no running Turn, the Session refused this key earlier, while a Turn
-    ran, and kept that refusal: the same key cannot start a Turn, so it is not reported as busy.
-    A 422 string is a message the Session never takes.
+    The route and ``/commands`` refuse a start the same way. The session quota's 429 is left to
+    reach the caller as a ``RateLimitError``. Another 429 that waiting does not clear (a child
+    limit) is busy, as for ``send_message``, and a 409 ``idempotency_conflict``, only from a
+    worker older than ADR 0049, which compared, is a key reused for another message. A 409
+    ``turn_active`` is a start the Session refused because a Turn runs. When it names no running
+    Turn, the Session refused this key earlier, while a Turn ran, and kept that refusal: the same
+    key cannot start a Turn, so it is not reported as busy. A 422 string is a message the Session
+    never takes, and a coded 422 a Turn format it refused.
     """
 
+    if _is_quota_limit(error):
+        return None
     if error.response.status_code == httpx.codes.TOO_MANY_REQUESTS and not _is_retryable_busy(error):
         return _session_busy(error)
+    # TODO(remove when no workflow on a pre-0049 build remains): only an older worker answers this 409.
     if _is_idempotency_conflict(error):
         return harness_session.SessionIdempotencyConflictError(idempotency_key=idempotency_key)
     detail = _response_detail(error)
@@ -2353,7 +3038,7 @@ def _is_idempotency_conflict(error: httpx.HTTPStatusError) -> bool:
     return isinstance(detail, dict) and detail.get("code") == "idempotency_conflict"
 
 
-def _command_refusal(error: httpx.HTTPStatusError, *, method: str) -> Exception | None:
+def command_refusal(error: httpx.HTTPStatusError, *, method: str) -> Exception | None:
     """Return the typed error for a command the control plane refused outright, or None.
 
     A 403 coded ``child_session_command_refused`` is a client command on a subagent's Session,
@@ -2361,6 +3046,8 @@ def _command_refusal(error: httpx.HTTPStatusError, *, method: str) -> Exception 
     Session that accepts no more commands.
     """
 
+    if (refusal := _encryption_refusal(error)) is not None:
+        return refusal
     status_code = error.response.status_code
     detail = _response_detail(error)
     if (
@@ -2377,7 +3064,7 @@ def _command_refusal(error: httpx.HTTPStatusError, *, method: str) -> Exception 
 def _remote_unsupported_reason(method: str) -> str:
     if method == "app_server/session/start":
         return "remote creation is deployment-bound; use Agent.start_session()"
-    return "the Vibe Agents adapter does not implement this App Server procedure"
+    return "the Agents API adapter does not implement this App Server procedure"
 
 
 def _decode_base64url(value: str) -> str:
@@ -2447,30 +3134,23 @@ def _reconciled_turn_events(
 ) -> list[harness_session.Event]:
     """Relay the Turn terminations the product row produced after the last frame.
 
-    No frame carries them, so each gets an id of its own after the projection's cursor. A
-    reader that resumes from one rebuilds the same terminations and is sent only the ones after
-    it; `after_index` is that position.
+    No frame carries them, so each is relayed under the end id the projection gave its Turn, one
+    of its own after the projection's cursor. A reader that resumes from one rebuilds the same
+    terminations and is sent only the ones after it; `after_index` is that position. Before any
+    frame the projection gives no end id: there is no Turn the reader could be following.
     """
 
-    cursor = projection.product_cursor
-    if cursor is None:
-        # No frame was relayed, so there is no Turn the reader could be following.
-        return []
     return [
         harness_session.Event(
-            event_id=_encode_reconciled_event_id(session_id, cursor, index),
+            event_id=payload.turn.terminated_event_id,
             emitted_at=projection.session.updated_at,
             session_id=str(session_id),
             root_session_id=projection.session.root_session_id,
             payload=payload,
         )
         for index, payload in enumerate(terminated_turns)
-        if after_index is None or index > after_index
+        if payload.turn.terminated_event_id is not None and (after_index is None or index > after_index)
     ]
-
-
-def _encode_reconciled_event_id(session_id: UUID, product_cursor: str, index: int) -> str:
-    return f"{_encode_event_id(session_id, product_cursor)}{_RECONCILED_TURN_MARKER}{index}"
 
 
 def _split_reconciled_event_id(event_id: str | None, session_id: UUID) -> tuple[str | None, int | None]:
@@ -2598,19 +3278,24 @@ def _decode_page_cursor(
     if cursor is None:
         return None
     if not cursor.startswith(_PAGE_CURSOR_PREFIX):
-        raise RemoteSessionConflictError(f"Invalid page cursor: {cursor!r}")
+        raise _invalid_page_cursor(cursor)
     encoded = cursor.removeprefix(_PAGE_CURSOR_PREFIX)
     try:
         payload = _decode_base64url(encoded)
     except (ValueError, UnicodeDecodeError) as error:
-        raise RemoteSessionConflictError(f"Invalid page cursor: {cursor!r}") from error
+        raise _invalid_page_cursor(cursor) from error
     parts = payload.split(":", maxsplit=2)
     expected_marker = "f" if direction == "forward" else "b"
     if parts == [expected_marker, "start"]:
         return None
     if len(parts) == 3 and parts[0] == expected_marker and parts[1] == "after" and parts[2]:
         return parts[2]
-    raise RemoteSessionConflictError(f"Invalid page cursor: {cursor!r}")
+    raise _invalid_page_cursor(cursor)
+
+
+def _invalid_page_cursor(cursor: str) -> sdk_errors.InvalidCursorError:
+    """``InvalidCursorError``, as on a local session, still the ``RemoteSessionConflictError`` it was before."""
+    return sdk_errors.invalid_page_cursor(cursor, host_class=RemoteSessionConflictError)
 
 
 def _build_page[ItemT](
@@ -2628,7 +3313,8 @@ def _build_page[ItemT](
         try:
             start = next(index for index, item in enumerate(ordered) if item_id(item) == after_item_id) + 1
         except StopIteration as error:
-            raise RemoteSessionConflictError(f"Stale page cursor: {request.cursor!r}") from error
+            # Ids are append-only, so a cursor whose item is not in the list is of another list.
+            raise _invalid_page_cursor(cast(str, request.cursor)) from error
 
     selected = ordered[start : start + request.limit]
     next_index = start + len(selected)
@@ -2678,3 +3364,15 @@ __all__ = [
     "RemoteSessionTurnConflictError",
     "VibeAgentsSessionTransport",
 ]
+
+
+def _patched_agent_settings(agent_id: UUID, settings_patch: Mapping[str, Any]) -> wire.SessionAgentCustomization:
+    """The patch of a patched agent, which a Session on its base agent applies to run it."""
+
+    try:
+        return wire.SessionAgentCustomization.model_validate(settings_patch)
+    except ValidationError as error:
+        raise sdk_runtime_error(
+            f"Agent {agent_id} is a patched agent with settings that this SDK does not know. "
+            "Upgrade mistralai-agents to start Sessions on it."
+        ) from error

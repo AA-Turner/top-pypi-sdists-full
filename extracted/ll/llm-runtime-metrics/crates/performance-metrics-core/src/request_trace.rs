@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tokio::runtime::Builder as RuntimeBuilder;
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 
 const REQUEST_TRACE_HASH_DOMAIN: &[u8] = b"pm-request-trace-v2";
 const REQUEST_SESSION_HASH_DOMAIN: &[u8] = b"pm-request-session-v1";
@@ -32,7 +32,6 @@ pub const DEFAULT_BLOCK_SIZE: usize = 64;
 const MIN_REQUEST_LOG_BLOCK_SIZE: usize = 16;
 pub const DEFAULT_REQUEST_LOG_BATCH_SIZE: usize = 2048;
 pub const DEFAULT_REQUEST_LOG_QUEUE_CAPACITY: usize = 4096;
-pub const DEFAULT_LOCAL_OUTPUT_DIR: &str = "/tmp/records";
 static COMPONENT_RECORDER_ID: OnceLock<String> = OnceLock::new();
 
 fn component_recorder_id() -> &'static str {
@@ -110,7 +109,6 @@ pub struct RequestTraceOptions {
     pub request_log_hash_salt: Option<String>,
     pub request_log_batch_size: usize,
     pub request_log_queue_capacity: usize,
-    pub local_output_dir: Option<PathBuf>,
     pub s3_config: Option<S3SinkConfig>,
     pub model_name: String,
     pub org_id: String,
@@ -155,7 +153,6 @@ impl Default for RequestTraceOptions {
             request_log_hash_salt: None,
             request_log_batch_size: DEFAULT_REQUEST_LOG_BATCH_SIZE,
             request_log_queue_capacity: DEFAULT_REQUEST_LOG_QUEUE_CAPACITY,
-            local_output_dir: Some(PathBuf::from(DEFAULT_LOCAL_OUTPUT_DIR)),
             s3_config: None,
             model_name: "unset_model_name".to_string(),
             org_id: String::new(),
@@ -1069,6 +1066,13 @@ impl RequestTraceFactory {
         self.recorder.configure(options, self.hash_key.is_some())
     }
 
+    /// Stop request logging and block until every queued row is written, or
+    /// fail after `timeout`. Rows of requests still in flight are not written.
+    /// See [`EventRecorder::close`].
+    pub fn close_request_log(&self, timeout: std::time::Duration) -> anyhow::Result<()> {
+        self.recorder.close(timeout)
+    }
+
     pub fn request_log_enabled(&self) -> bool {
         self.recorder.is_enabled()
     }
@@ -1449,6 +1453,11 @@ impl RequestMetricsFactory {
     /// See [`RequestTraceFactory::configure_request_log`]; metrics are unaffected.
     pub fn configure_request_log(&self, options: &RequestTraceOptions) -> anyhow::Result<()> {
         self.trace_factory.configure_request_log(options)
+    }
+
+    /// See [`RequestTraceFactory::close_request_log`]; metrics are unaffected.
+    pub fn close_request_log(&self, timeout: std::time::Duration) -> anyhow::Result<()> {
+        self.trace_factory.close_request_log(timeout)
     }
 
     pub fn request_log_enabled(&self) -> bool {
@@ -2169,7 +2178,6 @@ struct RequestLogConfig {
     request_log_enabled: bool,
     request_log_batch_size: usize,
     request_log_queue_capacity: usize,
-    local_output_dir: Option<PathBuf>,
     s3_config: Option<S3SinkConfig>,
     file_format: FileFormat,
 }
@@ -2180,7 +2188,6 @@ impl RequestLogConfig {
             request_log_enabled: options.request_log_enabled,
             request_log_batch_size: options.request_log_batch_size,
             request_log_queue_capacity: options.request_log_queue_capacity,
-            local_output_dir: options.local_output_dir.clone(),
             s3_config: options.s3_config.clone(),
             file_format: options.file_format,
         }
@@ -2194,6 +2201,9 @@ struct RecorderWorker {
     tx: Option<mpsc::Sender<Box<RequestLogEntry>>>,
     handle: Option<std::thread::JoinHandle<()>>,
     counters: Arc<RecorderCounters>,
+    // This worker's rows only; `counters` also counts other workers'.
+    own_counters: Arc<RecorderCounters>,
+    close: Arc<Notify>,
 }
 
 #[derive(Debug, Default)]
@@ -2205,15 +2215,9 @@ struct RecorderCounters {
 
 #[derive(Debug)]
 struct EventRecorderSink {
-    local_output_dir: Option<PathBuf>,
-    s3: Option<S3Writer>,
-    file_format: FileFormat,
-}
-
-#[derive(Debug)]
-struct S3Writer {
     store: Arc<dyn ObjectStore>,
     prefix: String,
+    file_format: FileFormat,
 }
 
 /// Time-based flush configuration - flush every 15 minutes if there's at least 1 entry
@@ -2228,6 +2232,7 @@ struct EventRecorderInner {
     model_name_hash: String,
     last_flush_time: std::time::Instant,
     counters: Arc<RecorderCounters>,
+    own_counters: Arc<RecorderCounters>,
 }
 
 impl EventRecorder {
@@ -2273,11 +2278,8 @@ impl EventRecorder {
                 return Ok(());
             }
             let worker = if desired.request_log_enabled {
-                let sink = build_event_recorder_sink(
-                    desired.local_output_dir.clone(),
-                    desired.s3_config.clone(),
-                    desired.file_format,
-                )?;
+                let sink =
+                    build_event_recorder_sink(desired.s3_config.clone(), desired.file_format)?;
                 Some(Arc::new(RecorderWorker::new(
                     sink,
                     desired.request_log_batch_size,
@@ -2307,6 +2309,20 @@ impl EventRecorder {
             }
         }
     }
+
+    /// Turn logging off, then close the current worker's queue and wait for
+    /// its thread to write every row already queued. A later `configure` that
+    /// enables logging starts a new worker.
+    fn close(&self, timeout: std::time::Duration) -> anyhow::Result<()> {
+        let previous = self.state.swap(Arc::new(RecorderState {
+            config: None,
+            worker: None,
+        }));
+        match previous.worker.as_ref() {
+            Some(worker) => worker.close_and_wait(timeout),
+            None => Ok(()),
+        }
+    }
 }
 
 impl RecorderWorker {
@@ -2319,6 +2335,10 @@ impl RecorderWorker {
     ) -> Self {
         let (tx, mut rx) = mpsc::channel::<Box<RequestLogEntry>>(queue_capacity.max(1));
         let worker_counters = Arc::clone(&counters);
+        let own_counters = Arc::new(RecorderCounters::default());
+        let worker_own_counters = Arc::clone(&own_counters);
+        let close = Arc::new(Notify::new());
+        let worker_close = Arc::clone(&close);
         let handle = std::thread::spawn(move || {
             let rt = RuntimeBuilder::new_current_thread()
                 .enable_all()
@@ -2332,6 +2352,7 @@ impl RecorderWorker {
                     model_name_hash: model_name_hash.chars().take(8).collect(),
                     last_flush_time: std::time::Instant::now(),
                     counters: worker_counters,
+                    own_counters: worker_own_counters,
                 };
 
                 loop {
@@ -2343,6 +2364,11 @@ impl RecorderWorker {
                     // Use tokio::select! to wait for either a message or timeout
                     let msg = tokio::select! {
                         msg = rx.recv() => msg,
+                        _ = worker_close.notified() => {
+                            // recv() now drains what is queued, then returns None.
+                            rx.close();
+                            continue;
+                        }
                         _ = tokio::time::sleep_until(next_flush_deadline) => {
                             // Always advance the timer cursor, even when idle, so we don't spin on a past deadline.
                             inner.last_flush_time = std::time::Instant::now();
@@ -2360,7 +2386,7 @@ impl RecorderWorker {
                         }
                     };
 
-                    // None: every sender is gone and the queue is drained.
+                    // None: the queue is drained and closed or has no senders left.
                     let Some(entry) = msg else { break };
                     inner.entries.push(*entry);
 
@@ -2386,7 +2412,49 @@ impl RecorderWorker {
             tx: Some(tx),
             handle: Some(handle),
             counters,
+            own_counters,
+            close,
         }
+    }
+
+    fn close_and_wait(&self, timeout: std::time::Duration) -> anyhow::Result<()> {
+        let Some(handle) = self.handle.as_ref() else {
+            return Ok(());
+        };
+        let persisted = self.own_counters.rows_persisted.load(Ordering::Relaxed);
+        let failed = self
+            .own_counters
+            .rows_dropped_flush_error
+            .load(Ordering::Relaxed);
+        println!(
+            "performance-metrics: closing request log; writing queued rows, waiting up to {}s",
+            timeout.as_secs()
+        );
+        self.close.notify_one();
+        let started = Instant::now();
+        while !handle.is_finished() {
+            anyhow::ensure!(
+                started.elapsed() < timeout,
+                "request-log worker did not write its queued rows within {}s",
+                timeout.as_secs()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let persisted = self.own_counters.rows_persisted.load(Ordering::Relaxed) - persisted;
+        let failed = self
+            .own_counters
+            .rows_dropped_flush_error
+            .load(Ordering::Relaxed)
+            - failed;
+        println!(
+            "performance-metrics: request log closed in {:.1}s; {persisted} rows written, {failed} rows failed",
+            started.elapsed().as_secs_f64()
+        );
+        anyhow::ensure!(
+            failed == 0,
+            "{failed} request-log rows failed to write while closing"
+        );
+        Ok(())
     }
 
     fn record(&self, entry: RequestLogEntry) {
@@ -2444,12 +2512,14 @@ impl EventRecorderInner {
 
         let batch = self.entries.drain(..chunk_len).collect::<Vec<_>>();
         let result = self.write(&batch).await;
-        let counter = if result.is_ok() {
-            &self.counters.rows_persisted
-        } else {
-            &self.counters.rows_dropped_flush_error
-        };
-        counter.fetch_add(batch.len() as u64, Ordering::Relaxed);
+        for counters in [&self.counters, &self.own_counters] {
+            let counter = if result.is_ok() {
+                &counters.rows_persisted
+            } else {
+                &counters.rows_dropped_flush_error
+            };
+            counter.fetch_add(batch.len() as u64, Ordering::Relaxed);
+        }
         result
     }
 
@@ -2653,51 +2723,14 @@ pub(crate) fn serialize_to_parquet(entries: &[RequestLogEntry]) -> anyhow::Resul
 
 impl EventRecorderSink {
     async fn write_batch(&self, filename: &str, payload: &[u8]) -> anyhow::Result<()> {
-        let mut attempted = 0usize;
-        let mut succeeded = 0usize;
-        let mut errors = Vec::new();
-
-        if let Some(output_dir) = &self.local_output_dir {
-            attempted += 1;
-            let path = output_dir.join(filename);
-            match fs::create_dir_all(output_dir.as_path()).and_then(|()| fs::write(path, payload)) {
-                Ok(()) => {
-                    succeeded += 1;
-                }
-                Err(err) => {
-                    errors.push(format!("local sink error: {err}"));
-                }
-            }
-        }
-
-        if let Some(s3) = &self.s3 {
-            attempted += 1;
-            let key = if s3.prefix.is_empty() {
-                filename.to_string()
-            } else {
-                format!("{}/{}", s3.prefix.trim_matches('/'), filename)
-            };
-            match upload_bytes_to_object_store(&s3.store, key.as_str(), payload).await {
-                Ok(()) => {
-                    succeeded += 1;
-                }
-                Err(err) => {
-                    errors.push(format!("s3 sink error: {err}"));
-                }
-            }
-        }
-
-        if attempted == succeeded {
-            return Ok(());
-        }
-        if succeeded > 0 {
-            eprintln!(
-                "performance-metrics: request-log batch only persisted to {succeeded}/{attempted} sinks: {}",
-                errors.join("; ")
-            );
-            return Ok(());
-        }
-        anyhow::bail!("{}", errors.join("; "))
+        let key = if self.prefix.is_empty() {
+            filename.to_string()
+        } else {
+            format!("{}/{filename}", self.prefix)
+        };
+        upload_bytes_to_object_store(&self.store, &key, payload)
+            .await
+            .map_err(|err| anyhow::anyhow!("s3 sink error: {err}"))
     }
 }
 
@@ -2768,44 +2801,43 @@ impl CredentialProvider for FileCredentialProvider {
 }
 
 fn build_event_recorder_sink(
-    local_output_dir: Option<PathBuf>,
     s3_config: Option<S3SinkConfig>,
     file_format: FileFormat,
 ) -> anyhow::Result<EventRecorderSink> {
-    let s3 = if let Some(config) = s3_config {
-        let mut builder = AmazonS3Builder::new()
-            .with_bucket_name(config.bucket)
-            .with_region(config.region);
-        if let Some(endpoint) = config.endpoint {
-            builder = builder.with_endpoint(endpoint);
-        }
-        if let Some(proxy_url) = config.proxy_url {
-            validate_s3_proxy_url(&proxy_url)?;
-            builder = builder.with_proxy_url(proxy_url);
-        }
-        builder = with_s3_credentials(
-            builder,
-            config.access_key_id.as_deref(),
-            config.secret_access_key.as_deref(),
-        );
-        let store = builder
-            .build()
-            .map_err(|e| anyhow::anyhow!("failed to build s3 store: {e}"))?;
-        Some(S3Writer {
-            store: Arc::new(store),
-            prefix: config.prefix.trim_matches('/').to_string(),
-        })
-    } else {
-        None
-    };
+    let config =
+        s3_config.ok_or_else(|| anyhow::anyhow!("request_log_enabled requires s3_config"))?;
+    let prefix = config.prefix.trim_matches('/').to_string();
 
-    if local_output_dir.is_none() && s3.is_none() {
-        anyhow::bail!("request_log_enabled requires local_output_dir and/or s3_config");
+    #[cfg(test)]
+    if config.endpoint.as_deref() == Some(tests::MEMORY_ENDPOINT) && config.proxy_url.is_none() {
+        return Ok(EventRecorderSink {
+            store: tests::TEST_STORE.with(Arc::clone),
+            prefix,
+            file_format,
+        });
     }
 
+    let mut builder = AmazonS3Builder::new()
+        .with_bucket_name(config.bucket)
+        .with_region(config.region);
+    if let Some(endpoint) = config.endpoint {
+        builder = builder.with_endpoint(endpoint);
+    }
+    if let Some(proxy_url) = config.proxy_url {
+        validate_s3_proxy_url(&proxy_url)?;
+        builder = builder.with_proxy_url(proxy_url);
+    }
+    builder = with_s3_credentials(
+        builder,
+        config.access_key_id.as_deref(),
+        config.secret_access_key.as_deref(),
+    );
+    let store = builder
+        .build()
+        .map_err(|e| anyhow::anyhow!("failed to build s3 store: {e}"))?;
     Ok(EventRecorderSink {
-        local_output_dir,
-        s3,
+        store: Arc::new(store),
+        prefix,
         file_format,
     })
 }
@@ -2885,20 +2917,49 @@ fn sampled_count(tokens: u64, sample_rate: f64, rng: &mut SmallRng) -> u64 {
 mod tests {
     use super::*;
 
-    /// Hashes are only computed for logged requests; log to a scratch dir.
+    pub(super) const MEMORY_ENDPOINT: &str = "memory://request-log-test";
+    thread_local! {
+        pub(super) static TEST_STORE: Arc<dyn ObjectStore> =
+            Arc::new(object_store::memory::InMemory::new());
+    }
+
+    fn memory_config(prefix: &str) -> S3SinkConfig {
+        S3SinkConfig {
+            bucket: "test".into(),
+            region: "us-east-1".into(),
+            endpoint: Some(MEMORY_ENDPOINT.into()),
+            proxy_url: None,
+            access_key_id: None,
+            secret_access_key: None,
+            prefix: prefix.into(),
+        }
+    }
+
+    fn written_batches() -> Vec<Bytes> {
+        use futures::TryStreamExt;
+        use object_store::ObjectStoreExt;
+
+        TEST_STORE.with(|store| {
+            futures::executor::block_on(async {
+                store
+                    .list(None)
+                    .and_then(
+                        |entry| async move { store.get(&entry.location).await?.bytes().await },
+                    )
+                    .try_collect()
+                    .await
+                    .unwrap()
+            })
+        })
+    }
+
     fn logged(mut options: RequestTraceOptions) -> RequestTraceOptions {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "pm-core-hash-test-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
         options
             .request_log_hash_salt
             .get_or_insert_with(|| "test-salt".to_string());
         RequestTraceOptions {
             request_log_enabled: true,
-            local_output_dir: Some(dir),
+            s3_config: Some(memory_config("hash-test")),
             ..options
         }
     }
@@ -3035,11 +3096,10 @@ mod tests {
 
     #[test]
     fn request_trace_recorder_writes_batch() {
-        let tmp = std::env::temp_dir().join(format!("pm-core-test-{}", unix_ms(SystemTime::now())));
         let factory = RequestTraceFactory::new(RequestTraceOptions {
             request_log_enabled: true,
             request_log_hash_salt: Some("test-salt".to_string()),
-            local_output_dir: Some(tmp.clone()),
+            s3_config: Some(memory_config("records")),
             request_log_batch_size: 2,
             ..Default::default()
         })
@@ -3053,9 +3113,8 @@ mod tests {
         b.record_output_tokens(&[2], true, None);
         b.cancel();
 
-        thread::sleep(std::time::Duration::from_millis(20));
-        let file_count = fs::read_dir(tmp.as_path()).unwrap().count();
-        assert!(file_count >= 1);
+        wait_for(&factory.recorder.counters.rows_persisted, 2);
+        assert_eq!(written_batches().len(), 1);
     }
 
     #[test]
@@ -3079,14 +3138,12 @@ mod tests {
 
     #[test]
     fn request_trace_drop_flushes_partial_batch() {
-        let tmp =
-            std::env::temp_dir().join(format!("pm-core-drop-test-{}", unix_ms(SystemTime::now())));
         let counters;
         {
             let factory = RequestTraceFactory::new(RequestTraceOptions {
                 request_log_enabled: true,
                 request_log_hash_salt: Some("test-salt".to_string()),
-                local_output_dir: Some(tmp.clone()),
+                s3_config: Some(memory_config("records")),
                 request_log_batch_size: 2,
                 ..Default::default()
             })
@@ -3101,19 +3158,16 @@ mod tests {
         }
 
         wait_for(&counters.rows_persisted, 3);
-        let file_count = fs::read_dir(tmp.as_path()).unwrap().count();
-        assert!(file_count >= 1);
         assert_eq!(counters.rows_persisted.load(Ordering::Relaxed), 3);
         assert_eq!(counters.rows_dropped_flush_error.load(Ordering::Relaxed), 0);
-        fs::remove_dir_all(tmp).unwrap();
     }
 
-    fn local_log_config(dir: PathBuf) -> RequestTraceOptions {
+    fn log_config(prefix: &str) -> RequestTraceOptions {
         RequestTraceOptions {
             request_log_enabled: true,
             request_log_batch_size: 1,
             request_log_queue_capacity: 16,
-            local_output_dir: Some(dir),
+            s3_config: Some(memory_config(prefix)),
             ..Default::default()
         }
     }
@@ -3136,7 +3190,6 @@ mod tests {
                     block_size: configured,
                     ..Default::default()
                 });
-                let output_dir = options.local_output_dir.clone().unwrap();
                 let factory = RequestTraceFactory::new(RequestTraceOptions {
                     request_log_enabled: enable_at_startup,
                     ..options.clone()
@@ -3157,17 +3210,12 @@ mod tests {
                 assert_eq!(trace.total_hashes().len(), tokens.len() / expected);
                 drop(trace);
                 drop(factory);
-                fs::remove_dir_all(output_dir).unwrap();
             }
         }
     }
 
     #[test]
     fn configure_request_log_toggles_logging_without_resetting_counters() {
-        let tmp = std::env::temp_dir().join(format!(
-            "pm-core-toggle-test-{}",
-            unix_ms(SystemTime::now())
-        ));
         let factory = RequestTraceFactory::new(RequestTraceOptions {
             request_log_hash_salt: Some("test-salt".to_string()),
             ..Default::default()
@@ -3185,12 +3233,10 @@ mod tests {
         );
         let mut off_then_on = trace();
 
-        factory
-            .configure_request_log(&local_log_config(tmp.join("a")))
-            .unwrap();
+        factory.configure_request_log(&log_config("a")).unwrap();
         assert!(factory.request_log_enabled());
         off_then_on.success(); // started unhashed: not written
-        let mut bad = local_log_config(tmp.join("bad"));
+        let mut bad = log_config("bad");
         bad.s3_config = Some(S3SinkConfig {
             bucket: "b".to_string(),
             region: "us-east-1".to_string(),
@@ -3202,9 +3248,7 @@ mod tests {
         });
         assert!(factory.configure_request_log(&bad).is_err()); // keeps "a"
         let before = factory.recorder.current_worker().unwrap();
-        factory
-            .configure_request_log(&local_log_config(tmp.join("a")))
-            .unwrap();
+        factory.configure_request_log(&log_config("a")).unwrap();
         let after = factory.recorder.current_worker().unwrap();
         assert!(
             Arc::ptr_eq(&before, &after),
@@ -3224,14 +3268,11 @@ mod tests {
         trace().success(); // started off: not written
 
         // A second worker keeps counting from where the first stopped.
-        factory
-            .configure_request_log(&local_log_config(tmp.join("b")))
-            .unwrap();
+        factory.configure_request_log(&log_config("b")).unwrap();
         trace().success();
         wait_for(rows, 3);
         thread::sleep(Duration::from_millis(100));
         assert_eq!(rows.load(Ordering::Relaxed), 3);
-        let _ = fs::remove_dir_all(tmp);
     }
 
     #[test]
@@ -3253,7 +3294,6 @@ mod tests {
                 request_log_enabled: true,
                 request_log_batch_size: 1024,
                 request_log_queue_capacity: 16,
-                local_output_dir: None,
                 s3_config: Some(S3SinkConfig {
                     bucket: "b".to_string(),
                     region: "us-east-1".to_string(),
@@ -3282,11 +3322,41 @@ mod tests {
     }
 
     #[test]
+    fn b10_close_request_log_writes_queued_rows_before_returning() {
+        let factory = RequestTraceFactory::new(RequestTraceOptions {
+            request_log_hash_salt: Some("test-salt".to_string()),
+            ..Default::default()
+        })
+        .unwrap();
+        factory
+            .configure_request_log(&RequestTraceOptions {
+                request_log_enabled: true,
+                request_log_batch_size: 1024,
+                request_log_queue_capacity: 16,
+                s3_config: Some(memory_config("records")),
+                ..Default::default()
+            })
+            .unwrap();
+        for _ in 0..3 {
+            factory.new_trace(&[1, 2, 3], None, vec![], None).success();
+        }
+        // Holds the worker, so its queue is not closed by the last reference.
+        let in_flight = factory.new_trace(&[1, 2, 3], None, vec![], None);
+
+        factory.close_request_log(Duration::from_secs(5)).unwrap();
+
+        let counters = &factory.recorder.counters;
+        assert_eq!(counters.rows_persisted.load(Ordering::Relaxed), 3);
+        assert_eq!(counters.rows_dropped_flush_error.load(Ordering::Relaxed), 0);
+        assert_eq!(written_batches().len(), 1);
+        assert!(!factory.request_log_enabled());
+        factory.new_trace(&[1, 2, 3], None, vec![], None).success();
+        drop(in_flight);
+        assert_eq!(counters.rows_persisted.load(Ordering::Relaxed), 3);
+    }
+
+    #[test]
     fn last_worker_reference_flushes_queued_rows() {
-        let tmp = std::env::temp_dir().join(format!(
-            "pm-core-last-worker-test-{}",
-            unix_ms(SystemTime::now())
-        ));
         let factory = RequestTraceFactory::new(RequestTraceOptions {
             request_log_hash_salt: Some("test-salt".to_string()),
             ..Default::default()
@@ -3298,7 +3368,7 @@ mod tests {
                 request_log_enabled: true,
                 request_log_batch_size: 1024,
                 request_log_queue_capacity: 16,
-                local_output_dir: Some(tmp.clone()),
+                s3_config: Some(memory_config("records")),
                 ..Default::default()
             })
             .unwrap();
@@ -3310,7 +3380,6 @@ mod tests {
         assert_eq!(rows.load(Ordering::Relaxed), 0);
         drop(trace);
         assert_eq!(rows.load(Ordering::Relaxed), 1);
-        let _ = fs::remove_dir_all(tmp);
     }
 
     #[test]
@@ -3346,7 +3415,6 @@ mod tests {
     #[test]
     fn s3_sink_with_missing_credential_files_builds_and_fails_uploads_clearly() {
         let sink = build_event_recorder_sink(
-            None,
             Some(S3SinkConfig {
                 bucket: "example-bucket".to_string(),
                 region: "us-east-1".to_string(),
@@ -3374,12 +3442,6 @@ mod tests {
 
     #[test]
     fn request_trace_sink_failure_does_not_block_shutdown() {
-        let tmp = std::env::temp_dir().join(format!(
-            "pm-core-invalid-sink-{}",
-            unix_ms(SystemTime::now())
-        ));
-        fs::write(tmp.as_path(), b"not-a-directory").unwrap();
-
         let (done_tx, done_rx) = channel();
         thread::spawn(move || {
             let counters;
@@ -3387,7 +3449,11 @@ mod tests {
                 let factory = RequestTraceFactory::new(RequestTraceOptions {
                     request_log_enabled: true,
                     request_log_hash_salt: Some("test-salt".to_string()),
-                    local_output_dir: Some(tmp),
+                    s3_config: Some(S3SinkConfig {
+                        access_key_id: Some("/nonexistent/request-logs/access_key_id".into()),
+                        endpoint: None,
+                        ..memory_config("failure")
+                    }),
                     request_log_batch_size: 2,
                     ..Default::default()
                 })
@@ -3413,7 +3479,6 @@ mod tests {
         let factory = RequestTraceFactory::new(RequestTraceOptions {
             request_log_enabled: true,
             request_log_hash_salt: Some("test-salt".to_string()),
-            local_output_dir: None,
             s3_config: Some(S3SinkConfig {
                 bucket: "example-bucket".to_string(),
                 region: "us-east-1".to_string(),
@@ -3433,7 +3498,6 @@ mod tests {
         let factory = RequestTraceFactory::new(RequestTraceOptions {
             request_log_enabled: true,
             request_log_hash_salt: Some("test-salt".to_string()),
-            local_output_dir: None,
             s3_config: Some(S3SinkConfig {
                 bucket: "example-bucket".to_string(),
                 region: "us-east-1".to_string(),
@@ -3482,7 +3546,6 @@ mod tests {
         });
 
         let sink = build_event_recorder_sink(
-            None,
             Some(S3SinkConfig {
                 bucket: "example-bucket".to_string(),
                 region: "us-east-1".to_string(),
@@ -5426,18 +5489,13 @@ mod tests {
 
     #[test]
     fn request_log_rows_carry_hashed_b10_id_and_routed_workers_on_every_terminal_path() {
-        let tmp = std::env::temp_dir().join(format!(
-            "pm-core-b10-test-{}-{}",
-            unix_ms(SystemTime::now()),
-            rand::random::<u32>()
-        ));
         let counters;
         {
             let factory = RequestMetricsFactory::new(RequestMetricsOptions {
                 trace: RequestTraceOptions {
                     request_log_enabled: true,
                     request_log_hash_salt: Some("test-salt".to_string()),
-                    local_output_dir: Some(tmp.clone()),
+                    s3_config: Some(memory_config("records")),
                     request_log_batch_size: 1,
                     ..Default::default()
                 },
@@ -5475,15 +5533,14 @@ mod tests {
         wait_for(&counters.rows_persisted, 5);
 
         let mut rows: HashMap<u64, serde_json::Value> = HashMap::new();
-        for file in fs::read_dir(&tmp).unwrap() {
-            let contents = fs::read_to_string(file.unwrap().path()).unwrap();
+        for payload in written_batches() {
+            let contents = std::str::from_utf8(&payload).unwrap();
             assert!(!contents.contains(RAW_B10_REQUEST_ID));
-            let batch: Vec<serde_json::Value> = serde_json::from_str(&contents).unwrap();
+            let batch: Vec<serde_json::Value> = serde_json::from_str(contents).unwrap();
             for row in batch {
                 rows.insert(row["input_tokens"].as_u64().unwrap(), row);
             }
         }
-        let _ = fs::remove_dir_all(&tmp);
         assert_eq!(rows.len(), 5);
 
         let digest = serde_json::json!(hash_b10_request_id(RAW_B10_REQUEST_ID));

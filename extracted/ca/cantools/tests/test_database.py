@@ -1316,6 +1316,40 @@ BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","J1939PG";
                          b'\n\x0b\x0c\t{\x00\xc8\x01\x04V\x0eI@\n\x0b\x0c\t'
                          b'\xa0\xa1\xa2\xa3\xa4\xa5\xa6\xa7\xa8')
 
+    def test_encode_decode_containers_little_endian_header(self):
+        db = cantools.database.load_file('tests/files/arxml/system-4.2.arxml')
+        db_msg = db.get_message_by_name('OneToContainThemAll')
+        # CONTAINER-I-PDU-HEADER-BYTE-ORDER is MOST-SIGNIFICANT-BYTE-LAST
+        db_msg.header_byte_order = 'little_endian'
+
+        orig_msg = [
+            (
+                'message1',
+                {
+                    'message1_SeqCounter': 123,
+                    'message1_CRC': 456,
+                    'signal6': 'zero',
+                    'signal1': 5.2,
+                    'signal5': 3.1415
+                }
+            ),
+            (0xddeeff, b'\xa0\xa1'),
+        ]
+
+        encoded = db_msg.encode(orig_msg)
+        self.assertEqual(encoded,
+                         b'\x0c\x0b\x0a\t{\x00\xc8\x01\x04V\x0eI@'
+                         b'\xff\xee\xdd\x02\xa0\xa1')
+
+        unpacked = db_msg.unpack_container(encoded)
+        self.assertEqual(unpacked[0][0].name, 'message1')
+        self.assertEqual(unpacked[1], (0xddeeff, b'\xa0\xa1'))
+
+        decoded = db_msg.decode(encoded, decode_containers=True)
+        self.assertEqual(decoded[0][0].name, 'message1')
+        self.assertEqual(decoded[0][1]['message1_SeqCounter'], 123)
+        self.assertEqual(decoded[0][1]['message1_CRC'], 456)
+
     def test_gather_signals(self):
         db = cantools.database.load_file('tests/files/arxml/system-4.2.arxml')
 
@@ -2828,6 +2862,28 @@ BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","J1939PG";
         encoded_msg = message.encode({'Switch Outputs': 984, 'Switch Ch 02': 1, 'Switch Ch 01': 1}).hex()
         # Ensure proper endianness
         self.assertEqual(encoded_msg[:4], '03d8')
+
+    def test_fd_types_sym(self):
+        db = cantools.database.load_file('tests/files/sym/fd-types.sym')
+
+        for reloaded in (False, True):
+            if reloaded:
+                db = cantools.database.load_string(db.as_sym_string(),
+                                                   database_format='sym')
+
+            message = db.get_message_by_name('FdStandard')
+            self.assertFalse(message.is_extended_frame)
+            self.assertTrue(message.is_fd)
+            self.assertEqual(message.length, 64)
+
+            message = db.get_message_by_name('FdExtended')
+            self.assertTrue(message.is_extended_frame)
+            self.assertTrue(message.is_fd)
+            self.assertEqual(message.length, 16)
+
+            message = db.get_message_by_name('Classic')
+            self.assertFalse(message.is_extended_frame)
+            self.assertFalse(message.is_fd)
 
     def test_comments_hex_and_motorola_sym(self):
         db = cantools.database.load_file('tests/files/sym/comments_hex_and_motorola.sym')
