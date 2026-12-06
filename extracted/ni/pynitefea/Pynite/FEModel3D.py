@@ -930,7 +930,7 @@ class FEModel3D:
         # Flag the model as unsolved
         self.solution = None
 
-    def add_mat_foundation(self, name, mesh_size, length_X, length_Z, thickness, material_name, ks, origin=[0, 0, 0], x_control=[], y_control=[]):
+    def add_mat_foundation(self, name, mesh_size, length_X, length_Z, thickness, material_name, ks, origin=[0, 0, 0], x_control=None, y_control=None):
 
         # Check if a name has been provided
         if name:
@@ -1010,6 +1010,9 @@ class FEModel3D:
                 # Flag `node_2` as no longer used
                 node_lookup[node_2_name] = None
 
+                # Preserve all applied loads on the surviving node.
+                self.nodes[node_1_name].NodeLoads.extend(self.nodes[node_2_name].NodeLoads)
+
                 # Merge any boundary conditions
                 support_cond = ('support_DX', 'support_DY', 'support_DZ', 'support_RX', 'support_RY', 'support_RZ')
                 for dof in support_cond:
@@ -1067,6 +1070,8 @@ class FEModel3D:
         self.nodes.pop(node_name)
 
         # Find any elements attached to the node and remove them
+        self.springs = {name: spring for name, spring in self.springs.items()
+                        if spring.i_node.name != node_name and spring.j_node.name != node_name}
         self.members = {name: member for name, member in self.members.items() if member.i_node.name != node_name and member.j_node.name != node_name}
         self.plates = {name: plate for name, plate in self.plates.items() if plate.i_node.name != node_name and plate.j_node.name != node_name and plate.m_node.name != node_name and plate.n_node.name != node_name}
         self.quads = {name: quad for name, quad in self.quads.items() if quad.i_node.name != node_name and quad.j_node.name != node_name and quad.m_node.name != node_name and quad.n_node.name != node_name}
@@ -1512,6 +1517,13 @@ class FEModel3D:
     def delete_loads(self):
         """Deletes all loads from the model along with any results based on the loads.
         """
+
+        # Delete stored helper loads so regeneration cannot restore them.
+        for shear_wall in self.shear_walls.values():
+            shear_wall._shears = []
+            shear_wall._axials = []
+        for mat in self.mats.values():
+            mat.pt_loads = []
 
         # Delete the member loads and the calculated internal forces
         for member in self.members.values():
@@ -2921,48 +2933,54 @@ class FEModel3D:
         Renames all the nodes and elements in the model.
         """
 
+        # Rebuild from snapshots so new names cannot overwrite existing objects.
         # Rename each node in the model
         temp = self.nodes.copy()
+        self.nodes.clear()
         id = 1
         for old_key in temp.keys():
             new_key = 'N' + str(id)
-            self.nodes[new_key] = self.nodes.pop(old_key)
+            self.nodes[new_key] = temp[old_key]
             self.nodes[new_key].name = new_key
             id += 1
 
         # Rename each spring in the model
         temp = self.springs.copy()
+        self.springs.clear()
         id = 1
         for old_key in temp.keys():
             new_key = 'S' + str(id)
-            self.springs[new_key] = self.springs.pop(old_key)
+            self.springs[new_key] = temp[old_key]
             self.springs[new_key].name = new_key
             id += 1
 
         # Rename each member in the model
         temp = self.members.copy()
+        self.members.clear()
         id = 1
         for old_key in temp.keys():
             new_key = 'M' + str(id)
-            self.members[new_key] = self.members.pop(old_key)
+            self.members[new_key] = temp[old_key]
             self.members[new_key].name = new_key
             id += 1
 
         # Rename each plate in the model
         temp = self.plates.copy()
+        self.plates.clear()
         id = 1
         for old_key in temp.keys():
             new_key = 'P' + str(id)
-            self.plates[new_key] = self.plates.pop(old_key)
+            self.plates[new_key] = temp[old_key]
             self.plates[new_key].name = new_key
             id += 1
 
         # Rename each quad in the model
         temp = self.quads.copy()
+        self.quads.clear()
         id = 1
         for old_key in temp.keys():
             new_key = 'Q' + str(id)
-            self.quads[new_key] = self.quads.pop(old_key)
+            self.quads[new_key] = temp[old_key]
             self.quads[new_key].name = new_key
             id += 1
 

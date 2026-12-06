@@ -1,33 +1,61 @@
 [build-system]
-requires = ["maturin[patchelf]>=1.2,<2.0"]
+requires = ["maturin[patchelf]>=1.15,<2.0"]
 build-backend = "maturin"
 
 [project]
 dynamic = ["version"]
 name = "py-horned-owl"
+description = "Fast OWL 2 ontology parsing, manipulation and serialisation for Python, backed by the horned-owl Rust library"
+readme = "README.md"
 requires-python = ">=3.10"
-license = {text = "LGPL-3.0-or-later"}
+license = "LGPL-3.0-or-later"
+license-files = ["COPYING", "COPYING.lesser"]
+authors = [
+    { name = "Janna Hastings" },
+    { name = "Björn Gehrke" },
+]
+keywords = ["owl", "owl2", "ontology", "semantic-web", "rdf", "obo", "horned-owl"]
 classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
     "Programming Language :: Rust",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Programming Language :: Python :: Implementation :: CPython",
     "Programming Language :: Python :: Implementation :: PyPy",
-]
-dependencies = [
-    "Jinja2>=3.1.6",
+    "Topic :: Scientific/Engineering :: Information Analysis",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
 ]
 
+[project.urls]
+Homepage = "https://github.com/ontology-tools/py-horned-owl"
+Documentation = "https://ontology-tools.github.io/py-horned-owl/"
+Repository = "https://github.com/ontology-tools/py-horned-owl"
+Issues = "https://github.com/ontology-tools/py-horned-owl/issues"
+Changelog = "https://github.com/ontology-tools/py-horned-owl/releases"
 
 [tool.maturin]
-features = ["pyo3/extension-module"]
+python-source = "python"
+module-name = "pyhornedowl.pyhornedowl"
 
 [tool.maturin.generate-ci.github]
 trusted-publishing = true
 
 [dependency-groups]
 dev = [
+    "patchelf>=0.19.1.0",
+    "maturin>=1.15,<2.0",
     "pytest>=8.0.0",
     "sphinx>=5.3.0",
     "sphinx-autobuild>=2021.3.14",
-    "sphinx-rtd-theme>=2.0.0",
+    "furo>=2025.12.19",
     "sybil>=9.3.0",
 ]

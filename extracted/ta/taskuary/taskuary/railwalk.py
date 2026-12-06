@@ -372,7 +372,7 @@ def start(store, actor: str = 'owner', press: str = None, llm=None) -> dict:
 
 
 def reset(store):
-    """A new chat: the old table is forgotten and nothing is put up (the Walk button starts at the top). Read stays read."""
+    """A new chat - his, or a relaunch's: the old table is forgotten and nothing is put up (the Walk button starts at the top). Read stays read."""
     with _LOCK: _write(store, _blank())
 
 

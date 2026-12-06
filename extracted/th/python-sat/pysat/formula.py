@@ -3994,6 +3994,11 @@ class CNF(Formula, object):
         negated.auxvars = []
         negated.enclits = []
 
+        # an empty clause is falsified by every assignment,
+        # which makes the negation of the formula a tautology
+        if any(not cl for cl in self.clauses):
+            return negated
+
         for cl in self.clauses:
             auxv = -cl[0]
             if len(cl) > 1:
@@ -4074,7 +4079,10 @@ class CNF(Formula, object):
             self.encoded = clauses
             self.auxvars = auxvars
             self.enclits = enclits
-            self.nv = self.name
+
+            # the name of a single unit clause is its literal, which can be
+            # negative; nv must stay the largest variable id in any case
+            self.nv = abs(self.name)
 
     def _atoms(self, dest):
         """
@@ -4614,11 +4622,11 @@ class WCNF(object):
                 soft.append(cl)
             else:
                 hard.append([topv] + cl)
-                soft.append([topv])
+                soft.append([-topv])
                 topv += 1
 
         if format == 'opb':
-            print('* #variable= {0} #constraint= {1}'.format(self.nv, len(self.hard) + len(hard)),
+            print('* #variable= {0} #constraint= {1}'.format(topv - 1, len(self.hard) + len(hard)),
                     file=file_pointer)
             print('min:',
                     ' '.join(['{0}{1} x{2}'.format('-' if s[0] > 0 else '+', w, abs(s[0])) for s, w in zip(soft, self.wght)]),
@@ -4630,7 +4638,7 @@ class WCNF(object):
                     file=file_pointer)
             print('Subject To', file=file_pointer)
         elif format == 'smt':
-            for v in range(1, self.nv + 1):
+            for v in range(1, topv):
                 print('(declare-fun x{0} () Bool)'.format(v), file=file_pointer)
 
         for i, cl in enumerate(self.hard + hard, 1):
@@ -5096,7 +5104,7 @@ class CNFPlus(CNF, object):
                 print(cchars[format], c, file=file_pointer)
 
         if format == 'opb':
-            print('* #variable= {0} #constraint= {1}'.format(self.nv, len(self.clauses)),
+            print('* #variable= {0} #constraint= {1}'.format(self.nv, len(self.clauses) + len(self.atmosts)),
                     file=file_pointer)
         elif format == 'lp':
             print('Minimize', file=file_pointer)
@@ -5742,11 +5750,11 @@ class WCNFPlus(WCNF, object):
                 soft.append(cl)
             else:
                 hard.append([topv] + cl)
-                soft.append([topv])
+                soft.append([-topv])
                 topv += 1
 
         if format == 'opb':
-            print('* #variable= {0} #constraint= {1}'.format(self.nv, len(self.hard) + len(hard)),
+            print('* #variable= {0} #constraint= {1}'.format(topv - 1, len(self.hard) + len(hard) + len(self.atms)),
                     file=file_pointer)
             print('min:',
                     ' '.join(['{0}{1} x{2}'.format('-' if s[0] > 0 else '+', w, abs(s[0])) for s, w in zip(soft, self.wght)]),
@@ -5758,7 +5766,7 @@ class WCNFPlus(WCNF, object):
                     file=file_pointer)
             print('Subject To', file=file_pointer)
         elif format == 'smt':
-            for v in range(1, self.nv + 1):
+            for v in range(1, topv):
                 print('(declare-fun x{0} () Bool)'.format(v), file=file_pointer)
 
         for i, cl in enumerate(self.hard + hard, 1):

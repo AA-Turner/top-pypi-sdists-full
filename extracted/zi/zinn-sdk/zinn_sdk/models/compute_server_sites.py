@@ -10,6 +10,8 @@ from attrs import field as _attrs_field
 if TYPE_CHECKING:
     from ..models.compute_server_capacity import ComputeServerCapacity
     from ..models.compute_server_site import ComputeServerSite
+    from ..models.compute_server_sites_application_choices_item import ComputeServerSitesApplicationChoicesItem
+    from ..models.compute_server_sites_licence_offer_type_0 import ComputeServerSitesLicenceOfferType0
     from ..models.compute_server_sites_php_versions_by_line import ComputeServerSitesPhpVersionsByLine
 
 
@@ -22,6 +24,17 @@ class ComputeServerSites:
 
     Attributes:
         server_id (UUID):
+        application_choices (list[ComputeServerSitesApplicationChoicesItem]): CP-APPS. Every application the deploy
+            dialog lists, grouped like the create-site picker (`website` for wordpress/php/static, else the application's
+            category). An entry the server's standard stack cannot run carries `available: false` and its `refusal` code
+            (`app_needs_runtime`, `app_needs_magento_pool`, `app_needs_more_memory` when Magento is asked for on a server
+            with under 8 GB of memory). An entry with `needs_licence_key` (WHMCS) takes a licence: from our WHMCS reseller
+            pool by default (`application_licence_source: zinn`), or the customer's own key (`own` plus
+            `application_licence_key`).
+        licence_offer (ComputeServerSitesLicenceOfferType0 | None): CP-APPS r3 (owner order A326). The WHMCS licence we
+            sell with a deploy (the default `application_licence_source: zinn`): its tier and monthly price, billed from the
+            first successful install. `null` while none is on sale to this organisation; the dialog then offers the
+            customer's own key only.
         managed (bool): True when the platform runs this server as a site host.
         can_deploy (bool):
         refusal (None | str):
@@ -36,6 +49,8 @@ class ComputeServerSites:
     """
 
     server_id: UUID
+    application_choices: list[ComputeServerSitesApplicationChoicesItem]
+    licence_offer: ComputeServerSitesLicenceOfferType0 | None
     managed: bool
     can_deploy: bool
     refusal: None | str
@@ -49,8 +64,20 @@ class ComputeServerSites:
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.compute_server_capacity import ComputeServerCapacity  # noqa: PLC0415
+        from ..models.compute_server_sites_licence_offer_type_0 import ComputeServerSitesLicenceOfferType0  # noqa: PLC0415
 
         server_id = str(self.server_id)
+
+        application_choices = []
+        for application_choices_item_data in self.application_choices:
+            application_choices_item = application_choices_item_data.to_dict()
+            application_choices.append(application_choices_item)
+
+        licence_offer: dict[str, Any] | None
+        if isinstance(self.licence_offer, ComputeServerSitesLicenceOfferType0):
+            licence_offer = self.licence_offer.to_dict()
+        else:
+            licence_offer = self.licence_offer
 
         managed = self.managed
 
@@ -83,6 +110,8 @@ class ComputeServerSites:
         field_dict.update(
             {
                 "server_id": server_id,
+                "application_choices": application_choices,
+                "licence_offer": licence_offer,
                 "managed": managed,
                 "can_deploy": can_deploy,
                 "refusal": refusal,
@@ -101,10 +130,34 @@ class ComputeServerSites:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.compute_server_capacity import ComputeServerCapacity  # noqa: PLC0415
         from ..models.compute_server_site import ComputeServerSite  # noqa: PLC0415
+        from ..models.compute_server_sites_application_choices_item import ComputeServerSitesApplicationChoicesItem  # noqa: PLC0415
+        from ..models.compute_server_sites_licence_offer_type_0 import ComputeServerSitesLicenceOfferType0  # noqa: PLC0415
         from ..models.compute_server_sites_php_versions_by_line import ComputeServerSitesPhpVersionsByLine  # noqa: PLC0415
 
         d = dict(src_dict)
         server_id = UUID(d.pop("server_id"))
+
+        application_choices = []
+        _application_choices = d.pop("application_choices")
+        for application_choices_item_data in _application_choices:
+            application_choices_item = ComputeServerSitesApplicationChoicesItem.from_dict(application_choices_item_data)
+
+            application_choices.append(application_choices_item)
+
+        def _parse_licence_offer(data: object) -> ComputeServerSitesLicenceOfferType0 | None:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                licence_offer_type_0 = ComputeServerSitesLicenceOfferType0.from_dict(data)
+
+                return licence_offer_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(ComputeServerSitesLicenceOfferType0 | None, data)
+
+        licence_offer = _parse_licence_offer(d.pop("licence_offer"))
 
         managed = d.pop("managed")
 
@@ -149,6 +202,8 @@ class ComputeServerSites:
 
         compute_server_sites = cls(
             server_id=server_id,
+            application_choices=application_choices,
+            licence_offer=licence_offer,
             managed=managed,
             can_deploy=can_deploy,
             refusal=refusal,

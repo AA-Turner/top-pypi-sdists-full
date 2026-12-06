@@ -5,6 +5,9 @@ from typing import Any, TypeVar
 
 from attrs import define as _attrs_define
 
+from ..models.compute_server_site_deploy_request_application_licence_source import (
+    ComputeServerSiteDeployRequestApplicationLicenceSource,
+)
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="ComputeServerSiteDeployRequest")
@@ -19,12 +22,25 @@ class ComputeServerSiteDeployRequest:
         php_version (str | Unset):
         product_line (str | Unset): P3-016. One of the list's `product_lines`; blank or absent is `mainstream`. Any
             other value is refused `bad_product_line`.
+        application_licence_key (str | Unset): CP-APPS r2. The customer's own licence key for an application whose
+            choice carries `needs_licence_key` (WHMCS), with `application_licence_source: own`. Kept in Vault only, never
+            returned. Refusals: `licence_key_required`, `licence_key_invalid`, `licence_key_not_taken` (a key for an
+            application that takes none), `licence_store_unavailable` (retry later).
+        application_licence_source (ComputeServerSiteDeployRequestApplicationLicenceSource | Unset): CP-APPS r3 (owner
+            order A326). Where a licensed application's key comes from: `zinn` (the default when absent: a key from our
+            WHMCS reseller pool, billed monthly from the first successful install) or `own` (the customer's
+            `application_licence_key`). Refusals, field `application_licence_source`: `licence_source_invalid` (unknown
+            value, or any source for an application that takes no licence), `licence_from_us_unavailable` and
+            `licence_from_us_sold_out` (our pool cannot hand a key now: buy the WHMCS licence add-on or use your own key);
+            with a key typed, `licence_from_us_and_own_key` (field `application_licence_key`).
     """
 
     primary_domain: str
     application: str
     php_version: str | Unset = UNSET
     product_line: str | Unset = UNSET
+    application_licence_key: str | Unset = UNSET
+    application_licence_source: ComputeServerSiteDeployRequestApplicationLicenceSource | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         primary_domain = self.primary_domain
@@ -34,6 +50,12 @@ class ComputeServerSiteDeployRequest:
         php_version = self.php_version
 
         product_line = self.product_line
+
+        application_licence_key = self.application_licence_key
+
+        application_licence_source: str | Unset = UNSET
+        if not isinstance(self.application_licence_source, Unset):
+            application_licence_source = self.application_licence_source.value
 
         field_dict: dict[str, Any] = {}
 
@@ -47,6 +69,10 @@ class ComputeServerSiteDeployRequest:
             field_dict["php_version"] = php_version
         if product_line is not UNSET:
             field_dict["product_line"] = product_line
+        if application_licence_key is not UNSET:
+            field_dict["application_licence_key"] = application_licence_key
+        if application_licence_source is not UNSET:
+            field_dict["application_licence_source"] = application_licence_source
 
         return field_dict
 
@@ -61,11 +87,24 @@ class ComputeServerSiteDeployRequest:
 
         product_line = d.pop("product_line", UNSET)
 
+        application_licence_key = d.pop("application_licence_key", UNSET)
+
+        _application_licence_source = d.pop("application_licence_source", UNSET)
+        application_licence_source: ComputeServerSiteDeployRequestApplicationLicenceSource | Unset
+        if isinstance(_application_licence_source, Unset):
+            application_licence_source = UNSET
+        else:
+            application_licence_source = ComputeServerSiteDeployRequestApplicationLicenceSource(
+                _application_licence_source
+            )
+
         compute_server_site_deploy_request = cls(
             primary_domain=primary_domain,
             application=application,
             php_version=php_version,
             product_line=product_line,
+            application_licence_key=application_licence_key,
+            application_licence_source=application_licence_source,
         )
 
         return compute_server_site_deploy_request

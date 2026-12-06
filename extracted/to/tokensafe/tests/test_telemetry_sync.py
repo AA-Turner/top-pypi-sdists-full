@@ -72,6 +72,9 @@ class TestTelemetrySync(unittest.TestCase):
         )
         self.assertTrue(res["success"])
         self.assertEqual(res["synced_events"], 2)
+        # Positional acks are not rows: the panel only moves for inserted rows.
+        self.assertEqual(res["records_saved"], 2)
+        self.assertEqual(res["duplicates"], 0)
         st = TelemetrySync.get_state()
         self.assertEqual(st["last_synced_event_id"], 2)
         self.assertGreater(st["last_synced_at"], 0)
@@ -115,6 +118,11 @@ class TestTelemetrySync(unittest.TestCase):
         self.assertEqual(by_type["SCOPED_SEARCH"]["agent"], "mcp")
         self.assertEqual(by_type["COMMAND_FILTER"]["agent"], "proxy")
         self.assertEqual(by_type["PROMPT"]["agent"], "cursor")
+        # Provenance travels with every event so the API refreshes
+        # licenses.client_version / platform on plain syncs, without waiting
+        # for a separate `version --check` from the upgraded binary.
+        self.assertTrue(all(ev.get("client_version") for ev in events))
+        self.assertTrue(all(ev.get("platform") for ev in events))
 
     @patch("urllib.request.urlopen")
     def test_sync_checkpoints_each_batch_on_partial_failure(self, mock_urlopen):

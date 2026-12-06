@@ -14,17 +14,42 @@ import pathlib
 
 import webvtt
 from webvtt.models import Caption, Region, Style, Timestamp
-from webvtt.utils import CODEC_BOMS
+from webvtt._utils import CODEC_BOMS
 from webvtt.errors import (
     MalformedFileError, MalformedCaptionError, MissingFilenameError
     )
 
-from .helpers import named_temporary_file
+from .helpers import deprecated
 
 PATH_TO_SAMPLES = pathlib.Path(__file__).resolve().parent / 'samples'
 
 
 class TestWebVTT(unittest.TestCase):
+
+    def test_from_string_replaces_null_characters(self):
+        vtt = webvtt.from_string(
+            'WEBVTT\n\nid\x00\n00:00:00.000 --> 00:00:01.000\ntext\x00\n'
+            )
+        self.assertEqual(vtt[0].identifier, 'id\ufffd')
+        self.assertEqual(vtt[0].text, 'text\ufffd')
+
+    def test_save_keeps_previous_file_on_replace_error(self):
+        captions = webvtt.from_string(
+            'WEBVTT\n\n00:00.000 --> 00:01.000\nnew caption\n')
+        with tempfile.TemporaryDirectory() as folder:
+            for name, save in [('captions.vtt', captions.save),
+                               ('captions.srt', captions.save_as_srt),
+                               ('captions.sbv', captions.save_as_sbv)]:
+                with self.subTest(name=name):
+                    path = pathlib.Path(folder) / name
+                    path.write_bytes(b'previous captions')
+                    with unittest.mock.patch('os.replace',
+                                             side_effect=OSError('disk error')):
+                        with self.assertRaisesRegex(OSError, 'disk error'):
+                            save(path)
+                    self.assertEqual(path.read_bytes(), b'previous captions')
+                    self.assertEqual(list(path.parent.iterdir()), [path])
+                    path.unlink()
 
     def test_from_string(self):
         vtt = webvtt.from_string(textwrap.dedent("""
@@ -151,11 +176,11 @@ class TestWebVTT(unittest.TestCase):
             )
 
     def test_save_captions(self):
-        with named_temporary_file('w', suffix='.vtt') as f:
-            f.write((PATH_TO_SAMPLES / 'one_caption.vtt').read_text())
-            f.flush()
+        with tempfile.TemporaryDirectory() as folder:
+            output = pathlib.Path(folder) / 'captions.vtt'
+            output.write_text((PATH_TO_SAMPLES / 'one_caption.vtt').read_text())
 
-            vtt = webvtt.read(f.name)
+            vtt = webvtt.read(output)
             new_caption = Caption(start='00:00:07.000',
                                   end='00:00:11.890',
                                   text=['New caption text line1',
@@ -164,10 +189,9 @@ class TestWebVTT(unittest.TestCase):
                                   )
             vtt.captions.append(new_caption)
             vtt.save()
-            f.flush()
 
             self.assertEqual(
-                pathlib.Path(f.name).read_text(),
+                output.read_text(),
                 textwrap.dedent('''
                     WEBVTT
 
@@ -1189,6 +1213,65 @@ class TestWebVTT(unittest.TestCase):
                 with self.subTest(expected=expected):
                     self.assertEqual(vtt.file, expected)
 
+    def test_reading_and_writing_do_not_set_text(self):
+        # setting Caption.text to cue text warns, which the library itself
+        # must not do
+        with warnings.catch_warnings():
+            warnings.simplefilter('error')
+            for name in ('cue_tags.vtt', 'styles_colours.vtt',
+                         'styles_colours.srt', 'sample.sbv'):
+                with self.subTest(sample=name):
+                    vtt = webvtt.WebVTT.from_string(
+                        (PATH_TO_SAMPLES / name).read_text(encoding='utf-8'),
+                        format=name.rsplit('.', 1)[1]
+                        )
+                    vtt.sort()
+                    vtt.shift(1)
+                    vtt.to_string('vtt')
+                    vtt.to_string('srt', keep_formatting=True)
+                    vtt.to_string('srt')
+                    vtt.to_string('sbv')
+                    vtt.validate()
+                    list(vtt.iter_slice('00:00:01.000', '00:00:05.000',
+                                        overlapping=True, clip=True))
+                    with tempfile.TemporaryDirectory() as folder:
+                        webvtt.segment(vtt, folder, seconds=2)
+
+    def test_escape_is_exported(self):
+        self.assertIs(webvtt.escape, webvtt.models.escape)
+        self.assertIn('escape', webvtt.__all__)
+
+    def test_public_api(self):
+        # the public API of the package, which grows only on purpose
+        self.assertEqual(sorted(webvtt.__all__), sorted([
+            'WebVTT', 'Caption', 'CueSettings', 'ParseIssue', 'Region',
+            'Style', 'Timestamp', 'ValidationIssue',
+            'WebVTTError', 'MalformedFileError', 'MalformedCaptionError',
+            'MalformedRegionError', 'MissingFilenameError',
+            'read', 'from_buffer', 'from_string', 'from_srt', 'from_sbv',
+            'segment', 'escape'
+            ]))
+        self.assertEqual(len(webvtt.__all__), len(set(webvtt.__all__)))
+        namespace = {}
+        exec('from webvtt import *', namespace)
+        del namespace['__builtins__']
+        self.assertEqual(sorted(namespace), sorted(webvtt.__all__))
+        # public, but not imported with a star, which would replace the
+        # version of the importing module
+        self.assertIsInstance(webvtt.__version__, str)
+
+    def test_errors_are_exported(self):
+        for name in ('WebVTTError', 'MalformedFileError',
+                     'MalformedCaptionError', 'MalformedRegionError',
+                     'MissingFilenameError'):
+            with self.subTest(name=name):
+                self.assertIs(getattr(webvtt, name),
+                              getattr(webvtt.errors, name))
+
+    def test_timestamp_is_exported(self):
+        self.assertIs(webvtt.Timestamp, webvtt.models.Timestamp)
+        self.assertIn('Timestamp', webvtt.__all__)
+
     def test_save_to_file_attribute(self):
         with tempfile.TemporaryDirectory() as td:
             vtt = webvtt.WebVTT(
@@ -1219,15 +1302,16 @@ class TestWebVTT(unittest.TestCase):
             )
 
     def test_save_identifiers(self):
-        with named_temporary_file('w', suffix='.vtt') as f:
+        with tempfile.TemporaryDirectory() as folder:
+            output = pathlib.Path(folder) / 'captions.vtt'
             webvtt.read(
                 PATH_TO_SAMPLES / 'using_identifiers.vtt'
                 ).save(
-                    f.name
+                    output
                     )
 
             self.assertListEqual(
-                pathlib.Path(f.name).read_text().splitlines(),
+                output.read_text().splitlines(),
                 [
                     'WEBVTT',
                     '',
@@ -1254,11 +1338,12 @@ class TestWebVTT(unittest.TestCase):
                 )
 
     def test_save_cue_settings(self):
-        with named_temporary_file('w', suffix='.vtt') as f:
+        with tempfile.TemporaryDirectory() as folder:
+            output = pathlib.Path(folder) / 'captions.vtt'
             vtt = webvtt.read(PATH_TO_SAMPLES / 'netflix_chicas_del_cable.vtt')
-            vtt.save(f.name)
+            vtt.save(output)
 
-            lines = pathlib.Path(f.name).read_text(
+            lines = output.read_text(
                 encoding='utf-8'
                 ).splitlines()
             self.assertIn(
@@ -1348,11 +1433,12 @@ class TestWebVTT(unittest.TestCase):
         last_caption.identifier = 'last caption'
         vtt.captions.append(last_caption)
 
-        with named_temporary_file('w', suffix='.vtt') as f:
-            vtt.save(f.name)
+        with tempfile.TemporaryDirectory() as folder:
+            output = pathlib.Path(folder) / 'captions.vtt'
+            vtt.save(output)
 
             self.assertListEqual(
-                pathlib.Path(f.name).read_text().splitlines(),
+                output.read_text().splitlines(),
                 [
                     'WEBVTT',
                     '',
@@ -1521,9 +1607,10 @@ class TestWebVTT(unittest.TestCase):
             codecs.BOM_UTF8 + b'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nx\n'
             ))
 
-        with named_temporary_file(suffix='.vtt') as f:
-            vtt.copy().save(f.name)
-            content = pathlib.Path(f.name).read_bytes()
+        with tempfile.TemporaryDirectory() as folder:
+            output = pathlib.Path(folder) / 'captions.vtt'
+            vtt.copy().save(output)
+            content = output.read_bytes()
 
         self.assertTrue(content.startswith(codecs.BOM_UTF8))
 
@@ -1775,12 +1862,102 @@ class TestWebVTT(unittest.TestCase):
                 )
             ])
 
+    def test_validate_identifier(self):
+        vtt = webvtt.WebVTT(captions=[
+            Caption('00:00:01.000', '00:00:02.000', 'a', identifier='intro'),
+            Caption('00:00:02.000', '00:00:03.000', 'b', identifier='intro'),
+            Caption('00:00:03.000', '00:00:04.000', 'c', identifier='intro'),
+            Caption('00:00:04.000', '00:00:05.000', 'd', identifier='outro')
+            ])
+        self.assertEqual(vtt.validate(), [
+            webvtt.ValidationIssue(
+                1, 'identifier', 'error',
+                "has the cue identifier 'intro', which caption 1 already has"
+                ),
+            webvtt.ValidationIssue(
+                2, 'identifier', 'error',
+                "has the cue identifier 'intro', which caption 1 already has"
+                )
+            ])
+
+    def test_validate_identifier_compared_as_written(self):
+        vtt = webvtt.WebVTT(captions=[
+            Caption('00:00:01.000', '00:00:02.000', 'a', identifier='a'),
+            Caption('00:00:02.000', '00:00:03.000', 'b', identifier='b'),
+            Caption('00:00:03.000', '00:00:04.000', 'c', identifier='A'),
+            Caption('00:00:04.000', '00:00:05.000', 'd', identifier='a '),
+            Caption('00:00:05.000', '00:00:06.000', 'e'),
+            Caption('00:00:06.000', '00:00:07.000', 'f'),
+            Caption('00:00:07.000', '00:00:08.000', 'g', identifier=''),
+            Caption('00:00:08.000', '00:00:09.000', 'h', identifier=''),
+            Caption('00:00:09.000', '00:00:10.000', 'i', identifier='b'),
+            Caption('00:00:10.000', '00:00:11.000', 'j', identifier='a')
+            ])
+        self.assertEqual(
+            [(i.index, i.code, i.message) for i in vtt.validate()],
+            [(8, 'identifier',
+              "has the cue identifier 'b', which caption 2 already has"),
+             (9, 'identifier',
+              "has the cue identifier 'a', which caption 1 already has")]
+            )
+
+    def test_validate_issues_of_a_caption_in_order(self):
+        vtt = webvtt.WebVTT(
+            captions=[
+                Caption('00:00:05.000', '00:00:06.000', 'a', identifier='x'),
+                Caption('00:00:02.000', '00:00:01.000', '', identifier='x',
+                        settings='region:fred')
+                ],
+            regions=[Region(id='fred'), Region(id='fred')]
+            )
+        self.assertEqual(
+            [(i.index, i.code) for i in vtt.validate()],
+            [(1, 'timing'), (1, 'order'), (1, 'identifier'), (1, 'region'),
+             (1, 'empty')]
+            )
+
+    def test_validate_region_defined_twice_without_captions(self):
+        vtt = webvtt.WebVTT(
+            captions=[Caption('00:00:01.000', '00:00:02.000', 'a')],
+            regions=[Region(id='fred'), Region(id='fred')]
+            )
+        self.assertEqual(vtt.validate(), [])
+
+    def test_validate_region_defined_twice(self):
+        vtt = webvtt.from_string(textwrap.dedent('''\
+            WEBVTT
+
+            REGION
+            id:fred
+
+            REGION
+            id:fred
+
+            00:00:01.000 --> 00:00:02.000 region:fred
+            a
+
+            00:00:02.000 --> 00:00:03.000 region:bob
+            b
+            '''))
+        self.assertEqual(vtt.validate(), [
+            webvtt.ValidationIssue(
+                0, 'region', 'error',
+                "is in the region 'fred', which more than one region defines"
+                ),
+            webvtt.ValidationIssue(
+                1, 'region', 'error',
+                "is in the region 'bob', which is not defined"
+                )
+            ])
+
     def test_validate_empty(self):
         vtt = webvtt.WebVTT(captions=[
             Caption('00:00:01.000', '00:00:02.000', ''),
             Caption('00:00:02.000', '00:00:03.000', ['', '  ']),
             Caption('00:00:03.000', '00:00:04.000', '<b> </b>'),
-            Caption('00:00:04.000', '00:00:05.000', 'text')
+            Caption('00:00:04.000', '00:00:05.000', 'text'),
+            Caption('00:00:05.000', '00:00:06.000', '&nbsp;'),
+            Caption('00:00:06.000', '00:00:07.000', '\xa0')
             ])
         self.assertEqual(
             [(i.index, i.code, i.severity, i.message)
@@ -2109,6 +2286,9 @@ class TestWebVTT(unittest.TestCase):
                          [('00:00:00.009', '00:00:00.012')])
 
     def test_sync_invalid_points(self):
+        with deprecated():
+            before_zero = Timestamp(0, 0, -4, 0)
+            not_int = Timestamp(0, 0, 4.5, 0)
         for points, error in (
                 ((), ValueError),
                 (((1, 2),), ValueError),
@@ -2117,8 +2297,8 @@ class TestWebVTT(unittest.TestCase):
                 (((1, 5), (2, 5)), ValueError),
                 (((1, 2), (3, -4)), ValueError),
                 (((1, 2), (3, float('nan'))), ValueError),
-                (((1, 2), (3, Timestamp(0, 0, -4, 0))), ValueError),
-                (((1, 2), (3, Timestamp(0, 0, 4.5, 0))), TypeError),
+                (((1, 2), (3, before_zero)), ValueError),
+                (((1, 2), (3, not_int)), TypeError),
                 (((1, 2), (3,)), TypeError),
                 (((1, 2), '34'), TypeError),
                 (((1, 2), (3, None)), TypeError),
@@ -2600,10 +2780,11 @@ class TestWebVTT(unittest.TestCase):
         self.assertEqual(len(vtt.regions), 2)
 
     def test_save_regions(self):
-        with named_temporary_file('w', suffix='.vtt') as f:
-            webvtt.read(PATH_TO_SAMPLES / 'regions.vtt').save(f.name)
+        with tempfile.TemporaryDirectory() as folder:
+            output = pathlib.Path(folder) / 'captions.vtt'
+            webvtt.read(PATH_TO_SAMPLES / 'regions.vtt').save(output)
             self.assertEqual(
-                pathlib.Path(f.name).read_text(encoding='utf-8'),
+                output.read_text(encoding='utf-8'),
                 (PATH_TO_SAMPLES / 'regions.vtt').read_text(encoding='utf-8')
                 )
 
@@ -2779,7 +2960,8 @@ class TestWebVTT(unittest.TestCase):
             )
 
     def test_comments_in_new_file(self):
-        with named_temporary_file('r', suffix='.vtt', encoding='utf-8') as f:
+        with tempfile.TemporaryDirectory() as folder:
+            output = pathlib.Path(folder) / 'captions.vtt'
             vtt = webvtt.WebVTT()
             vtt.header_comments.append('This is a header comment')
             vtt.header_comments.append(
@@ -2812,9 +2994,9 @@ class TestWebVTT(unittest.TestCase):
                 'where we can also see a\ntwo line comment'
                 )
 
-            vtt.save(f.name)
+            vtt.save(output)
             self.assertEqual(
-                f.read(),
+                output.read_text(encoding='utf-8'),
                 textwrap.dedent('''
                     WEBVTT
 
@@ -2857,7 +3039,7 @@ class TestWebVTT(unittest.TestCase):
                     NOTE
                     where we can also see a
                     two line comment
-                    ''').strip()
+                    ''').strip() + '\n'
                 )
 
     def test_clean_cue_tags(self):
@@ -3103,34 +3285,38 @@ class TestParseSBV(unittest.TestCase):
             )
 
     def test_convert_from_srt_to_vtt_and_back_gives_same_file(self):
-        with named_temporary_file('w', suffix='.srt') as f:
+        with tempfile.TemporaryDirectory() as folder:
+            output = pathlib.Path(folder) / 'captions.srt'
             webvtt.from_srt(
                 PATH_TO_SAMPLES / 'sample.srt'
-                ).save_as_srt(f.name)
+                ).save_as_srt(output)
 
             self.assertEqual(
                 pathlib.Path(PATH_TO_SAMPLES / 'sample.srt').read_text(),
-                pathlib.Path(f.name).read_text()
+                output.read_text()
                 )
 
     def test_convert_to_srt_keeping_formatting(self):
-        with named_temporary_file('w', suffix='.srt') as f:
+        with tempfile.TemporaryDirectory() as folder:
+            output = pathlib.Path(folder) / 'captions.srt'
             webvtt.read(
                 PATH_TO_SAMPLES / 'styles_colours.vtt'
-                ).save_as_srt(f.name, keep_formatting=True)
+                ).save_as_srt(output, keep_formatting=True)
 
             self.assertEqual(
-                (PATH_TO_SAMPLES / 'styles_colours.srt').read_text(),
-                pathlib.Path(f.name).read_text()
+                (PATH_TO_SAMPLES / 'styles_colours.srt').read_text()
+                .replace('2 &lt; 3', '2 < 3'),
+                output.read_text()
                 )
 
     def test_save_file_with_bom(self):
-        with named_temporary_file('r', suffix='.vtt', encoding='utf-8') as f:
+        with tempfile.TemporaryDirectory() as folder:
+            output = pathlib.Path(folder) / 'captions.vtt'
             webvtt.read(
                 PATH_TO_SAMPLES / 'one_caption.vtt'
-                ).save(f.name, add_bom=True)
+                ).save(output, add_bom=True)
             self.assertEqual(
-                f.read(),
+                output.read_text(encoding='utf-8'),
                 textwrap.dedent(f'''
                     {CODEC_BOMS['utf-8'].decode()}WEBVTT
 
@@ -3140,12 +3326,13 @@ class TestParseSBV(unittest.TestCase):
                 )
 
     def test_save_file_with_bom_keeps_bom(self):
-        with named_temporary_file('r', suffix='.vtt', encoding='utf-8') as f:
+        with tempfile.TemporaryDirectory() as folder:
+            output = pathlib.Path(folder) / 'captions.vtt'
             webvtt.read(
                 PATH_TO_SAMPLES / 'captions_with_bom.vtt'
-            ).save(f.name)
+            ).save(output)
             self.assertEqual(
-                f.read(),
+                output.read_text(encoding='utf-8'),
                 textwrap.dedent(f'''
                     {CODEC_BOMS['utf-8'].decode()}WEBVTT
 
@@ -3164,12 +3351,13 @@ class TestParseSBV(unittest.TestCase):
                 )
 
     def test_save_file_with_bom_removes_bom_if_requested(self):
-        with named_temporary_file('r', suffix='.vtt', encoding='utf-8') as f:
+        with tempfile.TemporaryDirectory() as folder:
+            output = pathlib.Path(folder) / 'captions.vtt'
             webvtt.read(
                 PATH_TO_SAMPLES / 'captions_with_bom.vtt'
-            ).save(f.name, add_bom=False)
+            ).save(output, add_bom=False)
             self.assertEqual(
-                f.read(),
+                output.read_text(encoding='utf-8'),
                 textwrap.dedent(f'''
                     WEBVTT
 
@@ -3188,15 +3376,16 @@ class TestParseSBV(unittest.TestCase):
                 )
 
     def test_save_file_with_encoding(self):
-        with named_temporary_file('rb', suffix='.vtt') as f:
+        with tempfile.TemporaryDirectory() as folder:
+            output = pathlib.Path(folder) / 'captions.vtt'
             webvtt.read(
                 PATH_TO_SAMPLES / 'one_caption.vtt'
-            ).save(f.name,
+            ).save(output,
                    encoding='utf-32-le'
                    )
             # lines end with the line separator of the platform
             self.assertEqual(
-                f.read().decode('utf-32-le'),
+                output.read_bytes().decode('utf-32-le'),
                 (textwrap.dedent('''
                     WEBVTT
 
@@ -3206,16 +3395,17 @@ class TestParseSBV(unittest.TestCase):
                 )
 
     def test_save_file_with_encoding_and_bom(self):
-        with named_temporary_file('rb', suffix='.vtt') as f:
+        with tempfile.TemporaryDirectory() as folder:
+            output = pathlib.Path(folder) / 'captions.vtt'
             webvtt.read(
                 PATH_TO_SAMPLES / 'one_caption.vtt'
-            ).save(f.name,
+            ).save(output,
                    encoding='utf-32-le',
                    add_bom=True
                    )
             # lines end with the line separator of the platform
             self.assertEqual(
-                f.read().decode('utf-32-le'),
+                output.read_bytes().decode('utf-32-le'),
                 (textwrap.dedent(f'''
                     {CODEC_BOMS['utf-32-le'].decode('utf-32-le')}WEBVTT
 
@@ -3225,7 +3415,8 @@ class TestParseSBV(unittest.TestCase):
                 )
 
     def test_save_new_file_utf_8_default_encoding_no_bom(self):
-        with named_temporary_file('r', suffix='.vtt', encoding='utf-8') as f:
+        with tempfile.TemporaryDirectory() as folder:
+            output = pathlib.Path(folder) / 'captions.vtt'
             vtt = webvtt.WebVTT()
             vtt.captions.append(
                 Caption(start='00:00:00.500',
@@ -3233,10 +3424,10 @@ class TestParseSBV(unittest.TestCase):
                         text='Caption text #1'
                         )
                 )
-            vtt.save(f.name)
+            vtt.save(output)
             self.assertEqual(vtt.encoding, 'utf-8')
             self.assertEqual(
-                f.read(),
+                output.read_text(encoding='utf-8'),
                 textwrap.dedent(f'''
                     WEBVTT
 
@@ -3246,7 +3437,8 @@ class TestParseSBV(unittest.TestCase):
                 )
 
     def test_save_new_file_utf_8_default_encoding_with_bom(self):
-        with named_temporary_file('r', suffix='.vtt', encoding='utf-8') as f:
+        with tempfile.TemporaryDirectory() as folder:
+            output = pathlib.Path(folder) / 'captions.vtt'
             vtt = webvtt.WebVTT()
             vtt.captions.append(
                 Caption(start='00:00:00.500',
@@ -3254,12 +3446,12 @@ class TestParseSBV(unittest.TestCase):
                         text='Caption text #1'
                         )
                 )
-            vtt.save(f.name,
+            vtt.save(output,
                      add_bom=True
                      )
             self.assertEqual(vtt.encoding, 'utf-8')
             self.assertEqual(
-                f.read(),
+                output.read_text(encoding='utf-8'),
                 textwrap.dedent(f'''
                     {CODEC_BOMS['utf-8'].decode()}WEBVTT
 
@@ -3544,7 +3736,8 @@ class TestParseSBV(unittest.TestCase):
         copies[1].lines.append('changed')
         copies[1].comments.append('changed')
         copies[1].settings.line = '0'
-        copies[1].start_time.seconds = 1
+        with deprecated():
+            copies[1].start_time.seconds = 1
         self.assertEqual(vtt.captions[1].text, 'b')
         self.assertEqual(vtt.captions[1].comments, [])
         self.assertFalse(vtt.captions[1].settings)
@@ -3558,8 +3751,9 @@ class TestParseSBV(unittest.TestCase):
         x, y = vtt.iter_slice('00:00:02.000', '00:00:02.500',
                               overlapping=True, clip=True
                               )
-        x.start_time.seconds = 0
-        x.end_time.seconds = 0
+        with deprecated():
+            x.start_time.seconds = 0
+            x.end_time.seconds = 0
         self.assertEqual((y.start, y.end), ('00:00:02.000', '00:00:02.500'))
 
     def test_iter_slice_clip_needs_overlapping(self):
@@ -3622,8 +3816,10 @@ class TestParseSBV(unittest.TestCase):
 
     def test_iter_slice_invalid_times_of_other_types(self):
         vtt = self._iter_slice_captions()
+        with deprecated():
+            before_zero = Timestamp(0, 0, -1, 0)
         for value in (-1, float('nan'), True, datetime.timedelta(seconds=-1),
-                      Timestamp(0, 0, -1, 0), b'00:00:02.000'):
+                      before_zero, b'00:00:02.000'):
             for kwargs in ({'start': value}, {'end': value}):
                 with self.subTest(kwargs=kwargs):
                     with self.assertRaises(MalformedCaptionError):

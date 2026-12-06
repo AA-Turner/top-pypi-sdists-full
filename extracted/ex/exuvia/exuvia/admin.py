@@ -28,8 +28,12 @@ def shown_url(url: str) -> str:
     if not parts.scheme:
         return "(not a URL)"
     host = parts.hostname or ""
-    if parts.port:
-        host = f"{host}:{parts.port}"
+    try:
+        port = parts.port
+    except ValueError:  # what is after the last ":" may be part of a password
+        return "(not a URL)"
+    if port:
+        host = f"{host}:{port}"
     return urlunsplit((parts.scheme, host, parts.path, "", ""))
 
 
@@ -54,6 +58,40 @@ def _secret(label: str, env: str, note: str = "") -> dict[str, Any]:
 def _url(label: str, env: str, default: str, note: str = "") -> dict[str, Any]:
     v = _env(env)
     return _item(label, env, shown_url(v) if v else default, note=note)
+
+
+def _smtp_relay() -> dict[str, Any]:
+    """The relay's address, from EXUVIA_SMTP_URL or the file its _FILE names."""
+    from .mail import check_url, setting
+
+    note = "Sharing, access requests, failed runs and what nodes send are emailed through it."
+    try:
+        url = setting("EXUVIA_SMTP_URL")
+        if url:
+            check_url(url)  # what shown_url would keep of a bad one can be part of its password
+    except ValueError as e:  # names the setting or the file, never what is in them
+        return _item("Email relay", "EXUVIA_SMTP_URL", f"off: {e}", is_set=True, note=note)
+    return _item("Email relay", "EXUVIA_SMTP_URL", shown_url(url) if url else "off: no email is sent",
+                 is_set=bool(url), note=note)
+
+
+def _smtp_login() -> dict[str, Any]:
+    """Where the relay login comes from, without the user name or password."""
+    from .mail import setting
+
+    try:
+        url = setting("EXUVIA_SMTP_URL") or ""
+        separate = bool(setting("EXUVIA_SMTP_USERNAME"))
+    except ValueError as e:
+        return _item("Email login", "EXUVIA_SMTP_USERNAME", f"not used: {e}", is_set=True)
+    try:
+        in_url = bool(urlsplit(url).username)
+    except ValueError:
+        in_url = False
+    value = ("EXUVIA_SMTP_USERNAME and EXUVIA_SMTP_PASSWORD" if separate
+             else "the relay URL" if in_url else "none: the relay takes mail without one")
+    return _item("Email login", "EXUVIA_SMTP_USERNAME", value, is_set=separate,
+                 note="Set the user name and password in the URL, or in these two settings (each also as _FILE).")
 
 
 def _sign_in(auth_method: str) -> list[dict[str, Any]]:
@@ -95,12 +133,12 @@ def _runs() -> list[dict[str, Any]]:
         _item("Failed runs emailed to", "EXUVIA_FAILURE_EMAIL", _env("EXUVIA_FAILURE_EMAIL") or "nobody",
               note="Projects with their own failure_email use theirs."),
         _item("Failures reported", "EXUVIA_FAILURE_TRIGGERS", _env("EXUVIA_FAILURE_TRIGGERS") or "schedule, cascade"),
-        _url("Email relay", "EXUVIA_SMTP_URL", "off: no email is sent",
-             "Sharing, access requests, failed runs and what nodes send are emailed through it."),
+        _smtp_relay(),
+        _smtp_login(),
         _item("Email from", "EXUVIA_MAIL_FROM", _env("EXUVIA_MAIL_FROM") or "not set",
               note="Needed with the relay: without it no email is sent."),
         _item("Nodes may email", "EXUVIA_MAIL_DOMAINS", _env("EXUVIA_MAIL_DOMAINS") or "any address",
-              note="The domains exuvia.email may send to."),
+              note="The domains exuvia.email and a project's failure_email may send to."),
         _url("This server's address", "EXUVIA_PUBLIC_URL", "not set", "For links in failure reports and emails."),
         _item("Views as apps at", "EXUVIA_APPS_DOMAIN",
               f"<name>.{_env('EXUVIA_APPS_DOMAIN').removeprefix('*.')}" if _env("EXUVIA_APPS_DOMAIN") else "the hub's own address only",
@@ -166,6 +204,22 @@ def _packages() -> list[dict[str, Any]]:
     ]
 
 
+def _hosting() -> list[dict[str, Any]]:
+    from . import hosting
+
+    home = hosting.home()
+    acts = hosting.actions()
+    return [
+        _item("Sharing", "EXUVIA_SHARING", "on" if hosting.sharing_enabled() else "off: every project is everyone's",
+              note="Off for a hub of one person's projects, with nobody to share with."),
+        _item("Agent tokens and data keys", "EXUVIA_TOKENS", "on" if hosting.tokens_enabled() else "off"),
+        _item("New projects' ids", "EXUVIA_PROJECT_IDS", "generated" if hosting.generated_ids() else "chosen by whoever creates one"),
+        _item("Link back to the host app", "EXUVIA_HOME_URL", f"{home.label}: {shown_url(home.url)}" if home else "none"),
+        _item("Host actions", "EXUVIA_ACTIONS", ", ".join(a.label for a in acts) if acts else "none",
+              note="Links the host app adds to each project's top bar."),
+    ]
+
+
 def settings(auth_method: str) -> list[dict[str, Any]]:
     """The server's setup, in groups of rows (see the module doc)."""
     return [
@@ -174,4 +228,5 @@ def settings(auth_method: str) -> list[dict[str, Any]]:
         {"title": "Storage", "items": _storage()},
         {"title": "The agent", "items": _agent(auth_method)},
         {"title": "Packages and network", "items": _packages()},
+        {"title": "Hosting app", "items": _hosting()},
     ]

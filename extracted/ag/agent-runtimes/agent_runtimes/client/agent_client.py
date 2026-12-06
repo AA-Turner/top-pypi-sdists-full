@@ -51,8 +51,9 @@ logger = logging.getLogger(__name__)
 
 #: Where Runtimes answers for the Operator's `Agent` objects.
 AGENTS_API_PATH = "/api/runtimes/v1/agents"
-#: The phases an Agent is listed by.
-AGENT_PHASES = ("draft", "running", "paused", "stopped")
+#: The phases an Agent is listed by: running holds starting, running and
+#: resuming; paused holds pausing and paused (every stop is a pause).
+AGENT_PHASES = ("draft", "running", "paused", "failed")
 
 
 class AgentRefusedError(RuntimeError):
@@ -1226,7 +1227,7 @@ class AgentClient(
         agentspec : Optional[dict[str, Any]], optional
             The agent spec of the agent the runtime is launched for: its
             connections' secrets are given to it before its agent is made,
-            as `agent agentspecs run --cloud` launches one.
+            as `agent specs run --cloud` launches one.
         agent_setup : Optional[dict[str, Any]], optional
             How its agent is configured at launch: ``without_mcp_servers``,
             ``without_skills`` (``agent --no-mcp-servers``).
@@ -1999,7 +2000,7 @@ class AgentClient(
     def list_agents(self, phase: Optional[str] = None) -> list[dict[str, Any]]:
         """The caller's Agents, then those shared with them — ``GET /api/runtimes/v1/agents``.
 
-        ``phase`` is one of draft, running, paused, stopped.
+        ``phase`` is one of draft, running, paused, failed.
         """
         if phase and phase not in AGENT_PHASES:
             raise ValueError(f"An agent's phase is one of {', '.join(AGENT_PHASES)}.")

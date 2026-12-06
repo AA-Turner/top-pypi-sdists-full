@@ -46,7 +46,9 @@ class SiteProviderOptions:
             stacks (list[StackType]): The `stack_type` values that can actually be provisioned on `stack_target` — those
                 with a published blueprint AND runnable where the plan places the site. The vendor one-click catalogue exists
                 only on a resold target, and the applications we install ourselves only on our fleet; a stack absent here is a
-                `422` on create with `code: STACK_NOT_ON_TARGET` on `stack_type`. Example: ['php', 'static', 'wordpress'].
+                `422` on create with `code: STACK_NOT_ON_TARGET` on `stack_type`. On our fleet the list is also held to the
+                stacks the product line ships blueprints for (the Nextcloud line offers Nextcloud and ownCloud only). Example:
+                ['php', 'static', 'wordpress'].
             stack_target (str): The deploy target `stacks` was computed for — where a site created now with the same
                 `product_line` and `subscription_id` would be placed. Example: fleet.
             sources (list[SiteSource]): The `source` values a site can actually be built from. `migrate` and `wayback`
@@ -70,6 +72,9 @@ class SiteProviderOptions:
 
                 ⛔ This list is about **your own** accounts. Which of our platforms your plan places you on — the fleet, or a
                 resold package — is not in it and is not a choice; see `deploy_target` on `SiteCreate`.
+            default_stack (str | Unset): The stack the create form opens on for this line when the customer has not chosen
+                one: the line's own product (Node on Developer Hosting, Nextcloud on the Nextcloud line), otherwise the first of
+                `stacks` in display order. Always a member of `stacks`, or empty when `stacks` is empty. Example: wordpress.
             wordpress_install (SiteProviderOptionsWordpressInstall | Unset): What the create wizard's "Advanced" install
                 options may offer (P3-060), from the same rule `POST /v1/sites` validates `wp_locale` and `wp_version` against.
     """
@@ -83,6 +88,7 @@ class SiteProviderOptions:
     sources: list[SiteSource]
     wordpress_theme: SiteProviderOptionsWordpressTheme
     deploy_targets: list[SiteDeployTargetOffer]
+    default_stack: str | Unset = UNSET
     wordpress_install: SiteProviderOptionsWordpressInstall | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -114,6 +120,8 @@ class SiteProviderOptions:
             deploy_targets_item = deploy_targets_item_data.to_dict()
             deploy_targets.append(deploy_targets_item)
 
+        default_stack = self.default_stack
+
         wordpress_install: dict[str, Any] | Unset = UNSET
         if not isinstance(self.wordpress_install, Unset):
             wordpress_install = self.wordpress_install.to_dict()
@@ -133,6 +141,8 @@ class SiteProviderOptions:
                 "deploy_targets": deploy_targets,
             }
         )
+        if default_stack is not UNSET:
+            field_dict["default_stack"] = default_stack
         if wordpress_install is not UNSET:
             field_dict["wordpress_install"] = wordpress_install
 
@@ -181,6 +191,8 @@ class SiteProviderOptions:
 
             deploy_targets.append(deploy_targets_item)
 
+        default_stack = d.pop("default_stack", UNSET)
+
         _wordpress_install = d.pop("wordpress_install", UNSET)
         wordpress_install: SiteProviderOptionsWordpressInstall | Unset
         if isinstance(_wordpress_install, Unset):
@@ -198,6 +210,7 @@ class SiteProviderOptions:
             sources=sources,
             wordpress_theme=wordpress_theme,
             deploy_targets=deploy_targets,
+            default_stack=default_stack,
             wordpress_install=wordpress_install,
         )
 

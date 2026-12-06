@@ -1,6 +1,7 @@
 import threading
 import unittest
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Generator, Iterable
+from contextlib import contextmanager
 from types import TracebackType
 from typing import Any, ClassVar, TypeVar, overload
 
@@ -10,12 +11,13 @@ from django.core.servers.basehttp import ThreadedWSGIServer, WSGIRequestHandler
 from django.db import connections as connections
 from django.db.backends.sqlite3.base import DatabaseWrapper
 from django.db.models import Model
-from django.db.models.query import ValuesQuerySet, _BaseQuerySet
+from django.db.models.query import QuerySet
 from django.forms.fields import EmailField
 from django.http.response import HttpResponse, HttpResponseBase
 from django.template.base import Template
 from django.test.client import Client
 from django.test.utils import CaptureQueriesContext, ContextList
+from django.utils.functional import _StrOrPromise
 from django.utils.safestring import SafeText
 
 class _AssertNumQueriesContext(CaptureQueriesContext):
@@ -28,11 +30,9 @@ class _AssertTemplateUsedContext:
     template_name: str = ...
     rendered_templates: list[Template] = ...
     rendered_template_names: list[str] = ...
-    context: ContextList[Any] = ...
+    context: ContextList = ...
     def __init__(self, test_case: Any, template_name: Any) -> None: ...
-    def on_template_render(
-        self, sender: Any, signal: Any, template: Any, context: Any, **kwargs: Any
-    ) -> None: ...
+    def on_template_render(self, sender: Any, signal: Any, template: Any, context: Any, **kwargs: Any) -> None: ...
     def test(self) -> Any: ...
     def message(self) -> Any: ...
     def __enter__(self) -> Any: ...
@@ -63,7 +63,7 @@ class SimpleTestCase(unittest.TestCase):
     def assertRedirects(
         self,
         response: HttpResponse,
-        expected_url: str,
+        expected_url: _StrOrPromise,
         status_code: int = ...,
         target_status_code: int = ...,
         msg_prefix: str = ...,
@@ -72,7 +72,7 @@ class SimpleTestCase(unittest.TestCase):
     def assertContains(
         self,
         response: HttpResponseBase,
-        text: bytes | int | str,
+        text: bytes | int | _StrOrPromise,
         count: int | None = ...,
         status_code: int = ...,
         msg_prefix: str = ...,
@@ -81,7 +81,7 @@ class SimpleTestCase(unittest.TestCase):
     def assertNotContains(
         self,
         response: HttpResponseBase,
-        text: bytes | int | str,
+        text: bytes | int | _StrOrPromise,
         status_code: int = ...,
         msg_prefix: str = ...,
         html: bool = ...,
@@ -117,18 +117,10 @@ class SimpleTestCase(unittest.TestCase):
         msg_prefix: str = ...,
     ) -> _AssertTemplateNotUsedContext | None: ...
     def assertRaisesMessage(
-        self,
-        expected_exception: type[Exception],
-        expected_message: str,
-        *args: Any,
-        **kwargs: Any
+        self, expected_exception: type[Exception], expected_message: str, *args: Any, **kwargs: Any
     ) -> Any: ...
     def assertWarnsMessage(
-        self,
-        expected_warning: type[Exception],
-        expected_message: str,
-        *args: Any,
-        **kwargs: Any
+        self, expected_warning: type[Exception], expected_message: str, *args: Any, **kwargs: Any
     ) -> Any: ...
     def assertFieldOutput(
         self,
@@ -139,12 +131,8 @@ class SimpleTestCase(unittest.TestCase):
         field_kwargs: None = ...,
         empty_value: str = ...,
     ) -> Any: ...
-    def assertHTMLEqual(
-        self, html1: str, html2: str, msg: str | None = ...
-    ) -> None: ...
-    def assertHTMLNotEqual(
-        self, html1: str, html2: str, msg: str | None = ...
-    ) -> None: ...
+    def assertHTMLEqual(self, html1: str, html2: str, msg: str | None = ...) -> None: ...
+    def assertHTMLNotEqual(self, html1: str, html2: str, msg: str | None = ...) -> None: ...
     def assertInHTML(
         self,
         needle: str,
@@ -165,9 +153,7 @@ class SimpleTestCase(unittest.TestCase):
         msg: str | None = ...,
     ) -> None: ...
     def assertXMLEqual(self, xml1: str, xml2: str, msg: str | None = ...) -> None: ...
-    def assertXMLNotEqual(
-        self, xml1: str, xml2: str, msg: str | None = ...
-    ) -> None: ...
+    def assertXMLNotEqual(self, xml1: str, xml2: str, msg: str | None = ...) -> None: ...
 
 _T = TypeVar("_T")
 _M = TypeVar("_M", bound=Model)
@@ -182,7 +168,7 @@ class TransactionTestCase(SimpleTestCase):
     @overload
     def assertQuerySetEqual(
         self,
-        qs: _BaseQuerySet[_M],
+        qs: QuerySet[_M],
         values: Iterable[_T],
         transform: Callable[[_M], _T] = ...,
         ordered: bool = ...,
@@ -191,7 +177,7 @@ class TransactionTestCase(SimpleTestCase):
     @overload
     def assertQuerySetEqual(  # pyright: ignore[reportOverlappingOverload]
         self,
-        qs: ValuesQuerySet[_M, _R],
+        qs: QuerySet[_M, _R],
         values: Iterable[_T],
         transform: Callable[[_R], _T] = ...,
         ordered: bool = ...,
@@ -201,7 +187,7 @@ class TransactionTestCase(SimpleTestCase):
     @overload
     def assertQuerysetEqual(
         self,
-        qs: _BaseQuerySet[_M],
+        qs: QuerySet[_M],
         values: Iterable[_T],
         transform: Callable[[_M], _T] = ...,
         ordered: bool = ...,
@@ -210,7 +196,7 @@ class TransactionTestCase(SimpleTestCase):
     @overload
     def assertQuerysetEqual(  # pyright: ignore[reportOverlappingOverload]
         self,
-        qs: ValuesQuerySet[_M, _R],
+        qs: QuerySet[_M, _R],
         values: Iterable[_T],
         transform: Callable[[_R], _T] = ...,
         ordered: bool = ...,
@@ -218,12 +204,7 @@ class TransactionTestCase(SimpleTestCase):
     ) -> None: ...
     @overload
     def assertNumQueries(
-        self,
-        num: int,
-        func: Callable[..., Any],
-        *args: Any,
-        using: str = ...,
-        **kwargs: Any
+        self, num: int, func: Callable[..., Any], *args: Any, using: str = ..., **kwargs: Any
     ) -> None: ...
     @overload
     def assertNumQueries(
@@ -232,14 +213,17 @@ class TransactionTestCase(SimpleTestCase):
 
 class TestCase(TransactionTestCase):
     @classmethod
+    @contextmanager
+    def captureOnCommitCallbacks(
+        cls, *, using: str = ..., execute: bool = ...
+    ) -> Generator[list[Callable[[], Any]]]: ...
+    @classmethod
     def setUpTestData(cls) -> None: ...
 
 class CheckCondition:
     conditions: tuple[tuple[Callable[..., Any], str]] = ...
     def __init__(self, *conditions: Any) -> None: ...
-    def add_condition(
-        self, condition: Callable[..., Any], reason: str
-    ) -> CheckCondition: ...
+    def add_condition(self, condition: Callable[..., Any], reason: str) -> CheckCondition: ...
     def __get__(self, instance: None, cls: type[TransactionTestCase] = ...) -> bool: ...
 
 def skipIfDBFeature(*features: Any) -> Callable[..., Any]: ...

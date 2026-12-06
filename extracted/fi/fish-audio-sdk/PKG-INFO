@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: fish-audio-sdk
-Version: 1.10.0
+Version: 1.11.0
 Summary: The official Python library for the Fish Audio API
 Project-URL: Homepage, https://fish.audio
 Project-URL: Documentation, https://docs.fish.audio
@@ -222,6 +222,25 @@ for chunk in client.tts.stream(text="Long content..."):
 audio = client.tts.stream(text="Hello!").collect()
 ```
 
+With `AsyncFishAudio`, await the call: it returns once the response starts, and the chunks arrive as you iterate.
+
+```python
+import asyncio
+
+from fishaudio import AsyncFishAudio
+
+
+async def main():
+    async with AsyncFishAudio() as client:
+        async with await client.tts.stream(text="Long content...") as stream:
+            with open("output.mp3", "wb") as f:
+                async for chunk in stream:
+                    f.write(chunk)
+
+
+asyncio.run(main())
+```
+
 **Word-level timestamps:**
 
 ```python
@@ -283,7 +302,7 @@ The Pro models also take `num_speakers`, `min_speakers` and `max_speakers` (spea
 
 [Learn more](https://docs.fish.audio/developer-guide/sdk-guide/python/speech-to-text)
 
-**Realtime (Preview):** stream live audio to `transcribe-stream-1` and get the transcript turn by turn. Send 16-bit mono PCM in 20–40 ms chunks as you capture it:
+**Realtime:** stream live audio and get the transcript turn by turn, with `transcribe-stream-1` (Preview, the default) or `transcribe-stream-2`. Send 16-bit mono PCM in 20–40 ms chunks as you capture it:
 
 ```python
 import wave
@@ -308,7 +327,83 @@ for event in client.asr.stream_websocket(
         print(event.text)
 ```
 
-With `AsyncFishAudio`, pass an async iterator and use `async for`. The returned stream also sends control messages during the session, such as `stream.finalize()` for push-to-talk and `stream.agent_speaking(True)` for voice agents.
+To use `transcribe-stream-2`, pass `model="transcribe-stream-2"`. It also takes `text_format`, the style for numbers, amounts and times: `"written"` (the default, "$25 at 3:30 PM") or `"spoken"` ("twenty-five dollars at three thirty PM"). `transcribe-stream-1` refuses `text_format`.
+
+Two more options are `transcribe-stream-2` only:
+
+- `primary_speaker=True` transcribes the person speaking to your agent and leaves out other voices in the background. `transcribe-stream-1` refuses it.
+- `language_hints=["en"]` names the language you expect, so accented speech is transcribed in the right language. The server currently takes one language code; more than one, or a code it does not support, ends the session with an `invalid_config` error. `transcribe-stream-1` ignores it without an error.
+
+A field you do not pass is not sent. `session_started` shows the settings in effect.
+
+```python
+for event in client.asr.stream_websocket(
+    audio_chunks(),
+    model="transcribe-stream-2",
+    text_format="spoken",
+    primary_speaker=True,
+    language_hints=["en"],
+):
+    if event.type == "session_started":
+        print(event.config["model"])  # the model serving this session
+        print(event.config["language_hints"])  # ['en']
+    elif event.type == "committed":
+        print(event.text)
+```
+
+A problem the session survives, such as a message the server cannot use, arrives as an `error` event and the stream goes on. An error that ends the session raises: `ASRRealtimeError` when the server reports it, `WebSocketConnectionError` when the connection is lost, and the status class, such as `AuthenticationError`, when the connection is refused. All are `FishAudioError`. An exception raised by your audio source reaches you as it is, even if the server then closes normally (1000). The session ends with `session_done`; a session that ends before it raises, after the events that did arrive: a connection closed before `session_done`, even normally, raises `ASRRealtimeError` with `close_code`. So a loop that you did not stop yourself (by leaving it, `close()` or a time limit) and that ends without an exception has the whole transcript.
+
+```python
+from fishaudio.exceptions import FishAudioError
+
+transcript = []
+try:
+    with client.asr.stream_websocket(
+        audio_chunks(), sample_rate=16000, diarize=False
+    ) as stream:
+        for event in stream:
+            if event.type == "committed":
+                # degraded: the final pass failed and the text is the turn's last draft
+                transcript.append(
+                    event.text + (" (last draft)" if event.degraded else "")
+                )
+            elif event.type == "error":  # recoverable: the session goes on
+                print(f"Warning: {event.error_type}: {event.message}")
+except FishAudioError as e:  # the session ended with an error
+    print(f"Failed: {e} (trace id {e.trace_id})")
+    raise
+
+print(" ".join(transcript))
+```
+
+The client's `timeout` covers HTTP requests and the WebSocket handshake, not a session in progress. To put a time limit on a session, use `asyncio.timeout` (Python 3.11+) with `AsyncFishAudio`, which raises `TimeoutError`, or with `FishAudio` call `stream.close()` from a timer thread, which ends the loop without an error. Either way you keep only what arrived before the limit:
+
+```python
+import asyncio
+import threading
+
+
+# AsyncFishAudio; audio is an async iterator of bytes
+async def transcribe(async_client, audio):
+    async with asyncio.timeout(60):
+        async with async_client.asr.stream_websocket(audio) as stream:
+            async for event in stream:
+                ...
+
+
+# FishAudio; audio is an iterator of bytes
+def transcribe_sync(client, audio):
+    with client.asr.stream_websocket(audio) as stream:
+        timer = threading.Timer(60, stream.close)
+        timer.start()
+        try:
+            for event in stream:
+                ...
+        finally:
+            timer.cancel()
+```
+
+With `AsyncFishAudio`, pass an async iterator and use `async with` and `async for`. The returned stream also sends control messages during the session, such as `stream.finalize()` for push-to-talk and `stream.agent_speaking(True)` for voice agents.
 
 [Learn more](https://docs.fish.audio/features/speech-to-text/realtime)
 
@@ -368,7 +463,30 @@ asyncio.run(main())
 
 `AsyncFishAudio` needs an async iterable, or a single `str`. A list or another sync iterable raises `TypeError` when you call `stream_websocket`: use `FishAudio` for it, or yield its items from an async generator.
 
-To stop early, for example when the user starts talking over the audio, leave the loop and close the stream: the SDK stops pulling from your text source and closes it if it is a generator. An async pull that is still running is cancelled. `aclose()` returns within about 1.5 seconds, and your source's `finally` that runs because of the close or that cancel continues after that if it is slow, for as long as the event loop runs (`asyncio.run()` cancels what is left when your `main()` returns). A `finally` that was already running inside that pull (your generator had passed its last `yield`) receives the cancel itself: if that cleanup must finish, run it under `asyncio.shield()`. A sync text source blocked in `next()` cannot be interrupted: its thread runs until `next()` returns and can keep the process from exiting meanwhile. Errors from the server, a lost connection (`WebSocketConnectionError`) and an exception from your own text source end the loop with that exception, whichever ends the session first: once the server has finished, a later error from your source is logged at debug level, not raised.
+To stop early, for example when the user starts talking over the audio, leave the loop and close the stream: the SDK stops pulling from your text source and closes it if it is a generator. An async pull that is still running is cancelled. `aclose()` returns within about 1.5 seconds, and your source's `finally` that runs because of the close or that cancel continues after that if it is slow, for as long as the event loop runs (`asyncio.run()` cancels what is left when your `main()` returns). A `finally` that was already running inside that pull (your generator had passed its last `yield`) receives the cancel itself: if that cleanup must finish, run it under `asyncio.shield()`. You can also close the stream from elsewhere while a loop is waiting for audio: `stream.close()` from any thread (for example a timer that enforces a time limit) or `await stream.aclose()` from another task. `close()` returns at once; the loop stops waiting within a quarter second (or once a handshake in progress finishes), ends without an error, closes the connection itself and hands out no audio that arrived after the call. `aclose()` returns once that is done, or, when the server is not reading, after the same bounded wait (about 1.5 seconds) as leaving the loop; the close then finishes in the background. Once the stream has been closed, the loop ends without an error, whatever ends the session. A sync text source blocked in `next()` cannot be interrupted: its thread runs until `next()` returns and can keep the process from exiting meanwhile. Errors from the server, a lost connection (`WebSocketConnectionError`) and an exception from your own text source end the loop with that exception, whichever ends the session first: once the server has finished, a later error from your source is logged at debug level, not raised.
+
+#### Voice agents: when the reply pauses
+
+The server collects text until it has about 50 characters, and it keeps the last sentence it received until more text, a flush or the end of the text arrives. When your text source pauses, for example while an LLM runs a tool after "One moment.", that sentence would wait in silence.
+
+By default (`auto_flush=True`), the SDK sends one flush when the source gives nothing for 300 ms after text that ends a sentence, so the server speaks it during the pause. It flushes only at the end of a sentence, not after a digit and a period such as "3."; an abbreviation such as "Dr." just before a pause counts as an end. Pass `auto_flush=False` to decide every flush yourself.
+
+When a line before a pause does not end with punctuation, yield `FlushEvent()` yourself, at the place where the server should speak what it has:
+
+```python
+from fishaudio.types import FlushEvent
+
+
+def reply():
+    yield "Let me check that for you"
+    yield FlushEvent()  # spoken now, not after the tool call
+    flight = look_up_flight()  # your tool call
+    yield f"Your flight leaves at {flight.time}."
+
+
+for chunk in client.tts.stream_websocket(reply()):
+    ...
+```
 
 [Learn more](https://docs.fish.audio/developer-guide/sdk-guide/python/websocket)
 

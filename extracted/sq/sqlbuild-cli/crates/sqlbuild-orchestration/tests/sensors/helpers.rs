@@ -309,6 +309,7 @@ async fn finish_checked_run(
             error_message: None,
             phase: None,
             action: None,
+            warnings: Vec::new(),
         });
     }
     for (check, finished) in checks {
@@ -371,6 +372,7 @@ pub(crate) fn node_finished(node_key: &str, outcome: NodeOutcome) -> RunChange {
         error_message: None,
         phase: None,
         action: None,
+        warnings: Vec::new(),
     }
 }
 
@@ -722,4 +724,38 @@ pub(crate) fn watched_run_kinds(
         return Vec::new();
     };
     kinds.iter().copied().collect()
+}
+
+/// The platform event kinds one webhook delivery POSTs, then how many events a second delivery still finds.
+pub(crate) async fn webhook_kinds(store: &ControlStore) -> (Vec<String>, usize) {
+    use std::sync::{Arc, Mutex};
+
+    use crate::webhooks::_helpers::delivery::deliver_webhook;
+    use crate::webhooks::main::connect_webhook::connect_webhook;
+    use crate::webhooks::models::WebhookSource;
+
+    let posted: Arc<Mutex<Vec<String>>> = Arc::default();
+    let received = posted.clone();
+    let app = axum::Router::new().route(
+        "/events",
+        axum::routing::post(move |axum::Json(event): axum::Json<serde_json::Value>| {
+            let kind = event["payload"]["platform"]["kind"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            received.lock().expect("receiver").push(kind);
+            async { axum::http::StatusCode::NO_CONTENT }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("webhook listener");
+    let endpoint = format!("http://{}/events", listener.local_addr().expect("address"));
+    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+    let sink = connect_webhook(&endpoint, WebhookSource::Platform).expect("configure webhook");
+    deliver_webhook(store, &sink).await.expect("deliver");
+    let left: usize = deliver_webhook(store, &sink).await.expect("deliver again");
+    server.abort();
+    let kinds: Vec<String> = posted.lock().expect("receiver").clone();
+    (kinds, left)
 }

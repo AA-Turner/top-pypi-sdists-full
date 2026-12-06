@@ -19,12 +19,14 @@ class PlatformEventKind(StrEnum):
     LOCATION_FAILING = "location_failing"
     LAUNCH_FAILED = "launch_failed"
     RUN_FAILED = "run_failed"
+    RUN_BLOCKED = "run_blocked"
     TRIGGER_SKIPPED = "trigger_skipped"
     SENSOR_RECHECKED = "sensor_rechecked"
     CALENDAR_TIMES_DROPPED = "calendar_times_dropped"
     CONTROL_SESSION_CUT_OFF = "control_session_cut_off"
     RECALL_RUN_LOST = "recall_run_lost"
     RECALL_PRUNE_SOON = "recall_prune_soon"
+    VERSION_SKIPPED = "version_skipped"
 
 
 class RunEventKind(StrEnum):

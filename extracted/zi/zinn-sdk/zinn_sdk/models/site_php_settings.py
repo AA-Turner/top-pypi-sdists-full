@@ -24,9 +24,8 @@ class SitePhpSettings:
             php_version (str): The alt-php version this site runs, dotted (`8.3`). Empty if unset.
             extensions (list[SitePhpExtension]):
             ini (list[SitePhpBandedOption]):
-            lve (SiteLveState): The site's CloudLinux LVE resource tier. ⭐ `ep` is the limit that emits `508 Resource Limit
-                Is Reached`, which is why this is on a customer screen at all: it converts "your server is broken" into "you hit
-                your plan's limit, here is the upgrade".
+            lve (None | SiteLveState): The site's resource tier and its 24-hour throttle history. `null` when the machine
+                serving the site has no CloudLinux LVE (a customer's own server), so no tier or history exists to show.
             applied_at (datetime.datetime | None): When these settings were last confirmed by the machine. `null` means they
                 have never been pushed — a different fact from "pushed and matched", and the only one of the two that needs an
                 engineer.
@@ -35,10 +34,12 @@ class SitePhpSettings:
     php_version: str
     extensions: list[SitePhpExtension]
     ini: list[SitePhpBandedOption]
-    lve: SiteLveState
+    lve: None | SiteLveState
     applied_at: datetime.datetime | None
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.site_lve_state import SiteLveState  # noqa: PLC0415
+
         php_version = self.php_version
 
         extensions = []
@@ -51,7 +52,11 @@ class SitePhpSettings:
             ini_item = ini_item_data.to_dict()
             ini.append(ini_item)
 
-        lve = self.lve.to_dict()
+        lve: dict[str, Any] | None
+        if isinstance(self.lve, SiteLveState):
+            lve = self.lve.to_dict()
+        else:
+            lve = self.lve
 
         applied_at: None | str
         if isinstance(self.applied_at, datetime.datetime):
@@ -96,7 +101,20 @@ class SitePhpSettings:
 
             ini.append(ini_item)
 
-        lve = SiteLveState.from_dict(d.pop("lve"))
+        def _parse_lve(data: object) -> None | SiteLveState:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                lve_type_1 = SiteLveState.from_dict(data)
+
+                return lve_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | SiteLveState, data)
+
+        lve = _parse_lve(d.pop("lve"))
 
         def _parse_applied_at(data: object) -> datetime.datetime | None:
             if data is None:

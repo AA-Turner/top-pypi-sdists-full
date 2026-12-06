@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field, replace
 from functools import cached_property, partial
 from itertools import permutations
-from operator import attrgetter
 from typing import Any
 
 from trilogy.constants import (
@@ -2006,10 +2006,11 @@ def merge_partial_addresses(
     datasets: list[DataSource],
     joins: list[SourceJoin | UnnestJoin],
     outputs: list[BuildConcept],
+    subsets: AbstractSet[str] = frozenset(),
 ) -> set[str]:
     """Output addresses a merge binds partially, from its sides' own stamps
     and the resolved join types. A fully preserved side binding the address
-    complete makes it complete (the merge coalesces every present member);
+    (or a pseudonym of it that is no declared subset) complete makes it complete (the merge coalesces every present member);
     with no such side the rows come from the matched intersection, so any
     partial binding keeps the address partial."""
     preserved = preserved_sources(datasets, joins)
@@ -2030,10 +2031,13 @@ def merge_partial_addresses(
     out: set[str] = set()
     for concept in outputs:
         address = concept.address
+        # a side binding a pseudonym binds the address: a `subset join`'s
+        # handle renders off the superset side's column
+        names = {address} | (concept.pseudonyms - subsets)
         sides = [
-            (kept, address in partial)
+            (kept, not (output - partial) & names)
             for kept, output, partial in bound
-            if address in output
+            if output & names
         ]
         if not sides:
             continue
@@ -2119,7 +2123,7 @@ def complete_key_domain(
     if ds.condition is not None:
         return False
     if rowset_boundaries and _rowset_boundary(ds, address):
-        return address not in deep_extent_free_spans(ds)
+        return True
     unnests = [j for j in ds.joins if isinstance(j, UnnestJoin)]
     if unnests and len(unnests) == len(ds.joins) and len(ds.datasources) == 1:
         lists = _unnested_list(unnests, address)
@@ -2261,32 +2265,6 @@ def _rowset_boundary(ds: QueryDatasource, address: str) -> bool:
             c.address == address for sub in ds.datasources for c in sub.output_concepts
         )
     )
-
-
-def _tree_union(
-    ds: DataSource, attr: Callable[[QueryDatasource], frozenset[str]]
-) -> frozenset[str]:
-    if not isinstance(ds, QueryDatasource):
-        return frozenset()
-    out = attr(ds)
-    for sub in ds.datasources:
-        out |= _tree_union(sub, attr)
-    return out
-
-
-def deep_extent_free_spans(ds: DataSource) -> frozenset[str]:
-    """Spans anything in this source's tree was built not to extend.
-
-    Kept off the identifier (unlike a scan's own ``extent_free_spans``, which
-    is identity): a wrapper does not change what it wraps, and folding the
-    inherited set into wrapper names splits CTEs that should stay shared."""
-    return _tree_union(ds, attrgetter("extent_free_spans"))
-
-
-def deep_extent_free_carried(ds: DataSource) -> frozenset[str]:
-    """What the region domains of `deep_extent_free_spans` carry: held in this
-    source's tree for the members its facts bound only."""
-    return _tree_union(ds, attrgetter("extent_free_carried"))
 
 
 def _is_authored_pair(pair: ConceptPair, members: Collection[str]) -> bool:
@@ -3352,9 +3330,11 @@ def _pair_modifiers(
     key: str,
     keys: set[str],
     padded_for: frozenset[str],
+    outer_padded: bool = False,
 ) -> list[Modifier]:
     """How `key` pairs `left` with `right`, one of the `keys` the join is on;
-    `padded_for` is the regions earlier joins padded `left` for."""
+    `padded_for` is the regions earlier joins padded `left` for, and
+    `outer_padded` whether an earlier join null-extends `left` at all."""
     facts = merge.facts
     left_facts, right_facts = facts.side(left), facts.side(right)
     partial = [Modifier.PARTIAL] if key in left_facts.partials else []
@@ -3367,8 +3347,10 @@ def _pair_modifiers(
         )
     ):
         return partial
-    if _pairs_region_padding(padded_for, right_facts, key) or _padded_alike(
-        left_facts, right_facts, key, keys, facts.absent_beside
+    if (
+        _pairs_region_padding(padded_for, right_facts, key)
+        or _padded_alike(left_facts, right_facts, key, keys, facts.absent_beside)
+        or _pairs_relation_padding(merge, left, key, outer_padded, right_facts)
     ):
         return [Modifier.NULLABLE, *partial]
     left_source, right_source = merge.sources[left], merge.sources[right]
@@ -3389,6 +3371,19 @@ def _pair_modifiers(
             ),
         )
         + partial
+    )
+
+
+def _pairs_relation_padding(
+    merge: _Merge, left: str, key: str, outer_padded: bool, right: SideFacts
+) -> bool:
+    """A rowset column read off a side the relation's outer join padded is
+    NULL on the other rowset's rows alone; a side grouping the joined rows by
+    it holds those rows in its NULL group (`Rowsets.total_column_padded`)."""
+    return (
+        outer_padded
+        and key in right.nullables
+        and merge.concepts[(left, key)].derivation == Derivation.ROWSET
     )
 
 
@@ -4668,6 +4663,7 @@ def get_node_joins(
                             concept,
                             v,
                             padded_sides.get(k, frozenset()),
+                            k in outer_padded,
                         ),
                     )
                     for k, v in sorted(

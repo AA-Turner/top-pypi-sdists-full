@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: invisible_playwright
-Version: 0.61.0
+Version: 0.62.0
 Summary: Playwright wrapper for a patched Firefox with deterministic stealth profile.
 Project-URL: Homepage, https://github.com/oss-invisible/playwright
 Project-URL: Repository, https://github.com/oss-invisible/playwright
@@ -24,7 +24,7 @@ Classifier: Topic :: Software Development :: Testing
 Classifier: Typing :: Typed
 Requires-Python: >=3.11
 Requires-Dist: greenlet<4.0.0,>=3.1.1
-Requires-Dist: invisible-core==71.85.0
+Requires-Dist: invisible-core==72.86.0
 Requires-Dist: psutil>=5.9
 Requires-Dist: pyee<14,>=13
 Provides-Extra: dev

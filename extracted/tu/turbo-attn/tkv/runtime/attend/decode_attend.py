@@ -680,6 +680,10 @@ class DecodeAttend:
         # The layer's logit soft-cap / ALiBi slopes: absent for a plain layer, so
         # its launch is the one it always was.
         score_mods = score_mod_kwargs(core, impl, kv_cache.device)
+        # The engine's value rotation + gate for this visit, folded into the split reduce where a kernel can
+        # (tkv.kernels.reduce_epilogue); the launch records on it whether it did.
+        reduce_epilogue = getattr(impl, "_reduce_epilogue", None)
+        epilogue_kw = {} if reduce_epilogue is None else {"reduce_epilogue": reduce_epilogue}
 
         # Fused Q-rotation path (TKV_FUSE_QROT=on). The decode kernel
         # applies (scale * s_k) prescale + WHT butterfly in its
@@ -744,6 +748,7 @@ class DecodeAttend:
                 lse_out=lse_out,
                 attn_sink=sink,
                 **score_mods,
+                **epilogue_kw,
                 fuse_q_rot=fuse_qr,
                 q_prescale=prescale_t,
                 oscar_q=oscar_q,
@@ -805,6 +810,7 @@ class DecodeAttend:
             lse_out=lse_out,
             attn_sink=sink,
             **score_mods,
+            **epilogue_kw,
             fuse_q_rot=fuse_qr,
             q_prescale=prescale_t,
             oscar_q=oscar_q,

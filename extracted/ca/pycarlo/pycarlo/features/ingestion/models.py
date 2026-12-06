@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 
-from dataclasses_json import DataClassJsonMixin, config
+from pycarlo.common.dataclass_json import DataClassJsonMixin, config
 
 
 def _datetime_to_iso8601(dt: datetime) -> str:
@@ -214,11 +214,8 @@ class LineageAssetRef(DataClassJsonMixin):
         ``"snowflake"``, ``"bigquery"``). Required whenever ``resource_uuid`` is set.
 
     .. note:: Field ordering
-        ``name`` is declared before ``database``/``schema`` to work around
-        a ``DataClassJsonMixin`` interaction where the inherited ``schema``
-        classmethod causes Python's dataclasses to treat the ``schema``
-        field as having a default value, which would require all subsequent
-        fields to also have defaults.
+        ``name`` is declared before ``database``/``schema``; keep this order so
+        positional arguments keep working.
     """
 
     type: str

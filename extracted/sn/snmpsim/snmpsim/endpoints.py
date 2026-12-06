@@ -34,7 +34,8 @@ class TransportEndpointsBase:
 
 class IPv4TransportEndpoints(TransportEndpointsBase):
     def _addEndpoint(self, addr):
-        f = lambda h, p=161: (h, int(p))
+        def f(h, p=161):
+            return h, int(p)
 
         try:
             h, p = f(*addr.split(":"))
@@ -65,7 +66,7 @@ class IPv6TransportEndpoints(TransportEndpointsBase):
         else:
             h, p = addr, 161
 
-        return udp6.Udp6Transport().openServerMode((h, p)), addr
+        return udp6.Udp6Transport().open_server_mode((h, p)), addr
 
 
 def parse_endpoint(arg, ipv6=False):

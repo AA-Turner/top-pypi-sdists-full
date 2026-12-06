@@ -237,7 +237,9 @@ def with_score_mod_params(cpp_header: str, alibi: bool, relbias: bool) -> str:
         return cpp_header.replace(
             ");",
             ",\n    c10::optional<torch::Tensor> rel_bias_r_opt,"
-            "\n    c10::optional<torch::Tensor> rel_bias_p_opt);",
+            "\n    c10::optional<torch::Tensor> rel_bias_p_opt,"
+            "\n    c10::optional<torch::Tensor> rot_opt,"
+            "\n    c10::optional<torch::Tensor> gate_opt);",
         )
     return with_alibi_param(cpp_header, alibi)
 

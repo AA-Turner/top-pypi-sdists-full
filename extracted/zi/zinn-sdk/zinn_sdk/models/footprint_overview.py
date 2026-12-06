@@ -43,7 +43,11 @@ class FootprintOverview:
         trend (list[FootprintOverviewTrendItem]):
         external_remaining (int | None | Unset):
         checks_remaining (int | None | Unset):
-        next_run_at (datetime.datetime | None | Unset):
+        next_run_at (datetime.datetime | None | Unset): When the next automatic check starts. Never a past date: an
+            account whose stored date has passed is due and reads now with `next_run_due` true (the hourly sweep starts it
+            on its next fire). Null when the plan is off, or when the account is not in good standing (it resumes once
+            reinstated).
+        next_run_due (bool | Unset): The next automatic check is due now and starts within the hour.
         latest (FootprintRunSummary | None | Unset):
         running (FootprintRunSummary | None | Unset):
     """
@@ -62,6 +66,7 @@ class FootprintOverview:
     external_remaining: int | None | Unset = UNSET
     checks_remaining: int | None | Unset = UNSET
     next_run_at: datetime.datetime | None | Unset = UNSET
+    next_run_due: bool | Unset = UNSET
     latest: FootprintRunSummary | None | Unset = UNSET
     running: FootprintRunSummary | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -120,6 +125,8 @@ class FootprintOverview:
         else:
             next_run_at = self.next_run_at
 
+        next_run_due = self.next_run_due
+
         latest: dict[str, Any] | None | Unset
         if isinstance(self.latest, Unset):
             latest = UNSET
@@ -159,6 +166,8 @@ class FootprintOverview:
             field_dict["checks_remaining"] = checks_remaining
         if next_run_at is not UNSET:
             field_dict["next_run_at"] = next_run_at
+        if next_run_due is not UNSET:
+            field_dict["next_run_due"] = next_run_due
         if latest is not UNSET:
             field_dict["latest"] = latest
         if running is not UNSET:
@@ -247,6 +256,8 @@ class FootprintOverview:
 
         next_run_at = _parse_next_run_at(d.pop("next_run_at", UNSET))
 
+        next_run_due = d.pop("next_run_due", UNSET)
+
         def _parse_latest(data: object) -> FootprintRunSummary | None | Unset:
             if data is None:
                 return data
@@ -296,6 +307,7 @@ class FootprintOverview:
             external_remaining=external_remaining,
             checks_remaining=checks_remaining,
             next_run_at=next_run_at,
+            next_run_due=next_run_due,
             latest=latest,
             running=running,
         )

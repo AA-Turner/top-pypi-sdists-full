@@ -1,7 +1,7 @@
-// The parts of a Settings form drawn with Preact, shared by the panes that
-// are components (models-pane-view.js, mcp-pane-view.js). The same markup as
-// model-config.js's imperative builders, which the other panes still use.
-import { useState } from '../../vendor/preact-hooks.js';
+// The parts of a Settings form drawn with Preact, shared by the Settings
+// panes: the server's forms (`lv-cfg-` names) and this browser's rows
+// (`lv-settings-` names, General and Appearance).
+import { useRef, useState } from '../../vendor/preact-hooks.js';
 import { glyph } from './glyph.js';
 import { t } from '../core/i18n.js';
 import { html } from './preact-html.js';
@@ -25,10 +25,12 @@ export const focusLost = () => {
 
 /**
  * A label over its control, and a hint under it. `id`: the control it names.
- * `aside`: drawn beside the label, on its row.
- * @param {{ label: string, id?: string, hint?: string, aside?: any, hidden?: boolean, children?: any }} props
+ * `aside`: drawn beside the label, on its row. `foot`: under the hint.
+ * @param {{ label: string, id?: string, hint?: string, aside?: any, foot?: any, hidden?: boolean,
+ *   children?: any }} props
  */
-export function Field({ label, id = undefined, hint = undefined, aside = undefined, hidden = false, children }) {
+export function Field(props) {
+  const { label, id = undefined, hint = undefined, aside = undefined, foot = null, hidden = false, children } = props;
   const name = html`
     <label class="lv-cfg-label" for=${id}>
       ${label}
@@ -46,23 +48,148 @@ export function Field({ label, id = undefined, hint = undefined, aside = undefin
         : name}
       ${children}
       ${hint && html`<div class="lv-cfg-hint">${hint}</div>`}
+      ${foot}
     </div>
+  `;
+}
+
+/** A plain note above a form. @param {{ text: string }} props */
+export function Notice({ text }) {
+  return html`
+    <div class="lv-cfg-notice" role="note">
+      ${text}
+    </div>
+  `;
+}
+
+/**
+ * An on/off switch, controlled: `onFlip` gets the state asked for. `stop`:
+ * its click goes no further (a row that opens on a click holds it).
+ * @param {{ on: boolean, onFlip: (on: boolean) => void, label?: string, title?: string,
+ *   disabled?: boolean, stop?: boolean,
+ *   ref?: import('../../vendor/preact-hooks.js').Ref<HTMLButtonElement | null> }} props
+ */
+export function Switch(props) {
+  const { on, onFlip, label = undefined, title = undefined, disabled = undefined, stop = false, ref = undefined } = props;
+  const onClick = (/** @type {MouseEvent} */ e) => {
+    if (stop) e.stopPropagation();
+    onFlip(!on);
+  };
+  return html`
+    <button
+      ref=${ref}
+      class="lv-switch"
+      type="button"
+      role="switch"
+      aria-checked=${String(on)}
+      aria-label=${label}
+      title=${title}
+      disabled=${disabled}
+      onClick=${onClick}
+    >
+      <span class="lv-switch-knob"></span>
+    </button>
+  `;
+}
+
+/**
+ * A form's switch on a row of its own: label and hint on the left, the
+ * switch on the right. A click anywhere on the row flips it.
+ * @param {{ label: string, hint?: string, on: boolean, onFlip: (on: boolean) => void,
+ *   disabled?: boolean }} props
+ */
+export function SwitchRow({ label, hint = undefined, on, onFlip, disabled = undefined }) {
+  const sw = useRef(/** @type {HTMLButtonElement | null} */ (null));
+  const onClick = (/** @type {MouseEvent} */ e) => {
+    const node = sw.current;
+    if (node && !node.contains(/** @type {Node} */ (e.target))) node.click();
+  };
+  return html`
+    <div class="lv-cfg-switch-row" onClick=${onClick}>
+      <div class="lv-cfg-switch-text">
+        <span class="lv-cfg-label">${label}</span>
+        ${hint ? html`<div class="lv-cfg-hint">${hint}</div>` : null}
+      </div>
+      <${Switch}
+        ref=${sw}
+        on=${on}
+        onFlip=${onFlip}
+        label=${label}
+        disabled=${disabled}
+      />
+    </div>
+  `;
+}
+
+/**
+ * A <select> of `[value, label]` options, controlled. `label`: its name, when
+ * no <label> gives it one.
+ * @param {{ options: [string, string][], value: string, onPick: (v: string) => void,
+ *   className?: string, id?: string, label?: string, hidden?: boolean, disabled?: boolean }} props
+ */
+export function Select(props) {
+  const { options, value, onPick, className = 'lv-dialog-input', id, label, hidden = false, disabled } = props;
+  return html`
+    <select
+      class=${className}
+      id=${id}
+      aria-label=${label}
+      hidden=${hidden}
+      disabled=${disabled}
+      value=${value}
+      onChange=${(/** @type {any} */ e) => onPick(e.currentTarget.value)}
+    >
+      ${options.map(([v, text]) => html`<option key=${v} value=${v}>${text}</option>`)}
+    </select>
+  `;
+}
+
+/** Settings rows that belong together, on one card. @param {{ children?: any }} props */
+export function SettingsGroup({ children }) {
+  return html`<div class="lv-settings-group">${children}</div>`;
+}
+
+/**
+ * A row of this browser's settings: its name, a hint under it, its control
+ * at the end. A <label>, so a click on the text works the control — unless
+ * that is a radio group (`group`), whose every click a label would forward
+ * to its first radio.
+ * @param {{ label: string, hint?: string, group?: boolean, part?: string, extra?: string,
+ *   children?: any }} props
+ */
+export function SettingsRow({ label, hint = undefined, group = false, part = undefined, extra = undefined, children }) {
+  const Row = group ? 'div' : 'label';
+  return html`
+    <${Row} class=${cls('lv-settings-row', extra)} data-part=${part}>
+      <span class="lv-settings-text">
+        <span class="lv-settings-label">${label}</span>
+        ${hint ? html`<span class="lv-settings-hint">${hint}</span>` : null}
+      </span>
+      ${children}
+    </${Row}>
   `;
 }
 
 /**
  * A one-line text field, controlled.
  * `problem`: the id of a message under it saying what is wrong, while one shows.
- * @param {{ id: string, value: string, onValue: (v: string) => void, mono?: boolean,
- *   placeholder?: string, maxlength?: string, inputmode?: string, problem?: string }} props
+ * `type`: "password" for a key. `list`: the id of a <datalist> of suggestions.
+ * @param {{ id?: string, value: string, onValue: (v: string) => void, mono?: boolean, type?: string,
+ *   placeholder?: string, maxlength?: string, inputmode?: string, problem?: string, list?: string,
+ *   disabled?: boolean, onKeyDown?: (e: KeyboardEvent) => void,
+ *   ref?: import('../../vendor/preact-hooks.js').Ref<HTMLInputElement | null> }} props
  */
 export function TextInput(props) {
-  const { id, value, onValue, mono = false, placeholder = '', maxlength, inputmode, problem } = props;
+  const { id, value, onValue, mono = false, type = 'text', placeholder = '', maxlength, inputmode, problem } = props;
   return html`
     <input
+      ref=${props.ref}
       class=${cls('lv-dialog-input lv-cfg-input', mono && 'lv-mono', problem && 'lv-invalid')}
-      type="text"
+      type=${type}
       placeholder=${placeholder}
+      list=${props.list}
+      disabled=${props.disabled}
+      onKeyDown=${props.onKeyDown}
       maxlength=${maxlength}
       inputmode=${inputmode}
       id=${id}
@@ -75,13 +202,15 @@ export function TextInput(props) {
 }
 
 /**
- * A radio group drawn as a segmented strip (ui.js's `segmented`).
+ * A radio group drawn as a segmented strip.
  * @param {{ label: string, options: [string, string][], value: string,
  *   onPick: (v: string) => void, disabled?: boolean }} props
  */
 export function Segmented({ label, options, value, onPick, disabled = false }) {
-  // Not ui.js's `seg-` names: a radio group is every radio of one name.
+  // A name of its own: a radio group is every radio of one name.
   const [name] = useState(() => `form-seg-${++_segments}`);
+  // `defaultValue`, the attribute: Preact skips a `value` equal to the
+  // property's, and a radio without one reads "on" — so "on" was never set.
   return html`
     <div class="lv-seg-control" role="radiogroup" aria-label=${label}>
       ${options.map(
@@ -90,7 +219,7 @@ export function Segmented({ label, options, value, onPick, disabled = false }) {
             <input
               type="radio"
               name=${name}
-              value=${v}
+              defaultValue=${v}
               checked=${v === value}
               disabled=${disabled}
               onChange=${() => onPick(v)}
@@ -106,10 +235,11 @@ export function Segmented({ label, options, value, onPick, disabled = false }) {
 /**
  * A folded section: a chevron row naming it and, while folded, saying what
  * is set inside. Starts folded; open or shut is the element's own. Opened,
- * it brings its fields into view.
- * @param {{ title: string, said: string, details: import('../../vendor/preact-hooks.js').Ref<HTMLDetailsElement | null>, children: any }} props
+ * it brings its fields into view, unless `reveal` is false.
+ * @param {{ title: string, said: string, hidden?: boolean, reveal?: boolean,
+ *   details?: import('../../vendor/preact-hooks.js').Ref<HTMLDetailsElement | null>, children: any }} props
  */
-export function Fold({ title, said, details, children }) {
+export function Fold({ title, said, hidden = false, reveal: reveals = true, details = undefined, children }) {
   // As much of the section as fits, its heading kept in sight: down by what
   // hides below (the sticky bar included), at most until the heading is at
   // the top; never up.
@@ -126,7 +256,12 @@ export function Fold({ title, said, details, children }) {
     if (by > 0) box.scrollTop += by;
   };
   return html`
-    <details class="lv-cfg-advanced" ref=${details} onToggle=${reveal}>
+    <details
+      class="lv-cfg-advanced"
+      hidden=${hidden}
+      ref=${details}
+      onToggle=${reveals ? reveal : undefined}
+    >
       <summary>
         ${glyph('chevron-right', 14)}
         <span class="lv-cfg-advanced-title">${title}</span>
@@ -179,9 +314,5 @@ export function BackButton({ onClick }) {
  */
 export function ReadOnlyNotice({ config }) {
   if (config.writable !== false) return null;
-  return html`
-    <div class="lv-cfg-notice" role="note">
-      ${t('cfg.readOnly', { file: config.scope.label })}
-    </div>
-  `;
+  return html`<${Notice} text=${t('cfg.readOnly', { file: config.scope.label })} />`;
 }

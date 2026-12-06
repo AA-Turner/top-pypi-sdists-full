@@ -5,18 +5,21 @@ import struct
 import os
 import mmap
 import random
+import sys
 import typing
 
 from types import TracebackType
-from typing import Callable, Container, Iterator, List, NamedTuple, Optional, Type, Union
+from typing import NamedTuple, TypeAlias
+from collections.abc import Callable, Container, Iterator
 
 
-StrOrBytesPath = Union[str, bytes, "os.PathLike[str]", "os.PathLike[bytes]"]
+StrOrBytesPath: TypeAlias = str | bytes | os.PathLike[str] | os.PathLike[bytes]
 
 
 ENTRY_STRUCT = struct.Struct(">QHHI")
 
 
+# fmt: off
 POLYGLOT_RANDOM_ARRAY = [
     0x9D39247E33776D41, 0x2AF7398005AAA5C7, 0x44DB015024623547, 0x9C15F73E62A76AE2,
     0x75834465489C0C89, 0x3290AC3A203001BF, 0x0FBBAD1F61042279, 0xE83A908FF2FB60CA,
@@ -215,10 +218,11 @@ POLYGLOT_RANDOM_ARRAY = [
     0xCF3145DE0ADD4289, 0xD0E4427A5514FB72, 0x77C621CC9FB3A483, 0x67A34DAC4356550B,
     0xF8D626AAAF278509
 ]
+# fmt: on
 
 
 class ZobristHasher:
-    def __init__(self, array: List[int]) -> None:
+    def __init__(self, array: list[int]) -> None:
         assert len(array) >= 781
         self.array = array
 
@@ -267,8 +271,7 @@ class ZobristHasher:
         return self.array[780] if board.turn == chess.WHITE else 0
 
     def __call__(self, board: chess.Board) -> int:
-        return (self.hash_board(board) ^ self.hash_castling(board) ^
-                self.hash_ep_square(board) ^ self.hash_turn(board))
+        return self.hash_board(board) ^ self.hash_castling(board) ^ self.hash_ep_square(board) ^ self.hash_turn(board)
 
 
 def zobrist_hash(board: chess.Board, *, _hasher: Callable[[chess.Board], int] = ZobristHasher(POLYGLOT_RANDOM_ARRAY)) -> int:
@@ -316,7 +319,7 @@ class _EmptyMmap(bytearray):
         pass
 
 
-def _randint(rng: Optional[random.Random], a: int, b: int) -> int:
+def _randint(rng: random.Random | None, a: int, b: int) -> int:
     return random.randint(a, b) if rng is None else rng.randint(a, b)
 
 
@@ -324,9 +327,9 @@ class MemoryMappedReader:
     """Maps a Polyglot opening book to memory."""
 
     def __init__(self, filename: StrOrBytesPath) -> None:
-        fd = os.open(filename, os.O_RDONLY | os.O_BINARY if hasattr(os, "O_BINARY") else os.O_RDONLY)
+        fd = os.open(filename, os.O_RDONLY | getattr(os, "O_BINARY", 0))
         try:
-            self.mmap: Union[mmap.mmap, _EmptyMmap] = mmap.mmap(fd, 0, access=mmap.ACCESS_READ)
+            self.mmap: mmap.mmap | _EmptyMmap = mmap.mmap(fd, 0, access=mmap.ACCESS_READ)
         except (ValueError, OSError):
             self.mmap = _EmptyMmap()  # Workaround for empty opening books.
         finally:
@@ -335,16 +338,16 @@ class MemoryMappedReader:
         if self.mmap.size() % ENTRY_STRUCT.size != 0:
             raise IOError(f"invalid file size: ensure {filename!r} is a valid polyglot opening book")
 
-        try:
-            # Unix
-            self.mmap.madvise(mmap.MADV_RANDOM)
-        except AttributeError:
-            pass
+        if sys.platform != "win32":
+            try:
+                self.mmap.madvise(mmap.MADV_RANDOM)
+            except AttributeError:
+                pass  # _EmptyMmap, or platform without madvise
 
     def __enter__(self) -> MemoryMappedReader:
         return self
 
-    def __exit__(self, exc_type: Optional[Type[BaseException]], exc_value: Optional[BaseException], traceback: Optional[TracebackType]) -> None:
+    def __exit__(self, exc_type: type[BaseException] | None, exc_value: BaseException | None, traceback: TracebackType | None) -> None:
         return self.close()
 
     def __len__(self) -> int:
@@ -360,8 +363,8 @@ class MemoryMappedReader:
             raise IndexError()
 
         # Extract source and target square.
-        to_square = raw_move & 0x3f
-        from_square = (raw_move >> 6) & 0x3f
+        to_square = raw_move & 0x3F
+        from_square = (raw_move >> 6) & 0x3F
 
         # Extract the promotion type.
         promotion_part = (raw_move >> 12) & 0x7
@@ -398,11 +401,11 @@ class MemoryMappedReader:
     def __contains__(self, entry: Entry) -> bool:
         return any(current == entry for current in self.find_all(entry.key, minimum_weight=entry.weight))
 
-    def find_all(self, board: Union[chess.Board, int], *, minimum_weight: int = 1, exclude_moves: Container[chess.Move] = []) -> Iterator[Entry]:
+    def find_all(self, board: chess.Board | int, *, minimum_weight: int = 1, exclude_moves: Container[chess.Move] = []) -> Iterator[Entry]:
         """Seeks a specific position and yields corresponding entries."""
         try:
             key = int(board)  # type: ignore
-            context: Optional[chess.Board] = None
+            context: chess.Board | None = None
         except (TypeError, ValueError):
             context = typing.cast(chess.Board, board)
             key = zobrist_hash(context)
@@ -432,7 +435,7 @@ class MemoryMappedReader:
 
             yield entry
 
-    def find(self, board: Union[chess.Board, int], *, minimum_weight: int = 1, exclude_moves: Container[chess.Move] = []) -> Entry:
+    def find(self, board: chess.Board | int, *, minimum_weight: int = 1, exclude_moves: Container[chess.Move] = []) -> Entry:
         """
         Finds the main entry for the given position or Zobrist hash.
 
@@ -451,13 +454,17 @@ class MemoryMappedReader:
         except ValueError:
             raise IndexError()
 
-    def get(self, board: Union[chess.Board, int], default: Optional[Entry] = None, *, minimum_weight: int = 1, exclude_moves: Container[chess.Move] = []) -> Optional[Entry]:
+    def get(
+        self, board: chess.Board | int, default: Entry | None = None, *, minimum_weight: int = 1, exclude_moves: Container[chess.Move] = []
+    ) -> Entry | None:
         try:
             return self.find(board, minimum_weight=minimum_weight, exclude_moves=exclude_moves)
         except IndexError:
             return default
 
-    def choice(self, board: Union[chess.Board, int], *, minimum_weight: int = 1, exclude_moves: Container[chess.Move] = [], random: Optional[random.Random] = None) -> Entry:
+    def choice(
+        self, board: chess.Board | int, *, minimum_weight: int = 1, exclude_moves: Container[chess.Move] = [], random: random.Random | None = None
+    ) -> Entry:
         """
         Uniformly selects a random entry for the given position.
 
@@ -474,7 +481,7 @@ class MemoryMappedReader:
 
         return chosen_entry
 
-    def weighted_choice(self, board: Union[chess.Board, int], *, exclude_moves: Container[chess.Move] = [], random: Optional[random.Random] = None) -> Entry:
+    def weighted_choice(self, board: chess.Board | int, *, exclude_moves: Container[chess.Move] = [], random: random.Random | None = None) -> Entry:
         """
         Selects a random entry for the given position, distributed by the
         weights of the entries.
@@ -515,8 +522,8 @@ def open_reader(path: StrOrBytesPath) -> MemoryMappedReader:
     >>> with chess.polyglot.open_reader("data/polyglot/performance.bin") as reader:
     ...    for entry in reader.find_all(board):
     ...        print(entry.move, entry.weight, entry.learn)
-    e2e4 1 0
-    d2d4 1 0
-    c2c4 1 0
+    e2e4 1 486544384
+    d2d4 1 5120
+    c2c4 1 3825144832
     """
     return MemoryMappedReader(path)

@@ -23,10 +23,13 @@ use ast_grep_config::UNUSED_SUPPRESSION_ID;
 use pack_names::{
     OWN_PACK, RuleSymbol, TransformerMethods, is_module_name, public_module, transformer_methods,
 };
+use pack_prefilter::{doc_tokens_literal, extract_doc_groups, is_generic_token};
 use serde_json::Value;
 
 #[path = "src/pack_names.rs"]
 mod pack_names;
+#[path = "src/pack_prefilter.rs"]
+pub mod pack_prefilter;
 #[path = "src/search.rs"]
 mod search;
 #[expect(
@@ -46,18 +49,30 @@ mod workflow_role;
 const MANIFEST: &str = "pack.yml";
 /// The file in a pack folder that introduces the pack and groups its rules.
 const PACK_PAGE: &str = "pack.md";
-/// Workflow-internal packs under `rules/` that are not Python libraries and carry no API index.
-const NON_LIBRARY_PACKS: &[&str] = &["feature-engineering", "time-series"];
+/// Workflow-internal and Rust-backed packs under `rules/` that are not Python libraries and carry no API index.
+const NON_LIBRARY_PACKS: &[&str] = &[
+    "feature-engineering",
+    "harden",
+    "optimize",
+    "time-series",
+    "untangle",
+];
+/// Embedded packs whose rules are matched by Rust analyzers rather than ast-grep token prefilters.
+const RUST_ANALYZER_PACKS: &[&str] = &["harden", "optimize", "untangle"];
 /// The folder in `rules/xpd/` that holds the playbooks, which are xpd's own recipes.
 const PLAYBOOKS: &str = "playbooks";
 /// Where the source of a playbook can be read.
 const REPOSITORY: &str = "https://git.cafe/dynd/xpd";
 /// The folder in a pack folder that holds the pack's shared utility rules.
 const UTILS: &str = "utils";
+/// The pinned legacy exceptions of the rule admission gate, which may only shrink.
+const RULE_ADMISSION_RATCHET: &str = ".github/rule-admission-ratchet.json";
 /// The manifest of the plugin that this repository is. Claude Code and Codex both read it.
 const PLUGIN: &str = ".claude-plugin/plugin.json";
 /// The plugin's file that starts xpd with `uvx xpd@VERSION`.
 const PLUGIN_MCP: &str = "mcp.json";
+/// Repository toolchain pins that act as the single source of truth for `xpd doctor`.
+const MISE_TOML: &str = "mise.toml";
 /// The vector of each index record, by the record's name. `xpd find --write-vectors` writes it.
 const VECTORS: &str = "indexes/vectors.bin";
 use search::{
@@ -72,6 +87,207 @@ fn text_hash(name: &str, summary: &str) -> u64 {
             (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
         })
 }
+/// Parses one `major.minor.patch` release string from `mise.toml`.
+fn parse_semver_triplet(tool: &str, raw: &str) -> Result<(u64, u64, u64)> {
+    let mut parts = raw.split('.');
+    let major = parts
+        .next()
+        .context("missing major version")?
+        .parse::<u64>()
+        .with_context(|| format!("{MISE_TOML} `{tool}` has invalid major version `{raw}`"))?;
+    let minor = parts
+        .next()
+        .context("missing minor version")?
+        .parse::<u64>()
+        .with_context(|| format!("{MISE_TOML} `{tool}` has invalid minor version `{raw}`"))?;
+    let patch = parts
+        .next()
+        .context("missing patch version")?
+        .parse::<u64>()
+        .with_context(|| format!("{MISE_TOML} `{tool}` has invalid patch version `{raw}`"))?;
+    ensure!(
+        parts.next().is_none(),
+        "{MISE_TOML} `{tool}` must be a plain major.minor.patch pin, got `{raw}`"
+    );
+    Ok((major, minor, patch))
+}
+
+/// Strips a `# ...` TOML comment outside single- or double-quoted strings.
+fn strip_toml_comment(line: &str) -> &str {
+    let mut in_double = false;
+    let mut in_single = false;
+    let mut escaped = false;
+    for (idx, ch) in line.char_indices() {
+        if in_double {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_double = false;
+            }
+            continue;
+        }
+        if in_single {
+            if ch == '\'' {
+                in_single = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_double = true,
+            '\'' => in_single = true,
+            '#' => return &line[..idx],
+            _ => {}
+        }
+    }
+    line
+}
+
+/// Parses one TOML basic (`"..."`) or literal (`'...'`) string value.
+fn parse_toml_string(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix('"') {
+        return rest.strip_suffix('"').map(str::to_owned);
+    }
+    if let Some(rest) = trimmed.strip_prefix('\'') {
+        return rest.strip_suffix('\'').map(str::to_owned);
+    }
+    None
+}
+
+/// Splits a TOML inline table body `{ ... }` into top-level comma-separated entries.
+fn split_inline_table(body: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut in_double = false;
+    let mut in_single = false;
+    let mut escaped = false;
+    for (idx, ch) in body.char_indices() {
+        if in_double {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_double = false;
+            }
+            continue;
+        }
+        if in_single {
+            if ch == '\'' {
+                in_single = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_double = true,
+            '\'' => in_single = true,
+            ',' => {
+                parts.push(&body[start..idx]);
+                start = idx + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&body[start..]);
+    parts
+}
+
+/// Extracts exact `major.minor.patch` string values for tools under `[tools]` in `mise.toml`.
+fn parse_mise_tools(content: &str) -> BTreeMap<String, String> {
+    let mut tools = BTreeMap::new();
+    let mut in_tools = false;
+    for raw_line in content.lines() {
+        let line = strip_toml_comment(raw_line).trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            in_tools = line == "[tools]";
+            continue;
+        }
+        if !in_tools {
+            continue;
+        }
+        let Some((raw_key, raw_value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = raw_key.trim().trim_matches('"').trim_matches('\'');
+        let value = raw_value.trim();
+        let parsed = parse_toml_string(value).or_else(|| {
+            let body = value.strip_prefix('{')?.strip_suffix('}')?;
+            split_inline_table(body).into_iter().find_map(|entry| {
+                let (field, val) = entry.split_once('=')?;
+                (field.trim().trim_matches('"').trim_matches('\'') == "version")
+                    .then(|| parse_toml_string(val))
+                    .flatten()
+            })
+        });
+        if let Some(version) = parsed {
+            tools.insert(key.to_owned(), version);
+        }
+    }
+    tools
+}
+
+/// Generates `OUT_DIR/tool_pins.rs` from `[tools]` in `mise.toml`.
+fn tool_pins_source() -> Result<String> {
+    let content =
+        fs::read_to_string(MISE_TOML).with_context(|| format!("cannot read {MISE_TOML}"))?;
+    let tools = parse_mise_tools(&content);
+    let ruff = tools
+        .get("ruff")
+        .with_context(|| format!("{MISE_TOML} [tools] is missing `ruff`"))?;
+    let ty = tools
+        .get("ty")
+        .with_context(|| format!("{MISE_TOML} [tools] is missing `ty`"))?;
+    let uv = tools
+        .get("uv")
+        .with_context(|| format!("{MISE_TOML} [tools] is missing `uv`"))?;
+
+    let (ruff_maj, ruff_min, ruff_pat) = parse_semver_triplet("ruff", ruff)?;
+    let _ = parse_semver_triplet("ty", ty)?;
+    let (uv_maj, uv_min, uv_pat) = parse_semver_triplet("uv", uv)?;
+
+    let ruff_spec = format!(
+        ">={ruff_maj}.{ruff_min}.{ruff_pat},<{ruff_maj}.{}",
+        ruff_min + 1
+    );
+    let ty_spec = format!(">={ty}");
+    let uv_build_spec = format!(
+        "uv_build>={uv_maj}.{uv_min}.{uv_pat},<{uv_maj}.{}",
+        uv_min + 1
+    );
+
+    let mut out = String::new();
+    let _ = writeln!(out, "/// Pinned Ruff release generated from `mise.toml`.");
+    let _ = writeln!(out, "pub const RUFF_RELEASE: &str = {ruff:?};");
+    let _ = writeln!(out, "/// Pinned `ty` release generated from `mise.toml`.");
+    let _ = writeln!(out, "pub const TY_RELEASE: &str = {ty:?};");
+    let _ = writeln!(out, "/// Minimum `uv` release generated from `mise.toml`.");
+    let _ = writeln!(out, "pub const UV_RELEASE: &str = {uv:?};");
+    let _ = writeln!(
+        out,
+        "/// Bounded Ruff version specification generated from `mise.toml`."
+    );
+    let _ = writeln!(out, "pub const RUFF_VERSION_SPEC: &str = {ruff_spec:?};");
+    let _ = writeln!(
+        out,
+        "/// Bounded `ty` version specification generated from `mise.toml`."
+    );
+    let _ = writeln!(out, "pub const TY_VERSION_SPEC: &str = {ty_spec:?};");
+    let _ = writeln!(
+        out,
+        "/// Bounded `uv_build` PEP 517 requirement generated from `mise.toml`."
+    );
+    let _ = writeln!(
+        out,
+        "pub const UV_BUILD_VERSION_SPEC: &str = {uv_build_spec:?};"
+    );
+    Ok(out)
+}
+
 /// Fails the build when the plugin names another version than the crate, so a release
 /// cannot ship skills under an old version or start an old xpd.
 fn plugin_version() -> Result<()> {
@@ -142,9 +358,12 @@ fn main() -> Result<()> {
     println!("cargo:rerun-if-changed=skills");
     println!("cargo:rerun-if-changed={PLUGIN}");
     println!("cargo:rerun-if-changed={PLUGIN_MCP}");
+    println!("cargo:rerun-if-changed={MISE_TOML}");
     plugin_version()?;
+    write(&out.join("tool_pins.rs"), &tool_pins_source()?)?;
     verify_workflows()?;
     println!("cargo:rerun-if-changed=indexes");
+    let mut admission = Admission::load()?;
     let mut packs = Vec::new();
     let mut docs = BTreeMap::new();
     let mut library_packs = BTreeSet::new();
@@ -159,7 +378,7 @@ fn main() -> Result<()> {
             own = Some(doc_sources(&rule_markdown(pack, &ids)?));
             continue;
         }
-        let built = pack_source(pack, &mut owners, &mut workflow_packs)?;
+        let built = pack_source(pack, &mut owners, &mut workflow_packs, &mut admission)?;
         rules_digest = text_hash(&format!("{rules_digest:016x}:{module}"), &built.source);
         packs.push(built.source);
         docs.insert(module.to_owned(), built.docs);
@@ -167,6 +386,7 @@ fn main() -> Result<()> {
             library_packs.insert(module.to_owned());
         }
     }
+    admission.finish();
     let own = own.with_context(|| format!("rules/{OWN_PACK} is missing"))?;
     discovery_source(&out, &docs, &library_packs)?;
     write(&out.join("packs.rs"), &format!("&[\n{}]", packs.concat()))?;
@@ -179,21 +399,7 @@ fn main() -> Result<()> {
         &pack_workflows_source(&workflow_packs),
     )?;
     write(&out.join("own_docs.rs"), &format!("&[\n{own}]"))?;
-    compress_manimgx_index(&out)?;
     write(&out.join("skills.rs"), &skills_source(Path::new("skills"))?)
-}
-
-/// Writes `OUT_DIR/manimgx.json.deflate`, the specialized `ManimGX` index compressed. The JSON
-/// is 8 MB and only `xpd animate catalog` and lookups in the `manimgx` package read it, so the
-/// binary carries it at a fifth of its size and inflates it on first use.
-fn compress_manimgx_index(out: &Path) -> Result<()> {
-    let source = Path::new("indexes/specialized/manimgx.json");
-    let json = fs::read(source).with_context(|| format!("cannot read {}", source.display()))?;
-    fs::write(
-        out.join("manimgx.json.deflate"),
-        miniz_oxide::deflate::compress_to_vec(&json, 9),
-    )
-    .context("cannot write manimgx.json.deflate")
 }
 
 fn pack_workflows_source(
@@ -269,6 +475,7 @@ fn pack_source<'a>(
     pack: &'a Path,
     owners: &mut BTreeMap<String, &'a str>,
     workflow_packs: &mut BTreeMap<workflow_registry::WorkflowId, Vec<String>>,
+    admission: &mut Admission,
 ) -> Result<BuiltPack> {
     let module = utf8_name(pack)?;
     ensure!(
@@ -331,14 +538,12 @@ fn pack_source<'a>(
                 documents.iter().all(|doc| public_id(doc) == public),
                 "rules/{module}/{name}: publicId must agree across documents"
             );
-            let has_error = documents
-                .iter()
-                .any(|doc| doc["severity"].as_str() == Some("error"));
             selectors.push(rule_selector(&documents, &public, &path)?);
             let offsets = document_offsets(&yaml, &documents);
             let doc_tokens = doc_tokens_literal(&documents, &pack_utils);
+            admission.admit_rule(&path, &documents, &pack_utils);
             rules.push(format!(
-                "            RuleSource {{ document_offsets: &[{offsets}], doc_tokens: &[{doc_tokens}], public_id: {public:?}, has_error: {has_error}, path: {path:?}, yaml: {include} }},\n"
+                "            RuleSource {{ document_offsets: &[{offsets}], doc_tokens: &[{doc_tokens}], public_id: {public:?}, path: {path:?}, yaml: {include} }},\n"
             ));
             if let Some(first) = owners.insert(id.to_owned(), module) {
                 bail!("rules/{module}: the id {id} is also a rule of rules/{first}");
@@ -354,6 +559,7 @@ fn pack_source<'a>(
     let docs = rule_markdown(pack, &ids)?;
     let selectors = selectors.join(", ");
     let every_file = header["everyFile"].as_bool().unwrap_or(false);
+    admission.admit_pack(module, &header);
     let header = pack_header(module, &header);
     let source = format!(
         "    PackSource {{\n        module: {module:?},\n        manifest: {manifest},\n        selectors: &[{selectors}], every_file: {every_file}, {header}\n        rules: &[\n{}        ],\n        utils: &[\n{}        ],\n        docs: &[\n{}        ],\n    }},\n",
@@ -415,12 +621,175 @@ fn pack_header(module: &str, header: &Value) -> String {
     } else {
         &[]
     };
-    let has_unconditional_package_checks = header["packages"]
-        .as_array()
-        .is_some_and(|checks| checks.iter().any(|check| check["onlyWhere"].is_null()));
+    let has_unconditional_package_checks = has_unconditional_package_checks(header);
     format!(
         "import_tokens: &{import_tokens:?}, has_also_on: {has_also_on}, also_on_tokens: &{also_on_tokens:?}, has_unconditional_package_checks: {has_unconditional_package_checks},"
     )
+}
+
+/// Whether a pack manifest has a package check without `onlyWhere`, which runs whenever the
+/// package is installed, even in projects that never import it.
+fn has_unconditional_package_checks(header: &Value) -> bool {
+    header["packages"]
+        .as_array()
+        .is_some_and(|checks| checks.iter().any(|check| check["onlyWhere"].is_null()))
+}
+
+/// The rule admission gate. Every YAML rule and pack manifest must keep the prefilter cheap:
+/// each rule document needs a prefilter token that is not generic, and a pack may not run on
+/// every file or every installed project. Each list of `.github/rule-admission-ratchet.json`
+/// pins the legacy exceptions, may not grow, and must drop an entry once it no longer applies.
+struct Admission {
+    pinned: BTreeMap<&'static str, BTreeSet<String>>,
+    seen: BTreeMap<&'static str, BTreeSet<String>>,
+}
+
+/// The ratchet list of rules with a document that has no prefilter token group.
+const EMPTY_DOC_TOKENS: &str = "empty_doc_tokens";
+/// The ratchet list of rules with a nonempty document whose prefilter tokens are all generic.
+const GENERIC_ONLY_DOC_TOKENS: &str = "generic_only_doc_tokens";
+/// The ratchet list of packs whose manifest sets `everyFile: true`.
+const EVERY_FILE_PACKS: &str = "every_file_packs";
+/// The ratchet list of packs with a package check that has no `onlyWhere`.
+const UNCONDITIONAL_PACKAGE_CHECK_PACKS: &str = "unconditional_package_check_packs";
+/// The ratchet list of packs whose manifest sets `alsoOn`.
+const ALSO_ON_PACKS: &str = "also_on_packs";
+/// The ratchet lists build.rs enforces.
+const ADMISSION_GATES: [&str; 5] = [
+    EMPTY_DOC_TOKENS,
+    GENERIC_ONLY_DOC_TOKENS,
+    EVERY_FILE_PACKS,
+    UNCONDITIONAL_PACKAGE_CHECK_PACKS,
+    ALSO_ON_PACKS,
+];
+/// The ratchet lists enforced by `xtask check-rule-admission`.
+const XTASK_ADMISSION_LISTS: [&str; 3] = [
+    "unindexed_ast_rules",
+    "legacy_error_rules",
+    "legacy_python_overlap",
+];
+
+impl Admission {
+    fn load() -> Result<Self> {
+        println!("cargo:rerun-if-changed={RULE_ADMISSION_RATCHET}");
+        let text = fs::read_to_string(RULE_ADMISSION_RATCHET)
+            .with_context(|| format!("cannot read {RULE_ADMISSION_RATCHET}"))?;
+        let data: Value = serde_json::from_str(&text)
+            .with_context(|| format!("{RULE_ADMISSION_RATCHET} is not JSON"))?;
+        let mut pinned = BTreeMap::new();
+        for key in ADMISSION_GATES.into_iter().chain(XTASK_ADMISSION_LISTS) {
+            let entries = data[key].as_array().with_context(|| {
+                format!("{RULE_ADMISSION_RATCHET}: {key} must be an array of strings")
+            })?;
+            let mut list = BTreeSet::new();
+            for entry in entries {
+                let entry = entry.as_str().with_context(|| {
+                    format!("{RULE_ADMISSION_RATCHET}: {key} must be an array of strings")
+                })?;
+                ensure!(
+                    list.insert(entry.to_owned()),
+                    "{RULE_ADMISSION_RATCHET}: {key} lists {entry} twice"
+                );
+            }
+            pinned.insert(key, list);
+        }
+        if let Some(admitted) = data.get("admitted_error_rules") {
+            let entries = admitted.as_object().with_context(|| {
+                format!("{RULE_ADMISSION_RATCHET}: admitted_error_rules must be an object")
+            })?;
+            for (doc_id, entry) in entries {
+                let obj = entry.as_object().with_context(|| {
+                    format!(
+                        "{RULE_ADMISSION_RATCHET}: admitted_error_rules.{doc_id} must be an object"
+                    )
+                })?;
+                for field in ["justification", "negative_sample"] {
+                    let val = obj.get(field).and_then(Value::as_str).with_context(|| {
+                        format!(
+                            "{RULE_ADMISSION_RATCHET}: admitted_error_rules.{doc_id}.{field} must be a non-empty string"
+                        )
+                    })?;
+                    ensure!(
+                        !val.trim().is_empty(),
+                        "{RULE_ADMISSION_RATCHET}: admitted_error_rules.{doc_id}.{field} is empty"
+                    );
+                }
+            }
+        }
+        let seen = ADMISSION_GATES
+            .into_iter()
+            .map(|key| (key, BTreeSet::new()))
+            .collect();
+        Ok(Self { pinned, seen })
+    }
+
+    fn admit_rule(
+        &mut self,
+        path: &str,
+        documents: &[Value],
+        pack_utils: &BTreeMap<String, Value>,
+    ) {
+        if documents
+            .iter()
+            .all(|doc| doc["metadata"]["rustAnalyzer"].as_bool() == Some(true))
+        {
+            return;
+        }
+        let groups: Vec<_> = documents
+            .iter()
+            .map(|doc| extract_doc_groups(doc, pack_utils))
+            .collect();
+        if groups.iter().any(Vec::is_empty) {
+            self.admit(EMPTY_DOC_TOKENS, path);
+        }
+        if groups.iter().any(|doc| {
+            !doc.is_empty()
+                && doc
+                    .iter()
+                    .all(|group| group.iter().all(|token| is_generic_token(token)))
+        }) {
+            self.admit(GENERIC_ONLY_DOC_TOKENS, path);
+        }
+    }
+
+    fn admit_pack(&mut self, module: &str, header: &Value) {
+        if header["everyFile"].as_bool() == Some(true) && !RUST_ANALYZER_PACKS.contains(&module) {
+            self.admit(EVERY_FILE_PACKS, module);
+        }
+        if has_unconditional_package_checks(header) {
+            self.admit(UNCONDITIONAL_PACKAGE_CHECK_PACKS, module);
+        }
+        if !header["alsoOn"].is_null() {
+            self.admit(ALSO_ON_PACKS, module);
+        }
+    }
+
+    fn admit(&mut self, gate: &'static str, entry: &str) {
+        assert!(
+            self.pinned[gate].contains(entry),
+            "rule admission gate {gate}: {entry} is not a pinned legacy exception in {RULE_ADMISSION_RATCHET}; give every rule document a prefilter token that pack_prefilter::is_generic_token rejects and keep packs import-gated"
+        );
+        self.seen
+            .get_mut(gate)
+            .expect("every admission gate has a seen set")
+            .insert(entry.to_owned());
+    }
+
+    fn finish(&self) {
+        let stale: Vec<String> = ADMISSION_GATES
+            .into_iter()
+            .flat_map(|gate| {
+                self.pinned[gate]
+                    .difference(&self.seen[gate])
+                    .map(move |entry| format!("{gate}: {entry}"))
+            })
+            .collect();
+        assert!(
+            stale.is_empty(),
+            "rule admission ratchet {RULE_ADMISSION_RATCHET} pins stale entries that no longer trigger, remove them: {}",
+            stale.join(", ")
+        );
+    }
 }
 
 /// Independent slices for parallel compilation, only when parsing each slice yields the original document.
@@ -579,447 +948,10 @@ fn util_sources(module: &str, utils: &Path) -> Result<(Vec<String>, BTreeMap<Str
         }
         let include = include(&format!("/{path}"));
         sources.push(format!(
-            "            RuleSource {{ document_offsets: &[], doc_tokens: &[], public_id: \"\", has_error: false, path: {path:?}, yaml: {include} }},\n"
+            "            RuleSource {{ document_offsets: &[], doc_tokens: &[], public_id: \"\", path: {path:?}, yaml: {include} }},\n"
         ));
     }
     Ok((sources, parsed))
-}
-
-fn doc_tokens_literal(documents: &[Value], pack_utils: &BTreeMap<String, Value>) -> String {
-    documents
-        .iter()
-        .map(|doc| {
-            let groups = extract_doc_groups(doc, pack_utils);
-            let rendered: Vec<String> = groups
-                .iter()
-                .map(|group| {
-                    let items: Vec<String> = group.iter().map(|tok| format!("{tok:?}")).collect();
-                    format!("&[{}]", items.join(", "))
-                })
-                .collect();
-            format!("&[{}]", rendered.join(", "))
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-fn extract_doc_groups(doc: &Value, pack_utils: &BTreeMap<String, Value>) -> Vec<Vec<String>> {
-    let Some(rule) = doc.get("rule") else {
-        return Vec::new();
-    };
-    let own_utils = doc.get("utils").and_then(Value::as_object);
-    let constraints = doc.get("constraints").and_then(Value::as_object);
-    let mut seen = BTreeSet::new();
-    let mut groups = extract_rule_groups(rule, own_utils, pack_utils, constraints, &mut seen);
-    normalize_groups(&mut groups);
-    groups
-}
-
-fn normalize_groups(groups: &mut Vec<Vec<String>>) {
-    for group in groups.iter_mut() {
-        group.sort();
-        group.dedup();
-    }
-    groups.retain(|g| !g.is_empty());
-    groups.sort_by_key(|group| {
-        let min_len = group.iter().map(String::len).min().unwrap_or(0);
-        let generic = usize::from(group.len() == 1 && is_generic_token(&group[0]));
-        (
-            generic,
-            group.len().min(8),
-            usize::MAX - min_len,
-            group.len(),
-        )
-    });
-    groups.dedup();
-    groups.truncate(4);
-}
-
-fn is_generic_token(token: &str) -> bool {
-    matches!(
-        token,
-        "in" | "is"
-            | "or"
-            | "as"
-            | "if"
-            | "for"
-            | "not"
-            | "and"
-            | "def"
-            | "from"
-            | "import"
-            | "return"
-            | "with"
-            | "True"
-            | "False"
-            | "None"
-            | "self"
-            | "df"
-            | "np"
-            | "pd"
-            | "plt"
-            | "fig"
-            | "ax"
-            | "fit"
-            | "get"
-            | "set"
-            | "len"
-            | "str"
-            | "int"
-            | "list"
-            | "dict"
-            | "range"
-    )
-}
-
-fn extract_rule_groups<'a>(
-    node: &'a Value,
-    own_utils: Option<&'a serde_json::Map<String, Value>>,
-    pack_utils: &'a BTreeMap<String, Value>,
-    constraints: Option<&'a serde_json::Map<String, Value>>,
-    seen: &mut BTreeSet<&'a str>,
-) -> Vec<Vec<String>> {
-    let Some(obj) = node.as_object() else {
-        return Vec::new();
-    };
-    let mut groups: Vec<Vec<String>> = Vec::new();
-    if let Some(pat) = obj.get("pattern").and_then(Value::as_str) {
-        for ident in pattern_required_idents(pat) {
-            groups.push(vec![ident]);
-        }
-        if let Some(constraints) = constraints {
-            for mv in single_metavars(pat) {
-                if let Some(constraint) = constraints.get(mv) {
-                    groups.extend(extract_rule_groups(
-                        constraint, own_utils, pack_utils, None, seen,
-                    ));
-                }
-            }
-        }
-    }
-    if let Some(rx) = obj.get("regex").and_then(Value::as_str) {
-        groups.extend(regex_required_groups(rx));
-    }
-    for key in ["has", "inside", "precedes", "follows"] {
-        if let Some(sub) = obj.get(key) {
-            groups.extend(extract_rule_groups(
-                sub,
-                own_utils,
-                pack_utils,
-                constraints,
-                seen,
-            ));
-        }
-    }
-    if let Some(name) = obj.get("matches").and_then(Value::as_str)
-        && seen.insert(name)
-    {
-        let util = own_utils
-            .and_then(|map| map.get(name))
-            .or_else(|| pack_utils.get(name));
-        if let Some(util) = util {
-            groups.extend(extract_rule_groups(
-                util,
-                own_utils,
-                pack_utils,
-                constraints,
-                seen,
-            ));
-        }
-        seen.remove(name);
-    }
-    if let Some(items) = obj.get("all").and_then(Value::as_array) {
-        for sub in items {
-            groups.extend(extract_rule_groups(
-                sub,
-                own_utils,
-                pack_utils,
-                constraints,
-                seen,
-            ));
-        }
-    }
-    if let Some(items) = obj.get("any").and_then(Value::as_array)
-        && !items.is_empty()
-    {
-        let mut branch_groups: Vec<Vec<Vec<String>>> = Vec::with_capacity(items.len());
-        let mut all_guarded = true;
-        for sub in items {
-            let mut sub_groups = extract_rule_groups(sub, own_utils, pack_utils, constraints, seen);
-            normalize_groups(&mut sub_groups);
-            if sub_groups.is_empty() {
-                all_guarded = false;
-                break;
-            }
-            branch_groups.push(sub_groups);
-        }
-        if all_guarded {
-            if let Some(first) = branch_groups.first() {
-                for shared in first {
-                    if branch_groups[1..].iter().all(|b| b.contains(shared)) {
-                        groups.push(shared.clone());
-                    }
-                }
-            }
-            let mut union = BTreeSet::new();
-            let mut ok = true;
-            for branch in &branch_groups {
-                if let Some(best) = branch.first() {
-                    union.extend(best.iter().cloned());
-                    if union.len() > 256 {
-                        ok = false;
-                        break;
-                    }
-                }
-            }
-            if ok && !union.is_empty() {
-                groups.push(union.into_iter().collect());
-            }
-        }
-    }
-    groups
-}
-
-fn single_metavars(pattern: &str) -> Vec<&str> {
-    let bytes = pattern.as_bytes();
-    let mut vars = Vec::new();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'$' {
-            let dollars = bytes[i..].iter().take_while(|&&b| b == b'$').count();
-            i += dollars;
-            let start = i;
-            while i < bytes.len()
-                && (bytes[i].is_ascii_uppercase() || bytes[i].is_ascii_digit() || bytes[i] == b'_')
-            {
-                i += 1;
-            }
-            if dollars == 1 && i > start && bytes[start] != b'_' {
-                vars.push(&pattern[start..i]);
-            }
-        } else {
-            i += 1;
-        }
-    }
-    vars
-}
-
-fn pattern_required_idents(pattern: &str) -> Vec<String> {
-    let bytes = pattern.as_bytes();
-    let mut i = 0;
-    let mut found = BTreeSet::new();
-    while i < bytes.len() {
-        match bytes[i] {
-            b'#' => {
-                while i < bytes.len() && bytes[i] != b'\n' {
-                    i += 1;
-                }
-            }
-            b'\'' | b'"' => {
-                let quote = bytes[i];
-                let triple = bytes.get(i..i + 3) == Some(&[quote, quote, quote]);
-                i += if triple { 3 } else { 1 };
-                while i < bytes.len() {
-                    if bytes[i] == b'\\' {
-                        i = (i + 2).min(bytes.len());
-                    } else if triple {
-                        if bytes.get(i..i + 3) == Some(&[quote, quote, quote]) {
-                            i += 3;
-                            break;
-                        }
-                        i += 1;
-                    } else if bytes[i] == quote {
-                        i += 1;
-                        break;
-                    } else {
-                        i += 1;
-                    }
-                }
-            }
-            b'$' => {
-                while i < bytes.len() && bytes[i] == b'$' {
-                    i += 1;
-                }
-                while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
-                    i += 1;
-                }
-            }
-            b if b.is_ascii_alphabetic() || b == b'_' => {
-                let prev_digit = i > 0 && bytes[i - 1].is_ascii_digit();
-                let start = i;
-                i += 1;
-                while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
-                    i += 1;
-                }
-                let next_quote = matches!(bytes.get(i), Some(b'\'' | b'"'));
-                if !prev_digit && !next_quote && i - start >= 2 {
-                    found.insert(pattern[start..i].to_owned());
-                }
-            }
-            _ => i += 1,
-        }
-    }
-    found.into_iter().collect()
-}
-
-fn regex_required_groups(rx: &str) -> Vec<Vec<String>> {
-    if !rx.is_ascii() || rx.contains("(?i") {
-        return Vec::new();
-    }
-    if let Some(groups) = from_import_regex_groups(rx) {
-        return groups;
-    }
-    let Some(body) = rx
-        .strip_prefix(r"(^|\.)")
-        .or_else(|| rx.strip_prefix('^'))
-        .or_else(|| rx.strip_prefix(r"\b"))
-    else {
-        return Vec::new();
-    };
-    let Some(body) = body
-        .strip_suffix(r"(\.|$)")
-        .or_else(|| body.strip_suffix('$'))
-        .or_else(|| body.strip_suffix(r"\b"))
-    else {
-        return Vec::new();
-    };
-    if let (Some(open), Some(close)) = (body.find('('), body.rfind(')'))
-        && open < close
-    {
-        let prefix = &body[..open];
-        let inner = &body[open + 1..close];
-        let suffix = &body[close + 1..];
-        if !inner.contains('(')
-            && !inner.contains(')')
-            && !prefix.contains('|')
-            && !suffix.contains('|')
-        {
-            let inner_stripped = inner.strip_prefix("?:").unwrap_or(inner);
-            let mut out = Vec::new();
-            if prefix.is_empty() && suffix.is_empty() {
-                if let Some(tokens) = ident_alternatives(inner_stripped) {
-                    out.push(tokens);
-                }
-                return out;
-            }
-            if is_escaped_dotted(prefix) && is_escaped_dotted(suffix) {
-                if prefix.ends_with(r"\.")
-                    && let Some(seg) = longest_ident_segment(prefix)
-                {
-                    out.push(vec![seg]);
-                }
-                if suffix.starts_with(r"\.")
-                    && let Some(seg) = longest_ident_segment(suffix)
-                {
-                    out.push(vec![seg]);
-                }
-                let mut expanded = BTreeSet::new();
-                let mut all_valid = true;
-                for alt in inner_stripped.split('|') {
-                    let combined = format!("{prefix}{alt}{suffix}");
-                    let Some(seg) = longest_ident_segment(&combined) else {
-                        all_valid = false;
-                        break;
-                    };
-                    expanded.insert(seg);
-                    if expanded.len() > 256 {
-                        all_valid = false;
-                        break;
-                    }
-                }
-                if all_valid && !expanded.is_empty() {
-                    out.push(expanded.into_iter().collect());
-                }
-                return out;
-            }
-        }
-        return Vec::new();
-    }
-    if body.contains('(') || body.contains(')') || body.contains('|') {
-        return Vec::new();
-    }
-    ident_alternatives(body).into_iter().collect()
-}
-
-fn is_escaped_dotted(escaped: &str) -> bool {
-    let unescaped = escaped.replace(r"\.", ".");
-    unescaped
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.')
-}
-
-fn from_import_regex_groups(rx: &str) -> Option<Vec<Vec<String>>> {
-    let rest = rx.strip_prefix(r"^from\s+")?;
-    let bytes = rest.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' {
-            i += 1;
-        } else if bytes.get(i..i + 2) == Some(br"\.") {
-            i += 2;
-        } else {
-            break;
-        }
-    }
-    let prefix = &rest[..i];
-    let after = &rest[i..];
-    let mut out = Vec::new();
-    if let Some(seg) = longest_ident_segment(prefix) {
-        out.push(vec![seg]);
-    }
-    if after.starts_with('(')
-        && let Some(close) = after.find(')')
-    {
-        let group = after[1..close]
-            .strip_prefix("?:")
-            .unwrap_or(&after[1..close]);
-        let tail = &after[close + 1..];
-        if !group.contains('(')
-            && (tail.starts_with(r"\s") || tail.starts_with(r"\b") || tail.starts_with(r"\."))
-            && let Some(tokens) = ident_alternatives(group)
-        {
-            out.push(tokens);
-            return Some(out);
-        }
-    }
-    if (after.starts_with(r"\s") || after.starts_with(r"\b")) && !out.is_empty() {
-        return Some(out);
-    }
-    None
-}
-
-fn ident_alternatives(group: &str) -> Option<Vec<String>> {
-    let mut out = BTreeSet::new();
-    for alt in group.split('|') {
-        let seg = longest_ident_segment(alt)?;
-        out.insert(seg);
-        if out.len() > 256 {
-            return None;
-        }
-    }
-    (!out.is_empty()).then(|| out.into_iter().collect())
-}
-
-fn longest_ident_segment(escaped: &str) -> Option<String> {
-    let unescaped = escaped.replace(r"\.", ".");
-    if unescaped.is_empty()
-        || !unescaped
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.')
-    {
-        return None;
-    }
-    unescaped
-        .split('.')
-        .filter(|seg| {
-            seg.len() >= 2
-                && seg
-                    .as_bytes()
-                    .first()
-                    .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
-        })
-        .max_by_key(|seg| seg.len())
-        .map(str::to_owned)
 }
 
 /// The `SkillSource` list for every skill folder under `root`, each with all of its files.
@@ -1663,8 +1595,6 @@ fn verify_bundled_skills() -> Result<String> {
         xpd_skill_path.display()
     );
     for (cluster, expected_name) in [
-        ("skills/xpd-animate/SKILL.md", "name: xpd-animate"),
-        ("skills/xpd-enhance/SKILL.md", "name: xpd-enhance"),
         ("skills/xpd-look/SKILL.md", "name: xpd-look"),
         ("skills/xpd-quest/SKILL.md", "name: xpd-quest"),
     ] {

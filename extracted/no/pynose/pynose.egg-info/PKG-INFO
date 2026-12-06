@@ -1,11 +1,11 @@
 Metadata-Version: 2.4
 Name: pynose
-Version: 1.5.5
+Version: 1.5.6
 Summary: pynose fixes nose to extend unittest and make testing easier
 Home-page: https://github.com/mdmintz/pynose
 Author: Michael Mintz
 Author-email: mdmintz@gmail.com
-License: GNU LGPL
+License: LGPL-2.1-or-later
 Project-URL: Download, https://pypi.org/project/pynose/#files
 Project-URL: PyPI, https://pypi.org/project/pynose/
 Project-URL: Source, https://github.com/mdmintz/pynose
@@ -16,7 +16,6 @@ Classifier: Environment :: Console
 Classifier: Environment :: MacOS X
 Classifier: Environment :: Win32 (MS Windows)
 Classifier: Intended Audience :: Developers
-Classifier: License :: OSI Approved :: GNU Library or Lesser General Public License (LGPL)
 Classifier: Natural Language :: English
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python
@@ -29,6 +28,7 @@ Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Software Development :: Testing
 Requires-Python: >=3.7
 Description-Content-Type: text/markdown
@@ -54,7 +54,7 @@ Dynamic: summary
 
 ``pynose`` is an updated version of ``nose``, originally made by Jason Pellerin.
 
-This version of ``nose`` is compatible with ``Python 3.7+`` (including ``3.13+``).
+This version of ``nose`` is compatible with ``Python 3.7+`` (including ``3.14+``).
 
 Changes in ``pynose`` from legacy ``nose`` include:
 * Fixes "AttributeError: module 'collections' has no attribute 'Callable'."
@@ -64,6 +64,7 @@ Changes in ``pynose`` from legacy ``nose`` include:
 * Fixes "DeprecationWarning: pkg_resources is deprecated as an API."
 * Fixes all ``flake8`` issues from the original ``nose``.
 * Replaces the ``imp`` module with the newer ``importlib`` module.
+* Replaces ``readfp()`` from ``RawConfigParser`` with ``read_file()``.
 * The default logging level now hides `"INFO"` logs for less noise.
 * Adds ``--capture-logs`` for hiding output from all logging levels.
 * Adds ``--logging-init`` to use ``logging.basicConfig(level)``.

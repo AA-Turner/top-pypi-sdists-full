@@ -1,11 +1,20 @@
 import type { SqlDictionary, SqlTable } from "./sqlComplete";
-import { ARROW_STREAM, arrowMeta, isArrow, readArrow, toGrid } from "./arrow";
 import type { SavedEvent } from "./chat";
 import type { ActionKind, PackageModules, RequestSeen, StepResult, ViewStep } from "./views/protocol";
 import { noteAnswer } from "./session";
 import { APP_HOST } from "./appHost";
 
 export type State = "fresh" | "stale" | "new" | "failed" | "error" | "queued" | "running";
+
+/** What the query and data routes answer with when asked: an Arrow IPC stream (decoded by arrow.ts). */
+export const ARROW_STREAM = "application/vnd.apache.arrow.stream";
+
+function isArrow(res: Response): boolean {
+  return (res.headers.get("Content-Type") ?? "").toLowerCase().startsWith(ARROW_STREAM);
+}
+
+/** Arrow's decoder (apache-arrow, 400 kB) is fetched with the first table read, not with the page. */
+const arrow = () => import("./arrow");
 
 export interface Column {
   name: string;
@@ -658,8 +667,6 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   return (await send(method, url, body)).json() as Promise<T>;
 }
 
-/** A node's output: `limit` rows of a table from row `offset` on (read as Arrow), or its JSON value.
- * `part` picks one output of a node with several; `runId` the output of that run rather than the latest. */
 /**
  * The run parameters the workbench's graph is shown and run at (Parameters
  * in the project's bar, GraphParams.tsx): only the ones set to something
@@ -678,6 +685,8 @@ export const getGraphParams = (): Record<string, unknown> => graphParams;
 /** The graph's parameters for a request body: null when every one is at its default. */
 const graphParamsBody = () => (Object.keys(graphParams).length ? graphParams : null);
 
+/** A node's output: `limit` rows of a table from row `offset` on (read as Arrow), or its JSON value.
+ * `part` picks one output of a node with several; `runId` the output of that run rather than the latest. */
 async function nodeData(name: string, limit: number, part?: string, offset = 0, runId?: string): Promise<Preview> {
   const q = new URLSearchParams({ limit: String(limit) });
   if (offset) q.set("offset", String(offset));
@@ -686,6 +695,7 @@ async function nodeData(name: string, limit: number, part?: string, offset = 0, 
   else if (Object.keys(graphParams).length) q.set("params", JSON.stringify(graphParams));
   const res = await send("GET", `/api/nodes/${name}/data?${q}`, undefined, `${ARROW_STREAM}, application/json`);
   if (!isArrow(res)) return res.json() as Promise<Preview>;
+  const { arrowMeta, readArrow, toGrid } = await arrow();
   const table = await readArrow(res);
   const meta = arrowMeta(table);
   return { kind: "table", total: meta.total ?? table.numRows, run_id: meta.run_id, ...toGrid(table) };
@@ -693,7 +703,9 @@ async function nodeData(name: string, limit: number, part?: string, offset = 0, 
 
 /** DuckDB SQL over every output; `limit` rows of the result from row `offset` on (read as Arrow). */
 async function queryRows(sql: string, limit = 500, offset = 0): Promise<{ columns: Column[]; rows: unknown[][] }> {
-  return toGrid(await readArrow(await send("POST", "/api/query", { sql, limit, offset, params: graphParamsBody() }, ARROW_STREAM)));
+  const res = await send("POST", "/api/query", { sql, limit, offset, params: graphParamsBody() }, ARROW_STREAM);
+  const { readArrow, toGrid } = await arrow();
+  return toGrid(await readArrow(res));
 }
 
 const paramsQuery = (params?: Record<string, unknown>) =>
@@ -773,16 +785,32 @@ export const api = {
   /** A node's file, and its hash: what a save says it started from (`save`'s `base`). */
   node: (name: string) => req<{ name: string; source: string; source_hash: string }>("GET", `/api/nodes/${name}`),
   helpers: () => req<{ files: HelperFile[] }>("GET", "/api/files"),
+  /** A helper's text, and its hash: what a save says it started from (`saveHelper`'s `base`). */
   helper: (path: string) =>
-    req<HelperFile & { source: string }>("GET", `/api/files/${path.split("/").map(encodeURIComponent).join("/")}`),
-  /** Write a helper (`lib/stats.py`); `parse_error` is set when it is not valid Python (it is written all the same). */
-  saveHelper: (path: string, source: string) =>
-    req<HelperFile & { parse_error: string | null }>("PUT", `/api/files/${path.split("/").map(encodeURIComponent).join("/")}`, { source }),
+    req<HelperFile & { source: string; source_hash: string }>("GET", `/api/files/${path.split("/").map(encodeURIComponent).join("/")}`),
+  /**
+   * Write a helper (`lib/stats.py`); `parse_error` is set when it is not valid Python (it is written all the same).
+   * With `base`, as for {@link api.save}: a file someone changed meanwhile is a 409 whose `detail` is a {@link SaveConflict}.
+   */
+  saveHelper: (path: string, source: string, base?: string) =>
+    req<HelperFile & { parse_error: string | null; source_hash: string }>(
+      "PUT",
+      `/api/files/${path.split("/").map(encodeURIComponent).join("/")}`,
+      base === undefined ? { source } : { source, base },
+    ),
   docs: () => req<{ docs: ProjectDoc[] }>("GET", "/api/docs"),
-  doc: (path: string) => req<Omit<ProjectDoc, "bytes"> & { source: string }>("GET", `/api/docs/${docUrl(path)}`),
-  /** Write a document; `broken_links` are its `[[kind:name]]` links that name nothing (it is written all the same). */
-  saveDoc: (path: string, source: string) =>
-    req<{ path: string; name: string; bytes: number; broken_links: string[] }>("PUT", `/api/docs/${docUrl(path)}`, { source }),
+  /** A document's text, and its hash: what a save says it started from (`saveDoc`'s `base`). */
+  doc: (path: string) => req<Omit<ProjectDoc, "bytes"> & { source: string; source_hash: string }>("GET", `/api/docs/${docUrl(path)}`),
+  /**
+   * Write a document; `broken_links` are its `[[kind:name]]` links that name nothing (it is written all the same).
+   * With `base`, as for {@link api.save}: a document someone changed meanwhile is a 409 whose `detail` is a {@link SaveConflict}.
+   */
+  saveDoc: (path: string, source: string, base?: string) =>
+    req<{ path: string; name: string; bytes: number; broken_links: string[]; source_hash: string }>(
+      "PUT",
+      `/api/docs/${docUrl(path)}`,
+      base === undefined ? { source } : { source, base },
+    ),
   deleteDoc: (path: string) => req<{ deleted: string }>("DELETE", `/api/docs/${docUrl(path)}`),
   restoreDoc: (path: string, hash: string) => req<{ path: string }>("POST", `/api/docs-restore/${docUrl(path)}`, { hash }),
   /**
@@ -906,8 +934,26 @@ export interface Me {
     uid: string | null;
     role: "admin" | "member" | null;
   } | null;
-  /** Whether people can make agent tokens here (a server with a user list). */
+  /** Whether people can make agent tokens and data keys here (a user list, and EXUVIA_TOKENS not off). */
   tokens?: boolean;
+  /** What an app hosting this server adds (exuvia/hosting.py); absent on an older server. */
+  host?: HostInfo;
+}
+
+/** A link the hosting app gives: its home, or one of its project actions. */
+export interface HostLink {
+  label: string;
+  /** For an action, a template: `{project}` and `{params}` are filled in (hostActionUrl). */
+  url: string;
+  description: string | null;
+}
+
+/** `GET /api/me`'s `host`: set by the server's EXUVIA_HOME_URL, EXUVIA_ACTIONS and EXUVIA_PROJECT_IDS. */
+export interface HostInfo {
+  home: HostLink | null;
+  actions: HostLink[];
+  /** `generated`: the server picks a new project's id, so the dialogs ask for a name only. */
+  project_ids: "chosen" | "generated";
 }
 
 export const me = async () => (await sendTo("GET", "/api/me")).json() as Promise<Me>;
@@ -1024,7 +1070,7 @@ export type AgentMcpTest =
   | { ok: true; tools: { name: string; description: string }[] }
   | { ok: false; error: string; signin?: boolean };
 
-/** What the OAuth callback page posts to the window that opened it (exuvia/server.py). */
+/** What the OAuth callback page posts to the window that opened it (exuvia/routes_agent_mcp.py). */
 export type AgentMcpSignedIn = AgentMcpTest & { type: "exuvia-mcp-oauth"; name: string };
 
 /** Your MCP servers for the built-in agent (`/api/me/mcp`, not under a project; exuvia/agent_mcp.py). */
@@ -1083,8 +1129,17 @@ export interface About {
   issues_url: string;
 }
 
-export const about = async (refresh = false) =>
-  (await sendTo("GET", refresh ? "/api/about?refresh=true" : "/api/about")).json() as Promise<About>;
+// The help menu and the agent panel both ask as the page opens: one request answers both.
+let aboutAsked: Promise<About> | null = null;
+
+export const about = async (refresh = false): Promise<About> => {
+  if (refresh) return (await sendTo("GET", "/api/about?refresh=true")).json() as Promise<About>;
+  if (!aboutAsked) {
+    aboutAsked = sendTo("GET", "/api/about").then((r) => r.json() as Promise<About>);
+    aboutAsked.then(() => (aboutAsked = null), () => (aboutAsked = null));
+  }
+  return aboutAsked;
+};
 
 /** Someone in the user list (`GET /api/users`, admins only). */
 export interface UserRow {
@@ -1255,7 +1310,7 @@ export const access = async () => (await sendTo("GET", apiUrl("/api/access"))).j
 const sharingUrl = (project: string, rest = "") => `/api/projects/${encodeURIComponent(project)}/sharing${rest}`;
 const json = async <T,>(r: Promise<Response>) => (await r).json() as Promise<T>;
 
-/** A hub project's sharing (exuvia/server.py `_sharing_routes`). */
+/** A hub project's sharing (exuvia/routes_sharing.py `_sharing_routes`). */
 export const sharingApi = {
   get: (p: string) => json<Sharing>(sendTo("GET", sharingUrl(p))),
   patch: (p: string, change: { general?: GeneralAccess; owner?: string }) => json<Sharing>(sendTo("PATCH", sharingUrl(p), change)),
@@ -1309,7 +1364,7 @@ export type AdminApp = {
 
 const appsUrl = (project: string, rest = "") => `/api/projects/${encodeURIComponent(project)}/apps${rest}`;
 
-/** A hub project's app addresses (exuvia/server.py `_app_routes`): its owner sets and removes them. */
+/** A hub project's app addresses (exuvia/routes_apps.py `_app_routes`): its owner sets and removes them. */
 export const appsApi = {
   get: (p: string) => json<AppAddresses>(sendTo("GET", appsUrl(p))),
   put: (p: string, name: string, view: string) => json<AppAddresses>(sendTo("PUT", appsUrl(p, `/${encodeURIComponent(name)}`), { view })),
@@ -1319,7 +1374,7 @@ export const appsApi = {
 const groupUrl = (gid: string, rest = "") => `/api/groups/${encodeURIComponent(gid)}${rest}`;
 const envOf = (g: Group): EnvState => ({ variables: g.variables, requests: [] });
 
-/** A hub's groups (exuvia/server.py `_group_routes`). */
+/** A hub's groups (exuvia/routes_sharing.py `_group_routes`). */
 export const groupApi = {
   list: () => json<{ groups: HubGroup[]; can_create: boolean; people: boolean }>(sendTo("GET", "/api/groups")),
   create: (name: string) => json<Group>(sendTo("POST", "/api/groups", { name })),
@@ -1434,7 +1489,7 @@ export const hubApi = {
   projects: async (token?: string) =>
     (await sendTo("GET", "/api/projects", undefined, undefined, token)).json() as Promise<HubListing>,
   /** `group`: a group the caller edits, to create the project in. */
-  create: async (b: { id: string; name?: string; template?: string; access?: GeneralAccess; group?: string }) =>
+  create: async (b: { id?: string; name?: string; template?: string; access?: GeneralAccess; group?: string }) =>
     (await sendTo("POST", "/api/projects", b)).json() as Promise<{ id: string; name: string; group?: GroupRef | null }>,
   /** Rename a project: its display name (empty: its id). The id stays. */
   rename: async (id: string, name: string) =>
@@ -1443,7 +1498,7 @@ export const hubApi = {
     await sendTo("DELETE", `/api/projects/${encodeURIComponent(id)}`);
   },
   /** A copy of `source`'s code as a new project the caller owns (exuvia/hub.py Hub.fork). */
-  fork: async (source: string, b: { id: string; name?: string; access?: GeneralAccess; group?: string }) =>
+  fork: async (source: string, b: { id?: string; name?: string; access?: GeneralAccess; group?: string }) =>
     (await sendTo("POST", `/api/projects/${encodeURIComponent(source)}/fork`, b)).json() as Promise<ForkResult>,
 };
 

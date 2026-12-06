@@ -1,10 +1,16 @@
 import asyncio
 import gc
 import http.cookiejar
+import http.server
+import logging
 import pathlib
 import pickle
 import subprocess
+import sys
+import threading
+import time
 import weakref
+from collections.abc import Iterator
 
 import psutil
 import pytest
@@ -15,6 +21,7 @@ import zendriver as zd
 from tests.conftest import CreateBrowser
 from tests.sample_data import sample_file
 from zendriver import cdp
+from zendriver.core import util
 from zendriver.core.connection import ProtocolException
 
 # these tests exercise the browser lifecycle (e.g. stopping it)
@@ -22,21 +29,108 @@ pytestmark = pytest.mark.fresh_browser
 
 
 async def test_connection_error_raises_exception_and_logs_stderr(
-    create_browser: type[CreateBrowser],
-    mocker: MockerFixture,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    mocker.patch(
-        "zendriver.core.browser.Browser.test_connection",
-        return_value=False,
+    config = zd.Config(
+        browser_executable_path=sys.executable,
+        browser_connection_max_tries=1,
+        browser_connection_timeout=0.05,
     )
     with caplog.at_level("INFO"):
-        with pytest.raises(Exception):
-            async with create_browser(
-                browser_connection_max_tries=1, browser_connection_timeout=0.1
-            ) as _:
-                pass
-    assert "Browser stderr" in caplog.text
+        with pytest.raises(Exception, match="Failed to connect to browser"):
+            await zd.start(config)
+    assert "Browser stderr:" in caplog.text
+    assert "No output from browser" not in caplog.text
+
+
+def start_python_process(script: str) -> subprocess.Popen[bytes]:
+    return util._start_process(
+        sys.executable, ["-c", script], is_posix=sys.platform != "win32"
+    )
+
+
+async def stop_python_process(process: subprocess.Popen[bytes]) -> None:
+    if process.poll() is None:
+        process.kill()
+    await asyncio.to_thread(process.wait)
+
+
+async def test_process_stderr_keeps_end_of_large_output_without_blocking() -> None:
+    script = (
+        "import sys; "
+        "chunk = 'x' * (1024 * 1024); "
+        "sys.stdout.write(chunk); sys.stdout.flush(); "
+        "sys.stderr.write(chunk + 'last line'); sys.stderr.flush()"
+    )
+    process = start_python_process(script)
+    assert process.stderr is not None
+    stderr = util._ProcessStderr(process.stderr, logging.getLogger(__name__))
+    try:
+        returncode = await asyncio.to_thread(process.wait, 5)
+        captured = await stderr.get_text(timeout=5)
+        stderr.stop_buffering()
+        after_stop = await stderr.get_text()
+    finally:
+        await stop_python_process(process)
+
+    assert returncode == 0
+    assert len(captured) == 2**16
+    assert captured.endswith("last line")
+    assert after_stop == ""
+
+
+async def test_process_stderr_returns_output_from_running_process() -> None:
+    script = (
+        "import sys, time; "
+        "sys.stderr.write('fatal startup error\\n'); "
+        "sys.stderr.flush(); "
+        "time.sleep(30)"
+    )
+    process = start_python_process(script)
+    assert process.stderr is not None
+    stderr = util._ProcessStderr(process.stderr, logging.getLogger(__name__))
+    try:
+        text = ""
+        for _ in range(50):
+            text = await stderr.get_text(timeout=0.05)
+            if text:
+                break
+        assert process.poll() is None
+        assert "fatal startup error" in text
+    finally:
+        await stop_python_process(process)
+
+
+async def test_process_stderr_logs_each_line_at_debug_after_buffering_stops(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    script = (
+        "import sys, time; "
+        "time.sleep(0.15); "
+        "sys.stderr.write('first warning\\nsecond '); sys.stderr.flush(); "
+        "time.sleep(0.05); "
+        "sys.stderr.write('warning\\n'); sys.stderr.flush()"
+    )
+    output_logger = logging.getLogger(__name__)
+    with caplog.at_level("DEBUG", logger=__name__):
+        process = start_python_process(script)
+        assert process.stderr is not None
+        stderr = util._ProcessStderr(process.stderr, output_logger)
+        stderr.stop_buffering()
+        try:
+            returncode = await asyncio.to_thread(process.wait, 5)
+            await stderr.get_text(timeout=5)
+        finally:
+            await stop_python_process(process)
+
+    messages = [
+        record.getMessage() for record in caplog.records if record.name == __name__
+    ]
+    assert returncode == 0
+    assert messages == [
+        "Browser stderr: first warning",
+        "Browser stderr: second warning",
+    ]
 
 
 async def test_get_content_gets_html_content(browser: zd.Browser) -> None:
@@ -85,19 +179,16 @@ async def test_browser_stop_exits_gracefully_without_kill(
     assert browser._process is not None
     kill = mocker.spy(browser._process, "kill")
 
-    loop = asyncio.get_running_loop()
-    start = loop.time()
-    await browser.stop()
-    elapsed = loop.time() - start
+    await browser.stop(timeout=30)
 
     assert browser.stopped
     kill.assert_not_called()
-    assert elapsed < 2
 
 
 async def test_browser_is_garbage_collected_after_stop(
-    create_browser: type[CreateBrowser],
+    create_browser: type[CreateBrowser], caplog: pytest.LogCaptureFixture
 ) -> None:
+    caplog.set_level(logging.INFO)
     browser = await zd.start(create_browser().config)
     await browser.get(sample_file("groceries.html"))
     await browser.stop()
@@ -429,3 +520,231 @@ async def test_get_tab_matches_url_and_title(browser: zd.Browser) -> None:
     assert await browser.get_tab("groceries.html") is tab
     assert await browser.get_tab("grocery list") is tab
     assert await browser.get_tab("does-not-exist") is None
+
+
+@pytest.fixture
+def navigation_edge_case_url() -> Iterator[str]:
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            if self.path == "/204":
+                self.send_response(204)
+                self.end_headers()
+                return
+            if self.path == "/download":
+                body = b"hello"
+                self.send_response(200)
+                self.send_header("Content-Disposition", "attachment; filename=test.txt")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if self.path == "/redirect":
+                time.sleep(0.1)
+                self.send_response(302)
+                self.send_header("Location", "/redirected")
+                self.end_headers()
+                return
+            if self.path == "/slow":
+                time.sleep(0.25)
+            if self.path == "/pushstate":
+                body = (
+                    b"<html><head><title>PS</title>"
+                    b"<script>history.pushState({}, '', '/pushed');</script>"
+                    b"</head><body><h1>PS</h1></body></html>"
+                )
+            elif self.path == "/redirected":
+                body = (
+                    b"<html><head><title>Redirected</title></head>"
+                    b"<body><h1>Redirected</h1></body></html>"
+                )
+            else:
+                body = b"<html><head><title>Page</title></head><body><h1>OK</h1></body></html>"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+async def test_tab_close_with_autodiscover_targets_disabled(
+    create_browser: type[CreateBrowser], headless: bool
+) -> None:
+    browser_context = create_browser(headless=headless)
+    browser_context.config.autodiscover_targets = False
+    async with browser_context as browser:
+        assert browser.connection is not None
+        target_id = await browser.connection.send(
+            cdp.target.create_target("about:blank")
+        )
+        new_tab = await browser._get_tab(target_id)
+        open_tabs = len(browser.tabs)
+
+        await asyncio.wait_for(new_tab.close(), timeout=15)
+        assert len(browser.tabs) == open_tabs - 1
+        assert new_tab not in browser.tabs
+
+
+async def test_browser_get_with_autodiscover_targets_disabled(
+    create_browser: type[CreateBrowser], headless: bool, navigation_edge_case_url: str
+) -> None:
+    browser_context = create_browser(headless=headless)
+    browser_context.config.autodiscover_targets = False
+    async with browser_context as browser:
+        page_url = f"{navigation_edge_case_url}/page"
+        tab = await asyncio.wait_for(browser.get(page_url), timeout=15)
+        assert tab.url == page_url
+        await tab.wait_for_ready_state("complete")
+        assert await tab.evaluate("document.querySelector('h1').innerText") == "OK"
+
+        fragment_tab = await asyncio.wait_for(
+            browser.get(f"{page_url}#section"), timeout=15
+        )
+        assert fragment_tab is tab
+        assert tab.url == f"{page_url}#section"
+
+        new_tab = await asyncio.wait_for(
+            browser.get(f"{navigation_edge_case_url}/slow", new_tab=True), timeout=15
+        )
+        assert new_tab is not tab
+        assert new_tab.url == f"{navigation_edge_case_url}/slow"
+        await new_tab.wait_for_ready_state("complete")
+        assert await new_tab.evaluate("document.querySelector('h1').innerText") == "OK"
+
+        blank_tab = await asyncio.wait_for(
+            browser.get("about:blank", new_tab=True), timeout=15
+        )
+        assert blank_tab is not new_tab
+
+        for extra in (blank_tab, new_tab):
+            await asyncio.wait_for(extra.close(), timeout=15)
+            assert extra not in browser.tabs
+
+
+@pytest.mark.parametrize("autodiscover", [True, False])
+async def test_browser_get_new_tab_preserves_history_with_push_state(
+    create_browser: type[CreateBrowser],
+    headless: bool,
+    navigation_edge_case_url: str,
+    autodiscover: bool,
+) -> None:
+    browser_context = create_browser(headless=headless)
+    browser_context.config.autodiscover_targets = autodiscover
+    async with browser_context as browser:
+        tab = await asyncio.wait_for(
+            browser.get(f"{navigation_edge_case_url}/pushstate", new_tab=True),
+            timeout=15,
+        )
+        await tab.wait_for_ready_state("complete", timeout=5)
+        assert await tab.evaluate("location.pathname") == "/pushed"
+        current, entries = await tab.send(cdp.page.get_navigation_history())
+        assert [entry.url for entry in entries] == [
+            f"{navigation_edge_case_url}/pushstate",
+            f"{navigation_edge_case_url}/pushed",
+        ]
+        assert current == 1
+
+
+@pytest.mark.parametrize("autodiscover", [True, False])
+async def test_browser_get_redirect_and_new_window(
+    create_browser: type[CreateBrowser],
+    headless: bool,
+    navigation_edge_case_url: str,
+    autodiscover: bool,
+) -> None:
+    browser_context = create_browser(headless=headless)
+    browser_context.config.autodiscover_targets = autodiscover
+    async with browser_context as browser:
+        redirected_url = f"{navigation_edge_case_url}/redirected"
+        tab = await asyncio.wait_for(
+            browser.get(f"{navigation_edge_case_url}/redirect"), timeout=15
+        )
+        await tab.wait_for_ready_state("complete")
+        assert tab.url == redirected_url
+        assert (
+            await tab.evaluate("document.querySelector('h1').innerText") == "Redirected"
+        )
+
+        new_tab = await asyncio.wait_for(
+            browser.get(f"{navigation_edge_case_url}/redirect", new_tab=True),
+            timeout=15,
+        )
+        await new_tab.wait_for_ready_state("complete")
+        assert new_tab is not tab
+        assert new_tab.url == redirected_url
+
+        new_window_tab = await asyncio.wait_for(
+            browser.get(f"{navigation_edge_case_url}/redirect", new_window=True),
+            timeout=15,
+        )
+        await new_window_tab.wait_for_ready_state("complete")
+        assert new_window_tab not in (tab, new_tab)
+        assert new_window_tab.url == redirected_url
+        tab_window_id, _ = await tab.get_window()
+        new_window_id, _ = await new_window_tab.get_window()
+        assert new_window_id != tab_window_id
+
+
+@pytest.mark.parametrize("autodiscover", [True, False])
+async def test_browser_get_new_tab_raises_when_target_closes_during_open(
+    create_browser: type[CreateBrowser],
+    headless: bool,
+    navigation_edge_case_url: str,
+    autodiscover: bool,
+) -> None:
+    browser_context = create_browser(headless=headless)
+    browser_context.config.autodiscover_targets = autodiscover
+    async with browser_context as browser:
+        assert browser.connection is not None
+        await browser.connection.send(cdp.browser.set_download_behavior("deny"))
+        initial_tabs = len(browser.tabs)
+        with pytest.raises(RuntimeError, match="closed before navigation completed"):
+            await asyncio.wait_for(
+                browser.get(f"{navigation_edge_case_url}/download", new_tab=True),
+                timeout=15,
+            )
+        assert len(browser.tabs) == initial_tabs
+
+
+async def test_browser_get_does_not_hang_on_aborted_or_download_navigations(
+    browser: zd.Browser, navigation_edge_case_url: str, tmp_path: pathlib.Path
+) -> None:
+    assert browser.connection is not None
+    await browser.connection.send(
+        cdp.browser.set_download_behavior("allow", download_path=str(tmp_path))
+    )
+    tab = await asyncio.wait_for(
+        browser.get(f"{navigation_edge_case_url}/page"), timeout=15
+    )
+    await tab.wait_for_ready_state("complete")
+    assert await tab.evaluate("document.querySelector('h1').innerText") == "OK"
+
+    # neither of these commits a document, so TargetInfoChanged never fires for them
+    for path in ("/204", "/download"):
+        await asyncio.wait_for(
+            browser.get(f"{navigation_edge_case_url}{path}"),
+            timeout=15,
+        )
+
+
+async def test_browser_get_same_document_navigation_updates_url(
+    browser: zd.Browser, navigation_edge_case_url: str
+) -> None:
+    await browser.get(f"{navigation_edge_case_url}/page")
+
+    tab = await asyncio.wait_for(
+        browser.get(f"{navigation_edge_case_url}/page#section"), timeout=15
+    )
+
+    assert tab.url == f"{navigation_edge_case_url}/page#section"

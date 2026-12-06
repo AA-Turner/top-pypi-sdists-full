@@ -7,9 +7,9 @@
 #
 # Copyright (C) 2014 Brandon Castellano <http://www.bcastell.com>.
 #
-# pyproject.toml for the `scenedetect` package: the same code as scenedetect-core,
-# but bundling the opencv-python (GUI-capable) OpenCV variant, the CLI dependencies,
-# and the `scenedetect` console script. packaging/build_all.py temporarily swaps
+# pyproject.toml for the published `scenedetect` package: the root pyproject.toml
+# without its development extras, bundling the opencv-python (GUI-capable) OpenCV
+# variant, the CLI dependencies and the console script. packaging/build_all.py swaps
 # this file into the repo root and builds from there, so the code, readme, and
 # dynamic version are shared with the other variants.
 #
@@ -44,10 +44,12 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Multimedia :: Video",
     "Topic :: Multimedia :: Video :: Conversion",
     "Topic :: Multimedia :: Video :: Non-Linear Editor",
     "Topic :: Utilities",
+    "Typing :: Typed",
 ]
 dependencies = [
     # click 8.3.0 specifically is excluded per https://scenedetect.com/issues/521; 8.3.1+ are fine.
@@ -76,6 +78,9 @@ include-package-data = true
 
 [tool.setuptools.packages.find]
 include = ["scenedetect*"]
+
+[tool.setuptools.package-data]
+scenedetect = ["py.typed"]
 
 [tool.setuptools.dynamic]
 version = { attr = "scenedetect.__version__" }

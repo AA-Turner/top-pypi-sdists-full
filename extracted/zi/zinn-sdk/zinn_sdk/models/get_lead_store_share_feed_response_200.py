@@ -24,6 +24,9 @@ class GetLeadStoreShareFeedResponse200:
         resume (str):
         records (list[GetLeadStoreShareFeedResponse200RecordsItem]):
         suppressed (list[str]):
+        legal_desk_local_parts (list[str]): Owner order A322: the legal/complaint-desk local parts (privacy, legal,
+            dmca, gdpr, abuse ...). An address whose local part (any +tag dropped) is on this list is never mailed and never
+            sent to ZeroBounce, in any project; such leads are never in `records`.
     """
 
     as_of: datetime.datetime
@@ -32,6 +35,7 @@ class GetLeadStoreShareFeedResponse200:
     resume: str
     records: list[GetLeadStoreShareFeedResponse200RecordsItem]
     suppressed: list[str]
+    legal_desk_local_parts: list[str]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -51,6 +55,8 @@ class GetLeadStoreShareFeedResponse200:
 
         suppressed = self.suppressed
 
+        legal_desk_local_parts = self.legal_desk_local_parts
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -61,6 +67,7 @@ class GetLeadStoreShareFeedResponse200:
                 "resume": resume,
                 "records": records,
                 "suppressed": suppressed,
+                "legal_desk_local_parts": legal_desk_local_parts,
             }
         )
 
@@ -95,6 +102,8 @@ class GetLeadStoreShareFeedResponse200:
 
         suppressed = cast(list[str], d.pop("suppressed"))
 
+        legal_desk_local_parts = cast(list[str], d.pop("legal_desk_local_parts"))
+
         get_lead_store_share_feed_response_200 = cls(
             as_of=as_of,
             count=count,
@@ -102,6 +111,7 @@ class GetLeadStoreShareFeedResponse200:
             resume=resume,
             records=records,
             suppressed=suppressed,
+            legal_desk_local_parts=legal_desk_local_parts,
         )
 
         get_lead_store_share_feed_response_200.additional_properties = d

@@ -6,10 +6,10 @@
 import asyncio
 import getpass
 import json
+import signal
 import sys
 import time
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Dict, Optional
 
 from prompt_toolkit import PromptSession
@@ -17,10 +17,7 @@ from prompt_toolkit.cursor_shapes import CursorShape
 from prompt_toolkit.formatted_text import HTML
 from prompt_toolkit.styles import Style as PTStyle
 from reactor.repl import build_completer, build_key_bindings
-from rich.box import ROUNDED
-from rich.columns import Columns
-from rich.console import Console, Group
-from rich.panel import Panel
+from rich.console import Console
 from rich.style import Style
 from rich.text import Text
 
@@ -28,13 +25,8 @@ from agent_runtimes.agent import AgentSession, SessionSync, SlashCommandRegistry
 from agent_runtimes.agent.session import is_session_agui_url
 
 from .banner import (
-    AGENT_VERSION,
-    AGENT_WORDMARK,
-    DATALAYER_MARK,
-    DATALAYER_MARK_STAND_IN,
     TOKENS_DOWN,
     TOKENS_UP,
-    drawn_cells,
 )
 from .commands import SlashCommandSpec, build_registry
 from .execution import TuxExecutionGateway
@@ -63,7 +55,7 @@ STYLE_ERROR = Style(color="red")  # Error states
 #: The slash commands that read nothing from the agent's runtime: they run
 #: when a cloud runtime does not answer, and every other one is refused then.
 RUNS_WITHOUT_RUNTIME = frozenset(
-    {"help", "exit", "cls", "about", "gif", "rain", "status", "tools-last"}
+    {"help", "exit", "cls", "about", "egg-gif", "egg-matrix", "status", "tools-last"}
 )
 STYLE_WARNING = Style(color="yellow")  # Warning states
 
@@ -305,43 +297,24 @@ class CliTux:
         terminals (manual ``\\r`` reprints could drop the color escape and
         render as plain text on light backgrounds).
         """
-        from rich.live import Live
-        from rich.text import Text
+        from agent_runtimes.chat.spinners import spinning
 
-        # Glyph size + brightness pulse for a clear fade in/out. Kept on the
-        # bright end of the palette so it stays visible on light themes.
-        frames: list[tuple[str, str]] = [
-            ("·", "rgb(22,160,133)"),
-            ("•", "rgb(26,188,156)"),
-            ("●", "rgb(46,204,113)"),
-            ("⬤", "bold rgb(46,204,113)"),
-            ("●", "rgb(46,204,113)"),
-            ("•", "rgb(26,188,156)"),
-        ]
-        frame_idx = 0
+        # The model's answer is awaited under the session's spinner.
         try:
-            with Live(
-                console=self.console,
-                refresh_per_second=16,
-                transient=True,
-            ) as live:
-                while not stop_event.is_set():
-                    glyph, style = frames[frame_idx]
-                    live.update(Text(glyph, style=style))
-                    frame_idx = (frame_idx + 1) % len(frames)
-                    await asyncio.sleep(0.12)
+            with spinning(console=self.console):
+                await stop_event.wait()
         except Exception:
             # Never let the indicator break the response flow.
             pass
 
-    async def _handle_local_shell(self, command: str) -> None:
-        """Execute a local shell command (prefix ``!``) and print output."""
+    async def _handle_sandbox_shell(self, command: str) -> None:
+        """Run a shell command (prefix ``!``) in the agent's sandbox and print its output."""
         if not command.strip():
             self._failed("Empty shell command.")
             return
 
         self.console.print(f"$ {command}", style=STYLE_PRIMARY)
-        result = await self._executor.run_local_shell(command)
+        result = await self._executor.run_sandbox_shell(command)
 
         if result.stdout:
             self.console.print(result.stdout.rstrip("\n"), markup=False)
@@ -389,22 +362,16 @@ class CliTux:
 
     def _get_cwd(self) -> str:
         """Get current working directory, shortened if needed."""
-        cwd = Path.cwd()
-        home = Path.home()
-        try:
-            return f"~/{cwd.relative_to(home)}"
-        except ValueError:
-            return str(cwd)
+        from .welcome import short_cwd
+
+        return short_cwd()
 
     @staticmethod
     def _truncate_middle(text: str, max_len: int) -> str:
         """Truncate ``text`` to ``max_len`` chars, keeping both ends."""
-        if max_len <= 1 or len(text) <= max_len:
-            return text
-        keep = max_len - 1  # room for the ellipsis
-        head = (keep + 1) // 2
-        tail = keep - head
-        return f"{text[:head]}…{text[-tail:]}" if tail else f"{text[:keep]}…"
+        from .welcome import truncate_middle
+
+        return truncate_middle(text, max_len)
 
     @staticmethod
     def _extract_tokens_from_payload(
@@ -471,65 +438,44 @@ class CliTux:
 
     @staticmethod
     def _welcome_lines(display_name: str) -> list[str]:
-        """Who the terminal greets: signed out, a sign-in to run agents on
-        Datalayer (this machine's alone run until then); signed in, by name
-        (`/whoami` says where the key comes from).
+        """Who the terminal greets: by name when signed in (`/whoami` says
+        where the key comes from); signed out, the greeting alone.
         """
         from agent_runtimes.agent.launch import key_source
 
-        source = key_source()
-        if source is None:
-            return [
-                "Welcome!",
-                "Run `datalayer sign in` to authenticate;",
-                "until then, agents run on this machine.",
-            ]
-        # Where the key comes from is /whoami's to say.
-        return [f"Welcome back {display_name}!"]
+        from .welcome import welcome_lines
+
+        return welcome_lines(key_source() is not None, display_name)
 
     def _get_display_name(self) -> str:
         """Resolve a friendly display name for the welcome banner.
 
-        Best-effort: prefers the authenticated Datalayer profile's full name,
-        otherwise falls back to a friendly form of the OS username. The lookup
-        is time-bounded so it never noticeably blocks startup.
+        The name greeted at the last start with this key, else the
+        authenticated Datalayer profile's full name (looked up, time-bounded,
+        and remembered for the next start), else a friendly form of the OS
+        username.
         """
         from datalayer_core.utils.handles import format_friendly_handle
 
+        from . import welcome
+
+        token = welcome.key()
+        name = welcome.remembered_name(token) if token else None
+        if name and token:
+            welcome.refresh_name_later(token)
+            return name
         name = self._resolve_datalayer_name()
+        if name and token:
+            welcome.remember_name(token, name)
         if name:
             return name
         return format_friendly_handle(self._get_username())
 
     def _resolve_datalayer_name(self) -> Optional[str]:
         """Look up the logged-in Datalayer user's display name (best-effort)."""
-        import concurrent.futures
+        from .welcome import look_up_name
 
-        def _lookup() -> Optional[str]:
-            try:
-                from datalayer_core.client.client import DatalayerClient
-                from datalayer_core.utils.handles import format_display_name
-
-                profile = DatalayerClient()._get_profile()
-                if not isinstance(profile, dict):
-                    return None
-                user = profile.get("profile")
-                if not isinstance(user, dict):
-                    user = profile
-                name = format_display_name(
-                    user.get("first_name_t") or user.get("first_name"),
-                    user.get("last_name_t") or user.get("last_name"),
-                    user.get("handle_s") or user.get("handle"),
-                )
-                return name if name and name != "unknown" else None
-            except Exception:
-                return None
-
-        try:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-                return executor.submit(_lookup).result(timeout=1.5)
-        except Exception:
-            return None
+        return look_up_name()
 
     #: Whether the welcome was drawn in this process: the start draws it
     #: before its questions, and neither the launch nor the prompt draws it
@@ -542,19 +488,21 @@ class CliTux:
         The start draws it before its questions, again before a launch and
         again as the prompt opens: only the first is drawn.
         """
-        if CliTux._welcome_drawn:
+        from . import welcome
+
+        if CliTux._welcome_drawn or welcome.drawn:
             return
         CliTux._welcome_drawn = True
         self._draw_welcome()
         self._play_welcome_animations()
 
-    #: The animations asked for at the start (``--matrix``, ``--gif``), by
+    #: The animations asked for at the start (``--preamble-matrix``, ``--preamble-gif``), by
     #: name, played once under the welcome panel.
     welcome_animations: tuple[str, ...] = ()
 
     def _play_welcome_animations(self) -> None:
         """Play what the start asked for, under the welcome panel: the Matrix
-        rain (``--matrix``), the black hole (``--gif``). Nothing where no
+        rain (``--preamble-matrix``), the black hole (``--preamble-gif``). Nothing where no
         terminal draws them; an animation that fails is skipped.
         """
         if not CliTux.welcome_animations or not sys.stdout.isatty():
@@ -580,119 +528,17 @@ class CliTux:
         player.join()
 
     def _draw_welcome(self) -> None:
-        """Draw the welcome banner."""
-        display_name = self._get_display_name()
-        cwd = self._get_cwd()
+        """Draw the welcome banner, and how to sign in under it when signed out."""
+        from agent_runtimes.agent.launch import key_source
 
-        version = AGENT_VERSION
+        from .welcome import SIGN_IN_NOTE, draw
 
-        # ASCII art logo - Datalayer inspired (3 horizontal bars + feet)
-        # Compact version: 6 chars wide
-        # Row 1: short (2) + long (4) = 6 total
-        # Row 2: equal (3 + 3) = 6 total
-        # Row 3: long (4) + short (2) = 6 total
-        # Row 4: feet - one char on each side
-        logo = Text()
-        logo.append("   ▄▄", style=STYLE_ACCENT)
-        logo.append("▄▄▄▄\n", style=STYLE_SECONDARY)
-        logo.append("   ▄▄▄", style=STYLE_ACCENT)
-        logo.append("▄▄▄\n", style=STYLE_SECONDARY)
-        logo.append("   ▄▄▄▄", style=STYLE_ACCENT)
-        logo.append("▄▄\n", style=STYLE_SECONDARY)
-        logo.append("   ▀", style=STYLE_ACCENT)
-        logo.append("    ▀\n", style=STYLE_SECONDARY)
-
-        # Left panel content
-        left_content = Text()
-        left_content.append(logo)
-        left_content.append("\n", style=STYLE_MUTED)
-        for line in self._welcome_lines(display_name):
-            left_content.append(f"  {line}\n", style=STYLE_WHITE)
-        left_content.append("\n", style=STYLE_MUTED)
-        left_content.append("  ", style=STYLE_MUTED)
-        left_content.append(
-            "https://datalayer.ai\n",
-            style=Style(
-                color="rgb(26,188,156)", underline=True, link="https://datalayer.ai"
-            ),
+        draw(
+            self.console,
+            self._welcome_lines(self._get_display_name()),
+            self._get_cwd(),
+            "" if key_source() is not None else SIGN_IN_NOTE,
         )
-
-        # Right panel content - tips
-        right_content = Text()
-        right_content.append("Tips for getting started\n", style=STYLE_WHITE)
-        right_content.append("Type ", style=STYLE_MUTED)
-        right_content.append("/", style=STYLE_PRIMARY)
-        right_content.append(" to see all commands\n", style=STYLE_MUTED)
-        right_content.append("─" * 40 + "\n", style=STYLE_MUTED)
-        right_content.append("\n", style=STYLE_MUTED)
-
-        def _append_tip(command: str, description: str, is_last: bool = False) -> None:
-            right_content.append(f"{command:<9}", style=STYLE_PRIMARY)
-            if is_last:
-                right_content.append(f"- {description}", style=STYLE_MUTED)
-            else:
-                right_content.append(f"- {description}\n", style=STYLE_MUTED)
-
-        _append_tip("/context", "View context usage")
-        _append_tip("/status", "Check connection status")
-        _append_tip("/clear", "Start fresh conversation")
-        _append_tip("/exit", "Exit from agent", is_last=True)
-
-        # Create side-by-side layout
-        inner_panel_height = 11
-        left_panel = Panel(
-            left_content,
-            border_style=STYLE_SECONDARY,
-            width=40,
-            height=inner_panel_height,
-        )
-        right_panel = Panel(
-            right_content,
-            border_style=STYLE_SECONDARY,
-            width=50,
-            height=inner_panel_height,
-        )
-
-        # Footer row beneath the two inner panels.
-        footer = Text(" Always-on AI Agents for your Business", style=STYLE_MUTED)
-
-        # Create the main panel
-        # The mark is measured as this terminal draws it: where the tables
-        # say two cells and the terminal draws one, the line is laid out with
-        # a one-cell stand-in and the mark put back, so the corner is in line.
-        from rich.cells import cell_len
-
-        stands_in = drawn_cells(DATALAYER_MARK) != cell_len(DATALAYER_MARK)
-        mark = DATALAYER_MARK_STAND_IN if stands_in else DATALAYER_MARK
-        title = f" {mark} {AGENT_WORDMARK} {version} by Datalayer "
-
-        content = Group(
-            Columns([left_panel, right_panel], equal=False, expand=True),
-            footer,
-        )
-
-        main_panel = Panel(
-            content,
-            title=title,
-            title_align="left",
-            border_style=STYLE_PRIMARY,
-            box=ROUNDED,
-        )
-
-        if stands_in and self.console.is_terminal:
-            with self.console.capture() as drawn:
-                self.console.print(main_panel)
-            self.console.file.write(
-                drawn.get().replace(DATALAYER_MARK_STAND_IN, DATALAYER_MARK, 1)
-            )
-            self.console.file.flush()
-        else:
-            self.console.print(main_panel)
-        # Current working directory, shown full-width beneath the box and
-        # truncated (keeping both ends) only if it overflows the terminal.
-        path_line = self._truncate_middle(cwd, max(10, self.console.width - 2))
-        self.console.print(f" {path_line}", style=STYLE_MUTED)
-        self.console.print()
 
     async def _show_foreign_turns(self) -> None:
         """Print anything the browser did since we last looked.
@@ -871,15 +717,7 @@ class CliTux:
             if preview:
                 self.console.print(f"    ({preview})", style=STYLE_MUTED)
 
-        def _ask() -> bool:
-            try:
-                from rich.prompt import Confirm
-
-                return Confirm.ask("  Approve?", default=False, console=self.console)
-            except Exception:
-                return False
-
-        approved = await asyncio.to_thread(_ask)
+        approved = await self._ask_approve()
         if approved:
             self.console.print("    ✓ Approved", style=STYLE_ACCENT)
         else:
@@ -994,7 +832,7 @@ class CliTux:
                         self._say_approval_waiting(
                             approval, decide_with="Answer here, or on datalayer.ai."
                         )
-                        approved = await asyncio.to_thread(self._ask_approve)
+                        approved = await self._ask_approve()
                         try:
                             decided = await asyncio.to_thread(
                                 client.decide, approval_id, approve=approved, note=None
@@ -1039,13 +877,22 @@ class CliTux:
             except asyncio.TimeoutError:
                 pass
 
-    def _ask_approve(self) -> bool:
-        try:
-            from rich.prompt import Confirm
+    async def _ask_approve(self) -> bool:
+        """Ask whether to approve the tool call, ``No`` by default.
 
-            return bool(Confirm.ask("  Approve?", default=False, console=self.console))
-        except Exception:
+        Read on the event loop (prompt_toolkit's ``prompt_async``), not in a
+        thread: when Ctrl+C stops the turn, cancelling it closes the question,
+        and no reader is left behind on stdin to swallow the next line.
+        """
+        from prompt_toolkit import PromptSession
+
+        try:
+            answer = await PromptSession().prompt_async("  Approve? [y/N] ")
+        except (KeyboardInterrupt, EOFError):
+            # Ctrl+C or Ctrl+D at the question: a key to prompt_toolkit, not a
+            # signal; the call is refused, as No.
             return False
+        return answer.strip().lower() in ("y", "yes")
 
     async def _watch_approvals(self, stop_event: asyncio.Event) -> None:
         """Background task: surface pending tool approvals during a run.
@@ -1172,12 +1019,20 @@ class CliTux:
                 # what `/pause`, `/swap` and the `/sessions` family act on.
                 self.session.session_uid = client.thread_id
                 self.session.conversation_id = client.thread_id
+                if self.cloud_runtime:
+                    # Said with `agent --resume <uid>` if the runtime is
+                    # left running when the prompt ends.
+                    from agent_runtimes.agent.launch import session_open
+
+                    session_open(self.cloud_runtime, client.thread_id)
 
             # Show thinking indicator: on a terminal only, nothing animates
             # into a pipe.
             animated = self.console.is_terminal
             if animated:
-                with self.console.status("[bold green]Thinking...", spinner="dots"):
+                from agent_runtimes.chat.spinners import spinning
+
+                with spinning("Thinking…", self.console):
                     # Small delay to let status appear
                     await asyncio.sleep(0.1)
                 self.console.print()
@@ -1225,119 +1080,137 @@ class CliTux:
             # the instance so that whatever ends the turn closes it.
             answer = self._answer = MarkdownStream(self.console)
             spoken, self._spoken_line = self._spoken_line, None
-            async for event in client.run(
-                message,
-                forwarded_props={"voice": spoken} if spoken else None,
-                # A run waiting on an approval says nothing until it is decided.
-                keep_waiting=lambda: bool(self._approvals_waiting),
-            ):
-                # Extract token usage directly from AG-UI events when available.
-                in_tok, out_tok = self._extract_tokens_from_payload(event.data)
-                if in_tok is not None:
-                    stream_input_tokens = in_tok
-                if out_tok is not None:
-                    stream_output_tokens = out_tok
+            try:
+                async for event in client.run(
+                    message,
+                    forwarded_props={"voice": spoken} if spoken else None,
+                    # A run waiting on an approval says nothing until it is decided.
+                    keep_waiting=lambda: bool(self._approvals_waiting),
+                ):
+                    # Extract token usage directly from AG-UI events when available.
+                    in_tok, out_tok = self._extract_tokens_from_payload(event.data)
+                    if in_tok is not None:
+                        stream_input_tokens = in_tok
+                    if out_tok is not None:
+                        stream_output_tokens = out_tok
 
-                # The server appends an authoritative ``usage`` event (derived
-                # from pydantic-ai's ``result.usage()``) *after* RUN_FINISHED.
-                # Once that trailing event has been consumed, stop reading.
-                if run_finished and (in_tok is not None or out_tok is not None):
-                    break
+                    # The server appends an authoritative ``usage`` event (derived
+                    # from pydantic-ai's ``result.usage()``) *after* RUN_FINISHED.
+                    # Once that trailing event has been consumed, stop reading.
+                    if run_finished and (in_tok is not None or out_tok is not None):
+                        break
 
-                if event.type == EventType.TEXT_MESSAGE_CONTENT:
-                    await _clear_waiting_indicator(show_bullet=False)
-                    content = event.delta or ""
-                    response_text += content
-                    # Markdown on a terminal, the text as it comes elsewhere.
-                    answer.write(content)
+                    if event.type == EventType.TEXT_MESSAGE_CONTENT:
+                        await _clear_waiting_indicator(show_bullet=False)
+                        content = event.delta or ""
+                        response_text += content
+                        # Markdown on a terminal, the text as it comes elsewhere.
+                        answer.write(content)
 
-                elif event.type == EventType.TOOL_CALL_START:
-                    await _clear_waiting_indicator(show_bullet=False)
-                    answer.end()
-                    # Start of a new tool call
-                    # Use event properties which handle both camelCase and snake_case
-                    tool_call_id = event.tool_call_id or ""
-                    tool_name = event.tool_name or "tool"
-                    current_tool_call = ToolCallInfo(
-                        tool_call_id=tool_call_id,
-                        tool_name=tool_name,
-                        status="in_progress",
-                    )
-                    self.tool_calls.append(current_tool_call)
-                    tool_num = len(self.tool_calls)
-                    self.stats.tool_calls += 1
-                    # Show tool call indicator inline with number
-                    self.status_console.print()
-                    self.status_console.print(
-                        f"  ⚙ [{tool_num}] {tool_name}",
-                        style=STYLE_SECONDARY,
-                        end="",
-                        markup=False,
-                    )
+                    elif event.type == EventType.TOOL_CALL_START:
+                        await _clear_waiting_indicator(show_bullet=False)
+                        answer.end()
+                        # Start of a new tool call
+                        # Use event properties which handle both camelCase and snake_case
+                        tool_call_id = event.tool_call_id or ""
+                        tool_name = event.tool_name or "tool"
+                        current_tool_call = ToolCallInfo(
+                            tool_call_id=tool_call_id,
+                            tool_name=tool_name,
+                            status="in_progress",
+                        )
+                        self.tool_calls.append(current_tool_call)
+                        tool_num = len(self.tool_calls)
+                        self.stats.tool_calls += 1
+                        # Show tool call indicator inline with number
+                        self.status_console.print()
+                        self.status_console.print(
+                            f"  ⚙ [{tool_num}] {tool_name}",
+                            style=STYLE_SECONDARY,
+                            end="",
+                            markup=False,
+                        )
 
-                elif event.type == EventType.TOOL_CALL_ARGS:
-                    # Accumulate tool arguments
-                    if current_tool_call:
-                        delta = event.tool_args or ""
-                        current_tool_call.args_json += delta
+                    elif event.type == EventType.TOOL_CALL_ARGS:
+                        # Accumulate tool arguments
+                        if current_tool_call:
+                            delta = event.tool_args or ""
+                            current_tool_call.args_json += delta
 
-                elif event.type == EventType.TOOL_CALL_END:
-                    # Tool call arguments complete, now executing
-                    if current_tool_call:
-                        args_summary = current_tool_call.format_args(max_value_len=50)
-                        if args_summary:
-                            self.status_console.print(
-                                f"({args_summary})",
-                                style=STYLE_MUTED,
-                                end="",
-                                markup=False,
+                    elif event.type == EventType.TOOL_CALL_END:
+                        # Tool call arguments complete, now executing
+                        if current_tool_call:
+                            args_summary = current_tool_call.format_args(
+                                max_value_len=50
                             )
-                        self.status_console.print(" ...", style=STYLE_MUTED)
+                            if args_summary:
+                                self.status_console.print(
+                                    f"({args_summary})",
+                                    style=STYLE_MUTED,
+                                    end="",
+                                    markup=False,
+                                )
+                            self.status_console.print(" ...", style=STYLE_MUTED)
 
-                elif event.type == EventType.TOOL_CALL_RESULT:
-                    # Tool execution result
-                    tool_call_id = event.tool_call_id or ""
-                    result = event.tool_result or ""
-                    # Find the matching tool call
-                    for tc in self.tool_calls:
-                        if tc.tool_call_id == tool_call_id:
-                            tc.result = str(result) if result else ""
-                            tc.status = "complete"
-                            # Show completion
-                            result_preview = (
-                                tc.result[:80] + "..."
-                                if len(tc.result) > 80
-                                else tc.result
-                            )
-                            result_preview = result_preview.replace("\n", " ")
-                            self.status_console.print(
-                                f"    ✓ {result_preview}",
-                                style=STYLE_ACCENT,
-                                markup=False,
-                            )
-                            break
-                    current_tool_call = None
+                    elif event.type == EventType.TOOL_CALL_RESULT:
+                        # Tool execution result
+                        tool_call_id = event.tool_call_id or ""
+                        result = event.tool_result or ""
+                        # Find the matching tool call
+                        for tc in self.tool_calls:
+                            if tc.tool_call_id == tool_call_id:
+                                tc.result = str(result) if result else ""
+                                tc.status = "complete"
+                                # Show completion
+                                result_preview = (
+                                    tc.result[:80] + "..."
+                                    if len(tc.result) > 80
+                                    else tc.result
+                                )
+                                result_preview = result_preview.replace("\n", " ")
+                                self.status_console.print(
+                                    f"    ✓ {result_preview}",
+                                    style=STYLE_ACCENT,
+                                    markup=False,
+                                )
+                                break
+                        current_tool_call = None
 
-                elif event.type == EventType.RUN_FINISHED:
-                    await _clear_waiting_indicator(show_bullet=False)
-                    answer.end()
-                    # Do not break immediately: the server emits a trailing
-                    # ``usage`` event (authoritative pydantic-ai
-                    # ``result.usage()``) right after RUN_FINISHED. Mark the run
-                    # finished and keep draining so that event is consumed. The
-                    # loop stops once the usage tokens are captured (see the
-                    # top of the loop) or the SSE stream closes.
-                    run_finished = True
-                    continue
+                    elif event.type == EventType.RUN_FINISHED:
+                        await _clear_waiting_indicator(show_bullet=False)
+                        answer.end()
+                        # Do not break immediately: the server emits a trailing
+                        # ``usage`` event (authoritative pydantic-ai
+                        # ``result.usage()``) right after RUN_FINISHED. Mark the run
+                        # finished and keep draining so that event is consumed. The
+                        # loop stops once the usage tokens are captured (see the
+                        # top of the loop) or the SSE stream closes.
+                        run_finished = True
+                        continue
 
-                elif event.type == EventType.RUN_ERROR:
-                    await _clear_waiting_indicator(show_bullet=False)
-                    answer.end()
-                    if current_tool_call:
-                        current_tool_call.status = "error"
-                    self.console.print()
-                    self._failed(f"Error: {event.error}")
-                    break
+                    elif event.type == EventType.RUN_ERROR:
+                        await _clear_waiting_indicator(show_bullet=False)
+                        answer.end()
+                        if current_tool_call:
+                            current_tool_call.status = "error"
+                        self.console.print()
+                        self._failed(f"Error: {event.error}")
+                        break
+            except asyncio.CancelledError:
+                # Ctrl+C stopped the turn (`run_turn`): what it drew is put away
+                # before the prompt comes back — the waiting indicator, the
+                # approval watcher (and the approval it may be asking), the answer.
+                waiting_stop.set()
+                approval_stop.set()
+                for task in (waiting_task, approval_task):
+                    if task is not None:
+                        task.cancel()
+                await asyncio.gather(
+                    *(t for t in (waiting_task, approval_task) if t is not None),
+                    return_exceptions=True,
+                )
+                answer.end()
+                raise
 
             await _clear_waiting_indicator(show_bullet=False)
             answer.end()
@@ -1524,10 +1397,59 @@ class CliTux:
         except Exception as error:  # noqa: BLE001 - the speaker's own words
             self._failed(f"The answer could not be said: {error}")
 
+    async def run_turn(self, line: str) -> bool:
+        """Run one line from the prompt; Ctrl+C stops it and the chat goes on.
+
+        At the prompt Ctrl+C leaves, as /exit does. While the agent thinks or
+        answers, it stops the turn: the line's task is cancelled (its stream
+        closed, so the answer stops coming) and the prompt comes back. The
+        process's own Ctrl+C handler is put back once the turn is over.
+
+        A slash command keeps the process's Ctrl+C: some ask with a blocking
+        ``input()`` (``/suggestions``), which holds the event loop, so a loop
+        handler could not run until another line unblocked it.
+
+        Returns
+        -------
+        bool
+            False when the line errored or was stopped.
+        """
+        if line.lstrip().startswith("/"):
+            return await self.run_line(line)
+        loop = asyncio.get_running_loop()
+        turn = asyncio.ensure_future(self.run_line(line))
+        stopped = False
+
+        def stop() -> None:
+            nonlocal stopped
+            if not turn.done():
+                stopped = True
+                turn.cancel()
+
+        leave = signal.getsignal(signal.SIGINT)
+        try:
+            loop.add_signal_handler(signal.SIGINT, stop)
+        except (NotImplementedError, RuntimeError):
+            # No loop signal handlers here (Windows): Ctrl+C keeps leaving.
+            return await turn
+        try:
+            return await turn
+        except asyncio.CancelledError:
+            if not stopped:
+                raise
+            self.console.print()
+            self.console.print(
+                "● Stopped. The agent's answer was cut short.", style=STYLE_MUTED
+            )
+            return False
+        finally:
+            loop.remove_signal_handler(signal.SIGINT)
+            signal.signal(signal.SIGINT, leave)
+
     async def run_line(self, line: str) -> bool:
         """Run one line as typed at the prompt: whether it ran without error.
 
-        ``!!code`` runs in the sandbox, ``!command`` in a local shell,
+        ``!!code`` runs as Python in the sandbox, ``!command`` in its shell,
         ``/command`` is that slash command (and a prompt it answers is sent),
         and anything else is a message to the agent, whose answer streams to
         the console. The interactive prompt and ``agent --prompt`` both run
@@ -1551,7 +1473,7 @@ class CliTux:
         if line.startswith("!!"):
             await self._handle_sandbox_code(line[2:].lstrip())
         elif line.startswith("!"):
-            await self._handle_local_shell(line[1:].lstrip())
+            await self._handle_sandbox_shell(line[1:].lstrip())
         elif line.startswith("/"):
             result = await self.handle_command(line)
             # If a command returned a prompt string, send it to the agent
@@ -1625,6 +1547,16 @@ class CliTux:
             # loaded, so the first message goes on with it.
             await self.run_line(f"/resume {self.resume_at_start}")
 
+        await self.chat_loop()
+
+    async def chat_loop(self) -> None:
+        """Prompt, run the line, again, until the chat is left.
+
+        Ctrl-C and Ctrl-D at the prompt leave, as /exit does. A line that
+        fails (a command's own error) is said, in a sentence, and the prompt
+        comes back: one broken command does not end the chat, nor ask to
+        pause the agent as leaving does.
+        """
         while self.running:
             try:
                 # Both ends stay live: whatever happened in the browser since
@@ -1632,7 +1564,7 @@ class CliTux:
                 await self._show_foreign_turns()
                 user_input = await self.show_prompt()
 
-                await self.run_line(user_input)
+                await self.run_turn(user_input)
 
             except KeyboardInterrupt:
                 self.console.print()
@@ -1643,6 +1575,12 @@ class CliTux:
                 from .commands import exit as _exit_cmd
 
                 await _exit_cmd.execute(self)
+            except Exception as error:  # noqa: BLE001 - said, and the chat goes on
+                self.console.print(
+                    f"● That did not run: {type(error).__name__}: {error}",
+                    style=STYLE_WARNING,
+                    markup=False,
+                )
 
 
 async def run_tux(

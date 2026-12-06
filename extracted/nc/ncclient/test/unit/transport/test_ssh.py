@@ -131,7 +131,7 @@ class TestSSH(unittest.TestCase):
         device_handler = JunosDeviceHandler({'name': 'junos'})
         obj = SSHSession(device_handler)
         obj._transport = paramiko.Transport(MagicMock())
-        obj._auth('user', 'password', [], True, True)
+        obj._auth('user', 'password', [], True, True, None)
         self.assertEqual(
             (mock_auth_public_key.call_args_list[0][0][1]).__repr__(),
             key.__repr__())
@@ -150,7 +150,7 @@ class TestSSH(unittest.TestCase):
         device_handler = JunosDeviceHandler({'name': 'junos'})
         obj = SSHSession(device_handler)
         obj._transport = paramiko.Transport(MagicMock())
-        obj._auth('user', 'password', [SSH_PUBKEY], True, True)
+        obj._auth('user', 'password', [SSH_PUBKEY], True, True, None)
         self.assertEqual(
             (mock_auth_public_key.call_args_list[0][0][1]).__repr__(),
             expected.__repr__())
@@ -172,7 +172,7 @@ class TestSSH(unittest.TestCase):
         device_handler = JunosDeviceHandler({'name': 'junos'})
         obj = SSHSession(device_handler)
         obj._transport = paramiko.Transport(MagicMock())
-        obj._auth('user', 'password', [SSH_CERT], True, True)
+        obj._auth('user', 'password', [SSH_CERT], True, True, None)
         self.assertEqual(
             (mock_auth_public_key.call_args_list[0][0][1]).__repr__(),
             expected.__repr__())
@@ -190,7 +190,7 @@ class TestSSH(unittest.TestCase):
         obj = SSHSession(device_handler)
         obj._transport = paramiko.Transport(MagicMock())
         self.assertRaises(AuthenticationError,
-            obj._auth,'user', None, [], True, False)
+            obj._auth,'user', None, [], True, False, None)
 
     @patch('paramiko.transport.Transport.auth_publickey')
     @patch('paramiko.PKey.from_path')
@@ -200,7 +200,7 @@ class TestSSH(unittest.TestCase):
         device_handler = JunosDeviceHandler({'name': 'junos'})
         obj = SSHSession(device_handler)
         obj._transport = paramiko.Transport(MagicMock())
-        obj._auth('user', 'password', ["key_file_name"], False, True)
+        obj._auth('user', 'password', ["key_file_name"], False, True, None)
         self.assertEqual(
             (mock_auth_public_key.call_args_list[0][0][1]).__repr__(),
             key.__repr__())
@@ -214,7 +214,7 @@ class TestSSH(unittest.TestCase):
         obj = SSHSession(device_handler)
         obj._transport = paramiko.Transport(MagicMock())
         self.assertRaises(AuthenticationError,
-            obj._auth,'user', None, ["key_file_name"], False, True)
+            obj._auth,'user', None, ["key_file_name"], False, True, None)
 
     @patch('os.path.isfile')
     @patch('paramiko.transport.Transport.auth_publickey')
@@ -227,7 +227,7 @@ class TestSSH(unittest.TestCase):
         device_handler = JunosDeviceHandler({'name': 'junos'})
         obj = SSHSession(device_handler)
         obj._transport = paramiko.Transport(MagicMock())
-        obj._auth('user', 'password', [], False, True)
+        obj._auth('user', 'password', [], False, True, None)
         self.assertEqual(
             (mock_auth_public_key.call_args_list[0][0][1]).__repr__(),
             key.__repr__())
@@ -244,14 +244,14 @@ class TestSSH(unittest.TestCase):
         obj = SSHSession(device_handler)
         obj._transport = paramiko.Transport(MagicMock())
         self.assertRaises(AuthenticationError,
-			              obj._auth,'user', None, [], False, True)
+			              obj._auth,'user', None, [], False, True, None)
 
     @patch('paramiko.transport.Transport.auth_password')
     def test_auth_password(self, mock_auth_password):
         device_handler = JunosDeviceHandler({'name': 'junos'})
         obj = SSHSession(device_handler)
         obj._transport = paramiko.Transport(MagicMock())
-        obj._auth('user', 'password', [], False, True)
+        obj._auth('user', 'password', [], False, True, None)
         self.assertEqual(
             mock_auth_password.call_args_list[0][0],
             ('user',
@@ -264,14 +264,14 @@ class TestSSH(unittest.TestCase):
         obj = SSHSession(device_handler)
         obj._transport = paramiko.Transport(MagicMock())
         self.assertRaises(AuthenticationError,
-            obj._auth, 'user', 'password', [], False, True)
+            obj._auth, 'user', 'password', [], False, True, None)
 
     def test_auth_no_methods_exception(self):
         device_handler = JunosDeviceHandler({'name': 'junos'})
         obj = SSHSession(device_handler)
         obj._transport = paramiko.Transport(MagicMock())
         self.assertRaises(AuthenticationError,
-            obj._auth,'user', None, [], False, False)
+            obj._auth,'user', None, [], False, False, None)
 
     @patch('paramiko.transport.Transport.close')
     def test_close(self, mock_close):
@@ -350,6 +350,74 @@ class TestSSH(unittest.TestCase):
         hk_inst.load.assert_called_once_with('file_name')
         mock_os.mock_calls == [call('~/.ssh/config'), call('known_hosts_file')]
 
+    @patch('paramiko.Transport')
+    @patch('ncclient.transport.ssh.SSHSession._post_connect')
+    @patch('ncclient.transport.ssh.SSHSession._auth')
+    def test_connect_banner_and_auth_timeout(self, mock_auth, mock_pc,
+                                             mock_transport):
+        device_handler = JunosDeviceHandler({'name': 'junos'})
+        obj = SSHSession(device_handler)
+        obj.connect(host='h', sock=MagicMock(), hostkey_verify=False,
+                    banner_timeout=42, auth_timeout=99)
+        self.assertEqual(mock_transport.return_value.banner_timeout, 42)
+        self.assertEqual(mock_transport.return_value.auth_timeout, 99)
+
+    @patch('paramiko.Transport')
+    @patch('ncclient.transport.ssh.SSHSession._post_connect')
+    @patch('ncclient.transport.ssh.SSHSession._auth')
+    def test_connect_timeouts_unset_leaves_paramiko_defaults(
+            self, mock_auth, mock_pc, mock_transport):
+        transport = MagicMock()
+        transport.banner_timeout = 'sentinel-banner'
+        transport.auth_timeout = 'sentinel-auth'
+        mock_transport.return_value = transport
+        device_handler = JunosDeviceHandler({'name': 'junos'})
+        obj = SSHSession(device_handler)
+        obj.connect(host='h', sock=MagicMock(), hostkey_verify=False)
+        self.assertEqual(transport.banner_timeout, 'sentinel-banner')
+        self.assertEqual(transport.auth_timeout, 'sentinel-auth')
+
+    @patch('ncclient.transport.ssh.hexlify')
+    @patch('os.path.expanduser')
+    @patch('paramiko.HostKeys')
+    @patch('paramiko.Transport')
+    @patch('ncclient.transport.ssh.SSHSession._post_connect')
+    @patch('ncclient.transport.ssh.SSHSession._auth')
+    def test_ssh_known_hosts_preserves_rsa_sha2_algorithms(
+            self, mock_auth, mock_pc, mock_transport, mock_hk, mock_os,
+            mock_hex):
+        mock_os.return_value = "file_name"
+        hk_inst = MagicMock(check=MagicMock(return_value=True))
+        hk_inst.lookup.side_effect = [
+            {},
+            {"ssh-rsa": MagicMock()},
+        ]
+        mock_hk.return_value = hk_inst
+        device_handler = JunosDeviceHandler({'name': 'junos'})
+        obj = SSHSession(device_handler)
+        obj.connect(host='h', sock=MagicMock())
+        self.assertEqual(
+            mock_transport.return_value._preferred_keys,
+            ["rsa-sha2-512", "rsa-sha2-256", "ssh-rsa"])
+
+    @patch('ncclient.transport.ssh.hexlify')
+    @patch('paramiko.RSAKey')
+    @patch('paramiko.Transport')
+    @patch('ncclient.transport.ssh.SSHSession._post_connect')
+    @patch('ncclient.transport.ssh.SSHSession._auth')
+    def test_ssh_hostkey_b64_preserves_rsa_sha2_algorithms(
+            self, mock_auth, mock_pc, mock_transport, mock_rsa_key, mock_hex):
+        mock_rsa_key.return_value.get_name.return_value = "ssh-rsa"
+        mock_transport.return_value.get_remote_server_key.return_value = (
+            mock_rsa_key.return_value
+        )
+        device_handler = JunosDeviceHandler({'name': 'junos'})
+        obj = SSHSession(device_handler)
+        obj.connect(host='h', sock=MagicMock(), hostkey_b64='AAAA')
+        self.assertEqual(
+            mock_transport.return_value._preferred_keys,
+            ["rsa-sha2-512", "rsa-sha2-256", "ssh-rsa"])
+
     @patch('ncclient.transport.ssh.SSHSession.close')
     @patch('paramiko.channel.Channel.recv')
     @patch('selectors.DefaultSelector.select')
@@ -391,8 +459,9 @@ class TestSSH(unittest.TestCase):
         obj = SSHSession(device_handler)
         obj._channel = paramiko.Channel("c100")
         msg = "naïve garçon"
-        obj._q.put(msg)
+        obj._connected = True
         obj._base = base
+        obj.send(msg)
         obj.run()
         self.assertEqual(mock_send.call_args_list[0][0][0], chunker(msg))
         self.assertTrue(
@@ -413,7 +482,7 @@ class TestSSH(unittest.TestCase):
         device_handler = JunosDeviceHandler({'name': 'junos'})
         obj = SSHSession(device_handler)
         obj._channel = paramiko.Channel("c100")
-        obj._q.put("rpc")
+        obj._q.put(("rpc", NetconfBase.BASE_10))
         obj.run()
         self.assertEqual(mock_send.call_args_list[0][0][0], "rpc]]>]]>")
         self.assertTrue(

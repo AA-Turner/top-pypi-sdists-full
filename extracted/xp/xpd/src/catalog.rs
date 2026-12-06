@@ -205,38 +205,6 @@ impl Catalog {
         })
     }
 
-    /// Loads the project catalog narrowed to the rules of `track` and active modules in `needed`.
-    pub(crate) fn load_track_rules(
-        config: Option<&Path>,
-        installed: Option<&Distributions>,
-        style: Style,
-        languages: LocalRuleLanguages,
-        track: pack::TrackRuleSet,
-        needed: Option<&HashSet<&str>>,
-    ) -> Result<Self> {
-        let (local, project) = match config {
-            Some(config) if languages == LocalRuleLanguages::All => {
-                let (project, packs) = LocalProject::read(config)?;
-                (packs, Some(project))
-            }
-            Some(config) => {
-                let (project, packs) = LocalProject::read_with_languages(config, languages)?;
-                (packs, Some(project))
-            }
-            None => (Vec::new(), None),
-        };
-        let mut packs = pack::track_packs(track, needed).context("invalid embedded rules")?;
-        packs.extend(local.into_iter().map(Arc::new));
-        let versions = installed_pack_versions(&packs, installed);
-        Ok(Self {
-            packs,
-            project,
-            style,
-            versions,
-            filters: Filters::default(),
-        })
-    }
-
     /// Reads local packs and validates selectors before discovering target files.
     pub(crate) fn check_local(
         config: Option<&Path>,
@@ -295,6 +263,18 @@ impl Catalog {
         self.versions
             .extend(installed_pack_versions(&packs, installed));
         self.packs = packs;
+        Ok(())
+    }
+
+    /// Ensures the embedded `untangle` workspace pack is loaded on warm-cache runs when selected.
+    pub(crate) fn add_untangle_pack(&mut self, selected: Option<&HashSet<&str>>) -> Result<()> {
+        if selected.is_some_and(|modules| !modules.contains("untangle"))
+            || self.packs.iter().any(|pack| pack.module == "untangle")
+        {
+            return Ok(());
+        }
+        let pack = pack::embedded_pack("untangle").context("invalid embedded rules")?;
+        self.packs.push(pack);
         Ok(())
     }
 
@@ -431,6 +411,28 @@ impl Catalog {
         pack.rules
             .iter()
             .filter(move |rule| rule_matches(pack, rule, version, self.style, &self.filters))
+    }
+
+    /// Whether `pack` is a workflow-only pack (`feature-engineering` or `time-series`) explicitly
+    /// selected via `--rule`.
+    pub(crate) fn is_explicit_workflow_pack(&self, pack: &Pack) -> bool {
+        !self.filters.rules.is_empty()
+            && matches!(pack.module.as_str(), "feature-engineering" | "time-series")
+            && self.active_rules(pack).next().is_some()
+    }
+
+    /// Clones embedded packs with a narrower rule filter for targeted workflow verification.
+    pub(crate) fn with_rules_filter(&self, rules: Vec<String>) -> Self {
+        Self {
+            packs: self.packs.clone(),
+            project: None,
+            style: self.style,
+            versions: self.versions.clone(),
+            filters: Filters {
+                rules,
+                severity: self.filters.severity,
+            },
+        }
     }
 
     /// Versioned-out rules of `pack` that still consume suppression comments.

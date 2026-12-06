@@ -26,6 +26,7 @@ from ..models.compute_server_traffic_badge_type_3_type_1 import ComputeServerTra
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.compute_panel_lsws_price import ComputePanelLswsPrice
     from ..models.compute_panel_message_refusal import ComputePanelMessageRefusal
     from ..models.compute_server_billing import ComputeServerBilling
     from ..models.compute_server_message_params import ComputeServerMessageParams
@@ -138,7 +139,12 @@ class ComputeServer:
             panel_lsws_offered (bool | Unset): TESTSERVER r3: LiteSpeed Enterprise IS offered on this machine although its
                 Zinn® panel serves sites with OpenLiteSpeed — the panel is built (`panel_state: managed`) and the OpenLiteSpeed
                 -> LiteSpeed Enterprise switch is on for this organisation. False otherwise; the dashboard hides the LiteSpeed
-                add-ons on a panel machine unless this is true.
+                add-ons on a panel machine unless this is true. CP-LSWS r5: an Arm machine is offered it too (the pinned aarch64
+                LiteSpeed Enterprise pack); only a bare Arm machine is refused the flat add-on
+                (`refusal.compute.addOnNotOnArm`).
+            panel_lsws_price (ComputePanelLswsPrice | None | Unset): CP-LSWS r3: what LiteSpeed Enterprise costs on THIS
+                machine, by its vCPU tier, in the machine's billed currency. Null when `panel_lsws_offered` is false or when no
+                tier row can price it (buying it is then refused).
     """
 
     id: UUID
@@ -192,8 +198,10 @@ class ComputeServer:
     architecture: ComputeServerArchitecture | Unset = UNSET
     panel_message_refusal: ComputePanelMessageRefusal | None | Unset = UNSET
     panel_lsws_offered: bool | Unset = UNSET
+    panel_lsws_price: ComputePanelLswsPrice | None | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.compute_panel_lsws_price import ComputePanelLswsPrice  # noqa: PLC0415
         from ..models.compute_panel_message_refusal import ComputePanelMessageRefusal  # noqa: PLC0415
 
         id = str(self.id)
@@ -318,6 +326,14 @@ class ComputeServer:
 
         panel_lsws_offered = self.panel_lsws_offered
 
+        panel_lsws_price: dict[str, Any] | None | Unset
+        if isinstance(self.panel_lsws_price, Unset):
+            panel_lsws_price = UNSET
+        elif isinstance(self.panel_lsws_price, ComputePanelLswsPrice):
+            panel_lsws_price = self.panel_lsws_price.to_dict()
+        else:
+            panel_lsws_price = self.panel_lsws_price
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -373,11 +389,14 @@ class ComputeServer:
             field_dict["panel_message_refusal"] = panel_message_refusal
         if panel_lsws_offered is not UNSET:
             field_dict["panel_lsws_offered"] = panel_lsws_offered
+        if panel_lsws_price is not UNSET:
+            field_dict["panel_lsws_price"] = panel_lsws_price
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.compute_panel_lsws_price import ComputePanelLswsPrice  # noqa: PLC0415
         from ..models.compute_panel_message_refusal import ComputePanelMessageRefusal  # noqa: PLC0415
         from ..models.compute_server_billing import ComputeServerBilling  # noqa: PLC0415
         from ..models.compute_server_message_params import ComputeServerMessageParams  # noqa: PLC0415
@@ -618,6 +637,23 @@ class ComputeServer:
 
         panel_lsws_offered = d.pop("panel_lsws_offered", UNSET)
 
+        def _parse_panel_lsws_price(data: object) -> ComputePanelLswsPrice | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                panel_lsws_price_type_0 = ComputePanelLswsPrice.from_dict(data)
+
+                return panel_lsws_price_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(ComputePanelLswsPrice | None | Unset, data)
+
+        panel_lsws_price = _parse_panel_lsws_price(d.pop("panel_lsws_price", UNSET))
+
         compute_server = cls(
             id=id,
             name=name,
@@ -658,6 +694,7 @@ class ComputeServer:
             architecture=architecture,
             panel_message_refusal=panel_message_refusal,
             panel_lsws_offered=panel_lsws_offered,
+            panel_lsws_price=panel_lsws_price,
         )
 
         return compute_server

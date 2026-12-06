@@ -64,6 +64,7 @@ TABLES = {
     partition_by text,      -- and the column it is partitioned by
     unique_key text,        -- json [column]: the key its whole output was checked against (keys.py)
     logic_hash text,        -- code_hash with descriptions taken out (project.logic_text): what freshness compares
+    emails text,            -- json [{subject, to, status, error, refused, left_out}]: what became of each exuvia.email (mail.Outcomes)
     primary key (project, id)
 )""",
     "schedules": """create table if not exists schedules (
@@ -89,6 +90,7 @@ TABLES = {
     created_at double precision,
     started_by text,           -- the signed-in person who started it, by name (see auth.py); null when nobody was
     started_by_user text,      -- the same person's user id (users.py)
+    seen text,                 -- json: [[file key, hash or null], ...], what the agent last read of each file
     primary key (project, id)
 )""",
     "stored_artifacts": """create table if not exists stored_artifacts (
@@ -120,7 +122,7 @@ TABLES = {
     # tag is deleted and made again instead, so a name always meant one thing.
     "code_tags": """create table if not exists code_tags (
     project text not null default '',
-    name text not null,        -- v1, q3-review, ...: one per project (see workspace.TAG_NAME)
+    name text not null,        -- v1, q3-review, ...: one per project (see revisions.TAG_NAME)
     revision text not null,    -- code_revisions.id: the last revision of the save it was made at
     message text,              -- what it marks, in words
     author text,               -- the signed-in person who made it, by name (see auth.py)
@@ -169,7 +171,7 @@ TABLES = {
     run_id text not null,         -- the run that posted it (timeline.py): kept only when that run succeeded
     node text not null,
     seq integer not null,         -- its place among the run's posts
-    trigger text not null,        -- the run's: manual and cli are hidden from the timeline unless asked for
+    trigger text not null,        -- the run's, or a cascade's the run it follows (timeline.as_trigger): runs someone asked for are hidden from the timeline unless asked for
     params text,                  -- json {name: value}: the run's parameters
     params_key text not null default '',
     started_by text,
@@ -183,6 +185,8 @@ TABLES = {
 INDEXES = (
     "create index if not exists runs_node on runs(project, node, queued_at)",
     "create index if not exists runs_node_key on runs(project, node, params_key, queued_at)",
+    "create index if not exists runs_recent on runs(project, queued_at)",
+    "create index if not exists runs_success on runs(project, node, params_key, status, finished_at)",
     "create index if not exists code_revisions_path on code_revisions(project, path, saved_at)",
     "create index if not exists code_revisions_node on code_revisions(project, node, saved_at)",
     "create index if not exists code_revisions_view on code_revisions(project, view_name, saved_at)",
@@ -191,6 +195,9 @@ INDEXES = (
     "create index if not exists output_files_file on output_files(project, file)",
     "create index if not exists posts_time on posts(project, created_at)",
     "create index if not exists posts_node on posts(project, node, created_at)",
+    # Covers the per-node counts every GET /project and timeline page make
+    # (latest_posts, post_counts), so they read the index alone.
+    "create index if not exists posts_trigger on posts(project, node, trigger, created_at)",
 )
 
 # Columns each table had before scopes existed, in order (for the rebuild).
@@ -211,6 +218,7 @@ AGENT_SESSION_ADDED = (
     ("created_at", "double precision"),
     ("started_by", "text"),
     ("started_by_user", "text"),
+    ("seen", "text"),
 )
 
 # How long a conversation's title is in the list of conversations.
@@ -218,7 +226,7 @@ TITLE_CHARS = 80
 
 RUN_COLS = (
     "id,node,batch_id,trigger,status,queued_at,started_at,finished_at,"
-    "artifact_id,kind,rows,error,params,params_key,started_by,started_by_user,version,partition_by,unique_key"
+    "artifact_id,kind,rows,error,params,params_key,started_by,started_by_user,version,partition_by,unique_key,emails"
 )
 
 # One changed file for ``Store.record_code``: (path, node, view, hash,
@@ -368,7 +376,23 @@ def _add_posts(db: Database) -> None:
             db.query(ddl)
 
 
-STEPS: tuple[Migration, ...] = (_baseline, _add_posts)
+def _runs_add_emails(db: Database) -> None:
+    """Step 3: what became of the emails a run sent (mail.Outcomes)."""
+    if "emails" not in db.columns("runs"):
+        db.query("alter table runs add column emails text")
+
+
+def _add_indexes(db: Database) -> None:
+    """Step 4: the project's latest runs (recent_runs, /api/runs), each
+    node's last good run (last_success, which status() asks for every node)
+    and each node's posts by trigger (latest_posts, post_counts: the
+    snapshot and the timeline count them) without reading every row."""
+    for ddl in INDEXES:
+        if any(f" {name} " in ddl for name in ("runs_recent", "runs_success", "posts_trigger")):
+            db.query(ddl)
+
+
+STEPS: tuple[Migration, ...] = (_baseline, _add_posts, _runs_add_emails, _add_indexes)
 
 
 def open_store(project: "Project") -> "Store":
@@ -486,10 +510,12 @@ class Store:
         return [_row(r) for r in rows]
 
     def last_success(self, node: str, params_key: str = "") -> dict[str, Any] | None:
+        # The newest is picked by id first: sorting whole rows would carry
+        # every candidate's log through the sort (status() asks per node).
         rows = self._q(
-            "select * from runs where project=? and node=? and params_key=? and status='success' "
-            "order by finished_at desc limit 1",
-            (self.scope, node, params_key),
+            "select * from runs where project=? and id=(select id from runs where project=? and node=? "
+            "and params_key=? and status='success' order by finished_at desc limit 1)",
+            (self.scope, self.scope, node, params_key),
         )
         return _row(rows[0]) if rows else None
 
@@ -831,13 +857,18 @@ class Store:
     # -- agent sessions ----------------------------------------------------
     def agent_session(self, session_id: str) -> dict[str, Any] | None:
         rows = self._q(
-            "select history, events, updated_at from agent_sessions where project=? and id=?",
+            "select history, events, updated_at, seen from agent_sessions where project=? and id=?",
             (self.scope, session_id),
         )
         if not rows:
             return None
         r = rows[0]
-        return {"history": json.loads(r["history"]), "events": json.loads(r["events"]), "updated_at": r["updated_at"]}
+        return {
+            "history": json.loads(r["history"]),
+            "events": json.loads(r["events"]),
+            "updated_at": r["updated_at"],
+            "seen": json.loads(r["seen"]) if r["seen"] else [],
+        }
 
     def save_agent_session(
         self,
@@ -846,15 +877,18 @@ class Store:
         events: list[Any],
         started_by: str | None = None,
         started_by_user: str | None = None,
+        seen: list[Any] | None = None,
     ) -> None:
-        """Save a conversation. Its title (the first thing asked), when it was
-        started and who started it are set by the first save and kept."""
+        """Save a conversation, with ``seen``: the version of each file its
+        agent last read (agent.py). Its title (the first thing asked), when it
+        was started and who started it are set by the first save and kept."""
         now = time.time()
         self._q(
             "insert into agent_sessions(project, id, history, events, updated_at, title, created_at, started_by, "
-            "started_by_user) values(?,?,?,?,?,?,?,?,?) "
+            "started_by_user, seen) values(?,?,?,?,?,?,?,?,?,?) "
             "on conflict(project, id) do update set history=excluded.history, events=excluded.events, "
-            "updated_at=excluded.updated_at, title=coalesce(agent_sessions.title, excluded.title)",
+            "updated_at=excluded.updated_at, title=coalesce(agent_sessions.title, excluded.title), "
+            "seen=excluded.seen",
             (
                 self.scope,
                 session_id,
@@ -865,6 +899,7 @@ class Store:
                 now,
                 started_by,
                 started_by_user,
+                json.dumps(seen or []),
             ),
         )
 
@@ -1108,7 +1143,7 @@ def _dump(obj: Any) -> Any:
 def _row(r: dict[str, Any]) -> dict[str, Any]:
     d = dict(r)
     d.pop("project", None)
-    for k in ("inputs", "schema", "params"):
+    for k in ("inputs", "schema", "params", "emails"):
         if d.get(k):
             d[k] = json.loads(d[k])
     return d

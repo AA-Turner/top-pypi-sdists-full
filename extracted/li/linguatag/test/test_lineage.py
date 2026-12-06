@@ -80,7 +80,7 @@ def test_script_distance_of_latin_and_cyrillic():
 
 @pytest.mark.parametrize("tag, period", [
     ("mwl", [1609, None]), ("ca-x-valencia", [1343, None]), ("aat", [1350, None]),
-    ("aae", [1450, None]), ("an-x-cheso", [1200, None]), ("acm-IQ", None), ("pt-BR", None),
+    ("aae", [1450, None]), ("an-x-cheso", [1200, None]), ("acm-IQ", None), ("pt-BR", [1601, None]),
     ("pt-PT", [1214, None]), ("es", [900, None]), ("fr", [842, None]), ("it", [960, None]), ("de", [790, None]),
     ("nl", [510, None]), ("da", [1241, None]), ("bn", [950, None]), ("hi", [1191, None]), ("mwr", [1400, None]),
     ("kab", [1857, None]), ("es-CO", [1867, None]),
@@ -104,6 +104,24 @@ def test_a_period_record_has_a_source(tag):
     assert sources[_key(tag)]
 
 
+@pytest.mark.parametrize("other", ["pt-PT", "pt"])
+def test_pt_br_is_one_minus_the_shared_span_over_the_whole_span_to_pt_pt(other):
+    # pt reads the pt-PT period. Both are open-ended to 2025: the shared span
+    # is 2025 - 1601 = 424 years and the whole span is 2025 - 1214 = 811 years.
+    assert temporal_distance(other, "pt-BR") == pytest.approx(1 - 424 / 811)
+    assert temporal_distance("pt-BR", other) == pytest.approx(387 / 811)
+
+
+def test_the_pt_br_start_year_is_a_century_bound_from_one_study():
+    source = json.loads((Path(__file__).parent.parent / "linguatag" / "data" / "times.json").read_text(encoding="utf-8"))["sources"]["pt-BR"]
+    assert "p. 6757" in source
+    assert "Os dados analisados apontam para um processo de diferenciação que começa já no século XVII" in source
+    assert "gives a century, not a year" in source
+    assert "lower bound" in source
+    assert "one study" in source
+    assert not source.startswith("NOT FOUND")
+
+
 @pytest.mark.parametrize("tag, parent, cited", [
     ("pt-PT-x-braga", "pt-PT-x-minho", "minhoto central"), ("ca-x-balear", "ca-x-medieval", "Recasens"),
     ("pt-UY", "pt-BR", "sul-rio-grandense"), ("ar-IQ-x-qeltu", "ayp", "Euphrat Qeltu [euph1239]"), ("ayp", "ar-x-mashriqi", "east2729"),
@@ -115,7 +133,7 @@ def test_a_period_record_has_a_source(tag):
     ("mwr", "x-clade-raja1256", "Çaurasena Apabhraṃça"), ("rwr", "mwr", "macrolanguages"),
     ("ca-x-nord", "ca-x-medieval", "només tenia dos dialectes"), ("ca-x-occident", "ca-x-medieval", "només tenia dos dialectes"),
     ("ar-TR-x-kinderib", "ayp", "Untergruppe der Mardin-Dialekte"), ("pt-BR", "pt-PT-x-medieval", "aportou ao Brasil"),
-    ("pt-PT-x-medieval", "roa-x-galaico-pt", "virada do século 14 para o século 15"),
+    ("pt-PT-x-medieval", "roa-x-galaico-pt", "se originaram depois as duas línguas faladas em toda a faixa ocidental da península — o galego e o português"),
     ("pt-PT", "pt-PT-x-medieval", "Teyssier inova ao considerar"),
     ("kr", "x-clade-saha1256", "kanu1279"),
     ("raj", "x-clade-raja1256", "guja1255"), ("x-clade-raja1256", "inc-x-owr", "Gujarati-Rajasthani [guja1255]"),
@@ -294,13 +312,14 @@ def test_a_spanish_lect_sits_under_its_country(tag, parent):
 @pytest.mark.parametrize("tag, name, parent, cities", [
     ("kab-x-ext-occident", "Extreme Western Kabyle (EOC)", "kab", ["Tizi-Ghennif", "Boghni", "Draa el Mizan"]),
     ("kab-x-occident", "Western Kabyle (OC)", "kab", []),
-    ("kab-x-oriental-centre", "Eastern Kabyle, Centre (OR-Centre)", "kab-x-oriental", []),
+    ("kab-x-oriental-centre", "Eastern Kabyle, Centre (OR-Centre)", "kab-x-oriental", ["Tiwal"]),
+    ("kab-x-oriental-ouest", "Eastern Kabyle, West (OR-Ouest)", "kab-x-oriental", ["Ighil-Ali"]),
     ("kab-x-ext-oriental", "Extreme Eastern Kabyle (EOR)", "kab", ["Aoqas", "Melbou"]),
     ("hi-x-hindosta", "Hindōstānī (Western Hindi)", "hi", ["Ambala"]),
     ("bn-x-central", "Central or Standard Bengali", "bn-x-occident", ["Hooghly"]),
     ("bn-x-eastern", "Eastern Bengali (Standard Eastern, Dacca)", "bn-x-oriental", ["Dacca"]),
     ("bn-x-eastern-central", "East-Central Bengali", "bn-x-eastern", ["Khulna", "Jessore", "Faridpur"]),
-    ("bn-x-south-eastern", "South-Eastern Bengali (eastern littoral)", "bn-x-oriental", []),
+    ("bn-x-south-eastern", "South-Eastern Bengali (eastern littoral)", "bn-x-oriental", ["Akyab"]),
 ])
 def test_kabyle_hindi_and_bengali_lects_follow_the_dialect_surveys(tag, name, parent, cities):
     entry = linguatag._bcp47._raw_data("lects.json")["lects"][tag]
@@ -316,6 +335,17 @@ def test_kabyle_lect_refs_carry_page_and_quote():
         "Grierson 1916: 1 «Hindōstānī, as a local vernacular, is spoken in Western Rohilkhand, the Upper Gangetic Dōāb, and the Panjab District of Ambala»"]
     assert refs["bn-x-central"]["Hooghly"] == [
         "Grierson 1903: 18 «the purest and most admired Bengali is spoken in the area marked as Central, and that, perhaps, that spoken in the District of Hooghly»"]
+
+
+def test_leader_lect_places_cite_the_dialect_surveys():
+    from linguatag._lects import lect_places
+    assert lect_places("kab-x-oriental-ouest")["refs"] == {"Ighil-Ali": [
+        "Naït-Zerrad 2004: PDF p. 4 «OR-Ouest : Ighil-Ali (notes personnelles)»"]}
+    assert lect_places("bn-x-south-eastern")["refs"] == {"Akyab": [
+        "Grierson 1903: 19 (table) «Add—South-Eastern Bengali, spoken in Akyab (Burmah)»"]}
+    assert lect_places("kab-x-oriental-centre")["refs"] == {"Tiwal": [
+        "Naït-Zerrad 2004: PDF p. 4 «OR-Centre : Tiwal (notes personnelles)»"]}
+    assert geographic_distance("hi", "mwr") is None  # no saved source gives mwr a point
 
 
 def test_alentejo_lect_name_follows_cintra():
@@ -345,10 +375,18 @@ def test_every_lect_place_cites_a_listed_work():
                             "(Paraná is part of the sulista subfalar)"),
     ("de-x-alemanni", "DE-BW", "Klausmann 2020: 391 «Oberrhein-Alemannischen, das zwischen Rastatt und "
                                "Freiburg gesprochen wird»"),
-    ("es-CL-x-andino", "CL-AP", "Espinosa 2003: PDF p. 6 «El español andino de Chile presenta casi las mismas "
-                                "características…»"),
-    ("es-CL-x-andino", "CL-TA", "Espinosa 2003: PDF p. 6 «El español andino de Chile presenta casi las mismas "
-                                "características…»"),
+    ("es-CL-x-norte", "CL-AP", "Espinosa 2003: PDF p. 2 «La Primera Región de Chile, administrativamente se "
+                                "compone de tres provincias: Parinacota, Arica e Iquique», "
+                                "PDF p. 6 «El español andino de Chile…»"),
+    ("es-CL-x-norte", "CL-TA", "Espinosa 2003: PDF p. 2 «La Primera Región de Chile, administrativamente se "
+                                "compone de tres provincias: Parinacota, Arica e Iquique», "
+                                "PDF p. 6 «El español andino de Chile…»"),
+    ("es-CL-x-norte", "CL-AN", "Oroz 1966: as quoted in the review in Atenea 417 (1967), p. 242, «Zona Nortina: provincias de Tarapacá, "
+                                "Antofagasta, Atacama y Coquimbo.»"),
+    ("es-CL-x-norte", "CL-AT", "Oroz 1966: as quoted in the review in Atenea 417 (1967), p. 242, «Zona Nortina: provincias de Tarapacá, "
+                                "Antofagasta, Atacama y Coquimbo.»"),
+    ("es-CL-x-norte", "CL-CO", "Oroz 1966: as quoted in the review in Atenea 417 (1967), p. 242, «Zona Nortina: provincias de Tarapacá, "
+                                "Antofagasta, Atacama y Coquimbo.»"),
     ("es-AR-x-nordeste", "AR-W", "Wingeyer & Trevisán 2013: 95 «2. Nordeste (provincias de Misiones, Corrientes, "
                                 "este de las de Formosa y Chaco, nordeste de la de Santa Fe y norte de Entre Ríos)»"),
     ("es-AR-x-nordeste", "AR-N", "Wingeyer & Trevisán 2013: 95 «2. Nordeste (provincias de Misiones, Corrientes, "
@@ -376,7 +414,7 @@ def test_lect_region_refs_carry_the_source_quote(tag, place, ref):
     ("es-AR-x-cordoba", ["AR-X"], [], ["Córdoba"]),
     ("es-AR-x-patagoni", ["AR-U", "AR-Q", "AR-R"], [], []),
     ("es-EC-x-costa", ["EC-E", "EC-G", "EC-R", "EC-M"], [], []),
-    ("es-CL-x-andino", ["CL-AP", "CL-TA"], [], []),
+    ("es-CL-x-norte", ["CL-AP", "CL-TA", "CL-AN", "CL-AT", "CL-CO"], [], []),
     ("es-AR-x-nordeste", ["AR-W", "AR-N"], [], []),
     ("de-x-alemanni", ["DE-BW", "DE-BY"], [], ["Freiburg i. Breisgau", "Augsburg"]),
     ("pt-BR-x-pr", ["BR-PR"], [], ["Curitiba"]),
@@ -485,7 +523,7 @@ def test_a_retired_variety_has_no_node():
 
 def test_no_sourced_lineage_edge_is_not_found():
     data = _raw_data("genealogy.json")
-    assert len(data["sources"]) == 114
+    assert len(data["sources"]) == 127
     assert not [tag for tag, source in data["sources"].items() if source.startswith("NOT FOUND")]
 
 
@@ -692,3 +730,91 @@ def test_no_node_starts_before_its_parent_except_pinned():
              if tag in years and node.get("parent") in years and years[tag][0] < years[node["parent"]][0]}
     assert sorted(early - set(KNOWN_DEFECTS["starts_before_parent"])) == []
     assert sorted(set(KNOWN_DEFECTS["starts_before_parent"]) - early) == []
+
+
+def test_a_weighted_parent_link_follows_the_parent_field():
+    """The ``parent`` field is the tree. A weighted link of kind ``parent``
+    names the parent itself, or an ancestor above it with clade nodes only
+    between the two."""
+    nodes = _genealogy()
+    wrong = []
+    for tag, node in nodes.items():
+        for code, kind, _ in node.get("ancestors") or []:
+            if kind != "parent":
+                continue
+            step = node.get("parent")
+            while step != code and step in nodes and nodes[step].get("clade"):
+                step = nodes[step].get("parent")
+            if step != code:
+                wrong.append(tag)
+    assert sorted(wrong) == sorted(KNOWN_DEFECTS["parent_link_off_the_tree"])
+
+
+@pytest.mark.parametrize("tag, chain", [
+    # Glottolog 5.4 classification lines dani1285, norw1258, norw1259,
+    # icel1247, faro1244, oldn1244 and swed1254.
+    ("da", ["x-clade-sout3248", "gem-x-north", "x-clade-nort3160"]),
+    ("no", ["x-clade-west2805", "gem-x-north", "x-clade-nort3160"]),
+    ("nb", ["no", "x-clade-west2805", "gem-x-north"]),
+    ("nn", ["no", "x-clade-west2805", "gem-x-north"]),
+    ("is", ["x-clade-west2805", "gem-x-north", "x-clade-nort3160"]),
+    ("fo", ["x-clade-west2805", "gem-x-north", "x-clade-nort3160"]),
+    ("non", ["x-clade-west2805", "gem-x-north", "x-clade-nort3160"]),
+    ("sv", ["x-clade-nort3266", "gem-x-north", "x-clade-nort3160"]),
+])
+def test_north_germanic_follows_the_glottolog_subgroups(tag, chain):
+    assert ancestors(tag)[:3] == chain
+    assert family(tag) == "Indo-European > Germanic > Northwest Germanic > North Germanic"
+
+
+def test_tulu_keeps_its_dravidian_link():
+    assert ancestry_similarity("tcy", "kn") > 0.3
+
+
+@pytest.mark.parametrize("a, b", [("fa-AF", "tg"), ("fa-x-tehran", "fa-x-shirazi")])
+def test_the_persian_cluster_stays_together(a, b):
+    assert ancestry_similarity(a, b) > 0.4
+
+
+def test_the_north_chilean_lect_is_es_cl_x_norte():
+    assert linguatag.parent("es-CL-x-norte") == "es-CL"
+    places = linguatag.lect_places("es-CL-x-norte")
+    assert places["regions"] == ["CL-AP", "CL-TA", "CL-AN", "CL-AT", "CL-CO"]
+    assert sorted(places["refs"]) == ["CL-AN", "CL-AP", "CL-AT", "CL-CO", "CL-TA"]
+    assert all(places["refs"].values())
+    assert sorted(places["works"]) == ["Espinosa 2003", "Oroz 1966"]
+
+
+def test_the_old_north_chilean_tag_is_unknown():
+    old = "es-CL-x-andino"
+    assert linguatag.renamed_tags()[old] == "es-CL-x-norte"
+    assert old not in linguatag._bcp47._raw_data("lects.json")["lects"]
+    assert linguatag.lect_places(old) is None
+    assert linguatag.standard_tag(old) == "es-CL"
+    assert linguatag.parent(old) == "es-ES"
+    assert linguatag.lookup_tags(old) == [old, "es-CL", "es"]
+    assert linguatag.closest_lang(old, ["es-ES", "es-CL"]) == "es-CL"
+
+
+def test_the_chilean_north_name_and_zone_works_are_listed():
+    works = linguatag._bcp47._raw_data("lects.json")["works"]
+    assert "Estudios Filológicos 60" in works["Wagner 2017"]
+    assert "región norte" in works["Wagner 2017"] and "p. 215" in works["Wagner 2017"]
+    assert "review" in works["Oroz 1966"] and "Atenea 417" in works["Oroz 1966"]
+
+
+def test_the_es_ar_italian_weight_is_an_editorial_value_next_to_a_cited_contact():
+    source = _raw_data("genealogy.json")["sources"]["es-AR"]
+    assert "Thesaurus 20" in source and "printed p. 68" in source
+    assert "la rioplatense es la comunidad hispano-americana más rica en italianismos" in source
+    assert "editorial values" in source
+    assert not source.startswith("NOT FOUND")
+
+
+def test_the_pt_br_x_sp_start_year_is_not_found_and_an_editorial_estimate():
+    source = _raw_data("times.json")["sources"]["pt-BR-x-sp"]
+    assert source.startswith("NOT FOUND:")
+    assert "editorial estimate" in source
+    assert "Amaral 1920" in source and "printed p. 39 §15" in source
+    assert "a gente do campo falava a língua geral até fins do seculo XVIII" in source
+    assert _raw_data("times.json")["years"]["pt-BR-x-sp"][0] == 1800

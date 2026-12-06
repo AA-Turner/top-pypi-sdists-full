@@ -59,6 +59,31 @@ class GhTransientError(GhError):
     """
 
 
+class GhBranchNotFoundError(GhNotFound):
+    """Raised by :func:`get_branch_sha` (opt-in via
+    ``raise_on_confirmed_absent``) when a branch-head lookup failed with a
+    CONFIRMED-permanent signal — a 404 on the branches REST endpoint, or
+    (for a mutation like ``gh pr create`` that reports it instead via
+    GraphQL validation wording) one of the equivalent "can't resolve this
+    ref at all" phrases — as opposed to a transient infra failure
+    (:class:`GhTransientError`) or a failure this module cannot classify
+    either way (folds to ``None``, same as always).
+
+    #4330: before this, ``get_branch_sha``'s ``raise_on_transient`` opt-in
+    (#2704) only ever separated "confirmed transient" from "everything
+    else" — a genuinely-deleted branch and an unclassifiable failure both
+    folded to the identical bare ``None``, so a caller downstream (the
+    merge gate's branch-head-unknown reason) could not tell "GitHub will
+    answer differently once this clears" from "GitHub will NEVER answer
+    differently — the branch is gone". ``raise_on_confirmed_absent=False``
+    (the default) keeps every existing caller's exact fold-to-``None``
+    contract, including every ``raise_on_transient=True`` caller that
+    predates this — only a caller that opts into *this* flag independently
+    sees the distinction. See :func:`is_confirmed_branch_gone_error` for
+    the classification itself.
+    """
+
+
 class GhRateLimitError(GhTransientError):
     """Raised by :func:`_gh` when a ``gh`` failure is specifically a GitHub
     rate limit — primary (core quota exhausted) or secondary (abuse-
@@ -256,6 +281,91 @@ def _is_transient_error(exc: Exception) -> bool:
     """
     msg = str(exc).lower()
     return any(kw in msg for kw in _TRANSIENT_ERROR_KEYWORDS)
+
+
+# #4330: GitHub wording that confirms a branch ref is PERMANENTLY gone —
+# deleted, or never diverged from its base — rather than merely unreadable
+# right now. Two different GitHub surfaces report the identical underlying
+# fact in different words:
+#   - the branches REST endpoint (:func:`get_branch_sha`'s own call) answers
+#     a plain 404: "HTTP 404" (the status-line wording, never the bare
+#     digits "404" alone — see :func:`_gh_failure_detail`'s docstring for why
+#     bare digits are unsafe);
+#   - a mutation that tries to resolve the ref as a head before it can
+#     compute anything (``gh pr create`` et al) instead reports it cannot
+#     resolve the ref's identity at all: "Head sha can't be blank", "Base
+#     sha can't be blank", "No commits between ... and ...", "Head ref must
+#     be a branch" — the exact GraphQL validation wording the #4330 incident
+#     reproduction captured for two branches independently confirmed 404 via
+#     ``gh api repos/.../branches/<branch>`` — or, for a plain non-API
+#     ``gh`` command, the humanized "branch not found" wording.
+#
+# Deliberately NO bare "404" or "not found" entries: both are matched only
+# against :func:`_gh_failure_detail`'s stderr-only slice (never the raw
+# command line), but even there a bare "404"/"not found" is still one GitHub
+# response shape away from a false positive (e.g. a 404 on an unrelated
+# sub-resource inside a larger multi-call stderr blob). Every entry below
+# names a specific, GitHub-authored phrase instead.
+_BRANCH_GONE_KEYWORDS: tuple[str, ...] = (
+    "http 404",
+    "branch not found",
+    "head sha can't be blank",
+    "base sha can't be blank",
+    "no commits between",
+    "head ref must be a branch",
+)
+
+
+def _gh_failure_detail(exc: Exception) -> str:
+    """The GitHub-authored portion of *exc*'s message — everything after the
+    LAST ``" failed: "`` separator :func:`_gh` always inserts between the
+    full command line it ran (``gh {args}``, which echoes back every
+    caller-supplied argument verbatim: a PR ``--title``, a ``--body`` full of
+    issue-description prose, a branch name that happens to contain the
+    digits "404" or the words "not found") and whatever ``gh``/GitHub itself
+    said about the failure.
+
+    #4330 review: :func:`is_confirmed_branch_gone_error` used to scan the
+    WHOLE ``str(exc)`` — command line included — so a ``create_pr`` call
+    whose ``--body`` happened to quote an issue description containing "404"
+    or "not found" (issue bodies do this constantly; this very issue's body
+    says "404 Branch not found"), or a branch named e.g. ``issue-4041-x``,
+    would read as a CONFIRMED-permanent "branch gone" even though GitHub
+    never said any such thing. Restricting every keyword scan to the slice
+    after the last ``" failed: "`` means only text ``_gh`` actually read back
+    from ``gh``'s stderr (or, for the few non-``_gh`` raises that still
+    thread through here, a close analogue of it) is ever classified.
+
+    Falls back to the full message when no such separator is present — e.g.
+    a test or caller that constructs the exception directly with an
+    already-stderr-only message (as this module's own GraphQL-wording
+    matches do), or an exception :func:`_gh` never raised at all.
+    """
+    msg = str(exc)
+    marker = " failed: "
+    idx = msg.rfind(marker)
+    return msg[idx + len(marker):] if idx != -1 else msg
+
+
+def is_confirmed_branch_gone_error(exc: Exception) -> bool:
+    """True when *exc* names a CONFIRMED-permanent reason a branch lookup or
+    PR-create attempt failed — never a transient infra failure (checked
+    first, so an auth/network/rate-limit message that happens to also
+    contain "not found" verbiage is never misclassified as permanent), and
+    never a caller-supplied argument that merely happens to contain one of
+    :data:`_BRANCH_GONE_KEYWORDS`'s phrases (:func:`_gh_failure_detail`
+    strips the command line before either scan runs).
+
+    Used both by :func:`get_branch_sha` (opt-in via
+    ``raise_on_confirmed_absent``) and directly by
+    :mod:`coord.merge_queue`'s ``create_pr`` failure handling, so a branch
+    confirmed gone via either surface is reported identically — "stale row,
+    branch gone", never "retry once it recovers" (#4330).
+    """
+    if _is_transient_error(exc):
+        return False
+    msg = _gh_failure_detail(exc).lower()
+    return any(kw in msg for kw in _BRANCH_GONE_KEYWORDS)
 
 
 def _is_label_not_found(exc: Exception) -> bool:
@@ -2332,7 +2442,13 @@ def get_default_branch_head(repo: str, branch: str) -> str:
     return data["commit"]["sha"]
 
 
-def get_branch_sha(repo: str, branch: str, *, raise_on_transient: bool = False) -> str | None:
+def get_branch_sha(
+    repo: str,
+    branch: str,
+    *,
+    raise_on_transient: bool = False,
+    raise_on_confirmed_absent: bool = False,
+) -> str | None:
     """Return the current HEAD SHA for *branch* on *repo*, or ``None`` on failure.
 
     Best-effort wrapper around the GitHub branches API.  Returns ``None`` when
@@ -2353,6 +2469,17 @@ def get_branch_sha(repo: str, branch: str, *, raise_on_transient: bool = False) 
     this kwarg before passing it (``GhOps`` is duck-typed; most stand-ins,
     e.g. :class:`coord.gate_snapshot.GateSnapshot`, don't implement it and
     are unaffected).
+
+    #4330: *raise_on_confirmed_absent* (default ``False``, independent of
+    *raise_on_transient* — a caller may set either, both, or neither) raises
+    :class:`GhBranchNotFoundError` instead of returning ``None`` when the
+    failure is :func:`is_confirmed_branch_gone_error` — a 404, never a
+    transient one (checked first, so the two flags can never both fire for
+    the same failure). Before this flag existed, a genuinely-deleted branch
+    and an unclassifiable ``gh`` hiccup were indistinguishable: both folded
+    to the identical bare ``None``, so a caller downstream had no way to
+    tell "this will resolve once GitHub is reachable again" from "this will
+    NEVER resolve — stop retrying, reconcile the stale row instead".
 
     #2809: this is THE call named in that issue's incident (its ``-i``
     addition is what lets a rate limit here carry the real ``Retry-After``
@@ -2384,6 +2511,12 @@ def get_branch_sha(repo: str, branch: str, *, raise_on_transient: bool = False) 
         # instead of it silently collapsing into `return None`.
         if raise_on_transient and (isinstance(exc, GhTransientError) or _is_transient_error(exc)):
             raise (exc if isinstance(exc, GhTransientError) else GhTransientError(str(exc))) from exc
+        # #4330: checked only once the transient branch above has already
+        # ruled it out, so a message that happens to contain both signals
+        # (should not happen in practice, but costs nothing to guard) always
+        # resolves to "transient" first, never "permanently gone".
+        if raise_on_confirmed_absent and is_confirmed_branch_gone_error(exc):
+            raise GhBranchNotFoundError(str(exc)) from exc
         return None
 
 

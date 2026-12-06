@@ -1,12 +1,12 @@
 """Define admin site for Member Audit."""
 
-# pylint: disable=missing-class-docstring,missing-function-docstring
-
+import contextlib
 import datetime as dt
 import functools
-from typing import Any, List, Optional
+from typing import Any
 
 from humanize.time import naturaldelta, naturaltime
+from typing_extensions import override
 
 from django import forms
 from django.contrib import admin
@@ -16,7 +16,8 @@ from django.db.models import Case, Max, Prefetch, Q, QuerySet, TextChoices, Valu
 from django.forms.models import BaseInlineFormSet
 from django.http.request import HttpRequest
 from django.shortcuts import redirect, render
-from django.utils.html import format_html
+from django.utils.html import format_html, format_html_join
+from django.utils.safestring import mark_safe
 from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
 from eveuniverse.models import EveType
@@ -54,6 +55,7 @@ class AddDeleteObjects:
 
     @admin.action(description=_("Delete selected objects"))
     def delete_objects(self, request, queryset):
+        """Delete selected objects."""
         if "apply" in request.POST:
             pks = list(queryset.values_list("pk", flat=True))
             model_name = queryset.model.__name__
@@ -80,37 +82,43 @@ class AddDeleteObjects:
 
 
 class ComplianceGroupDesignationForm(forms.ModelForm):
+    """Form for selecting an internal group as compliance group."""
+
     class Meta:
         model = ComplianceGroupDesignation
         fields = ("group",)
 
     def __init__(self, *args, **kwargs):
+        """Limit group choices to internal groups not yet designated."""
         super().__init__(*args, **kwargs)
-        try:
+        with contextlib.suppress(KeyError):
             self.fields["group"].queryset = Group.objects.filter(
                 authgroup__internal=True, compliancegroupdesignation__isnull=True
             ).order_by("name")
-        except KeyError:
-            pass
 
 
 @admin.register(ComplianceGroupDesignation)
 class ComplianceGroupDesignationAdmin(admin.ModelAdmin):
+    """Admin for compliance group designations."""
+
     form = ComplianceGroupDesignationForm
     ordering = ("group__name",)
     list_display = ("_group_name", "_states")
     list_display_links = None
 
+    @override
     def get_queryset(self, request):
         qs = super().get_queryset(request)
         return qs.select_related("group").prefetch_related("group__authgroup__states")
 
+    @override
     def save_model(self, request, obj, *args, **kwargs) -> None:
         super().save_model(request, obj, *args, **kwargs)
         tasks.add_compliant_users_to_group.apply_async(
             args=[obj.group.pk], priority=MEMBERAUDIT_TASKS_NORMAL_PRIORITY
         )  # type: ignore
 
+    @override
     def delete_queryset(self, request, queryset) -> None:
         for obj in queryset:
             tasks.clear_users_from_group.apply_async(
@@ -127,20 +135,27 @@ class ComplianceGroupDesignationAdmin(admin.ModelAdmin):
         states = [state.name for state in obj.group.authgroup.states.all()]
         return sorted(states) if states else "-"
 
+    @override
     def has_change_permission(self, request, obj=None):
         return False
 
 
 class EveUniverseEntityModelAdmin(admin.ModelAdmin):
+    """Base admin for read-only Eve Universe entities."""
+
+    @override
     def has_module_permission(self, request):
         return False
 
+    @override
     def has_delete_permission(self, request, obj=None):
         return False
 
+    @override
     def has_change_permission(self, request, obj=None):
         return False
 
+    @override
     def has_add_permission(self, request):
         return False
 
@@ -150,15 +165,17 @@ class EveUniverseEntityModelAdmin(admin.ModelAdmin):
 
 @admin.register(EveShipType)
 class EveShipTypeAdmin(EveUniverseEntityModelAdmin):
-    pass
+    """Admin for ship types."""
 
 
 @admin.register(EveSkillType)
 class EveSkillTypeAdmin(EveUniverseEntityModelAdmin):
-    pass
+    """Admin for skill types."""
 
 
 class CharacterUpdateStatusAdminInline(admin.TabularInline):
+    """Inline admin for the section update status of a character."""
+
     model = CharacterUpdateStatus
     fields = (
         "section",
@@ -180,12 +197,15 @@ class CharacterUpdateStatusAdminInline(admin.TabularInline):
     )
     ordering = ["section"]
 
+    @override
     def has_add_permission(self, request, obj=None):
         return False
 
+    @override
     def has_change_permission(self, request, obj=None):
         return False
 
+    @override
     def has_delete_permission(self, request, obj=None):
         return False
 
@@ -227,11 +247,13 @@ class CharacterUpdateStatusListFilter(admin.SimpleListFilter):
     title = _("update status")
     parameter_name = "total_update_status"
 
+    @override
     def lookups(self, request, model_admin):
         qs = model_admin.get_queryset(request)
-        counts = []
-        for status in Character.TotalUpdateStatus:
-            counts.append((status, qs.filter(total_update_status=status.value).count()))
+        counts = [
+            (status, qs.filter(total_update_status=status.value).count())
+            for status in Character.TotalUpdateStatus
+        ]
         result = tuple(
             (
                 (status.value, status.label.title() + f" ({count:,})")
@@ -240,6 +262,7 @@ class CharacterUpdateStatusListFilter(admin.SimpleListFilter):
         )
         return result
 
+    @override
     def queryset(self, request, queryset):
         for value in Character.TotalUpdateStatus.values:
             if self.value() == value:
@@ -255,23 +278,24 @@ class CharacterStateListFilter(admin.SimpleListFilter):
     _NO_MAIN_KEY = "_NO_MAIN"
 
     def __init__(self, *args, **kwargs) -> None:
+        """Load state names ordered by priority."""
         self._states = State.objects.order_by("-priority").values_list(
             "name", flat=True
         )
         super().__init__(*args, **kwargs)
 
+    @override
     def lookups(self, request, model_admin):
         qs = model_admin.get_queryset(request)
-        counts = []
-        for name in self._states:
-            counts.append(
-                (
-                    name,
-                    qs.filter(
-                        eve_character__character_ownership__user__profile__state__name=name
-                    ).count(),
-                )
+        counts = [
+            (
+                name,
+                qs.filter(
+                    eve_character__character_ownership__user__profile__state__name=name
+                ).count(),
             )
+            for name in self._states
+        ]
         result = [(name, name + f" ({count:,})") for name, count in counts]
         count_no_main = qs.filter(
             eve_character__character_ownership__isnull=True
@@ -279,6 +303,7 @@ class CharacterStateListFilter(admin.SimpleListFilter):
         result.append((self._NO_MAIN_KEY, _("No main") + f" ({count_no_main:,})"))
         return result
 
+    @override
     def queryset(self, request, queryset):
         value = self.value()
         if value == self._NO_MAIN_KEY:
@@ -311,6 +336,8 @@ def generic_action_update_section(
 
 @admin.register(Character)
 class CharacterAdmin(AddDeleteObjects, admin.ModelAdmin):
+    """Admin for characters."""
+
     class Media:
         css = {
             "all": (
@@ -373,6 +400,7 @@ class CharacterAdmin(AddDeleteObjects, admin.ModelAdmin):
     ]
     inlines = (CharacterUpdateStatusAdminInline,)
 
+    @override
     def get_queryset(self, *args, **kwargs):
         qs = super().get_queryset(*args, **kwargs)
         return (
@@ -386,12 +414,13 @@ class CharacterAdmin(AddDeleteObjects, admin.ModelAdmin):
             .annotate_total_update_status()
         )
 
+    @override
     def get_actions(self, request):
         """Generate and add generated actions for all sections
         which can be updated through single task.
         """
         actions: dict = super().get_actions(request)
-        sections = sorted(list(Character.UpdateSection.enabled_sections()))
+        sections = sorted(Character.UpdateSection.enabled_sections())
         for section in sections:
             action_name = f"update_section_{section}"
             func = functools.partial(generic_action_update_section, section=section)
@@ -423,7 +452,7 @@ class CharacterAdmin(AddDeleteObjects, admin.ModelAdmin):
         ordering="eve_character__character_ownership__user__profile__main_character",
         description=_("main"),
     )
-    def _main(self, obj: Character) -> Optional[str]:
+    def _main(self, obj: Character) -> str | None:
         try:
             name = obj.main_character.character_name
         except AttributeError:
@@ -434,7 +463,7 @@ class CharacterAdmin(AddDeleteObjects, admin.ModelAdmin):
         ordering="eve_character__character_ownership__user__profile__state__name",
         description=_("state"),
     )
-    def _state(self, obj: Character) -> Optional[str]:
+    def _state(self, obj: Character) -> str | None:
         try:
             return str(obj.user.profile.state)
         except AttributeError:
@@ -444,7 +473,7 @@ class CharacterAdmin(AddDeleteObjects, admin.ModelAdmin):
         ordering="eve_character__character_ownership__user__profile__main_character__corporation_name",
         description=_("organization"),
     )
-    def _organization(self, obj: Character) -> Optional[str]:
+    def _organization(self, obj: Character) -> str | None:
         if not obj.main_character:
             return None
         result = obj.main_character.corporation_name
@@ -480,6 +509,7 @@ class CharacterAdmin(AddDeleteObjects, admin.ModelAdmin):
 
     @admin.action(description=_("Update all for selected characters"))
     def update_characters(self, request, queryset):
+        """Update all sections of selected characters."""
         for obj in queryset:
             tasks.update_character.apply_async(
                 kwargs={
@@ -498,6 +528,7 @@ class CharacterAdmin(AddDeleteObjects, admin.ModelAdmin):
         description=_("Enable selected characters and reset token notifications")
     )
     def enable_characters(self, request, queryset):
+        """Enable selected characters."""
         pks = list(queryset.values_list("pk", flat=True))
         queryset.filter(pk__in=pks).update(
             is_disabled=False, token_error_notified_at=None
@@ -506,24 +537,30 @@ class CharacterAdmin(AddDeleteObjects, admin.ModelAdmin):
 
     @admin.action(description=_("Disable selected characters"))
     def disable_characters(self, request, queryset):
+        """Disable selected characters."""
         pks = list(queryset.values_list("pk", flat=True))
         queryset.filter(pk__in=pks).update(is_disabled=True)
         self.message_user(request, _("Disabled %d characters.") % len(pks))
 
     @admin.action(description=_("Unshare selected characters"))
     def unshare_characters(self, request, queryset):
+        """Unshare selected characters."""
         pks = list(queryset.values_list("pk", flat=True))
         queryset.filter(pk__in=pks).update(is_shared=False)
         self.message_user(request, _("Unshared %d characters.") % len(pks))
 
+    @override
     def has_add_permission(self, request):
         return False
 
+    @override
     def has_change_permission(self, request, obj=None):
         return False
 
 
 class LocationCategory(TextChoices):
+    """Categories for filtering locations."""
+
     SOLAR_SYSTEM = "solar_system", "Solar System"
     STATION = "station", "Station"
     STRUCTURE = "structure", "Structure"
@@ -531,12 +568,16 @@ class LocationCategory(TextChoices):
 
 
 class LocationCategoryListFilter(admin.SimpleListFilter):
+    """List filter for locations by category."""
+
     title = _("category")
     parameter_name = "category"
 
+    @override
     def lookups(self, request, model_admin):
         return LocationCategory.choices
 
+    @override
     def queryset(self, request, queryset):
         if value := self.value():
             return queryset.filter(category=value)
@@ -545,6 +586,8 @@ class LocationCategoryListFilter(admin.SimpleListFilter):
 
 @admin.register(Location)
 class LocationAdmin(admin.ModelAdmin):
+    """Admin for locations."""
+
     list_display = ("id", "_name", "_type", "_group", "_solar_system", "updated_at")
     list_filter = (
         LocationCategoryListFilter,
@@ -559,6 +602,7 @@ class LocationAdmin(admin.ModelAdmin):
     ]
     ordering = ["id"]
 
+    @override
     def get_queryset(self, request: HttpRequest) -> QuerySet[Any]:
         qs = super().get_queryset(request)
         qs = qs.select_related(
@@ -585,9 +629,11 @@ class LocationAdmin(admin.ModelAdmin):
         )
         return qs
 
+    @override
     def has_add_permission(self, request):
         return False
 
+    @override
     def has_change_permission(self, request, obj=None):
         return False
 
@@ -610,6 +656,8 @@ class LocationAdmin(admin.ModelAdmin):
 
 @admin.register(SkillSetGroup)
 class SkillSetGroupAdmin(admin.ModelAdmin):
+    """Admin for skill set groups."""
+
     list_display = ("name", "_skill_sets", "is_doctrine", "is_active")
     list_filter = (
         "is_doctrine",
@@ -628,6 +676,7 @@ class SkillSetGroupAdmin(admin.ModelAdmin):
         ("last_modified_at", "last_modified_by"),
     ]
 
+    @override
     def get_queryset(self, request):
         qs = super().get_queryset(request)
         return qs.prefetch_related(
@@ -639,10 +688,13 @@ class SkillSetGroupAdmin(admin.ModelAdmin):
         )
 
     def _skill_sets(self, obj):
-        return format_html(
-            "<br>".join([skill_set.name for skill_set in obj.skill_sets_ordered])
+        return format_html_join(
+            mark_safe("<br>"),
+            "{}",
+            ((skill_set.name,) for skill_set in obj.skill_sets_ordered),
         )
 
+    @override
     def save_model(self, request, obj, form, change):
         obj.last_modified_by = request.user
         obj.last_modified_at = now()
@@ -650,6 +702,9 @@ class SkillSetGroupAdmin(admin.ModelAdmin):
 
 
 class SkillSetSkillAdminFormSet(BaseInlineFormSet):
+    """Formset for the skills of a skill set."""
+
+    @override
     def clean(self):
         super().clean()
         for _form in self.forms:
@@ -672,6 +727,8 @@ class SkillSetSkillAdminFormSet(BaseInlineFormSet):
 
 
 class SkillSetSkillAdminInline(admin.TabularInline):
+    """Inline admin for the skills of a skill set."""
+
     model = SkillSetSkill
     verbose_name = "skill"
     verbose_name_plural = "skills"
@@ -679,12 +736,14 @@ class SkillSetSkillAdminInline(admin.TabularInline):
     formset = SkillSetSkillAdminFormSet
     autocomplete_fields = ("eve_type",)
 
+    @override
     def get_queryset(self, request):
         qs = super().get_queryset(request)
         return qs.select_related("eve_type", "skill_set__ship_type")
 
+    @override
     def get_formset(self, *args, **kwargs):
-        return super().get_formset(validate_min=True, *args, **kwargs)
+        return super().get_formset(*args, validate_min=True, **kwargs)
 
     # def get_formset(self, *args, **kwargs):
     #     formset = super().get_formset(*args, **kwargs)
@@ -714,6 +773,8 @@ class SkillSetSkillAdminInline(admin.TabularInline):
 
 @admin.register(SkillSet)
 class SkillSetAdmin(AddDeleteObjects, admin.ModelAdmin):
+    """Admin for skill sets."""
+
     autocomplete_fields = ("ship_type",)
     list_display = (
         "name",
@@ -741,6 +802,7 @@ class SkillSetAdmin(AddDeleteObjects, admin.ModelAdmin):
     readonly_fields = ("last_modified_at", "last_modified_by")
     inlines = (SkillSetSkillAdminInline,)
 
+    @override
     def get_queryset(self, request):
         qs = super().get_queryset(request)
         return qs.select_related("ship_type").prefetch_related(
@@ -769,10 +831,11 @@ class SkillSetAdmin(AddDeleteObjects, admin.ModelAdmin):
             skills.append(f"{skill_name} {required_level} {recommended_level}")
         return skills
 
-    def _groups(self, obj) -> Optional[List[str]]:
+    def _groups(self, obj) -> list[str] | None:
         groups = [f"{group.name}" for group in obj.groups_ordered]
         return groups if groups else None
 
+    @override
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
         if db_field.name == "ship_type":
             kwargs["queryset"] = (
@@ -782,6 +845,7 @@ class SkillSetAdmin(AddDeleteObjects, admin.ModelAdmin):
             )
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
+    @override
     def save_model(self, request, obj, form, change):
         obj.user = request.user
         obj.last_modified_by = request.user
@@ -791,6 +855,7 @@ class SkillSetAdmin(AddDeleteObjects, admin.ModelAdmin):
             kwargs={"force_update": True}, priority=MEMBERAUDIT_TASKS_NORMAL_PRIORITY
         )  # type: ignore
 
+    @override
     def delete_model(self, request, obj):
         obj.user = request.user
         super().delete_model(request, obj)
@@ -800,6 +865,7 @@ class SkillSetAdmin(AddDeleteObjects, admin.ModelAdmin):
 
     @admin.action(description=_("Clone selected skill sets"))
     def clone_skill_sets(self, request, queryset):
+        """Clone selected skill sets."""
         for obj in queryset:
             obj.clone(request.user)
 

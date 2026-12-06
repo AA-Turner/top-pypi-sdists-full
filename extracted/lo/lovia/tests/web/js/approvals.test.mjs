@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import './_english.mjs';
 import {
   approvalHeading,
   approvalOutcome,
@@ -22,11 +23,11 @@ import {
   shellMeta,
   foldCommand,
   splitNote,
-} from '../../../lovia/web/static/js/chat/approvals.js';
-import { setDefaultView } from '../../../lovia/web/static/js/render/tool-views.js';
+} from '../../../lovia/web/static/js/chat/approvals/approvals.js';
+import { setDefaultCard } from '../../../lovia/web/static/js/render/tool-cards.js';
 
 test('the question uses the tool label, else names the tool', () => {
-  setDefaultView('shell', { label: () => 'Run command' });
+  setDefaultCard('shell', { label: () => 'Run command' });
   assert.equal(approvalHeading('shell'), 'Run command?');
   assert.equal(approvalHeading('create_schedule'), 'Allow create_schedule?');
   // A deferred MCP tool is asked as itself, not as the tool that runs it.
@@ -82,6 +83,13 @@ test('scope pick: a chip clicked first picks just itself; strangers are ignored'
   assert.deepEqual(pick.picked(), ['shell:git']);
   pick.toggle('shell:git');
   assert.equal(pick.state(), 'none');
+});
+
+test('scope pick: a card offered again starts from its pick, strangers left out', () => {
+  const pick = scopePick(['shell:pwd', 'shell:git'], ['shell:git', 'shell:rm']);
+  assert.equal(pick.state(), 'some');
+  assert.deepEqual(pick.picked(), ['shell:git']);
+  assert.equal(scopePick(['shell:pwd'], ['shell:pwd']).state(), 'all');
 });
 
 test('picked scopes read as a list', () => {

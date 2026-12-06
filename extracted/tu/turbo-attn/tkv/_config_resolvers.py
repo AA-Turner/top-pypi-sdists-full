@@ -64,12 +64,7 @@ class RemovedFlag(NamedTuple):
 
 #: Deleted ``TKV_*`` flags that are warned about and ignored instead of refused.
 #: An entry is kept for :data:`REMOVED_FLAG_KEEP_RELEASES` minor releases.
-REMOVED_TKV_FLAGS: dict[str, RemovedFlag] = {
-    "TKV_MTP_MAX_BLOCK_M": RemovedFlag(
-        "0.86.0",
-        "ignored; the split-K MTP block_m ceiling is the kernel's _MTP_BLOCK_M_HARD_MAX. Unset it.",
-    ),
-}
+REMOVED_TKV_FLAGS: dict[str, RemovedFlag] = {}
 
 REMOVED_FLAG_KEEP_RELEASES = 10
 

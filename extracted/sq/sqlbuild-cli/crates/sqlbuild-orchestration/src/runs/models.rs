@@ -46,6 +46,9 @@ pub struct SkippedVersion {
     pub reason_code: String,
     /// The reason as one plain sentence, such as `removes support_job from the group`.
     pub message: String,
+    /// The member job that passed over the version.
+    #[serde(default)]
+    pub job_key: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
@@ -514,6 +517,8 @@ pub struct PublishedJobs {
     pub settings: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
     /// Each job's selector and exclude tokens as written, where its snapshot recorded them.
     pub written: BTreeMap<String, (Vec<String>, Vec<String>)>,
+    /// Each job's and group's declaration file relative to the project, where its snapshot recorded it.
+    pub files: BTreeMap<String, String>,
 }
 
 /// The `sqb build` selectors one run of a job was narrowed with.
@@ -660,6 +665,9 @@ pub struct RunNodeRecord {
     #[serde(default)]
     pub action: Option<NodeAction>,
     pub error_code: Option<String>,
+    /// How many warning lines the node's finish holds: up to 20 warnings, then one line counting the rest. Read their text from the node's error read, which needs view.evidence.
+    #[serde(default)]
+    pub warning_count: i64,
     /// For a node that failed unstarted because a provider was missing secrets, its redacted message naming the provider, variables and places looked; never other error text.
     #[serde(default)]
     pub missing_secret: Option<String>,
@@ -684,6 +692,19 @@ pub struct RunNodeChanges {
     pub full: bool,
     /// Every run in a full answer; otherwise only the runs with changes.
     pub runs: Vec<RunNodesRecord>,
+}
+
+/// A run and the runs its page shows beside it (its group run, member runs, the run it reruns and its reruns), changed since a version.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct RunFamily {
+    /// The version this answer brings the page to: the newest storage ID of an event of any of these runs. Pass it as `since` on the next read.
+    pub version: i64,
+    /// Whether `runs` holds every run of the family: the answer to a read without `since`, or with one newer than `version`.
+    pub full: bool,
+    /// Every run of the family, newest first; a run the page holds that is not here is gone.
+    pub run_ids: Vec<Uuid>,
+    /// Newest first: every run in a full answer, otherwise each run whose version moved past `since`, and each group run or claimed run that has not ended, which change without moving it. A run waiting in the queue, or ended, changes only by its own events.
+    pub runs: Vec<RunRecord>,
 }
 
 /// Recall event metadata of a run. Payloads are left out: they can carry SQL, request settings and error text.
@@ -828,10 +849,39 @@ pub struct RunNodeFailure {
     pub path: Option<String>,
     /// Where a model failed, such as `staging`, `audit` or `post_hook`; null for other nodes or when not reported.
     pub phase: Option<String>,
+    /// What the node warned of while it ran, such as a capped cursor window. Only the node error reads, which need view.evidence, return them; absent when there are none or the run's history has been pruned.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
     /// The node in the run's UI page; null when the server has no origin.
     pub url: Option<String>,
     /// The node's output in the UI; null when the server has no origin.
     pub logs_url: Option<String>,
+}
+
+/// A node in one run of a location target, such as a group member's run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct RunNodeErrorKey {
+    pub run_id: Uuid,
+    pub node_key: String,
+}
+
+/// Up to 100 nodes whose errors to read, from any runs of the location target.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct RunNodeErrorsRequest {
+    pub nodes: Vec<RunNodeErrorKey>,
+}
+
+/// One node's error read: its failure, its refusal, or neither when the node is not in that run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct RunNodeErrorRead {
+    pub run_id: Uuid,
+    pub node_key: String,
+    /// Null when refused or when the node is not in that run.
+    pub error: Option<RunNodeFailure>,
+    /// Why the person may not read this node's error; null when they may.
+    pub refusal: Option<String>,
+    /// The audited decision behind a refusal; null when allowed.
+    pub decision_id: Option<Uuid>,
 }
 
 /// One root failure of a group run: a failed member job's failed node, and what was held back because of it.
@@ -845,6 +895,18 @@ pub struct GroupRootFailure {
     /// The first 20 nodes skipped because of it, or left unrun in its job, by key.
     pub blocked_nodes: Vec<String>,
     pub blocked_node_count: i64,
+}
+
+/// What held a run back, with its node counts: a group run's root failures, or a blocked member's.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RunRootCauses {
+    /// The first 20 root failures.
+    pub root_failures: Vec<GroupRootFailure>,
+    pub root_failure_count: i64,
+    pub failed_node_count: i64,
+    pub skipped_node_count: i64,
+    /// Skipped nodes whose cause another member job built; zero outside a group run.
+    pub upstream_skipped_node_count: i64,
 }
 
 /// An error-severity audit failure in one run: its name, the warehouse's SQLSTATE and redacted error text, or its failing rows.
@@ -950,6 +1012,45 @@ pub struct RunExecution {
     /// A job run's `exclude` as the run's snapshot recorded it, if the job has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub job_exclude: Option<String>,
+    /// Whether the server takes a node's warnings on `node_finished`. It travels in the execution response's `x-sqlbuild-accepts` header, never the body, which older workers refuse a new field in; an older server sends no header, so its workers leave warnings out.
+    #[serde(skip)]
+    pub accepts_node_warnings: bool,
+}
+
+impl RunExecution {
+    /// `change` as this run's server takes it: a node's warnings left out when the server never said it accepts them, so an older server still records the node's outcome.
+    #[must_use]
+    pub fn reportable(&self, change: RunChange) -> RunChange {
+        match change {
+            RunChange::NodeFinished { .. } if self.accepts_node_warnings => change,
+            RunChange::NodeFinished {
+                node_key,
+                outcome,
+                rows_affected,
+                table_rows,
+                no_change_reason,
+                error_code,
+                skipped_because_of,
+                error_message,
+                phase,
+                action,
+                warnings: _,
+            } => RunChange::NodeFinished {
+                node_key,
+                outcome,
+                rows_affected,
+                table_rows,
+                no_change_reason,
+                error_code,
+                skipped_because_of,
+                error_message,
+                phase,
+                action,
+                warnings: Vec::new(),
+            },
+            other => other,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -1051,6 +1152,13 @@ pub enum RunChange {
         /// What a clone or janitor run did to the node; builds send none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         action: Option<NodeAction>,
+        /// What the node warned of while it ran, such as a capped cursor window; redacted and bounded on the way in. A worker sends it only to a server whose execution says it accepts it.
+        #[serde(
+            default,
+            skip_serializing_if = "Vec::is_empty",
+            deserialize_with = "crate::runs::_helpers::lifecycle::error_text::node_warnings"
+        )]
+        warnings: Vec<String>,
     },
     /// Observational attached-check facts never expand the frozen execution selection.
     CheckStarted {
@@ -1153,6 +1261,32 @@ impl RunChange {
             Self::AuditFailuresIgnored { .. } => "run_audit_failures_ignored",
             Self::SinkDeliveries { .. } => SINK_DELIVERIES_EVENT,
         }
+    }
+
+    /// The change a stored fact's payload holds; none when the fact is gone, such as after its history was pruned.
+    pub(crate) fn stored(
+        payload: &serde_json::Value,
+    ) -> Result<Option<Self>, crate::store::errors::ControlError> {
+        if payload.is_null() {
+            return Ok(None);
+        }
+        serde_json::from_value::<RunChangeRequest>(payload["change"].clone())
+            .map(|request| Some(request.change))
+            .map_err(|error| crate::store::errors::ControlError::Invalid(error.to_string()))
+    }
+
+    /// The warnings a node's finishing fact reports; none for any other change.
+    pub(crate) fn node_warnings(&self) -> Vec<String> {
+        match self {
+            Self::NodeFinished { warnings, .. } => warnings.clone(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The failure and warnings a node's finishing fact reports; neither for any other change.
+    pub(crate) fn node_report(self) -> crate::runs::types::NodeReport {
+        let warnings: Vec<String> = self.node_warnings();
+        (self.node_failure(), warnings)
     }
 
     /// The error text and failure phase a node's finishing fact gives it: what its worker reported, or which lost worker it was building on and when the server last heard from that worker.
@@ -1699,6 +1833,8 @@ pub struct SelectionVocabulary {
     pub paths: Vec<VocabularyEntry>,
     /// `job:` names: the nodes each job or job group selects.
     pub jobs: Vec<VocabularyEntry>,
+    /// `jobpath:` folders below `orchestration/jobs`: the nodes the jobs declared below each select, at any depth.
+    pub job_paths: Vec<VocabularyEntry>,
     /// `source:` names, one node each.
     pub sources: Vec<VocabularyEntry>,
     /// `seed:` names, one node each.

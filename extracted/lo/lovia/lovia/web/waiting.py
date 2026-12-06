@@ -17,6 +17,11 @@ record: a person's message to the chat resumes it and joins it
 (:func:`resume_interrupted`), never a fresh run beside it. One cut off by a
 limit or a failure waits for that message (:func:`interrupted_by`); one cut
 off by a shutdown resumes when a page reconnects.
+
+Either way, a message kept for the chat while its run is stopped like this
+waits on that run's record (``queued``), not in the Session, where it would
+sit above the run's own turns: the run reads it when it starts again, and
+it goes with a run that is discarded instead.
 """
 
 from __future__ import annotations
@@ -26,20 +31,22 @@ import logging
 import time
 import uuid
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Iterable, cast
 
+from ..agent import Agent
 from ..approvals import Approval
-from ..checkpointer import RunSnapshot
+from ..checkpointer import CheckpointOptions, RunSnapshot
+from ..runner import Runner
 from ..runtime.loop import pending_tool_calls
 from ..runtime.resume import normalize_replayed_entries
-from ..session import STATE_META_KEY, TIMING_META_KEY
+from ..session import NOTICE_META_KEY, STATE_META_KEY, TIMING_META_KEY
 from ..steering import Injected, InjectedContent
 from ..transcript import InputEntry, ToolResultEntry, entry_from_dict
 from ..types import JsonObject
 from .api.serialization import drop_system_entries
 from .errors import WebError
 from .run_deps import RunTrigger, build_run_deps
-from .sse import RunFinishedData
+from .sse import RunFinishedData, run_error_data
 from .store import ChatMeta, RunRow
 
 if TYPE_CHECKING:
@@ -198,9 +205,9 @@ async def resume_waiting(
                 resumed=True,
             ),
         )
-        inbox = _queued(claimed)
-        if message is not None:
-            inbox.append(Injected(message, "user", uuid.uuid4().hex))
+        # After what was queued with the card: the run takes that off its
+        # record as it starts (``RunController._run``).
+        inbox = [] if message is None else [Injected(message, "user", uuid.uuid4().hex)]
         answers = {waiting.call_id: answer} if answer and waiting.call_id else {}
         ctrl = await deps.supervisor.start_resume(
             session_id=sid,
@@ -347,6 +354,10 @@ async def resume_interrupted(
         # checkpoint: what is queued for that card must not be bypassed.
         if await find_waiting(deps, sid) is not None:
             return None
+        # ...or resumed and cut off by a limit since: only a person's message
+        # lifts one (the caller's, a report's, waits with the run).
+        if origin != "user" and interrupted_by(current) in ("max_turns", "budget"):
+            return None
         return await deps.supervisor.start_resume(
             session_id=sid,
             agent=agent,
@@ -389,21 +400,13 @@ async def stop_waiting(deps: RouterDeps, waiting: Waiting) -> bool:
         for e in map(entry_from_dict, queued)
         if isinstance(e, InputEntry) and (e.origin is None or e.origin in KEPT_ORIGINS)
     ]
-    meta: JsonObject = {}
-    if snapshot.started_at is not None:
-        meta[TIMING_META_KEY] = {
-            "started_at": snapshot.started_at,
-            "finished_at": time.time(),
-        }
-    if snapshot.context_state:
-        meta[STATE_META_KEY] = snapshot.context_state
     try:
         if session is not None and entries:
             await session.append(
                 sid,
                 normalize_replayed_entries(entries),
                 run_id=snapshot.run_id,
-                meta=meta or None,
+                meta=_segment_meta(snapshot) or None,
             )
     except BaseException:
         # Nothing saved: the run waits on, as it was.
@@ -424,25 +427,121 @@ async def stop_waiting(deps: RouterDeps, waiting: Waiting) -> bool:
         # After the record says so: a follower woken here reads "cancelled".
         deps.supervisor.forget(sid)
     log.info("run stop requested: session=%s (a stop while it waited on approval)", sid)
+    meta = await store.get(sid)
+    if meta is not None and meta.parent_id:
+        # A task's commands end with its run, as when a live one ends.
+        try:
+            await deps.processes.stop_running(sid)
+        except Exception as exc:  # noqa: BLE001 — the stop itself has landed
+            log.warning("stopping %s's commands failed: %r", sid, exc)
     deps.emit(
         "run_finished",
         RunFinishedData(
             session_id=sid,
             run_id=waiting.record.id,
             status="cancelled",
-            error="cancelled",
+            error=run_error_data("cancelled", None, "cancelled"),
             source=waiting.record.source,
         ),
     )
     return True
 
 
-def _queued(waiting_for: JsonObject) -> list[Injected]:
-    """The messages a waiting run had not read yet, oldest first: back as the
-    mailbox held them. A record from before origins and tokens names neither;
-    such a message is shown as the user's, as it was then."""
+_LOST = "Interrupted: the server went down before this tool returned; its outcome is unknown."
+
+
+async def settle_leftovers(deps: RouterDeps) -> None:
+    """Settle the runs a dead process left behind. Call once at startup,
+    after ``sweep_stale_runs``.
+
+    * A run that completed but died before its Session append: its result is
+      saved into its chat, in any chat. Its checkpoint is the only copy, and
+      every later path that meets a completed checkpoint just drops it.
+    * A subagent task chat's unfinished run: folded into the chat as it
+      stands. It is nobody's to resume: the run that awaited it went with the
+      process, and its chat takes no message. A live process settles one as
+      it ends (the supervisor's ``finally``); this is for the ones a kill
+      left. The chat keeps what was done, and a follow-up from its parent
+      goes on from it.
+
+    An ordinary chat's unfinished run is left as it is: its person continues
+    it (a reconnect, or their next message).
+    """
+    store, session = deps.store, deps.session
+    if store.checkpointer is None:
+        return
+    for sid, run_id, task in await store.run_pointers():
+        try:
+            snapshot = await store.checkpointer.load(run_id)
+            if (
+                session is not None
+                and snapshot is not None
+                and snapshot.status == "completed"
+            ):
+                # The core's replay of a completed run saves it (once,
+                # whatever was saved) and drops the checkpoint. The agent
+                # only names the run; a replay calls no model.
+                record = await store.get_active_record_id(sid, run_id)
+                await Runner.run(
+                    Agent(name=snapshot.agent_name),
+                    "",
+                    session=session,
+                    session_id=sid,
+                    checkpoint=CheckpointOptions(
+                        checkpointer=store.checkpointer,
+                        run_id=run_id,
+                        delete_on_success=True,
+                    ),
+                )
+                # ``sweep_stale_runs`` called it interrupted.
+                await store.finish_run(record, status="completed")
+            elif not task and snapshot is not None:
+                continue
+            elif (
+                session is not None
+                and snapshot is not None
+                and snapshot.status in RESUMABLE
+            ):
+                entries = drop_system_entries(list(snapshot.entries))
+                entries += [
+                    ToolResultEntry(call_id=call.id, output=_LOST, is_error=True)
+                    for call in pending_tool_calls(entries)
+                ]
+                if entries:
+                    await session.append(
+                        sid,
+                        normalize_replayed_entries(entries),
+                        run_id=snapshot.run_id,
+                        meta=_segment_meta(snapshot) or None,
+                    )
+            if snapshot is not None:
+                await store.checkpointer.delete(run_id)
+            await store.clear_active_run_id(sid, expected=run_id)
+        except Exception:  # noqa: BLE001 — one chat's leftover must not stop startup
+            log.warning("settling chat %s's leftover run failed", sid, exc_info=True)
+
+
+def _segment_meta(snapshot: RunSnapshot) -> JsonObject:
+    """What a Session segment keeps of the run ``snapshot`` held, ended now."""
+    meta: JsonObject = {}
+    if snapshot.started_at is not None:
+        meta[TIMING_META_KEY] = {
+            "started_at": snapshot.started_at,
+            "finished_at": time.time(),
+        }
+    if snapshot.context_state:
+        meta[STATE_META_KEY] = snapshot.context_state
+    if snapshot.context_notices:
+        meta[NOTICE_META_KEY] = snapshot.context_notices
+    return meta
+
+
+def queued_messages(queued: Iterable[JsonObject]) -> list[Injected]:
+    """The messages that waited on a stopped run's record, oldest first: back
+    as a mailbox holds them. A record from before origins and tokens names
+    neither; such a message is shown as the user's, as it was then."""
     out: list[Injected] = []
-    for raw in cast("list[dict[str, Any]]", waiting_for.get("queued") or []):
+    for raw in cast("Iterable[dict[str, Any]]", queued):
         entry = cast(InputEntry, entry_from_dict(raw))
         token = raw.get("token") or uuid.uuid4().hex
         out.append(Injected(entry.content, entry.origin or "user", token))

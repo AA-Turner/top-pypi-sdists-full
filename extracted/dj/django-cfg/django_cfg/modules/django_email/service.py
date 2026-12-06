@@ -21,9 +21,16 @@ from typing import Any, Dict, List, Optional, Union
 
 from django.conf import settings
 from django.core.mail import EmailMessage, EmailMultiAlternatives, send_mail
-from django.template.loader import render_to_string
+from django.template.loader import render_to_string, select_template
 from django.utils.html import strip_tags
 
+from ...apps.system.mailer.services.delivery_log import (
+    _user_ids_for as _user_ids_for,
+    close_send as _close_send,
+    dedup_key_for as dedup_key_for,
+    open_send as _open_send,
+    record_send as _record_send,
+)
 from ...core.backends.mail_privacy import REDACTED_SUBJECT
 from ...core.backends.mailers import default_backend_path, default_mailer_config
 from ...core.site import Site, site_for
@@ -85,215 +92,6 @@ def text_direction(locale: Optional[str]) -> str:
     return _impl(locale)
 
 
-def dedup_key_for(key: str, recipient: str, locale: str = "") -> str:
-    """The letter's identity: event + channel + recipient.
-
-    ``@rules/communications-and-notifications.md:88-95`` requires deduplication by
-    logical event + channel + recipient + template version. Channel is implicit
-    here (this module is email and nothing else), and ``locale`` stands in for
-    template version: the same event re-rendered in another language is a
-    different letter, not a duplicate of the first.
-
-    Address is normalised, because ``A@x.test`` and ``a@x.test`` are one inbox and
-    a key that distinguishes them would let the same letter through twice.
-    """
-    return f"{key or 'adhoc'}:{(recipient or '').strip().lower()}:{locale or ''}"[:200]
-
-
-def _open_send(
-    key: str,
-    recipients: List[str],
-    subject: str,
-    locale: str,
-) -> List[int]:
-    """Record the intent to send, **before** the attempt. Returns the row ids.
-
-    This is the half that did not exist. Every row was created after the transport
-    returned, so a worker that died mid-send lost the letter *and* the evidence
-    that it had ever been attempted — measured on production: 112 rows, `queued`
-    = 0, because nothing ever wrote that state.
-
-    Returns ids rather than objects so the resolving update is one query and does
-    not depend on the rows still matching a filter — by then the transport has run
-    and their status is exactly what is being changed.
-
-    Best-effort, like the rest of the log: an empty list means "no intent
-    recorded", and the caller must still send. Refusing to mail because a
-    diagnostic write failed would turn a logging outage into an outage.
-
-    **The ``try`` alone does not deliver that promise, and this was measured.**
-    Running without the migration applied, the failing INSERT left the caller's
-    transaction broken, so the `except` returned `[]` as designed and then every
-    later query raised `TransactionManagementError` — the send died anyway. A
-    caller sending mail inside `atomic` (any view, any RQ job) is the normal case,
-    not the exotic one. The savepoint below is what makes "best-effort" true:
-    the log write rolls back by itself and the caller's transaction survives.
-    """
-    try:
-        from django.db import transaction
-
-        from django_cfg.apps.system.mailer.models import EmailLog
-
-        addresses = [a for a in (recipients or []) if a]
-        if not addresses:
-            return []
-
-        with transaction.atomic():
-            user_ids = _user_ids_for(addresses)
-            rows = EmailLog.objects.bulk_create(
-                [
-                    EmailLog(
-                        key=key or "",
-                        recipient=address,
-                        subject=(subject or "")[:255],
-                        locale=locale or "",
-                        status=EmailLog.Status.QUEUED,
-                        error="",
-                        user_id=user_ids.get(address.strip().lower()),
-                        dedup_key=dedup_key_for(key, address, locale),
-                    )
-                    for address in addresses
-                ]
-            )
-        return [row.pk for row in rows if row.pk is not None]
-    except Exception as e:
-        logger.debug(f"Email intent not recorded: {e}")
-        return []
-
-
-def _close_send(row_ids: List[int], status: str, error: str) -> None:
-    """Resolve intent rows to their outcome.
-
-    Falls back to nothing when ``row_ids`` is empty: that means ``_open_send``
-    failed, and inventing rows here would report a send whose intent was never
-    recorded — the reverse of the bug being fixed.
-
-    ``sent_at`` is stamped only on success. A failed row keeps it NULL, so the
-    field answers "did the transport ever accept this" and not "when did we last
-    touch the row".
-    """
-    if not row_ids:
-        return
-    try:
-        from django.db import transaction
-        from django.utils import timezone
-
-        from django_cfg.apps.system.mailer.models import EmailLog
-
-        sent = status == EmailLog.Status.SENT
-        # Savepointed for the reason given in `_open_send`: a diagnostic write
-        # must not be able to break the transaction it happens to run inside.
-        with transaction.atomic():
-            EmailLog.objects.filter(pk__in=row_ids).update(
-                status=status,
-                error=(error or "")[:2000],
-                sent_at=timezone.now() if sent else None,
-            )
-    except Exception as e:
-        logger.debug(f"Email outcome not recorded: {e}")
-
-
-def _record_send(
-    key: str,
-    recipients: List[str],
-    subject: str,
-    locale: str,
-    status: str,
-    error: str,
-) -> None:
-    """Write one ``EmailLog`` row per recipient.
-
-    Kept for callers that only learn the outcome — a send they did not open an
-    intent for. Prefer ``_open_send``/``_close_send``: this function cannot record
-    a send that died before returning, which is the case the pair exists for.
-
-    Best-effort by design: the log is diagnostic, and losing a row must never
-    lose the mail. It also runs in the sending thread, so a database error here
-    would otherwise surface as an unrelated "background email task failed".
-
-    Nothing is written when the mailer app is absent — a project can install
-    django-cfg without it, and a send should not depend on the log's existence.
-    """
-    try:
-        from django.db import transaction
-        from django.utils import timezone
-
-        from django_cfg.apps.system.mailer.models import EmailLog
-
-        user_ids = _user_ids_for(recipients or [])
-        stamp = timezone.now() if status == EmailLog.Status.SENT else None
-        # Savepointed: this had the same latent defect as `_open_send`, and it has
-        # been in place since the log was written — a `try` around a write inside
-        # someone else's `atomic` protects the logger, not the caller.
-        with transaction.atomic():
-            EmailLog.objects.bulk_create(
-                [
-                    EmailLog(
-                        key=key or "",
-                        recipient=address,
-                        subject=(subject or "")[:255],
-                        locale=locale or "",
-                        status=status,
-                        error=error or "",
-                        user_id=user_ids.get(address.strip().lower()),
-                        # Same key shape as the intent path. A row that carried
-                        # none would be invisible to any duplicate check, which is
-                        # worse than a duplicate: a letter nobody appears to send.
-                        dedup_key=dedup_key_for(key, address, locale),
-                        sent_at=stamp,
-                    )
-                    for address in recipients or []
-                ]
-            )
-    except Exception as e:
-        logger.debug(f"Email log skipped: {e}")
-
-
-def _user_ids_for(recipients) -> dict:
-    """Map each recipient address to a user id, where one exists.
-
-    **Why this function had to be written at all.** ``EmailLog.user_id`` has been
-    declared, indexed and documented since the initial migration, and **nothing
-    ever wrote it** — measured on cmdop production: 112 rows, *all* of them
-    ``user_id = NULL``. So every consumer that answers "what mail did this person
-    get" returned nothing, and looked exactly like a person who had received no
-    mail. Declaring a column, indexing it, and documenting it is not the same as
-    having a writer.
-
-    One query for the whole batch, not one per address: this runs on the send
-    path. Matching is case-insensitive because a user types their address however
-    they like at signup while a caller may pass it from a template or a form —
-    built as OR-ed ``email__iexact`` terms, since **there is no ``__iin`` lookup
-    in Django**. That mistake is worth naming: written as ``email__iin`` it raises
-    ``FieldError``, which the ``except`` below would have swallowed into an empty
-    mapping — leaving ``user_id`` NULL forever and looking exactly like the bug
-    this function exists to fix.
-
-    Returns an empty mapping rather than raising if the user model cannot be
-    reached — the log is diagnostic and losing a row must never lose the mail.
-    """
-    addresses = [a.strip().lower() for a in recipients if a]
-    if not addresses:
-        return {}
-    try:
-        from django.contrib.auth import get_user_model
-        from django.db.models import Q
-
-        criteria = Q()
-        for address in set(addresses):
-            criteria |= Q(email__iexact=address)
-
-        rows = (
-            get_user_model()
-            ._default_manager.filter(criteria)
-            .values_list("email", "pk")
-        )
-        return {email.strip().lower(): pk for email, pk in rows}
-    except Exception as e:  # pragma: no cover - defensive on the send path
-        logger.debug(f"Email log user lookup skipped: {e}")
-        return {}
-
-
 def _notify_telegram_on_email_error(error_msg: str, context: dict = None):
     """Send telegram notification about email sending error."""
     try:
@@ -307,35 +105,14 @@ def _notify_telegram_on_email_error(error_msg: str, context: dict = None):
 
 
 # Live sending threads, so a caller that is about to exit can wait for them.
-_SEND_THREADS: List[threading.Thread] = []
-_SEND_THREADS_LOCK = threading.Lock()
+_SEND_THREADS: set[threading.Thread] = set()
+_SEND_COMPLETED = threading.Condition()
 
 
 def wait_for_sends(timeout: float = 30.0) -> bool:
-    """Block until queued sends finish. True if all completed.
-
-    Sending happens on daemon threads, which Python kills at interpreter exit —
-    fine for a web process that keeps running, fatal for a management command
-    that returns immediately. Anything short-lived must call this, or it reports
-    success for a letter that never left.
-    """
-    with _SEND_THREADS_LOCK:
-        threads = [t for t in _SEND_THREADS if t.is_alive()]
-    deadline = None
-    for thread in threads:
-        if deadline is None:
-            import time as _time
-
-            deadline = _time.monotonic() + timeout
-        import time as _time
-
-        remaining = deadline - _time.monotonic()
-        if remaining <= 0:
-            break
-        thread.join(remaining)
-    with _SEND_THREADS_LOCK:
-        _SEND_THREADS[:] = [t for t in _SEND_THREADS if t.is_alive()]
-        return not _SEND_THREADS
+    """Wait for registered email attempts to finish within the time budget."""
+    with _SEND_COMPLETED:
+        return _SEND_COMPLETED.wait_for(lambda: not _SEND_THREADS, timeout)
 
 
 class DjangoEmailService(BaseCfgModule):
@@ -401,22 +178,21 @@ class DjangoEmailService(BaseCfgModule):
                     'function': func.__name__ if hasattr(func, '__name__') else 'unknown',
                 })
             finally:
-                # Drop itself from the registry. Only `wait_for_sends` pruned the
-                # list, and a long-running server never calls it, so the list grew
-                # by one Thread per email sent for the life of the process.
-                current = threading.current_thread()
-                with _SEND_THREADS_LOCK:
-                    try:
-                        _SEND_THREADS.remove(current)
-                    except ValueError:
-                        pass
+                with _SEND_COMPLETED:
+                    _SEND_THREADS.discard(threading.current_thread())
+                    _SEND_COMPLETED.notify_all()
 
         thread = threading.Thread(target=_wrapper, daemon=True, name="django-cfg-email")
-        # Registered before start, so a thread that finishes immediately cannot
-        # try to remove itself before it is in the list.
-        with _SEND_THREADS_LOCK:
-            _SEND_THREADS.append(thread)
-        thread.start()
+        # A waiter must see the attempt even while the OS thread is starting.
+        with _SEND_COMPLETED:
+            _SEND_THREADS.add(thread)
+        try:
+            thread.start()
+        except Exception:
+            with _SEND_COMPLETED:
+                _SEND_THREADS.discard(thread)
+                _SEND_COMPLETED.notify_all()
+            raise
 
     def _handle_email_sending(self, email_func, *args, fail_silently=False, **kwargs):
         """
@@ -740,11 +516,13 @@ class DjangoEmailService(BaseCfgModule):
         text_only: bool = False,
         site: SiteArg = None,
         sensitive_subject: bool = False,
+        fallback_template_name: Optional[str] = None,
     ) -> bool:
         """
         Send an email using a Django template in background thread (non-blocking).
 
         Args:
+            fallback_template_name: Final template pair when the primary HTML is missing.
             subject: Email subject
             template_name: Template name (without .html extension)
             context: Template context variables
@@ -771,10 +549,15 @@ class DjangoEmailService(BaseCfgModule):
         if locale:
             context.setdefault("locale", locale)
 
-        # Render HTML template
-        html_message = render_to_string(
-            self._template_candidates(template_name, "html", locale), context
-        )
+        html_candidates = self._template_candidates(template_name, "html", locale)
+        text_candidates = self._template_candidates(template_name, "txt", locale)
+        if fallback_template_name:
+            html_candidates.append(f"{fallback_template_name}.html")
+        template = select_template(html_candidates)
+        html_message = template.render(context)
+        # A project with an HTML-only override gets its own words in plain text.
+        if fallback_template_name and template.origin.template_name == f"{fallback_template_name}.html":
+            text_candidates.append(f"{fallback_template_name}.txt")
 
         # Try to render plain text template. The locale-specific .txt is
         # optional even when a locale-specific .html exists — a translator who
@@ -785,11 +568,7 @@ class DjangoEmailService(BaseCfgModule):
             # browser but shown raw in a text/plain part, which is the only
             # part a text_only letter has; the HTML fallback below already
             # unescapes, so only this branch was wrong.
-            text_message = unescape(
-                render_to_string(
-                    self._template_candidates(template_name, "txt", locale), context
-                )
-            )
+            text_message = unescape(render_to_string(text_candidates, context))
         except Exception:
             text_message = html_to_text(html_message)
 

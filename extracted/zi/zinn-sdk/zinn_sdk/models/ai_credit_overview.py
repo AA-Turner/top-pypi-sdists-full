@@ -6,12 +6,15 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
     from ..models.ai_credit_history_line import AiCreditHistoryLine
     from ..models.ai_credit_pack import AiCreditPack
     from ..models.ai_credit_settings import AiCreditSettings
     from ..models.ai_credit_spend import AiCreditSpend
     from ..models.ai_credit_state import AiCreditState
+    from ..models.ai_own_key_plan import AiOwnKeyPlan
     from ..models.ai_provider_funding import AiProviderFunding
 
 
@@ -35,6 +38,11 @@ class AiCreditOverview:
             the balance, so a screen cannot render a funding claim from one moment beside a balance from another.
         spends (list[AiCreditSpend]): Everything this credit buys — the metered surfaces derived from the engine's own
             meter, the credit-only spends that write no usage row, and the fixed-price AI products.
+        own_key_plan (AiOwnKeyPlan | Unset): The own-AI-key fee for this account (ANS-240, owner answers A099 + A240):
+            one plan per account, USD 10 a month or USD 100 a year, covering every AI feature run on the customer's own key.
+            While `in_force` is false nobody's own key is refused. An account on its 30 days' notice carries
+            `required_from`; once `own_key_allowed` is false, a call the own key would pay for pauses with `422
+            AI_OWN_KEY_PLAN` and nothing is charged.
     """
 
     state: AiCreditState
@@ -43,6 +51,7 @@ class AiCreditOverview:
     history: list[AiCreditHistoryLine]
     funding_routes: list[AiProviderFunding]
     spends: list[AiCreditSpend]
+    own_key_plan: AiOwnKeyPlan | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -70,6 +79,10 @@ class AiCreditOverview:
             spends_item = spends_item_data.to_dict()
             spends.append(spends_item)
 
+        own_key_plan: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.own_key_plan, Unset):
+            own_key_plan = self.own_key_plan.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -82,6 +95,8 @@ class AiCreditOverview:
                 "spends": spends,
             }
         )
+        if own_key_plan is not UNSET:
+            field_dict["own_key_plan"] = own_key_plan
 
         return field_dict
 
@@ -92,6 +107,7 @@ class AiCreditOverview:
         from ..models.ai_credit_settings import AiCreditSettings  # noqa: PLC0415
         from ..models.ai_credit_spend import AiCreditSpend  # noqa: PLC0415
         from ..models.ai_credit_state import AiCreditState  # noqa: PLC0415
+        from ..models.ai_own_key_plan import AiOwnKeyPlan  # noqa: PLC0415
         from ..models.ai_provider_funding import AiProviderFunding  # noqa: PLC0415
 
         d = dict(src_dict)
@@ -127,6 +143,13 @@ class AiCreditOverview:
 
             spends.append(spends_item)
 
+        _own_key_plan = d.pop("own_key_plan", UNSET)
+        own_key_plan: AiOwnKeyPlan | Unset
+        if isinstance(_own_key_plan, Unset):
+            own_key_plan = UNSET
+        else:
+            own_key_plan = AiOwnKeyPlan.from_dict(_own_key_plan)
+
         ai_credit_overview = cls(
             state=state,
             packs=packs,
@@ -134,6 +157,7 @@ class AiCreditOverview:
             history=history,
             funding_routes=funding_routes,
             spends=spends,
+            own_key_plan=own_key_plan,
         )
 
         ai_credit_overview.additional_properties = d

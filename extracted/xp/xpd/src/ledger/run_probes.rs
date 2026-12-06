@@ -227,8 +227,7 @@ fn round_ms(ms: f64) -> f64 {
     (ms * 100.0).round() / 100.0
 }
 
-/// Times a recorded workload (`--bench` command or `--adapter` spec) inside `folder`. An
-/// adapter gives the timing of each workload, and the total is the sum of them.
+/// Times a recorded `--bench` workload inside `folder`.
 pub(super) fn measure_workload_in(
     folder: &Path,
     source: WorkloadSource,
@@ -241,28 +240,9 @@ pub(super) fn measure_workload_in(
             workloads: BTreeMap::new(),
         }),
         WorkloadSource::Adapter => {
-            let measured = crate::optimize::runtime::measure_timings(command, folder)?;
-            let workloads: BTreeMap<String, Timing> = (measured.iter())
-                .map(|workload| {
-                    let timing = Timing {
-                        median_ms: round_ms(workload.median_ms),
-                        p95_ms: workload.p95_ms.map(round_ms),
-                        min_ms: round_ms(workload.min_ms),
-                        max_ms: round_ms(workload.max_ms),
-                        runs: workload.runs,
-                    };
-                    (workload.name.clone(), timing)
-                })
-                .collect();
-            let sum = |field: fn(&Timing) -> f64| round_ms(workloads.values().map(field).sum());
-            let total = Timing {
-                median_ms: sum(|t| t.median_ms),
-                p95_ms: (workloads.values().map(|t| t.p95_ms).sum::<Option<f64>>()).map(round_ms),
-                min_ms: sum(|t| t.min_ms),
-                max_ms: sum(|t| t.max_ms),
-                runs: workloads.values().map(|t| t.runs).min().unwrap_or(1),
-            };
-            Ok(BenchTiming { total, workloads })
+            anyhow::bail!(
+                "performance adapters were removed with `xpd optimize`; pass `--bench` instead"
+            )
         }
     }
 }
@@ -274,31 +254,34 @@ fn measure_bench_in(folder: &Path, command: &str, runs: usize) -> Result<Timing>
         passed,
         "benchmark `{command}` failed during warmup:\n{printed}"
     );
-    let mut samples = Vec::with_capacity(runs);
+    let mut ordered_samples = Vec::with_capacity(runs);
     for run in 1..=runs {
         let started = Instant::now();
         let (passed, printed) = shell_check_passes_in(folder, command);
-        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+        let elapsed_ms = round_ms(started.elapsed().as_secs_f64() * 1000.0);
         ensure!(
             passed,
             "benchmark `{command}` failed on run {run}/{runs}:\n{printed}"
         );
-        samples.push(elapsed_ms);
+        ordered_samples.push(elapsed_ms);
     }
-    samples.sort_by(f64::total_cmp);
-    let mid = samples.len() / 2;
-    let median = if samples.len() % 2 == 1 {
-        samples[mid]
+    let mut sorted = ordered_samples.clone();
+    sorted.sort_by(f64::total_cmp);
+    let mid = sorted.len() / 2;
+    let median = if sorted.len() % 2 == 1 {
+        sorted[mid]
     } else {
-        f64::midpoint(samples[mid - 1], samples[mid])
+        f64::midpoint(sorted[mid - 1], sorted[mid])
     };
-    let p95_idx = ((samples.len() - 1) * 95).div_ceil(100);
+    let p95_idx = ((sorted.len() - 1) * 95).div_ceil(100);
     Ok(Timing {
         median_ms: round_ms(median),
-        p95_ms: Some(round_ms(samples[p95_idx])),
-        min_ms: round_ms(samples[0]),
-        max_ms: round_ms(*samples.last().expect("runs is at least 1")),
+        p95_ms: Some(round_ms(sorted[p95_idx])),
+        min_ms: round_ms(sorted[0]),
+        max_ms: round_ms(*sorted.last().expect("runs is at least 1")),
         runs,
+        samples_ms: Some(ordered_samples),
+        unit: Some("ms".to_owned()),
     })
 }
 

@@ -177,6 +177,15 @@ TOOLS = {
     'skills': ('read', "How this company does each kind of job, written by the owner: with no `skill`, the list of skills, each with its "
                           "description; with a `skill` (its name), that skill's SKILL.md whole. Read-only.",
                   _S({'skill': _STR}), ('GET', '/api/tasks/1')),
+    # ...AND ONE ADDED OR CHANGED ON HIS PRESS (the owner, 2026-12-04: asked for a routine running a skill kept in his own Claude, the agent was
+    # walled from the skills folder and handed him a file to import - it had no road): read as an import is (skillshare.pack), one card
+    'add_skill': ('propose', "Add a skill to the owner's skills in Taskuary, or change one he has: one card in his chat showing its SKILL.md whole, "
+                             "his to edit, and its other files by name; his press saves exactly that. `file`: a SKILL.md, a skill's folder or a "
+                             ".zip you may read; or `text`: the SKILL.md whole. `skill`: the name of his skill it changes - none adds a new one. "
+                             "A routine that uses it can carry it instead (propose kind routine, `skill` its path): one card saves both.",
+                  _S({'file': _STR, 'text': _STR, 'skill': {**_STR, 'description': 'his skill this changes; none: a new one'},
+                      'why': {'type': 'string', 'description': 'your note to him, shown on the card over its words'}}),
+                  ('POST', '/api/agent/propose')),
     # ...and his routines, read as they are saved (the owner, 2026-11-26): what one does, when, with what - and the skill it uses, by name
     'routines': ('read', "The owner's routines, reports and dashboards as they are saved: with no `routine`, the list - each with when it runs "
                          "and the skill it uses; with a `routine` (its title or number), that one whole: its goal, when it runs, whether it is "
@@ -337,7 +346,10 @@ ANNOTATIONS = {'read': {'readOnlyHint': True, 'openWorldHint': False}, 'reach': 
 # ...AND THE ONE CARD TOOL (the owner, 2026-12-03: "Never hide things.. All cards should work the same.."): its letter is a card raised by
 # `propose`, held at that call until his press, as every session's is - never a mark in its answer, filed once the turn was over. Nothing goes
 # before his press, and what it may put on a card is what its token may already reach (guard.STRANGER_DOORS): a reply, an email
-STRANGER_TOOLS = ('remind', 'check_back', 'propose')
+# ...AND WHAT IT IS TOLD IT HAS (agents.md: show, ask_owner, end_turn - the owner, 2026-12-05, "Add all three"; his live app: a stranger's Codex
+# chat ended "Taskuary's show and end_turn controls were unavailable"): ask_owner and end_turn write only Taskuary's own store, and show hands
+# him only a file of this task's own folders (own_roots) - nothing leaves the computer; sends, posts, the shell and the browser stay off
+STRANGER_TOOLS = ('remind', 'check_back', 'propose', 'show', 'ask_owner', 'end_turn')
 STRANGER_CLIS = ('claude',)                 # the CLIs a stranger's session is wired on (stranger_args)
 
 
@@ -387,19 +399,19 @@ CORE = ('show', 'propose', 'ask_owner', 'end_turn', 'find_tools')      # ...end_
 # ...what each other tool does, in a few words - its manual is its own description and fields (usage)
 ROSTER = {
     'search_messages': 'his saved mail and chats', 'read_mailbox': 'his live mailbox, any dates', 'read_message': 'one saved message whole', 'read_attachment': "a mail's file or link",
-    'my_task': "this task's brief and to-dos", 'search_tasks': 'his tasks, mail, chats, pull requests', 'past_work': 'Hub notes, past tasks, repositories',
-    'person': 'who someone is, what he has had with them', 'past_figures': "a vendor's or person's figures over a year",
+    'my_task': "this task's brief and to-dos", 'search_tasks': 'his tasks, mail, chats, PRs', 'past_work': 'Hub notes, past tasks, repositories',
+    'person': 'who someone is, his history with them', 'past_figures': "a vendor's or person's figures over a year",
     'search_knowledge': 'his knowledge base', 'owner_memory': 'what he said, what was learned',
-    'remember': 'keep a fact he tells you', 'calendar': 'his meetings', 'list_systems': 'his connected systems, their operations',
+    'remember': 'keep a fact he tells you', 'calendar': 'his meetings', 'list_systems': 'his connected systems and operations',
     'guide': "Taskuary's how-tos", 'web_search': 'the web', 'run_system': 'read one of his connected systems', 'draw_image': 'draw a picture',
     'tick': 'tick a to-do', 'todos': 'change the to-do list', 'set_level': 'its level', 'skills': "his company's skills",
     'routines': 'his routines, reports and dashboards', 'check_back': 'be woken on this task later', 'remind': 'set his reminder',
-    'new_task': 'a separate job as its own task', 'ask_stronger': 'ask a stronger model one question', 'note_peers': 'a note to another coding agent',
-    'add_to_task': 'a note and files on another task', 'note_lead': 'hand the Advisor something you noticed', 'use_repo': "pick this task's git checkout",
-    'find_repos': 'git checkouts you may use', 'withdraw_draft': 'take back a card not sent',
+    'new_task': 'a separate job as a task', 'ask_stronger': 'ask a stronger model', 'note_peers': 'a note to another coding agent',
+    'add_to_task': 'notes and files to another task', 'note_lead': 'hand the Advisor something you noticed', 'use_repo': "pick this task's git checkout",
+    'find_repos': 'git checkouts you may use', 'withdraw_draft': 'take back an unsent card',
     'browser': 'a browser on his screen - open, read, fill, click, upload', 'hand_over': "his step on the browser's page - a sign-in, a code, a payment",
-    'sign_form': 'fill and sign a PDF form', 'answer_invite': 'answer a meeting invite, as a card', 'set_up_meeting': 'set up a meeting, as a card',
-    'share': 'share a report or dashboard, as a card'}
+    'sign_form': 'fill and sign a PDF form', 'answer_invite': 'answer an invite, as a card', 'set_up_meeting': 'set up a meeting, as a card',
+    'share': 'share a report or dashboard, as a card', 'add_skill': 'add or change his skill, as a card'}
 # ...AND WHAT find_tools NAMES IS LISTED FROM THEN ON, ON ITS TASK: Codex 0.170 and Claude Code 2.1 list a server's tools again on its
 # notifications/tools/list_changed (server.mcp_rpc sends it with find_tools' answer), and Codex adds the new ones to that turn's very next
 # request, after what went before, so the cached prefix stays. A found tool is called by its own name - no wrapper, nothing read again
@@ -1091,8 +1103,15 @@ def _many(store, tid: int, name: str, args: dict, doors: dict) -> str:
     if len(items) > 500: raise ValueError(f'{len(items)} items is past what one card holds (500) - split them, or narrow the list')
     key, top = bulkcard.new_key(), (store._one('SELECT MAX(ReviewId) AS m FROM review') or {}).get('m') or 0
     said_top = (store._one('SELECT MAX(CommentId) AS m FROM comment WHERE TaskId=?', (int(tid),)) or {}).get('m') or 0
-    refused, went, held, mine, says, roads = [], [], [], [], [], []
-    for i, it in enumerate(items):
+    refused, went, held, mine, says, roads, tags = [], [], [], [], [], [], {}
+    # ...AN ACT WHOSE PRESS NEEDS ITS AGENT AFTER IT IS ITS OWN CARD (cardqueue.needs_agent; the owner's written OK, 2026-12-04): the acts that
+    # finish on the card are filed first - they are the set - and each one his press hands on is filed after them, its own card queued behind
+    from . import cardqueue, proposals
+    def act(a):
+        try: return proposals.post_of(a) if str(a.get('kind') or '').strip().lower() == 'post' else a
+        except ValueError: return {}
+    order = sorted(range(len(items)), key=lambda i: cardqueue.needs_agent(store, act({**base, **items[i]})))
+    for i, it in [(i, items[i]) for i in order]:
         # ...each named as the agent gave it: a post's network by its name ("x: ..."), never "item 2" of a list it never wrote
         tag = str(it["network"]) if base.get('kind') == 'post' and it.get('network') else f'item {i + 1}'
         try: out = _call(store, tid, name, {**base, **it}, doors)
@@ -1110,7 +1129,7 @@ def _many(store, tid: int, name: str, args: dict, doors: dict) -> str:
         # ...the card EACH item filed, by its own answer - never every card raised on the task meanwhile: a reply drafted for a mail that came
         # in as the items were filed, or the agent's own call beside this one, joined the card and went with its one press
         if isinstance(got, dict) and isinstance(rid := got.get('review_id', got.get('review')), int):
-            mine.append(rid)
+            mine.append(rid); tags[rid] = tag
         # ...and what the files on each say (read_back), once a block: several mails with the same deck answered with no read-back at all
         if isinstance(got, dict) and got.get('files_say'): says.append(got['files_say'])
         # ...and HOW EACH ONE'S PRESS GOES, as one card's does (card_roads; walk 35, D9: a set's X tab, not connected, was never said to go up through
@@ -1140,19 +1159,30 @@ def _many(store, tid: int, name: str, args: dict, doors: dict) -> str:
     # ...ONE CALL IS ONE CARD (the owner, 2026-11-26: what the agent raised together stands together - and two calls are never tabs of one card):
     # its rows share a Batch. Many of the SAME act is the list card, one press doing them all; DIFFERENT acts - posts for different networks,
     # each with its own picture - are that one card with a tab each, each pressed by itself (cardqueue.is_set, the one answer)
+    # ...only the acts that finish on the card share it; each the agent carries on after his press stands alone, in the order filed
+    alone = [r for r in mine if cardqueue.needs_agent(store, cardqueue._p(store.get_review(r) or {}))]
+    mine = [r for r in mine if r not in alone]
     if len(mine) > 1: store._exec(f"UPDATE review SET Batch=? WHERE ReviewId IN ({','.join('?' * len(mine))})", (key, *mine))
-    from . import cardqueue
     bulk = len(mine) > 1 and not cardqueue.is_set(bulkcard.rows(store, key))
-    n = len(stand)
+    n = len(stand) - len(alone)
     card = ('They stand as ONE card: the owner does them all with one press; you hear the whole run once.' if bulk
             else f'ONE card stands of the {k} items given: each wrote that same card, and its words are those of the last item - versions of one '
-                 'thing for him to pick from go in `versions`.' if n == 1 and (k := len(items) - len(refused)) > 1
-            else 'It stands as one card; the rest were refused.' if n == 1
+                 'thing for him to pick from go in `versions`.' if n == 1 and (k := len(items) - len(refused) - len(alone)) > 1
+            else 'It stands as one card; the rest were refused.' if n == 1 and refused
+            else 'It stands as one card.' if n == 1
             else f'They stand as one card with a tab each, {n} of them: the owner sees and presses each, in any order; no press on one tab wakes you; once every tab is settled - posted, failed or dismissed - you are woken once, if one failed or you gave after_press.')
+    if alone:
+        own = ', then '.join(tags[r] for r in alone)
+        card = ((f"{', '.join(tags[r] for r in mine)}: {card} " if n else '')
+                + f"{own}: {'its' if len(alone) == 1 else 'each'} press needs you to carry on after it (through the browser), so "
+                + ('it stands as its own card' if len(alone) == 1 else f'each stands as its own card, in this order: {own}')
+                + (', queued behind that one' if n else '') + ' - each shown once the card before it is settled; its press hands that one to you.')
+        n += len(alone)
     shown = ((f"{len(went)} of {len(items)} sent at once - a routine's email to what its owner saved into it goes without a press."
               + (f" Not sent: {'; '.join(held)}." if held else '') + (f" The {n} unsent stand for the owner's Send{' as ONE card' if bulk else ', one at a time'}." if n else '')) if went
              else card if n else 'Nothing was filed, so no card stands - fix what each item was refused for and call it again.')
-    return _j({'ok': n > 0 or bool(went), **({'on_the_card': n} if n else {}), **({'batch': key} if len(mine) > 1 else {}), **({'sent': len(went)} if went else {}),
+    return _j({'ok': n > 0 or bool(went), **({'on_the_card': n} if n else {}), **({'batch': key} if len(mine) > 1 else {}),
+               **({'own_cards': [tags[r] for r in alone]} if alone else {}), **({'sent': len(went)} if went else {}),
                **({'refused': refused} if refused else {}), 'shown': shown, **({'files_say': '\n\n'.join(dict.fromkeys(says))} if says else {}),
                **({'cards_stand_as': roads} if roads and n else {})})
 
@@ -1496,7 +1526,7 @@ def _call(store, tid: int, name: str, args: dict, doors: dict, skip=()) -> str:
         drawn = a.get('elements') is not None or a.get('type') is not None
         if not a.get('files') and not drawn: raise ValueError('give `files` (full paths of pictures or pages you made) or a view (`type` and its contents)')
         # ...the files first: the chat reads a view's spec from its mark to the end of the answer (viewSpec.specIn)
-        said = [show_files(store, tid, a['files'])] if a.get('files') else []
+        said = [show_files(store, tid, a['files'], roots=doors['own_roots'](tid) if 'own_roots' in doors else None)] if a.get('files') else []
         # ...and the files stand whatever the view: one refused beside them took the pictures down with it. Its why goes ahead of their rows,
         # which the chat reads to their last "]" (viewSpec.filesOf)
         try: view = viewspec.shown(a) if drawn else ''
@@ -1606,6 +1636,12 @@ def _call(store, tid: int, name: str, args: dict, doors: dict, skip=()) -> str:
         was = verdicts.unsent(store, tid)
         return _j(replaced(store, doors, tid, was, doors['meeting'](tid, calwrite.from_people({k: v for k, v in a.items() if k != 'replaces'}, store, tid)), a.get('replaces'), 'the invite takes its place'))
     if name == 'share': return _j(doors['share'](tid, a))
+    if name == 'add_skill':
+        from .proposals import ADDS
+        if not str(a.get('file') or a.get('text') or '').strip(): raise ValueError(wrong(name, 'neither `file` nor `text` was given - no card was raised', a, 'file', 'text'))
+        p = {'action': 'add_skill', ADDS: skill_pack(store, tid, a.get('file') or '', a.get('text') or '', str(a.get('skill') or '')),
+             **({'why': str(a['why'])} if a.get('why') else {})}
+        return _j(doors['propose'](tid, p))
     if name == 'propose': return _versioned(store, tid, a, doors)
     raise ValueError(no_tool(name))
 
@@ -1705,7 +1741,7 @@ def _review(store, tid: int, a: dict, doors: dict) -> str:
         return _j(idle(doors['propose_land'](tid, how, str(a.get('why') or ''))))
     rest = {x: v for x, v in a.items() if x not in ('replaces', 'kind')}
     if k == 'git': rest = git_act(store, tid, a)
-    if k == 'routine': rest = routine_act(store, a)
+    if k == 'routine': rest = routine_act(store, a, tid)
     # ...ITS WORDS ONCE (the visual check, 2026-12-01: a DELETE's SQL stood as `text` and as `query` - in the box, as a row and in the head): words
     # that only repeat a field the act runs are not a field of their own, where its words are not `text` itself
     if k == 'system':
@@ -1750,12 +1786,48 @@ def git_act(store, tid: int, a: dict) -> dict:
 # A ROUTINE IS NAMED BY ONE FIELD, AND ONE CALL MAKES OR CHANGES IT (walk 26: five calls to change one routine - "save_routine" with its name,
 # "change_routine" refused for `routine`, a `title` that renamed it): one he has by that title or number is changed, a new title is a new one
 ROUTINE = ('prompt', 'script', 'reads', 'flow', 'skill', 'browser', 'daily_at', 'cron', 'every_minutes', 'goal', 'done_when', 'rename', 'why')
-def routine_act(store, a: dict) -> dict:
-    from . import workflows
+def routine_act(store, a: dict, tid=None) -> dict:
+    from . import skills, workflows
     name, keep = str(a.get('routine') or '').strip(), {x: a[x] for x in ROUTINE if a.get(x) not in (None, '')}
+    # ...ITS SKILL, WHERE IT IS NOT YET HIS, RIDES ON ITS CARD (proposals.ADDS): `skill` the path of a SKILL.md, a skill's folder or a .zip
+    if (uses := str(keep.get('skill') or '').strip()) and skills.read(uses.lstrip('/')) is None and tid is not None and skill_at(store, tid, uses):
+        from .proposals import ADDS
+        keep[ADDS] = skill_pack(store, tid, uses); keep['skill'] = keep[ADDS]['slug']
     if a.get('text') not in (None, '') and 'prompt' not in keep: keep['prompt'] = a['text']       # ...its instructions are the card's words
     if not name or workflows.named_setup(store, name): return {'action': 'change_routine', **({'routine': name} if name else {}), **keep}
     return {'action': 'save_routine', 'title': name, **keep, **({'why': str(a['goal'])} if a.get('goal') and not a.get('why') else {})}
+
+
+# A SKILL AN AGENT BRINGS IS READ AS AN IMPORT IS (skillshare.pack): from where it may read (the read gate's own judge - never Taskuary's data or
+# a sign-in place, and what This computer keeps out, kept out), a SKILL.md, a skill's folder whole or a .zip - or its SKILL.md given as words
+def skill_at(store, tid, raw):
+    "The file or folder `raw` names that task `tid`'s agent may read - a bare name read against its work folder - or None."
+    from pathlib import Path
+    from . import outputs, readgate
+    try:
+        q = Path(str(raw or '').strip().strip('"\'')).expanduser()
+        p = (q if q.is_absolute() else outputs.work_folder(int(tid)) / q).resolve()
+        if not str(raw or '').strip() or not p.exists() or any(readgate.judge(store, tid, [str(p)])): return None
+        return p
+    except (OSError, ValueError): return None
+
+
+def skill_pack(store, tid, raw: str = '', text: str = '', into: str = '') -> dict:
+    "skillshare.pack of the skill `raw` names (or `text`, its SKILL.md) - a ValueError saying why it is none, and the way on."
+    from . import skillshare
+    files = [(skillshare.skills.FILE, str(text).encode('utf-8'))] if str(text or '').strip() else None
+    if files is None:
+        if (p := skill_at(store, tid, raw)) is None:
+            raise ValueError(refusal(f'{echo(raw)!r} is no file or folder this task may read - no card was raised',
+                                     "give the full path of the skill's SKILL.md, its folder or a .zip, or its SKILL.md whole in `text`"))
+        if p.is_dir():
+            got = [f for f in sorted(p.rglob('*')) if f.is_file() and not f.is_symlink()][:skillshare.MAX_FILES + 1]
+            files = [(f.relative_to(p).as_posix(), f.read_bytes()) for f in got if f.stat().st_size <= skillshare.MAX_FILE] or [('', b'')]
+        else: files = [(p.name, p.read_bytes())]
+    try: return skillshare.pack(files, into)
+    except skillshare.Refused as e:
+        raise ValueError(refusal(f'{e} - no card was raised', 'fix what it says and call again; a skill is a SKILL.md with `name` and `description` '
+                                 'in its frontmatter and how the job is done under it')) from e
 
 
 # A FIELD THE CARD DOES NOT USE IS SAID SO IN ITS ANSWER (the design audit, 2026-11-27: `subject` rode on almost every reply, `title` on others -
@@ -1810,13 +1882,21 @@ def _folder_row(store, tid: int, p, title: str = '') -> dict | None:
                       for k in kids if not k.name.startswith('.')]}
 
 
-def show_files(store, tid: int, paths, refused: list = None) -> str:
-    "show's `files`: each copied onto task `tid` and drawn in its chat; ValueError when none could be, saying why for each - to him in `refused`."
+def own_roots(tid: int) -> list:
+    "The task's own folders - its outputs and a stranger's work folder: all a stranger's session may show him."
+    from . import origin, outputs
+    return [outputs.folder(int(tid)).resolve(), origin.stranger_path(int(tid)).resolve()]
+
+
+def show_files(store, tid: int, paths, refused: list = None, roots: list = None) -> str:
+    """show's `files`: each copied onto task `tid` and drawn in its chat; ValueError when none could be, saying why for each - to him in `refused`.
+    `roots` keeps them to those folders, and no folder is listed (a stranger's session: own_roots)."""
     from pathlib import Path
     from . import outputs, session_artifacts
     from .general import file_name
     if isinstance(paths, str): paths = [paths]
-    roots, rows, why, reads, ok = _show_roots(), [], [], [], []
+    kept, roots = roots is not None, roots or _show_roots()
+    rows, why, reads, ok = [], [], [], []
     for raw in list(paths or [])[:12]:
         # ...EACH FILE MAY CARRY ITS OWN TITLE (walk 26, 2026-11-27: a call per file, to title each, made three artifacts of one hand-over)
         raw, title = (raw.get('path') or '', ' '.join(str(raw.get('title') or '').split())[:120]) if isinstance(raw, dict) else (raw, '')
@@ -1830,7 +1910,7 @@ def show_files(store, tid: int, paths, refused: list = None) -> str:
         n = file_name(raw)
         # ...A FOLDER IS THE LIST OF ITS FILES (an agent saved two scripts in a folder of his and could only say so in words): one row, listed
         # where it is under his home or a folder the task worked in (localpaths.roots), each file opened on his computer by the chat's path door
-        if p is not None and p.is_dir() and (row := _folder_row(store, tid, p, title)):
+        if not kept and p is not None and p.is_dir() and (row := _folder_row(store, tid, p, title)):
             rows.append(row); reads.extend(Path(f['path']) for f in row['files'] if not f['folder']); continue
         if p is None or not any(p.is_relative_to(r) for r in roots):
             why.append((n, 'outside')); continue
@@ -2284,7 +2364,7 @@ def card_argv(cli: str, task_id, argv: list) -> list:
             return [*out, '--mcp-config', stranger_config(task_id), '--strict-mcp-config', '--allowedTools', ','.join(f'mcp__{SERVER}__{t}' for t in STRANGER_TOOLS)]
         return [*argv, '-c', f'mcp_servers.{SERVER}.url="{url(task_id)}"', '-c', 'mcp_servers.%s.env_http_headers={"X-Taskuary-Token"="%s"}' % (SERVER, guard.AGENT_ENV),
                 '-c', f'mcp_servers.{SERVER}.tool_timeout_sec={HELD_FOR}', '-c', f'mcp_servers.{SERVER}.default_tools_approval_mode="approve"']
-    except Exception as e: logger.warning(f'the card tool was not wired into task {task_id}: {e}'); return list(argv)
+    except Exception as e: raise unwired(cli, e) from e
 
 
 def codex_args(task_id) -> list:
@@ -2332,5 +2412,11 @@ def session_args(store, cli: str, task_id, argv: list = ()) -> list:
             deny = [] if hooks.carries_gate(argv) else sendfilter.claude_denied(store)
             return out + (['--disallowedTools', ','.join(deny)] if deny and '--disallowedTools' not in argv else [])
         if cli == 'codex': return ([] if any(f'mcp_servers.{SERVER}.' in str(x) for x in argv) else codex_args(task_id)) + sendfilter.codex_args(store)
-    except Exception as e: logger.warning(f'agent tools not wired into the {cli} session: {e}')
+    except Exception as e: raise unwired(cli, e) from e
     return []
+
+
+def unwired(cli: str, e) -> RuntimeError:
+    """A session of a CLI we wire that would start without our server: it is told its tools (agents.md) and would end its turn saying they
+    were not there (his live app, 0.4.7.1) - so it does not start, and the owner reads why where it would have, with the way on."""
+    return RuntimeError(f"Taskuary's tools could not be added to this {cli} session ({e}) - try again, or reconnect the AI under Connections")

@@ -24,7 +24,7 @@ import time
 import uuid
 import weakref
 from collections.abc import AsyncIterator
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from .. import events
@@ -39,7 +39,7 @@ from ..runner import Runner
 from ..runtime.checkpoint import CheckpointWriter
 from ..runtime.loop import pending_tool_calls
 from ..runtime.resume import normalize_replayed_entries
-from ..session import STATE_META_KEY, TIMING_META_KEY
+from ..session import NOTICE_META_KEY, STATE_META_KEY, TIMING_META_KEY
 from ..steering import Injected, InjectedContent, Mailbox
 from ..transcript import (
     AssistantTextEntry,
@@ -74,6 +74,7 @@ from .sse import (
     SessionAppendedData,
     SessionData,
     LegFrame,
+    run_error_data,
     LegTiming,
     MCPUnavailable,
     SnapshotData,
@@ -90,7 +91,13 @@ from ..workspace.workspace import LocalWorkspace, WorkspaceSessionBinding
 from .run_deps import RUN_CLIENT, RUN_PROJECT, RUN_SERVER
 from .store import RunRow, grant_context
 from .subagents import as_fork, is_fork_run
-from .waiting import CHATS_OWN, find_interrupted, find_waiting, model_of_run
+from .waiting import (
+    CHATS_OWN,
+    find_interrupted,
+    find_waiting,
+    model_of_run,
+    queued_messages,
+)
 from .workspaces import ChatBinding
 
 if TYPE_CHECKING:
@@ -157,7 +164,8 @@ def agent_grant_context(name: str, agent: "Agent[Any]") -> str:
 # What started the run this task serves: "user" | "schedule:<id>" |
 # "subagent:<session>" (a child task run; "subagent:<session>:fork" a
 # fork's) | "subagent-report:<task>" (the
-# clientless run that delivers a report) | "spawn:<session>" (a chat that
+# clientless run that delivers a report) | "subagent-message:<task>" (one
+# that delivers a running task's message) | "spawn:<session>" (a chat that
 # session's agent started). Set at the top of every supervised
 # task, so every log line emitted inside that task's context — core RunLoop
 # lines included, since ``create_task`` copies the context — can be
@@ -419,6 +427,9 @@ class RunController:
         # times its messages from it.
         self.history_runs: Runs = []
         self.completed_mirror: list[TranscriptEntry] = []
+        # The leg's compactions, as its finished segment would stow them: a
+        # stop saves them with what the mirror shows.
+        self._compactions: list[events.CompactionNotice] = []
         # The leg the mirror shows — trails ``run_id`` across an auto-chain hop
         # until the next leg resets the mirror; None before the first leg.
         self._mirror_run_id: str | None = None
@@ -720,6 +731,7 @@ class RunController:
             self._write_frozen(
                 run_id if entries else None,
                 entries,
+                list(self._compactions),
                 notices,
                 time.time(),
                 self.run_id,
@@ -772,12 +784,13 @@ class RunController:
         self,
         run_id: str | None,
         entries: list[TranscriptEntry],
+        compactions: list[events.CompactionNotice],
         notices: list[TranscriptEntry],
         stopped_at: float,
         pointer: str | None,
     ) -> None:
         if run_id is not None:
-            await self._write_seen(run_id, entries, stopped_at, pointer)
+            await self._write_seen(run_id, entries, compactions, stopped_at, pointer)
         if notices:
             assert self.deps.session is not None  # freeze() checked
             try:
@@ -798,12 +811,13 @@ class RunController:
     ) -> None:
         # Shielded: a caller giving up on this write must not cancel that one.
         await asyncio.shield(prior)
-        await self._write_frozen(None, [], notices, time.time(), None)
+        await self._write_frozen(None, [], [], notices, time.time(), None)
 
     async def _write_seen(
         self,
         run_id: str,
         entries: list[TranscriptEntry],
+        compactions: list[events.CompactionNotice],
         stopped_at: float,
         pointer: str | None,
     ) -> None:
@@ -834,6 +848,13 @@ class RunController:
                 # in this chat seeds from the latest segment, and without it
                 # would estimate uncalibrated and re-derive every decision.
                 meta[STATE_META_KEY] = snapshot.context_state
+            # Its compaction cards, each where it happened, as a finished
+            # run's segment has them: what the checkpoint has (earlier legs'
+            # too), then the ones this leg made since it was written.
+            saved = list(snapshot.context_notices) if snapshot is not None else []
+            saved += [d for n in compactions if (d := asdict(n)) not in saved]
+            if saved:
+                meta[NOTICE_META_KEY] = saved
             await session.append(
                 self.session_id, entries, run_id=run_id, meta=meta or None
             )
@@ -877,6 +898,8 @@ class RunController:
             ),
         ) or (isinstance(ev, events.ContextCompacting) and ev.active):
             self.in_flight_buffer.append(ev)
+        if isinstance(ev, events.ContextCompacted):
+            self._compactions.append(ev.notice)
         if isinstance(ev, events.UserMessageInjected):
             self.current_turn_entries.append(
                 InputEntry(role="user", content=ev.content, origin=ev.origin)
@@ -1018,7 +1041,7 @@ class RunController:
         # break the run itself.
         record_id = self.record_id
         try:
-            await store.start_run(
+            waited = await store.start_run(
                 RunRow(
                     id=record_id,
                     session_id=sid,
@@ -1031,6 +1054,15 @@ class RunController:
                     usage=None,
                 )
             )
+            # What waited with the run while it was stopped (on a card, or
+            # cut off) is read first: it arrived before whatever resumed the
+            # run, or was injected since. (No await: nothing slips between.)
+            if waited:
+                later = self.mailbox.drain()
+                for item in [*queued_messages(waited), *later]:
+                    self.mailbox.push(
+                        item.content, origin=item.origin, token=item.token
+                    )
         except Exception as exc:  # pragma: no cover - defensive
             log.warning("run record insert failed for %s: %s", sid, exc)
         log.info("run started: session=%s agent=%s", sid, self.agent_name)
@@ -1063,6 +1095,7 @@ class RunController:
                 segments = await session.segments(sid) if session is not None else []
                 self.history_runs = segments_runs(segments)
                 self.completed_mirror = list(seed)
+                self._compactions = []
                 self._mirror_run_id = self.run_id
                 self.current_turn_entries = []
                 self.in_flight_buffer = []
@@ -1239,10 +1272,11 @@ class RunController:
                 # The card no longer has a deadline: it waits for its answer.
                 card = {**approval_data(self._suspended), "expires_at": None}
                 waiting_for = {"kind": "approval", "request": cast(JsonObject, card)}
-            elif exc.call is not None:
+            elif exc.call is not None and not (self.is_task and exc.question is None):
                 # An ask_human question (the exception carries its text: it is
                 # answered with POST /api/chat/answer), or another tool that
-                # put its answer off (a message resumes it).
+                # put its answer off (a message resumes it). Not that one in a
+                # task's chat, which takes no message: it ends there, below.
                 request: JsonObject = {
                     "id": exc.call.id,
                     "name": exc.call.name,
@@ -1282,8 +1316,25 @@ class RunController:
             #     durable copy survives a reload (no resume, hence no double-count).
             #   * transient interrupt / graceful shutdown -> keep the checkpoint so
             #     a reconnect can resume it; the Session is left untouched.
+            #   * the same in a subagent's task chat -> as a failure: nobody
+            #     continues a run there (the chat takes no message, and the run
+            #     that awaited it has its outcome), so a checkpoint would only
+            #     hold the chat against its parent's follow-up. Only a run
+            #     waiting on a card (an approval, a question) keeps one there.
             #   * success -> the loop already persisted + cleared; nothing to do.
             rid = self.run_id
+            settled = (
+                self.is_task
+                and not succeeded
+                and waiting_for is None
+                and not self._user_cancelled
+            )
+            if (
+                settled
+                and self.final_exception is not None
+                and not self.cancel.is_cancelled  # a shutdown is no failure
+            ):
+                failed_terminally = True
             # A leg that didn't complete published no RunCompleted, so its
             # spend lives only in the checkpoint head — fold it in before the
             # snapshot is (possibly) deleted below. Best effort, like the rest
@@ -1300,12 +1351,12 @@ class RunController:
             if (
                 store.checkpointer is not None
                 and rid
-                and (self._user_cancelled or failed_terminally)
+                and (self._user_cancelled or failed_terminally or settled)
             ):
                 # A user stop froze at cancel time; a failure freezes now. Either
                 # way the write lands before the checkpoint goes, so the run is
                 # never in neither place. ``_discard_partial``: being deleted.
-                if failed_terminally and not self._discard_partial:
+                if (failed_terminally or settled) and not self._discard_partial:
                     self.freeze()
                 if self._frozen is not None:
                     await self._frozen
@@ -1322,7 +1373,7 @@ class RunController:
                 # back in the mailbox. Recorded before the run leaves the
                 # registry, so no start can slip in while the chat looks idle.
                 # This is the record's one write: a report queued for it from
-                # here on goes straight to the row (queue_for_waiting).
+                # here on goes straight to the row (queue_for_run).
                 waiting_for["queued"] = [
                     _queued_entry(item) for item in self.mailbox.drain()
                 ]
@@ -1344,9 +1395,7 @@ class RunController:
                     # (No await between the last drain and the eviction below.)
                     while late := self.mailbox.drain():
                         for item in late:
-                            await store.queue_for_waiting(
-                                record_id, _queued_entry(item)
-                            )
+                            await store.queue_for_run(record_id, _queued_entry(item))
                 except Exception as exc:  # pragma: no cover - defensive
                     log.warning("run record write failed for %s: %s", sid, exc)
                 self.supervisor._kept[sid] = Kept(
@@ -1428,19 +1477,48 @@ class RunController:
                     session_id=sid,
                     run_id=record_id,
                     status=status,
-                    error=error,
+                    error=run_error_data(error, error_code, status),
                     source=self.source,
                 ),
             )
-            if unread:
+            shut_down = self.supervisor._closing or (
+                self.cancel.is_cancelled and not self._user_cancelled
+            )
+            if unread and not shut_down:
                 self.supervisor._redeliver_later(sid, unread)
+            elif status == "interrupted" and not settled:
+                # A shutdown delivers nothing again, and left the run to be
+                # resumed: what it had not read waits on its record, now
+                # that the record reads "interrupted" (queue_for_run).
+                for item in unread:
+                    try:
+                        await store.queue_for_run(record_id, _queued_entry(item))
+                    except Exception as exc:  # pragma: no cover - defensive
+                        log.warning("run record write failed for %s: %s", sid, exc)
+            if (
+                self.is_task
+                and status != "waiting"
+                and not self.supervisor._closing
+                and not self._discard_partial
+            ):
+                # A task's background commands end with its run, however it
+                # ended: nobody is left to read their exit. Not when it only
+                # paused on a card (it goes on), nor when the session is about
+                # to close anyway (shutdown, the chat's deletion). Before this
+                # run's task ends, so the task's report follows the stop.
+                try:
+                    await deps.processes.stop_running(sid)
+                except Exception as exc:  # noqa: BLE001 — the report still goes
+                    log.warning("stopping %s's commands failed: %r", sid, exc)
 
     def _unread(self) -> list[Injected]:
         """Take what this run leaves unread that goes again, once its record
         is written (:func:`~lovia.web.notify.redeliver`): a report or an exit
         notice. A person's or a schedule's message is dropped, as on a stop
         of a waiting run: no guardrail saw it, and the page shows it unsent.
-        Nothing goes on a shutdown, nor out of a chat being deleted.
+        On a shutdown nothing is delivered again: it waits with a run left
+        resumable, and is dropped otherwise (the caller's call). Nothing
+        goes out of a chat being deleted.
 
         Only what goes is taken out: a task's mailbox is its parent's
         ``send_to_subagent`` channel too (``ChildSpec.mailbox``), and the
@@ -1449,12 +1527,9 @@ class RunController:
         from .waiting import KEPT_ORIGINS
 
         unread = self.mailbox.pending()
-        shutdown = self.supervisor._closing or (
-            self.cancel.is_cancelled and not self._user_cancelled
-        )
         kept = (
             []
-            if shutdown or self._discard_partial
+            if self._discard_partial
             else [
                 i
                 for i in unread
@@ -1556,7 +1631,28 @@ class RunSupervisor:
         self._registered: dict[str, asyncio.Event] = {}
         # Deliveries of what ended runs left unread; shutdown closes the path.
         self._redelivering: set[asyncio.Task[None]] = set()
+        # Tasks that report a run's end to another chat (a subagent's, to its
+        # parent): shutdown waits for them, so the report is kept.
+        self._reporting: set[asyncio.Task[Any]] = set()
         self._closing = False
+        self._closed = asyncio.Event()  # set with _closing, for who sleeps
+
+    @property
+    def closing(self) -> bool:
+        """Whether :meth:`shutdown` has begun: no run starts or resumes."""
+        return self._closing
+
+    async def closing_within(self, seconds: float) -> bool:
+        """Sleep ``seconds``, or until :meth:`shutdown` begins: whether it has."""
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(self._closed.wait(), timeout=seconds)
+        return self._closing
+
+    def reports(self, task: asyncio.Task[Any]) -> None:
+        """``task`` reports a run's end to another chat once that run is over:
+        :meth:`shutdown` waits for it."""
+        self._reporting.add(task)
+        task.add_done_callback(self._reporting.discard)
 
     @property
     def max_background_runs(self) -> int:
@@ -1801,6 +1897,15 @@ class RunSupervisor:
             # autostart begins the task right below.)
             ctrl.hub.close()
             raise
+        if self._closing and self._controllers.get(session_id) is ctrl:
+            # Shutdown began during that write and saw a controller with no
+            # task to stop: beginning it now would run past the shutdown.
+            self._controllers.pop(session_id, None)
+            ctrl.hub.close()
+            await self.deps.store.clear_active_run_id(
+                session_id, expected=ctrl.record_id
+            )
+            self._check_slot(session_id)
         ctrl._first_ckpt = ckpt
         ctrl.run_id = ckpt.resolved_run_id if ckpt is not None else None
         if autostart:
@@ -1831,8 +1936,9 @@ class RunSupervisor:
 
         A run suspended on a card resumes with that card's answer in
         ``answers`` (by call id: the resumed run asks again, see
-        ``RunController._answers``) and the messages it had not read yet,
-        plus any new one, in ``inbox`` — read at its next turn.
+        ``RunController._answers``). ``inbox`` holds what the resumed run
+        reads at its next turn, after the messages that waited with it on
+        its record (the task takes those as it starts).
         ``fresh_allowance``: a person's message asked for the resume, so its
         turn and budget limits count from here."""
         # One start at a time per chat: binding the workspace may switch
@@ -1979,7 +2085,15 @@ class RunSupervisor:
         return lock
 
     def _check_slot(self, session_id: str, *, cap: bool = True) -> None:
-        """Refuse a second run for one session, and (``cap``) one over the limit."""
+        """Refuse a second run for one session, (``cap``) one over the limit,
+        and any once the server is stopping."""
+        if self._closing:
+            raise WebError(
+                503,
+                "shutting_down",
+                "the server is stopping",
+                hint="send it again once the server is back",
+            )
         if session_id in self._controllers:
             raise WebError(
                 409, "run_active", "a run is already active for this session"
@@ -2096,6 +2210,7 @@ class RunSupervisor:
 
         # Before the snapshot below: a delivery would start a run past it.
         self._closing = True
+        self._closed.set()
         for task in list(self._redelivering):
             task.cancel()
         await asyncio.gather(*list(self._redelivering), return_exceptions=True)
@@ -2121,6 +2236,10 @@ class RunSupervisor:
             if kept.is_task and (waiting := await find_waiting(self.deps, sid)):
                 with contextlib.suppress(Exception):
                     await stop_waiting(self.deps, waiting)
+        # The runs are down: what reports them (a task's end, to the chat
+        # that spawned it) writes its report before the store closes.
+        if self._reporting:
+            await asyncio.wait(list(self._reporting), timeout=grace)
 
 
 # --------------------------------------------------------------------------- #

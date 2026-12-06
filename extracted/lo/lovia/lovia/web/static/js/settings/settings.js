@@ -1,24 +1,35 @@
 // settings.js — the Settings dialog: a left-rail shell in a wide dialog, its
 // tabs in three groups. Yours: General (this browser's preferences in
 // localStorage — language, Enter behavior, notifications, sound),
-// Appearance (appearance.js) and Memory (memory.js; when an agent has it).
-// The server's, shared by everyone on it, shown only when it reports
+// Appearance (appearance-pane-view.js) and Memory (memory.js; when an agent
+// has it). The server's, shared by everyone on it, shown only when it reports
 // features.settings: Models, Assistant, Skills, MCP, Web search, Voice input
-// (config.json through model-config.js, assistant-config.js, mcp-config.js,
-// voice-settings.js). Then About.
-import { segmented, showDialog } from '../ui/ui.js';
+// (config.json through config.js, assistant-pane-view.js,
+// mcp-config.js, voice-pane-view.js). Then About. Drawn with Preact; what it
+// decides is settings-model.js's.
+import { render } from '../../vendor/preact.js';
+import { useLayoutEffect, useRef, useState } from '../../vendor/preact-hooks.js';
+import { showDialog } from '../ui/dialog.js';
 import { t, languages, langPref, setLangPref } from '../core/i18n.js';
 import { toast } from '../ui/toast.js';
 import { store } from '../core/store.js';
-import { icon } from '../ui/icons.js';
+import { glyph } from '../ui/glyph.js';
 import { api } from '../core/api.js';
-import { buildAboutPane, buildSearchPane, buildSkillsPane, cfg, loadConfig } from './model-config.js';
+import { Segmented, Select, SettingsGroup, SettingsRow, Switch, message } from '../ui/form-view.js';
+import { html } from '../ui/preact-html.js';
+import { TabStrip } from '../ui/tab-strip.js';
+import { cfg, loadConfig } from './config.js';
+import { saveQueue } from './save-queue.js';
+import { buildAboutPane } from './about-pane-view.js';
+import { buildSearchPane } from './search-pane-view.js';
+import { buildSkillsPane } from './skills-pane-view.js';
 import { buildModelsPane } from './models-pane-view.js';
-import { buildAssistantPane } from './assistant-config.js';
+import { buildAssistantPane } from './assistant-pane-view.js';
 import { mcpPane } from './mcp-config.js';
-import { buildVoicePane } from './voice-settings.js';
+import { buildVoicePane } from './voice-pane-view.js';
 import { hasMemory, memoryPane } from './memory.js';
-import { buildAppearancePane, initAppearance } from './appearance.js';
+import { buildAppearancePane, initAppearance } from './appearance-pane-view.js';
+import { enterHint, proxyPick, startTab, tabGroups, tabLabel } from './settings-model.js';
 
 const NOTIF_KEY = 'lovia-notify';
 const SOUND_KEY = 'lovia-sound';
@@ -46,7 +57,7 @@ export function notificationsEnabled() {
 
 // ---- Completion sound -----------------------------------------------------
 /** @returns {boolean} Whether the completion sound is enabled (off by default). */
-export function soundEnabled() {
+function soundEnabled() {
   return localStorage.getItem(SOUND_KEY) === '1';
 }
 
@@ -80,201 +91,273 @@ export function playCompletionSound() {
   } catch { /* audio blocked/unavailable — stay silent */ }
 }
 
-// ---- Rows and groups ------------------------------------------------------
-
-/**
- * A settings row: label (with an optional hint under it) and its control. A
- * radio group sits in a plain row — a wrapping <label> would forward every
- * click on the row to its first radio.
- * @param {string} labelText
- * @param {HTMLElement} control
- * @param {string} [hint]
- */
-function field(labelText, control, hint) {
-  const group = control.getAttribute('role') === 'radiogroup';
-  const row = document.createElement(group ? 'div' : 'label');
-  row.className = 'lv-settings-row';
-  const text = document.createElement('span');
-  text.className = 'lv-settings-text';
-  const span = document.createElement('span');
-  span.className = 'lv-settings-label';
-  span.textContent = labelText;
-  text.append(span);
-  if (hint) {
-    const sub = document.createElement('span');
-    sub.className = 'lv-settings-hint';
-    sub.textContent = hint;
-    text.append(sub);
-  }
-  if (group) control.setAttribute('aria-label', labelText);
-  row.append(text, control);
-  return row;
-}
-
-/** Rows that belong together, on one card. @param {(HTMLElement | null)[]} rows */
-export function settingsGroup(...rows) {
-  const card = document.createElement('div');
-  card.className = 'lv-settings-group';
-  card.append(...rows.filter((r) => r !== null));
-  return card;
-}
-
-function select(options, value) {
-  const el = document.createElement('select');
-  el.className = 'lv-dialog-input lv-settings-select';
-  for (const [val, label] of options) {
-    const opt = document.createElement('option');
-    opt.value = val;
-    opt.textContent = label;
-    el.appendChild(opt);
-  }
-  el.value = value;
-  return el;
-}
-
-/**
- * An on/off switch (the schedules list's). `onChange` gets the new state, and
- * `set` to put it back when the change didn't take.
- * @param {boolean} checked
- * @param {(on: boolean, set: (on: boolean) => void) => void} onChange
- */
-function toggle(checked, onChange) {
-  const sw = document.createElement('button');
-  sw.type = 'button';
-  sw.className = 'lv-switch';
-  sw.setAttribute('role', 'switch');
-  const set = (on) => sw.setAttribute('aria-checked', String(on));
-  set(checked);
-  const knob = document.createElement('span');
-  knob.className = 'lv-switch-knob';
-  sw.append(knob);
-  sw.addEventListener('click', () => {
-    const on = sw.getAttribute('aria-checked') !== 'true';
-    set(on);
-    onChange(on, set);
-  });
-  return sw;
-}
-
 // ---- General pane ---------------------------------------------------------
 
-function buildGeneralPane() {
-  const panel = document.createElement('div');
-  panel.className = 'lv-settings-panel';
+function GeneralPane() {
+  const [enter, setEnter] = useState(() => (enterToSend() ? 'send' : 'newline'));
+  const [notify, setNotify] = useState(notificationsEnabled);
+  const [sound, setSound] = useState(soundEnabled);
 
-  // Language — applies on reload. 'auto' is the deployment's default_lang,
-  // else the browser's.
-  const lang = select([['auto', t('settings.langAuto')], ...languages()], langPref());
-  lang.addEventListener('change', () => {
-    setLangPref(lang.value);
-    location.reload();
-  });
-  const langRow = field(t('settings.language'), lang, t('settings.reloadNote'));
-  langRow.dataset.part = 'language';
-
-  // Enter behavior — read live by the composer, so no reload needed. The
-  // hint spells out the other key of the pair.
-  const enterHint = (v) => t(v === 'send' ? 'settings.enterSendHint' : 'settings.enterNewlineHint');
-  const enterNow = enterToSend() ? 'send' : 'newline';
-  const enter = segmented(
-    [
-      ['send', t('settings.enterSend')],
-      ['newline', t('settings.enterNewline')],
-    ],
-    enterNow,
-    (v) => {
-      localStorage.setItem(ENTER_KEY, v === 'send' ? '1' : '0');
-      enterRow.querySelector('.lv-settings-hint').textContent = enterHint(v);
-    },
-  );
-  const enterRow = field(t('settings.enterBehavior'), enter, enterHint(enterNow));
-
-  // Desktop notifications for finished background runs.
-  let notifRow = null;
-  if (typeof Notification !== 'undefined') {
-    const notif = toggle(notificationsEnabled(), async (on, set) => {
-      if (!on) {
-        localStorage.setItem(NOTIF_KEY, '0');
-        return;
-      }
-      const perm = await Notification.requestPermission();
-      if (perm === 'granted') {
-        localStorage.setItem(NOTIF_KEY, '1');
-      } else {
-        set(false);
-        toast(t('settings.notifDenied'), { type: 'error' });
-      }
-    });
-    notifRow = field(t('settings.notifications'), notif, t('settings.notificationsHint'));
-  }
-
-  // Completion sound — play a preview when switched on so it's not a mystery.
-  const sound = toggle(soundEnabled(), (on) => {
-    localStorage.setItem(SOUND_KEY, on ? '1' : '0');
-    if (on) playCompletionSound();
-  });
-
-  panel.append(
-    settingsGroup(langRow, enterRow),
-    settingsGroup(notifRow, field(t('settings.sound'), sound, t('settings.soundHint'))),
-  );
-  // The server's System proxy: config.json, so only where Settings edits it.
-  if (store.canConfigure) panel.appendChild(proxyField());
-  return panel;
-}
-
-/** Settings → General's server rows — System proxy, Keep awake: saved as picked. */
-function proxyField() {
-  const wrap = settingsGroup();
-  const draw = () => {
-    const c = cfg();
-    if (!c) return;
-    const on = c.proxy.trust_env ?? c.proxy.launch;
-    const ctl = segmented(
-      [
-        ['on', t('cfg.proxyOn')],
-        ['off', t('cfg.proxyOff')],
-      ],
-      on ? 'on' : 'off',
-      async (val) => {
-        try {
-          await api.setProxy({ trust_env: val === 'on' });
-          await loadConfig();
-        } catch (err) {
-          toast(String(err.message || err), { type: 'error' });
-          await loadConfig().catch(() => {});
-          draw(); // back to what is saved
-        }
-      },
-    );
-    if (!c.writable) {
-      for (const radio of ctl.querySelectorAll('input')) radio.disabled = true;
+  const flipNotify = async (/** @type {boolean} */ on) => {
+    setNotify(on);
+    if (!on) {
+      localStorage.setItem(NOTIF_KEY, '0');
+      return;
     }
-    wrap.replaceChildren(field(t('cfg.proxy'), ctl, t('settings.proxyHint')));
-    // Keep awake, first: only where the server's machine can be kept from
-    // sleeping.
-    if (c.keep_awake?.supported) {
-      const sw = toggle(c.keep_awake.on, async (on, set) => {
-        try {
-          await api.setKeepAwake({ on });
-        } catch (err) {
-          toast(String(err.message || err), { type: 'error' });
-          set(!on);
-          return;
-        }
-        await loadConfig().catch(() => {}); // saved either way
-
-      });
-      if (!c.writable) sw.disabled = true;
-      wrap.prepend(field(t('settings.keepAwake'), sw, t('settings.keepAwakeHint')));
+    const perm = await Notification.requestPermission();
+    if (perm === 'granted') {
+      localStorage.setItem(NOTIF_KEY, '1');
+    } else {
+      setNotify(false);
+      toast(t('settings.notifDenied'), { type: 'error' });
     }
   };
-  if (cfg()) draw();
-  else loadConfig().then(draw, () => {});
-  return wrap;
+  const flipSound = (/** @type {boolean} */ on) => {
+    setSound(on);
+    localStorage.setItem(SOUND_KEY, on ? '1' : '0');
+    if (on) playCompletionSound(); // a preview, so it's not a mystery
+  };
+  const pickEnter = (/** @type {string} */ v) => {
+    setEnter(v);
+    localStorage.setItem(ENTER_KEY, v === 'send' ? '1' : '0'); // read live by the composer
+  };
+
+  // Language applies on reload. 'auto' is the deployment's default_lang,
+  // else the browser's.
+  return html`
+    <${SettingsGroup}>
+      <${SettingsRow}
+        label=${t('settings.language')}
+        hint=${t('settings.reloadNote')}
+        part="language"
+      >
+        <${Select}
+          className="lv-dialog-input lv-settings-select"
+          options=${[['auto', t('settings.langAuto')], ...languages()]}
+          value=${langPref()}
+          onPick=${(/** @type {string} */ v) => {
+            setLangPref(v);
+            location.reload();
+          }}
+        />
+      <//>
+      <${SettingsRow}
+        label=${t('settings.enterBehavior')}
+        hint=${t(enterHint(enter))}
+        group=${true}
+      >
+        <${Segmented}
+          label=${t('settings.enterBehavior')}
+          options=${[
+            ['send', t('settings.enterSend')],
+            ['newline', t('settings.enterNewline')],
+          ]}
+          value=${enter}
+          onPick=${pickEnter}
+        />
+      <//>
+    <//>
+    <${SettingsGroup}>
+      ${typeof Notification !== 'undefined' &&
+      html`
+        <${SettingsRow}
+          label=${t('settings.notifications')}
+          hint=${t('settings.notificationsHint')}
+        >
+          <${Switch}
+            on=${notify}
+            onFlip=${flipNotify}
+          />
+        <//>
+      `}
+      <${SettingsRow}
+        label=${t('settings.sound')}
+        hint=${t('settings.soundHint')}
+      >
+        <${Switch}
+          on=${sound}
+          onFlip=${flipSound}
+        />
+      <//>
+    <//>
+    ${store.canConfigure && html`<${ServerRows} />`}
+  `;
+}
+
+/**
+ * General's server rows — Keep awake, System proxy: config.json, so only
+ * where Settings edits it; saved as picked, one at a time. Drawn from the
+ * config as it was when drawn: a save that succeeds draws nothing, one
+ * refused draws them anew from what is saved once no save is on its way.
+ */
+function ServerRows() {
+  const [config, setConfig] = useState(cfg);
+  const [drawn, setDrawn] = useState(0);
+  const draw = () => {
+    setConfig(cfg());
+    setDrawn((n) => n + 1);
+  };
+  useLayoutEffect(() => {
+    if (!cfg()) loadConfig().then(draw, () => {});
+  }, []);
+  return html`
+    <${SettingsGroup}>
+      ${config &&
+      html`
+        <${ServerRowsOf}
+          key=${drawn}
+          config=${config}
+          redraw=${draw}
+        />
+      `}
+    <//>
+  `;
+}
+
+/** @param {{ config: any, redraw: () => void }} props */
+function ServerRowsOf({ config, redraw }) {
+  const [proxy, setProxy] = useState(() => proxyPick(config));
+  const [awake, setAwake] = useState(() => !!config.keep_awake?.on);
+  const [save] = useState(() =>
+    saveQueue({
+      failed: (err) => toast(message(err), { type: 'error' }),
+      refresh: loadConfig,
+      redraw, // back to what is saved
+    }),
+  );
+  const pickProxy = (/** @type {string} */ val) => {
+    setProxy(val);
+    void save(async () => {
+      await api.setProxy({ trust_env: val === 'on' });
+      await loadConfig();
+    });
+  };
+  const flipAwake = (/** @type {boolean} */ on) => {
+    setAwake(on);
+    void save(async () => {
+      await api.setKeepAwake({ on });
+      await loadConfig().catch(() => {}); // saved either way
+    });
+  };
+  // Keep awake, first: only where the server's machine can be kept from
+  // sleeping.
+  return html`
+    ${config.keep_awake?.supported &&
+    html`
+      <${SettingsRow}
+        label=${t('settings.keepAwake')}
+        hint=${t('settings.keepAwakeHint')}
+      >
+        <${Switch}
+          on=${awake}
+          onFlip=${flipAwake}
+          disabled=${!config.writable}
+        />
+      <//>
+    `}
+    <${SettingsRow}
+      label=${t('cfg.proxy')}
+      hint=${t('settings.proxyHint')}
+      group=${true}
+    >
+      <${Segmented}
+        label=${t('cfg.proxy')}
+        options=${[
+          ['on', t('cfg.proxyOn')],
+          ['off', t('cfg.proxyOff')],
+        ]}
+        value=${proxy}
+        onPick=${pickProxy}
+        disabled=${!config.writable}
+      />
+    <//>
+  `;
+}
+
+function buildGeneralPane() {
+  const node = document.createElement('div');
+  node.className = 'lv-settings-panel';
+  render(html`<${GeneralPane} />`, node);
+  return { node, dispose: () => render(null, node) };
 }
 
 // ---- Dialog shell ---------------------------------------------------------
+
+/**
+ * A tab's pane is an element, or one drawn by a component: its element and
+ * the way to take that down (Preact runs no cleanup when the element is
+ * merely removed), called when the tab is left or Settings closes.
+ * @typedef {{ id: string, label: string,
+ *   build: () => HTMLElement | { node: HTMLElement, dispose: () => void } }} Tab
+ */
+
+/**
+ * The head, the rail and the pane of the tab open. A pane is built by its
+ * tab, not drawn here: its element goes into the pane's host as it is.
+ * @param {{ groups: Tab[][], start: string, onClose: () => void }} props
+ */
+function SettingsShell({ groups, start, onClose }) {
+  // A click on the open tab builds its pane anew too.
+  const [opened, setOpened] = useState({ id: start });
+  const active = opened.id;
+  const host = useRef(/** @type {HTMLDivElement | null} */ (null));
+  useLayoutEffect(() => {
+    const pane = /** @type {HTMLDivElement} */ (host.current);
+    const tab = groups.flat().find((item) => item.id === active);
+    const built = tab ? tab.build() : document.createElement('div');
+    pane.replaceChildren(built instanceof HTMLElement ? built : built.node);
+    pane.scrollTop = 0;
+    return built instanceof HTMLElement ? undefined : built.dispose;
+  }, [opened]);
+  return html`
+    <div class="lv-settings-head">
+      <h3>${t('settings.title')}</h3>
+      <button
+        type="button"
+        class="lv-btn-icon lv-settings-close"
+        aria-label=${t('dialog.close')}
+        onClick=${onClose}
+      >
+        ${glyph('x', 16)}
+      </button>
+    </div>
+    <div class="lv-settings-body">
+      <${TabStrip}
+        tag="nav"
+        className="lv-settings-rail"
+        tabClass="lv-settings-rail-item"
+        vertical=${true}
+        tabs=${groups.flatMap((group, i) =>
+          group.map((tab, j) => ({
+            value: tab.id,
+            label: tab.label,
+            id: `settings-tab-${tab.id}`,
+            controls: 'settings-pane',
+            before:
+              i > 0 && j === 0
+                ? html`
+                    <div
+                      key=${`sep-${i}`}
+                      class="lv-settings-rail-sep"
+                      role="presentation"
+                    ></div>
+                  `
+                : null,
+          })),
+        )}
+        value=${active}
+        onPick=${(/** @type {string} */ id) => setOpened({ id })}
+      />
+      <div
+        ref=${host}
+        class="lv-settings-pane-host"
+        id="settings-pane"
+        role="tabpanel"
+        aria-labelledby=${`settings-tab-${active}`}
+      ></div>
+    </div>
+  `;
+}
 
 /**
  * Open the Settings dialog on a given tab.
@@ -282,120 +365,49 @@ function proxyField() {
  * @param {{ root?: string }} [opts] Open Memory and MCP on this directory's project.
  */
 export function openSettings(initialTab = 'general', opts = {}) {
-  /**
-   * A tab's pane is an element, or one drawn by a component: its element and
-   * the way to take that down (Preact runs no cleanup when the element is
-   * merely removed), called when the tab is left or Settings closes.
-   * @typedef {{ id: string, label: string,
-   *   build: () => HTMLElement | { node: HTMLElement, dispose: () => void } }} Tab
-   */
-  /** @type {Tab[][]} */
-  const groups = [
-    [
-      { id: 'general', label: t('settings.tabGeneral'), build: buildGeneralPane },
-      {
-        id: 'appearance',
-        label: t('settings.tabAppearance'),
-        build: () => buildAppearancePane({ row: field, group: settingsGroup, segmented }),
-      },
-      ...(hasMemory()
-        ? [{ id: 'memory', label: t('settings.tabMemory'), build: memoryPane(opts) }]
-        : []),
-    ],
-    // The server's configuration: what the assistant runs on first (nothing
-    // works without a model), then how it behaves and what it can use.
-    store.canConfigure
-      ? [
-          { id: 'models', label: t('settings.tabModels'), build: buildModelsPane },
-          { id: 'assistant', label: t('settings.tabAssistant'), build: buildAssistantPane },
-          { id: 'skills', label: t('settings.tabSkills'), build: buildSkillsPane },
-          { id: 'mcp', label: t('settings.tabMcp'), build: mcpPane(opts) },
-          { id: 'search', label: t('settings.tabSearch'), build: buildSearchPane },
-          { id: 'voice', label: t('settings.tabVoice'), build: buildVoicePane },
-        ]
-      : [],
-    [{ id: 'about', label: t('settings.tabAbout'), build: buildAboutPane }],
-  ].filter((g) => g.length);
-  const tabs = groups.flat();
-
-  const shell = document.createElement('div');
-  shell.className = 'lv-settings-shell';
-
-  const head = document.createElement('div');
-  head.className = 'lv-settings-head';
-  const h = document.createElement('h3');
-  h.textContent = t('settings.title');
-  const close = document.createElement('button');
-  close.type = 'button';
-  close.className = 'lv-btn-icon lv-settings-close';
-  close.setAttribute('aria-label', t('dialog.close'));
-  close.innerHTML = icon('x', { size: 16 });
-  head.append(h, close);
-  shell.appendChild(head);
-
-  const body = document.createElement('div');
-  body.className = 'lv-settings-body';
-  const rail = document.createElement('nav');
-  rail.className = 'lv-settings-rail';
-  rail.setAttribute('role', 'tablist');
-  const pane = document.createElement('div');
-  pane.className = 'lv-settings-pane-host';
-  pane.id = 'settings-pane';
-  pane.setAttribute('role', 'tabpanel');
-
-  let active = tabs.some((tab) => tab.id === initialTab) ? initialTab : 'general';
-  const buttons = new Map();
-  let dispose = () => {};
-  const activate = (id) => {
-    active = id;
-    for (const [tabId, btn] of buttons) {
-      btn.classList.toggle('lv-active', tabId === id);
-      btn.setAttribute('aria-selected', tabId === id ? 'true' : 'false');
-    }
-    pane.setAttribute('aria-labelledby', `settings-tab-${id}`);
-    const tab = tabs.find((item) => item.id === id);
-    dispose();
-    const built = tab ? tab.build() : document.createElement('div');
-    dispose = built instanceof HTMLElement ? () => {} : built.dispose;
-    pane.replaceChildren(built instanceof HTMLElement ? built : built.node);
-    pane.scrollTop = 0;
+  const memory = hasMemory();
+  /** @type {Record<string, Tab['build']>} */
+  const builds = {
+    general: buildGeneralPane,
+    appearance: buildAppearancePane,
+    ...(memory ? { memory: memoryPane(opts) } : {}),
+    ...(store.canConfigure
+      ? {
+          models: buildModelsPane,
+          assistant: buildAssistantPane,
+          skills: buildSkillsPane,
+          mcp: mcpPane(opts),
+          search: buildSearchPane,
+          voice: buildVoicePane,
+        }
+      : {}),
+    about: buildAboutPane,
   };
-  groups.forEach((group, i) => {
-    if (i) {
-      const sep = document.createElement('div');
-      sep.className = 'lv-settings-rail-sep';
-      sep.setAttribute('role', 'presentation');
-      rail.appendChild(sep);
-    }
-    for (const tab of group) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'lv-settings-rail-item';
-      btn.id = `settings-tab-${tab.id}`;
-      btn.setAttribute('role', 'tab');
-      btn.setAttribute('aria-controls', 'settings-pane');
-      btn.textContent = tab.label;
-      btn.addEventListener('click', () => activate(tab.id));
-      buttons.set(tab.id, btn);
-      rail.appendChild(btn);
-    }
-  });
-  body.append(rail, pane);
-  shell.appendChild(body);
+  const ids = tabGroups({ memory, configure: store.canConfigure });
+  const groups = ids.map((group) => group.map((id) => ({ id, label: t(tabLabel(id)), build: builds[id] })));
 
-  const dialog = showDialog({ body: shell });
+  /** @type {HTMLDialogElement | null} */
+  let dialog = null;
+  dialog = showDialog({
+    body: html`
+      <div class="lv-settings-shell">
+        <${SettingsShell}
+          groups=${groups}
+          start=${startTab(ids, initialTab)}
+          onClose=${() => dialog?.close()}
+        />
+      </div>
+    `,
+  });
   dialog.classList.add('lv-dialog-xl');
-  close.addEventListener('click', () => dialog.close());
   // Escape in a tab's form is its Back; the next Escape closes Settings. The
   // browser sends `cancel` to the top modal only, wherever focus is.
   dialog.addEventListener('cancel', (e) => {
-    const back = /** @type {HTMLElement | null} */ (pane.querySelector('.lv-cfg-back'));
+    const back = /** @type {HTMLElement | null} */ (dialog?.querySelector('#settings-pane .lv-cfg-back'));
     if (!back || !e.cancelable) return;
     e.preventDefault();
     back.click();
   });
-  dialog.addEventListener('close', () => dispose());
-  activate(active);
   return dialog;
 }
 

@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+# Installs the MLA decode cells into the kernel entry (the kernels sit below the runtime).
+from tkv.runtime.mla import decode_tune as _decode_tune  # noqa: F401
 from tkv.runtime.mla.ops import (
     compress_into_slot,
     decompress_into_bf16,

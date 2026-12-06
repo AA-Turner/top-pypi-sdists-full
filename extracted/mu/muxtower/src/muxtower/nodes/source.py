@@ -18,8 +18,9 @@ from typing import Any
 
 from muxtower.approval.models import ApprovalResult
 from muxtower.continuing.ports import Place
-from muxtower.errors import Conflict, Invalid, NotFound
+from muxtower.errors import Conflict, ConflictCode, Invalid, NotFound
 from muxtower.nodes.hub import Node, Nodes
+from muxtower.nodes.link import NodeLink
 from muxtower.runtimes.models import AgentState, Queue
 from muxtower.sessions.images import ImageFile
 from muxtower.sessions.models import Capabilities, Conversation, CreateSession, Session, UpdateSession
@@ -41,8 +42,9 @@ def hub_id(node: str, session: Session) -> str:
 
 
 class NodeSource(PaneInputSource):
-    def __init__(self, nodes: Nodes) -> None:
+    def __init__(self, nodes: Nodes, resume_flags: Callable[[str], list[str]] = lambda _: []) -> None:
         self.nodes = nodes
+        self.resume_flags = resume_flags
         nodes.listed_as = self.listed_as
         # Whether another source here lists a session too (set by the directory), so a Remote Control
         # session that runs nowhere near a node stays with the source here.
@@ -121,9 +123,12 @@ class NodeSource(PaneInputSource):
 
     def call(self, name: str, method: str, params: dict[str, Any], timeout: float = CALL_SECONDS) -> Any:
         link = self.nodes.link_of(name)
+        return self._call_link(link, method, params, timeout)
+
+    def _call_link(self, link: NodeLink, method: str, params: dict[str, Any], timeout: float) -> Any:
         loop = self.nodes.loop
         if loop is None:
-            raise Conflict(f"{name} is offline")
+            raise Conflict(f"{link.name} is offline")
         try:
             running = asyncio.get_running_loop()
         except RuntimeError:
@@ -282,9 +287,37 @@ class NodeSource(PaneInputSource):
         folder = self._call(session_id, "detect_folder", timeout=CREATE_SECONDS)
         return folder if isinstance(folder, str) else None
 
-    def create(self, name: str, request: CreateSession) -> Session:
-        body = request.model_copy(update={"node": None}).model_dump(mode="json")
-        result = Session.model_validate(self.call(name, "create", {"request": body}, CREATE_SECONDS))
+    def create(self, name: str, request: CreateSession, *, continuation_source: str | None = None) -> Session:
+        excluded = {field for field in ("account_id", "resume") if getattr(request, field) is None}
+        body = request.model_copy(update={"node": None}).model_dump(mode="json", exclude=excluded)
+        if continuation_source:
+            link = self.nodes.link_of(name)
+            params: dict[str, Any] = {"request": body}
+            if link.accounts is not None:
+                params["continuation_source"] = continuation_source
+            raw = self._call_link(link, "create", params, CREATE_SECONDS)
+        elif request.account_id is None and request.resume is None:
+            raw = self.call(name, "create", {"request": body}, CREATE_SECONDS)
+        else:
+            link = self.nodes.link_of(name)
+            if request.account_id is None and request.resume is not None and link.accounts is None:
+                flags = self.resume_flags(request.runtime)
+                if not flags:
+                    raise Invalid(f"{request.runtime} sessions cannot be resumed from here")
+                body.pop("resume")
+                body["args"] = [*request.args, *flags, request.resume]
+            elif link.accounts is None or (
+                request.account_id is not None
+                and not any(item.id == request.account_id and item.runtime == request.runtime for item in link.accounts)
+            ):
+                choices = ", ".join(item.id for item in link.accounts or [] if item.runtime == request.runtime)
+                raise Conflict(
+                    f"{name} did not advertise account {request.account_id} for {request.runtime}. "
+                    f"Available IDs: {choices or 'none'}.",
+                    code=ConflictCode.ACCOUNT_UNAVAILABLE,
+                )
+            raw = self._call_link(link, "create", {"request": body}, CREATE_SECONDS)
+        result = Session.model_validate(raw)
         node = self.nodes.node(name)
         self.nodes.remember(node, result)
         return self.view(node, result)

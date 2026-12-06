@@ -11,8 +11,8 @@ class GeoConfig(BaseModel):
     """
     Geo app configuration for geographic data (countries, states, cities).
 
-    Uses PostgreSQL with Django ORM. Data from dr5hn dataset
-    (250+ countries, 5000+ states, 150,000+ cities).
+    The Django ORM imports the installed Countries States Cities Database
+    snapshot. Both the startup hook and management command work offline.
 
     Example:
         ```python
@@ -63,12 +63,7 @@ class GeoConfig(BaseModel):
     @field_validator("countries")
     @classmethod
     def _validate_countries(cls, value: List[str]) -> List[str]:
-        """Normalize to upper-case ISO2 and reject anything malformed.
-
-        Failing here beats silently importing nothing: a typo like 'Barbados'
-        or 'bb ' would otherwise produce an empty database that looks like a
-        download problem.
-        """
+        """Trim whitespace, uppercase two-letter codes and preserve their first occurrence."""
         normalized: List[str] = []
         for raw in value:
             code = str(raw).strip().upper()

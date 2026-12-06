@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { ViewError, compile, createLoader, packageOf, resolveImport, resolvePackageImport } from "./loader";
 import { CHANNEL, NO_ACTIONS, NO_PACKAGES, isToFrame, isToHost, openTarget, type ViewSession } from "./protocol";
@@ -208,6 +209,12 @@ describe("host", () => {
     expect(doc).toContain(`"${CHANNEL}"`);
   });
 
+  it("keeps the frame on its srcdoc: the page lets no frame go to an address", () => {
+    // A view's code could otherwise set location.href to carry its data out in the URL.
+    const page = readFileSync(new URL("../../index.html", import.meta.url), "utf8");
+    expect(page).toMatch(/<meta http-equiv="Content-Security-Policy" content="frame-src 'none'"/);
+  });
+
   it("a new nonce for every frame", () => {
     const n = (d: string) => /nonce-([^']+)'/.exec(d)?.[1];
     expect(n(frameDocument())).not.toBe(n(frameDocument()));
@@ -257,7 +264,7 @@ describe("links and documents", () => {
         },
       }),
     );
-    const doc = vi.spyOn(api, "doc").mockResolvedValue({ path: "docs/backtest.md", name: "backtest", title: "Backtest", source: "# Backtest\n" });
+    const doc = vi.spyOn(api, "doc").mockResolvedValue({ path: "docs/backtest.md", name: "backtest", title: "Backtest", source: "# Backtest\n", source_hash: "0" });
     // The tests run without a DOM: the page's window is an event target that messages are dispatched on.
     const page = new EventTarget();
     vi.stubGlobal("window", page);

@@ -1,8 +1,9 @@
 import os
 import logging
 
-from dataclasses import dataclass, field
-from typing import Optional, List, Dict
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass, field, fields, is_dataclass
+from typing import Any, Optional, List, Dict
 
 import requests
 from airflow.exceptions import AirflowNotFoundException
@@ -14,7 +15,6 @@ except ImportError:
         from airflow.hooks.base import BaseHook  # Airflow 2+
     except ImportError:
         from airflow.hooks.base_hook import BaseHook  # Airflow 1
-from dataclasses_json import dataclass_json
 from pycarlo.common.retries import ExponentialBackoff
 from pycarlo.core import Session, Client, Mutation
 from pycarlo.lib.schema import GenericScalar
@@ -57,9 +57,25 @@ def _get_env_value(key: str, default_value: Optional[str] = None) -> Optional[st
     return default_value
 
 
-@dataclass_json
+def _to_dict(value: Any) -> Any:
+    # Matches dataclasses-json's to_dict(): nested dataclasses and mappings become dicts,
+    # other non-string collections become lists.
+    if is_dataclass(value) and not isinstance(value, type):
+        return {f.name: _to_dict(getattr(value, f.name)) for f in fields(value)}
+    if isinstance(value, Mapping):
+        return {k: _to_dict(v) for k, v in value.items()}
+    if isinstance(value, Collection) and not isinstance(value, (str, bytes)):
+        return [_to_dict(v) for v in value]
+    return value
+
+
+class _ToDictMixin:
+    def to_dict(self) -> Dict[str, Any]:
+        return _to_dict(self)
+
+
 @dataclass
-class AirflowEnv:
+class AirflowEnv(_ToDictMixin):
     # these env vars are used to get additional information about the Airflow
     # environment when running in AWS, GCP or Astronomer.
     env_name: str = ""
@@ -78,9 +94,8 @@ class AirflowEnv:
             self.base_url = _get_env_value("base_url")
 
 
-@dataclass_json
 @dataclass
-class DagTaskInstanceResult:
+class DagTaskInstanceResult(_ToDictMixin):
     task_id: str
     state: str
     log_url: str
@@ -98,9 +113,8 @@ class DagTaskInstanceResult:
     original_dates: Optional[str]
 
 
-@dataclass_json
 @dataclass
-class BaseDagResult:
+class BaseDagResult(_ToDictMixin):
     dag_id: str
     env: AirflowEnv = field(init=False)
 
@@ -108,22 +122,19 @@ class BaseDagResult:
         self.env = AirflowEnv()
 
 
-@dataclass_json
 @dataclass
 class BaseDagRunResult(BaseDagResult):
     run_id: str
     success: bool
 
 
-@dataclass_json
 @dataclass
-class DatasetTriggerEvent:
+class DatasetTriggerEvent(_ToDictMixin):
     uri: str
     source_dag_id: Optional[str] = None
     source_task_id: Optional[str] = None
 
 
-@dataclass_json
 @dataclass
 class DagResult(BaseDagRunResult):
     tasks: Optional[List[DagTaskInstanceResult]]
@@ -142,7 +153,6 @@ class DagResult(BaseDagRunResult):
     dataset_trigger_events: Optional[List[DatasetTriggerEvent]] = None
 
 
-@dataclass_json
 @dataclass
 class DagTaskResult(BaseDagRunResult):
     task: DagTaskInstanceResult
@@ -150,15 +160,13 @@ class DagTaskResult(BaseDagRunResult):
     tags: Optional[List[str]] = None
 
 
-@dataclass_json
 @dataclass
-class TaskSlaMiss:
+class TaskSlaMiss(_ToDictMixin):
     task_id: str
     execution_date: str
     timestamp: str
 
 
-@dataclass_json
 @dataclass
 class SlaMissesResult(BaseDagResult):
     sla_misses: List[TaskSlaMiss]

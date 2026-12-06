@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: eip712
-Version: 0.3.3
+Version: 0.3.4
 Summary: eip712: Message classes for typed structured data hashing and signing in Ethereum
 Author-email: "ApeWorX Ltd." <admin@apeworx.io>
 License-Expression: Apache-2.0
@@ -21,9 +21,9 @@ Requires-Python: <4,>=3.10
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: pydantic<3,>=2
-Requires-Dist: eth-account<0.14,>=0.11.3
-Requires-Dist: eth-pydantic-types<0.3,>=0.2.4
-Requires-Dist: eth-utils<6,>=2.3.1
+Requires-Dist: eth-account<0.15,>=0.11.3
+Requires-Dist: eth-pydantic-types<0.3,>=0.2.10
+Requires-Dist: eth-utils<7,>=2.3.1
 Dynamic: license-file
 
 # Quick Start

@@ -407,16 +407,25 @@ class SparkOfflineStore(OfflineStore):
                 df_batch = spark_session.read.parquet(tmp_file.name)
 
                 # load existing data to get spark table schema
-                df_existing = spark_session.read.format(
-                    feature_view.batch_source.file_format
-                ).load(feature_view.batch_source.path)
+                df_existing = feature_view.batch_source._load_dataframe_from_path(
+                    spark_session
+                )
 
                 # cast columns if applicable
                 df_batch = _cast_data_frame(df_batch, df_existing)
 
-                df_batch.write.format(feature_view.batch_source.file_format).mode(
-                    "append"
-                ).save(feature_view.batch_source.path)
+                # Write with the same format the source is read with: the table
+                # format (and its options) when set, otherwise the file format.
+                table_format = feature_view.batch_source.table_format
+                if table_format is None:
+                    writer = df_batch.write.format(
+                        feature_view.batch_source.file_format
+                    )
+                else:
+                    writer = df_batch.write.format(table_format.format_type.value)
+                    for key, value in table_format.properties.items():
+                        writer = writer.option(key, value)
+                writer.mode("append").save(feature_view.batch_source.path)
         elif feature_view.batch_source.query:
             raise NotImplementedError(
                 "offline_write_batch not implemented for batch sources specified by query"
@@ -1908,7 +1917,7 @@ CREATE OR REPLACE TEMPORARY VIEW entity_dataframe AS (
         {% for featureview in featureviews %}
             ,CONCAT(
                 {% for entity in featureview.entities %}
-                    CAST({{entity}} AS STRING),
+                    CAST(LENGTH(CAST({{entity}} AS STRING)) AS STRING), ':', CAST({{entity}} AS STRING),
                 {% endfor %}
                 CAST({{entity_df_event_timestamp_col}} AS STRING)
             ) AS {{featureview.name}}__entity_row_unique_id
@@ -2018,10 +2027,7 @@ CREATE OR REPLACE TEMPORARY VIEW {{ featureview.name }}__cleaned AS (
      Thus we only need to compute the latest timestamp of each feature.
     */
     {{ featureview.name }}__latest AS (
-        SELECT
-            event_timestamp,
-            {% if featureview.created_timestamp_column %}created_timestamp,{% endif %}
-            {{featureview.name}}__entity_row_unique_id
+        SELECT *
         FROM
         (
             SELECT *,
@@ -2039,19 +2045,11 @@ CREATE OR REPLACE TEMPORARY VIEW {{ featureview.name }}__cleaned AS (
     )
 
     /*
-     4. Once we know the latest value of each feature for a given timestamp,
-     we can join again the data back to the original "base" dataset
+     4. `__latest` already holds the one row chosen for each entity row, with its
+     feature values. Joining it back to "base" on the timestamps would return every
+     row that ties on them, and repeat the entity row once per tied row.
     */
-    SELECT base.*
-    FROM {{ featureview.name }}__base as base
-    INNER JOIN {{ featureview.name }}__latest
-    USING(
-        {{featureview.name}}__entity_row_unique_id,
-        event_timestamp
-        {% if featureview.created_timestamp_column %}
-            ,created_timestamp
-        {% endif %}
-    )
+    SELECT * FROM {{ featureview.name }}__latest
 )
 
 ---EOS---

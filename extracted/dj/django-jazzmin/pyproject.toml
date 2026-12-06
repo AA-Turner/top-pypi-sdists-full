@@ -1,14 +1,14 @@
 [project]
 name = "django-jazzmin"
-version = "3.0.5"
-description = "Drop-in theme for django admin, that utilises AdminLTE 3 & Bootstrap 5 to make yo' admin look jazzy"
+version = "4.0.0"
+description = "Drop-in theme for Django admin, built on AdminLTE 4 and Bootstrap 5 to make yo' admin look jazzy"
 readme = "README.md"
 license = "MIT"
 authors = [{ name = "Shipit", email = "packages@shipit.ltd" }]
 maintainers = [{ name = "Shipit", email = "packages@shipit.ltd" }]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
-    "django>=4.2",
+    "django>=5.2",
 ]
 keywords = ["django", "dashboard", "theme", "admin", "jazzmin"]
 classifiers = [
@@ -17,18 +17,17 @@ classifiers = [
     "Operating System :: OS Independent",
     "Development Status :: 4 - Beta",
     "Framework :: Django",
-    "Framework :: Django :: 4.2",
-    "Framework :: Django :: 5.0",
-    "Framework :: Django :: 5.1",
     "Framework :: Django :: 5.2",
     "Framework :: Django :: 6.0",
+    "Framework :: Django :: 6.1",
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Internet :: WWW/HTTP",
     "Topic :: Internet :: WWW/HTTP :: Dynamic Content",
     "Topic :: Internet :: WWW/HTTP :: WSGI",
@@ -62,9 +61,21 @@ dev = [
     "ipdb>=0.13.13",
     "ruff>=0.8.1",
     "whitenoise>=6.0",
+    "pytest-playwright>=0.10.0",
+    "django-import-export>=4.4.6",
+    "django-filer>=3.6.0",
+    "django-solo>=2.8.0",
+    "django-simple-history>=3.13.0",
+    "django-reversion>=6.5.2",
+    "django-stubs>=6.1.2",
+    "types-factory-boy>=0.4.1",
+    "types-polib>=1.2.0.20261202",
+    "docutils>=0.23.1",
 ]
 
 [tool.uv]
+# Dev lock only: soupsieve's security fixes need Python 3.11.5+, and nobody develops on 3.11.0-3.11.4
+environments = ["python_full_version >= '3.11.5'"]
 # Test PyPI index for pre-release publishing
 [[tool.uv.index]]
 name = "testpypi"
@@ -84,14 +95,15 @@ exclude = ["tests", "docs"]
 packages = ["jazzmin"]
 
 [tool.pytest.ini_options]
-addopts = "--pdbcls=IPython.terminal.debugger:TerminalPdb -p no:warnings --cov=jazzmin"
+addopts = "--pdbcls=IPython.terminal.debugger:TerminalPdb --cov=jazzmin -m 'not browser'"
+markers = ["browser: drives a real browser against a live server (run with make test_browser)"]
 junit_family = "xunit2"
 norecursedirs = ".git .tox _resource .mypy_cache build dist docs"
 DJANGO_SETTINGS_MODULE = "tests.test_app.library.settings"
 FAIL_INVALID_TEMPLATE_VARS = 1
 
 [tool.ruff]
-target-version = "py310"
+target-version = "py311"
 line-length = 120
 extend-exclude = ["migrations"]
 
@@ -103,6 +115,7 @@ select = [
     "I",    # isort
     "C",    # mccabe
     "T201", # flake8-print
+    "UP",   # pyupgrade
 ]
 
 [tool.ruff.lint.isort]
@@ -118,47 +131,28 @@ omit = ["*/__init__.py", ".tox", ".mypy_cache", ".reports", ".git"]
 [tool.coverage.report]
 omit = ["*/__init__.py", ".tox", ".mypy_cache", ".reports", ".git"]
 show_missing = true
+fail_under = 90
 
 [tool.mypy]
-python_version = "3.10"
-disallow_any_generics = true
-disallow_untyped_calls = true
-disallow_untyped_defs = true
-disallow_untyped_decorators = true
-ignore_errors = false
-ignore_missing_imports = true
-implicit_reexport = false
-strict_optional = true
-strict_equality = true
-no_implicit_optional = true
-warn_unused_ignores = true
-warn_redundant_casts = true
-warn_unused_configs = true
+python_version = "3.11"
+strict = true
 warn_unreachable = true
-warn_no_return = true
-warn_return_any = true
+disallow_any_explicit = true
 explicit_package_bases = true
+plugins = ["mypy_django_plugin.main"]
+# Their decorators and managers are untyped, and a stub can't be supplied
+untyped_calls_exclude = ["reversion", "simple_history"]
 
+# The test app's third-party admin integrations ship no type information
 [[tool.mypy.overrides]]
-module = ["pkg_resources.*"]
-ignore_missing_imports = true
+module = [
+    "easy_thumbnails.*",
+    "filer.*",
+    "import_export.*",
+    "reversion.*",
+    "simple_history.*",
+]
+follow_untyped_imports = true
 
-[[tool.mypy.overrides]]
-module = ["django.*"]
-ignore_missing_imports = true
-
-[[tool.mypy.overrides]]
-module = ["factory", "factory.*"]
-follow_imports = "skip"
-
-# Tests and test app: relax strictness so we can fix gradually
-[[tool.mypy.overrides]]
-module = ["tests.*", "tests.test_app.*"]
-disallow_untyped_defs = false
-disallow_untyped_calls = false
-disallow_untyped_decorators = false
-
-# Django template tags use untyped decorators (register.simple_tag etc.)
-[[tool.mypy.overrides]]
-module = ["jazzmin.templatetags.*"]
-disallow_untyped_decorators = false
+[tool.django-stubs]
+django_settings_module = "tests.test_app.library.settings"

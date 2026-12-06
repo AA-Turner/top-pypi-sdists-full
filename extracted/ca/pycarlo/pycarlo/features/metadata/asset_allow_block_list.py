@@ -1,9 +1,8 @@
 from dataclasses import dataclass, field
 from typing import List, Optional
 
-from dataclasses_json import DataClassJsonMixin
-
 from pycarlo.common import get_logger
+from pycarlo.common.dataclass_json import DataClassJsonMixin
 from pycarlo.features.metadata.base_allow_block_list import BaseAllowBlockList, FilterRule
 
 logger = get_logger(__name__)

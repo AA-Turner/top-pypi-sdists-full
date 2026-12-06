@@ -8,6 +8,7 @@ import contextlib
 import copy
 import dataclasses
 import enum
+import inspect
 import logging
 import math
 import shlex
@@ -22,26 +23,25 @@ import chess
 
 from chess import Color
 from types import TracebackType
-from typing import Any, Callable, Coroutine, Deque, Dict, Generator, Generic, Iterable, Iterator, List, Literal, Mapping, MutableMapping, Optional, Tuple, Type, TypedDict, TypeVar, Union
+from typing import Any, Generic, Literal, Self, TypeAlias, TypedDict, TypeVar
+from collections.abc import Callable, Coroutine, Generator, Iterable, Iterator, Mapping, MutableMapping
 
 if typing.TYPE_CHECKING:
     from typing_extensions import override
 else:
     F = typing.TypeVar("F", bound=Callable[..., Any])
+
     def override(fn: F, /) -> F:
         return fn
 
-if typing.TYPE_CHECKING:
-    from typing_extensions import Self
 
-WdlModel = Literal["sf", "sf16.1", "sf16", "sf15.1", "sf15", "sf14", "sf12", "lichess"]
+WdlModel = Literal["sf", "sf19", "sf18", "sf17.1", "sf17", "sf16.1", "sf16", "sf15.1", "sf15", "sf14", "sf12", "lichess"]
 
 
 T = TypeVar("T")
-ProtocolT = TypeVar("ProtocolT", bound="Protocol")
 
-ConfigValue = Union[str, int, bool, None]
-ConfigMapping = Mapping[str, ConfigValue]
+ConfigValue: TypeAlias = str | int | bool | None
+ConfigMapping: TypeAlias = Mapping[str, ConfigValue]
 
 
 LOGGER = logging.getLogger(__name__)
@@ -50,11 +50,9 @@ LOGGER = logging.getLogger(__name__)
 MANAGED_OPTIONS = ["uci_chess960", "uci_variant", "multipv", "ponder"]
 
 
-# No longer needed, but alias kept around for compatibility.
-EventLoopPolicy = asyncio.DefaultEventLoopPolicy
-
-
-def run_in_background(coroutine: Callable[[concurrent.futures.Future[T]], Coroutine[Any, Any, None]], *, name: Optional[str] = None, debug: Optional[bool] = None) -> T:
+def run_in_background(
+    coroutine: Callable[[concurrent.futures.Future[T]], Coroutine[Any, Any, None]], *, name: str | None = None, debug: bool | None = None
+) -> T:
     """
     Runs ``coroutine(future)`` in a new event loop on a background thread.
 
@@ -62,7 +60,7 @@ def run_in_background(coroutine: Callable[[concurrent.futures.Future[T]], Corout
     The coroutine and all remaining tasks continue running in the background
     until complete.
     """
-    assert asyncio.iscoroutinefunction(coroutine)
+    assert inspect.iscoroutinefunction(coroutine)
 
     future: concurrent.futures.Future[T] = concurrent.futures.Future()
 
@@ -129,13 +127,13 @@ class Option:
     default: ConfigValue
     """The default value of the option."""
 
-    min: Optional[int]
+    min: int | None
     """The minimum integer value of a *spin* option."""
 
-    max: Optional[int]
+    max: int | None
     """The maximum integer value of a *spin* option."""
 
-    var: Optional[List[str]]
+    var: list[str] | None
     """A list of allowed string values for a *combo* option."""
 
     def parse(self, value: ConfigValue) -> ConfigValue:
@@ -144,7 +142,7 @@ class Option:
         elif self.type == "spin":
             try:
                 value = int(value)  # type: ignore
-            except ValueError:
+            except (TypeError, ValueError):
                 raise EngineError(f"expected integer for spin option {self.name!r}, got: {value!r}")
             if self.min is not None and value < self.min:
                 raise EngineError(f"expected value for option {self.name!r} to be at least {self.min}, got: {value}")
@@ -154,7 +152,9 @@ class Option:
         elif self.type == "combo":
             value = str(value)
             if value not in (self.var or []):
-                raise EngineError("invalid value for combo option {!r}, got: {} (available: {})".format(self.name, value, ", ".join(self.var) if self.var else "-"))
+                raise EngineError(
+                    "invalid value for combo option {!r}, got: {} (available: {})".format(self.name, value, ", ".join(self.var) if self.var else "-")
+                )
             return value
         elif self.type in ["button", "reset", "save"]:
             return None
@@ -178,31 +178,31 @@ class Option:
 class Limit:
     """Search-termination condition."""
 
-    time: Optional[float] = None
+    time: float | None = None
     """Search exactly *time* seconds."""
 
-    depth: Optional[int] = None
+    depth: int | None = None
     """Search *depth* ply only."""
 
-    nodes: Optional[int] = None
+    nodes: int | None = None
     """Search only a limited number of *nodes*."""
 
-    mate: Optional[int] = None
+    mate: int | None = None
     """Search for a mate in *mate* moves."""
 
-    white_clock: Optional[float] = None
+    white_clock: float | None = None
     """Time in seconds remaining for White."""
 
-    black_clock: Optional[float] = None
+    black_clock: float | None = None
     """Time in seconds remaining for Black."""
 
-    white_inc: Optional[float] = None
+    white_inc: float | None = None
     """Fisher increment for White, in seconds."""
 
-    black_inc: Optional[float] = None
+    black_inc: float | None = None
     """Fisher increment for Black, in seconds."""
 
-    remaining_moves: Optional[int] = None
+    remaining_moves: int | None = None
     """
     Number of moves to the next time control. If this is not set, but
     *white_clock* and *black_clock* are, then it is sudden death.
@@ -220,9 +220,12 @@ class Limit:
         # Like default __repr__, but without None values.
         return "{}({})".format(
             type(self).__name__,
-            ", ".join("{}={!r}".format(attr, getattr(self, attr))
-                      for attr in ["time", "depth", "nodes", "mate", "white_clock", "black_clock", "white_inc", "black_inc", "remaining_moves"]
-                      if getattr(self, attr) is not None))
+            ", ".join(
+                "{}={!r}".format(attr, getattr(self, attr))
+                for attr in ["time", "depth", "nodes", "mate", "white_clock", "black_clock", "white_inc", "black_inc", "remaining_moves"]
+                if getattr(self, attr) is not None
+            ),
+        )
 
 
 class InfoDict(TypedDict, total=False):
@@ -237,9 +240,13 @@ class InfoDict(TypedDict, total=False):
     Others: ``tbhits``, ``currmove``, ``currmovenumber``, ``hashfull``,
     ``cpuload``, ``refutation``, ``currline``, ``ebf`` (effective branching factor),
     ``wdl`` (a :class:`~chess.engine.PovWdl`), and ``string``.
+
+    ``lowerbound`` or ``upperbound`` is ``True`` if the ``score`` is only a
+    bound.
     """
+
     score: PovScore
-    pv: List[chess.Move]
+    pv: list[chess.Move]
     depth: int
     seldepth: int
     time: float
@@ -251,20 +258,30 @@ class InfoDict(TypedDict, total=False):
     currmovenumber: int
     hashfull: int
     cpuload: int
-    refutation: Dict[chess.Move, List[chess.Move]]
-    currline: Dict[int, List[chess.Move]]
+    refutation: dict[chess.Move, list[chess.Move]]
+    currline: dict[int, list[chess.Move]]
     ebf: float
     wdl: PovWdl
     string: str
+    lowerbound: bool
+    upperbound: bool
+
+
+def _merge_info(aggregated: InfoDict, info: InfoDict) -> None:
+    if "score" in info:
+        # Bound flags belong to the previous score.
+        aggregated.pop("lowerbound", None)
+        aggregated.pop("upperbound", None)
+    aggregated.update(info)
 
 
 class PlayResult:
     """Returned by :func:`chess.engine.Protocol.play()`."""
 
-    move: Optional[chess.Move]
+    move: chess.Move | None
     """The best move according to the engine, or ``None``."""
 
-    ponder: Optional[chess.Move]
+    ponder: chess.Move | None
     """The response that the engine expects after *move*, or ``None``."""
 
     info: InfoDict
@@ -280,13 +297,9 @@ class PlayResult:
     resigned: bool
     """Whether the engine resigned."""
 
-    def __init__(self,
-                 move: Optional[chess.Move],
-                 ponder: Optional[chess.Move],
-                 info: Optional[InfoDict] = None,
-                 *,
-                 draw_offered: bool = False,
-                 resigned: bool = False) -> None:
+    def __init__(
+        self, move: chess.Move | None, ponder: chess.Move | None, info: InfoDict | None = None, *, draw_offered: bool = False, resigned: bool = False
+    ) -> None:
         self.move = move
         self.ponder = ponder
         self.info = info or {}
@@ -295,12 +308,13 @@ class PlayResult:
 
     def __repr__(self) -> str:
         return "<{} at {:#x} (move={}, ponder={}, info={}, draw_offered={}, resigned={})>".format(
-            type(self).__name__, id(self), self.move, self.ponder, self.info,
-            self.draw_offered, self.resigned)
+            type(self).__name__, id(self), self.move, self.ponder, self.info, self.draw_offered, self.resigned
+        )
 
 
 class Info(enum.IntFlag):
     """Used to filter information sent by the chess engine."""
+
     NONE = 0
     BASIC = 1
     SCORE = 2
@@ -308,6 +322,7 @@ class Info(enum.IntFlag):
     REFUTATION = 8
     CURRLINE = 16
     ALL = BASIC | SCORE | PV | REFUTATION | CURRLINE
+
 
 INFO_NONE = Info.NONE
 INFO_BASIC = Info.BASIC
@@ -322,19 +337,20 @@ INFO_ALL = Info.ALL
 class Opponent:
     """Used to store information about an engine's opponent."""
 
-    name: Optional[str]
+    name: str | None
     """The name of the opponent."""
 
-    title: Optional[str]
+    title: str | None
     """The opponent's title--for example, GM, IM, or BOT."""
 
-    rating: Optional[int]
+    rating: int | None
     """The opponent's ELO rating."""
 
-    is_engine: Optional[bool]
+    is_engine: bool | None
     """Whether the opponent is a chess engine/computer program."""
 
 
+@dataclasses.dataclass(frozen=True, eq=False, slots=True)
 class PovScore:
     """A relative :class:`~chess.engine.Score` and the point of view."""
 
@@ -343,10 +359,6 @@ class PovScore:
 
     turn: Color
     """The point of view (``chess.WHITE`` or ``chess.BLACK``)."""
-
-    def __init__(self, relative: Score, turn: Color) -> None:
-        self.relative = relative
-        self.turn = turn
 
     def white(self) -> Score:
         """Gets the score from White's point of view."""
@@ -364,9 +376,9 @@ class PovScore:
         """Tests if this is a mate score."""
         return self.relative.is_mate()
 
-    def wdl(self, *, model: WdlModel = "sf", ply: int = 30) -> PovWdl:
+    def wdl(self, *, model: WdlModel = "sf", ply: int = 30, material: int = 58) -> PovWdl:
         """See :func:`~chess.engine.Score.wdl()`."""
-        return PovWdl(self.relative.wdl(model=model, ply=ply), self.turn)
+        return PovWdl(self.relative.wdl(model=model, ply=ply, material=material), self.turn)
 
     def __repr__(self) -> str:
         return "PovScore({!r}, {})".format(self.relative, "WHITE" if self.turn else "BLACK")
@@ -376,6 +388,9 @@ class PovScore:
             return self.white() == other.white()
         else:
             return NotImplemented
+
+    def __hash__(self) -> int:
+        return hash(self.white())
 
 
 class Score(abc.ABC):
@@ -405,14 +420,16 @@ class Score(abc.ABC):
     MateGiven
     """
 
+    __slots__ = ()
+
     @typing.overload
     @abc.abstractmethod
     def score(self, *, mate_score: int) -> int: ...
     @typing.overload
     @abc.abstractmethod
-    def score(self, *, mate_score: Optional[int] = None) -> Optional[int]: ...
+    def score(self, *, mate_score: int | None = None) -> int | None: ...
     @abc.abstractmethod
-    def score(self, *, mate_score: Optional[int] = None) -> Optional[int]:
+    def score(self, *, mate_score: int | None = None) -> int | None:
         """
         Returns the centi-pawn score as an integer or ``None``.
 
@@ -428,7 +445,7 @@ class Score(abc.ABC):
         """
 
     @abc.abstractmethod
-    def mate(self) -> Optional[int]:
+    def mate(self) -> int | None:
         """
         Returns the number of plies to mate, negative if we are getting
         mated, or ``None``.
@@ -443,27 +460,33 @@ class Score(abc.ABC):
         return self.mate() is not None
 
     @abc.abstractmethod
-    def wdl(self, *, model: WdlModel = "sf", ply: int = 30) -> Wdl:
+    def wdl(self, *, model: WdlModel = "sf", ply: int = 30, material: int = 58) -> Wdl:
         """
         Returns statistics for the expected outcome of this game, based on
-        a *model*, given that this score is reached at *ply*.
+        a *model*, given that this score is reached at *ply* or with
+        the given amount of *material* on the board.
 
         Scores have a total order, but it makes little sense to compute
         the difference between two scores. For example, going from
-        ``Cp(-100)`` to ``Cp(+100)`` is much more significant than going
-        from ``Cp(+300)`` to ``Cp(+500)``. It is better to compute differences
+        ``Cp(+100)`` to ``Cp(+200)`` is much more significant than going
+        from ``Cp(+200)`` to ``Cp(+400)``. It is better to compute differences
         of the expectation values for the outcome of the game (based on winning
         chances and drawing chances).
 
-        >>> Cp(100).wdl().expectation() - Cp(-100).wdl().expectation()  # doctest: +ELLIPSIS
-        0.379...
+        >>> Cp(200).wdl().expectation() - Cp(100).wdl().expectation()  # doctest: +ELLIPSIS
+        0.246...
 
-        >>> Cp(500).wdl().expectation() - Cp(300).wdl().expectation()  # doctest: +ELLIPSIS
-        0.015...
+        >>> Cp(400).wdl().expectation() - Cp(200).wdl().expectation()  # doctest: +ELLIPSIS
+        0.003...
 
         :param model:
             * ``sf``, the WDL model used by the latest Stockfish
-              (currently ``sf16``).
+              (currently ``sf19``).
+            * ``sf19``, the WDL model used by Stockfish 19.
+            * ``sf18``, the WDL model used by Stockfish 18.
+            * ``sf17.1``, the WDL model used by Stockfish 17.1.
+            * ``sf17``, the WDL model used by Stockfish 17.
+            * ``sf16.1``, the WDL model used by Stockfish 16.1.
             * ``sf16``, the WDL model used by Stockfish 16.
             * ``sf15.1``, the WDL model used by Stockfish 15.1.
             * ``sf15``, the WDL model used by Stockfish 15.
@@ -472,30 +495,31 @@ class Score(abc.ABC):
             * ``lichess``, the win rate model used by Lichess.
               Does not use *ply*, and does not consider drawing chances.
         :param ply: The number of half-moves played since the starting
-            position. Models may scale scores slightly differently based on
-            this. Defaults to middle game.
+            position. Models up to ``sf16.1`` may scale scores slightly
+            differently based on this. Defaults to middle game.
+        :param material: The material count on the board, where pawns count
+            1, knights and bishops 3, rooks 5, and queens 9 (for both sides,
+            so the starting position has 78). Used by models since ``sf17``
+            instead of *ply*. Defaults to middle game.
         """
 
     @abc.abstractmethod
-    def __neg__(self) -> Score:
-        ...
+    def __neg__(self) -> Score: ...
 
     @abc.abstractmethod
-    def __pos__(self) -> Score:
-        ...
+    def __pos__(self) -> Score: ...
 
     @abc.abstractmethod
-    def __abs__(self) -> Score:
-        ...
+    def __abs__(self) -> Score: ...
 
-    def _score_tuple(self) -> Tuple[bool, bool, bool, int, Optional[int]]:
+    def _score_tuple(self) -> tuple[bool, bool, bool, int, int]:
         mate = self.mate()
         return (
             isinstance(self, MateGivenType),
             mate is not None and mate > 0,
             mate is None,
             -(mate or 0),
-            self.score(),
+            self.score() or 0,
         )
 
     def __eq__(self, other: object) -> bool:
@@ -503,6 +527,9 @@ class Score(abc.ABC):
             return self._score_tuple() == other._score_tuple()
         else:
             return NotImplemented
+
+    def __hash__(self) -> int:
+        return hash(self._score_tuple())
 
     def __lt__(self, other: object) -> bool:
         if isinstance(other, Score):
@@ -528,15 +555,58 @@ class Score(abc.ABC):
         else:
             return NotImplemented
 
+
+def _sf_material_wins(cp: int, *, material: int, as_: tuple[float, float, float, float], bs: tuple[float, float, float, float]) -> int:
+    # https://github.com/official-stockfish/Stockfish/blob/sf_17/src/uci.cpp#L333-L359
+    m = min(78, max(17, material)) / 58
+    a = (((as_[0] * m + as_[1]) * m + as_[2]) * m) + as_[3]
+    b = (((bs[0] * m + bs[1]) * m + bs[2]) * m) + bs[3]
+    # Undo the dynamic normalization of UCIEngine::to_cp().
+    x = cp * a / 100
+    try:
+        return int(0.5 + 1000 / (1 + math.exp((a - x) / b)))
+    except OverflowError:
+        return 0
+
+
+def _sf19_wins(cp: int, *, material: int) -> int:
+    # https://github.com/official-stockfish/Stockfish/blob/sf_19/src/uci.cpp#L546-L547
+    return _sf_material_wins(
+        cp, material=material, as_=(-142.72052667, 372.35176398, -340.71073572, 415.23490212), bs=(5.93832785, 15.61267078, -30.57816876, 69.63866711)
+    )
+
+
+def _sf18_wins(cp: int, *, material: int) -> int:
+    # https://github.com/official-stockfish/Stockfish/blob/sf_18/src/uci.cpp#L510-L511
+    return _sf_material_wins(
+        cp, material=material, as_=(-72.32565836, 185.93832038, -144.58862193, 416.44950446), bs=(83.86794042, -136.06112997, 69.98820887, 47.62901433)
+    )
+
+
+def _sf17_1_wins(cp: int, *, material: int) -> int:
+    # https://github.com/official-stockfish/Stockfish/blob/sf_17.1/src/uci.cpp#L516-L517
+    return _sf_material_wins(
+        cp, material=material, as_=(-13.50030198, 40.92780883, -36.82753545, 386.83004070), bs=(96.53354896, -165.79058388, 90.89679019, 49.29561889)
+    )
+
+
+def _sf17_wins(cp: int, *, material: int) -> int:
+    # https://github.com/official-stockfish/Stockfish/blob/sf_17/src/uci.cpp#L342-L343
+    return _sf_material_wins(
+        cp, material=material, as_=(-37.45051876, 121.19101539, -132.78783573, 420.70576692), bs=(90.26261072, -137.26549898, 71.10130540, 51.35259597)
+    )
+
+
 def _sf16_1_wins(cp: int, *, ply: int) -> int:
     # https://github.com/official-stockfish/Stockfish/blob/sf_16.1/src/uci.cpp#L48
     NormalizeToPawnValue = 356
     # https://github.com/official-stockfish/Stockfish/blob/sf_16.1/src/uci.cpp#L383-L384
-    m = min(120, max(8, ply / 2 + 1)) / 32
+    m = min(120, max(8, ply // 2 + 1)) / 32
     a = (((-1.06249702 * m + 7.42016937) * m + 0.89425629) * m) + 348.60356174
     b = (((-5.33122190 * m + 39.57831533) * m + -90.84473771) * m) + 123.40620748
     x = min(4000, max(cp * NormalizeToPawnValue / 100, -4000))
     return int(0.5 + 1000 / (1 + math.exp((a - x) / b)))
+
 
 def _sf16_wins(cp: int, *, ply: int) -> int:
     # https://github.com/official-stockfish/Stockfish/blob/sf_16/src/uci.h#L38
@@ -548,6 +618,7 @@ def _sf16_wins(cp: int, *, ply: int) -> int:
     x = min(4000, max(cp * NormalizeToPawnValue / 100, -4000))
     return int(0.5 + 1000 / (1 + math.exp((a - x) / b)))
 
+
 def _sf15_1_wins(cp: int, *, ply: int) -> int:
     # https://github.com/official-stockfish/Stockfish/blob/sf_15.1/src/uci.h#L38
     NormalizeToPawnValue = 361
@@ -558,13 +629,15 @@ def _sf15_1_wins(cp: int, *, ply: int) -> int:
     x = min(4000, max(cp * NormalizeToPawnValue / 100, -4000))
     return int(0.5 + 1000 / (1 + math.exp((a - x) / b)))
 
+
 def _sf15_wins(cp: int, *, ply: int) -> int:
     # https://github.com/official-stockfish/Stockfish/blob/sf_15/src/uci.cpp#L200-L220
     m = min(240, max(ply, 0)) / 64
-    a = (((-1.17202460e-1 * m + 5.94729104e-1) * m + 1.12065546e+1) * m) + 1.22606222e+2
+    a = (((-1.17202460e-1 * m + 5.94729104e-1) * m + 1.12065546e1) * m) + 1.22606222e2
     b = (((-1.79066759 * m + 11.30759193) * m + -17.43677612) * m) + 36.47147479
     x = min(2000, max(cp, -2000))
     return int(0.5 + 1000 / (1 + math.exp((a - x) / b)))
+
 
 def _sf14_wins(cp: int, *, ply: int) -> int:
     # https://github.com/official-stockfish/Stockfish/blob/sf_14/src/uci.cpp#L200-L220
@@ -574,6 +647,7 @@ def _sf14_wins(cp: int, *, ply: int) -> int:
     x = min(2000, max(cp, -2000))
     return int(0.5 + 1000 / (1 + math.exp((a - x) / b)))
 
+
 def _sf12_wins(cp: int, *, ply: int) -> int:
     # https://github.com/official-stockfish/Stockfish/blob/sf_12/src/uci.cpp#L198-L218
     m = min(240, max(ply, 0)) / 64
@@ -582,25 +656,27 @@ def _sf12_wins(cp: int, *, ply: int) -> int:
     x = min(1000, max(cp, -1000))
     return int(0.5 + 1000 / (1 + math.exp((a - x) / b)))
 
+
 def _lichess_raw_wins(cp: int) -> int:
     # https://github.com/lichess-org/lila/pull/11148
     # https://github.com/lichess-org/lila/blob/2242b0a08faa06e7be5508d338ede7bb09049777/modules/analyse/src/main/WinPercent.scala#L26-L30
     return round(1000 / (1 + math.exp(-0.00368208 * cp)))
 
 
+@dataclasses.dataclass(frozen=True, eq=False, slots=True)
 class Cp(Score):
     """Centi-pawn score."""
 
-    def __init__(self, cp: int) -> None:
-        self.cp = cp
+    cp: int
+    """The score in centi-pawns."""
 
     def mate(self) -> None:
         return None
 
-    def score(self, *, mate_score: Optional[int] = None) -> int:
+    def score(self, *, mate_score: int | None = None) -> int:
         return self.cp
 
-    def wdl(self, *, model: WdlModel = "sf", ply: int = 30) -> Wdl:
+    def wdl(self, *, model: WdlModel = "sf", ply: int = 30, material: int = 58) -> Wdl:
         if model == "lichess":
             wins = _lichess_raw_wins(max(-1000, min(self.cp, 1000)))
             losses = 1000 - wins
@@ -619,9 +695,21 @@ class Cp(Score):
         elif model == "sf16":
             wins = _sf16_wins(self.cp, ply=ply)
             losses = _sf16_wins(-self.cp, ply=ply)
-        else:
+        elif model == "sf16.1":
             wins = _sf16_1_wins(self.cp, ply=ply)
             losses = _sf16_1_wins(-self.cp, ply=ply)
+        elif model == "sf17":
+            wins = _sf17_wins(self.cp, material=material)
+            losses = _sf17_wins(-self.cp, material=material)
+        elif model == "sf17.1":
+            wins = _sf17_1_wins(self.cp, material=material)
+            losses = _sf17_1_wins(-self.cp, material=material)
+        elif model == "sf18":
+            wins = _sf18_wins(self.cp, material=material)
+            losses = _sf18_wins(-self.cp, material=material)
+        else:
+            wins = _sf19_wins(self.cp, material=material)
+            losses = _sf19_wins(-self.cp, material=material)
         draws = 1000 - wins - losses
         return Wdl(wins, draws, losses)
 
@@ -641,11 +729,16 @@ class Cp(Score):
         return Cp(abs(self.cp))
 
 
+@dataclasses.dataclass(frozen=True, eq=False, slots=True)
 class Mate(Score):
     """Mate score."""
 
-    def __init__(self, moves: int) -> None:
-        self.moves = moves
+    moves: int
+    """
+    The number of moves to mate. Positive if the side to move is
+    delivering mate, positive if it is getting mated (``0`` if it is
+    already checkmated).
+    """
 
     def mate(self) -> int:
         return self.moves
@@ -653,8 +746,8 @@ class Mate(Score):
     @typing.overload
     def score(self, *, mate_score: int) -> int: ...
     @typing.overload
-    def score(self, *, mate_score: Optional[int] = None) -> Optional[int]: ...
-    def score(self, *, mate_score: Optional[int] = None) -> Optional[int]:
+    def score(self, *, mate_score: int | None = None) -> int | None: ...
+    def score(self, *, mate_score: int | None = None) -> int | None:
         if mate_score is None:
             return None
         elif self.moves > 0:
@@ -662,7 +755,7 @@ class Mate(Score):
         else:
             return -mate_score - self.moves
 
-    def wdl(self, *, model: WdlModel = "sf", ply: int = 30) -> Wdl:
+    def wdl(self, *, model: WdlModel = "sf", ply: int = 30, material: int = 58) -> Wdl:
         if model == "lichess":
             cp = (21 - min(10, abs(self.moves))) * 100
             wins = _lichess_raw_wins(cp)
@@ -676,18 +769,23 @@ class Mate(Score):
     def __repr__(self) -> str:
         return "Mate({})".format(str(self).lstrip("#"))
 
-    def __neg__(self) -> Union[MateGivenType, Mate]:
+    def __neg__(self) -> MateGivenType | Mate:
         return MateGiven if not self.moves else Mate(-self.moves)
 
     def __pos__(self) -> Mate:
         return Mate(self.moves)
 
-    def __abs__(self) -> Union[MateGivenType, Mate]:
+    def __abs__(self) -> MateGivenType | Mate:
         return MateGiven if not self.moves else Mate(abs(self.moves))
 
 
 class MateGivenType(Score):
     """Winning mate score, equivalent to ``-Mate(0)``."""
+
+    __slots__ = ()
+
+    def __reduce__(self) -> str:
+        return "MateGiven"
 
     def mate(self) -> int:
         return 0
@@ -695,11 +793,11 @@ class MateGivenType(Score):
     @typing.overload
     def score(self, *, mate_score: int) -> int: ...
     @typing.overload
-    def score(self, *, mate_score: Optional[int] = None) -> Optional[int]: ...
-    def score(self, *, mate_score: Optional[int] = None) -> Optional[int]:
+    def score(self, *, mate_score: int | None = None) -> int | None: ...
+    def score(self, *, mate_score: int | None = None) -> int | None:
         return mate_score
 
-    def wdl(self, *, model: WdlModel = "sf", ply: int = 30) -> Wdl:
+    def wdl(self, *, model: WdlModel = "sf", ply: int = 30, material: int = 58) -> Wdl:
         return Wdl(1000, 0, 0)
 
     def __neg__(self) -> Mate:
@@ -717,19 +815,15 @@ class MateGivenType(Score):
     def __str__(self) -> str:
         return "#+0"
 
-MateGiven = MateGivenType()
+
+MateGiven: MateGivenType = MateGivenType()
 
 
+@dataclasses.dataclass(frozen=True)
 class PovWdl:
     """
     Relative :class:`win/draw/loss statistics <chess.engine.Wdl>` and the point
     of view.
-
-    .. deprecated:: 1.2
-        Behaves like a tuple
-        ``(wdl.relative.wins, wdl.relative.draws, wdl.relative.losses)``
-        for backwards compatibility. But it is recommended to use the provided
-        fields and methods instead.
     """
 
     relative: Wdl
@@ -737,10 +831,6 @@ class PovWdl:
 
     turn: Color
     """The point of view (``chess.WHITE`` or ``chess.BLACK``)."""
-
-    def __init__(self, relative: Wdl, turn: Color) -> None:
-        self.relative = relative
-        self.turn = turn
 
     def white(self) -> Wdl:
         """Gets the :class:`~chess.engine.Wdl` from White's point of view."""
@@ -763,32 +853,8 @@ class PovWdl:
     def __repr__(self) -> str:
         return "PovWdl({!r}, {})".format(self.relative, "WHITE" if self.turn else "BLACK")
 
-    # Unfortunately in python-chess v1.1.0, info["wdl"] was a simple tuple
-    # of the relative permille values, so we have to support __iter__,
-    # __len__, __getitem__, and equality comparisons with other tuples.
-    # Never mind the ordering, because that's not a sensible operation, anyway.
 
-    def __iter__(self) -> Iterator[int]:
-        yield self.relative.wins
-        yield self.relative.draws
-        yield self.relative.losses
-
-    def __len__(self) -> int:
-        return 3
-
-    def __getitem__(self, idx: int) -> int:
-        return (self.relative.wins, self.relative.draws, self.relative.losses)[idx]
-
-    def __eq__(self, other: object) -> bool:
-        if isinstance(other, PovWdl):
-            return self.white() == other.white()
-        elif isinstance(other, tuple):
-            return (self.relative.wins, self.relative.draws, self.relative.losses) == other
-        else:
-            return NotImplemented
-
-
-@dataclasses.dataclass
+@dataclasses.dataclass(frozen=True)
 class Wdl:
     """Win/draw/loss statistics."""
 
@@ -830,16 +896,6 @@ class Wdl:
     def __bool__(self) -> bool:
         return bool(self.total())
 
-    def __iter__(self) -> Iterator[int]:
-        yield self.wins
-        yield self.draws
-        yield self.losses
-
-    def __reversed__(self) -> Iterator[int]:
-        yield self.losses
-        yield self.draws
-        yield self.wins
-
     def __pos__(self) -> Wdl:
         return self
 
@@ -851,12 +907,12 @@ class MockTransport(asyncio.SubprocessTransport, asyncio.WriteTransport):
     def __init__(self, protocol: Protocol) -> None:
         super().__init__()
         self.protocol = protocol
-        self.expectations: Deque[Tuple[str, List[str]]] = collections.deque()
-        self.expected_pings = 0
-        self.stdin_buffer = bytearray()
+        self.expectations: collections.deque[tuple[str, list[str]]] = collections.deque()
+        self.expected_pings: int = 0
+        self.stdin_buffer: bytearray = bytearray()
         self.protocol.connection_made(self)
 
-    def expect(self, expectation: str, responses: List[str] = []) -> None:
+    def expect(self, expectation: str, responses: list[str] = []) -> None:
         self.expectations.append((expectation, responses))
 
     def expect_ping(self) -> None:
@@ -865,11 +921,11 @@ class MockTransport(asyncio.SubprocessTransport, asyncio.WriteTransport):
     def assert_done(self) -> None:
         assert not self.expectations, f"pending expectations: {self.expectations}"
 
-    def get_pipe_transport(self, fd: int) -> Optional[asyncio.BaseTransport]:
+    def get_pipe_transport(self, fd: int) -> asyncio.BaseTransport | None:
         assert fd == 0, f"expected 0 for stdin, got {fd}"
         return self
 
-    def write(self, data: bytes) -> None:
+    def write(self, data: bytes | bytearray | memoryview) -> None:
         self.stdin_buffer.extend(data)
         while b"\n" in self.stdin_buffer:
             line_bytes, self.stdin_buffer = self.stdin_buffer.split(b"\n", 1)
@@ -888,17 +944,14 @@ class MockTransport(asyncio.SubprocessTransport, asyncio.WriteTransport):
     def get_pid(self) -> int:
         return id(self)
 
-    def get_returncode(self) -> Optional[int]:
+    def get_returncode(self) -> int | None:
         return None if self.expectations else 0
 
 
 class Protocol(asyncio.SubprocessProtocol, metaclass=abc.ABCMeta):
     """Protocol for communicating with a chess engine process."""
 
-    options: MutableMapping[str, Option]
-    """Dictionary of available options."""
-
-    id: Dict[str, str]
+    id: dict[str, str]
     """
     Dictionary of information about the engine. Common keys are ``name``
     and ``author``.
@@ -908,26 +961,26 @@ class Protocol(asyncio.SubprocessProtocol, metaclass=abc.ABCMeta):
     """Future: Exit code of the process."""
 
     def __init__(self) -> None:
-        self.loop = asyncio.get_running_loop()
-        self.transport: Optional[asyncio.SubprocessTransport] = None
+        self.loop: asyncio.AbstractEventLoop = asyncio.get_running_loop()
+        self.transport: asyncio.SubprocessTransport | None = None
 
-        self.buffer = {
+        self.buffer: dict[int, bytearray] = {
             1: bytearray(),  # stdout
             2: bytearray(),  # stderr
         }
 
-        self.command: Optional[BaseCommand[Any]] = None
-        self.next_command: Optional[BaseCommand[Any]] = None
+        self.command: BaseCommand[Any] | None = None
+        self.next_command: BaseCommand[Any] | None = None
 
         self.initialized = False
         self.returncode: asyncio.Future[int] = asyncio.Future()
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
         # SubprocessTransport expected, but not checked to allow duck typing.
-        self.transport = transport  # type: ignore
+        self.transport = typing.cast(asyncio.SubprocessTransport, transport)
         LOGGER.debug("%s: Connection made", self)
 
-    def connection_lost(self, exc: Optional[Exception]) -> None:
+    def connection_lost(self, exc: Exception | None) -> None:
         assert self.transport is not None
         code = self.transport.get_returncode()
         assert code is not None, "connect lost, but got no returncode"
@@ -953,8 +1006,8 @@ class Protocol(asyncio.SubprocessProtocol, metaclass=abc.ABCMeta):
         # WriteTransport expected, but not checked to allow duck typing.
         stdin.write((line + "\n").encode("utf-8"))  # type: ignore
 
-    def pipe_data_received(self, fd: int, data: Union[bytes, str]) -> None:
-        self.buffer[fd].extend(data)  # type: ignore
+    def pipe_data_received(self, fd: int, data: bytes | str) -> None:
+        self.buffer[fd].extend(typing.cast(bytes, data))
         while b"\n" in self.buffer[fd]:
             line_bytes, self.buffer[fd] = self.buffer[fd].split(b"\n", 1)
             if line_bytes.endswith(b"\r"):
@@ -992,9 +1045,7 @@ class Protocol(asyncio.SubprocessProtocol, metaclass=abc.ABCMeta):
         assert command.state == CommandState.NEW, command.state
 
         if self.next_command is not None:
-            self.next_command.result.cancel()
-            self.next_command.finished.cancel()
-            self.next_command.set_finished()
+            self.next_command._cancel()
 
         self.next_command = command
 
@@ -1002,6 +1053,11 @@ class Protocol(asyncio.SubprocessProtocol, metaclass=abc.ABCMeta):
             self.command, self.next_command = self.next_command, None
             if self.command is not None:
                 cmd = self.command
+
+                if cmd.result.cancelled():
+                    cmd._cancel()
+                    self.command = None
+                    return
 
                 def cancel_if_cancelled(result: asyncio.Future[T]) -> None:
                     if result.cancelled():
@@ -1023,6 +1079,11 @@ class Protocol(asyncio.SubprocessProtocol, metaclass=abc.ABCMeta):
     def __repr__(self) -> str:
         pid = self.transport.get_pid() if self.transport is not None else "?"
         return f"<{type(self).__name__} (pid={pid})>"
+
+    @property
+    @abc.abstractmethod
+    def options(self) -> MutableMapping[str, Option]:
+        """Dictionary of available options."""
 
     @abc.abstractmethod
     async def initialize(self) -> None:
@@ -1047,7 +1108,7 @@ class Protocol(asyncio.SubprocessProtocol, metaclass=abc.ABCMeta):
         """
 
     @abc.abstractmethod
-    async def send_opponent_information(self, *, opponent: Optional[Opponent] = None, engine_rating: Optional[int] = None) -> None:
+    async def send_opponent_information(self, *, opponent: Opponent | None = None, engine_rating: int | None = None) -> None:
         """
         Sends the engine information about its opponent. The information will
         be sent after a new game is announced and before the first move. This
@@ -1059,7 +1120,19 @@ class Protocol(asyncio.SubprocessProtocol, metaclass=abc.ABCMeta):
         """
 
     @abc.abstractmethod
-    async def play(self, board: chess.Board, limit: Limit, *, game: object = None, info: Info = INFO_NONE, ponder: bool = False, draw_offered: bool = False, root_moves: Optional[Iterable[chess.Move]] = None, options: ConfigMapping = {}, opponent: Optional[Opponent] = None) -> PlayResult:
+    async def play(
+        self,
+        board: chess.Board,
+        limit: Limit,
+        *,
+        game: object = None,
+        info: Info = INFO_NONE,
+        ponder: bool = False,
+        draw_offered: bool = False,
+        root_moves: Iterable[chess.Move] | None = None,
+        options: ConfigMapping = {},
+        opponent: Opponent | None = None,
+    ) -> PlayResult:
         """
         Plays a position.
 
@@ -1092,12 +1165,51 @@ class Protocol(asyncio.SubprocessProtocol, metaclass=abc.ABCMeta):
         """
 
     @typing.overload
-    async def analyse(self, board: chess.Board, limit: Limit, *, game: object = None, info: Info = INFO_ALL, root_moves: Optional[Iterable[chess.Move]] = None, options: ConfigMapping = {}) -> InfoDict: ...
+    async def analyse(
+        self,
+        board: chess.Board,
+        limit: Limit,
+        *,
+        game: object = None,
+        info: Info = INFO_ALL,
+        root_moves: Iterable[chess.Move] | None = None,
+        options: ConfigMapping = {},
+    ) -> InfoDict: ...
     @typing.overload
-    async def analyse(self, board: chess.Board, limit: Limit, *, multipv: int, game: object = None, info: Info = INFO_ALL, root_moves: Optional[Iterable[chess.Move]] = None, options: ConfigMapping = {}) -> List[InfoDict]: ...
+    async def analyse(
+        self,
+        board: chess.Board,
+        limit: Limit,
+        *,
+        multipv: int,
+        game: object = None,
+        info: Info = INFO_ALL,
+        root_moves: Iterable[chess.Move] | None = None,
+        options: ConfigMapping = {},
+    ) -> list[InfoDict]: ...
     @typing.overload
-    async def analyse(self, board: chess.Board, limit: Limit, *, multipv: Optional[int] = None, game: object = None, info: Info = INFO_ALL, root_moves: Optional[Iterable[chess.Move]] = None, options: ConfigMapping = {}) -> Union[List[InfoDict], InfoDict]: ...
-    async def analyse(self, board: chess.Board, limit: Limit, *, multipv: Optional[int] = None, game: object = None, info: Info = INFO_ALL, root_moves: Optional[Iterable[chess.Move]] = None, options: ConfigMapping = {}) -> Union[List[InfoDict], InfoDict]:
+    async def analyse(
+        self,
+        board: chess.Board,
+        limit: Limit,
+        *,
+        multipv: int | None = None,
+        game: object = None,
+        info: Info = INFO_ALL,
+        root_moves: Iterable[chess.Move] | None = None,
+        options: ConfigMapping = {},
+    ) -> list[InfoDict] | InfoDict: ...
+    async def analyse(
+        self,
+        board: chess.Board,
+        limit: Limit,
+        *,
+        multipv: int | None = None,
+        game: object = None,
+        info: Info = INFO_ALL,
+        root_moves: Iterable[chess.Move] | None = None,
+        options: ConfigMapping = {},
+    ) -> list[InfoDict] | InfoDict:
         """
         Analyses a position and returns a dictionary of
         :class:`information <chess.engine.InfoDict>`.
@@ -1132,7 +1244,17 @@ class Protocol(asyncio.SubprocessProtocol, metaclass=abc.ABCMeta):
         return analysis.info if multipv is None else analysis.multipv
 
     @abc.abstractmethod
-    async def analysis(self, board: chess.Board, limit: Optional[Limit] = None, *, multipv: Optional[int] = None, game: object = None, info: Info = INFO_ALL, root_moves: Optional[Iterable[chess.Move]] = None, options: ConfigMapping = {}) -> AnalysisResult:
+    async def analysis(
+        self,
+        board: chess.Board,
+        limit: Limit | None = None,
+        *,
+        multipv: int | None = None,
+        game: object = None,
+        info: Info = INFO_ALL,
+        root_moves: Iterable[chess.Move] | None = None,
+        options: ConfigMapping = {},
+    ) -> AnalysisResult:
         """
         Starts analysing a position.
 
@@ -1163,7 +1285,7 @@ class Protocol(asyncio.SubprocessProtocol, metaclass=abc.ABCMeta):
         """
 
     @abc.abstractmethod
-    async def send_game_result(self, board: chess.Board, winner: Optional[Color] = None, game_ending: Optional[str] = None, game_complete: bool = True) -> None:
+    async def send_game_result(self, board: chess.Board, winner: Color | None = None, game_ending: str | None = None, game_complete: bool = True) -> None:
         """
         Sends the engine the result of the game.
 
@@ -1193,21 +1315,15 @@ class Protocol(asyncio.SubprocessProtocol, metaclass=abc.ABCMeta):
         """Asks the engine to shut down."""
 
     @classmethod
-    async def popen(cls: Type[ProtocolT], command: Union[str, List[str]], *, setpgrp: bool = False, **popen_args: Any) -> Tuple[asyncio.SubprocessTransport, ProtocolT]:
+    async def popen(cls, command: str | list[str], *, setpgrp: bool = False, **popen_args: Any) -> tuple[asyncio.SubprocessTransport, Self]:
         if not isinstance(command, list):
             command = [command]
 
         if setpgrp:
-            try:
-                # Windows.
-                popen_args["creationflags"] = popen_args.get("creationflags", 0) | subprocess.CREATE_NEW_PROCESS_GROUP  # type: ignore
-            except AttributeError:
-                # Unix.
-                if sys.version_info >= (3, 11):
-                    popen_args["process_group"] = 0
-                else:
-                    # Before Python 3.11
-                    popen_args["start_new_session"] = True
+            if sys.platform == "win32":
+                popen_args["creationflags"] = popen_args.get("creationflags", 0) | subprocess.CREATE_NEW_PROCESS_GROUP
+            else:
+                popen_args["process_group"] = 0
 
         return await asyncio.get_running_loop().subprocess_exec(cls, *command, **popen_args)
 
@@ -1223,12 +1339,12 @@ class BaseCommand(Generic[T]):
     def __init__(self, engine: Protocol) -> None:
         self._engine = engine
 
-        self.state = CommandState.NEW
+        self.state: CommandState = CommandState.NEW
 
         self.result: asyncio.Future[T] = asyncio.Future()
         self.finished: asyncio.Future[None] = asyncio.Future()
 
-        self._finished_callbacks: List[Callable[[], None]] = []
+        self._finished_callbacks: list[Callable[[], None]] = []
 
     def add_finished_callback(self, callback: Callable[[], None]) -> None:
         self._finished_callbacks.append(callback)
@@ -1240,7 +1356,7 @@ class BaseCommand(Generic[T]):
                 self._finished_callbacks.pop()()
 
     def _engine_terminated(self, code: int) -> None:
-        hint = ", binary not compatible with cpu?" if code in [-4, 0xc000001d] else ""
+        hint = ", binary not compatible with cpu?" if code in [-4, 0xC000001D] else ""
         exc = EngineTerminatedError(f"engine process died unexpectedly (exit code: {code}{hint})")
         if self.state == CommandState.ACTIVE:
             self.engine_terminated(exc)
@@ -1254,12 +1370,14 @@ class BaseCommand(Generic[T]):
         if not self.result.done():
             self.result.set_exception(exc)
         else:
-            self._engine.loop.call_exception_handler({ # XXX
-                "message": f"{type(self).__name__} failed after returning preliminary result ({self.result!r})",
-                "exception": exc,
-                "protocol": self._engine,
-                "transport": self._engine.transport,
-            })
+            self._engine.loop.call_exception_handler(
+                {  # XXX
+                    "message": f"{type(self).__name__} failed after returning preliminary result ({self.result!r})",
+                    "exception": exc,
+                    "protocol": self._engine,
+                    "transport": self._engine.transport,
+                }
+            )
 
         if not self.finished.done():
             self.finished.set_result(None)
@@ -1274,7 +1392,13 @@ class BaseCommand(Generic[T]):
         self._dispatch_finished()
 
     def _cancel(self) -> None:
-        if self.state != CommandState.CANCELLING and self.state != CommandState.DONE:
+        if self.state == CommandState.NEW:
+            self.state = CommandState.DONE
+            self.result.cancel()
+            if not self.finished.done():
+                self.finished.set_result(None)
+            self._dispatch_finished()
+        elif self.state != CommandState.CANCELLING and self.state != CommandState.DONE:
             assert self.state == CommandState.ACTIVE, self.state
             self.state = CommandState.CANCELLING
             self.cancel()
@@ -1324,15 +1448,20 @@ class UciProtocol(Protocol):
 
     def __init__(self) -> None:
         super().__init__()
-        self.options: UciOptionMap[Option] = UciOptionMap()
+        self._options: UciOptionMap[Option] = UciOptionMap()
         self.config: UciOptionMap[ConfigValue] = UciOptionMap()
         self.target_config: UciOptionMap[ConfigValue] = UciOptionMap()
-        self.id = {}
-        self.board = chess.Board()
+        self.id: dict[str, str] = {}
+        self.board: chess.Board = chess.Board()
         self.game: object = None
-        self.first_game = True
-        self.may_ponderhit: Optional[chess.Board] = None
-        self.ponderhit = False
+        self.first_game: bool = True
+        self.may_ponderhit: chess.Board | None = None
+        self.ponderhit: bool = False
+
+    @property
+    @override
+    def options(self) -> UciOptionMap[Option]:
+        return self._options
 
     async def initialize(self) -> None:
         class UciInitializeCommand(BaseCommand[None]):
@@ -1366,9 +1495,9 @@ class UciProtocol(Protocol):
                 option_parts: dict[str, str] = {k: "" for k in ["name", "type", "default", "min", "max"]}
                 var = []
 
-                parameters = list(option_parts.keys()) + ['var']
-                inner_regex = '|'.join([fr"\b{parameter}\b" for parameter in parameters])
-                option_regex = fr"\s*({inner_regex})\s*"
+                parameters = list(option_parts.keys()) + ["var"]
+                inner_regex = "|".join([rf"\b{parameter}\b" for parameter in parameters])
+                option_regex = rf"\s*({inner_regex})\s*"
                 for token in re.split(option_regex, arg.strip()):
                     if token == "var" or (token in option_parts and not option_parts[token]):
                         current_parameter = token
@@ -1377,7 +1506,7 @@ class UciProtocol(Protocol):
                     elif current_parameter:
                         option_parts[current_parameter] = token
 
-                def parse_min_max_value(option_parts: dict[str, str], which: Literal["min", "max"]) -> Optional[int]:
+                def parse_min_max_value(option_parts: dict[str, str], which: Literal["min", "max"]) -> int | None:
                     try:
                         number = option_parts[which]
                         return int(number) if number else None
@@ -1434,7 +1563,7 @@ class UciProtocol(Protocol):
         class UciPingCommand(BaseCommand[None]):
             def __init__(self, engine: UciProtocol) -> None:
                 super().__init__(engine)
-                self.engine =  engine
+                self.engine = engine
 
             def start(self) -> None:
                 self.engine._isready()
@@ -1492,7 +1621,7 @@ class UciProtocol(Protocol):
 
         return await self.communicate(UciConfigureCommand)
 
-    def _opponent_configuration(self, *, opponent: Optional[Opponent] = None) -> ConfigMapping:
+    def _opponent_configuration(self, *, opponent: Opponent | None = None) -> ConfigMapping:
         if opponent and opponent.name and "UCI_Opponent" in self.options:
             rating = opponent.rating or "none"
             title = opponent.title or "none"
@@ -1501,7 +1630,7 @@ class UciProtocol(Protocol):
         else:
             return {}
 
-    async def send_opponent_information(self, *, opponent: Optional[Opponent] = None, engine_rating: Optional[int] = None) -> None:
+    async def send_opponent_information(self, *, opponent: Opponent | None = None, engine_rating: int | None = None) -> None:
         return await self.configure(self._opponent_configuration(opponent=opponent))
 
     def _position(self, board: chess.Board) -> None:
@@ -1538,7 +1667,7 @@ class UciProtocol(Protocol):
         self.send_line(" ".join(builder))
         self.board = board.copy(stack=False)
 
-    def _go(self, limit: Limit, *, root_moves: Optional[Iterable[chess.Move]] = None, ponder: bool = False, infinite: bool = False) -> None:
+    def _go(self, limit: Limit, *, root_moves: Iterable[chess.Move] | None = None, ponder: bool = False, infinite: bool = False) -> None:
         builder = ["go"]
         if ponder:
             builder.append("ponder")
@@ -1573,15 +1702,24 @@ class UciProtocol(Protocol):
             builder.append("infinite")
         if root_moves is not None:
             builder.append("searchmoves")
-            if root_moves:
-                builder.extend(move.uci() for move in root_moves)
-            else:
-                # Work around searchmoves followed by nothing.
-                builder.append("0000")
+            # Work around searchmoves followed by nothing.
+            builder.extend([move.uci() for move in root_moves] or ["0000"])
         self.send_line(" ".join(builder))
 
-    async def play(self, board: chess.Board, limit: Limit, *, game: object = None, info: Info = INFO_NONE, ponder: bool = False, draw_offered: bool = False, root_moves: Optional[Iterable[chess.Move]] = None, options: ConfigMapping = {}, opponent: Optional[Opponent] = None) -> PlayResult:
-        new_options: Dict[str, ConfigValue] = {}
+    async def play(
+        self,
+        board: chess.Board,
+        limit: Limit,
+        *,
+        game: object = None,
+        info: Info = INFO_NONE,
+        ponder: bool = False,
+        draw_offered: bool = False,
+        root_moves: Iterable[chess.Move] | None = None,
+        options: ConfigMapping = {},
+        opponent: Opponent | None = None,
+    ) -> PlayResult:
+        new_options: dict[str, ConfigValue] = {}
         for name, value in options.items():
             new_options[name] = value
         new_options.update(self._opponent_configuration(opponent=opponent))
@@ -1601,7 +1739,7 @@ class UciProtocol(Protocol):
             @override
             def start(self) -> None:
                 self.info: InfoDict = {}
-                self.pondering: Optional[chess.Board] = None
+                self.pondering: chess.Board | None = None
                 self.sent_isready = False
                 self.start_time = time.perf_counter()
 
@@ -1610,7 +1748,11 @@ class UciProtocol(Protocol):
                     self.engine.send_line("ponderhit")
                     return
 
-                if "UCI_AnalyseMode" in self.engine.options and "UCI_AnalyseMode" not in self.engine.target_config and all(name.lower() != "uci_analysemode" for name in new_options):
+                if (
+                    "UCI_AnalyseMode" in self.engine.options
+                    and "UCI_AnalyseMode" not in self.engine.target_config
+                    and all(name.lower() != "uci_analysemode" for name in new_options)
+                ):
                     self.engine._setoption("UCI_AnalyseMode", False)
                 if "Ponder" in self.engine.options:
                     self.engine._setoption("Ponder", ponder)
@@ -1643,12 +1785,16 @@ class UciProtocol(Protocol):
 
             def _readyok(self) -> None:
                 self.sent_isready = False
+                if self.state == CommandState.CANCELLING:
+                    # Cancelled while waiting for readyok. Do not start searching.
+                    self.end()
+                    return
                 engine._position(board)
                 engine._go(limit, root_moves=root_moves)
 
             def _info(self, arg: str) -> None:
                 if not self.pondering:
-                    self.info.update(_parse_uci_info(arg, self.engine.board, info))
+                    _merge_info(self.info, _parse_uci_info(arg, self.engine.board, info))
 
             def _bestmove(self, arg: str) -> None:
                 if self.pondering:
@@ -1667,11 +1813,11 @@ class UciProtocol(Protocol):
                         time_used = time.perf_counter() - self.start_time
                         ponder_limit = copy.copy(limit)
                         if ponder_limit.white_clock is not None:
-                            ponder_limit.white_clock += (ponder_limit.white_inc or 0.0)
+                            ponder_limit.white_clock += ponder_limit.white_inc or 0.0
                             if self.pondering.turn == chess.WHITE:
                                 ponder_limit.white_clock -= time_used
                         if ponder_limit.black_clock is not None:
-                            ponder_limit.black_clock += (ponder_limit.black_inc or 0.0)
+                            ponder_limit.black_clock += ponder_limit.black_inc or 0.0
                             if self.pondering.turn == chess.BLACK:
                                 ponder_limit.black_clock -= time_used
                         if ponder_limit.remaining_moves:
@@ -1688,10 +1834,15 @@ class UciProtocol(Protocol):
 
             @override
             def cancel(self) -> None:
-                if self.engine.may_ponderhit and self.pondering and self.engine.may_ponderhit.move_stack == self.pondering.move_stack and self.engine.may_ponderhit == self.pondering:
+                if (
+                    self.engine.may_ponderhit
+                    and self.pondering
+                    and self.engine.may_ponderhit.move_stack == self.pondering.move_stack
+                    and self.engine.may_ponderhit == self.pondering
+                ):
                     self.engine.ponderhit = True
                     self.end()
-                else:
+                elif not self.sent_isready:
                     self.engine.send_line("stop")
 
             @override
@@ -1702,7 +1853,17 @@ class UciProtocol(Protocol):
 
         return await self.communicate(UciPlayCommand)
 
-    async def analysis(self, board: chess.Board, limit: Optional[Limit] = None, *, multipv: Optional[int] = None, game: object = None, info: Info = INFO_ALL, root_moves: Optional[Iterable[chess.Move]] = None, options: ConfigMapping = {}) -> AnalysisResult:
+    async def analysis(
+        self,
+        board: chess.Board,
+        limit: Limit | None = None,
+        *,
+        multipv: int | None = None,
+        game: object = None,
+        info: Info = INFO_ALL,
+        root_moves: Iterable[chess.Move] | None = None,
+        options: ConfigMapping = {},
+    ) -> AnalysisResult:
         class UciAnalysisCommand(BaseCommand[AnalysisResult]):
             def __init__(self, engine: UciProtocol):
                 super().__init__(engine)
@@ -1714,7 +1875,11 @@ class UciProtocol(Protocol):
 
                 if "Ponder" in self.engine.options:
                     self.engine._setoption("Ponder", False)
-                if "UCI_AnalyseMode" in self.engine.options and "UCI_AnalyseMode" not in self.engine.target_config and all(name.lower() != "uci_analysemode" for name in options):
+                if (
+                    "UCI_AnalyseMode" in self.engine.options
+                    and "UCI_AnalyseMode" not in self.engine.target_config
+                    and all(name.lower() != "uci_analysemode" for name in options)
+                ):
                     self.engine._setoption("UCI_AnalyseMode", True)
                 if "MultiPV" in self.engine.options or (multipv and multipv > 1):
                     self.engine._setoption("MultiPV", 1 if multipv is None else multipv)
@@ -1743,6 +1908,10 @@ class UciProtocol(Protocol):
 
             def _readyok(self) -> None:
                 self.sent_isready = False
+                if self.state == CommandState.CANCELLING:
+                    # Cancelled while waiting for readyok. Do not start searching.
+                    self.set_finished()
+                    return
                 self.engine._position(board)
 
                 if limit:
@@ -1764,7 +1933,8 @@ class UciProtocol(Protocol):
 
             @override
             def cancel(self) -> None:
-                self.engine.send_line("stop")
+                if not self.sent_isready:
+                    self.engine.send_line("stop")
 
             @override
             def engine_terminated(self, exc: Exception) -> None:
@@ -1773,7 +1943,7 @@ class UciProtocol(Protocol):
 
         return await self.communicate(UciAnalysisCommand)
 
-    async def send_game_result(self, board: chess.Board, winner: Optional[Color] = None, game_ending: Optional[str] = None, game_complete: bool = True) -> None:
+    async def send_game_result(self, board: chess.Board, winner: Color | None = None, game_ending: str | None = None, game_complete: bool = True) -> None:
         pass
 
     async def quit(self) -> None:
@@ -1782,6 +1952,7 @@ class UciProtocol(Protocol):
 
 
 UCI_REGEX = re.compile(r"^[a-h][1-8][a-h][1-8][pnbrqk]?|[PNBRQK]@[a-h][1-8]|0000\Z")
+
 
 def _create_variation_line(root_board: chess.Board, line: str) -> tuple[list[chess.Move], str]:
     board = root_board.copy(stack=False)
@@ -1807,7 +1978,7 @@ def _parse_uci_info(arg: str, root_board: chess.Board, selector: Info = INFO_ALL
         if parameter == "string":
             info["string"] = remaining_line
             break
-        elif parameter in ["depth", "seldepth", "nodes", "multipv", "currmovenumber", "hashfull", "nps", "tbhits", "cpuload"]:
+        elif parameter in ["depth", "seldepth", "nodes", "multipv", "currmovenumber", "hashfull", "nps", "tbhits", "cpuload", "movesleft"]:
             try:
                 number, remaining_line = _next_token(remaining_line)
                 info[parameter] = int(number)  # type: ignore
@@ -1830,8 +2001,11 @@ def _parse_uci_info(arg: str, root_board: chess.Board, selector: Info = INFO_ALL
                 kind, remaining_line = _next_token(remaining_line)
                 value, remaining_line = _next_token(remaining_line)
                 token, remaining_after_token = _next_token(remaining_line)
-                if token in ["lowerbound", "upperbound"]:
-                    info[token] = True  # type: ignore
+                if token == "lowerbound":
+                    info["lowerbound"] = True
+                    remaining_line = remaining_after_token
+                elif token == "upperbound":
+                    info["upperbound"] = True
                     remaining_line = remaining_after_token
                 if kind == "cp":
                     info["score"] = PovScore(Cp(int(value)), root_board.turn)
@@ -1888,6 +2062,7 @@ def _parse_uci_info(arg: str, root_board: chess.Board, selector: Info = INFO_ALL
 
     return info
 
+
 def _parse_uci_bestmove(board: chess.Board, args: str) -> BestMove:
     tokens = args.split()
 
@@ -1913,19 +2088,23 @@ def _parse_uci_bestmove(board: chess.Board, args: str) -> BestMove:
     return BestMove(move, ponder)
 
 
-def _chain_config(a: ConfigMapping, b: ConfigMapping) -> Iterator[Tuple[str, ConfigValue]]:
-    for name, value in a.items():
-        yield name, value
-    for name, value in b.items():
-        if name not in a:
-            yield name, value
+def _chain_config(a: ConfigMapping, b: ConfigMapping) -> Iterable[tuple[str, ConfigValue]]:
+    merged = dict(a)
+    for k, v in b.items():
+        merged.setdefault(k, v)
+    if "Hash" in merged and "Threads" in merged:
+        # Move Hash after Threads, as recommended by Stockfish.
+        hash_val = merged["Hash"]
+        del merged["Hash"]
+        merged["Hash"] = hash_val
+    return merged.items()
 
 
 class UciOptionMap(MutableMapping[str, T]):
     """Dictionary with case-insensitive keys."""
 
-    def __init__(self, data: Optional[Iterable[Tuple[str, T]]] = None, **kwargs: T) -> None:
-        self._store: Dict[str, Tuple[str, T]] = {}
+    def __init__(self, data: Iterable[tuple[str, T]] | None = None, **kwargs: T) -> None:
+        self._store: dict[str, tuple[str, T]] = {}
         if data is None:
             data = {}
         self.update(data, **kwargs)
@@ -1980,21 +2159,26 @@ class XBoardProtocol(Protocol):
 
     def __init__(self) -> None:
         super().__init__()
-        self.features: Dict[str, Union[int, str]] = {}
-        self.id = {}
-        self.options = {
+        self.features: dict[str, int | str] = {}
+        self.id: dict[str, str] = {}
+        self._options = {
             "random": Option("random", "check", False, None, None, None),
             "computer": Option("computer", "check", False, None, None, None),
             "name": Option("name", "string", "", None, None, None),
             "engine_rating": Option("engine_rating", "spin", 0, None, None, None),
-            "opponent_rating": Option("opponent_rating", "spin", 0, None, None, None)
+            "opponent_rating": Option("opponent_rating", "spin", 0, None, None, None),
         }
-        self.config: Dict[str, ConfigValue] = {}
-        self.target_config: Dict[str, ConfigValue] = {}
-        self.board = chess.Board()
+        self.config: dict[str, ConfigValue] = {}
+        self.target_config: dict[str, ConfigValue] = {}
+        self.board: chess.Board = chess.Board()
         self.game: object = None
         self.clock_id: object = None
-        self.first_game = True
+        self.first_game: bool = True
+
+    @property
+    @override
+    def options(self) -> dict[str, Option]:
+        return self._options
 
     async def initialize(self) -> None:
         class XBoardInitializeCommand(BaseCommand[None]):
@@ -2095,14 +2279,14 @@ class XBoardProtocol(Protocol):
     def _ping(self, n: int) -> None:
         self.send_line(f"ping {n}")
 
-    def _variant(self, variant: Optional[str]) -> None:
+    def _variant(self, variant: str | None) -> None:
         variants = str(self.features.get("variants", "")).split(",")
         if not variant or variant not in variants:
             raise EngineError("unsupported xboard variant: {} (available: {})".format(variant, ", ".join(variants)))
 
         self.send_line(f"variant {variant}")
 
-    def _new(self, board: chess.Board, game: object, options: ConfigMapping, opponent: Optional[Opponent] = None) -> None:
+    def _new(self, board: chess.Board, game: object, options: ConfigMapping, opponent: Opponent | None = None) -> None:
         self._configure(options)
         self._configure(self._opponent_configuration(opponent=opponent))
 
@@ -2179,7 +2363,7 @@ class XBoardProtocol(Protocol):
 
             @override
             def start(self) -> None:
-                n = id(self) & 0xffff
+                n = id(self) & 0xFFFF
                 self.pong = f"pong {n}"
                 self.engine._ping(n)
 
@@ -2195,7 +2379,19 @@ class XBoardProtocol(Protocol):
 
         return await self.communicate(XBoardPingCommand)
 
-    async def play(self, board: chess.Board, limit: Limit, *, game: object = None, info: Info = INFO_NONE, ponder: bool = False, draw_offered: bool = False, root_moves: Optional[Iterable[chess.Move]] = None, options: ConfigMapping = {}, opponent: Optional[Opponent] = None) -> PlayResult:
+    async def play(
+        self,
+        board: chess.Board,
+        limit: Limit,
+        *,
+        game: object = None,
+        info: Info = INFO_NONE,
+        ponder: bool = False,
+        draw_offered: bool = False,
+        root_moves: Iterable[chess.Move] | None = None,
+        options: ConfigMapping = {},
+        opponent: Opponent | None = None,
+    ) -> PlayResult:
         if root_moves is not None:
             raise EngineError("play with root_moves, but xboard supports 'include' only in analysis mode")
 
@@ -2208,8 +2404,8 @@ class XBoardProtocol(Protocol):
             def start(self) -> None:
                 self.play_result = PlayResult(None, None)
                 self.stopped = False
-                self.pong_after_move: Optional[str] = None
-                self.pong_after_ponder: Optional[str] = None
+                self.pong_after_move: str | None = None
+                self.pong_after_ponder: str | None = None
 
                 # Set game, position and configure.
                 self.engine._new(board, game, options, opponent)
@@ -2286,7 +2482,7 @@ class XBoardProtocol(Protocol):
                 else:
                     LOGGER.warning("%s: Unexpected engine output: %r", self.engine, line)
 
-            def _send_time_control(self, clock: Optional[float], increment: Optional[float]) -> None:
+            def _send_time_control(self, clock: float | None, increment: float | None) -> None:
                 if limit.remaining_moves or clock is not None or increment is not None:
                     base_mins, base_secs = divmod(int(clock or 0), 60)
                     self.engine.send_line(f"level {limit.remaining_moves or 0} {base_mins}:{base_secs:02d} {increment or 0}")
@@ -2322,7 +2518,7 @@ class XBoardProtocol(Protocol):
 
             def _ping_after_move(self) -> None:
                 if self.pong_after_move is None:
-                    n = id(self) & 0xffff
+                    n = id(self) & 0xFFFF
                     self.pong_after_move = f"pong {n}"
                     self.engine._ping(n)
 
@@ -2338,7 +2534,7 @@ class XBoardProtocol(Protocol):
                 if ponder:
                     self.engine.send_line("easy")
 
-                    n = (id(self) + 1) & 0xffff
+                    n = (id(self) + 1) & 0xFFFF
                     self.pong_after_ponder = f"pong {n}"
                     self.engine._ping(n)
 
@@ -2350,7 +2546,17 @@ class XBoardProtocol(Protocol):
 
         return await self.communicate(XBoardPlayCommand)
 
-    async def analysis(self, board: chess.Board, limit: Optional[Limit] = None, *, multipv: Optional[int] = None, game: object = None, info: Info = INFO_ALL, root_moves: Optional[Iterable[chess.Move]] = None, options: ConfigMapping = {}) -> AnalysisResult:
+    async def analysis(
+        self,
+        board: chess.Board,
+        limit: Limit | None = None,
+        *,
+        multipv: int | None = None,
+        game: object = None,
+        info: Info = INFO_ALL,
+        root_moves: Iterable[chess.Move] | None = None,
+        options: ConfigMapping = {},
+    ) -> AnalysisResult:
         if multipv is not None:
             raise EngineError("xboard engine does not support multipv")
 
@@ -2365,9 +2571,9 @@ class XBoardProtocol(Protocol):
             @override
             def start(self) -> None:
                 self.stopped = False
-                self.best_move: Optional[chess.Move] = None
+                self.best_move: chess.Move | None = None
                 self.analysis = AnalysisResult(stop=lambda: self.cancel())
-                self.final_pong: Optional[str] = None
+                self.final_pong: str | None = None
 
                 self.engine._new(board, game, options)
 
@@ -2385,7 +2591,7 @@ class XBoardProtocol(Protocol):
                 self.result.set_result(self.analysis)
 
                 if limit is not None and limit.time is not None:
-                    self.time_limit_handle: Optional[asyncio.Handle] = self.engine.loop.call_later(limit.time, lambda: self.cancel())
+                    self.time_limit_handle: asyncio.Handle | None = self.engine.loop.call_later(limit.time, lambda: self.cancel())
                 else:
                     self.time_limit_handle = None
 
@@ -2439,7 +2645,7 @@ class XBoardProtocol(Protocol):
                 self.engine.send_line(".")
                 self.engine.send_line("exit")
 
-                n = id(self) & 0xffff
+                n = id(self) & 0xFFFF
                 self.final_pong = f"pong {n}"
                 self.engine._ping(n)
 
@@ -2500,23 +2706,25 @@ class XBoardProtocol(Protocol):
 
         return await self.communicate(XBoardConfigureCommand)
 
-    def _opponent_configuration(self, *, opponent: Optional[Opponent] = None, engine_rating: Optional[int] = None) -> ConfigMapping:
+    def _opponent_configuration(self, *, opponent: Opponent | None = None, engine_rating: int | None = None) -> ConfigMapping:
         if opponent is None:
             return {}
 
-        opponent_info: Dict[str, Union[int, bool, str]] = {"engine_rating": engine_rating or self.target_config.get("engine_rating") or 0,
-                                                           "opponent_rating": opponent.rating or 0,
-                                                           "computer": opponent.is_engine or False}
+        opponent_info: dict[str, int | bool | str] = {
+            "engine_rating": engine_rating or self.target_config.get("engine_rating") or 0,
+            "opponent_rating": opponent.rating or 0,
+            "computer": opponent.is_engine or False,
+        }
 
         if opponent.name and self.features.get("name", True):
             opponent_info["name"] = f"{opponent.title or ''} {opponent.name}".strip()
 
         return opponent_info
 
-    async def send_opponent_information(self, *, opponent: Optional[Opponent] = None, engine_rating: Optional[int] = None) -> None:
+    async def send_opponent_information(self, *, opponent: Opponent | None = None, engine_rating: int | None = None) -> None:
         return await self.configure(self._opponent_configuration(opponent=opponent, engine_rating=engine_rating))
 
-    async def send_game_result(self, board: chess.Board, winner: Optional[Color] = None, game_ending: Optional[str] = None, game_complete: bool = True) -> None:
+    async def send_game_result(self, board: chess.Board, winner: Color | None = None, game_ending: str | None = None, game_complete: bool = True) -> None:
         class XBoardGameResultCommand(BaseCommand[None]):
             def __init__(self, engine: XBoardProtocol):
                 super().__init__(engine)
@@ -2566,7 +2774,7 @@ def _parse_xboard_option(feature: str) -> Option:
 
     name = params[0]
     type = params[1][1:]
-    default: Optional[ConfigValue] = None
+    default: ConfigValue | None = None
     min = None
     max = None
     var = None
@@ -2685,19 +2893,18 @@ def _next_token(line: str) -> tuple[str, str]:
 class BestMove:
     """Returned by :func:`chess.engine.AnalysisResult.wait()`."""
 
-    move: Optional[chess.Move]
+    move: chess.Move | None
     """The best move according to the engine, or ``None``."""
 
-    ponder: Optional[chess.Move]
+    ponder: chess.Move | None
     """The response that the engine expects after *move*, or ``None``."""
 
-    def __init__(self, move: Optional[chess.Move], ponder: Optional[chess.Move]):
+    def __init__(self, move: chess.Move | None, ponder: chess.Move | None):
         self.move = move
         self.ponder = ponder
 
     def __repr__(self) -> str:
-        return "<{} at {:#x} (move={}, ponder={}>".format(
-            type(self).__name__, id(self), self.move, self.ponder)
+        return "<{} at {:#x} (move={}, ponder={}>".format(type(self).__name__, id(self), self.move, self.ponder)
 
 
 class AnalysisResult:
@@ -2710,13 +2917,13 @@ class AnalysisResult:
     Automatically stops the analysis when used as a context manager.
     """
 
-    multipv: List[InfoDict]
+    multipv: list[InfoDict]
     """
     A list of dictionaries with aggregated information sent by the engine.
     One item for each root move.
     """
 
-    def __init__(self, stop: Optional[Callable[[], None]] = None):
+    def __init__(self, stop: Callable[[], None] | None = None):
         self._stop = stop
         self._queue: asyncio.Queue[InfoDict] = asyncio.Queue()
         self._posted_kork = False
@@ -2732,7 +2939,7 @@ class AnalysisResult:
         multipv = info.get("multipv", 1)
         while len(self.multipv) < multipv:
             self.multipv.append({})
-        self.multipv[multipv - 1].update(info)
+        _merge_info(self.multipv[multipv - 1], info)
 
         self._queue.put_nowait(info)
 
@@ -2815,7 +3022,7 @@ class AnalysisResult:
         """
         return self._seen_kork or self._queue.qsize() <= self._posted_kork
 
-    async def next(self) -> Optional[InfoDict]:
+    async def next(self) -> InfoDict | None:
         try:
             return await self.get()
         except AnalysisComplete:
@@ -2833,11 +3040,11 @@ class AnalysisResult:
     def __enter__(self) -> AnalysisResult:
         return self
 
-    def __exit__(self, exc_type: Optional[Type[BaseException]], exc_value: Optional[BaseException], traceback: Optional[TracebackType]) -> None:
+    def __exit__(self, exc_type: type[BaseException] | None, exc_value: BaseException | None, traceback: TracebackType | None) -> None:
         self.stop()
 
 
-async def popen_uci(command: Union[str, List[str]], *, setpgrp: bool = False, **popen_args: Any) -> Tuple[asyncio.SubprocessTransport, UciProtocol]:
+async def popen_uci(command: str | list[str], *, setpgrp: bool = False, **popen_args: Any) -> tuple[asyncio.SubprocessTransport, UciProtocol]:
     """
     Spawns and initializes a UCI engine.
 
@@ -2862,7 +3069,7 @@ async def popen_uci(command: Union[str, List[str]], *, setpgrp: bool = False, **
     return transport, protocol
 
 
-async def popen_xboard(command: Union[str, List[str]], *, setpgrp: bool = False, **popen_args: Any) -> Tuple[asyncio.SubprocessTransport, XBoardProtocol]:
+async def popen_xboard(command: str | list[str], *, setpgrp: bool = False, **popen_args: Any) -> tuple[asyncio.SubprocessTransport, XBoardProtocol]:
     """
     Spawns and initializes an XBoard engine.
 
@@ -2902,24 +3109,24 @@ class SimpleEngine:
     a new command to the engine, any previous running command will be cancelled
     as soon as possible.
 
-    Methods will raise :class:`asyncio.TimeoutError` if an operation takes
+    Methods will raise :class:`TimeoutError` if an operation takes
     *timeout* seconds longer than expected (unless *timeout* is ``None``).
 
     Automatically closes the transport when used as a context manager.
     """
 
-    def __init__(self, transport: asyncio.SubprocessTransport, protocol: Protocol, *, timeout: Optional[float] = 10.0) -> None:
+    def __init__(self, transport: asyncio.SubprocessTransport, protocol: Protocol, *, timeout: float | None = 10.0) -> None:
         self.transport = transport
         self.protocol = protocol
         self.timeout = timeout
 
         self._shutdown_lock = threading.Lock()
         self._shutdown = False
-        self.shutdown_event = asyncio.Event()
+        self.shutdown_event: asyncio.Event = asyncio.Event()
 
         self.returncode: concurrent.futures.Future[int] = concurrent.futures.Future()
 
-    def _timeout_for(self, limit: Optional[Limit]) -> Optional[float]:
+    def _timeout_for(self, limit: Limit | None) -> float | None:
         if self.timeout is None or limit is None or limit.time is None:
             return None
         return self.timeout + limit.time
@@ -2957,11 +3164,9 @@ class SimpleEngine:
             future = asyncio.run_coroutine_threadsafe(coro, self.protocol.loop)
         return future.result()
 
-    def send_opponent_information(self, *, opponent: Optional[Opponent] = None, engine_rating: Optional[int] = None) -> None:
+    def send_opponent_information(self, *, opponent: Opponent | None = None, engine_rating: int | None = None) -> None:
         with self._not_shut_down():
-            coro = asyncio.wait_for(
-                self.protocol.send_opponent_information(opponent=opponent, engine_rating=engine_rating),
-                self.timeout)
+            coro = asyncio.wait_for(self.protocol.send_opponent_information(opponent=opponent, engine_rating=engine_rating), self.timeout)
             future = asyncio.run_coroutine_threadsafe(coro, self.protocol.loop)
         return future.result()
 
@@ -2971,37 +3176,101 @@ class SimpleEngine:
             future = asyncio.run_coroutine_threadsafe(coro, self.protocol.loop)
         return future.result()
 
-    def play(self, board: chess.Board, limit: Limit, *, game: object = None, info: Info = INFO_NONE, ponder: bool = False, draw_offered: bool = False, root_moves: Optional[Iterable[chess.Move]] = None, options: ConfigMapping = {}, opponent: Optional[Opponent] = None) -> PlayResult:
+    def play(
+        self,
+        board: chess.Board,
+        limit: Limit,
+        *,
+        game: object = None,
+        info: Info = INFO_NONE,
+        ponder: bool = False,
+        draw_offered: bool = False,
+        root_moves: Iterable[chess.Move] | None = None,
+        options: ConfigMapping = {},
+        opponent: Opponent | None = None,
+    ) -> PlayResult:
         with self._not_shut_down():
             coro = asyncio.wait_for(
-                self.protocol.play(board, limit, game=game, info=info, ponder=ponder, draw_offered=draw_offered, root_moves=root_moves, options=options, opponent=opponent),
-                self._timeout_for(limit))
+                self.protocol.play(
+                    board, limit, game=game, info=info, ponder=ponder, draw_offered=draw_offered, root_moves=root_moves, options=options, opponent=opponent
+                ),
+                self._timeout_for(limit),
+            )
             future = asyncio.run_coroutine_threadsafe(coro, self.protocol.loop)
         return future.result()
 
     @typing.overload
-    def analyse(self, board: chess.Board, limit: Limit, *, game: object = None, info: Info = INFO_ALL, root_moves: Optional[Iterable[chess.Move]] = None, options: ConfigMapping = {}) -> InfoDict: ...
+    def analyse(
+        self,
+        board: chess.Board,
+        limit: Limit,
+        *,
+        game: object = None,
+        info: Info = INFO_ALL,
+        root_moves: Iterable[chess.Move] | None = None,
+        options: ConfigMapping = {},
+    ) -> InfoDict: ...
     @typing.overload
-    def analyse(self, board: chess.Board, limit: Limit, *, multipv: int, game: object = None, info: Info = INFO_ALL, root_moves: Optional[Iterable[chess.Move]] = None, options: ConfigMapping = {}) -> List[InfoDict]: ...
+    def analyse(
+        self,
+        board: chess.Board,
+        limit: Limit,
+        *,
+        multipv: int,
+        game: object = None,
+        info: Info = INFO_ALL,
+        root_moves: Iterable[chess.Move] | None = None,
+        options: ConfigMapping = {},
+    ) -> list[InfoDict]: ...
     @typing.overload
-    def analyse(self, board: chess.Board, limit: Limit, *, multipv: Optional[int] = None, game: object = None, info: Info = INFO_ALL, root_moves: Optional[Iterable[chess.Move]] = None, options: ConfigMapping = {}) -> Union[InfoDict, List[InfoDict]]: ...
-    def analyse(self, board: chess.Board, limit: Limit, *, multipv: Optional[int] = None, game: object = None, info: Info = INFO_ALL, root_moves: Optional[Iterable[chess.Move]] = None, options: ConfigMapping = {}) -> Union[InfoDict, List[InfoDict]]:
+    def analyse(
+        self,
+        board: chess.Board,
+        limit: Limit,
+        *,
+        multipv: int | None = None,
+        game: object = None,
+        info: Info = INFO_ALL,
+        root_moves: Iterable[chess.Move] | None = None,
+        options: ConfigMapping = {},
+    ) -> InfoDict | list[InfoDict]: ...
+    def analyse(
+        self,
+        board: chess.Board,
+        limit: Limit,
+        *,
+        multipv: int | None = None,
+        game: object = None,
+        info: Info = INFO_ALL,
+        root_moves: Iterable[chess.Move] | None = None,
+        options: ConfigMapping = {},
+    ) -> InfoDict | list[InfoDict]:
         with self._not_shut_down():
             coro = asyncio.wait_for(
-                self.protocol.analyse(board, limit, multipv=multipv, game=game, info=info, root_moves=root_moves, options=options),
-                self._timeout_for(limit))
+                self.protocol.analyse(board, limit, multipv=multipv, game=game, info=info, root_moves=root_moves, options=options), self._timeout_for(limit)
+            )
             future = asyncio.run_coroutine_threadsafe(coro, self.protocol.loop)
         return future.result()
 
-    def analysis(self, board: chess.Board, limit: Optional[Limit] = None, *, multipv: Optional[int] = None, game: object = None, info: Info = INFO_ALL, root_moves: Optional[Iterable[chess.Move]] = None, options: ConfigMapping = {}) -> SimpleAnalysisResult:
+    def analysis(
+        self,
+        board: chess.Board,
+        limit: Limit | None = None,
+        *,
+        multipv: int | None = None,
+        game: object = None,
+        info: Info = INFO_ALL,
+        root_moves: Iterable[chess.Move] | None = None,
+        options: ConfigMapping = {},
+    ) -> SimpleAnalysisResult:
         with self._not_shut_down():
             coro = asyncio.wait_for(
-                self.protocol.analysis(board, limit, multipv=multipv, game=game, info=info, root_moves=root_moves, options=options),
-                self.timeout)  # Timeout until analysis is *started*
+                self.protocol.analysis(board, limit, multipv=multipv, game=game, info=info, root_moves=root_moves, options=options), self.timeout
+            )  # Timeout until analysis is *started*
             future = asyncio.run_coroutine_threadsafe(coro, self.protocol.loop)
         return SimpleAnalysisResult(self, future.result())
 
-    def send_game_result(self, board: chess.Board, winner: Optional[Color] = None, game_ending: Optional[str] = None, game_complete: bool = True) -> None:
+    def send_game_result(self, board: chess.Board, winner: Color | None = None, game_ending: str | None = None, game_complete: bool = True) -> None:
         with self._not_shut_down():
             coro = asyncio.wait_for(self.protocol.send_game_result(board, winner, game_ending, game_complete), self.timeout)
             future = asyncio.run_coroutine_threadsafe(coro, self.protocol.loop)
@@ -3017,6 +3286,7 @@ class SimpleEngine:
         """
         Closes the transport and the background event loop as soon as possible.
         """
+
         def _shutdown() -> None:
             self.transport.close()
             self.shutdown_event.set()
@@ -3027,7 +3297,16 @@ class SimpleEngine:
                 self.protocol.loop.call_soon_threadsafe(_shutdown)
 
     @classmethod
-    def popen(cls, Protocol: Type[Protocol], command: Union[str, List[str]], *, timeout: Optional[float] = 10.0, debug: Optional[bool] = None, setpgrp: bool = False, **popen_args: Any) -> SimpleEngine:
+    def popen(
+        cls,
+        Protocol: type[Protocol],
+        command: str | list[str],
+        *,
+        timeout: float | None = 10.0,
+        debug: bool | None = None,
+        setpgrp: bool = False,
+        **popen_args: Any,
+    ) -> SimpleEngine:
         async def background(future: concurrent.futures.Future[SimpleEngine]) -> None:
             transport, protocol = await Protocol.popen(command, setpgrp=setpgrp, **popen_args)
             threading.current_thread().name = f"{cls.__name__} (pid={transport.get_pid()})"
@@ -3044,7 +3323,9 @@ class SimpleEngine:
         return run_in_background(background, name=f"{cls.__name__} (command={command!r})", debug=debug)
 
     @classmethod
-    def popen_uci(cls, command: Union[str, List[str]], *, timeout: Optional[float] = 10.0, debug: Optional[bool] = None, setpgrp: bool = False, **popen_args: Any) -> SimpleEngine:
+    def popen_uci(
+        cls, command: str | list[str], *, timeout: float | None = 10.0, debug: bool | None = None, setpgrp: bool = False, **popen_args: Any
+    ) -> SimpleEngine:
         """
         Spawns and initializes a UCI engine.
         Returns a :class:`~chess.engine.SimpleEngine` instance.
@@ -3052,7 +3333,9 @@ class SimpleEngine:
         return cls.popen(UciProtocol, command, timeout=timeout, debug=debug, setpgrp=setpgrp, **popen_args)
 
     @classmethod
-    def popen_xboard(cls, command: Union[str, List[str]], *, timeout: Optional[float] = 10.0, debug: Optional[bool] = None, setpgrp: bool = False, **popen_args: Any) -> SimpleEngine:
+    def popen_xboard(
+        cls, command: str | list[str], *, timeout: float | None = 10.0, debug: bool | None = None, setpgrp: bool = False, **popen_args: Any
+    ) -> SimpleEngine:
         """
         Spawns and initializes an XBoard engine.
         Returns a :class:`~chess.engine.SimpleEngine` instance.
@@ -3062,7 +3345,7 @@ class SimpleEngine:
     def __enter__(self) -> SimpleEngine:
         return self
 
-    def __exit__(self, exc_type: Optional[Type[BaseException]], exc_value: Optional[BaseException], traceback: Optional[TracebackType]) -> None:
+    def __exit__(self, exc_type: type[BaseException] | None, exc_value: BaseException | None, traceback: TracebackType | None) -> None:
         self.close()
 
     def __repr__(self) -> str:
@@ -3088,7 +3371,7 @@ class SimpleAnalysisResult:
         return future.result()
 
     @property
-    def multipv(self) -> List[InfoDict]:
+    def multipv(self) -> list[InfoDict]:
         with self.simple_engine._not_shut_down():
             coro = _async(lambda: [info.copy() for info in self.inner.multipv])
             future = asyncio.run_coroutine_threadsafe(coro, self.simple_engine.protocol.loop)
@@ -3118,7 +3401,7 @@ class SimpleAnalysisResult:
             future = asyncio.run_coroutine_threadsafe(self.inner.get(), self.simple_engine.protocol.loop)
         return future.result()
 
-    def next(self) -> Optional[InfoDict]:
+    def next(self) -> InfoDict | None:
         with self.simple_engine._not_shut_down():
             future = asyncio.run_coroutine_threadsafe(self.inner.next(), self.simple_engine.protocol.loop)
         return future.result()
@@ -3139,5 +3422,5 @@ class SimpleAnalysisResult:
     def __enter__(self) -> SimpleAnalysisResult:
         return self
 
-    def __exit__(self, exc_type: Optional[Type[BaseException]], exc_value: Optional[BaseException], traceback: Optional[TracebackType]) -> None:
+    def __exit__(self, exc_type: type[BaseException] | None, exc_value: BaseException | None, traceback: TracebackType | None) -> None:
         self.stop()

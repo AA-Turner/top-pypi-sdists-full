@@ -1306,6 +1306,20 @@ struct TqSink {
     int row_stride;
 };
 
+// The value rotation and output gate of a visit whose cache stores V rotated, folded into the reduce's
+// finish (tq_splitk_reduce_rot_kernel): y = (o @ rot) * sigmoid(gate) per head, rounded once into `o`.
+// `rot` is the [HEAD_DIM, HEAD_DIM] matrix in the io dtype or fp32 (rot_fp32), or with rot_head_stride != 0 one
+// such matrix per KV head (a per-head basis: query head h reads matrix h / rot_gqa); `gate` is [rows, heads * HEAD_DIM]
+// in the io dtype, or null for no gate.
+struct TqRotGate {
+    const void* rot;
+    const TqIoDtype* gate;
+    int gate_stride;
+    int rot_fp32;
+    long long rot_head_stride;
+    int rot_gqa;
+};
+
 __device__ __forceinline__ void tq_apply_attn_sink(
     float& d_state, float m_state, const TqSink& attn_sink, int row, int head_idx)
 {
@@ -1327,8 +1341,9 @@ struct TqFinal {
     float* lse;
     int lse_stride_n;
     const int4* plan;   // nullptr: num_splits CTAs per sequence
-    int plan_rows;      // batch x KV heads of a plan launch (the split sizing's fill)
+    int plan_rows;      // batch x KV heads the split sizing fills for (0, unplanned: the grid's)
     int* plan_counter;  // a planned one-split launch merges in its last CTA; nullptr: the planned reduce
+    int o_float;        // the stream-K body: `o` is fp32, holding bf16-rounded values
 };
 
 // Cooperative centroid-table load into smem. Every thread in the CTA

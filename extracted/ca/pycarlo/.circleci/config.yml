@@ -53,6 +53,15 @@ jobs:
       - image: python:3.10
     <<: *sanity_check_steps
 
+  install-check-marshmallow-4:
+    docker:
+      - image: python:3.11
+    steps:
+      - checkout
+      - run:
+          name: Install pycarlo next to marshmallow 4 (Airflow 3.3+ constraints)
+          command: make install-smoke
+
   deploy: # cci-ignore
     docker:
       - image: python:3.10
@@ -69,6 +78,7 @@ workflows:
       - run-test-3-10
       - run-test-3-11
       - run-test-3-12
+      - install-check-marshmallow-4
       - run-sanity-check:
           context: mc-prod # cci-ignore
 

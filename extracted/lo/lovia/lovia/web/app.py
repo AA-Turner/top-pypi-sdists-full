@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import gzip
 import hashlib
 import inspect
 import mimetypes
@@ -14,6 +16,9 @@ from typing import TYPE_CHECKING, Any, Mapping
 try:
     from fastapi import Depends, FastAPI, HTTPException, Request
     from fastapi.staticfiles import StaticFiles
+    from starlette.datastructures import Headers
+    from starlette.staticfiles import NotModifiedResponse
+    from starlette.responses import FileResponse, Response
 except ImportError as exc:  # pragma: no cover - depends on optional env
     from ._deps import raise_missing_web_extra
 
@@ -80,20 +85,86 @@ def _register_web_mimetypes() -> None:
 _register_web_mimetypes()
 
 
+_GZIP_TYPES = ("text/", "application/json", "image/svg+xml")
+_GZIP_MIN = 1024
+
+
+_CONDITIONALS = (b"if-none-match", b"if-modified-since")
+
+
+def _accepts_gzip(header: str) -> bool:
+    for part in header.lower().split(","):
+        name, _, params = part.partition(";")
+        if name.strip() == "gzip":
+            params = params.strip()
+            if not params:
+                return True
+            try:
+                return float(params.removeprefix("q=")) > 0
+            except ValueError:
+                return False
+    return False
+
+
 class _ImmutableStaticFiles(StaticFiles):
-    """``StaticFiles`` that marks successful responses immutable.
+    """``StaticFiles`` that marks successful responses immutable, and gzips text.
 
     Paired with the version-stamped mount path in :func:`create_app`, this gives
     the bundled UI proper cache-busting: assets cache forever, and an upgrade
     changes their URLs so the browser fetches the new module graph with no manual
     cache clear. 404/405 responses are left alone.
+
+    The UI is ~150 unbundled modules plus vendored libraries, about 3x smaller
+    gzipped. Each file is compressed once and kept in memory, keyed by its
+    mtime and size so an edit during development is served fresh.
     """
 
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._gzipped: dict[str, tuple[tuple[int, int], bytes]] = {}
+
     async def get_response(self, path: str, scope: Any) -> Any:
-        response = await super().get_response(path, scope)
-        if getattr(response, "status_code", None) == 200:
-            response.headers["Cache-Control"] = _IMMUTABLE_CACHE
+        request = Headers(scope=scope)
+        # The encoding is chosen first and a conditional request is answered
+        # against that representation, so StaticFiles must not answer it for
+        # the uncompressed file.
+        plain = [(k, v) for k, v in scope["headers"] if k not in _CONDITIONALS]
+        response = await super().get_response(path, {**scope, "headers": plain})
+        if getattr(response, "status_code", None) != 200:
+            return response
+        response.headers["Cache-Control"] = _IMMUTABLE_CACHE
+        response.headers["Vary"] = "Accept-Encoding"
+        if (
+            isinstance(response, FileResponse)
+            and "range" not in request
+            and _accepts_gzip(request.get("accept-encoding", ""))
+        ):
+            response = await self._gzip(response, head=scope["method"] == "HEAD")
+        if self.is_not_modified(response.headers, request):
+            return NotModifiedResponse(response.headers)
         return response
+
+    async def _gzip(self, response: FileResponse, *, head: bool) -> Response:
+        st = response.stat_result
+        ctype = response.headers.get("content-type", "")
+        if st is None or st.st_size < _GZIP_MIN or not ctype.startswith(_GZIP_TYPES):
+            return response
+        key, version = str(response.path), (st.st_mtime_ns, st.st_size)
+        cached = self._gzipped.get(key)
+        if cached is None or cached[0] != version:
+            data = await asyncio.to_thread(Path(response.path).read_bytes)
+            body = await asyncio.to_thread(gzip.compress, data, 6, mtime=0)
+            self._gzipped[key] = cached = (version, body)
+        body = cached[1]
+        # Its own ETag (the file's names the uncompressed bytes), and no byte
+        # ranges: those would count in the uncompressed file.
+        drop = ("content-length", "etag", "accept-ranges")
+        headers = {k: v for k, v in response.headers.items() if k not in drop}
+        etag = response.headers.get("etag", "")
+        if etag.endswith('"'):
+            headers["etag"] = etag[:-1] + '-gzip"'
+        headers |= {"content-encoding": "gzip", "content-length": str(len(body))}
+        return Response(b"" if head else body, headers=headers)
 
 
 class _AssetFiles(StaticFiles):
@@ -161,7 +232,10 @@ def _clean_token(token: str | None) -> str | None:
         return None
     cleaned = token.strip()
     if not cleaned:
-        raise ValueError("token must be non-empty")
+        raise UserError(
+            "token must be non-empty",
+            hint="pass a real token, or leave token= out to serve without one",
+        )
     return cleaned
 
 
@@ -280,8 +354,8 @@ def create_app(
     ``ui`` controls the bundled single-page chat UI: when ``True`` (default) the
     app also serves ``GET /`` and ``/static``; a :class:`~lovia.web.ChatUI`
     serves it customized (blank-state copy, starter prompts, ``login_url``);
-    ``False`` makes a pure JSON + SSE server you drive from your own front-end
-    (see :func:`lovia.web.build_api_router`). ``cors_origins`` lists the origins such
+    ``False`` makes a pure JSON + SSE server you drive from your own front-end,
+    run as is or mounted into your own app. ``cors_origins`` lists the origins such
     a front-end is served from (e.g. ``["http://localhost:5173"]``) — omitted,
     no CORS headers are sent and cross-origin browsers are refused.
 
@@ -328,17 +402,25 @@ def create_app(
     if not agents and config_runtime is None:
         # Without the reconfiguration API there is no way to ever add an
         # agent to this server — an empty mapping would serve nothing forever.
-        raise ValueError(
-            "agent_or_agents is empty; pass at least one agent "
-            "(an empty mapping is only valid with config_runtime=)"
+        raise UserError(
+            "agent_or_agents is empty",
+            hint="pass at least one agent, or call default_app() for a "
+            "server that Settings configures",
         )
 
     token = _clean_token(token)
     if token is not None and auth is not None:
-        raise ValueError("pass either token= or auth=, not both")
+        raise UserError(
+            "pass either token= or auth=, not both",
+            hint="token= is a shared secret lovia checks; auth= is your own "
+            "FastAPI dependency",
+        )
     if transcribe is not None and config_runtime is not None:
         # The runtime's Settings → Voice decides; this one would never run.
-        raise ValueError("pass either transcribe= or config_runtime=, not both")
+        raise UserError(
+            "pass either transcribe= or config_runtime=, not both",
+            hint="with config_runtime=, Settings → Voice picks the transcriber",
+        )
 
     if store is not None:
         chat_store = store
@@ -363,9 +445,10 @@ def create_app(
             for a in agents.values()
         )
     ):
-        raise ValueError(
+        raise UserError(
             "workspaces= switches a local workspace's mode, but no served "
-            "agent has one (Workspace.local(...))"
+            "agent has one",
+            hint="give an agent workspace=Workspace.local(...), or drop workspaces=",
         )
 
     deps = RouterDeps(

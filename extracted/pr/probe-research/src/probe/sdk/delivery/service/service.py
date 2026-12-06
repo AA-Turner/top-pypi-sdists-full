@@ -13,6 +13,7 @@ import sys
 import time
 
 from probe.foundation.service_api import paths
+from probe.foundation.service_api.log_history import rotate_log
 from probe.foundation.service_api.params import need_bool, need_choice, need_str
 from probe.foundation.service_api.vocabularies import (
     CLIENTS,
@@ -30,6 +31,7 @@ from probe.foundation.service_api.wire import (
     OUTBOX_JOURNALS,
     ErrorCode,
     Method,
+    RequestTimeout,
     RpcError,
     error,
     invalid_params,
@@ -64,8 +66,6 @@ DUPLICATE_WAIT_S = 0.25
 #: A stopping service finishes the `api.call`s and `files.hash` jobs it took at most this long; its
 #: socket and lock are let go first, so the next service starts meanwhile.
 IN_FLIGHT_WAIT_S = 60.0
-#: The log is cut over to `service.log.1` at start once it passes this.
-MAX_LOG_BYTES = 256 * 1024
 
 
 def _has_cli_install() -> bool:
@@ -323,6 +323,8 @@ class DeliveryService:
                 value = await value
         except RpcError as exc:
             return error(id_, exc)
+        except RequestTimeout:  # a check not done by the caller's deadline (`methods._check`): as the machine service
+            return error(id_, RpcError(ErrorCode.BUSY, "busy: the service could not finish it in time"))
         except Exception as exc:  # noqa: BLE001 -- one bad request never stops the service
             log(f"internal error in {method}: {type(exc).__name__}: {exc}")
             return error(id_, RpcError(ErrorCode.REFUSED, "internal error", {"reason": RefusedReason.INTERNAL}))
@@ -459,9 +461,7 @@ def _write_holder(fd: int) -> None:
 
 def _open_log() -> int | None:
     path = paths.log_path()
-    with contextlib.suppress(OSError):
-        if path.stat().st_size > MAX_LOG_BYTES:
-            os.replace(path, path.with_name(path.name + ".1"))
+    rotate_log(path)  # the machine service's history: timestamped backups, newest few kept
     try:
         return os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0), 0o600)
     except OSError:

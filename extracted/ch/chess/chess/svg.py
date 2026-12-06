@@ -1,12 +1,18 @@
 from __future__ import annotations
 
 import math
+import typing
 import xml.etree.ElementTree as ET
 
 import chess
 
-from typing import Dict, Iterable, Optional, Tuple, Union
+
+from collections.abc import Iterable
+from typing import Literal
 from chess import Color, IntoSquareSet, Square
+
+if typing.TYPE_CHECKING:
+    from chess.pgn import Arrow
 
 
 SQUARE_SIZE = 45
@@ -66,80 +72,6 @@ DEFAULT_COLORS = {
 }
 
 
-class Arrow:
-    """Details of an arrow to be drawn."""
-
-    tail: Square
-    """Start square of the arrow."""
-
-    head: Square
-    """End square of the arrow."""
-
-    color: str
-    """Arrow color."""
-
-    def __init__(self, tail: Square, head: Square, *, color: str = "green") -> None:
-        self.tail = tail
-        self.head = head
-        self.color = color
-
-    def pgn(self) -> str:
-        """
-        Returns the arrow in the format used by ``[%csl ...]`` and
-        ``[%cal ...]`` PGN annotations, e.g., ``Ga1`` or ``Ya2h2``.
-
-        Colors other than ``red``, ``yellow``, and ``blue`` default to green.
-        """
-        if self.color == "red":
-            color = "R"
-        elif self.color == "yellow":
-            color = "Y"
-        elif self.color == "blue":
-            color = "B"
-        else:
-            color = "G"
-
-        if self.tail == self.head:
-            return f"{color}{chess.SQUARE_NAMES[self.tail]}"
-        else:
-            return f"{color}{chess.SQUARE_NAMES[self.tail]}{chess.SQUARE_NAMES[self.head]}"
-
-    def __str__(self) -> str:
-        return self.pgn()
-
-    def __repr__(self) -> str:
-        return f"Arrow({chess.SQUARE_NAMES[self.tail].upper()}, {chess.SQUARE_NAMES[self.head].upper()}, color={self.color!r})"
-
-    @classmethod
-    def from_pgn(cls, pgn: str) -> Arrow:
-        """
-        Parses an arrow from the format used by ``[%csl ...]`` and
-        ``[%cal ...]`` PGN annotations, e.g., ``Ga1`` or ``Ya2h2``.
-
-        Also allows skipping the color prefix, defaulting to green.
-
-        :raises: :exc:`ValueError` if the format is invalid.
-        """
-        if pgn.startswith("G"):
-            color = "green"
-            pgn = pgn[1:]
-        elif pgn.startswith("R"):
-            color = "red"
-            pgn = pgn[1:]
-        elif pgn.startswith("Y"):
-            color = "yellow"
-            pgn = pgn[1:]
-        elif pgn.startswith("B"):
-            color = "blue"
-            pgn = pgn[1:]
-        else:
-            color = "green"
-
-        tail = chess.parse_square(pgn[:2])
-        head = chess.parse_square(pgn[2:]) if len(pgn) > 2 else tail
-        return cls(tail, head, color=color)
-
-
 class SvgWrapper(str):
     def _repr_svg_(self) -> SvgWrapper:
         return self
@@ -148,12 +80,15 @@ class SvgWrapper(str):
         return self
 
 
-def _svg(viewbox: int, size: Optional[int]) -> ET.Element:
-    svg = ET.Element("svg", {
-        "xmlns": "http://www.w3.org/2000/svg",
-        "xmlns:xlink": "http://www.w3.org/1999/xlink",
-        "viewBox": f"0 0 {viewbox:d} {viewbox:d}",
-    })
+def _svg(viewbox: int, size: int | None) -> ET.Element:
+    svg = ET.Element(
+        "svg",
+        {
+            "xmlns": "http://www.w3.org/2000/svg",
+            "xmlns:xlink": "http://www.w3.org/1999/xlink",
+            "viewBox": f"0 0 {viewbox:d} {viewbox:d}",
+        },
+    )
 
     if size is not None:
         svg.set("width", str(size))
@@ -162,21 +97,21 @@ def _svg(viewbox: int, size: Optional[int]) -> ET.Element:
     return svg
 
 
-def _attrs(attrs: Dict[str, Union[str, int, float, None]]) -> Dict[str, str]:
+def _attrs(attrs: dict[str, str | int | float | None]) -> dict[str, str]:
     return {k: str(v) for k, v in attrs.items() if v is not None}
 
 
-def _select_color(colors: Dict[str, str], color: str) -> Tuple[str, float]:
+def _select_color(colors: dict[str, str], color: str) -> tuple[str, float]:
     return _color(colors.get(color, DEFAULT_COLORS[color]))
 
 
-def _color(color: str) -> Tuple[str, float]:
+def _color(color: str) -> tuple[str, float]:
     if color.startswith("#"):
         try:
             if len(color) == 5:
-                return color[:4], int(color[4], 16) / 0xf
+                return color[:4], int(color[4], 16) / 0xF
             elif len(color) == 9:
-                return color[:7], int(color[7:], 16) / 0xff
+                return color[:7], int(color[7:], 16) / 0xFF
         except ValueError:
             pass  # Ignore invalid hex value
     return color, 1.0
@@ -190,17 +125,35 @@ def _coord(text: str, x: int, y: int, width: int, height: int, horizontal: bool,
     else:
         y += int(height - scale * height) // 2
 
-    t = ET.Element("g", _attrs({
-        "transform": f"translate({x}, {y}) scale({scale}, {scale})",
-        "fill": color,
-        "stroke": color,
-        "opacity": opacity if opacity < 1.0 else None,
-    }))
+    t = ET.Element(
+        "g",
+        _attrs(
+            {
+                "transform": f"translate({x}, {y}) scale({scale}, {scale})",
+                "fill": color,
+                "stroke": color,
+                "opacity": opacity if opacity < 1.0 else None,
+            }
+        ),
+    )
     t.append(ET.fromstring(COORDS[text]))
     return t
 
 
-def piece(piece: chess.Piece, size: Optional[int] = None) -> str:
+def _inside_coord(text: str, x: float, y: float, *, color: str) -> ET.Element:
+    t = ET.Element(
+        "g",
+        {
+            "transform": f"translate({x:g}, {y:g}) scale(0.5, 0.5)",
+            "fill": color,
+            "stroke": color,
+        },
+    )
+    t.append(ET.fromstring(COORDS[text]))
+    return t
+
+
+def piece(piece: chess.Piece, size: int | None = None) -> str:
     """
     Renders the given :class:`chess.Piece` as an SVG image.
 
@@ -217,19 +170,21 @@ def piece(piece: chess.Piece, size: Optional[int] = None) -> str:
     return SvgWrapper(ET.tostring(svg).decode("utf-8"))
 
 
-def board(board: Optional[chess.BaseBoard] = None, *,
-          orientation: Color = chess.WHITE,
-          lastmove: Optional[chess.Move] = None,
-          check: Optional[Square] = None,
-          arrows: Iterable[Union[Arrow, Tuple[Square, Square]]] = [],
-          fill: Dict[Square, str] = {},
-          squares: Optional[IntoSquareSet] = None,
-          size: Optional[int] = None,
-          coordinates: bool = True,
-          colors: Dict[str, str] = {},
-          flipped: bool = False,
-          borders: bool = False,
-          style: Optional[str] = None) -> str:
+def board(
+    board: chess.BaseBoard | None = None,
+    *,
+    orientation: Color = chess.WHITE,
+    lastmove: chess.Move | None = None,
+    check: Square | None = None,
+    arrows: Iterable[Arrow | tuple[Square, Square]] = [],
+    fill: dict[Square, str] = {},
+    squares: IntoSquareSet | None = None,
+    size: int | None = None,
+    coordinates: bool | Literal["inside", "outside"] = True,
+    colors: dict[str, str] = {},
+    borders: bool = False,
+    style: str | None = None,
+) -> str:
     """
     Renders a board with pieces and/or selected squares as an SVG image.
 
@@ -238,8 +193,8 @@ def board(board: Optional[chess.BaseBoard] = None, *,
     :param orientation: The point of view, defaulting to ``chess.WHITE``.
     :param lastmove: A :class:`chess.Move` to be highlighted.
     :param check: A square to be marked indicating a check.
-    :param arrows: A list of :class:`~chess.svg.Arrow` objects, like
-        ``[chess.svg.Arrow(chess.E2, chess.E4)]``, or a list of tuples, like
+    :param arrows: A list of :class:`~chess.pgn.Arrow` objects, like
+        ``[chess.pgn.Arrow(chess.E2, chess.E4)]``, or a list of tuples, like
         ``[(chess.E2, chess.E4)]``. An arrow from a square pointing to the same
         square is drawn as a circle, like ``[(chess.E2, chess.E2)]``.
     :param fill: A dictionary mapping squares to a colors that they should be
@@ -248,19 +203,22 @@ def board(board: Optional[chess.BaseBoard] = None, *,
         with an X.
     :param size: The size of the image in pixels (e.g., ``400`` for a 400 by
         400 board), or ``None`` (the default) for no size limit.
-    :param coordinates: Pass ``False`` to disable the coordinate margin.
+    :param coordinates: Pass ``False`` to disable coordinates, or
+        ``"inside"`` to render coordinates on the edge squares of the board
+        instead of in a margin around it. ``True`` (the default) is the same
+        as ``"outside"``.
     :param colors: A dictionary to override default colors. Possible keys are
         ``square light``, ``square dark``, ``square light lastmove``,
         ``square dark lastmove``, ``margin``, ``coord``, ``inner border``,
         ``outer border``, ``arrow green``, ``arrow blue``, ``arrow red``,
         and ``arrow yellow``. Values should look like ``#ffce9e`` (opaque),
         or ``#15781B80`` (transparent).
-    :param flipped: Pass ``True`` to flip the board.
     :param borders: Pass ``True`` to enable a border around the board and,
-       (if *coordinates* is enabled) the coordinate margin.
+       (if *coordinates* are outside) the coordinate margin.
     :param style: A CSS stylesheet to include in the SVG image.
 
     >>> import chess
+    >>> import chess.pgn
     >>> import chess.svg
     >>>
     >>> board = chess.Board("8/8/8/8/4N3/8/8/8 w - - 0 1")
@@ -268,21 +226,26 @@ def board(board: Optional[chess.BaseBoard] = None, *,
     >>> chess.svg.board(
     ...     board,
     ...     fill=dict.fromkeys(board.attacks(chess.E4), "#cc0000cc"),
-    ...     arrows=[chess.svg.Arrow(chess.E4, chess.F6, color="#0000cccc")],
+    ...     arrows=[chess.pgn.Arrow(chess.E4, chess.F6, color="#0000cccc")],
     ...     squares=chess.SquareSet(chess.BB_DARK_SQUARES & chess.BB_FILE_B),
     ...     size=350,
     ... )  # doctest: +SKIP
 
     .. image:: ../docs/Ne4.svg
         :alt: 8/8/8/8/4N3/8/8/8
-
-    .. deprecated:: 1.1
-        Use *orientation* with a color instead of the *flipped* toggle.
     """
-    orientation ^= flipped
-    inner_border = 1 if borders and coordinates else 0
+    if coordinates == "inside":
+        inside_coordinates, outside_coordinates = True, False
+    elif coordinates == "outside" or coordinates is True:
+        inside_coordinates, outside_coordinates = False, True
+    elif coordinates is False:
+        inside_coordinates, outside_coordinates = False, False
+    else:
+        raise ValueError(f"expected coordinates to be bool, 'inside', or 'outside', got {coordinates!r}")
+
+    inner_border = 1 if borders and outside_coordinates else 0
     outer_border = 1 if borders else 0
-    margin = 15 if coordinates else 0
+    margin = 15 if outside_coordinates else 0
     board_offset = inner_border + margin + outer_border
     full_size = 2 * outer_border + 2 * margin + 2 * inner_border + 8 * SQUARE_SIZE
     svg = _svg(full_size, size)
@@ -311,45 +274,63 @@ def board(board: Optional[chess.BaseBoard] = None, *,
 
     if outer_border:
         outer_border_color, outer_border_opacity = _select_color(colors, "outer border")
-        ET.SubElement(svg, "rect", _attrs({
-            "x": outer_border / 2,
-            "y": outer_border / 2,
-            "width": full_size - outer_border,
-            "height": full_size - outer_border,
-            "fill": "none",
-            "stroke": outer_border_color,
-            "stroke-width": outer_border,
-            "opacity": outer_border_opacity if outer_border_opacity < 1.0 else None,
-        }))
+        ET.SubElement(
+            svg,
+            "rect",
+            _attrs(
+                {
+                    "x": outer_border / 2,
+                    "y": outer_border / 2,
+                    "width": full_size - outer_border,
+                    "height": full_size - outer_border,
+                    "fill": "none",
+                    "stroke": outer_border_color,
+                    "stroke-width": outer_border,
+                    "opacity": outer_border_opacity if outer_border_opacity < 1.0 else None,
+                }
+            ),
+        )
 
     if margin:
         margin_color, margin_opacity = _select_color(colors, "margin")
-        ET.SubElement(svg, "rect", _attrs({
-            "x": outer_border + margin / 2,
-            "y": outer_border + margin / 2,
-            "width": full_size - 2 * outer_border - margin,
-            "height": full_size - 2 * outer_border - margin,
-            "fill": "none",
-            "stroke": margin_color,
-            "stroke-width": margin,
-            "opacity": margin_opacity if margin_opacity < 1.0 else None,
-        }))
+        ET.SubElement(
+            svg,
+            "rect",
+            _attrs(
+                {
+                    "x": outer_border + margin / 2,
+                    "y": outer_border + margin / 2,
+                    "width": full_size - 2 * outer_border - margin,
+                    "height": full_size - 2 * outer_border - margin,
+                    "fill": "none",
+                    "stroke": margin_color,
+                    "stroke-width": margin,
+                    "opacity": margin_opacity if margin_opacity < 1.0 else None,
+                }
+            ),
+        )
 
     if inner_border:
         inner_border_color, inner_border_opacity = _select_color(colors, "inner border")
-        ET.SubElement(svg, "rect", _attrs({
-            "x": outer_border + margin + inner_border / 2,
-            "y": outer_border + margin + inner_border / 2,
-            "width": full_size - 2 * outer_border - 2 * margin - inner_border,
-            "height": full_size - 2 * outer_border - 2 * margin - inner_border,
-            "fill": "none",
-            "stroke": inner_border_color,
-            "stroke-width": inner_border,
-            "opacity": inner_border_opacity if inner_border_opacity < 1.0 else None,
-        }))
+        ET.SubElement(
+            svg,
+            "rect",
+            _attrs(
+                {
+                    "x": outer_border + margin + inner_border / 2,
+                    "y": outer_border + margin + inner_border / 2,
+                    "width": full_size - 2 * outer_border - 2 * margin - inner_border,
+                    "height": full_size - 2 * outer_border - 2 * margin - inner_border,
+                    "fill": "none",
+                    "stroke": inner_border_color,
+                    "stroke-width": inner_border,
+                    "opacity": inner_border_opacity if inner_border_opacity < 1.0 else None,
+                }
+            ),
+        )
 
     # Render coordinates.
-    if coordinates:
+    if outside_coordinates:
         coord_color, coord_opacity = _select_color(colors, "coord")
         for file_index, file_name in enumerate(chess.FILE_NAMES):
             x = (file_index if orientation else 7 - file_index) * SQUARE_SIZE + board_offset
@@ -376,31 +357,65 @@ def board(board: Optional[chess.BaseBoard] = None, *,
 
         cls.append(chess.SQUARE_NAMES[square])
 
-        ET.SubElement(svg, "rect", _attrs({
-            "x": x,
-            "y": y,
-            "width": SQUARE_SIZE,
-            "height": SQUARE_SIZE,
-            "class": " ".join(cls),
-            "stroke": "none",
-            "fill": square_color,
-            "opacity": square_opacity if square_opacity < 1.0 else None,
-        }))
+        ET.SubElement(
+            svg,
+            "rect",
+            _attrs(
+                {
+                    "x": x,
+                    "y": y,
+                    "width": SQUARE_SIZE,
+                    "height": SQUARE_SIZE,
+                    "class": " ".join(cls),
+                    "stroke": "none",
+                    "fill": square_color,
+                    "opacity": square_opacity if square_opacity < 1.0 else None,
+                }
+            ),
+        )
 
         try:
             fill_color, fill_opacity = _color(fill[square])
         except KeyError:
             pass
         else:
-            ET.SubElement(svg, "rect", _attrs({
-                "x": x,
-                "y": y,
-                "width": SQUARE_SIZE,
-                "height": SQUARE_SIZE,
-                "stroke": "none",
-                "fill": fill_color,
-                "opacity": fill_opacity if fill_opacity < 1.0 else None,
-            }))
+            ET.SubElement(
+                svg,
+                "rect",
+                _attrs(
+                    {
+                        "x": x,
+                        "y": y,
+                        "width": SQUARE_SIZE,
+                        "height": SQUARE_SIZE,
+                        "stroke": "none",
+                        "fill": fill_color,
+                        "opacity": fill_opacity if fill_opacity < 1.0 else None,
+                    }
+                ),
+            )
+
+    # Render inside coordinates, using the color of light squares on dark
+    # squares and vice versa.
+    if inside_coordinates:
+        light_color, _ = _select_color(colors, "square light")
+        dark_color, _ = _select_color(colors, "square dark")
+
+        # Files at the bottom right of the bottom rank.
+        bottom_rank_index = 0 if orientation else 7
+        for file_index, file_name in enumerate(chess.FILE_NAMES):
+            x = (file_index if orientation else 7 - file_index) * SQUARE_SIZE + board_offset
+            y = 7 * SQUARE_SIZE + board_offset
+            light = chess.BB_LIGHT_SQUARES & chess.BB_SQUARES[chess.square(file_index, bottom_rank_index)]
+            svg.append(_inside_coord(file_name, x + SQUARE_SIZE * 0.67, y + SQUARE_SIZE * 0.73, color=dark_color if light else light_color))
+
+        # Ranks at the top left of the leftmost file.
+        left_file_index = 0 if orientation else 7
+        for rank_index, rank_name in enumerate(chess.RANK_NAMES):
+            x = board_offset
+            y = (7 - rank_index if orientation else rank_index) * SQUARE_SIZE + board_offset
+            light = chess.BB_LIGHT_SQUARES & chess.BB_SQUARES[chess.square(left_file_index, rank_index)]
+            svg.append(_inside_coord(rank_name, x, y - SQUARE_SIZE * 0.1, color=dark_color if light else light_color))
 
     # Render check mark.
     if check is not None:
@@ -410,14 +425,20 @@ def board(board: Optional[chess.BaseBoard] = None, *,
         x = (file_index if orientation else 7 - file_index) * SQUARE_SIZE + board_offset
         y = (7 - rank_index if orientation else rank_index) * SQUARE_SIZE + board_offset
 
-        ET.SubElement(svg, "rect", _attrs({
-            "x": x,
-            "y": y,
-            "width": SQUARE_SIZE,
-            "height": SQUARE_SIZE,
-            "class": "check",
-            "fill": "url(#check_gradient)",
-        }))
+        ET.SubElement(
+            svg,
+            "rect",
+            _attrs(
+                {
+                    "x": x,
+                    "y": y,
+                    "width": SQUARE_SIZE,
+                    "height": SQUARE_SIZE,
+                    "class": "check",
+                    "fill": "url(#check_gradient)",
+                }
+            ),
+        )
 
     # Render pieces and selected squares.
     for square, bb in enumerate(chess.BB_SQUARES):
@@ -431,20 +452,30 @@ def board(board: Optional[chess.BaseBoard] = None, *,
             piece = board.piece_at(square)
             if piece:
                 href = f"#{chess.COLOR_NAMES[piece.color]}-{chess.PIECE_NAMES[piece.piece_type]}"
-                ET.SubElement(svg, "use", {
-                    "href": href,
-                    "xlink:href": href,
-                    "transform": f"translate({x:d}, {y:d})",
-                })
+                ET.SubElement(
+                    svg,
+                    "use",
+                    {
+                        "href": href,
+                        "xlink:href": href,
+                        "transform": f"translate({x:d}, {y:d})",
+                    },
+                )
 
         # Render selected squares.
         if square in squares:
-            ET.SubElement(svg, "use", _attrs({
-                "href": "#xx",
-                "xlink:href": "#xx",
-                "x": x,
-                "y": y,
-            }))
+            ET.SubElement(
+                svg,
+                "use",
+                _attrs(
+                    {
+                        "href": "#xx",
+                        "xlink:href": "#xx",
+                        "x": x,
+                        "y": y,
+                    }
+                ),
+            )
 
     # Render arrows.
     for arrow in arrows:
@@ -470,16 +501,22 @@ def board(board: Optional[chess.BaseBoard] = None, *,
         yhead = board_offset + (7.5 - head_rank if orientation else head_rank + 0.5) * SQUARE_SIZE
 
         if (head_file, head_rank) == (tail_file, tail_rank):
-            ET.SubElement(svg, "circle", _attrs({
-                "cx": xhead,
-                "cy": yhead,
-                "r": SQUARE_SIZE * 0.9 / 2,
-                "stroke-width": SQUARE_SIZE * 0.1,
-                "stroke": color,
-                "opacity": opacity if opacity < 1.0 else None,
-                "fill": "none",
-                "class": "circle",
-            }))
+            ET.SubElement(
+                svg,
+                "circle",
+                _attrs(
+                    {
+                        "cx": xhead,
+                        "cy": yhead,
+                        "r": SQUARE_SIZE * 0.9 / 2,
+                        "stroke-width": SQUARE_SIZE * 0.1,
+                        "stroke": color,
+                        "opacity": opacity if opacity < 1.0 else None,
+                        "fill": "none",
+                        "class": "circle",
+                    }
+                ),
+            )
         else:
             marker_size = 0.75 * SQUARE_SIZE
             marker_margin = 0.1 * SQUARE_SIZE
@@ -493,29 +530,41 @@ def board(board: Optional[chess.BaseBoard] = None, *,
             xtip = xhead - dx * marker_margin / hypot
             ytip = yhead - dy * marker_margin / hypot
 
-            ET.SubElement(svg, "line", _attrs({
-                "x1": xtail,
-                "y1": ytail,
-                "x2": shaft_x,
-                "y2": shaft_y,
-                "stroke": color,
-                "opacity": opacity if opacity < 1.0 else None,
-                "stroke-width": SQUARE_SIZE * 0.2,
-                "stroke-linecap": "butt",
-                "class": "arrow",
-            }))
+            ET.SubElement(
+                svg,
+                "line",
+                _attrs(
+                    {
+                        "x1": xtail,
+                        "y1": ytail,
+                        "x2": shaft_x,
+                        "y2": shaft_y,
+                        "stroke": color,
+                        "opacity": opacity if opacity < 1.0 else None,
+                        "stroke-width": SQUARE_SIZE * 0.2,
+                        "stroke-linecap": "butt",
+                        "class": "arrow",
+                    }
+                ),
+            )
 
-            marker = [(xtip, ytip),
-                      (shaft_x + dy * 0.5 * marker_size / hypot,
-                       shaft_y - dx * 0.5 * marker_size / hypot),
-                      (shaft_x - dy * 0.5 * marker_size / hypot,
-                       shaft_y + dx * 0.5 * marker_size / hypot)]
+            marker = [
+                (xtip, ytip),
+                (shaft_x + dy * 0.5 * marker_size / hypot, shaft_y - dx * 0.5 * marker_size / hypot),
+                (shaft_x - dy * 0.5 * marker_size / hypot, shaft_y + dx * 0.5 * marker_size / hypot),
+            ]
 
-            ET.SubElement(svg, "polygon", _attrs({
-                "points": " ".join(f"{x},{y}" for x, y in marker),
-                "fill": color,
-                "opacity": opacity if opacity < 1.0 else None,
-                "class": "arrow",
-            }))
+            ET.SubElement(
+                svg,
+                "polygon",
+                _attrs(
+                    {
+                        "points": " ".join(f"{x},{y}" for x, y in marker),
+                        "fill": color,
+                        "opacity": opacity if opacity < 1.0 else None,
+                        "class": "arrow",
+                    }
+                ),
+            )
 
     return SvgWrapper(ET.tostring(svg).decode("utf-8"))

@@ -19,7 +19,7 @@ from typing import Any, Literal, NamedTuple, cast
 
 from ...messages import Message
 from ...parts import ImagePart
-from ...plugins.subagents import _FORK_HEAD
+from ...plugins.subagents import _FORK_HEAD, leg_started
 from ...session import NOTICE_META_KEY, TIMING_META_KEY, Segment
 from ...transcript import (
     InputEntry,
@@ -30,6 +30,7 @@ from ...transcript import (
 from ..schemas import (
     ChatSessionInfo,
     MessageOut,
+    RunErrorOut,
     RunRecordInfo,
     SessionSummary,
     StepInfo,
@@ -55,6 +56,9 @@ def session_info(
         spawn_id=meta.origin_ref if meta.parent_id else None,
         last_run_status=last_run.status if last_run else None,
         last_run_seconds=last_run.seconds if last_run else None,
+        last_run_ended_at=last_run.finished_at
+        if last_run and last_run.seconds is not None
+        else None,
         origin_kind=origin_kind(meta.origin_kind),
         workspace_mode=meta.workspace_mode,
         workspace_mode_rev=meta.workspace_mode_rev,
@@ -120,8 +124,15 @@ def session_summary(
         report=next((t for t in reversed(texts["assistant"]) if t.strip()), None)
         if over == "completed"
         else None,
-        error=last_run.error if over == "failed" and last_run else None,
+        error=run_error(last_run) if over == "failed" else None,
     )
+
+
+def run_error(run: RunRow | LatestRun | None) -> RunErrorOut | None:
+    """A run record's error as every response carries it; None without one."""
+    if run is None:
+        return None
+    return RunErrorOut.recorded(run.error, run.error_code, run.status)
 
 
 def _text_of(content: Any) -> str:
@@ -152,8 +163,7 @@ def run_record(row: RunRow) -> RunRecordInfo:
         agent=row.agent,
         source=row.source,
         status=cast(Any, row.status),
-        error=row.error,
-        error_code=row.error_code,
+        error=run_error(row),
         started_at=row.started_at,
         finished_at=row.finished_at,
         usage=cast("dict[str, int] | None", row.usage),
@@ -237,12 +247,16 @@ def tool_result_flags(entries: list[TranscriptEntry]) -> list[ToolFlags]:
 def _apply_tool_flags(
     outs: list[MessageOut], entries: list[TranscriptEntry]
 ) -> list[MessageOut]:
-    """Stamp ``is_error`` and image stubs onto tool-result messages."""
+    """Stamp ``is_error``, image stubs and the task a call started onto
+    tool-result messages."""
     tools = (o for o in outs if o.role == "tool")
-    for o, (failed, stubs) in zip(tools, tool_result_flags(entries)):
+    results = (e for e in entries if isinstance(e, ToolResultEntry))
+    for o, e, (failed, stubs) in zip(tools, results, tool_result_flags(entries)):
         o.is_error = o.is_error or failed
         if stubs:
             o.images = stubs
+        if not e.is_error and (leg := leg_started(e.raw)):
+            o.task = leg["spawn"]
     return outs
 
 
@@ -395,25 +409,50 @@ def segments_to_out(
     segments: list[Segment], *, created_at: float, updated_at: float
 ) -> list[MessageOut]:
     """Project run ``segments`` to the session-detail message shape (see
-    :func:`_runs_to_out`), splicing one synthetic ``context_compacted`` entry
-    after each run that recorded a compaction notice in its ``meta``; each
-    borrows the timestamp of the message it follows."""
+    :func:`_runs_to_out`), splicing a synthetic ``context_compacted`` entry
+    for each compaction notice a run recorded in its ``meta``, where it
+    happened (:func:`notice_places`); each borrows the timestamp of the
+    message it follows."""
     runs = segments_runs(segments)
     outs, ends = _runs_to_out(runs, created_at=created_at, updated_at=updated_at)
-    # Insert from last to first so earlier boundary indices stay valid.
-    for seg, end in reversed(list(zip(segments, ends))):
-        notice = (seg.meta or {}).get(NOTICE_META_KEY)
-        if isinstance(notice, dict):
+    # Insert from last to first so earlier indices stay valid.
+    for i in reversed(range(len(segments))):
+        start = ends[i - 1] if i else 0
+        for at, notice in reversed(notice_places(segments[i])):
+            pos = start + at
             outs.insert(
-                end,
+                pos,
                 MessageOut(
                     role="context_compacted",
                     content=None,
                     compaction=notice,
-                    timestamp=outs[end - 1].timestamp if end > 0 else created_at,
+                    timestamp=outs[pos - 1].timestamp if pos > 0 else created_at,
                 ),
             )
     return stamp_refs(outs, runs)
+
+
+def notice_places(segment: Segment) -> list[tuple[int, dict[str, Any]]]:
+    """A run's compaction notices, in order, each with how many of the run's
+    messages come before it: those its ``position`` entries make, so the card
+    sits above what the call it shaped said. A notice with no position (one
+    dict, as older segments hold) goes at the run's end."""
+    raw = (segment.meta or {}).get(NOTICE_META_KEY)
+    notices = [raw] if isinstance(raw, dict) else raw if isinstance(raw, list) else []
+    if not notices:
+        return []
+    count = len(entries_to_messages(drop_system_entries(segment.entries)))
+    places: list[tuple[int, dict[str, Any]]] = []
+    for notice in notices:
+        if not isinstance(notice, dict):
+            continue
+        position = notice.get("position")
+        at = count
+        if isinstance(position, int) and not isinstance(position, bool):
+            head = drop_system_entries(segment.entries[: max(position, 0)])
+            at = min(count, len(entries_to_messages(head)))
+        places.append((at, notice))
+    return sorted(places, key=lambda p: p[0])
 
 
 def view_messages(

@@ -393,6 +393,7 @@ __host__ __device__ constexpr int tq_decode_hpw()
 }
 #include "_turbo_attn_decode_mma.cuh"
 #include "_turbo_attn_mma_latent.cuh"
+#include "_turbo_attn_decode_streamk.cuh"
 static_assert(kTqWideVerifyBuild == tq_verify_mma_wide_on<TkvDecodeLoader>(),
               "MTP_ROW_TILE's wide-verify rule must name exactly the wide verify builds");
 
@@ -910,7 +911,7 @@ tq_decode_unified_splitk_kernel(
     const int num_qo_heads,
     const float*  __restrict__ q_prescale,
     // One-split finish, sink and work list: see TqFinal (zero: partials only, no work list).
-    TqFinal fin = TqFinal{nullptr, 0, 0, TqSink{nullptr, 0}, nullptr, 0, nullptr, 0, nullptr}
+    TqFinal fin = TqFinal{nullptr, 0, 0, TqSink{nullptr, 0}, nullptr, 0, nullptr, 0, nullptr, 0}
 #if TQ_ALIBI
     // Per-local-query-head ALiBi slopes (fp32).
     , const float* __restrict__ alibi_slopes = nullptr
@@ -1082,8 +1083,11 @@ tq_decode_unified_splitk_kernel(
             const int by2 = (scan_len + 2 * kSubTokens - 1) / (2 * kSubTokens);
             unsigned nsm;
             asm("mov.u32 %0, %%nsmid;" : "=r"(nsm));
-            const int rows = plan != nullptr ? max(1, plan_rows)
-                                             : max(1, (int)gridDim.x / num_splits);
+            // A launch may name the rows its fill is sized for (a verify's
+            // rows as sequences size theirs as one sequence's decode).
+            const int rows = (plan != nullptr || plan_rows > 0)
+                                 ? max(1, plan_rows)
+                                 : max(1, (int)gridDim.x / num_splits);
             const int fill = (2 * (int)nsm + rows - 1) / rows;
             const int by1 = (scan_len + kSubTokens - 1) / kSubTokens;
             // Below two sub-tiles per token group only where two would still
@@ -1126,6 +1130,8 @@ tq_decode_unified_splitk_kernel(
 #if TQ_VEC_SIZE_R > 0
     SmemDtype* r_smem = k_smem + kKvTiles * TILE_TOKENS * smem_stride;
     float* codec_smem = reinterpret_cast<float*>(r_smem + TILE_TOKENS * HEAD_DIM_R);
+    if constexpr (tq_decode_mma_wide_on<Loader>())
+        codec_smem = reinterpret_cast<float*>(smem_raw + tq_decode_mma_kv_bytes<Loader>());
     if constexpr (tq_decode_latent_mma_on<Loader>())
         codec_smem = reinterpret_cast<float*>(smem_raw);
 #else
@@ -1226,7 +1232,6 @@ tq_decode_unified_splitk_kernel(
             0, lse_stride_head);
         return;
     }
-#if TQ_VEC_SIZE_R == 0
     if constexpr (tq_decode_mma_wide_on<Loader>()) {
         const int head0 = kv_head_idx * BDY;
         tq_decode_mma_wide_split<Loader, RangePolicy>(
@@ -1247,7 +1252,9 @@ tq_decode_unified_splitk_kernel(
             aging_window_start, w_track, score_mod);
         finish();
         return;
-    } else if constexpr (tq_decode_mma_on<Loader>() && !tq_decode_mma_sliced<Loader>()) {
+    }
+#if TQ_VEC_SIZE_R == 0
+    else if constexpr (tq_decode_mma_on<Loader>() && !tq_decode_mma_sliced<Loader>()) {
         const int head0 = kv_head_idx * BDY;
         // A null split returns before calling prep, so s_rz is read only
         // where it was written.
@@ -2669,6 +2676,183 @@ __global__ void tq_splitk_reduce_kernel_split(
 }
 
 
+// ════════════════════════════════════════════════════════════════════
+// tq_splitk_reduce_rot_kernel — the block split reduce (NCHUNK = 1, no group stage), whose finish also applies
+// the value rotation and the output gate of a visit whose cache stores V rotated:
+//     y[j] = (sum_k x[k] * rot[k][j]) * sigmoid(gate[j])     per (row, head), x = the reduce's own rounded output.
+// The split walk and both merges are tq_splitk_reduce_kernel_split's, step for step, so x is the bits that kernel
+// writes. The product runs in fp32 FMAs over the rounded x (the shipped rotate-gate launch rounds x the same way
+// and accumulates in fp32), and y is rounded once into `o`.
+//
+// A separate launch for the rotation costs a dependent kernel boundary plus a cold read of the matrix; here the
+// matrix and gate are requested before the split walk, so their latency hides behind the partials' reads.
+// 256 threads: thread t owns output column j = t % HEAD_DIM and the k range [half * 64, half * 64 + 64).
+// ════════════════════════════════════════════════════════════════════
+template <int HEAD_DIM_OUT, bool EMIT_LSE>
+__global__ void tq_splitk_reduce_rot_kernel(
+    const float* __restrict__ partial_o,
+    const float* __restrict__ partial_lse,
+    TqIoDtype* __restrict__ o,
+    const int num_splits,
+    const int num_qo_heads,
+    const int o_stride_batch_p, const int o_stride_split_p,
+    const int o_stride_head_p,
+    const int lse_stride_batch_p, const int lse_stride_split_p,
+    const int lse_stride_head_p,
+    const int o_stride_n, const int o_stride_h,
+    TqSink attn_sink,
+    float*       __restrict__ lse_out,
+    const int lse_stride_n,
+    const int4* __restrict__ plan_seq,
+    TqRotGate rg)
+{
+    static_assert(HEAD_DIM_OUT == 128, "the fused rotation is written for 128-wide heads");
+    constexpr int VEC = HEAD_DIM_OUT / 32;
+    constexpr int NWARPS = 8;
+    constexpr int KHALF = HEAD_DIM_OUT / 2;
+
+    const int bx = blockIdx.x;
+    const int tx = threadIdx.x;
+    const int wy = threadIdx.y;
+    const int tid = wy * 32 + tx;
+    const int batch_idx = bx / num_qo_heads;
+    const int qo_head_idx = bx % num_qo_heads;
+
+    int split_lo = 0, split_hi = num_splits;
+    int4 si = make_int4(0, num_splits, 0, 0);
+    if (plan_seq != nullptr) {
+        split_lo = batch_idx * num_splits;
+        split_hi = split_lo + num_splits;
+        si = plan_seq[batch_idx];
+    }
+
+    // The epilogue's operands, requested first.
+    const int col = tid & (HEAD_DIM_OUT - 1);
+    const int half = tid / HEAD_DIM_OUT;
+    float rv[KHALF];
+    {
+        const long long head_off =
+            rg.rot_head_stride != 0 ? (long long)(qo_head_idx / rg.rot_gqa) * rg.rot_head_stride : 0;
+        const long long base = head_off + (long long)half * KHALF * HEAD_DIM_OUT + col;
+        if (rg.rot_fp32) {
+            const float* r = reinterpret_cast<const float*>(rg.rot) + base;
+            #pragma unroll
+            for (int k = 0; k < KHALF; ++k) rv[k] = r[k * HEAD_DIM_OUT];
+        } else {
+            const TqIoDtype* r = reinterpret_cast<const TqIoDtype*>(rg.rot) + base;
+            #pragma unroll
+            for (int k = 0; k < KHALF; ++k) rv[k] = tq_elem2float(r[k * HEAD_DIM_OUT]);
+        }
+    }
+    float gv = 0.0f;
+    if (half == 0 && rg.gate != nullptr)
+        gv = tq_elem2float(rg.gate[(long long) batch_idx * rg.gate_stride + qo_head_idx * HEAD_DIM_OUT + col]);
+
+    float o_acc[VEC];
+    #pragma unroll
+    for (int i = 0; i < VEC; ++i) o_acc[i] = 0.0f;
+    float m_acc = -1e30f, d_acc = 0.0f;
+
+    constexpr int kPrefetch = 4;
+    float pm[kPrefetch], pd[kPrefetch], po[kPrefetch][VEC];
+    auto fetch = [&](int j, int s) {
+        if (s < split_hi) {
+            const int loff = batch_idx * lse_stride_batch_p
+                           + s * lse_stride_split_p
+                           + qo_head_idx * lse_stride_head_p;
+            const int oo = batch_idx * o_stride_batch_p
+                         + s * o_stride_split_p
+                         + qo_head_idx * o_stride_head_p;
+            pm[j] = partial_lse[loff + 0];
+            pd[j] = partial_lse[loff + 1];
+            #pragma unroll
+            for (int i = 0; i < VEC; ++i) po[j][i] = partial_o[oo + i * 32 + tx];
+        } else {
+            pm[j] = -1e30f;
+            pd[j] = 0.0f;
+        }
+    };
+    #pragma unroll
+    for (int j = 0; j < kPrefetch; ++j) fetch(j, split_lo + wy + j * NWARPS);
+    if (plan_seq != nullptr) {
+        if (si.x != split_lo || si.y != num_splits) {
+            split_lo = si.x;
+            split_hi = si.x + si.y;
+            #pragma unroll
+            for (int j = 0; j < kPrefetch; ++j) fetch(j, split_lo + wy + j * NWARPS);
+        }
+    }
+    for (int s0 = split_lo + wy; s0 < split_hi; s0 += kPrefetch * NWARPS) {
+        #pragma unroll
+        for (int j = 0; j < kPrefetch; ++j) {
+            const float m_s = pm[j], d_s = pd[j];
+            float o_s[VEC];
+            #pragma unroll
+            for (int i = 0; i < VEC; ++i) o_s[i] = po[j][i];
+            fetch(j, s0 + (j + kPrefetch) * NWARPS);
+            if (d_s == 0.0f) continue;
+            tq_split_merge_step(m_acc, d_acc, o_acc, m_s, d_s, o_s);
+        }
+    }
+
+    extern __shared__ float smem[];
+    float* smem_lse = smem;
+    float* smem_o   = smem + 2 * NWARPS;
+    __shared__ float s_x[HEAD_DIM_OUT];
+    __shared__ float s_part[2][HEAD_DIM_OUT];
+
+    if (tx == 0) {
+        smem_lse[wy * 2 + 0] = m_acc;
+        smem_lse[wy * 2 + 1] = d_acc;
+    }
+    #pragma unroll
+    for (int i = 0; i < VEC; ++i) smem_o[((wy * 32) + tx) * VEC + i] = o_acc[i];
+    __syncthreads();
+
+    if (wy == 0) {
+        float m_m = -1e30f, d_m = 0.0f;
+        float o_m[VEC];
+        #pragma unroll
+        for (int i = 0; i < VEC; ++i) o_m[i] = 0.0f;
+        #pragma unroll
+        for (int w = 0; w < NWARPS; ++w) {
+            float m_s = smem_lse[w * 2 + 0];
+            float d_s = smem_lse[w * 2 + 1];
+            if (d_s == 0.0f) continue;
+            float o_s[VEC];
+            #pragma unroll
+            for (int i = 0; i < VEC; ++i) o_s[i] = smem_o[((w * 32) + tx) * VEC + i];
+            tq_split_merge_step(m_m, d_m, o_m, m_s, d_s, o_s);
+        }
+        tq_apply_attn_sink(d_m, m_m, attn_sink, batch_idx, qo_head_idx);
+        const float inv_d = (d_m > 0.0f) ? (1.0f / d_m) : 0.0f;
+        #pragma unroll
+        for (int i = 0; i < VEC; ++i) {
+            const int d = tx * VEC + i;
+            s_x[d] = tq_elem2float(tq_float2elem<TqIoDtype>(o_m[i] * inv_d));
+        }
+        if constexpr (EMIT_LSE) {
+            if (tx == 0) {
+                float lse_val = (d_m > 0.0f) ? (m_m + __logf(d_m)) : -INFINITY;
+                lse_out[batch_idx * lse_stride_n + qo_head_idx] = lse_val;
+            }
+        }
+    }
+    __syncthreads();
+
+    float acc = 0.0f;
+    #pragma unroll
+    for (int k = 0; k < KHALF; ++k) acc = fmaf(s_x[half * KHALF + k], rv[k], acc);
+    s_part[half][col] = acc;
+    __syncthreads();
+    if (half == 0) {
+        float y = s_part[0][col] + s_part[1][col];
+        if (rg.gate != nullptr) y = y / (1.0f + __expf(-gv));
+        o[batch_idx * o_stride_n + qo_head_idx * o_stride_h + col] = tq_float2elem<TqIoDtype>(y);
+    }
+}
+
+
 // Phase-2 reduce for a few splits: one warp per (batch, qo head, head-dim
 // chunk), several warps to a block. tq_splitk_reduce_kernel_split gives each
 // (batch, head) a block of 8 warps, warp w merging splits w, w + 8, ..., and
@@ -2945,6 +3129,7 @@ using ActiveRangePolicy = RangePolicy_FullAttention;
 #endif
 
 // The entries' kernels and constants, by role.
+#include "_turbo_attn_decode_streamk_gqa.cuh"
 #include "_turbo_attn_decode_kernels.cuh"
 
 #ifndef TQ_DEVICE_ONLY
@@ -3113,7 +3298,9 @@ torch::Tensor tq_decode_unified_splitk(
 #endif
 #if TQ_RELBIAS
     , c10::optional<torch::Tensor> rel_bias_r_opt = c10::nullopt,
-    c10::optional<torch::Tensor> rel_bias_p_opt = c10::nullopt
+    c10::optional<torch::Tensor> rel_bias_p_opt = c10::nullopt,
+    c10::optional<torch::Tensor> rot_opt = c10::nullopt,
+    c10::optional<torch::Tensor> gate_opt = c10::nullopt
 #endif
     )
 {
@@ -3128,7 +3315,7 @@ torch::Tensor tq_decode_unified_splitk(
 #if TQ_ALIBI
         alibi_slopes_opt, c10::nullopt, c10::nullopt
 #elif TQ_RELBIAS
-        c10::nullopt, rel_bias_r_opt, rel_bias_p_opt
+        c10::nullopt, rel_bias_r_opt, rel_bias_p_opt, rot_opt, gate_opt
 #else
         c10::nullopt, c10::nullopt, c10::nullopt
 #endif
@@ -3186,7 +3373,9 @@ torch::Tensor tq_decode_unified_splitk_bypass(
 #endif
 #if TQ_RELBIAS
     , c10::optional<torch::Tensor> rel_bias_r_opt = c10::nullopt,
-    c10::optional<torch::Tensor> rel_bias_p_opt = c10::nullopt
+    c10::optional<torch::Tensor> rel_bias_p_opt = c10::nullopt,
+    c10::optional<torch::Tensor> rot_opt = c10::nullopt,
+    c10::optional<torch::Tensor> gate_opt = c10::nullopt
 #endif
     )
 {
@@ -3197,7 +3386,7 @@ torch::Tensor tq_decode_unified_splitk_bypass(
 #if TQ_ALIBI
         alibi_slopes_opt, c10::nullopt, c10::nullopt
 #elif TQ_RELBIAS
-        c10::nullopt, rel_bias_r_opt, rel_bias_p_opt
+        c10::nullopt, rel_bias_r_opt, rel_bias_p_opt, rot_opt, gate_opt
 #else
         c10::nullopt, c10::nullopt, c10::nullopt
 #endif
@@ -3273,12 +3462,13 @@ torch::Tensor tq_decode_unified_splitk_mla(
     int sliding_window,
     c10::optional<torch::Tensor> lse_out_opt,
     c10::optional<torch::Tensor> attn_sink_opt,
-    int reduce_groups = 1)
+    int reduce_groups = 1, int fill_rows = 0)
 {
     return tq_host::decode_mla(
         tq_decode_in_process_variant(), q, kv_cache, k_centroids, page_indices, page_indptr,
         last_page_len, num_kv_heads, page_size, k_packed_off, k_norm_off, rope_off, k_packed_dim,
-        scale, num_splits, out_opt, sliding_window, lse_out_opt, attn_sink_opt, reduce_groups);
+        scale, num_splits, out_opt, sliding_window, lse_out_opt, attn_sink_opt, reduce_groups,
+        fill_rows);
 }
 #endif  // TQ_VEC_SIZE_R > 0
 
@@ -3335,7 +3525,9 @@ torch::Tensor tq_decode_splitk_mtp(
 #endif
 #if TQ_RELBIAS
     , c10::optional<torch::Tensor> rel_bias_r_opt = c10::nullopt,
-    c10::optional<torch::Tensor> rel_bias_p_opt = c10::nullopt
+    c10::optional<torch::Tensor> rel_bias_p_opt = c10::nullopt,
+    c10::optional<torch::Tensor> rot_opt = c10::nullopt,
+    c10::optional<torch::Tensor> gate_opt = c10::nullopt
 #endif
     )
 {
@@ -3349,7 +3541,7 @@ torch::Tensor tq_decode_splitk_mtp(
 #if TQ_ALIBI
         alibi_slopes_opt, c10::nullopt, c10::nullopt
 #elif TQ_RELBIAS
-        c10::nullopt, rel_bias_r_opt, rel_bias_p_opt
+        c10::nullopt, rel_bias_r_opt, rel_bias_p_opt, rot_opt, gate_opt
 #else
         c10::nullopt, c10::nullopt, c10::nullopt
 #endif
@@ -3390,7 +3582,9 @@ torch::Tensor tq_decode_splitk_mtp_bypass(
 #endif
 #if TQ_RELBIAS
     , c10::optional<torch::Tensor> rel_bias_r_opt,
-    c10::optional<torch::Tensor> rel_bias_p_opt
+    c10::optional<torch::Tensor> rel_bias_p_opt,
+    c10::optional<torch::Tensor> rot_opt = c10::nullopt,
+    c10::optional<torch::Tensor> gate_opt = c10::nullopt
 #endif
     )
 {
@@ -3401,7 +3595,7 @@ torch::Tensor tq_decode_splitk_mtp_bypass(
 #if TQ_ALIBI
         alibi_slopes_opt, c10::nullopt, c10::nullopt
 #elif TQ_RELBIAS
-        c10::nullopt, rel_bias_r_opt, rel_bias_p_opt
+        c10::nullopt, rel_bias_r_opt, rel_bias_p_opt, rot_opt, gate_opt
 #else
         c10::nullopt, c10::nullopt, c10::nullopt
 #endif

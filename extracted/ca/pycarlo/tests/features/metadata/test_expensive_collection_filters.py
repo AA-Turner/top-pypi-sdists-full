@@ -217,7 +217,7 @@ class TestExpensiveCollectionFilters(TestCase):
         )
 
     def test_serialization_round_trip(self):
-        # Verify the new field round-trips through dataclasses_json serialization,
+        # Verify the new field round-trips through to_json/from_json serialization,
         # which is how job configs are persisted.
         original = MetadataFiltersContainer(
             expensive_collection_filters=MetadataAllowBlockList(

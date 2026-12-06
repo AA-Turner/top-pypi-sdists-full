@@ -8,6 +8,8 @@ from .accelerate_wp_tier import AccelerateWpTier
 from .accept_ads_history_seed_body import AcceptAdsHistorySeedBody
 from .accept_ads_history_seed_key import AcceptAdsHistorySeedKey
 from .accept_public_proposal_body import AcceptPublicProposalBody
+from .access_request_create import AccessRequestCreate
+from .access_request_result import AccessRequestResult
 from .account_boost_offer import AccountBoostOffer
 from .account_boost_site_counts import AccountBoostSiteCounts
 from .account_boost_state import AccountBoostState
@@ -1375,6 +1377,7 @@ from .ai_move_needs import AiMoveNeeds
 from .ai_move_progress import AiMoveProgress
 from .ai_move_progress_phase import AiMoveProgressPhase
 from .ai_move_stage import AiMoveStage
+from .ai_own_key_plan import AiOwnKeyPlan
 from .ai_product_subscription import AiProductSubscription
 from .ai_product_subscription_list import AiProductSubscriptionList
 from .ai_product_subscription_status import AiProductSubscriptionStatus
@@ -1854,6 +1857,9 @@ from .chat_inbox import ChatInbox
 from .chat_message import ChatMessage
 from .chat_message_author import ChatMessageAuthor
 from .chat_message_citations_item import ChatMessageCitationsItem
+from .chat_message_note_type_0 import ChatMessageNoteType0
+from .chat_message_note_type_0_key import ChatMessageNoteType0Key
+from .chat_message_note_type_0_params import ChatMessageNoteType0Params
 from .chat_reply_create import ChatReplyCreate
 from .chat_reply_result import ChatReplyResult
 from .chat_settings_change import ChatSettingsChange
@@ -2036,6 +2042,8 @@ from .compute_network_attachment import ComputeNetworkAttachment
 from .compute_offer import ComputeOffer
 from .compute_offer_list import ComputeOfferList
 from .compute_panel_build_wait_type_0 import ComputePanelBuildWaitType0
+from .compute_panel_lsws_price import ComputePanelLswsPrice
+from .compute_panel_lsws_tier import ComputePanelLswsTier
 from .compute_panel_message_refusal import ComputePanelMessageRefusal
 from .compute_panel_message_refusal_params import ComputePanelMessageRefusalParams
 from .compute_power_request import ComputePowerRequest
@@ -2073,6 +2081,13 @@ from .compute_server_cluster_role import ComputeServerClusterRole
 from .compute_server_console import ComputeServerConsole
 from .compute_server_console_kind import ComputeServerConsoleKind
 from .compute_server_create_snapshot_request import ComputeServerCreateSnapshotRequest
+from .compute_server_database import ComputeServerDatabase
+from .compute_server_database_create import ComputeServerDatabaseCreate
+from .compute_server_database_created import ComputeServerDatabaseCreated
+from .compute_server_databases import ComputeServerDatabases
+from .compute_server_databases_reason_type_1 import ComputeServerDatabasesReasonType1
+from .compute_server_databases_reason_type_2_type_1 import ComputeServerDatabasesReasonType2Type1
+from .compute_server_databases_reason_type_3_type_1 import ComputeServerDatabasesReasonType3Type1
 from .compute_server_ddos_protection import ComputeServerDdosProtection
 from .compute_server_firewall import ComputeServerFirewall
 from .compute_server_firewall_directions_item import ComputeServerFirewallDirectionsItem
@@ -2083,6 +2098,23 @@ from .compute_server_kind import ComputeServerKind
 from .compute_server_licence import ComputeServerLicence
 from .compute_server_limits import ComputeServerLimits
 from .compute_server_list import ComputeServerList
+from .compute_server_lite_speed_settings import ComputeServerLiteSpeedSettings
+from .compute_server_lite_speed_trial import ComputeServerLiteSpeedTrial
+from .compute_server_lite_speed_trial_notice import ComputeServerLiteSpeedTrialNotice
+from .compute_server_lite_speed_tuning import ComputeServerLiteSpeedTuning
+from .compute_server_lite_speed_tuning_bounds import ComputeServerLiteSpeedTuningBounds
+from .compute_server_lite_speed_tuning_bounds_max_connections import ComputeServerLiteSpeedTuningBoundsMaxConnections
+from .compute_server_lite_speed_tuning_bounds_workers import ComputeServerLiteSpeedTuningBoundsWorkers
+from .compute_server_lite_speed_tuning_last_command_type_0 import ComputeServerLiteSpeedTuningLastCommandType0
+from .compute_server_lite_speed_tuning_last_command_type_0_action import (
+    ComputeServerLiteSpeedTuningLastCommandType0Action,
+)
+from .compute_server_lite_speed_tuning_last_command_type_0_status import (
+    ComputeServerLiteSpeedTuningLastCommandType0Status,
+)
+from .compute_server_lite_speed_tuning_refusal_type_1 import ComputeServerLiteSpeedTuningRefusalType1
+from .compute_server_lite_speed_tuning_refusal_type_2_type_1 import ComputeServerLiteSpeedTuningRefusalType2Type1
+from .compute_server_lite_speed_tuning_refusal_type_3_type_1 import ComputeServerLiteSpeedTuningRefusalType3Type1
 from .compute_server_management import ComputeServerManagement
 from .compute_server_management_mode import ComputeServerManagementMode
 from .compute_server_message_code_type_1 import ComputeServerMessageCodeType1
@@ -2098,6 +2130,10 @@ from .compute_server_named_firewall_ref import ComputeServerNamedFirewallRef
 from .compute_server_overage import ComputeServerOverage
 from .compute_server_overage_price_per_tb_type_0 import ComputeServerOveragePricePerTbType0
 from .compute_server_panel_state import ComputeServerPanelState
+from .compute_server_php import ComputeServerPhp
+from .compute_server_php_reason_type_1 import ComputeServerPhpReasonType1
+from .compute_server_php_reason_type_2_type_1 import ComputeServerPhpReasonType2Type1
+from .compute_server_php_reason_type_3_type_1 import ComputeServerPhpReasonType3Type1
 from .compute_server_plan import ComputeServerPlan
 from .compute_server_power_state import ComputeServerPowerState
 from .compute_server_recovery import ComputeServerRecovery
@@ -2119,11 +2155,16 @@ from .compute_server_site import ComputeServerSite
 from .compute_server_site_choices import ComputeServerSiteChoices
 from .compute_server_site_choices_data_item import ComputeServerSiteChoicesDataItem
 from .compute_server_site_deploy_request import ComputeServerSiteDeployRequest
+from .compute_server_site_deploy_request_application_licence_source import (
+    ComputeServerSiteDeployRequestApplicationLicenceSource,
+)
 from .compute_server_site_move_candidates import ComputeServerSiteMoveCandidates
 from .compute_server_site_move_candidates_data_item import ComputeServerSiteMoveCandidatesDataItem
 from .compute_server_site_move_request import ComputeServerSiteMoveRequest
 from .compute_server_site_move_started import ComputeServerSiteMoveStarted
 from .compute_server_sites import ComputeServerSites
+from .compute_server_sites_application_choices_item import ComputeServerSitesApplicationChoicesItem
+from .compute_server_sites_licence_offer_type_0 import ComputeServerSitesLicenceOfferType0
 from .compute_server_sites_php_versions_by_line import ComputeServerSitesPhpVersionsByLine
 from .compute_server_snapshot import ComputeServerSnapshot
 from .compute_server_snapshots import ComputeServerSnapshots
@@ -2642,6 +2683,7 @@ from .download_partner_licensed_plugin_package_plugin import DownloadPartnerLice
 from .download_partner_plugin_package_plugin import DownloadPartnerPluginPackagePlugin
 from .dunning_policy_version import DunningPolicyVersion
 from .dunning_step import DunningStep
+from .duplicate_email_marketing_campaign_body import DuplicateEmailMarketingCampaignBody
 from .email_marketing_ab_result import EmailMarketingAbResult
 from .email_marketing_ab_result_metric import EmailMarketingAbResultMetric
 from .email_marketing_ab_result_winner import EmailMarketingAbResultWinner
@@ -2664,7 +2706,11 @@ from .email_marketing_campaign_page import EmailMarketingCampaignPage
 from .email_marketing_campaign_refusal_code import EmailMarketingCampaignRefusalCode
 from .email_marketing_campaign_report import EmailMarketingCampaignReport
 from .email_marketing_campaign_report_by_status import EmailMarketingCampaignReportByStatus
+from .email_marketing_campaign_report_links_item import EmailMarketingCampaignReportLinksItem
 from .email_marketing_campaign_report_status import EmailMarketingCampaignReportStatus
+from .email_marketing_campaign_report_timeline import EmailMarketingCampaignReportTimeline
+from .email_marketing_campaign_report_timeline_points_item import EmailMarketingCampaignReportTimelinePointsItem
+from .email_marketing_campaign_report_timeline_unit import EmailMarketingCampaignReportTimelineUnit
 from .email_marketing_campaign_send_time_mode import EmailMarketingCampaignSendTimeMode
 from .email_marketing_campaign_status import EmailMarketingCampaignStatus
 from .email_marketing_campaign_template import EmailMarketingCampaignTemplate
@@ -2857,6 +2903,7 @@ from .email_marketing_sender_managed_type_0_data_location import EmailMarketingS
 from .email_marketing_sender_managed_type_0_provider import EmailMarketingSenderManagedType0Provider
 from .email_marketing_sender_managed_type_0_ramp import EmailMarketingSenderManagedType0Ramp
 from .email_marketing_sender_managed_type_0_records_item import EmailMarketingSenderManagedType0RecordsItem
+from .email_marketing_sender_managed_type_0_records_item_status import EmailMarketingSenderManagedType0RecordsItemStatus
 from .email_marketing_sender_managed_type_0_records_item_type import EmailMarketingSenderManagedType0RecordsItemType
 from .email_marketing_sender_managed_type_0_status import EmailMarketingSenderManagedType0Status
 from .email_marketing_sender_provider import EmailMarketingSenderProvider
@@ -3241,6 +3288,7 @@ from .get_store_campaigns_plan_response_200 import GetStoreCampaignsPlanResponse
 from .get_store_campaigns_plan_response_200_pro import GetStoreCampaignsPlanResponse200Pro
 from .get_store_campaigns_plan_response_200_trial_days import GetStoreCampaignsPlanResponse200TrialDays
 from .get_tld_requirements_op import GetTldRequirementsOp
+from .get_trial_fit_response_200 import GetTrialFitResponse200
 from .get_visibility_brand_serp_sentiment import GetVisibilityBrandSerpSentiment
 from .get_visibility_metric_history_kind import GetVisibilityMetricHistoryKind
 from .get_vps_addon_options_response_200 import GetVpsAddonOptionsResponse200
@@ -3655,12 +3703,15 @@ from .list_domain_vetting_reports_sort import ListDomainVettingReportsSort
 from .list_domain_vetting_reports_status import ListDomainVettingReportsStatus
 from .list_domain_vetting_reports_verdict import ListDomainVettingReportsVerdict
 from .list_domain_watches_source import ListDomainWatchesSource
+from .list_email_marketing_campaigns_archived import ListEmailMarketingCampaignsArchived
+from .list_email_marketing_campaigns_sort import ListEmailMarketingCampaignsSort
 from .list_email_marketing_cold_replies_kind import ListEmailMarketingColdRepliesKind
 from .list_email_marketing_cold_replies_unread import ListEmailMarketingColdRepliesUnread
 from .list_email_marketing_sender_health_response_200 import ListEmailMarketingSenderHealthResponse200
 from .list_email_marketing_sender_providers_response_200 import ListEmailMarketingSenderProvidersResponse200
 from .list_email_marketing_whatsapp_templates_response_200 import ListEmailMarketingWhatsappTemplatesResponse200
 from .list_external_sites_response_200 import ListExternalSitesResponse200
+from .list_external_sites_response_200_backup_pool_type_0 import ListExternalSitesResponse200BackupPoolType0
 from .list_fleet_applications_response_200 import ListFleetApplicationsResponse200
 from .list_guest_post_sites_per_page import ListGuestPostSitesPerPage
 from .list_guest_post_sites_sort import ListGuestPostSitesSort
@@ -3881,6 +3932,7 @@ from .mail_service_list import MailServiceList
 from .mail_service_mailbox_plan_move_type_1 import MailServiceMailboxPlanMoveType1
 from .mail_service_site import MailServiceSite
 from .mail_service_status import MailServiceStatus
+from .mail_spam_settings import MailSpamSettings
 from .mailbox import Mailbox
 from .mailbox_client_setup import MailboxClientSetup
 from .mailbox_client_setup_auth import MailboxClientSetupAuth
@@ -3897,6 +3949,13 @@ from .mailbox_password_set import MailboxPasswordSet
 from .mailbox_provisioning import MailboxProvisioning
 from .mailbox_recovery import MailboxRecovery
 from .mailbox_rename import MailboxRename
+from .mailbox_restore import MailboxRestore
+from .mailbox_restore_create import MailboxRestoreCreate
+from .mailbox_restore_list import MailboxRestoreList
+from .mailbox_restore_point import MailboxRestorePoint
+from .mailbox_restore_point_list import MailboxRestorePointList
+from .mailbox_restore_point_list_schedule import MailboxRestorePointListSchedule
+from .mailbox_restore_status import MailboxRestoreStatus
 from .mailbox_send_meter import MailboxSendMeter
 from .mailbox_status import MailboxStatus
 from .mailbox_update import MailboxUpdate
@@ -4447,6 +4506,12 @@ from .partner_consent_sent import PartnerConsentSent
 from .partner_customer import PartnerCustomer
 from .partner_customer_create import PartnerCustomerCreate
 from .partner_customer_create_attribution import PartnerCustomerCreateAttribution
+from .partner_customer_notified import PartnerCustomerNotified
+from .partner_customer_notified_channel_type_1 import PartnerCustomerNotifiedChannelType1
+from .partner_customer_notified_channel_type_2_type_1 import PartnerCustomerNotifiedChannelType2Type1
+from .partner_customer_notified_channel_type_3_type_1 import PartnerCustomerNotifiedChannelType3Type1
+from .partner_customer_notified_request import PartnerCustomerNotifiedRequest
+from .partner_customer_notified_request_channel import PartnerCustomerNotifiedRequestChannel
 from .partner_customer_state import PartnerCustomerState
 from .partner_domain_item import PartnerDomainItem
 from .partner_domain_item_kind import PartnerDomainItemKind
@@ -4875,6 +4940,7 @@ from .public_checkout_request import PublicCheckoutRequest
 from .public_checkout_request_attribution import PublicCheckoutRequestAttribution
 from .public_checkout_request_news_source import PublicCheckoutRequestNewsSource
 from .public_checkout_request_registry_data import PublicCheckoutRequestRegistryData
+from .public_checkout_request_sign_in_landing import PublicCheckoutRequestSignInLanding
 from .public_checkout_result import PublicCheckoutResult
 from .public_checkout_result_next import PublicCheckoutResultNext
 from .public_compute_add_on import PublicComputeAddOn
@@ -5057,12 +5123,18 @@ from .registrant_email_verification import RegistrantEmailVerification
 from .registrant_email_verification_list import RegistrantEmailVerificationList
 from .registrant_email_verification_state import RegistrantEmailVerificationState
 from .registrar_account import RegistrarAccount
+from .registrar_account_import_state import RegistrarAccountImportState
 from .registrar_account_refresh import RegistrarAccountRefresh
 from .registrar_domain import RegistrarDomain
+from .registrar_domain_action import RegistrarDomainAction
+from .registrar_domain_action_request import RegistrarDomainActionRequest
+from .registrar_domain_action_result import RegistrarDomainActionResult
 from .registrar_domain_list import RegistrarDomainList
 from .registrar_domain_state import RegistrarDomainState
+from .registrar_free_transfer_offer import RegistrarFreeTransferOffer
 from .registrar_guide import RegistrarGuide
 from .registrar_guide_slug import RegistrarGuideSlug
+from .registrar_transfer_savings import RegistrarTransferSavings
 from .registration_route import RegistrationRoute
 from .registration_route_key import RegistrationRouteKey
 from .registration_routes import RegistrationRoutes
@@ -5729,6 +5801,8 @@ from .set_site_word_press_component_auto_update_body_auto_update import (
     SetSiteWordPressComponentAutoUpdateBodyAutoUpdate,
 )
 from .set_site_word_press_component_auto_update_body_kind import SetSiteWordPressComponentAutoUpdateBodyKind
+from .set_site_word_press_config_request import SetSiteWordPressConfigRequest
+from .set_site_word_press_config_request_memory_limit import SetSiteWordPressConfigRequestMemoryLimit
 from .set_site_word_press_maintenance_body import SetSiteWordPressMaintenanceBody
 from .set_site_word_press_plugin_body import SetSiteWordPressPluginBody
 from .set_site_word_press_security_fixes_body import SetSiteWordPressSecurityFixesBody
@@ -5744,6 +5818,9 @@ from .set_status_page_image_body import SetStatusPageImageBody
 from .set_status_page_image_kind import SetStatusPageImageKind
 from .set_tour_progress_body import SetTourProgressBody
 from .set_tour_progress_body_status import SetTourProgressBodyStatus
+from .set_trial_fit_keep_body import SetTrialFitKeepBody
+from .set_trial_fit_keep_response_200 import SetTrialFitKeepResponse200
+from .set_trial_fit_keep_response_200_data import SetTrialFitKeepResponse200Data
 from .set_visibility_brand_terms_body import SetVisibilityBrandTermsBody
 from .set_visibility_keywords_body import SetVisibilityKeywordsBody
 from .set_visibility_mention_phrases_body import SetVisibilityMentionPhrasesBody
@@ -6121,6 +6198,8 @@ from .site_ftp_user_key import SiteFtpUserKey
 from .site_ftp_user_list import SiteFtpUserList
 from .site_ftp_user_list_credential import SiteFtpUserListCredential
 from .site_geo_restriction import SiteGeoRestriction
+from .site_geo_restriction_apply import SiteGeoRestrictionApply
+from .site_geo_restriction_apply_status import SiteGeoRestrictionApplyStatus
 from .site_geo_restriction_mode import SiteGeoRestrictionMode
 from .site_geo_restriction_update import SiteGeoRestrictionUpdate
 from .site_geo_restriction_update_mode import SiteGeoRestrictionUpdateMode
@@ -6393,6 +6472,8 @@ from .site_region_move_paid_status import SiteRegionMovePaidStatus
 from .site_rename import SiteRename
 from .site_rename_failure import SiteRenameFailure
 from .site_rename_failure_reason import SiteRenameFailureReason
+from .site_rename_retrying import SiteRenameRetrying
+from .site_rename_retrying_reason import SiteRenameRetryingReason
 from .site_rename_status import SiteRenameStatus
 from .site_repo import SiteRepo
 from .site_repo_sync import SiteRepoSync
@@ -6510,7 +6591,13 @@ from .site_translation_source_field import SiteTranslationSourceField
 from .site_translation_source_submission import SiteTranslationSourceSubmission
 from .site_translation_state import SiteTranslationState
 from .site_translation_tier import SiteTranslationTier
+from .site_translation_tryout import SiteTranslationTryout
 from .site_translation_update import SiteTranslationUpdate
+from .site_two_step import SiteTwoStep
+from .site_two_step_error_code import SiteTwoStepErrorCode
+from .site_two_step_status import SiteTwoStepStatus
+from .site_two_step_step import SiteTwoStepStep
+from .site_two_step_update import SiteTwoStepUpdate
 from .site_visit_usage import SiteVisitUsage
 from .site_vitals import SiteVitals
 from .site_vitals_audit_item import SiteVitalsAuditItem
@@ -6536,6 +6623,7 @@ from .site_word_press_activity_list import SiteWordPressActivityList
 from .site_word_press_capabilities import SiteWordPressCapabilities
 from .site_word_press_checksum import SiteWordPressChecksum
 from .site_word_press_cli_result import SiteWordPressCliResult
+from .site_word_press_config import SiteWordPressConfig
 from .site_word_press_cron_event import SiteWordPressCronEvent
 from .site_word_press_cron_event_list import SiteWordPressCronEventList
 from .site_word_press_cron_runner import SiteWordPressCronRunner
@@ -6781,6 +6869,7 @@ from .subscription_sites import SubscriptionSites
 from .subscription_status import SubscriptionStatus
 from .subscription_term_switch_offer import SubscriptionTermSwitchOffer
 from .subscription_term_switch_offer_reason import SubscriptionTermSwitchOfferReason
+from .support_first_answer import SupportFirstAnswer
 from .support_recommendation import SupportRecommendation
 from .support_recommendation_code_care_kind import SupportRecommendationCodeCareKind
 from .support_recommendation_evidence import SupportRecommendationEvidence
@@ -6953,6 +7042,7 @@ from .tour_progress_tours_additional_property import TourProgressToursAdditional
 from .tour_progress_tours_additional_property_status import TourProgressToursAdditionalPropertyStatus
 from .tracked_keyword import TrackedKeyword
 from .tracked_keyword_device import TrackedKeywordDevice
+from .tracked_keyword_engine import TrackedKeywordEngine
 from .tracked_product import TrackedProduct
 from .transfer_access_method import TransferAccessMethod
 from .transfer_addon_code import TransferAddonCode
@@ -6998,6 +7088,8 @@ from .trial_eligibility_crypto_prepay_type_0 import TrialEligibilityCryptoPrepay
 from .trial_eligibility_reason import TrialEligibilityReason
 from .trial_end_timeline_type_0 import TrialEndTimelineType0
 from .trial_envelope import TrialEnvelope
+from .trial_fit import TrialFit
+from .trial_fit_sites_item import TrialFitSitesItem
 from .trial_plan_type_0 import TrialPlanType0
 from .trial_start import TrialStart
 from .trial_start_app import TrialStartApp
@@ -7237,6 +7329,10 @@ from .webhook_ack import WebhookAck
 from .webhook_ack_mode import WebhookAckMode
 from .webhook_ack_status import WebhookAckStatus
 from .webmail_link import WebmailLink
+from .whmcs_licence import WhmcsLicence
+from .whmcs_licence_key import WhmcsLicenceKey
+from .whmcs_licence_page import WhmcsLicencePage
+from .whmcs_licence_state import WhmcsLicenceState
 from .wholesale_statement import WholesaleStatement
 from .wholesale_statement_line import WholesaleStatementLine
 from .wholesale_statement_list import WholesaleStatementList
@@ -7261,6 +7357,7 @@ from .word_press_fleet_overview_by_product_line import WordPressFleetOverviewByP
 from .word_press_fleet_site import WordPressFleetSite
 from .word_press_fleet_site_capabilities import WordPressFleetSiteCapabilities
 from .word_press_fleet_site_detail import WordPressFleetSiteDetail
+from .word_press_fleet_site_quarantine import WordPressFleetSiteQuarantine
 from .word_press_fleet_site_ssl import WordPressFleetSiteSsl
 from .word_press_health_finding import WordPressHealthFinding
 from .word_press_health_finding_params import WordPressHealthFindingParams
@@ -7340,6 +7437,8 @@ __all__ = (
     "AcceptAdsHistorySeedBody",
     "AcceptAdsHistorySeedKey",
     "AcceptPublicProposalBody",
+    "AccessRequestCreate",
+    "AccessRequestResult",
     "AccountBoostOffer",
     "AccountBoostSiteCounts",
     "AccountBoostState",
@@ -8681,6 +8780,7 @@ __all__ = (
     "AiMoveProgress",
     "AiMoveProgressPhase",
     "AiMoveStage",
+    "AiOwnKeyPlan",
     "AiProductSubscription",
     "AiProductSubscriptionList",
     "AiProductSubscriptionStatus",
@@ -9160,6 +9260,9 @@ __all__ = (
     "ChatMessage",
     "ChatMessageAuthor",
     "ChatMessageCitationsItem",
+    "ChatMessageNoteType0",
+    "ChatMessageNoteType0Key",
+    "ChatMessageNoteType0Params",
     "ChatReplyCreate",
     "ChatReplyResult",
     "ChatSettingsChange",
@@ -9342,6 +9445,8 @@ __all__ = (
     "ComputeOffer",
     "ComputeOfferList",
     "ComputePanelBuildWaitType0",
+    "ComputePanelLswsPrice",
+    "ComputePanelLswsTier",
     "ComputePanelMessageRefusal",
     "ComputePanelMessageRefusalParams",
     "ComputePowerRequest",
@@ -9379,6 +9484,13 @@ __all__ = (
     "ComputeServerConsole",
     "ComputeServerConsoleKind",
     "ComputeServerCreateSnapshotRequest",
+    "ComputeServerDatabase",
+    "ComputeServerDatabaseCreate",
+    "ComputeServerDatabaseCreated",
+    "ComputeServerDatabases",
+    "ComputeServerDatabasesReasonType1",
+    "ComputeServerDatabasesReasonType2Type1",
+    "ComputeServerDatabasesReasonType3Type1",
     "ComputeServerDdosProtection",
     "ComputeServerFirewall",
     "ComputeServerFirewallDirectionsItem",
@@ -9389,6 +9501,19 @@ __all__ = (
     "ComputeServerLicence",
     "ComputeServerLimits",
     "ComputeServerList",
+    "ComputeServerLiteSpeedSettings",
+    "ComputeServerLiteSpeedTrial",
+    "ComputeServerLiteSpeedTrialNotice",
+    "ComputeServerLiteSpeedTuning",
+    "ComputeServerLiteSpeedTuningBounds",
+    "ComputeServerLiteSpeedTuningBoundsMaxConnections",
+    "ComputeServerLiteSpeedTuningBoundsWorkers",
+    "ComputeServerLiteSpeedTuningLastCommandType0",
+    "ComputeServerLiteSpeedTuningLastCommandType0Action",
+    "ComputeServerLiteSpeedTuningLastCommandType0Status",
+    "ComputeServerLiteSpeedTuningRefusalType1",
+    "ComputeServerLiteSpeedTuningRefusalType2Type1",
+    "ComputeServerLiteSpeedTuningRefusalType3Type1",
     "ComputeServerManagement",
     "ComputeServerManagementMode",
     "ComputeServerMessageCodeType1",
@@ -9404,6 +9529,10 @@ __all__ = (
     "ComputeServerOverage",
     "ComputeServerOveragePricePerTbType0",
     "ComputeServerPanelState",
+    "ComputeServerPhp",
+    "ComputeServerPhpReasonType1",
+    "ComputeServerPhpReasonType2Type1",
+    "ComputeServerPhpReasonType3Type1",
     "ComputeServerPlan",
     "ComputeServerPowerState",
     "ComputeServerRecovery",
@@ -9425,11 +9554,14 @@ __all__ = (
     "ComputeServerSiteChoices",
     "ComputeServerSiteChoicesDataItem",
     "ComputeServerSiteDeployRequest",
+    "ComputeServerSiteDeployRequestApplicationLicenceSource",
     "ComputeServerSiteMoveCandidates",
     "ComputeServerSiteMoveCandidatesDataItem",
     "ComputeServerSiteMoveRequest",
     "ComputeServerSiteMoveStarted",
     "ComputeServerSites",
+    "ComputeServerSitesApplicationChoicesItem",
+    "ComputeServerSitesLicenceOfferType0",
     "ComputeServerSitesPhpVersionsByLine",
     "ComputeServerSnapshot",
     "ComputeServerSnapshots",
@@ -9944,6 +10076,7 @@ __all__ = (
     "DownloadPartnerPluginPackagePlugin",
     "DunningPolicyVersion",
     "DunningStep",
+    "DuplicateEmailMarketingCampaignBody",
     "EmailMarketingAbResult",
     "EmailMarketingAbResultMetric",
     "EmailMarketingAbResultWinner",
@@ -9966,7 +10099,11 @@ __all__ = (
     "EmailMarketingCampaignRefusalCode",
     "EmailMarketingCampaignReport",
     "EmailMarketingCampaignReportByStatus",
+    "EmailMarketingCampaignReportLinksItem",
     "EmailMarketingCampaignReportStatus",
+    "EmailMarketingCampaignReportTimeline",
+    "EmailMarketingCampaignReportTimelinePointsItem",
+    "EmailMarketingCampaignReportTimelineUnit",
     "EmailMarketingCampaignSendTimeMode",
     "EmailMarketingCampaignStatus",
     "EmailMarketingCampaignTemplate",
@@ -10153,6 +10290,7 @@ __all__ = (
     "EmailMarketingSenderManagedType0Provider",
     "EmailMarketingSenderManagedType0Ramp",
     "EmailMarketingSenderManagedType0RecordsItem",
+    "EmailMarketingSenderManagedType0RecordsItemStatus",
     "EmailMarketingSenderManagedType0RecordsItemType",
     "EmailMarketingSenderManagedType0Status",
     "EmailMarketingSenderProvider",
@@ -10489,6 +10627,7 @@ __all__ = (
     "GetStoreCampaignsPlanResponse200Pro",
     "GetStoreCampaignsPlanResponse200TrialDays",
     "GetTldRequirementsOp",
+    "GetTrialFitResponse200",
     "GetVisibilityBrandSerpSentiment",
     "GetVisibilityMetricHistoryKind",
     "GetVpsAddonOptionsResponse200",
@@ -10901,12 +11040,15 @@ __all__ = (
     "ListDomainVettingReportsStatus",
     "ListDomainVettingReportsVerdict",
     "ListDomainWatchesSource",
+    "ListEmailMarketingCampaignsArchived",
+    "ListEmailMarketingCampaignsSort",
     "ListEmailMarketingColdRepliesKind",
     "ListEmailMarketingColdRepliesUnread",
     "ListEmailMarketingSenderHealthResponse200",
     "ListEmailMarketingSenderProvidersResponse200",
     "ListEmailMarketingWhatsappTemplatesResponse200",
     "ListExternalSitesResponse200",
+    "ListExternalSitesResponse200BackupPoolType0",
     "ListFleetApplicationsResponse200",
     "ListGuestPostSitesPerPage",
     "ListGuestPostSitesSort",
@@ -11054,6 +11196,13 @@ __all__ = (
     "MailboxProvisioning",
     "MailboxRecovery",
     "MailboxRename",
+    "MailboxRestore",
+    "MailboxRestoreCreate",
+    "MailboxRestoreList",
+    "MailboxRestorePoint",
+    "MailboxRestorePointList",
+    "MailboxRestorePointListSchedule",
+    "MailboxRestoreStatus",
     "MailboxSendMeter",
     "MailboxStatus",
     "MailboxUpdate",
@@ -11120,6 +11269,7 @@ __all__ = (
     "MailServiceMailboxPlanMoveType1",
     "MailServiceSite",
     "MailServiceStatus",
+    "MailSpamSettings",
     "MakeClientReportBody",
     "MakeMarketplaceListingOfferBody",
     "MakeMarketplaceListingOfferResponse201",
@@ -11649,6 +11799,12 @@ __all__ = (
     "PartnerCustomer",
     "PartnerCustomerCreate",
     "PartnerCustomerCreateAttribution",
+    "PartnerCustomerNotified",
+    "PartnerCustomerNotifiedChannelType1",
+    "PartnerCustomerNotifiedChannelType2Type1",
+    "PartnerCustomerNotifiedChannelType3Type1",
+    "PartnerCustomerNotifiedRequest",
+    "PartnerCustomerNotifiedRequestChannel",
     "PartnerCustomerState",
     "PartnerDomainItem",
     "PartnerDomainItemKind",
@@ -12061,6 +12217,7 @@ __all__ = (
     "PublicCheckoutRequestAttribution",
     "PublicCheckoutRequestNewsSource",
     "PublicCheckoutRequestRegistryData",
+    "PublicCheckoutRequestSignInLanding",
     "PublicCheckoutResult",
     "PublicCheckoutResultNext",
     "PublicComputeAddOn",
@@ -12235,12 +12392,18 @@ __all__ = (
     "RegistrantEmailVerificationList",
     "RegistrantEmailVerificationState",
     "RegistrarAccount",
+    "RegistrarAccountImportState",
     "RegistrarAccountRefresh",
     "RegistrarDomain",
+    "RegistrarDomainAction",
+    "RegistrarDomainActionRequest",
+    "RegistrarDomainActionResult",
     "RegistrarDomainList",
     "RegistrarDomainState",
+    "RegistrarFreeTransferOffer",
     "RegistrarGuide",
     "RegistrarGuideSlug",
+    "RegistrarTransferSavings",
     "RegistrationRoute",
     "RegistrationRouteKey",
     "RegistrationRoutes",
@@ -12889,6 +13052,8 @@ __all__ = (
     "SetSiteWordPressComponentAutoUpdateBody",
     "SetSiteWordPressComponentAutoUpdateBodyAutoUpdate",
     "SetSiteWordPressComponentAutoUpdateBodyKind",
+    "SetSiteWordPressConfigRequest",
+    "SetSiteWordPressConfigRequestMemoryLimit",
     "SetSiteWordPressMaintenanceBody",
     "SetSiteWordPressPluginBody",
     "SetSiteWordPressSecurityFixesBody",
@@ -12907,6 +13072,9 @@ __all__ = (
     "SettleAdsBudgetDecisionResponse200",
     "SetTourProgressBody",
     "SetTourProgressBodyStatus",
+    "SetTrialFitKeepBody",
+    "SetTrialFitKeepResponse200",
+    "SetTrialFitKeepResponse200Data",
     "SetVisibilityBrandTermsBody",
     "SetVisibilityKeywordsBody",
     "SetVisibilityMentionPhrasesBody",
@@ -13261,6 +13429,8 @@ __all__ = (
     "SiteFtpUserList",
     "SiteFtpUserListCredential",
     "SiteGeoRestriction",
+    "SiteGeoRestrictionApply",
+    "SiteGeoRestrictionApplyStatus",
     "SiteGeoRestrictionMode",
     "SiteGeoRestrictionUpdate",
     "SiteGeoRestrictionUpdateMode",
@@ -13531,6 +13701,8 @@ __all__ = (
     "SiteRename",
     "SiteRenameFailure",
     "SiteRenameFailureReason",
+    "SiteRenameRetrying",
+    "SiteRenameRetryingReason",
     "SiteRenameStatus",
     "SiteRepo",
     "SiteReportBrandInput",
@@ -13648,7 +13820,13 @@ __all__ = (
     "SiteTranslationSourceSubmission",
     "SiteTranslationState",
     "SiteTranslationTier",
+    "SiteTranslationTryout",
     "SiteTranslationUpdate",
+    "SiteTwoStep",
+    "SiteTwoStepErrorCode",
+    "SiteTwoStepStatus",
+    "SiteTwoStepStep",
+    "SiteTwoStepUpdate",
     "SiteVisitUsage",
     "SiteVitals",
     "SiteVitalsAuditItem",
@@ -13674,6 +13852,7 @@ __all__ = (
     "SiteWordPressCapabilities",
     "SiteWordPressChecksum",
     "SiteWordPressCliResult",
+    "SiteWordPressConfig",
     "SiteWordPressCronEvent",
     "SiteWordPressCronEventList",
     "SiteWordPressCronRunner",
@@ -13913,6 +14092,7 @@ __all__ = (
     "SubscriptionStatus",
     "SubscriptionTermSwitchOffer",
     "SubscriptionTermSwitchOfferReason",
+    "SupportFirstAnswer",
     "SupportRecommendation",
     "SupportRecommendationCodeCareKind",
     "SupportRecommendationEvidence",
@@ -14085,6 +14265,7 @@ __all__ = (
     "TourProgressToursAdditionalPropertyStatus",
     "TrackedKeyword",
     "TrackedKeywordDevice",
+    "TrackedKeywordEngine",
     "TrackedProduct",
     "TransferAccessMethod",
     "TransferAddonCode",
@@ -14130,6 +14311,8 @@ __all__ = (
     "TrialEligibilityReason",
     "TrialEndTimelineType0",
     "TrialEnvelope",
+    "TrialFit",
+    "TrialFitSitesItem",
     "TrialPlanType0",
     "TrialStart",
     "TrialStartApp",
@@ -14363,6 +14546,10 @@ __all__ = (
     "WebhookAckMode",
     "WebhookAckStatus",
     "WebmailLink",
+    "WhmcsLicence",
+    "WhmcsLicenceKey",
+    "WhmcsLicencePage",
+    "WhmcsLicenceState",
     "WholesaleStatement",
     "WholesaleStatementLine",
     "WholesaleStatementList",
@@ -14387,6 +14574,7 @@ __all__ = (
     "WordPressFleetSite",
     "WordPressFleetSiteCapabilities",
     "WordPressFleetSiteDetail",
+    "WordPressFleetSiteQuarantine",
     "WordPressFleetSiteSsl",
     "WordPressHealthFinding",
     "WordPressHealthFindingParams",

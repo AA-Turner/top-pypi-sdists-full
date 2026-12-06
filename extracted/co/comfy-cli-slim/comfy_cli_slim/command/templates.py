@@ -34,6 +34,7 @@ from typing import Annotated, Any
 import typer
 
 from comfy_cli_slim import knowledge, tracking, workflow_ops
+from comfy_cli_slim.caller import stream_is_tty
 from comfy_cli_slim.file_utils import atomic_write_bytes, cache_dir
 from comfy_cli_slim.http import ResponseTooLarge, plain_urlopen, read_capped
 from comfy_cli_slim.output import get_renderer, rprint
@@ -2304,12 +2305,12 @@ def _enforce_spend_gate(
     row: dict[str, Any],
     object_info: dict,
     allow_spend: bool,
-) -> None:
+) -> bool:
     """Consent interlock before submitting a template that spends Comfy credits.
 
-    Returns None when the run may proceed (no paid signals, --allow-spend, or
-    an interactive yes); raises typer.Exit(1) otherwise. Behavior is the
-    spend gate moved verbatim out of run_template_cmd.
+    Returns whether consent was given (--allow-spend or an interactive yes);
+    False means no paid signal was seen, so nothing was consented to. Raises
+    typer.Exit(1) when consent is withheld.
     """
     import sys
 
@@ -2323,7 +2324,7 @@ def _enforce_spend_gate(
             "partner_nodes": paid_nodes,
             "gallery_signals": gallery_signals,
         }
-        if renderer.is_pretty() and sys.stdin and sys.stdin.isatty():
+        if renderer.is_pretty() and stream_is_tty(getattr(sys, "stdin", None)):
             rprint(
                 f"[yellow]⚠ Template [bold]{escape(name)}[/bold] uses partner-API nodes that spend Comfy credits.[/yellow]"
             )
@@ -2338,6 +2339,7 @@ def _enforce_spend_gate(
                     details=evidence,
                 )
                 raise typer.Exit(code=1)
+            return True
         else:
             renderer.error(
                 code="spend_consent_required",
@@ -2349,6 +2351,7 @@ def _enforce_spend_gate(
                 details=evidence,
             )
             raise typer.Exit(code=1)
+    return allow_spend
 
 
 def _resolve_param_addresses(
@@ -2640,7 +2643,7 @@ def run_template_cmd(
 
     # -- Spend gate: partner-API nodes spend Comfy credits. Require
     # explicit consent before submitting anything that would burn them.
-    _enforce_spend_gate(
+    consented = _enforce_spend_gate(
         renderer,
         name=name,
         workflow=workflow,
@@ -2664,11 +2667,12 @@ def run_template_cmd(
             verbose=verbose,
             timeout=timeout,
             api_key=api_key,
-            # run-template's own spend gate (above) has already consented (or
-            # found no paid nodes), so forward consent to avoid a second gate in
-            # execute(). run-template's gate is strictly stronger — it
-            # also inspects gallery signals — and has already run.
-            allow_spend=True,
+            # Forward only consent the gate above actually got, so an
+            # interactive yes is not asked twice. When it saw no paid signal,
+            # execute() gates again on its own catalog fetch: a class that
+            # fetch reveals (a node registered between the two reads, or an
+            # empty first catalog) still needs consent.
+            allow_spend=consented,
         )
     finally:
         try:

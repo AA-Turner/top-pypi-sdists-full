@@ -280,6 +280,7 @@ fn given_a_failed_member_when_a_person_retries_it_then_the_scope_decides_its_nod
                     error_message: None,
                     phase: None,
                     action: None,
+                    warnings: Vec::new(),
                 },
                 node_finished("products", NodeOutcome::Success),
                 RunChange::Finished {
@@ -963,6 +964,7 @@ fn given_a_blocked_member_with_a_failure_of_its_own_when_a_person_retries_the_up
                     error_message: None,
                     phase: None,
                     action: None,
+                    warnings: Vec::new(),
                 },
                 node_finished("orders", NodeOutcome::Failed),
                 RunChange::Finished {
@@ -1270,10 +1272,28 @@ fn given_a_blocked_member_still_running_when_a_person_retries_the_upstream_then_
                 RunChange::Finished {
                     outcome: RunOutcome::Failed,
                     reason: "worker finished".into(),
-                    exit_code: None,
+                    exit_code: Some(0),
                 },
             )
             .await;
+            let ended = rows(
+                store,
+                "SELECT status FROM sqb_runs WHERE run_id=$1",
+                vec![Parameter::Id(running.request.run_id)],
+            )
+            .await;
+            let blocked_events = rows(
+                store,
+                "SELECT event_id FROM recall_events WHERE event_type='platform_run_blocked'",
+                vec![],
+            )
+            .await;
+            assert_eq!(
+                (ended[0]["status"].as_str(), blocked_events.len()),
+                (Some("blocked"), 0),
+                "{}: an attempt that ends blocked with its next attempt already queued raises no run_blocked",
+                test_case.description
+            );
             let transaction = begin(store, TransactionMode::Read).await.expect("begin");
             let (transaction, queued) = list_runs_in(transaction, scope, RunsListing::Queue(20))
                 .await

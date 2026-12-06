@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: langwatch
-Version: 2.0.1
+Version: 2.1.0
 Summary: LangWatch Python SDK, for monitoring your LLMs
 Author-email: Langwatch Engineers <engineering@langwatch.ai>
 License: MIT
@@ -45,7 +45,7 @@ Requires-Dist: dspy-ai<4,>=3.3.0; extra == 'dspy'
 Provides-Extra: langchain
 Requires-Dist: langchain-core<2.0.0,>=1.5.4; extra == 'langchain'
 Provides-Extra: litellm
-Requires-Dist: litellm>=1.100.4; extra == 'litellm'
+Requires-Dist: litellm>=1.110.0; extra == 'litellm'
 Provides-Extra: tests
 Requires-Dist: factory-boy<4.0.0,>=3.3.0; extra == 'tests'
 Requires-Dist: pytest-asyncio<1.5.0,>=1.4.0; extra == 'tests'

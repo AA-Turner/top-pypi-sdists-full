@@ -13,7 +13,8 @@ from fastapi import Request  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from lovia import Agent, Todo, __version__, tool  # noqa: E402
-from lovia.web import ChatUI, RouterDeps, create_app  # noqa: E402
+from lovia.web import ChatUI, create_app  # noqa: E402
+from lovia.web.api import RouterDeps  # noqa: E402
 from lovia.web.store import ChatStore  # noqa: E402
 
 from ..scripted_provider import ScriptedProvider, call, text  # noqa: E402
@@ -82,12 +83,12 @@ def test_healthz_and_index() -> None:
     assert 'data-i18n="welcome.description">A good question' in res.text
 
 
-def test_index_accepts_custom_empty_state() -> None:
+def test_index_accepts_custom_welcome() -> None:
     app = _app(
         _make_agent([text("hi")]),
         ui=ChatUI(
-            empty_title="Mission control",
-            empty_description=["Tune the array", "Listen for the reply"],
+            welcome_title="Mission control",
+            welcome_description=["Tune the array", "Listen for the reply"],
         ),
     )
     res = TestClient(app).get("/")
@@ -102,7 +103,7 @@ def test_index_accepts_custom_empty_state() -> None:
 def test_index_renders_example_prompts() -> None:
     app = _app(
         _make_agent([text("hi")]),
-        ui=ChatUI(empty_examples=["Summarize my inbox", "Plan a weekend trip"]),
+        ui=ChatUI(welcome_examples=["Summarize my inbox", "Plan a weekend trip"]),
     )
     res = TestClient(app).get("/")
     assert res.status_code == 200
@@ -156,7 +157,7 @@ def test_assets_index_overrides_the_page_and_fills_the_blocks(tmp_path) -> None:
     from starlette.staticfiles import StaticFiles
 
     (tmp_path / "index.html").write_text(_OVERRIDE, encoding="utf-8")
-    ui = ChatUI(empty_title="<b>Acme</b>", assets=tmp_path)
+    ui = ChatUI(welcome_title="<b>Acme</b>", assets=tmp_path)
     app = _app(_make_agent([text("hi")]), ui=ui)
     app.mount("/brand", StaticFiles(directory=tmp_path), name="brand")
     page = TestClient(app, root_path="/lovia").get("/").text
@@ -268,8 +269,9 @@ _PUBLIC_PARTS = (
     "sidebar", "sidebar-header", "sidebar-toggle",
     "sidebar-nav", "new-chat", "schedules", "settings",
     "sessions-label", "sessions-search", "sessions", "topbar", "chat-title",
-    "topbar-actions", "tasks", "chat-menu",
+    "topbar-actions", "parent", "chat-menu",
     "files-toggle", "view", "transcript", "welcome", "todo-panel", "composer",
+    "background-strip",
     "attach", "context-ring", "files-panel", "turn", "tool",
 )  # fmt: skip
 
@@ -280,6 +282,27 @@ def test_index_carries_the_public_parts() -> None:
         assert f'data-part="{part}"' in page, part
 
 
+# Public parts and attributes the page's scripts draw (not in the template).
+_JS_PARTS = ("activity", "message-actions", "agent-chip", "language")
+_JS_ATTRIBUTES = ("tool", "status", "role", "action")
+
+
+def test_scripts_draw_the_public_parts_and_attributes() -> None:
+    from pathlib import Path
+
+    import lovia.web
+
+    js = "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in (Path(lovia.web.__file__).parent / "static" / "js").rglob("*.js")
+    )
+    # `dataset.part = 'x'`, `setAttribute('data-part', 'x')`, `part: 'x'`, `part="x"`.
+    for part in _JS_PARTS:
+        assert re.search(rf"part['\"]?\s*[=:,]\s*['\"]{part}['\"]", js), part
+    for name in _JS_ATTRIBUTES:
+        assert re.search(rf"dataset\.{name}\s*=|['\"]data-{name}['\"]", js), name
+
+
 def test_template_i18n_keys_exist_in_the_bundled_strings() -> None:
     """A data-i18n key the dictionary lacks would silently stay English."""
     from pathlib import Path
@@ -288,8 +311,9 @@ def test_template_i18n_keys_exist_in_the_bundled_strings() -> None:
 
     root = Path(lovia.web.__file__).parent
     html = (root / "templates" / "index.html").read_text(encoding="utf-8")
-    js = (root / "static" / "js" / "core" / "i18n.js").read_text(encoding="utf-8")
-    en = js[js.index("const EN = {") :]
+    en = (root / "static" / "js" / "core" / "i18n" / "en.js").read_text(
+        encoding="utf-8"
+    )
     keys = set(re.findall(r'data-i18n(?:-\w+)?="([^"]+)"', html))
     assert keys
     for key in keys:
@@ -308,7 +332,7 @@ def test_chat_ui_messages_reach_the_page() -> None:
     assert cfg["i18n"]["default_lang"] == "ja"
     assert cfg["i18n"]["messages"]["ja"] == {"composer.placeholder": "メッセージ"}
     # The welcome copy is rendered into the page, not shipped as config.
-    assert "empty_title" not in cfg
+    assert "welcome_title" not in cfg
 
 
 @pytest.mark.parametrize(
@@ -332,7 +356,10 @@ def test_chat_ui_default_lang_may_be_a_bundled_or_added_language() -> None:
 
 
 def test_documented_design_tokens_exist() -> None:
-    """The token table in web-server.md is a contract; keep it honest."""
+    """The token table in web-server.md is a contract; keep it honest.
+
+    Every token it names is one styles.css marks `/* public */`, and back.
+    """
     from pathlib import Path
 
     import lovia.web
@@ -340,14 +367,23 @@ def test_documented_design_tokens_exist() -> None:
     css = (Path(lovia.web.__file__).parent / "static" / "styles.css").read_text(
         encoding="utf-8"
     )
+    public = set(re.findall(r"^\s*(--lv-[a-z0-9-]+):.*/\* public \*/", css, re.M))
+    assert len(public) > 40
+    # ...declared by the light-theme rule, which a stray `*/` in a comment
+    # above it would silently drop.
+    bare = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    assert re.search(r'@layer lovia \{\s*:root,\s*\[data-theme="light"\] \{', bare)
     docs = Path(__file__).parents[2] / "docs"
     for lang in ("en", "zh"):
         page = (docs / lang / "web-server.md").read_text(encoding="utf-8")
-        table = page.split("| `--lv-bg`", 1)[1].split("\n\n", 1)[0]
-        tokens = set(re.findall(r"`(--[a-z0-9-]+)`", "| `--lv-bg`" + table))
-        assert len(tokens) > 20, lang
-        for token in tokens:
-            assert f"{token}:" in css, (lang, token)
+        table = "| `--lv-bg`" + page.split("| `--lv-bg`", 1)[1].split("\n\n", 1)[0]
+        # Only a row's first cell names tokens; descriptions may mention one.
+        tokens = {
+            token
+            for row in table.split("\n")
+            for token in re.findall(r"`(--[a-z0-9-]+)`", row.split("|")[1])
+        }
+        assert tokens == public, lang
 
 
 def test_bundled_styles_sit_in_the_lovia_layer() -> None:
@@ -699,7 +735,6 @@ def test_context_compacted_sse_forwards_notice() -> None:
 
     ev = events.ContextCompacted(
         session_id="s1",
-        entries_before=[],
         entries_after=[],
         notice=events.CompactionNotice(
             reason="reactive_offload+clear",
@@ -808,6 +843,61 @@ def test_session_detail_replays_persisted_compaction_notice() -> None:
     out = res["entries"][-1]
     assert out["compaction"]["reason"] == "offload+clear"
     assert out["compaction"]["tokens_before"] == 9000
+
+
+def test_session_detail_replays_each_compaction_where_it_happened() -> None:
+    """A run's notices, each with its ``position`` among the run's entries,
+    come out above what the call each shaped said; one without a position,
+    after the run, and an older segment's lone dict at its run's end."""
+    from lovia.session import NOTICE_META_KEY, Segment
+    from lovia.transcript import (
+        AssistantTextEntry,
+        InputEntry,
+        ToolCallEntry,
+        ToolResultEntry,
+    )
+    from lovia.web.api.serialization import segments_to_out
+
+    def notice(reason: str, position: int | None = None) -> dict:
+        return {"reason": reason, "reactive": False, "position": position}
+
+    loop = [
+        InputEntry(role="user", content="go"),
+        ToolCallEntry(call_id="c1", name="look", arguments="{}"),
+        ToolResultEntry(call_id="c1", output="seen"),
+        AssistantTextEntry(content="done"),
+    ]
+    segments = [
+        Segment("r1", loop, {NOTICE_META_KEY: [notice("a", 1), notice("b", 3)]}),
+        Segment(
+            "r2",
+            [InputEntry(role="user", content="more"), AssistantTextEntry(content="ok")],
+            {NOTICE_META_KEY: [notice("c", 1), notice("d"), notice("e", 99)]},
+        ),
+        Segment(
+            "r3",
+            [InputEntry(role="user", content="old"), AssistantTextEntry(content="x")],
+            {NOTICE_META_KEY: {"reason": "f", "reactive": False}},
+        ),
+    ]
+    outs = segments_to_out(segments, created_at=0.0, updated_at=1.0)
+    shown = [o.compaction["reason"] if o.compaction else o.role for o in outs]
+    assert shown == [
+        "user",
+        "a",
+        "assistant",  # the call (and its tool card)
+        "tool",
+        "b",
+        "assistant",  # the answer
+        "user",
+        "c",
+        "assistant",
+        "d",  # no position: the run's end
+        "e",  # past the run's entries: its end too
+        "user",
+        "assistant",
+        "f",  # an older segment's one dict
+    ]
 
 
 # ---------------------------------------------------------- approval flow -
@@ -1115,7 +1205,7 @@ def test_export_attributes_tool_result_to_its_tool() -> None:
 
 
 async def test_export_json_keeps_tool_errors_and_image_stubs() -> None:
-    """The flags entries_to_messages drops: a tool view's export snapshot needs
+    """The flags entries_to_messages drops: a tool card's export snapshot needs
     them as much as the replayed card does."""
     from lovia.parts import ImagePart, TextPart
     from lovia.transcript import AssistantTextEntry, ToolCallEntry, ToolResultEntry
@@ -1235,6 +1325,58 @@ def test_session_archive_hides_it_until_the_user_returns() -> None:
     assert c.get("/api/sessions?archived=true").json() == []
 
 
+def test_clear_finished_is_kept_on_the_chat_until_taken_back() -> None:
+    c = TestClient(_app(_make_agent([text("a"), text("b")])))
+    c.post("/api/chat", json={"message": "first", "session_id": "old"})
+    c.post("/api/chat", json={"message": "second", "session_id": "new"})
+
+    def cleared(chat: str) -> object:
+        return c.get(f"/api/sessions/{chat}").json()["background_cleared"]
+
+    assert cleared("old") == []
+
+    marks = ["cmd:p1", "task:t1@1700000000.5"]
+    res = c.patch("/api/sessions/old", json={"background_cleared": marks})
+    assert res.status_code == 200
+    assert cleared("old") == marks
+    # Hiding finished work is not a change to the chat: it keeps its place.
+    assert [s["id"] for s in c.get("/api/sessions").json()] == ["new", "old"]
+    # Another field leaves it be; the list before takes it back (Undo).
+    c.patch("/api/sessions/old", json={"title": "renamed"})
+    c.patch("/api/sessions/old", json={"background_cleared": None})
+    assert cleared("old") == marks
+    c.patch("/api/sessions/old", json={"background_cleared": []})
+    assert cleared("old") == []
+    # Only the chat it was set on.
+    assert cleared("new") == []
+
+
+def test_clear_finished_takes_a_bounded_list_of_marks_once_each() -> None:
+    c = TestClient(_app(_make_agent([text("a")])))
+    c.post("/api/chat", json={"message": "first", "session_id": "s"})
+    for bad in ("cmd:p1", [1], [""], ["x" * 201], [f"cmd:{i}" for i in range(1001)]):
+        res = c.patch("/api/sessions/s", json={"background_cleared": bad})
+        assert res.status_code == 422, bad
+    res = c.patch("/api/sessions/s", json={"background_cleared": ["a", "b", "a"]})
+    assert res.status_code == 200
+    assert c.get("/api/sessions/s").json()["background_cleared"] == ["a", "b"]
+    res = c.patch("/api/sessions/nope", json={"background_cleared": ["a"]})
+    assert res.status_code == 404
+
+
+async def test_clear_finished_survives_the_store() -> None:
+    """Kept in the chat's row: a reopened store (a restart) still has it."""
+    store = ChatStore.in_memory()
+    await store.upsert("s", agent="bot", title="t")
+    await store.set_background_cleared("s", ["cmd:p1", "task:t@12.5"])
+    meta = await store.get("s")
+    assert meta is not None and meta.background_cleared == ("cmd:p1", "task:t@12.5")
+    assert meta.to_dict()["background_cleared"] == ["cmd:p1", "task:t@12.5"]
+    await store.set_background_cleared("s", [])
+    meta = await store.get("s")
+    assert meta is not None and meta.background_cleared == ()
+
+
 def test_list_sessions_paginates_with_limit_and_offset() -> None:
     c = TestClient(_app(_make_agent([text(str(i)) for i in range(5)])))
     for i in range(5):
@@ -1298,6 +1440,20 @@ def test_info_single_agent_capabilities() -> None:
     assert data["features"]["checkpointing"] is True
     # _app disables title generation.
     assert data["features"]["titles"] is False
+    # Every flag is always there (the set docs/en/http-api.md lists).
+    assert set(data["features"]) == {
+        "checkpointing",
+        "titles",
+        "followups",
+        "transcription",
+        "workspace",
+        "memory",
+        "rewind",
+        "settings",
+        "chat_model",
+        "workspace_switch",
+        "originals",
+    }
 
 
 def test_info_multi_agent_default_is_the_first() -> None:
@@ -1493,7 +1649,9 @@ def test_ui_true_serves_bundled_page_and_static() -> None:
     resp = c.get("/")
     page = resp.text
     assert "<html" in page.lower()
-    assert "mermaid" in page.lower()  # diagram rendering library is bundled in
+    assert "vendor/marked.min.js" in page  # the markdown renderer is bundled in
+    # Mermaid (2.6 MB) loads on the first diagram, not with every page.
+    assert "mermaid.min.js" not in page
     # The shell must revalidate so a new build's version-stamped asset URLs are
     # picked up right after an upgrade (see _asset_token in app.py).
     assert resp.headers["cache-control"] == "no-cache"
@@ -1513,10 +1671,77 @@ def test_ui_true_serves_bundled_page_and_static() -> None:
     assert favicon.headers["content-type"].startswith("image/svg+xml")
 
 
+def test_static_assets_are_gzipped_when_the_browser_accepts_it(tmp_path) -> None:
+    import os
+
+    from fastapi import FastAPI
+
+    from lovia.web.app import _ImmutableStaticFiles
+
+    big = b"export const x = 1;\n" * 200  # bytes: no newline translation on Windows
+    (tmp_path / "big.js").write_bytes(big)
+    (tmp_path / "small.js").write_bytes(b"export {};\n")
+    app = FastAPI()
+    app.mount("/s", _ImmutableStaticFiles(directory=str(tmp_path)))
+    c = TestClient(app)
+    gz = {"accept-encoding": "gzip, deflate, br"}
+
+    r = c.get("/s/big.js", headers=gz)
+    assert r.headers["content-encoding"] == "gzip"
+    assert r.headers["content-type"].startswith("text/javascript")
+    assert "immutable" in r.headers["cache-control"]
+    assert r.headers["vary"] == "Accept-Encoding"
+    assert int(r.headers["content-length"]) < 200  # 4,000 bytes of one line, compressed
+    assert "accept-ranges" not in r.headers  # ranges would count uncompressed bytes
+    assert r.content == big  # httpx decoded it
+
+    plain = c.get("/s/big.js", headers={"accept-encoding": "identity"})
+    assert "content-encoding" not in plain.headers
+    assert plain.headers["content-length"] == "4000"
+    assert plain.headers["etag"] != r.headers["etag"]  # two representations, two tags
+    for refused in ("gzip;q=0", "gzip; q=0.", "br"):
+        res = c.get("/s/big.js", headers={"accept-encoding": refused})
+        assert "content-encoding" not in res.headers, refused
+    assert "content-encoding" not in c.get("/s/small.js", headers=gz).headers
+    ranged = c.get("/s/big.js", headers={**gz, "range": "bytes=0-9"})
+    assert ranged.status_code == 206 and "content-encoding" not in ranged.headers
+
+    # HEAD describes the same representation GET sends.
+    head = c.head("/s/big.js", headers=gz)
+    assert head.headers["content-encoding"] == "gzip"
+    assert head.headers["content-length"] == r.headers["content-length"]
+    assert head.headers["etag"] == r.headers["etag"]
+
+    # A revalidation is answered for the representation the encoding picks,
+    # with its cache headers.
+    match = c.get("/s/big.js", headers={**gz, "if-none-match": r.headers["etag"]})
+    assert match.status_code == 304
+    assert match.headers["vary"] == "Accept-Encoding"
+    assert "immutable" in match.headers["cache-control"]
+    other = c.get("/s/big.js", headers={**gz, "if-none-match": plain.headers["etag"]})
+    assert other.status_code == 200 and other.headers["content-encoding"] == "gzip"
+    since = {**gz, "if-modified-since": r.headers["last-modified"]}
+    assert c.get("/s/big.js", headers=since).status_code == 304
+    plain_match = {
+        "accept-encoding": "identity",
+        "if-none-match": plain.headers["etag"],
+    }
+    assert c.get("/s/big.js", headers=plain_match).status_code == 304
+
+    # An edit while the server runs (development) is served fresh, not the
+    # copy compressed before it.
+    (tmp_path / "big.js").write_bytes(b"export const y = 2;\n" * 300)
+    st = (tmp_path / "big.js").stat()
+    os.utime(tmp_path / "big.js", ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))
+    again = c.get("/s/big.js", headers=gz)
+    assert again.headers["content-encoding"] == "gzip"
+    assert again.content == b"export const y = 2;\n" * 300
+
+
 def test_build_api_router_is_embeddable() -> None:
     from fastapi import FastAPI
 
-    from lovia.web import RouterDeps, build_api_router
+    from lovia.web.api import RouterDeps, build_api_router
 
     deps = RouterDeps(
         agents={"bot": _make_agent([text("hi")])},
@@ -1565,7 +1790,9 @@ def test_inject_looks_the_run_up_again_after_its_content_resolves(monkeypatch) -
 
     app = _app(_make_agent([text("hi")]))
     ended = SimpleNamespace(
-        agent=None, inject=lambda *a, **k: pytest.fail("steered a run that ended")
+        agent=None,
+        is_task=False,
+        inject=lambda *a, **k: pytest.fail("steered a run that ended"),
     )
     lookups: list[str] = []
 

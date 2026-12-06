@@ -11,9 +11,10 @@ PO 決定 (molt#1415 note 1176109) を構造的に強制する:
   detection_types / moderation_categories の**キー・値・ネスト**を走査し、該当があれば
   ValueError（producer バグの同期検出）。SelfHarm-only 検知は行を作らず
   `GuardrailAlertAggregates` の日次集計のみへ（相関 ID なし）
-- **行の policy_outcome は 'blocked' のみ**: `allowed_with_safety_response`（SelfHarm
-  素通し）は行を作らせず ValueError → 集計 (category=SelfHarm) へ誘導。カテゴリ文字列の
-  省略による防波堤回避を outcome レベルで塞ぐ
+- **行の policy_outcome は 'blocked' と 'detected'（止めずに記録だけした検知。decision_point
+  が 'tool' の行だけ）**: `allowed_with_safety_response`（SelfHarm 素通し）は行を作らせず
+  ValueError → 集計 (category=SelfHarm) へ誘導。カテゴリ文字列の省略による防波堤回避を
+  outcome レベルで塞ぐ
 - 冪等: `event_key` UNIQUE + `ON CONFLICT (event_key) DO NOTHING`（カラム指定）。
   replay は同一行を上書きせず、Admin が変更した lifecycle 状態も巻き戻さない
 - 権限分離: ensure_schema が PUBLIC から UPDATE/DELETE を REVOKE（best-effort）。
@@ -34,6 +35,7 @@ from __future__ import annotations
 import json
 import re
 from datetime import date, datetime, timezone
+from enum import Enum
 from typing import Any, Optional
 
 from .action_audit import _BaseActionAudit, _REVOKE_TEMPLATE, logger
@@ -53,11 +55,13 @@ POLICY_CATEGORIES = (
     "custom_policy",
     "unclassified",
 )
-# 行に許可する outcome は blocked のみ（allowed_with_safety_response = SelfHarm 素通しは
+# 行に許可する outcome（allowed_with_safety_response = SelfHarm 素通しは
 # PO 決定により行を作らない。集計 category=SelfHarm が唯一の記録先）
-ROW_POLICY_OUTCOMES = ("blocked",)
+# detected = 止めずに記録だけした検知。判定の場所が tool の行だけ（入力・出力の内容の素通しは今までどおり行を作らない）
+ROW_POLICY_OUTCOMES = ("blocked", "detected")
 # event_key の decision_point（入力 block と出力 block を別イベントとして分離する）
-DECISION_POINTS = ("input", "output")
+# tool = 道具の呼び出しの前の検知
+DECISION_POINTS = ("input", "output", "tool")
 # Azure FourSeverityLevels（content カテゴリの有効値）。0 は集計の jailbreak 専用
 # sentinel（"not_applicable"。Safe=0 の検知はそもそも集計対象にしない）
 CONTENT_SEVERITIES = (2, 4, 6)
@@ -70,6 +74,10 @@ _NORM_RE = re.compile(r"[\s_\-]+")
 
 
 def _normalize(label: Any) -> str:
+    # str の Enum (Azure SDK の TextCategory など) は str() が「型名.名前」になるので値で見る
+    # (JSON に書かれるのは値。README の「str-Enum `.value`」の約束)
+    if isinstance(label, Enum):
+        label = label.value
     return _NORM_RE.sub("", str(label).casefold())
 
 
@@ -103,8 +111,8 @@ CREATE TABLE IF NOT EXISTS guardrail_alerts (
     prompt_shield_origin jsonb,
     moderation_categories jsonb,
     moderation_threshold smallint,
-    -- Phase 1 は blocked のみ（SelfHarm 素通しは集計側。Phase 2 で緩和する場合は migration）
-    policy_outcome varchar(40) NOT NULL CHECK (policy_outcome IN ('blocked')),
+    -- blocked と、道具の呼び出しの検知の detected。既にある表の CHECK は DB の移行で替える
+    policy_outcome varchar(40) NOT NULL CHECK (policy_outcome IN ('blocked', 'detected')),
     response_template_code varchar(64),
     policy_source varchar(64) NOT NULL,
     -- regex / LLM semantic 層の攻撃方式分類（閉語彙）。NULL = その検知種別に分類が
@@ -214,9 +222,12 @@ class GuardrailAlertWriter(_BaseActionAudit):
             # 集計 (GuardrailAlertAggregates, category=SelfHarm) を使うこと
             raise ValueError(
                 f"policy_outcome '{policy_outcome}' is not allowed on rows "
-                "(rows are blocked-only; SelfHarm passthrough is aggregate-only)")
+                "(rows are blocked, or detected at decision_point 'tool'; "
+                "SelfHarm passthrough is aggregate-only)")
         if decision_point not in DECISION_POINTS:
             raise ValueError(f"invalid decision_point: {decision_point}")
+        if policy_outcome == "detected" and decision_point != "tool":
+            raise ValueError("policy_outcome 'detected' is allowed only with decision_point 'tool'")
         if not policy_source:
             raise ValueError("policy_source is required")
         # policy_category は閉語彙のみ（自由文・rule 名・自作ラベルの流入を同期検出。

@@ -42,6 +42,9 @@ class SiteSecurity:
                 complete set no longer contains the finding, which is equally true if the customer deleted the file or a deploy
                 replaced it. Read `resolution` for the attribution — only `scanner_removed` licenses a client to say we took it
                 away.
+            clean_needs_add_on (bool): True when the site runs on the customer's own server without the paid malware clean
+                add-on: `startSiteSecurityClean` refuses (422 `refusal.security.cleanNeedsAddOn`) and the card offers the add-on
+                on the server page instead (A218).
             can_rescan (bool): Whether `rescanSite` will accept a request for this site: false while a scan is already
                 running, false for a site that is not running at all (there is no document root to scan), and false where the
                 platform cannot be scanned.
@@ -110,6 +113,7 @@ class SiteSecurity:
     last_scan_files_checked: int | None
     detections: list[MalwareDetection]
     recent_resolutions: list[ResolvedMalwareDetection]
+    clean_needs_add_on: bool
     can_rescan: bool
     last_scan_error_code: SiteSecurityLastScanErrorCode
     unavailable_reason: str
@@ -139,6 +143,8 @@ class SiteSecurity:
         for recent_resolutions_item_data in self.recent_resolutions:
             recent_resolutions_item = recent_resolutions_item_data.to_dict()
             recent_resolutions.append(recent_resolutions_item)
+
+        clean_needs_add_on = self.clean_needs_add_on
 
         can_rescan = self.can_rescan
 
@@ -173,6 +179,7 @@ class SiteSecurity:
                 "last_scan_files_checked": last_scan_files_checked,
                 "detections": detections,
                 "recent_resolutions": recent_resolutions,
+                "clean_needs_add_on": clean_needs_add_on,
                 "can_rescan": can_rescan,
                 "last_scan_error_code": last_scan_error_code,
                 "unavailable_reason": unavailable_reason,
@@ -231,6 +238,8 @@ class SiteSecurity:
 
             recent_resolutions.append(recent_resolutions_item)
 
+        clean_needs_add_on = d.pop("clean_needs_add_on")
+
         can_rescan = d.pop("can_rescan")
 
         last_scan_error_code = SiteSecurityLastScanErrorCode(d.pop("last_scan_error_code"))
@@ -279,6 +288,7 @@ class SiteSecurity:
             last_scan_files_checked=last_scan_files_checked,
             detections=detections,
             recent_resolutions=recent_resolutions,
+            clean_needs_add_on=clean_needs_add_on,
             can_rescan=can_rescan,
             last_scan_error_code=last_scan_error_code,
             unavailable_reason=unavailable_reason,

@@ -16,8 +16,13 @@ from eveuniverse.tests.testdata.factories_2 import (
     ShipTypeFactory,
 )
 
-from app_utils.testdata_factories import UserMainFactory
-from app_utils.testing import NoSocketsTestCase, generate_invalid_pk, response_text
+from app_utils.testdata_factories import EveCharacterFactory, UserMainFactory
+from app_utils.testing import (
+    NoSocketsTestCase,
+    add_character_to_user,
+    generate_invalid_pk,
+    response_text,
+)
 
 from memberaudit.models import CharacterAsset, CharacterContract
 from memberaudit.tests.testdata.factories_2 import (
@@ -79,6 +84,26 @@ class TestCharacterViewer(NoSocketsTestCase):
         # then
         self.assertEqual(response.status_code, 200)
 
+    def test_should_show_estimated_asset_value_in_overview(self):
+        # given
+        user = UserMainBasicAccessFactory()
+        character = CharacterFactory(user=user)
+        ca_1 = CharacterAssetFactory(character=character, quantity=5)
+        EveMarketPriceFactory(eve_type=ca_1.eve_type, average_price=1_000_000)
+        ca_2 = CharacterAssetFactory(
+            character=character, is_blueprint_copy=True, quantity=1
+        )
+        EveMarketPriceFactory(eve_type=ca_2.eve_type, average_price=9_000_000)
+        request = self.factory.get(
+            reverse("memberaudit:character_viewer", args=[character.pk])
+        )
+        request.user = user
+        # when
+        response = character_viewer(request, character.pk)
+        # then
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('title="5,000,000"', response_text(response))
+
     def test_can_open_character_main_view_for_orphan(self):
         # given
         user = UserMainFactory(
@@ -97,6 +122,53 @@ class TestCharacterViewer(NoSocketsTestCase):
         response = character_viewer(request, character.pk)
         # then
         self.assertEqual(response.status_code, 200)
+
+    def test_should_not_list_inaccessible_registered_character_in_dropdown(self):
+        # given
+        owner = UserMainFactory(
+            permissions__=[
+                "memberaudit.basic_access",
+                "memberaudit.share_characters",
+            ]
+        )
+        shared_character = CharacterFactory(user=owner, is_shared=True)
+        hidden_character = CharacterFactory(user=owner, is_main=False, is_shared=False)
+        viewer = UserMainFactory(
+            permissions__=[
+                "memberaudit.basic_access",
+                "memberaudit.view_shared_characters",
+            ]
+        )
+        request = self.factory.get(
+            reverse("memberaudit:character_viewer", args=[shared_character.pk])
+        )
+        request.user = viewer
+        # when
+        response = character_viewer(request, shared_character.pk)
+        # then
+        self.assertEqual(response.status_code, 200)
+        text = response_text(response)
+        self.assertIn(shared_character.eve_character.character_name, text)
+        self.assertNotIn(hidden_character.eve_character.character_name, text)
+        self.assertNotIn("Unregistered character", text)
+
+    def test_should_label_unregistered_character_in_dropdown(self):
+        # given
+        owner = UserMainBasicAccessFactory()
+        character = CharacterFactory(user=owner)
+        unregistered_character = EveCharacterFactory()
+        add_character_to_user(owner, unregistered_character, is_main=False)
+        request = self.factory.get(
+            reverse("memberaudit:character_viewer", args=[character.pk])
+        )
+        request.user = owner
+        # when
+        response = character_viewer(request, character.pk)
+        # then
+        self.assertEqual(response.status_code, 200)
+        text = response_text(response)
+        self.assertIn(unregistered_character.character_name, text)
+        self.assertIn("Unregistered character", text)
 
     def test_should_show_training_active_when_queue_has_gap_at_now(self):
         # given
@@ -297,6 +369,28 @@ class TestCharacterAssets(NoSocketsTestCase):
         self.assertEqual(row["solar_system"], "Jita")
         self.assertEqual(row["region"], "The Forge")
         self.assertTrue(row["actions"])
+
+    def test_should_escape_html_in_location_name(self):
+        # given
+        location = LocationStructureFactory(name="<script>alert(1)</script>")
+        CharacterAssetFactory(
+            character=self.character, location=location, eve_type=self.merlin_type
+        )
+        request = self.factory.get(
+            reverse("memberaudit:character_assets_data", args=[self.character.pk])
+        )
+        request.user = self.user
+
+        # when
+        response = character_assets_data(request, self.character.pk)
+
+        # then
+        self.assertEqual(response.status_code, 200)
+        data = json_response_to_python_2(response)
+        self.assertEqual(
+            data[0]["location"],
+            "&lt;script&gt;alert(1)&lt;/script&gt; (1) (0.0 ISK)",
+        )
 
     def test_character_assets_data_2(self):
         # given
@@ -783,6 +877,46 @@ class TestCharacterContracts(NoSocketsTestCase):
         request.user = self.user
         response = character_contract_details(request, self.character.pk, contract.pk)
         self.assertEqual(response.status_code, 200)
+
+    def test_should_escape_html_in_contract_title(self):
+        # given
+        CharacterContractItemExchangeFactory(
+            character=self.character, title="<script>alert(1)</script>", items=False
+        )
+        request = self.factory.get(
+            reverse("memberaudit:character_contracts_data", args=[self.character.pk])
+        )
+        request.user = self.user
+
+        # when
+        response = character_contracts_data(request, self.character.pk)
+
+        # then
+        self.assertEqual(response.status_code, 200)
+        data = json_response_to_python_2(response)
+        self.assertEqual(data[0]["info"], "&lt;script&gt;alert(1)&lt;/script&gt;")
+
+    def test_should_escape_html_in_issuer_and_assignee_names(self):
+        # given
+        CharacterContractItemExchangeFactory(
+            character=self.character,
+            issuer=EveEntityCharacterFactory(name="<script>alert(1)</script>"),
+            assignee=EveEntityCharacterFactory(name="<script>alert(1)</script>"),
+            items=False,
+        )
+        request = self.factory.get(
+            reverse("memberaudit:character_contracts_data", args=[self.character.pk])
+        )
+        request.user = self.user
+
+        # when
+        response = character_contracts_data(request, self.character.pk)
+
+        # then
+        self.assertEqual(response.status_code, 200)
+        data = json_response_to_python_2(response)
+        self.assertEqual(data[0]["from"], "&lt;script&gt;alert(1)&lt;/script&gt;")
+        self.assertEqual(data[0]["to"], "&lt;script&gt;alert(1)&lt;/script&gt;")
 
     @patch(MODULE_PATH + ".now")
     def test_character_contracts_data_2(self, mock_now):

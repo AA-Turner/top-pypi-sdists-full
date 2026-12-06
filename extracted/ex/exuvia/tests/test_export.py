@@ -6,6 +6,7 @@ import csv
 import io
 import json
 import re
+import shutil
 import textwrap
 import zipfile
 from pathlib import Path
@@ -75,8 +76,24 @@ def meta():
 '''
 
 
+@pytest.fixture(scope="module")
+def seeded(tmp_path_factory):
+    """The project every test starts from, its nodes run. Built once (the
+    runs were most of each test's time) and copied for each test, so every
+    test still gets a project of its own."""
+    root = tmp_path_factory.mktemp("seed")
+    seed(root)
+    return root
+
+
 @pytest.fixture()
-def client(tmp_path):
+def client(tmp_path, seeded):
+    shutil.copytree(seeded, tmp_path, dirs_exist_ok=True)
+    with TestClient(create_app(tmp_path)) as c:
+        yield c
+
+
+def seed(tmp_path: Path) -> None:
     write(tmp_path, "exuvia.json", json.dumps({"name": "My Research", "params": {"as_of": {"type": "date", "default": "2026-03-02"}}}))
     write(tmp_path, "pyproject.toml", '[project]\nname = "my-research"\n')
     write(tmp_path, ".env", "SECRET=hunter2\n")
@@ -94,8 +111,6 @@ def client(tmp_path):
     run(ws, ["day"], params={"as_of": "2026-03-02"})
     run(ws, ["day"], params={"as_of": "2026-03-03"})
     ws.store.close()
-    with TestClient(create_app(tmp_path)) as c:
-        yield c
 
 
 def filename(res) -> str:
@@ -358,12 +373,16 @@ def test_data_answers_are_the_same_bytes_as_jsonable_encoder(client, path):
     from fastapi.responses import JSONResponse
     from urllib.parse import parse_qsl, urlsplit
 
+    from exuvia.outputs import say_truncated
+
     ws = client.app.state.ws
     url = urlsplit(path)
     q = dict(parse_qsl(url.query))
     name = url.path.split("/")[3]
     params = ws.resolve_params(json.loads(q["params"]) if "params" in q else None)
-    want = ws.preview(name, limit=int(q.get("limit", 200)), offset=int(q.get("offset", 0)), params=params, part=q.get("part"))
+    rows, offset = int(q.get("limit", 200)), int(q.get("offset", 0))
+    want = ws.preview(name, limit=rows, offset=offset, params=params, part=q.get("part"))
+    want = say_truncated(want, rows, rows, offset, f"GET /api/nodes/{name}/export?format=parquet")
     r = client.get(path)
     assert r.status_code == 200, r.text
     assert r.content == JSONResponse(jsonable_encoder(want)).body

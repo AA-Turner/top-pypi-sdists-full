@@ -42,10 +42,9 @@ RESET = "\033[0m"
 # via ``print_goodbye`` so the message stays consistent.
 GOODBYE_URL = "https://datalayer.ai"
 
-#: The wordmark the terminal writes: the library's name, AGENT RUNTIMES; one
-#: string so the banner, the panel title and the about screen cannot drift
-#: apart.
-AGENT_WORDMARK = "AGENT RUNTIMES"
+#: The wordmark the terminal writes: the library's name, Agent Runtimes; one
+#: string so the welcome and the about screen cannot drift apart.
+AGENT_WORDMARK = "Agent Runtimes"
 #: What the goodbye line wishes, for a line that reads as a sentence.
 AGENT_WORDMARK_VERB = "GOING"
 #: The version the terminal shows: the library's own, so it cannot drift from
@@ -53,59 +52,20 @@ AGENT_WORDMARK_VERB = "GOING"
 #: so reading it here is no cycle.)
 AGENT_VERSION = __import__("agent_runtimes").__version__
 
+
+def agent_heading(by: bool = False) -> str:
+    """The first line inside the welcome and the about box, never in its border:
+    ``🤖 Agent Runtimes 1.13.26``, with ``by Datalayer`` on the welcome.
+    """
+    return f"{AGENT_MARK} {AGENT_WORDMARK} {AGENT_VERSION}" + (
+        " by Datalayer" if by else ""
+    )
+
+
 #: Datalayer's mark, before the wordmark in the prompt's header.
 DATALAYER_MARK = "\u2630"
-#: A glyph every terminal draws in one cell, standing for the mark while a
-#: line holding it is measured.
-DATALAYER_MARK_STAND_IN = "\u2261"
-
-_drawn_cells: dict[str, int] = {}
-
-
-def drawn_cells(glyph: str) -> int:
-    """How many cells this terminal draws a glyph in, asked of the terminal itself.
-
-    Terminals disagree with the Unicode tables on a few glyphs (the mark is
-    wide in the tables and drawn in one cell by most terminals), and a box's
-    corner is out of line by the difference. The glyph is written, the
-    cursor's column asked for and the line erased. Away from a terminal, or
-    when it does not answer in time, the answer is one cell.
-    """
-    if glyph in _drawn_cells:
-        return _drawn_cells[glyph]
-    cells = 1
-    try:
-        import os
-        import re
-        import select
-        import sys
-        import termios
-        import tty
-
-        if sys.stdin.isatty() and sys.stdout.isatty():
-            fd = sys.stdin.fileno()
-            kept = termios.tcgetattr(fd)
-            try:
-                tty.setcbreak(fd)
-                sys.stdout.write(f"\r{glyph}\x1b[6n")
-                sys.stdout.flush()
-                answer = ""
-                while select.select([fd], [], [], 0.2)[0]:
-                    answer += os.read(fd, 32).decode(errors="replace")
-                    if answer.endswith("R"):
-                        break
-                found = re.search(r"\x1b\[\d+;(\d+)R", answer)
-                if found:
-                    cells = max(1, int(found.group(1)) - 1)
-            finally:
-                sys.stdout.write("\r\x1b[2K")
-                sys.stdout.flush()
-                termios.tcsetattr(fd, termios.TCSADRAIN, kept)
-    except Exception:  # noqa: BLE001 - no terminal to ask: one cell
-        cells = 1
-    _drawn_cells[glyph] = cells
-    return cells
-
+#: The agent's mark, before the wordmark on the welcome and the about box.
+AGENT_MARK = "\U0001f916"
 
 #: Which way the tokens went: up to the server, back down from it.
 TOKENS_UP = "\u25b2"

@@ -1,10 +1,12 @@
 """Launcher views."""
 
 import datetime as dt
+import hashlib
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
 from django.contrib.auth.models import Permission
+from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Sum
 from django.http import HttpRequest, HttpResponse, HttpResponseForbidden, JsonResponse
@@ -25,6 +27,7 @@ from memberaudit.app_settings import MEMBERAUDIT_TASKS_NORMAL_PRIORITY
 from memberaudit.core import player_count
 from memberaudit.models import (
     Character,
+    CharacterAsset,
     CharacterMiningLedgerEntry,
     CharacterSkillpoints,
     CharacterWalletBalance,
@@ -34,6 +37,8 @@ from memberaudit.models import (
 from memberaudit.views._common import add_common_context
 
 logger = get_extension_logger(__name__)
+
+DASHBOARD_ASSET_VALUE_CACHE_TIMEOUT = 5 * 60
 
 
 @login_required
@@ -60,23 +65,24 @@ def _dashboard_panel(request: HttpRequest) -> dict:
         character__in=characters
     ).aggregate(Sum("total"))["total__sum"]
 
+    # current month is determined in EVE time (UTC)
+    today = now().date()
+    first_of_month = dt.datetime(today.year, today.month, 1, tzinfo=dt.timezone.utc)
     mining_entries = CharacterMiningLedgerEntry.objects.filter(character__in=characters)
-    today = dt.date.today()
     total_mined_isk = (
         mining_entries.filter(date__year=today.year, date__month=today.month)
         .annotate_pricing()
         .aggregate(Sum("total"))["total__sum"]
-    ) or 0
+        or 0
+    )
 
     wallet_entries = CharacterWalletJournalEntry.objects.filter(
         character__in=characters
     )
-    today = dt.date.today()
     total_ratted_isk = (
         wallet_entries.filter(
             ref_type="bounty_prizes",
-            date__year=today.year,
-            date__month=today.month,
+            date__gte=first_of_month,
         ).aggregate(Sum("amount"))["amount__sum"]
         or 0
     )
@@ -131,14 +137,14 @@ def _characters_panel(request: HttpRequest) -> dict:
         except AttributeError:
             unregistered_chars.append(eve_character.character_name)
         else:
+            needs_refresh = character.is_disabled or character.has_token_issue()
             auth_characters.append(
                 {
                     "character_id": eve_character.character_id,
                     "character_name": eve_character.character_name,
                     "character": character,
                     "total_update_status": character.calc_total_update_status(),
-                    "needs_refresh": character.is_disabled
-                    or character.has_token_issue(),
+                    "needs_refresh": needs_refresh,
                     "alliance_id": eve_character.alliance_id,
                     "alliance_name": eve_character.alliance_name,
                     "corporation_id": eve_character.corporation_id,
@@ -273,6 +279,37 @@ def unshare_character(request: HttpRequest, character_pk: int) -> HttpResponse:
     character.shared_at = None
     character.save()
     return redirect("memberaudit:launcher")
+
+
+@login_required
+@permission_required("memberaudit.basic_access")
+def dashboard_asset_value(request: HttpRequest) -> HttpResponse:
+    """Render total asset value, loaded async and cached because the query is slow."""
+    character_pks = sorted(
+        Character.objects.owned_by_user(request.user).values_list("pk", flat=True)
+    )
+    key = _dashboard_asset_value_cache_key(request.user.pk, character_pks)
+    total_asset_value = cache.get(key)
+    if total_asset_value is None:
+        total_asset_value = CharacterAsset.objects.filter(
+            character__pk__in=character_pks
+        ).total_value()
+        if total_asset_value is not None:  # so newly synced assets show up right away
+            cache.set(
+                key, total_asset_value, timeout=DASHBOARD_ASSET_VALUE_CACHE_TIMEOUT
+            )
+
+    return render(
+        request,
+        "memberaudit/partials/launcher/dashboard_asset_value.html",
+        {"total_asset_value": total_asset_value},
+    )
+
+
+def _dashboard_asset_value_cache_key(user_pk: int, character_pks: list[int]) -> str:
+    # character pks in the key, so adding or removing characters shows up right away
+    pks_hash = hashlib.sha256(",".join(map(str, character_pks)).encode()).hexdigest()
+    return f"memberaudit-dashboard-asset-value-{user_pk}-{pks_hash}"
 
 
 @login_required

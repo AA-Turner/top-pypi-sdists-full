@@ -68,4 +68,4 @@ _SWEEP_LOGIC_VERSION = 18
 # bump-or-not decision on every edit to either file: it fails whenever the
 # live sha256 drifts, until a human reruns
 # ``scripts/record_sweep_domain_digest.py`` to refresh it.
-_SWEEP_DOMAIN_FILES_DIGEST = "f9593bbfda12ea816963c3d0efac897abc39c80bb01f7df5127fa15838ca2906"
+_SWEEP_DOMAIN_FILES_DIGEST = "a54ec4355fcaf1b5ece177b00a87638819ec800f765b4f8f26c9f49e535c11e2"

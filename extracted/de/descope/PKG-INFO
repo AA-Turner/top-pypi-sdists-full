@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: descope
-Version: 2.19.0
+Version: 2.20.0
 Summary: Descope Python SDK
 Author: Descope
 Author-email: Descope <info@descope.com>
@@ -18,6 +18,7 @@ Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Typing :: Typed
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Requires-Dist: httpx>=0.28,<0.29
@@ -461,6 +462,8 @@ jwt_response = descope_client.validate_and_refresh_session(session_token, refres
 Choose the right session validation and refresh combination that suits your needs.
 
 Note: all those validation apis can receive an optional 'audience' parameter that should be provided when using jwt that has the 'aud' claim.
+
+Note: session tokens signed with ML-DSA-44 (post-quantum) are verified when the installed `cryptography` package is 48 or later. With an older version the SDK skips ML-DSA keys, does not ask Descope for ML-DSA session tokens, and keeps verifying classical tokens. ML-DSA session tokens are too large to store in a cookie next to the refresh token, so return the session token to the client in the response body and have it send the token in the `Authorization: Bearer` header. The Flask helpers never set an ML-DSA session token as a cookie, and `descope_validate_auth` reads the bearer token. When no session token arrives, `validate_and_refresh_session` refreshes the session with the refresh token; that costs a refresh call per request, so treat it as a recovery path and send the bearer token on later requests.
 
 Refreshed sessions return the same response as is returned when users first sign up / log in,
 containing the session and refresh tokens, as well as all of the JWT claims.
@@ -1102,6 +1105,7 @@ from descope import (
     AttributeMapping,
     RoleMapping,
     SSOSAMLSettingsByMetadata,
+    FGAGroupMappingRelation,
 )
 
 # You can Configure SSO SAML settings for a tenant manually.
@@ -1148,6 +1152,16 @@ descope_client.mgmt.sso.configure_saml_settings_by_metadata(
     settings,  # The SAML settings
     redirect_url="https://your.domain.com",  # Global redirection after successful authentication
     domains=["tenant-users.com"],  # Users authentication with these domains will be logged in to this tenant
+)
+
+# default_fga_relations grants FGA relations to every user who logs in through this SSO configuration when no FGA
+# group mapping applies. It works the same on SSOSAMLSettingsByMetadata, SSOOIDCSettings and XAASettings.
+# None keeps the stored relations; an empty list clears them.
+settings = SSOSAMLSettings(
+    idp_url="https://dummy.com",
+    idp_entity_id="my-idp-entity-id",
+    idp_cert="my-idp-certificate",
+    default_fga_relations=[FGAGroupMappingRelation(resource="doc-1", relation_definition="viewer", namespace="doc")],
 )
 
 # Descope signs the SAML AuthnRequest it sends to the IdP. A few IdPs reject a signed request because

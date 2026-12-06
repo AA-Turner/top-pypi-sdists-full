@@ -1,8 +1,8 @@
 """Eve Online Skills."""
 
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import DefaultDict, Dict, Iterable, List, Tuple
 
 from eveuniverse.models import EveType, EveTypeDogmaAttribute
 
@@ -42,17 +42,17 @@ class Skill:
         return self.level >= other.level
 
 
-def compress_skills(skills: List["Skill"]) -> List["Skill"]:
+def compress_skills(skills: list["Skill"]) -> list["Skill"]:
     """Compresses a list of skill by removing redundant skills."""
     skills_map = defaultdict(list)
     for skill in skills:
         skills_map[skill.eve_type.id].append(skill)
-    return [max(same_skills) for _, same_skills in skills_map.items()]
+    return [max(same_skills) for same_skills in skills_map.values()]
 
 
 def required_skills_from_eve_types(
     eve_types: Iterable[EveType],
-) -> List["Skill"]:
+) -> list["Skill"]:
     """Create list of required skills from eve types.
 
     For best performance make sure that all types have been loaded with dogmas.
@@ -68,25 +68,28 @@ def required_skills_from_eve_types(
 
 def _identify_skills_from_eve_types(
     eve_types: Iterable[EveType],
-) -> List[Tuple[int, int]]:
+) -> list[tuple[int, int]]:
     eve_types = _reload_eve_types_without_dogmas(eve_types)
     all_attributes_map = _fetch_attributes_for_eve_types(eve_types)
     return _create_skills_from_attributes(all_attributes_map)
 
 
-def _reload_eve_types_without_dogmas(eve_types: Iterable[EveType]) -> List[EveType]:
-    eve_types = list(eve_types)
+def _reload_eve_types_without_dogmas(eve_types: Iterable[EveType]) -> list[EveType]:
+    result = []
     for eve_type in eve_types:
-        if not eve_type.enabled_sections.dogmas:
-            eve_type, _ = EveType.objects.update_or_create_esi(
+        if eve_type.enabled_sections.dogmas:
+            result.append(eve_type)
+        else:
+            reloaded_type, _ = EveType.objects.update_or_create_esi(
                 id=eve_type.id, enabled_sections=[EveType.Section.DOGMAS]
             )
-    return eve_types
+            result.append(reloaded_type)
+    return result
 
 
 def _fetch_attributes_for_eve_types(
     eve_types: Iterable[EveType],
-) -> Dict[int, Dict[int, int]]:
+) -> dict[int, dict[int, int]]:
     eve_type_ids = {obj.id for obj in eve_types}
     all_attributes_raw = EveTypeDogmaAttribute.objects.filter(
         eve_dogma_attribute_id__in=[
@@ -105,7 +108,7 @@ def _fetch_attributes_for_eve_types(
         ],
         eve_type_id__in=eve_type_ids,
     ).values_list("eve_type_id", "eve_dogma_attribute_id", "value")
-    all_attributes_map: DefaultDict[int, Dict[int, int]]
+    all_attributes_map: defaultdict[int, dict[int, int]]
     all_attributes_map = defaultdict(dict)
     for eve_type_id, eve_dogma_attribute_id, value in all_attributes_raw:
         all_attributes_map[eve_type_id][eve_dogma_attribute_id] = int(value)
@@ -113,8 +116,8 @@ def _fetch_attributes_for_eve_types(
 
 
 def _create_skills_from_attributes(
-    all_attributes_map: Dict[int, Dict[int, int]],
-) -> List[Tuple[int, int]]:
+    all_attributes_map: dict[int, dict[int, int]],
+) -> list[tuple[int, int]]:
     skills = []
     for attributes in all_attributes_map.values():
         for skill_id, skill_level_id in {
@@ -130,7 +133,7 @@ def _create_skills_from_attributes(
     return skills
 
 
-def _gather_skill_types(skills_raw: List[Tuple[int, int]]) -> Dict[int, EveType]:
+def _gather_skill_types(skills_raw: list[tuple[int, int]]) -> dict[int, EveType]:
     type_ids = {skill[0] for skill in skills_raw}
     skill_types = {obj.id: obj for obj in EveType.objects.filter(id__in=type_ids)}
     missing_type_ids = type_ids - set(skill_types.keys())

@@ -45,7 +45,8 @@ class DomainNameserverResync:
             moved the site here, so its DNS stays where it is and nothing was moved; `deferred` the new nameservers could
             not be asked whether they publish the apex, so nothing moved (the site keeps serving) and the move is retried
             with backoff; `update_fee_required` (W22) the registry charges a fee for this nameserver change, so it is held:
-            nothing moved, no fee was accepted, and staff were alerted.
+            nothing moved, no fee was accepted, and staff were alerted; `registry_waiting` the registrar was sent the change
+            and has not confirmed it (a timeout, a 5xx or an unknown outcome): nothing was refused, and it is retried.
         last_trigger (DomainNameserverResyncLastTrigger):
         started (bool | Unset): Present on the `POST` response only.
     """

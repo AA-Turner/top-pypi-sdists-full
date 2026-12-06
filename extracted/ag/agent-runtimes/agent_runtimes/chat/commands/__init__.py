@@ -56,12 +56,14 @@ _BUILTIN_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "Session",
         (
             "help",
+            "about",
             "status",
             "whoami",
             "clear",
             "cls",
             "exit",
             "suggestions",
+            "spinner",
         ),
     ),
     # List, pause, resume: the three verbs of a session, together.
@@ -69,10 +71,18 @@ _BUILTIN_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "Sessions",
         ("sessions", "pause", "resume", "transfer", "swap"),
     ),
-    ("Context", ("context", "context_export")),
+    ("Context", ("context", "export")),
     (
         "Agents",
-        ("agents", "models", "decisions", "tools", "tools_last", "codemode_toggle"),
+        (
+            "agents",
+            "agentspec",
+            "models",
+            "decisions",
+            "tools",
+            "tools_last",
+            "codemode",
+        ),
     ),
     ("Capabilities", ("mcp_servers", "skills", "code_sandbox")),
     (
@@ -86,7 +96,7 @@ _BUILTIN_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "surface",
         ),
     ),
-    ("Fun", ("rain", "about", "gif")),
+    ("Fun", ("matrix", "gif")),
 )
 
 
@@ -142,6 +152,7 @@ def build_registry(
         installed plugins contributed.
     """
     from . import (
+        about,
         agents,
         browser,
         browser_document,
@@ -149,12 +160,12 @@ def build_registry(
         clear,
         cls,
         code_sandbox,
-        codemode_toggle,
+        codemode,
         context,
-        context_export,
         datalayer,
         decisions,
         exit,
+        export,
         help,
         mcp_servers,
         models,
@@ -162,6 +173,7 @@ def build_registry(
         resume,
         sessions,
         skills,
+        spinner,
         status,
         suggestions,
         surface,
@@ -175,6 +187,7 @@ def build_registry(
 
     # Core commands always registered
     modules = [
+        about,
         context,
         clear,
         help,
@@ -188,8 +201,8 @@ def build_registry(
         decisions,
         skills,
         code_sandbox,
-        codemode_toggle,
-        context_export,
+        codemode,
+        export,
         datalayer,
         tools_last,
         cls,
@@ -198,6 +211,7 @@ def build_registry(
         browser_notebook,
         browser_document,
         suggestions,
+        spinner,
         voice,
         # The session's verbs: this conversation as a session.
         sessions,
@@ -209,9 +223,9 @@ def build_registry(
 
     # Conditionally add egg commands
     if eggs:
-        from . import about, gif, rain
+        from . import gif, matrix
 
-        modules.extend([rain, about, gif])
+        modules.extend([matrix, gif])
 
     # Conditionally add jupyter command
     if jupyter_url:

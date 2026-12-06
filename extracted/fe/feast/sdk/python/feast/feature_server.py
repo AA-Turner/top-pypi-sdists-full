@@ -527,7 +527,7 @@ def get_app(
     - `/v1/vector_stores/{vector_store_id}/search`: OpenAI-compatible vector search
     - `/push`: Push features to the feature store
     - `/write-to-online-store`: Write to the online store
-    - `/health`: Health check
+    - `/health`: Liveness check (process up; no registry I/O)
     - `/materialize`: Materialize features
     - `/materialize-incremental`: Materialize features incrementally
     - `/chat`: Chat UI
@@ -603,7 +603,16 @@ def get_app(
         if shutting_down:
             return
 
-        store.refresh_registry()
+        # Soft-fail: a remote registry blip must not prevent the online
+        # server from binding (and answering kubelet probes).
+        try:
+            store.refresh_registry()
+        except Exception:
+            logger.warning(
+                "Failed to refresh feature registry during server startup/TTL cycle",
+                exc_info=True,
+            )
+        # VectorStoreRegistry.refresh() already logs and keeps the previous cache.
         vs_registry.refresh()
 
         if registry_ttl_sec:
@@ -827,7 +836,7 @@ def get_app(
     ) -> JSONResponse:
         with feast_metrics.track_request_latency(
             "/v1/vector_stores/{vector_store_id}/search"
-        ):
+        ) as metrics_ctx:
             try:
                 feature_view = vs_registry.resolve(vector_store_id)
                 assert_permissions(
@@ -854,6 +863,7 @@ def get_app(
                     ),
                 )
             except FeatureViewNotFoundException:
+                metrics_ctx.status_code = 404
                 return JSONResponse(
                     status_code=404,
                     content={
@@ -864,6 +874,7 @@ def get_app(
                     },
                 )
             except ValueError as e:
+                metrics_ctx.status_code = 422
                 return JSONResponse(
                     status_code=422,
                     content={
@@ -1000,11 +1011,12 @@ def get_app(
 
     @app.get("/health")
     async def health():
-        try:
-            store.registry.list_projects(allow_cache=True)
+        # Keep kubelet probes cheap: do not call the registry here.
+        # Remote-registry FeatureStores otherwise fail readiness while
+        # list_projects() is slow or blocked (e.g. registry handler errors).
+        if store is not None:
             return Response(status_code=status.HTTP_200_OK)
-        except Exception:
-            return Response(status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
+        return Response(status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
 
     @app.post("/chat")
     async def chat(request: ChatRequest):
@@ -1027,7 +1039,7 @@ def get_app(
         async_mode: bool = Query(False, alias="async"),
         force: bool = Query(False),
     ):
-        with feast_metrics.track_request_latency("/materialize"):
+        with feast_metrics.track_request_latency("/materialize") as metrics_ctx:
             fv_names = _authorize_materialize_views(
                 store, request.feature_views, version=request.version
             )
@@ -1039,6 +1051,7 @@ def get_app(
                 else:
                     conflict = _check_already_materializing(store, fv_names)
                     if conflict:
+                        metrics_ctx.status_code = conflict.status_code
                         return conflict
 
                 # Reserve MATERIALIZING before 202 so concurrent requests hit 409.
@@ -1086,7 +1099,9 @@ def get_app(
         async_mode: bool = Query(False, alias="async"),
         force: bool = Query(False),
     ):
-        with feast_metrics.track_request_latency("/materialize-incremental"):
+        with feast_metrics.track_request_latency(
+            "/materialize-incremental"
+        ) as metrics_ctx:
             fv_names = _authorize_materialize_views(
                 store, request.feature_views, version=request.version
             )
@@ -1098,6 +1113,7 @@ def get_app(
                 else:
                     conflict = _check_already_materializing(store, fv_names)
                     if conflict:
+                        metrics_ctx.status_code = conflict.status_code
                         return conflict
 
                 _update_fv_state(store, fv_names, FeatureViewState.MATERIALIZING)

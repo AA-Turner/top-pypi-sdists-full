@@ -6,12 +6,16 @@ import socket
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 
 from muxtower import __version__
-from muxtower.agents.accounts import Accounts
+from muxtower.agents.account_config import valid_accounts
+from muxtower.agents.account_launch import AccountLaunch
+from muxtower.agents.account_readers import AccountReaders
 from muxtower.agents.codex.processes import CodexProcesses
+from muxtower.agents.home import claude_home, codex_home
 from muxtower.agents.processes import AgentProcesses
 from muxtower.approval.auto import AutoApprover
 from muxtower.approval.service import ApprovalService
@@ -69,6 +73,7 @@ from muxtower.notify.service import PushService
 from muxtower.notify.webpush_sender import WebPushSender, subject
 from muxtower.origins import OriginPolicy
 from muxtower.playbook.service import PlaybookStore
+from muxtower.recovery.resumable import archived_accounts
 from muxtower.recovery.service import RecoveryService
 from muxtower.runtimes.spec import load_runtimes
 from muxtower.search.index import SearchIndex
@@ -98,6 +103,7 @@ from muxtower.shared.store import SharedStore
 from muxtower.sources.codex.service import CodexSource
 from muxtower.sources.codex.shared import SharedCodexSource
 from muxtower.sources.remote_control.lineage_store import SqliteLineageStore, SqlitePlaceStore
+from muxtower.sources.remote_control.ports import RemoteLoginIdentity
 from muxtower.sources.remote_control.service import RemoteControlSource
 from muxtower.subscriptions.wiring import wire_plan_usage
 from muxtower.teams import placing
@@ -142,9 +148,10 @@ def create_app(
     codex: CodexSource | None = None,
     codex_shared: SharedCodexSource | None = None,
 ) -> FastAPI:
+    runtimes = load_runtimes(settings.config_dir / "runtimes")
+    accounts = valid_accounts(settings.accounts, runtimes, Path.home())
     db = Database(settings.db_path)
     tokens = build_token_service(settings, db)  # migrates the database first
-    runtimes = load_runtimes(settings.config_dir / "runtimes")
     modes = {name: [m.id for m in rt.config.permission_modes] for name, rt in runtimes.items()}
     # The app's changes, before anything reads them.
     feature_settings = SettingsService(settings, db, modes=lambda: modes)
@@ -155,13 +162,21 @@ def create_app(
         tmux or TmuxCli(),
         runtimes,
         SessionConfig(settings.tmux_socket, settings.adopt_sockets, settings.local_url, settings.state_dir),
+        AccountLaunch(accounts, daemon_name, Path.home()),
     )
     remote_control = remote_control or build_remote_control(settings)
     codex = codex or build_codex(settings)
     codex_shared = codex_shared or build_codex_shared(settings)
     sources: list[SessionSourcePort] = [s for s in (remote_control, codex, codex_shared) if s is not None]
     # Links panes to their agent's session: Remote Control, transcript, name (one plugin per agent).
-    processes = AgentProcesses([ClaudeProcesses(), CodexProcesses(shared=codex_shared is not None)])
+    specs = {name: runtime.config for name, runtime in runtimes.items()}
+    processes = AgentProcesses([
+        ClaudeProcesses(claude_home(spec=specs.get("claude-code"))),
+        CodexProcesses(codex_home(spec=specs.get("codex")), shared=codex_shared is not None),
+    ])  # fmt: skip
+    assert sessions.accounts is not None
+    account_readers = AccountReaders(sessions.accounts, specs)
+    sessions.account_readers = account_readers
     monitor = Monitor(sessions, processes)
     approvals = ApprovalService(sessions)
     attachments = AttachmentStore(settings.state_dir / "attachments", lambda: settings.attachments.max_mb * 1024 * 1024)
@@ -171,6 +186,7 @@ def create_app(
     marks = SessionMarks(SqliteMarksRepository(db))
     transcripts = Transcripts()
     archive = SessionArchive(SqliteArchiveRepository(db), transcripts, lambda: settings.archive.hide_after_days)
+    sessions.archived_accounts = lambda runtime, agent: archived_accounts(archive.repo.list(), runtime, agent)
     dictionary_store = DictionaryStore(db)  # the voice dictionary: kept on this daemon (the hub)
     asr = build_asr(settings)
     asr.dictionary = dictionary_store.load  # read at each transcription: an edit applies at once
@@ -181,12 +197,12 @@ def create_app(
     audit = AuditLog(db)
     # Daemons joined to this one (nodes): their sessions are one more source.
     nodes = Nodes(SqliteNodeRepository(db), bus)
-    node_sessions = NodeSource(nodes)
+    node_sessions = NodeSource(nodes, lambda name: sessions.resolve_runtime(name).config.resume)
     node_processes = NodeProcesses(nodes)  # where the Remote Control sessions listed here run, if on a node
     processes.plugins.append(node_processes)
     directory = HubDirectory(
         sessions, terminal, approvals, sources, summaries, daemon_name, processes,
-        marks, transcripts, archive, Accounts(), nodes=node_sessions, node_processes=node_processes,
+        marks, transcripts, archive, sessions.default_accounts, nodes=node_sessions, node_processes=node_processes,
     )  # fmt: skip
     shared = SharedStore(settings.state_dir / "shared", lambda: settings.attachments.max_mb * 1024 * 1024)
     directory.shared = shared  # files agents share (`share_file`), kept here for this daemon's sessions
@@ -220,6 +236,7 @@ def create_app(
             protocol=node_protocol.PROTOCOL, oldest=node_protocol.OLDEST, name=daemon_name, version=__version__,
             runtimes=launcher.runtimes(), platform=sys.platform, url=direct_url,
             default_folder=settings.sessions.folder(), home_folder=directory.folder_paths.home,
+            accounts=sessions.account_infos(),
         ),
         Updater(settings.hub.update),
     )  # fmt: skip
@@ -385,11 +402,13 @@ def create_app(
     continuer = Continuer(
         directory, remote_control, launcher, SqliteJobStore(db),
         lambda node, remote_id, agent_id: (
-            look(processes, remote_id, agent_id) if node is None
+            look(processes, remote_id, agent_id, sessions.continuation_accounts()) if node is None
             else node_sessions.claude_conversation(node, remote_id, agent_id)
         ),
         audit,
     )  # fmt: skip
+    if remote_control is not None and isinstance(remote_control.port, RemoteLoginIdentity):
+        continuer.source_email = remote_control.port.login_email
     continuer.is_node = lambda machine: machine in nodes.all()
     continuer.online = node_sessions.online
     continuer.carry = CarryOver(sessions.repo, marks, teams, chip_groups, lambda topic: bus.publish(topic, None))

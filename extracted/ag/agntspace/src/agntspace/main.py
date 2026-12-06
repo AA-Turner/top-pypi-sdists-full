@@ -13642,6 +13642,9 @@ def create_app() -> FastAPI:
     from agntspace.api.routes.confirmations import router as confirmations_router
     app.include_router(confirmations_router, prefix="/api")
 
+    from agntspace.api.routes.remediation import router as remediation_router
+    app.include_router(remediation_router, prefix="/api")
+
     # MCP SSE transport — lets remote MCP clients (Claude Desktop, Cursor,
     # etc. on other machines) reach this vault over HTTP. The router is
     # mounted here (sync); the token store + tool_executor are wired onto

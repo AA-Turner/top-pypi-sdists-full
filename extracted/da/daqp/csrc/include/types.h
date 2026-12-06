@@ -33,17 +33,17 @@ typedef struct{
     int m;
     int ms;
 
-    c_float* H;
-    c_float* f;
+    const c_float* H;
+    const c_float* f;
 
-    c_float* A;
-    c_float* bupper;
-    c_float* blower;
+    const c_float* A;
+    const c_float* bupper;
+    const c_float* blower;
 
     int* sense;
 
     // Hierarchical QP
-    int* break_points;
+    const int* break_points;
     int nh;
     // Extra flags for problem
     int problem_type; // 1 == AVI otherwise QP
@@ -114,6 +114,7 @@ typedef struct{
     c_float* reg; // eps_j of the regularization eps_j/2*x_j^2 in daqp_bnb_prox
     c_float* xtmp; // Workspace for x
     DAQPProblem* ps_qp; // Presolved copy of the problem (see daqp_presolve)
+    int* mark; // Workspace for daqp_bnb_restore_ws, one per constraint (NULL: working sets are rebuilt)
 }DAQPBnB;
 
 typedef struct{
@@ -123,6 +124,9 @@ typedef struct{
     c_float* Hsym;
     c_float* Hs_rho;
     c_float* H_rho;
+    int H_rho_factored;
+    c_float eps_kkt; // > 0: H is singular and LU_H factors H + eps_kkt*I
+    int kkt_inexact;
     int* P_H2;
 
     c_float* LU_H;
@@ -252,6 +256,20 @@ typedef struct{
     DAQPLDPData other;
 }DAQPEqElim;
 
+// Implicit M for the general constraints (e.g. multistage.c): rows of the working set
+// and products M*u are computed on demand
+typedef struct{
+    void* data;
+    // Row id of M (only the first *len entries can be nonzero; valid while id is active)
+    const c_float* (*row)(void* data, const int id, int* len);
+    // Mu = M*u for all general constraints
+    void (*product)(void* data, const c_float* u, c_float* Mu);
+    // Proximal-point iterations (prox_center NULL: unsupported), Hessian + prox_eps*I:
+    c_float prox_eps;
+    void (*prox_center)(void* data); // LDP of the next inner problem around the center
+    c_float (*prox_primal)(void* data); // Solution becomes the center; returns its change
+}DAQPMOperator;
+
 /*
  * Hierarchy of a hierarchical QP (see hierarchical.c): level i is formed by the
  * constraints [break_points[i-1], break_points[i]), and level 0 is hard. The
@@ -259,7 +277,7 @@ typedef struct{
  */
 typedef struct{
     int nh; // Number of levels
-    int* break_points; // (not owned)
+    const int* break_points; // (not owned)
 
     c_float* M; // Rows of all constraints, simple bounds included (m x n)
     c_float* Mu; // M*u (m)
@@ -291,6 +309,7 @@ typedef struct{
     c_float* lam_star; // Current constrained stationary point
     c_float* u; // Stores Mk' lam_star
     c_float fval;
+    c_float fval_offset; // Constant term of the objective (for branch and bound)
 
     // LDL factors (Mk Mk' = L D L')
     c_float *L;
@@ -350,6 +369,9 @@ typedef struct{
     c_float *w_us;
 
     int state;
+
+    // Implicit M (NULL if M is formed); last, to keep the layout above
+    DAQPMOperator* Mop;
 }DAQPWorkspace;
 
 # ifdef __cplusplus

@@ -228,7 +228,9 @@ class TestBuiltins:
             assert expected in names
         # Aliases resolve to their command.
         assert registry.resolve("mcp-servers").name == "mcp"
-        assert registry.resolve("sandbox").name == "code-sandbox"
+        # /sandbox, not /code-sandbox.
+        assert registry.resolve("sandbox").name == "sandbox"
+        assert "code-sandbox" not in names
         assert registry.resolve("chat").name == "browser"
 
     def test_help_groups_are_populated(self) -> None:
@@ -309,10 +311,22 @@ class TestPrograms:
         runner = CliRunner(env={"NO_COLOR": "1", "TERM": "dumb"})
         runtimes = runner.invoke(app, ["runtimes", "--help"])
         assert runtimes.exit_code == 0
-        for verb in ("ls", "create", "terminate", "inspect"):
+        for verb in ("ls", "create", "pause", "delete", "inspect"):
             assert verb in runtimes.output
         # No alias: `agent agents` is no command.
         assert runner.invoke(app, ["agents", "--help"]).exit_code != 0
+
+    def test_connect_is_a_command_of_agent_and_chat_is_gone(self) -> None:
+        from typer.testing import CliRunner
+
+        from agent_runtimes.__main__ import app
+
+        runner = CliRunner(env={"NO_COLOR": "1", "TERM": "dumb"})
+        connect = runner.invoke(app, ["connect", "--help"])
+        assert connect.exit_code == 0, connect.output
+        assert "--transport" in connect.output
+        # `agent` is the chat: no `agent chat`, nor an alias of it.
+        assert runner.invoke(app, ["chat", "--help"]).exit_code != 0
 
     def test_the_agents_entry_runs_the_picker(
         self, monkeypatch: pytest.MonkeyPatch
@@ -372,3 +386,30 @@ class TestPrograms:
             if hasattr(command, "commands") and name != "chat"
         }
         assert agent_groups - hosted == set()
+
+
+def test_about_is_a_built_in_command_without_the_eggs() -> None:
+    """`/about` shows the animation `agent about` does, eggs or not."""
+    from agent_runtimes.chat.commands import build_registry
+
+    registry = build_registry(
+        cast("CliTux", SimpleNamespace()), eggs=False, discover=False
+    )
+    assert "about" in registry.names()
+
+
+def test_codemode_is_its_command_name() -> None:
+    """/codemode toggles codemode; /codemode-toggle is no command."""
+    from agent_runtimes.chat.commands import codemode
+
+    assert codemode.NAME == "codemode"
+    assert codemode.ALIASES == []
+    assert codemode.SHORTCUT == "escape o"
+
+
+def test_export_is_its_command_name() -> None:
+    """/export exports the context; /context-export is no command."""
+    from agent_runtimes.chat.commands import export
+
+    assert export.NAME == "export"
+    assert export.ALIASES == []

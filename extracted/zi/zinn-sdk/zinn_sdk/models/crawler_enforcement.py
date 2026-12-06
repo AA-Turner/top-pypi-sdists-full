@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.crawler_enforcement_reason import CrawlerEnforcementReason
+from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="CrawlerEnforcement")
 
@@ -28,11 +29,17 @@ class CrawlerEnforcement:
                 rule on a server. `pending` is what a save answers on a supported platform: the policy is stored and a
                 background workflow is writing it to the server now; re-read the policy until the reason changes to `""`
                 (enforced) or to the failure the workflow recorded. A save never waits for the server.
+            plugin_blocked (list[str] | Unset): P2c-083: the crawler keys the site's Zinn® Footprint WordPress plugin blocks
+                ITSELF (its own crawler-block region of the `.htaccess`), read on the last apply that reached the server; empty
+                when there is no such block or it has never been read. The plugin refuses these crawlers with a 403 whatever
+                this policy says. It is the customer's choice in the plugin and is never overridden: a client names it and
+                points to the plugin's settings.
     """
 
     supported: bool
     applied: bool
     reason: CrawlerEnforcementReason
+    plugin_blocked: list[str] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -41,6 +48,10 @@ class CrawlerEnforcement:
         applied = self.applied
 
         reason = self.reason.value
+
+        plugin_blocked: list[str] | Unset = UNSET
+        if not isinstance(self.plugin_blocked, Unset):
+            plugin_blocked = self.plugin_blocked
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -51,6 +62,8 @@ class CrawlerEnforcement:
                 "reason": reason,
             }
         )
+        if plugin_blocked is not UNSET:
+            field_dict["plugin_blocked"] = plugin_blocked
 
         return field_dict
 
@@ -63,10 +76,13 @@ class CrawlerEnforcement:
 
         reason = CrawlerEnforcementReason(d.pop("reason"))
 
+        plugin_blocked = cast(list[str], d.pop("plugin_blocked", UNSET))
+
         crawler_enforcement = cls(
             supported=supported,
             applied=applied,
             reason=reason,
+            plugin_blocked=plugin_blocked,
         )
 
         crawler_enforcement.additional_properties = d

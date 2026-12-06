@@ -12,7 +12,7 @@ import {
   listCommands,
   registerCommand,
   runCommand,
-} from '../../../lovia/web/static/js/chat/commands.js';
+} from '../../../lovia/web/static/js/chat/composer/commands.js';
 
 const names = () => listCommands().map((c) => c.name);
 
@@ -27,7 +27,7 @@ test('built-ins offer review in a workspace and branch in a branchable chat', as
   const branches = [];
   let chat = null;
   const commands = evaluate(
-    ['core/registry.js', 'chat/commands.js', 'chat/builtin-commands.js'],
+    ['core/registry.js', 'chat/composer/commands.js', 'chat/composer/builtin-commands.js'],
     ['initBuiltinCommands', 'listCommands', 'runCommand'],
     {
       store,
@@ -48,8 +48,11 @@ test('built-ins offer review in a workspace and branch in a branchable chat', as
   assert.match(sent[0], /staged and unstaged diffs, and relevant untracked source files/);
   assert.match(sent[0], /do not modify files or apply fixes/);
 
+  // A task chat takes no message: nothing that sends one, and no branch.
+  store.agents[1].goal = true;
   chat = { id: 'task', parent_id: 'session' };
-  assert.deepEqual(offered(), ['review']);
+  assert.deepEqual(offered(), []);
+  store.agents[1].goal = false;
   chat = { id: 'session' };
   assert.deepEqual(offered(), ['review', 'branch']);
   await commands.runCommand('branch', '', chat.id);
@@ -76,6 +79,14 @@ test('a name is typed after a slash: lower-case, digits and dashes', () => {
   assert.throws(() => registerCommand('x', { description: 'd' }), /run/);
   assert.throws(() => registerCommand('x', { ...ok, label: 'x' }), /unknown field/);
   assert.throws(() => registerCommand('x', { ...ok, argument: 1 }), /argument/);
+});
+
+test('a command is kept as a frozen copy: changing the object later changes nothing', () => {
+  const command = { description: 'before', run() {} };
+  const dispose = registerCommand('copied', command);
+  command.description = 'after';
+  assert.equal(listCommands().find((c) => c.name === 'copied')?.description, 'before');
+  dispose();
 });
 
 test('offered in registration order, unless `when` says no — or throws', () => {

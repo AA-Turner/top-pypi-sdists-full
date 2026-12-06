@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: comfy-cli-slim
-Version: 1.29.0.post3
+Version: 1.29.0.post6
 Summary: comfy-cli for the local Comfy agent: the same CLI without ruff, uv and imageio-ffmpeg.
 Maintainer-email: Yoland Yan <yoland@drip.art>, James Kwon <hongilkwon316@gmail.com>, Robin Huang <robin@drip.art>, "Dr.Lt.Data" <dr.lt.data@gmail.com>
 License: GPL-3.0-only
@@ -53,7 +53,7 @@ Dynamic: license-file
 # comfy-cli-slim
 
 This is a modified version of comfy-cli (https://github.com/Comfy-Org/comfy-cli),
-built from commit a4c91836f4bad81b821c9b5dfc1242d1ec1c7163 by services/agent/packaging/cli-slim/build.py in
+built from commit a159a13f868a535cd246990208d77299b4e69467 by services/agent/packaging/cli-slim/build.py in
 Comfy-Org/cloud. It is licensed under the GNU General Public License version 3
 only, the same as comfy-cli; see LICENSE. This source distribution is the
 complete corresponding source of the comfy-cli-slim wheel of the same version.
@@ -70,11 +70,13 @@ Changes from comfy-cli (made 2026-10-23 and later, as recorded in build.py):
 - The runtime dependencies ruff, uv and imageio-ffmpeg are removed. `comfy
   preview` uses a system ffmpeg. `--fast-deps` installs need uv in the ComfyUI
   environment, which ComfyUI-Manager's own dependencies provide.
-- `comfy node validate` checks for exec (S102), eval (S307) and semicolon-joined
-  statements (E702) with `comfy_cli_slim/_security_scan.py`, which uses only the
-  standard library, instead of running ruff. It reports everything ruff
-  reports, and also calls to a pack's own function named exec or eval, calls
-  written inside strings, and lines marked noqa.
+- `comfy node validate` and `comfy node check-compatibility` check for exec
+  (S102), eval (S307) and semicolon-joined statements (E702) with
+  `comfy_cli_slim/_security_scan.py`, which uses only the standard library,
+  instead of running ruff. It reports everything ruff reports, and also calls
+  to a pack's own function named exec or eval, calls written inside strings,
+  and lines marked noqa. check-compatibility still reports a file it could not
+  parse or read as an incomplete check; it does not read notebooks (.ipynb).
 - The minimum versions of gitpython (3.1.50 to 3.1.44) and blake3 (1.0.9 to
   1.0.8) are lowered so it installs beside older ComfyUI environments that
   already hold those versions. comfy-cli uses only APIs both versions have.
@@ -83,4 +85,4 @@ Changes from comfy-cli (made 2026-10-23 and later, as recorded in build.py):
   because mixpanel 5.0 to 5.4.0 depend on pydantic; those stay excluded.
 - The PyPI update hint and `comfy update`'s self-upgrade are switched off: the
   package is updated with comfy-agent-go.
-- The version is reported as 1.29.0.post3.
+- The version is reported as 1.29.0.post6.

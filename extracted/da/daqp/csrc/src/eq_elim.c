@@ -195,6 +195,37 @@ static DAQP_NOINLINE void eq_twoside(c_float* B, const int n, const c_float* V,
 }
 
 /*
+ * As eq_twoside, for a nonsymmetric B (full, row major): with p = Bv, q = B'v
+ * and c = v'Bv, P B P = B - v(tau q - tau^2 c v)' - tau p v'. w holds 3n elements.
+ */
+static DAQP_NOINLINE void eq_twoside_gen(c_float* B, const int n, const c_float* V,
+        const c_float* tau, const int nr, c_float* w){
+    int i, j, k;
+    c_float *vv = w, *p = w+n, *q = w+2*n;
+    for(k = 0; k < nr; k++){
+        const c_float tk = tau[k];
+        c_float c = 0;
+        vv[k] = 1;
+        for(i = k+1; i < n; i++) vv[i] = V[(size_t)k*n+i];
+        for(j = k; j < n; j++) q[j] = 0;
+        for(i = k; i < n; i++){
+            const c_float* Bi = B+(size_t)i*n;
+            const c_float vi = vv[i];
+            c_float s = 0;
+            for(j = k; j < n; j++){ s += Bi[j]*vv[j]; q[j] += vi*Bi[j]; }
+            p[i] = s;
+            c += vi*s;
+        }
+        for(j = k; j < n; j++) q[j] = tk*q[j] - tk*tk*c*vv[j];
+        for(i = k; i < n; i++){
+            c_float* Bi = B+(size_t)i*n;
+            const c_float vi = vv[i], pi = tk*p[i];
+            for(j = k; j < n; j++) Bi[j] -= vi*q[j] + pi*vv[j];
+        }
+    }
+}
+
+/*
  * Cholesky factorization A = L L' (lower, row major, in place), with the rows
  * in blocks of four. Returns 0 if A is not positive definite in the sense of
  * daqp_update_Rinv (a pivot below zero_tol, or relative to the largest pivot).
@@ -725,10 +756,10 @@ static int eq_build_reduction(DAQPWorkspace* work, DAQPProblem* qp){
      * Pick the kernels by their flop counts (multiply-adds). The two-sided
      * Householder product is memory bound, so its count is weighted.
      */
-    if(qp->H != NULL && !eq->metric && symmetric && !factored){
-        const c_float N = n, NZ = nz;
-        const c_float f_gemm = N*N*NZ + N*NZ*NZ/2;
-        const c_float f_two = 2.0/3.0*(N*N*N-NZ*NZ*NZ);
+    if(qp->H != NULL && !eq->metric && !factored){ // (twice the flops if nonsymmetric)
+        const c_float N = n, NZ = nz, s = symmetric ? 1 : 2;
+        const c_float f_gemm = N*N*NZ + s*N*NZ*NZ/2;
+        const c_float f_two = s*2.0/3.0*(N*N*N-NZ*NZ*NZ);
         use_twoside = 1.7*f_two < f_gemm;
     }
     {
@@ -776,12 +807,14 @@ static int eq_build_reduction(DAQPWorkspace* work, DAQPProblem* qp){
             use_refl = 0; // The rows (A Q)_2 refer to the unsplit Z
         }
         else if(use_twoside){
-            c_float* B = malloc((size_t)n*n*sizeof(c_float));
+            c_float* B = malloc(((size_t)n*n+3*n)*sizeof(c_float));
             for(i = 0; i < n*n; i++) B[i] = qp->H[i];
-            eq_twoside(B,n,eq->V,eq->tau,neq,eq->tmp);
+            if(symmetric) eq_twoside(B,n,eq->V,eq->tau,neq,eq->tmp);
+            else eq_twoside_gen(B,n,eq->V,eq->tau,neq,B+(size_t)n*n);
             for(i = 0; i < nz; i++)
-                for(j = 0; j <= i; j++)
-                    eq->Hr[(size_t)i*nz+j] = eq->Hr[(size_t)j*nz+i] = B[(size_t)(neq+i)*n+neq+j];
+                for(j = 0; j < nz; j++)
+                    eq->Hr[(size_t)i*nz+j] = (symmetric && j > i) ? // (eq_twoside: lower triangle)
+                        B[(size_t)(neq+j)*n+neq+i] : B[(size_t)(neq+i)*n+neq+j];
             free(B);
         }
         else{
@@ -984,6 +1017,24 @@ static void eq_rhs_f(DAQPEqElim* eq, const DAQPProblem* qp){
  * warm, the responses to b_E and f are used if few equalities have a nonzero
  * right-hand side (as in MPC, where only the initial state enters b_E).
  */
+// Whether constraint id is an exact linear combination of the eliminated
+// equalities, i.e., the residual of its normalized row against them (by the
+// QR) is below zero_tol
+static int eq_exact_dependency(const DAQPEqElim* eq, const DAQPProblem* qp, const int id,
+        const c_float zero_tol, c_float* col){
+    int i, q;
+    const int n = eq->n, ms = eq->ms;
+    c_float nrm = 0, res = 0;
+    for(i = 0; i < n; i++){
+        col[i] = (id < ms) ? (i == id) : qp->A[(size_t)(id-ms)*n+i];
+        if(eq->metric) col[i] *= eq->dsq[i];
+        nrm += col[i]*col[i];
+    }
+    for(q = 0; q < eq->neq; q++) eq_reflect(eq->V+(size_t)q*n,eq->tau[q],q,n,col);
+    for(i = eq->neq; i < n; i++) res += col[i]*col[i];
+    return res <= zero_tol*zero_tol*nrm;
+}
+
 static int eq_reduce_rhs(DAQPWorkspace* work, DAQPProblem* qp, const int warm){
     DAQPEqElim* eq = work->eq;
     const int n = eq->n, ms = eq->ms, neq = eq->neq, nz = eq->nz, mr = eq->mr;
@@ -1065,9 +1116,12 @@ static int eq_reduce_rhs(DAQPWorkspace* work, DAQPProblem* qp, const int warm){
                 ((work->sense[id] & DAQP_BINARY) &&
                  qp->bupper[id]-val > primal_tol && val-qp->blower[id] > primal_tol)){
             // An inconsistent dependent equality is reported the same way as
-            // when it is detected while forming the working set
-            return eq_is_candidate(work,qp,id) ? DAQP_EXIT_OVERDETERMINED_INITIAL
-                : DAQP_EXIT_INFEASIBLE;
+            // when it is detected while forming the working set: infeasible if
+            // the dependency is exact, otherwise overdetermined
+            if(eq_is_candidate(work,qp,id) &&
+                    !eq_exact_dependency(eq,qp,id,work->settings->zero_tol,y))
+                return DAQP_EXIT_OVERDETERMINED_INITIAL;
+            return DAQP_EXIT_INFEASIBLE;
         }
     }
     return 1;
@@ -1193,6 +1247,13 @@ int daqp_eq_update(DAQPWorkspace* work, DAQPProblem* qp, int mask,
 
     if(mask&DAQP_UPDATE_v) eq->f_valid = 0; // f has changed
     flag = eq_reduce_rhs(work,qp,!rebuild);
+    // In feasibility mode, the full problem can still certify the dependency with the
+    // simple bounds (daqp_certified_dependency, not in BnB)
+    if(flag == DAQP_EXIT_OVERDETERMINED_INITIAL && qp->H == NULL && qp->f == NULL && qp->ms == qp->n &&
+            work->bnb == NULL){
+        daqp_eq_deactivate(work);
+        return DAQP_EQ_NOT_REDUCED;
+    }
     if(flag < 0){
         eq->other.state |= mask_r & DAQP_STATE_PENDING; // Formed by the next update
         eq->error = flag; // Reported by a solve before that

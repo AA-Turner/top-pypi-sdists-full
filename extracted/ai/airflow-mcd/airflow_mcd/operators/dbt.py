@@ -9,7 +9,10 @@ from typing import Any, Dict, List, Optional
 
 from airflow.exceptions import AirflowException
 from airflow.models import BaseOperator
-from airflow.utils.context import Context
+try:
+    from airflow.sdk import Context  # Airflow 3.0+
+except ImportError:
+    from airflow.utils.context import Context  # Airflow 2
 
 from airflow_mcd.hooks import SessionHook
 

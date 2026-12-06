@@ -2003,6 +2003,147 @@ class TestGetBranchSha:
         assert excinfo.value.from_cache is True
 
 
+# #4330: `raise_on_confirmed_absent` is independent of `raise_on_transient` —
+# a caller may set either, both, or neither — and distinguishes a CONFIRMED
+# 404 (the branch is permanently gone) from a transient probe failure or an
+# unclassifiable one.
+class TestGetBranchShaConfirmedAbsent:
+    def test_default_false_still_returns_none_for_404(self) -> None:
+        with patch(
+            "coord.github_ops._gh",
+            side_effect=RuntimeError("gh api ... failed: HTTP 404: Not Found"),
+        ):
+            assert github_ops.get_branch_sha("acme/api", "deleted-branch") is None
+
+    def test_raises_ghbranchnotfounderror_for_404(self) -> None:
+        with patch(
+            "coord.github_ops._gh",
+            side_effect=RuntimeError("gh api ... failed: HTTP 404: Not Found"),
+        ):
+            with pytest.raises(github_ops.GhBranchNotFoundError):
+                github_ops.get_branch_sha(
+                    "acme/api", "deleted-branch", raise_on_confirmed_absent=True,
+                )
+
+    def test_does_not_raise_for_an_unclassifiable_failure(self) -> None:
+        """A failure that is neither transient nor a confirmed 404 must keep
+        folding to `None` — only the two ends of the spectrum this issue
+        names are surfaced, never every possible `gh` failure."""
+        with patch(
+            "coord.github_ops._gh",
+            side_effect=RuntimeError("gh api ... failed: weird unexpected error"),
+        ):
+            assert (
+                github_ops.get_branch_sha(
+                    "acme/api", "main", raise_on_confirmed_absent=True,
+                )
+                is None
+            )
+
+    def test_transient_takes_priority_over_confirmed_absent(self) -> None:
+        """A rate limit must never be misclassified as a confirmed-permanent
+        absence just because both flags were passed."""
+        with patch(
+            "coord.github_ops._gh",
+            side_effect=RuntimeError(
+                "gh api ... failed: HTTP 403: API rate limit exceeded"
+            ),
+        ):
+            with pytest.raises(github_ops.GhTransientError):
+                github_ops.get_branch_sha(
+                    "acme/api", "main",
+                    raise_on_transient=True, raise_on_confirmed_absent=True,
+                )
+
+    def test_recognizes_pr_create_style_branch_gone_wording(self) -> None:
+        """The #4330 incident's own reproduction: `gh pr create`'s GraphQL
+        validation wording for a head ref that cannot be resolved at all,
+        distinct from the branches-endpoint's plain 404."""
+        with patch(
+            "coord.github_ops._gh",
+            side_effect=RuntimeError(
+                "gh api ... failed: Head ref must be a branch"
+            ),
+        ):
+            with pytest.raises(github_ops.GhBranchNotFoundError):
+                github_ops.get_branch_sha(
+                    "acme/api", "deleted-branch", raise_on_confirmed_absent=True,
+                )
+
+
+class TestIsConfirmedBranchGoneError:
+    def test_true_for_404(self) -> None:
+        assert github_ops.is_confirmed_branch_gone_error(
+            RuntimeError("gh api ... failed: HTTP 404: Not Found")
+        )
+
+    def test_true_for_pr_create_validation_wording(self) -> None:
+        for msg in (
+            "Head sha can't be blank",
+            "Base sha can't be blank",
+            "No commits between main and issue-3261-epic",
+            "Head ref must be a branch",
+        ):
+            assert github_ops.is_confirmed_branch_gone_error(RuntimeError(msg)), msg
+
+    def test_false_for_transient_failures(self) -> None:
+        assert not github_ops.is_confirmed_branch_gone_error(
+            RuntimeError("gh api ... failed: HTTP 403: API rate limit exceeded")
+        )
+        assert not github_ops.is_confirmed_branch_gone_error(
+            RuntimeError("gh api ... failed: connection reset")
+        )
+
+    def test_false_for_unrelated_errors(self) -> None:
+        assert not github_ops.is_confirmed_branch_gone_error(
+            RuntimeError("gh api ... failed: weird unexpected error")
+        )
+
+    # #4330 review: the classifier used to scan the WHOLE `str(exc)` —
+    # including the echoed-back `gh` command line, which carries
+    # caller-supplied argv (a branch name, a PR title/body) verbatim — so any
+    # of these three shapes used to misfire as "confirmed gone" even though
+    # GitHub never said any such thing. Each must now resolve to `False`:
+    # `_gh_failure_detail` strips the command line before either keyword
+    # scan runs, and the keyword list itself no longer contains bare
+    # "404"/"not found".
+    def test_false_for_non_transient_failure_on_branch_name_containing_404(self) -> None:
+        """An HTTP 502 (not transient, not confirmed-gone) on a branch whose
+        NAME happens to contain the digits "404" must never read as gone —
+        the digits live in the echoed command line, not in GitHub's answer."""
+        assert not github_ops.is_confirmed_branch_gone_error(
+            RuntimeError(
+                "gh api -i repos/acme/api/branches/issue-4041-x "
+                "failed: HTTP 502: Bad Gateway"
+            )
+        )
+
+    def test_false_for_create_pr_failure_whose_body_contains_404(self) -> None:
+        """A `create_pr` failure (echoing `--title`/`--body` verbatim in the
+        command line) whose issue body quotes "404"/"not found" text, but
+        whose actual `gh` stderr is an ordinary non-transient failure, must
+        never read as gone."""
+        assert not github_ops.is_confirmed_branch_gone_error(
+            RuntimeError(
+                "gh pr create --repo acme/api --base main --head issue-9-x "
+                "--title #9: fix thing --body 404 Branch not found, see "
+                "repro steps failed: 422 Validation Failed: a different "
+                "unrelated field was invalid"
+            )
+        )
+
+    def test_false_for_missing_gh_binary(self) -> None:
+        """`_gh`'s `FileNotFoundError` branch bakes the literal words "gh
+        not found" into the stderr-equivalent part of its own message —
+        this must never be confused with a confirmed-gone branch."""
+        assert not github_ops.is_confirmed_branch_gone_error(
+            RuntimeError(
+                "gh api -i repos/acme/api/branches/main failed: gh not "
+                "found: [Errno 2] No such file or directory: 'gh'"
+            )
+        )
+
+
 class TestGetDefaultBranchHead:
     def test_calls_gh_with_include_flag(self) -> None:
         with patch(

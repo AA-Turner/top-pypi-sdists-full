@@ -100,6 +100,7 @@ class FakeDatalayer:
     refuse: Optional[str] = None
     created: dict = field(default_factory=dict)
     stopped: List[str] = field(default_factory=list)
+    paused: List[str] = field(default_factory=list)
     #: The Agents made before each launch (`POST /agents`), and those deleted.
     agents_made: List[dict] = field(default_factory=list)
     agents_deleted: List[str] = field(default_factory=list)
@@ -135,13 +136,19 @@ class FakeDatalayer:
         self.stopped.append(name)
         return True
 
+    def pause_runtime(self, name: str) -> bool:
+        self.paused.append(name)
+        return True
+
 
 @pytest.fixture
 def datalayer(monkeypatch: pytest.MonkeyPatch) -> FakeDatalayer:
     client = FakeDatalayer()
     monkeypatch.setattr(launch, "make_client", lambda: (client, "the-token"))
     monkeypatch.setattr(launch, "wait_until_ready", lambda url, timeout=180.0: True)
-    monkeypatch.setattr(launch, "wait_until_set_up", lambda url, timeout=180.0: True)
+    monkeypatch.setattr(
+        launch, "wait_until_set_up", lambda url, timeout=180.0, failed=None: True
+    )
     monkeypatch.setattr(launch, "speak_ag_ui", lambda url, timeout=120.0: True)
     return client
 
@@ -188,10 +195,9 @@ def test_only_environments_that_hold_an_agent_are_offered(
     assert not any("hidden" in line for line in lines)
     # The environments are offered in the picker, not here.
     assert not any("ai-agents-env —" in line for line in lines)
-    assert any(
-        line.startswith("  ● runtime-9 — no agent yet, 0 sessions, ai-agents-env, 1")
-        for line in lines
-    )
+    # The running agents are listed by the picker right below, not here.
+    assert not any("runtime-9" in line for line in lines)
+    assert not any(line.startswith("Running agents") for line in lines)
     # The cloud's models are listed once connected.
     assert lines[-1] == "Models: /models lists them once connected."
 
@@ -301,7 +307,9 @@ def test_attaching_launches_nothing_and_makes_the_agent_the_chosen_one(
         assert datalayer.created == {}
         assert back.attached and back.agent_spec_id == "crawler"
         assert asked == [("crawler", "the-token")]
-        assert back.label == "runtime-9 on Datalayer (ai-agents-env)"
+        # Its agent's name leads, not the runtime's uid.
+        assert back.agent_name == "Crawler"
+        assert back.label == "Crawler on Datalayer (ai-agents-env)"
     finally:
         back.relay.stop()
 
@@ -406,7 +414,7 @@ def test_a_new_runtime_asks_for_an_environment_and_runs_the_default_agentspec(
     try:
         # No agentspec asked for: the person's default runs, and is said.
         assert asked == [
-            "In which environment?",
+            "Choose the environment to launch Accountant agent",
         ]
         # The Agent is made first, from the catalogue's spec, with its launch
         # choices; the runtime is launched for it by its uid.
@@ -462,8 +470,8 @@ def test_an_application_is_never_offered_a_running_runtime(
     offered: List[Any] = []
     monkeypatch.setattr(
         launch,
-        "choose_running",
-        lambda running, can_ask: _kept(offered, running, None),
+        "choose_start",
+        lambda running, can_ask, **kwargs: _kept(offered, running, None),
     )
     app = {"schema": "agent/v1", "id": "web-research"}
     started = launch.launch_cloud("assistant", can_ask=False, minutes=5, agentspec=app)
@@ -505,12 +513,12 @@ def test_refusals_launch_nothing(datalayer: FakeDatalayer) -> None:
         launch.launch_cloud("crawler", can_ask=False)
 
 
-def test_an_agentspec_the_runtime_lacks_stops_the_runtime_in_a_sentence(
+def test_an_agentspec_the_runtime_lacks_deletes_the_runtime_in_a_sentence(
     datalayer: FakeDatalayer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(launch, "speak_ag_ui", lambda url, timeout=120.0: False)
     monkeypatch.setattr(launch, "library_has", lambda url, spec: False)
-    with pytest.raises(CloudRefused, match="not available on runtime-1.*was stopped"):
+    with pytest.raises(CloudRefused, match="not available on runtime-1.*was deleted"):
         launch.launch_cloud("crawler", can_ask=False)
     assert datalayer.stopped == ["runtime-1"]
 
@@ -583,7 +591,7 @@ def test_a_runtime_gone_back_to_is_left_running_without_somebody_to_ask() -> Non
     )
     said: List[str] = []
     finish_cloud(attached, can_ask=False, say=said.append)
-    assert client.stopped == [] and "agent runtimes terminate runtime-9" in said[-1]
+    assert client.paused == [] and "agent runtimes pause runtime-9" in said[-1]
 
 
 # --- a cloud runtime, behind the relay --------------------------------------------
@@ -1014,6 +1022,79 @@ def test_where_is_asked_before_the_agentspec(monkeypatch: pytest.MonkeyPatch) ->
     assert result.exit_code != 0
 
 
+def _recorded_start(monkeypatch: pytest.MonkeyPatch, order: List[str]) -> Any:
+    """The start's welcome, picker and launch, each recorded in ``order``."""
+    from agent_runtimes.chat import cli
+    from agent_runtimes.chat.tux import CliTux
+
+    monkeypatch.setattr(CliTux, "show_welcome", lambda self: order.append("welcome"))
+    monkeypatch.setattr(cli, "_choose_where_at_start", lambda local, cloud: CLOUD)
+
+    def launched(agent_id: Any, **kwargs: Any) -> Any:
+        order.append(f"launch {agent_id}")
+        raise SystemExit(0)
+
+    monkeypatch.setattr(cli, "_launch_on_datalayer", launched)
+    monkeypatch.setattr(
+        cli,
+        "_pick_agentspec_interactive",
+        lambda cloud=False: _kept(order, f"pick cloud={cloud}", "books"),
+    )
+    return cli
+
+
+def test_a_named_spec_opens_with_the_welcome_as_agent_does(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from typer.testing import CliRunner
+
+    order: List[str] = []
+    cli = _recorded_start(monkeypatch, order)
+    result = CliRunner().invoke(cli.app, ["--spec", "crawler"])
+    assert result.exit_code == 0, result.output
+    # The welcome and its preamble first, then the launch.
+    assert order == ["welcome", "launch crawler"]
+
+
+def test_a_bare_agent_hands_the_agentspec_question_to_the_launch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """On Datalayer the agents to go back to are asked first: the agentspec
+    question (the default offered, or the list) is the launch's to ask, only
+    for a new agent (`launch.choose_start`)."""
+    from typer.testing import CliRunner
+
+    from agent_runtimes.chat import cli
+    from agent_runtimes.chat.tux import CliTux
+
+    order: List[str] = []
+    monkeypatch.setattr(CliTux, "show_welcome", lambda self: order.append("welcome"))
+    monkeypatch.setattr(cli, "_choose_where_at_start", lambda local, cloud: CLOUD)
+
+    def launched(agent_id: Any, **kwargs: Any) -> Any:
+        order.append(f"launch {agent_id} pick={kwargs.get('pick_agent') is not None}")
+        raise SystemExit(0)
+
+    monkeypatch.setattr(cli, "_launch_on_datalayer", launched)
+    monkeypatch.setattr(launch, "interactive", lambda: True)
+    for default in (None, "crawler"):
+        order.clear()
+        if default:
+            launch.set_default_agentspec(default)
+        result = CliRunner().invoke(cli.app, [])
+        assert result.exit_code == 0, result.output
+        assert order == ["welcome", "launch None pick=True"]
+    # --spec: no agentspec question.
+    order.clear()
+    CliRunner().invoke(cli.app, ["--spec", "terra"])
+    assert order == ["welcome", "launch terra pick=False"]
+    # Without a terminal, nobody is asked.
+    order.clear()
+    monkeypatch.setattr(launch, "interactive", lambda: False)
+    CliRunner().invoke(cli.app, [])
+    assert order == ["welcome", "launch None pick=False"]
+
+
 def test_a_refusal_is_one_sentence_and_the_exit(
     datalayer: FakeDatalayer, capsys: pytest.CaptureFixture
 ) -> None:
@@ -1071,7 +1152,7 @@ def test_agent_forwards_where_to_the_chat(monkeypatch: pytest.MonkeyPatch) -> No
     assert result.exit_code == 0, result.output
     assert forwarded == [
         [
-            "--agentspec",
+            "--spec",
             "crawler",
             "--runtime",
             "runtime-9",
@@ -1148,7 +1229,7 @@ def test_agent_offers_the_seed_agents_the_catalogue_enables() -> None:
     assert "assistant" in {spec.id for spec in list_agentspecs()}
 
 
-def test_a_running_runtime_is_named_with_its_agents_and_sessions() -> None:
+def test_a_running_runtime_is_named_by_its_agent_then_its_uid_once() -> None:
     named = Running(
         "01m8v7d506phdfrsdy379djrgp",
         "ai-agents-env",
@@ -1159,9 +1240,21 @@ def test_a_running_runtime_is_named_with_its_agents_and_sessions() -> None:
         ],
         sessions=1,
     )
+    data_analyst = launch.agentspec_name("data-analyst")
     assert launch.runtime_line(named) == (
-        "open-check (01m8v7d506phdfrsdy379djrgp) — data-analyst, 1 session, ai-agents-env"
+        f"{data_analyst} — 1 session, ai-agents-env · 01m8v7d506phdfrsdy379djrgp"
     )
+    # The Operator's own keys (agentSpecId) name it too; none: "An agent",
+    # never the runtime's generated name.
+    camel = Running(
+        "01m93a5hs49zspzka30pnvs4mx",
+        "ai-agents-env",
+        name="runtime-ai-agents-env-08a5",
+        agents=[{"agentUid": "01A", "agentSpecId": "assistant", "id": "default"}],
+    )
+    assert launch.runtime_line(camel).startswith("Assistant — 0 sessions")
+    blank = Running("01m93", "ai-agents-env", name="runtime-ai-agents-env-08a5")
+    assert launch.runtime_line(blank) == "An agent — 0 sessions, ai-agents-env · 01m93"
 
 
 def test_a_sandbox_in_an_agent_environment_is_not_a_running_agent() -> None:
@@ -1173,3 +1266,75 @@ def test_a_sandbox_in_an_agent_environment_is_not_a_running_agent() -> None:
     offer = launch.CloudOffer(ENVIRONMENTS, [sandbox, agent])
     assert [r.runtime_name for r in offer.agent_runtimes] == ["runtime-9"]
     assert launch.find_running(offer, "test_runtime-1") is sandbox
+
+
+def test_the_picker_leads_each_spec_with_its_emoji_and_says_each_variable_once(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    from types import SimpleNamespace
+
+    from agent_runtimes.chat import cli
+    from agent_runtimes.specs import agents
+
+    def server(server_id: str, *names: str) -> Any:
+        return SimpleNamespace(id=server_id, required_env_vars=list(names))
+
+    accountant = SimpleNamespace(
+        id="accountant",
+        description="Books.",
+        enabled=True,
+        emoji="🧾",
+        model="",
+        mcp_servers=[
+            server("odoo", "DATALAYER_API_KEY:0.0.1"),
+            server("mail", "DATALAYER_API_KEY", "SMTP_HOST"),
+        ],
+        optional=SimpleNamespace(mcp_servers=["mail"]),
+    )
+    plain = SimpleNamespace(
+        id="plain",
+        description="",
+        enabled=True,
+        emoji="",
+        model="",
+        mcp_servers=[],
+        optional=None,
+    )
+    monkeypatch.setattr(agents, "list_agentspecs", lambda: [accountant, plain])
+    monkeypatch.setenv("AGENT_AGENTSPEC_CONTEXT_IDS", "accountant,plain")
+    monkeypatch.setenv("NO_COLOR", "1")
+    # The question and the Enter that answers it, as a terminal shows them.
+    monkeypatch.setattr("builtins.input", lambda prompt="": print(prompt) or "")
+    assert cli._pick_agentspec_interactive(cloud=True) == "accountant"
+    out = capsys.readouterr().out
+    # The house word, first, with nothing blank before it (the welcome
+    # ends with its own blank line), and never two blank lines in a row.
+    assert out.startswith(f"{cli.GREEN_LIGHT}Agent specs:")
+    assert "\n\n\n" not in out
+    assert "🧾" in out and "●" in out  # plain has no emoji: the dot
+    # Required by one server, optional for another: said once, required.
+    assert out.count("DATALAYER_API_KEY") == 1
+    assert "DATALAYER_API_KEY (optional)" not in out
+    assert "SMTP_HOST (optional)" in out
+    assert cli.spec_env_vars(accountant) == (["DATALAYER_API_KEY"], ["SMTP_HOST"])
+
+
+def test_a_person_behind_the_start_s_pulse_is_still_asked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import io
+    import sys
+
+    from rich.console import Console
+    from rich.file_proxy import FileProxy
+
+    class Terminal(io.StringIO):
+        def isatty(self) -> bool:
+            return True
+
+    terminal = Terminal()
+    monkeypatch.setattr(sys, "stdin", terminal)
+    # A rich Live (the start's pulse) puts a FileProxy in sys.stdout, which
+    # says it is no terminal: the file it proxies is asked.
+    monkeypatch.setattr(sys, "stdout", FileProxy(Console(file=terminal), terminal))
+    assert launch.interactive()

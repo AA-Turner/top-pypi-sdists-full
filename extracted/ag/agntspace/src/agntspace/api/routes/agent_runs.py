@@ -99,14 +99,27 @@ async def ci_state(request: Request) -> dict:
     # A runner read that failed explains itself (Rule 26): why, and what to do.
     from agntspace.automation.remediation import annotate_remediation
 
+    catalog = getattr(request.app.state, "remediation_catalog", None)
     annotate_remediation(
         snap.get("local_unread") or [],
-        getattr(request.app.state, "remediation_catalog", None),
+        catalog,
         signal_keys=("reason",),
         error_keys=("error",),
     )
     control = getattr(request.app.state, "ci_control", None)
     snap["paused"] = await control.paused() if control is not None else []
+    # So does a GitHub read that failed (2026-12-05): the page showed only the raw
+    # message, once per read, with nothing the user could do. Copies, because the
+    # snapshot's repository states are the poller's own and keep no explanation.
+    repos = []
+    for st in snap.get("repos") or []:
+        errors = {
+            part: {**e, "reason": f"ci_github:{e.get('code') or 'github_error'}"}
+            for part, e in (st.get("errors") or {}).items()
+        }
+        annotate_remediation(list(errors.values()), catalog, signal_keys=("reason",), error_keys=("message",))
+        repos.append({**st, "errors": errors})
+    snap["repos"] = repos
     return snap
 
 

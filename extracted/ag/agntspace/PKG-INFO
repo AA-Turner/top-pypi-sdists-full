@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: agntspace
-Version: 1.291.0
+Version: 1.293.0
 Summary: Personal AI agent that runs your life alongside you
 License: Proprietary
 Classifier: License :: Other/Proprietary License
@@ -364,7 +364,7 @@ Sign up at **agntspace.com** and start talking to your agent in the browser. Sam
 
 ### Option B: Desktop App (no terminal)
 
-Download for [Windows](.) | [macOS](.) | [Linux](.) — double-click, visual setup wizard, runs in system tray.
+Download the installer from [downloads.agntspace.com/desktop](https://downloads.agntspace.com/desktop/) (Windows: [AgntSpace-Setup.exe](https://downloads.agntspace.com/desktop/AgntSpace-Setup.exe); macOS: [Apple silicon](https://downloads.agntspace.com/desktop/AgntSpace-arm64.dmg), [Intel](https://downloads.agntspace.com/desktop/AgntSpace-x64.dmg); Linux: [AppImage](https://downloads.agntspace.com/desktop/AgntSpace.AppImage)). Sign in with your agntspace.com account in the browser when the app asks, choose a vault folder, and the app runs in the system tray. The desktop app needs an agntspace.com account; the command-line install below does not.
 
 ### Option C: One-Line Install
 
@@ -509,7 +509,7 @@ Identity, memory, tasks, trust, goals, skills, subagent definitions — all mark
 | Embeddings | FastEmbed (local, never cloud) |
 | Knowledge | Markdown vault (YAML frontmatter + wiki-links) |
 | LLM | Anthropic / OpenAI **or** Ollama (local) |
-| Desktop | Tauri (thin wrapper, system tray) |
+| Desktop | Electron (thin shell around the server, system tray, agntspace.com sign-in) |
 
 ## Project Structure
 
@@ -534,7 +534,7 @@ agntspace/
 │       ├── automation/        Heartbeat, scheduler
 │       └── security/          Sanitizer, contract enforcement
 ├── ui/                        React frontend
-├── desktop/                   Tauri desktop app
+├── desktop/                   Electron desktop app
 ├── packages/plugin-sdk/       Python plugin SDK
 ├── defaults/                  Template vault + skills (copied on first run)
 ├── tests/                     Unit + integration + E2E

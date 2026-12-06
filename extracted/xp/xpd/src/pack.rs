@@ -68,7 +68,6 @@ struct RuleSource {
     document_offsets: &'static [usize],
     doc_tokens: &'static [&'static [&'static [&'static str]]],
     public_id: &'static str,
-    has_error: bool,
     path: &'static str,
     yaml: &'static str,
 }
@@ -78,7 +77,6 @@ struct RuleSource {
 pub(crate) struct RuleCandidate<'a> {
     pub(crate) module: &'a str,
     pub(crate) public_id: &'a str,
-    pub(crate) has_error: bool,
 }
 
 /// Embedded rule predicate scoped to one workflow for narrowed, lazy pack compilation.
@@ -93,122 +91,11 @@ impl WorkflowRuleSelection<'_> {
         (self.matches_source)(RuleCandidate {
             module,
             public_id: rule.public_id,
-            has_error: rule.has_error,
         })
     }
 
     fn selects_compiled(&self, rule: &Rule) -> bool {
         (self.matches_compiled)(rule)
-    }
-}
-
-/// Which embedded rules an enhancement track can emit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum TrackRuleSet {
-    Harden,
-    Discover,
-    Untangle,
-    Optimize,
-}
-
-impl TrackRuleSet {
-    pub(crate) const fn workflow(self) -> crate::ledger::WorkflowId {
-        match self {
-            Self::Harden => crate::ledger::WorkflowId::Harden,
-            Self::Discover => crate::ledger::WorkflowId::Discover,
-            Self::Untangle => crate::ledger::WorkflowId::Untangle,
-            Self::Optimize => crate::ledger::WorkflowId::Optimize,
-        }
-    }
-}
-
-/// Python-pack rules that `xpd enhance harden` maps to reliability kinds regardless of severity.
-pub(crate) const HARDEN_EXTRA_RULES: &[&str] = &[
-    "dual-key-fallback",
-    "fallback-on-exception",
-    "test-skip",
-    "test-sleep",
-    "test-rerun",
-    "test-suppressed-health-check",
-    "mock-import",
-];
-
-/// Python-pack rules excluded from `xpd enhance harden` even when severity is error.
-pub(crate) const HARDEN_EXCLUDED_RULES: &[&str] = &[
-    "import-fallback",
-    "pass-through-function",
-    "vague-module-name",
-    "symbol-alias",
-    "getattr-shim",
-    "parameter-alias",
-    "defensive-type-coercion",
-    "import-alias",
-    "wildcard-import",
-    "hasattr-probe",
-];
-
-/// Python-pack rules that `xpd enhance discover` maps to searchability kinds.
-pub(crate) const DISCOVER_RULES: &[&str] = &[
-    "generic-verb-name",
-    "vague-module-name",
-    "module-private-name",
-    "import-alias",
-    "wildcard-import",
-    "interpolated-key",
-    "hasattr-probe",
-    "error-message-prefix",
-    "deprecated-without-decorator",
-    "id-without-newtype",
-];
-
-/// Python-pack rules that `xpd enhance untangle` maps to structural kinds.
-pub(crate) const UNTANGLE_RULES: &[&str] = &["parameter-alias"];
-
-impl TrackRuleSet {
-    fn matches_source_candidate(self, candidate: RuleCandidate<'_>) -> bool {
-        match self {
-            Self::Harden => {
-                if candidate.module == "python" {
-                    if HARDEN_EXCLUDED_RULES.contains(&candidate.public_id) {
-                        return false;
-                    }
-                    if HARDEN_EXTRA_RULES.contains(&candidate.public_id) {
-                        return true;
-                    }
-                }
-                candidate.has_error
-            }
-            Self::Discover => {
-                candidate.module == "python" && DISCOVER_RULES.contains(&candidate.public_id)
-            }
-            Self::Untangle => {
-                candidate.module == "python" && UNTANGLE_RULES.contains(&candidate.public_id)
-            }
-            Self::Optimize => crate::optimize::PERFORMANCE_RULES.iter().any(|qualified| {
-                qualified
-                    .split_once('/')
-                    .is_some_and(|(pkg, id)| pkg == candidate.module && id == candidate.public_id)
-            }),
-        }
-    }
-
-    fn matches_compiled(self, rule: &Rule) -> bool {
-        match self {
-            Self::Harden => {
-                let package = rule.id.package();
-                let name = rule.id.name();
-                if package == "python" {
-                    if HARDEN_EXCLUDED_RULES.contains(&name) {
-                        return false;
-                    }
-                    if HARDEN_EXTRA_RULES.contains(&name) {
-                        return true;
-                    }
-                }
-                rule.config.severity == Severity::Error
-            }
-            Self::Discover | Self::Untangle | Self::Optimize => true,
-        }
     }
 }
 
@@ -321,6 +208,8 @@ pub(crate) struct PackageCheckSource {
     id: String,
     package: String,
     #[serde(default)]
+    dep_group: Option<String>,
+    #[serde(default)]
     only_with: Vec<String>,
     only_where: Option<SerializableRule>,
     message: String,
@@ -342,6 +231,8 @@ pub(crate) struct PackageCheck {
     pub(crate) id: String,
     /// Distribution name, such as `pandas-stubs`.
     pub(crate) package: String,
+    /// Optional target dependency group in `pyproject.toml` (defaults to `"dependencies"`).
+    pub(crate) dep_group: Option<String>,
     pub(crate) when: PackageCheckCondition,
     /// May name `{count}` and `{first}` when the check has `onlyWhere`.
     pub(crate) message: String,
@@ -351,11 +242,17 @@ pub(crate) struct PackageCheck {
 const PACKAGE_CHECK_PLACEHOLDERS: [&str; 2] = ["{count}", "{first}"];
 
 impl PackageCheck {
+    /// Target section in `pyproject.toml` (`"dependencies"` or `"dev"`).
+    pub(crate) fn target_dep_group(&self) -> &str {
+        self.dep_group.as_deref().unwrap_or("dependencies")
+    }
+
     /// Reads `onlyWhere` against the pack's utility rules in `globals`.
     pub(crate) fn new(source: PackageCheckSource, globals: &GlobalRules) -> Result<Self> {
         let PackageCheckSource {
             id,
             package,
+            dep_group,
             only_with,
             only_where,
             message,
@@ -374,6 +271,7 @@ impl PackageCheck {
         Ok(Self {
             id,
             package,
+            dep_group,
             when: PackageCheckCondition {
                 only_with,
                 only_where,
@@ -897,7 +795,9 @@ pub(crate) fn reload_check_packs_for_corpus(
         .enumerate()
         .filter(|(_, pack)| selected.is_none_or(|modules| modules.contains(pack.module)))
         .filter_map(|(index, pack)| {
-            if pack.every_file || needed.contains(pack.module) {
+            let explicit_workflow = matches!(pack.module, "feature-engineering" | "time-series")
+                && selected.is_some_and(|modules| modules.contains(pack.module));
+            if pack.every_file || needed.contains(pack.module) || explicit_workflow {
                 if let (Some(prev), Some(before), Some(after)) = (
                     existing_by_module.get(pack.module),
                     before_tokens,
@@ -1067,11 +967,16 @@ impl Pack {
         }
     }
 
+    /// Whether this pack came from a project's local rule config rather than embedded rules.
+    pub(crate) fn is_local(&self) -> bool {
+        self.root.is_some()
+    }
+
     /// Whether the pack has a rule for files of `language`.
     fn has_rules_for(&self, language: SupportLang) -> bool {
         self.rules
             .iter()
-            .any(|rule| rule.config.language == language)
+            .any(|rule| rule.rust_analyzer || rule.config.language == language)
     }
 
     /// Whether the pack's rules can run on `src` before parsing. An `alsoOn` rule can match
@@ -1218,10 +1123,6 @@ pub(crate) fn category_policies() -> Result<BTreeMap<String, Policy>> {
             }
         }
     }
-    let manimgx: Policy =
-        ast_grep_config::from_str(include_str!("../indexes/specialized/manimgx.yml"))?;
-    manimgx.validate("manimgx")?;
-    policies.insert("manimgx".to_owned(), manimgx);
     Ok(policies)
 }
 
@@ -1281,21 +1182,6 @@ pub(crate) fn workflow_packs(
         .map(|&index| compile_cached_workflow_source(selection, index))
         .collect::<Result<_>>()?;
     Ok(packs.into_iter().flatten().collect())
-}
-
-/// Embedded packs narrowed to the rules of `track` and optionally to modules referenced in `needed`.
-pub(crate) fn track_packs(
-    track: TrackRuleSet,
-    needed: Option<&HashSet<&str>>,
-) -> Result<Vec<Arc<Pack>>> {
-    let matches_source = |candidate: RuleCandidate<'_>| track.matches_source_candidate(candidate);
-    let matches_compiled = |rule: &Rule| track.matches_compiled(rule);
-    let selection = WorkflowRuleSelection {
-        workflow: track.workflow(),
-        matches_source: &matches_source,
-        matches_compiled: &matches_compiled,
-    };
-    workflow_packs(&selection, needed)
 }
 
 fn compile_cached_source(index: usize) -> Result<Arc<Pack>> {
@@ -1451,4 +1337,190 @@ fn pattern_names(value: &serde_json::Value, names: &mut BTreeSet<String>) {
         }
         _ => {}
     }
+}
+
+/// Admission facts for one compiled embedded YAML rule document.
+#[derive(Debug, Clone)]
+pub struct EmbeddedRuleDocFact {
+    pub doc_id: String,
+    pub rule_path: String,
+    pub rule_id: String,
+    pub pack_module: String,
+    pub is_error: bool,
+    pub has_unindexed_ast_root: bool,
+    pub has_empty_or_generic_tokens: bool,
+}
+
+/// Compiles every embedded rule document and extracts admission facts keyed by `<path>#<index>`.
+///
+/// # Errors
+///
+/// Returns an error if any embedded rule or utility YAML fails to compile.
+pub fn embedded_rule_doc_facts() -> Result<Vec<EmbeddedRuleDocFact>> {
+    use ast_grep_core::Matcher as _;
+
+    let mut facts = Vec::new();
+    for source in SOURCES {
+        let globals = global_utils(
+            source
+                .utils
+                .iter()
+                .map(|file| (Path::new(file.path), file.yaml)),
+        )?;
+        for file in source.rules {
+            let path = Path::new(file.path);
+            let configs = ast_grep_config::from_yaml_string::<SupportLang>(file.yaml, &globals)
+                .with_context(|| format!("compiling {}", file.path))?;
+            let count = configs.len();
+            for (index, mut config) in configs.into_iter().enumerate() {
+                config.id = RuleId::document_name(&config.id, path, index, count)?;
+                if config.severity == Severity::Off {
+                    continue;
+                }
+                let mut rule = Rule::new(
+                    config,
+                    Origin::Embedded,
+                    Some(source.module),
+                    path.to_path_buf(),
+                    index + 1,
+                )
+                .with_context(|| format!("rule {}#{index}", file.path))?;
+                if let Some(&tokens) = file.doc_tokens.get(index) {
+                    rule.required_tokens = tokens;
+                }
+                let has_empty_or_generic_tokens = rule.required_tokens.is_empty()
+                    || rule.required_tokens.iter().all(|group| {
+                        group
+                            .iter()
+                            .all(|token| crate::pack_prefilter::is_generic_token(token))
+                    });
+                facts.push(EmbeddedRuleDocFact {
+                    doc_id: format!("{}#{index}", file.path),
+                    rule_path: file.path.to_owned(),
+                    rule_id: format!("{}/{}", rule.id.package(), rule.id.name()),
+                    pack_module: source.module.to_owned(),
+                    is_error: rule.config.severity == Severity::Error,
+                    has_unindexed_ast_root: rule.config.matcher.potential_kinds().is_none(),
+                    has_empty_or_generic_tokens,
+                });
+            }
+        }
+    }
+    Ok(facts)
+}
+
+/// Scans `source` at virtual `path` against the compiled `python` pack and returns sorted unique
+/// `python/<slug>` rule IDs that emit a diagnostic on `target_line` (1-indexed).
+///
+/// # Errors
+///
+/// Returns an error if the embedded `python` pack fails to load.
+pub fn python_pack_matches_on_line(
+    path: &str,
+    source: &str,
+    target_line: usize,
+) -> Result<Vec<String>> {
+    let filters = crate::catalog::Filters {
+        rules: vec!["python".to_owned()],
+        severity: None,
+    };
+    let catalog = crate::catalog::Catalog::load_filtered(
+        None,
+        None,
+        crate::style::Style::Default,
+        crate::catalog::LocalRuleLanguages::All,
+        &filters,
+    )?;
+    let cache = crate::scan::ScanCache::new(&catalog);
+    let file = File {
+        path: Path::new(path),
+        disk: None,
+    };
+    let linted = cache.report(file, source, &crate::settings::Settings::default());
+    let mut matched = BTreeSet::new();
+    for found in linted.found {
+        if found
+            .raw_issue()
+            .position
+            .is_some_and(|pos| pos.line == target_line)
+        {
+            matched.insert(format!("{}/{}", found.id().package(), found.id().name()));
+        }
+    }
+    Ok(matched.into_iter().collect())
+}
+
+fn imported_python_modules(root: &Root) -> Vec<String> {
+    let mut modules = Vec::new();
+    for node in root.root().dfs() {
+        match &*node.kind() {
+            "import_statement" => {
+                for child in node.field_children("name") {
+                    match &*child.kind() {
+                        "dotted_name" => modules.push(child.text().into_owned()),
+                        "aliased_import" => {
+                            if let Some(name) = child.field("name") {
+                                modules.push(name.text().into_owned());
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            "import_from_statement" => {
+                if let Some(module) = node.field("module_name")
+                    && module.kind() == "dotted_name"
+                {
+                    modules.push(module.text().into_owned());
+                }
+            }
+            _ => {}
+        }
+    }
+    modules
+}
+
+/// Scans `sample_path` against `pack_module` and returns `(pack_eligible, matching_diagnostics)`
+/// for `rule_id` (`<pack>/<slug>`).
+///
+/// # Errors
+///
+/// Returns an error if `sample_path` cannot be read or `pack_module` fails to compile.
+pub fn scan_sample_for_rule(
+    pack_module: &str,
+    rule_id: &str,
+    sample_path: &Path,
+) -> Result<(bool, usize)> {
+    let src = fs::read_to_string(sample_path)
+        .with_context(|| format!("cannot read negative sample {}", sample_path.display()))?;
+    let pack = embedded_pack(pack_module)?;
+    let root = crate::syntax::parse_as(&src, SupportLang::Python);
+    let imported = imported_python_modules(&root);
+    let eligible = pack.applies(&root, &src, SupportLang::Python, &imported);
+    if !eligible {
+        return Ok((false, 0));
+    }
+    let filters = crate::catalog::Filters {
+        rules: vec![rule_id.to_owned()],
+        severity: None,
+    };
+    let catalog = crate::catalog::Catalog::load_filtered(
+        None,
+        None,
+        crate::style::Style::Default,
+        crate::catalog::LocalRuleLanguages::All,
+        &filters,
+    )?;
+    let cache = crate::scan::ScanCache::new(&catalog);
+    let linted = cache.report(
+        File::on_disk(sample_path),
+        &src,
+        &crate::settings::Settings::default(),
+    );
+    let count = linted
+        .found
+        .iter()
+        .filter(|found| format!("{}/{}", found.id().package(), found.id().name()) == rule_id)
+        .count();
+    Ok((true, count))
 }

@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 from uuid import UUID
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
+
+if TYPE_CHECKING:
+    from ..models.order_line_hold import OrderLineHold
+
 
 T = TypeVar("T", bound="PartnerHostingOrderLine")
 
@@ -14,6 +18,11 @@ T = TypeVar("T", bound="PartnerHostingOrderLine")
 class PartnerHostingOrderLine:
     """
     Attributes:
+        line_id (UUID): The order line's id: `held_line_ids` on `order.partially_fulfilled` names it, and
+            `notePartnerCustomerNotified` takes it once you have told your customer about its hold. Since
+            `hosting_orders.version` 8.
+        hold (None | OrderLineHold): Why the line is held (paid, not delivered yet, and being worked on by our staff),
+            or `null` when it is not. Since `hosting_orders.version` 8.
         kind (str): `hosting_plan` or `extra` (an add-on).
         code (str): The plan code or the add-on code.
         description (str):
@@ -29,6 +38,8 @@ class PartnerHostingOrderLine:
             `hosting_orders.version` 4.
     """
 
+    line_id: UUID
+    hold: None | OrderLineHold
     kind: str
     code: str
     description: str
@@ -41,6 +52,16 @@ class PartnerHostingOrderLine:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.order_line_hold import OrderLineHold  # noqa: PLC0415
+
+        line_id = str(self.line_id)
+
+        hold: dict[str, Any] | None
+        if isinstance(self.hold, OrderLineHold):
+            hold = self.hold.to_dict()
+        else:
+            hold = self.hold
+
         kind = self.kind
 
         code = self.code
@@ -68,6 +89,8 @@ class PartnerHostingOrderLine:
         field_dict.update(self.additional_properties)
         field_dict.update(
             {
+                "line_id": line_id,
+                "hold": hold,
                 "kind": kind,
                 "code": code,
                 "description": description,
@@ -84,7 +107,26 @@ class PartnerHostingOrderLine:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.order_line_hold import OrderLineHold  # noqa: PLC0415
+
         d = dict(src_dict)
+        line_id = UUID(d.pop("line_id"))
+
+        def _parse_hold(data: object) -> None | OrderLineHold:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                hold_type_0 = OrderLineHold.from_dict(data)
+
+                return hold_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | OrderLineHold, data)
+
+        hold = _parse_hold(d.pop("hold"))
+
         kind = d.pop("kind")
 
         code = d.pop("code")
@@ -122,6 +164,8 @@ class PartnerHostingOrderLine:
         purchase_status = _parse_purchase_status(d.pop("purchase_status"))
 
         partner_hosting_order_line = cls(
+            line_id=line_id,
+            hold=hold,
             kind=kind,
             code=code,
             description=description,

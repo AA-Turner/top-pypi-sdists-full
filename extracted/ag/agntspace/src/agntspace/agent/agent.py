@@ -2462,7 +2462,7 @@ class Agent:
         # save is still observable as "no assistant message persisted".
         _assistant_save_tracker = [False]
 
-        async def _save_assistant_msg(text: str) -> None:
+        async def _save_assistant_msg(text: str, *, model: str | None = None) -> None:
             # Fix 7 hardening (2026-04-19): the original implementation
             # awaited add_message directly. When the caller (WebSocket
             # handler / non-stream HTTP route) gets cancelled mid-await
@@ -2476,9 +2476,13 @@ class Agent:
             # the finally block doesn't double-write a sentinel on top.
             _assistant_save_tracker[0] = True
             try:
-                await asyncio.shield(
-                    self._memory.add_message(conversation_id, "assistant", text),
-                )
+                if model and hasattr(self._memory, "upsert_assistant_message"):
+                    persist = self._memory.upsert_assistant_message(
+                        conversation_id, text, streaming=False, model=model,
+                    )
+                else:
+                    persist = self._memory.add_message(conversation_id, "assistant", text)
+                await asyncio.shield(persist)
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -2566,7 +2570,16 @@ class Agent:
                     **_mkw,
                 )
                 final_text = _sanitize_assistant_text(summary_response.content)
-                await _save_assistant_msg(final_text)
+                resolved_model = getattr(summary_response, "model", None) or chat_model
+                await _save_assistant_msg(final_text, model=resolved_model)
+                await self._record_cost(
+                    summary_response.input_tokens, summary_response.output_tokens,
+                    conversation_id, "chat", model=resolved_model,
+                    cache_read_tokens=summary_response.cache_read_tokens,
+                    cache_write_tokens=summary_response.cache_write_tokens,
+                    provider_cost=summary_response.provider_cost,
+                    attribution=getattr(summary_response, "attribution", None),
+                )
                 return final_text
 
         # Recall short-circuit (local mode, 2026-06-24): when retrieval already
@@ -2589,7 +2602,16 @@ class Agent:
             if _recall_text.strip():
                 self._log_activity("recall", "answered", "answered from injected memories (local)",
                                    {"chars": len(_recall_text)}, importance="low")
-                await _save_assistant_msg(_recall_text)
+                resolved_model = getattr(_recall_resp, "model", None) or chat_model
+                await _save_assistant_msg(_recall_text, model=resolved_model)
+                await self._record_cost(
+                    _recall_resp.input_tokens, _recall_resp.output_tokens,
+                    conversation_id, "chat", model=resolved_model,
+                    cache_read_tokens=_recall_resp.cache_read_tokens,
+                    cache_write_tokens=_recall_resp.cache_write_tokens,
+                    provider_cost=_recall_resp.provider_cost,
+                    attribution=getattr(_recall_resp, "attribution", None),
+                )
                 return _recall_text
 
         # Use tool-enabled completion if we have tools
@@ -2795,14 +2817,15 @@ class Agent:
                             final_text = _rescued
                     final_text = _sanitize_assistant_text(final_text)
                     final_text = await self._apply_reply_hook(final_text, conversation_id)
-                    await _save_assistant_msg(final_text)
+                    resolved_model = getattr(response, "model", None) or chat_model
+                    await _save_assistant_msg(final_text, model=resolved_model)
                     await self._extract_entities(final_text, is_user=False)
                     log.info("Chat (tools): %d in, %d out tokens", response.input_tokens, response.output_tokens)
                     await self._record_cost(
                         response.input_tokens, response.output_tokens, conversation_id, "chat",
                         cache_read_tokens=response.cache_read_tokens, cache_write_tokens=response.cache_write_tokens,
                         provider_cost=response.provider_cost,
-                        model=chat_model,
+                        model=resolved_model,
                         attribution=getattr(response, "attribution", None),
                     )
                     await self._record_pulse("chat", f"Response: {final_text[:80]}")
@@ -2906,7 +2929,16 @@ class Agent:
             raise  # surface to caller with clear reason
         clean = _sanitize_assistant_text(response.content)
         clean = await self._apply_reply_hook(clean, conversation_id)
-        await _save_assistant_msg(clean)
+        resolved_model = getattr(response, "model", None) or chat_model
+        await _save_assistant_msg(clean, model=resolved_model)
+        await self._record_cost(
+            response.input_tokens, response.output_tokens, conversation_id, "chat",
+            model=resolved_model,
+            cache_read_tokens=response.cache_read_tokens,
+            cache_write_tokens=response.cache_write_tokens,
+            provider_cost=response.provider_cost,
+            attribution=getattr(response, "attribution", None),
+        )
         await self._record_pulse("chat", f"Response: {clean[:80]}")
         self._fire_prediction_hook(_user_message_for_prediction, clean)
         return clean

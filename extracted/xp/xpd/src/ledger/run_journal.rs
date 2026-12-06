@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use super::LedgerKind;
 use super::chart_evidence::ChartEvidence;
 use super::feature_evidence::FeatureEvidence;
-use super::gate_judge::approval_reason;
+use super::gate_judge::{TimingVerdict, approval_reason};
 use super::model_evidence::ModelEvidence;
 use super::orchestration::{FixOutcome, MAX_GATE_ATTEMPTS};
 use super::workflow_registry::{BlockingPolicy, WorkflowId};
@@ -26,14 +26,18 @@ pub(super) struct JournalCheck {
 }
 
 /// Measured wall-clock duration of one benchmark point, in milliseconds.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub(super) struct Timing {
-    pub(super) median_ms: f64,
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Timing {
+    pub(crate) median_ms: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) p95_ms: Option<f64>,
-    pub(super) min_ms: f64,
-    pub(super) max_ms: f64,
-    pub(super) runs: usize,
+    pub(crate) p95_ms: Option<f64>,
+    pub(crate) min_ms: f64,
+    pub(crate) max_ms: f64,
+    pub(crate) runs: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) samples_ms: Option<Vec<f64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) unit: Option<String>,
 }
 
 /// The timing of a benchmark at one commit: its total, and for an `--adapter` the timing of
@@ -41,11 +45,11 @@ pub(super) struct Timing {
 /// hide a speedup or a regression in a small one. A journal written before workloads were
 /// recorded reads as a total with no workloads.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(super) struct BenchTiming {
+pub(crate) struct BenchTiming {
     #[serde(flatten)]
-    pub(super) total: Timing,
+    pub(crate) total: Timing,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub(super) workloads: BTreeMap<String, Timing>,
+    pub(crate) workloads: BTreeMap<String, Timing>,
 }
 
 /// How a recorded ledger run measures benchmark timings.
@@ -162,6 +166,9 @@ pub(super) struct PlannedFix {
     /// Why each failed gate did not keep the fix.
     #[serde(default)]
     pub(super) attempts: Vec<String>,
+    /// Structured timing verdicts recorded by gates on this fix.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) timing_verdicts: Vec<TimingVerdict>,
     #[serde(default, flatten, skip_serializing_if = "Option::is_none")]
     pub(super) outcome: Option<FixOutcome>,
 }
@@ -274,15 +281,16 @@ impl RunJournal {
                 return NextStage {
                     stage: "plan",
                     text: format!(
-                        "Read the ledger with `xpd {cli} --format json` and judge each finding \
-                         against the code. Advice is a finding of a kind that is not proven, so \
-                         leave one that is wrong or right as it is alone: it needs no reason. \
+                        "Read the ledger with `xpd {cli} --limit 0 --format json` and judge each \
+                         finding against the code. Advice is a finding of a kind that is not \
+                         proven: fix one that is right, and leave one that is wrong for this code. \
                          Group the findings worth fixing that have one cause under one fix. \
                          Write the plan as JSON, {{\"fixes\": [{{\"id\": \"short-name\", \
                          \"title\": \"...\", \"findings\": [\"<id>\"], \
                          \"changes_interface\": false}}]}}, with the fixes in the order to make \
-                         them, and run `xpd {cli} plan <file>`. When no finding is worth a fix, \
-                         run `xpd {cli} finish`."
+                         them, and run `xpd {cli} plan <file>`. When every finding is fixed or \
+                         wrong for this code, run `xpd {cli} finish`, then \
+                         `xpd audit <paths> --strict-clean` for the next command."
                     ),
                 };
             }
@@ -393,9 +401,20 @@ impl RunJournal {
             let _ = writeln!(text, "  check: {} ({state})", check.command);
         }
         if let Some(bench) = &self.bench {
+            let sample_note = if bench.baseline.total.samples_ms.is_none()
+                && bench
+                    .baseline
+                    .workloads
+                    .values()
+                    .all(|t| t.samples_ms.is_none())
+            {
+                ", raw samples unavailable"
+            } else {
+                ""
+            };
             let _ = writeln!(
                 text,
-                "  bench: {} ({:.2} ms -> {:.2} ms, {} runs)",
+                "  bench: {} ({:.2} ms -> {:.2} ms, {} runs{sample_note})",
                 bench.command,
                 bench.baseline.total.median_ms,
                 bench.current.total.median_ms,
@@ -408,33 +427,7 @@ impl RunJournal {
         for (round, fixes) in self.rounds.iter().enumerate() {
             let _ = writeln!(text, "  round {}", round + 1);
             for fix in fixes {
-                let state = match &fix.outcome {
-                    Some(FixOutcome::Kept {
-                        fixed,
-                        added,
-                        lines_before,
-                        lines_after,
-                        timing_before,
-                        timing_after,
-                        ..
-                    }) => {
-                        let line_delta = format_line_delta(*lines_before, *lines_after);
-                        let bench_delta = match (timing_before, timing_after) {
-                            (Some(before), Some(after)) => {
-                                format!(", {}", format_speedup(before, after))
-                            }
-                            _ => String::new(),
-                        };
-                        format!(
-                            "kept, {} fixed, {} added{line_delta}{bench_delta}",
-                            fixed.len(),
-                            added.len()
-                        )
-                    }
-                    Some(FixOutcome::Dropped { reason }) => format!("dropped: {reason}"),
-                    None => format!("open, {} failed gates", fix.attempts.len()),
-                };
-                let _ = writeln!(text, "    {}  {}  ({state})", fix.id, fix.title);
+                write_fix_summary(&mut text, fix);
             }
         }
         let _ = writeln!(
@@ -465,6 +458,48 @@ impl RunJournal {
     }
 }
 
+fn write_fix_summary(text: &mut String, fix: &PlannedFix) {
+    let state = match &fix.outcome {
+        Some(FixOutcome::Kept {
+            fixed,
+            added,
+            lines_before,
+            lines_after,
+            timing_before,
+            timing_after,
+            ..
+        }) => {
+            let line_delta = format_line_delta(*lines_before, *lines_after);
+            let bench_delta = match (timing_before, timing_after) {
+                (Some(before), Some(after)) => format!(", {}", format_speedup(before, after)),
+                _ => String::new(),
+            };
+            format!(
+                "kept, {} fixed, {} added{line_delta}{bench_delta}",
+                fixed.len(),
+                added.len()
+            )
+        }
+        Some(FixOutcome::Dropped { reason }) => format!("dropped: {reason}"),
+        None => format!("open, {} failed gates", fix.attempts.len()),
+    };
+    let _ = writeln!(text, "    {}  {}  ({state})", fix.id, fix.title);
+    if let Some(last) = fix.timing_verdicts.last() {
+        let _ = writeln!(
+            text,
+            "      timing verdict: {} on {} (before {:.2}-{:.2} ms, after {:.2}-{:.2} ms, spread {:.2}->{:.2} ms)",
+            last.verdict,
+            last.workload,
+            last.before_range_ms[0],
+            last.before_range_ms[1],
+            last.after_range_ms[0],
+            last.after_range_ms[1],
+            last.before_spread_ms,
+            last.after_spread_ms
+        );
+    }
+}
+
 /// Formats a line count change when the two counts differ.
 pub(super) fn format_line_delta(before: usize, after: usize) -> String {
     if before == 0 && after == 0 || before == after {
@@ -484,18 +519,18 @@ pub(super) fn format_speedup(before: &BenchTiming, after: &BenchTiming) -> Strin
         let shown: Vec<String> = (before.workloads.iter())
             .filter_map(|(name, b)| {
                 let a = after.workloads.get(name)?;
-                Some(format!("{name} {}", format_median_speedup(*b, *a)))
+                Some(format!("{name} {}", format_median_speedup(b, a)))
             })
             .collect();
         if !shown.is_empty() {
             return shown.join(", ");
         }
     }
-    format_median_speedup(before.total, after.total)
+    format_median_speedup(&before.total, &after.total)
 }
 
 /// Formats a comparison between two median timings.
-fn format_median_speedup(before: Timing, after: Timing) -> String {
+fn format_median_speedup(before: &Timing, after: &Timing) -> String {
     if before.median_ms > 0.0 && after.median_ms > 0.0 {
         let ratio = before.median_ms / after.median_ms;
         format!(

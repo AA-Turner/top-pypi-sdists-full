@@ -9,7 +9,10 @@ if airflow.__version__.startswith("1."):
     pytest.skip("Not supported on Airflow 1. DbtOperator is supported on Airflow >= 2.", allow_module_level=True)
 
 from airflow.exceptions import AirflowException
-from airflow.utils.context import Context
+try:
+    from airflow.sdk import Context  # Airflow 3.0+
+except ImportError:
+    from airflow.utils.context import Context  # Airflow 2
 
 from airflow_mcd.operators.dbt import DbtOperator
 

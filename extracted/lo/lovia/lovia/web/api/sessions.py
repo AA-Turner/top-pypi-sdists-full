@@ -6,6 +6,8 @@ import asyncio
 import base64
 import binascii
 import json
+import logging
+import re
 import time
 from typing import Any, cast
 from weakref import WeakValueDictionary
@@ -21,9 +23,16 @@ except ImportError as exc:  # pragma: no cover - depends on optional env
 from ...checkpointer import RunSnapshot
 from ...parts import ImagePart
 from ...plugins import todos_from_entries
-from ...transcript import InputEntry, ToolResultEntry, entries_to_messages
+from ...plugins.subagents import leg_started
+from ...transcript import (
+    InputEntry,
+    ToolResultEntry,
+    TranscriptEntry,
+    entries_to_messages,
+    entry_from_dict,
+)
 from ...types import JsonObject
-from ..errors import WebError
+from ..errors import WebError, task_chat_read_only
 from ..followups import FollowupRequest
 from ..sse import (
     SessionCreatedData,
@@ -43,6 +52,7 @@ from ..schemas import (
     RewindResponse,
     RunInfo,
     WaitsOn,
+    RunErrorOut,
     RunRecordInfo,
     SessionDetail,
     SessionOrigin,
@@ -52,9 +62,11 @@ from ..schemas import (
     TodosResponse,
 )
 from ...runtime.loop import pending_tool_calls
+from ..subagents import stop_rewound
 from ..supervisor import RunController, agent_grant_context
 from ..titles import provisional_title
-from ..waiting import RESUMABLE, find_waiting, interrupted_by
+from ..store import ChatStore
+from ..waiting import KEPT_ORIGINS, RESUMABLE, find_waiting, interrupted_by
 from ..workspaces import ChatBinding
 from .deps import RouterDeps
 from .routing import GuardedRoute
@@ -65,6 +77,7 @@ from .serialization import (
     message_to_json_dict,
     origin_kind,
     tool_result_flags,
+    run_error,
     run_record,
     segments_runs,
     segments_to_out,
@@ -74,6 +87,8 @@ from .serialization import (
     user_turn_refs,
     view_messages,
 )
+
+log = logging.getLogger(__name__)
 
 
 def _waits_on(waiting_for: JsonObject | None) -> WaitsOn | None:
@@ -105,6 +120,63 @@ def _in_flight(snapshot: RunSnapshot) -> Run:
     return Run(None, list(snapshot.entries))
 
 
+# What a tool result says of the background work its call started. A task
+# leg (spawn_subagent, or send_to_subagent going on with a finished task) is
+# in the result's ``raw`` (plugins/subagents.py leg_started); a command (the
+# shell tool, workspace/tools.py) in its text, which tests/web pins.
+# By what the result names, not by call id: some providers reuse those.
+_COMMAND_STARTED = re.compile(r"started background process (\S+) ")
+# The head of what such work sends the chat: a task's report or message, a
+# command's exit notice (plugins/subagents.py, web/processes.py).
+_WORK_SAYS = re.compile(r"\[(?:subagent (t\d+)|process (\S+)): ")
+
+
+def _cut_work(cut: list[TranscriptEntry]) -> tuple[dict[str, str], set[str]]:
+    """What the tool calls in ``cut`` started: task id → spawn id, and
+    command ids."""
+    results = [e for e in cut if isinstance(e, ToolResultEntry)]
+    legs = {leg["id"]: leg["spawn"] for e in results if (leg := leg_started(e.raw))}
+    commands = {m[1] for e in results if (m := _COMMAND_STARTED.match(e.output))}
+    return legs, commands
+
+
+async def _waited_with(
+    store: ChatStore, session_id: str, run_id: str
+) -> list[InputEntry]:
+    """The reports and exit notices queued on the chat's stopped run
+    ``run_id`` (``queue_for_run``), as a stop would keep them."""
+    record = await store.get_active_record_id(session_id, run_id)
+    rows = await store.list_runs(run_id=record, limit=1)
+    queued = (rows[0].waiting_for or {}).get("queued") if rows else None
+    return [
+        e
+        for e in map(entry_from_dict, cast("list[JsonObject]", queued or []))
+        if isinstance(e, InputEntry) and (e.origin is None or e.origin in KEPT_ORIGINS)
+    ]
+
+
+async def _stop_cut_work(
+    deps: RouterDeps, session_id: str, legs: dict[str, str], commands: set[str]
+) -> None:
+    """Stop the background work the tool calls cut by a rewind started
+    (:func:`_cut_work`): such work belongs to the call that started it, and
+    nothing left in the chat would know its report or its exit notice. What
+    the calls of the kept part started goes on.
+
+    Never raises: the rewind is done by now."""
+    try:
+        if legs:
+            await stop_rewound(deps, session_id, set(legs.values()))
+        if commands:
+            await deps.processes.stop_running(session_id, cut=commands)
+    except Exception:  # noqa: BLE001 — best effort
+        log.warning(
+            "rewind of %s: could not stop what its cut turns started",
+            session_id,
+            exc_info=True,
+        )
+
+
 async def _session_view(
     deps: RouterDeps, session_id: str, *, created_at: float, updated_at: float
 ) -> tuple[list[MessageOut], str | None, JsonObject | None]:
@@ -119,7 +191,8 @@ async def _session_view(
     * No live run but a resumable checkpoint (restart recovery) → the same
       splice, advertising the stored pointer; a stale pointer is cleaned up.
       One cut off by a limit or a failure gets ``{"kind": "message", ...}``
-      instead of the pointer: the next message continues it.
+      instead of the pointer: the next message continues it. (Never in a
+      subagent's task chat: a run cut off there keeps no checkpoint.)
     * Finished → rebuilt from segments so persisted per-run compaction notices
       replay (a live run surfaces compaction over SSE instead).
     """
@@ -183,7 +256,7 @@ async def _session_view(
     )
 
 
-async def _last_error(deps: RouterDeps, session_id: str) -> JsonObject | None:
+async def _last_error(deps: RouterDeps, session_id: str) -> RunErrorOut | None:
     """The error of the chat's last run, when it failed for good (no
     checkpoint is kept to say so) and what it left is still the chat's tail."""
     last = (await deps.store.latest_runs([session_id])).get(session_id)
@@ -195,7 +268,7 @@ async def _last_error(deps: RouterDeps, session_id: str) -> JsonObject | None:
     segments = await deps.session.segments(session_id)
     if not any(seg.run_id == last.id for seg in segments):
         return None
-    return {"message": last.error, "code": last.error_code}
+    return run_error(last)
 
 
 def build_sessions_router(deps: RouterDeps) -> APIRouter:
@@ -400,6 +473,7 @@ def build_sessions_router(deps: RouterDeps) -> APIRouter:
             workspace_mode_rev=meta.workspace_mode_rev if meta else 0,
             workspace_root=meta.workspace_root if meta else None,
             model=meta.model if meta else None,
+            background_cleared=list(meta.background_cleared) if meta else [],
             exists=meta is not None,
         )
 
@@ -508,8 +582,9 @@ def build_sessions_router(deps: RouterDeps) -> APIRouter:
 
     @router.patch("/api/sessions/{session_id}", response_model=ChatSessionInfo)
     async def update_session(session_id: str, req: SessionPatch) -> ChatSessionInfo:
-        """Rename, (un)pin, and/or switch the permission mode or the model
-        of a session — applies whichever fields are set."""
+        """Rename, (un)pin, switch the permission mode or the model of a
+        session, and/or clear its finished background work — applies
+        whichever fields are set."""
         meta = await store.get(session_id)
         if meta is None:
             raise WebError(404, "session_not_found", "session not found")
@@ -564,6 +639,8 @@ def build_sessions_router(deps: RouterDeps) -> APIRouter:
             await deps.switch_mode(session_id, mode)
         if pick_model:
             await store.set_model(session_id, req.model)
+        if req.background_cleared is not None:
+            await store.set_background_cleared(session_id, req.background_cleared)
         meta = await store.get(session_id)
         if meta is None:  # deleted concurrently between the update and re-read
             raise WebError(404, "session_not_found", "session not found")
@@ -678,6 +755,10 @@ def build_sessions_router(deps: RouterDeps) -> APIRouter:
             return await rewind_locked(session_id, req)
 
     async def rewind_locked(session_id: str, req: RewindRequest) -> RewindResponse:
+        task = await store.get(session_id)
+        if task is not None and task.parent_id:
+            # A rewind makes room for a message the chat would not take.
+            raise task_chat_read_only()
         if deps.supervisor.get(session_id) is not None:
             raise WebError(
                 409,
@@ -712,6 +793,7 @@ def build_sessions_router(deps: RouterDeps) -> APIRouter:
         # ordinal mapping agrees with what the client saw. Read-only for now:
         # nothing is destroyed until the ordinal validates.
         ckpt_user_turns = 0
+        dropped: list[TranscriptEntry] = []  # the checkpoint's, cut whole
         runs = segments_runs(await session.segments(session_id))
         entries = [e for run in runs for e in run.entries]
         stale = await store.get_active_run_id(session_id)
@@ -724,6 +806,7 @@ def build_sessions_router(deps: RouterDeps) -> APIRouter:
                     if isinstance(e, InputEntry) and e.role == "user"
                 )
                 runs.append(_in_flight(snapshot))
+                dropped = list(snapshot.entries)
         user_turn = req.user_turn
         if req.ref is not None:
             refs = user_turn_refs(runs)
@@ -748,11 +831,27 @@ def build_sessions_router(deps: RouterDeps) -> APIRouter:
         # every rewind (its snapshot replays a tail that no longer exists);
         # a cut inside the checkpoint's own turns means "drop the checkpoint,
         # keep the whole stored transcript" (removed = 0).
+        waited: list[InputEntry] = []
         if stale:
+            waited = await _waited_with(store, session_id, stale)
             if store.checkpointer is not None:
                 await store.checkpointer.delete(stale)
             await store.clear_active_run_id(session_id, expected=stale)
         removed = 0 if cut is None else await rewind(session_id, keep_entries=cut)
+        legs, commands = _cut_work(([] if cut is None else entries[cut:]) + dropped)
+        await _stop_cut_work(deps, session_id, legs, commands)
+        # What the kept part's work sent while the dropped run was stopped
+        # stays in the chat, read with the next message, as a stop keeps it;
+        # what the cut work sent goes with it.
+        if kept := [
+            cast(TranscriptEntry, e)
+            for e in waited
+            if not (
+                (m := _WORK_SAYS.match(str(e.content)))
+                and (m[1] in legs or m[2] in commands)
+            )
+        ]:
+            await session.append(session_id, kept)
         meta = await store.get(session_id)
         now = time.time()
         view, _, _ = await _session_view(

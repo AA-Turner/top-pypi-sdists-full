@@ -61,7 +61,9 @@ class Order:
             will charge, if the order were paid now (P6c-025): the card payment step says it beside "Renew automatically".
             `amount_minor` is the GROSS renewal (the plan's per-period price, no first-period discount, plus tax at the
             buyer's stored profile), in integer minor units. Present only on an UNPAID order with one recurring hosting plan
-            date and currency; `null` otherwise (no plan, a renewal order, or lines that renew apart).
+            date and currency; `null` otherwise (no plan, a renewal order, or lines that renew apart). Computed on one order
+            (`GET /v1/orders/{orderId}` and the checkout responses); always `null` in the `GET /v1/orders` list, which pages
+            many orders.
     """
 
     id: UUID

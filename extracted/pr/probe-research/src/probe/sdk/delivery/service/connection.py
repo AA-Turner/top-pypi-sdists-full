@@ -5,12 +5,14 @@ connection (`service/server/connections`) is this plus its subscriptions."""
 from __future__ import annotations
 
 import asyncio
-import contextlib
 
 from probe.foundation.service_api.wire import encode
 
 #: A client whose unread messages pass this is dropped, not buffered forever.
 MAX_SUBSCRIBER_BUFFER = 4 * 1024 * 1024
+#: A reply's flush to a client that stopped reading, at most: past it the connection is dropped, never held
+#: with its buffer for good (memory-leak audit B6).
+SEND_TIMEOUT_S = 30.0
 
 
 class Connection:
@@ -50,5 +52,9 @@ class Connection:
 
     async def send(self, message: dict) -> None:
         if self.send_nowait(message):
-            with contextlib.suppress(ConnectionError, OSError):
-                await self.writer.drain()
+            try:
+                await asyncio.wait_for(self.writer.drain(), SEND_TIMEOUT_S)
+            except (asyncio.TimeoutError, TimeoutError):
+                self.writer.transport.abort()  # a peer that stopped reading: its buffer let go
+            except (ConnectionError, OSError):
+                pass

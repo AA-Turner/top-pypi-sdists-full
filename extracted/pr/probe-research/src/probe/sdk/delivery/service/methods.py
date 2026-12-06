@@ -13,8 +13,8 @@ from collections.abc import Awaitable, Callable
 
 from probe.foundation.service_api.env import CALLER_FENCED_ENV, drop_fence_endpoint_names, is_fence_endpoint_name
 from probe.foundation.service_api.params import need_background, need_telemetry
-from probe.foundation.service_api.vocabularies import BackgroundRefusal
-from probe.foundation.service_api.wire import API_PROGRESS_TOPIC, Method, event
+from probe.foundation.service_api.vocabularies import BackgroundRefusal, RelayFailure
+from probe.foundation.service_api.wire import API_PROGRESS_TOPIC, Method, RequestTimeout, event
 
 from . import callers
 from .background.background import BackgroundHost
@@ -27,6 +27,15 @@ MAX_PENDING_BACKGROUND = 8
 BACKGROUND_WAIT_S = 2.0
 #: `files.hash`: what its answer may take past the job's own deadline (a queue and a child's start).
 HASH_ANSWER_MARGIN_S = 30.0
+#: A request's short check off the loop (a /proc read, a config read, a key's hash), at most (D6).
+CHECK_WAIT_S = 10.0
+#: `api.call`: past its own four timeouts, how long a call's answer may still be silent (no progress) before
+#: its handler answers out of time and lets go (memory-leak audit B4); the relay's thread ends it on its own.
+CALL_ANSWER_MARGIN_S = 30.0
+#: `api.call`: a call still queued this long before its handler's silence limit never goes out (`expired`).
+EXPIRE_MARGIN_S = 1.0
+#: `api.call`: an upload's body is allowed this slow, as the SDK's own wait allows it (`transport/relay.py`).
+SLOWEST_UPLOAD_BPS = 256 * 1024
 #: The variable whose address the stored login follows (`settings.resolve`, plan D10).
 BASE_URL_ENV = "PROBE_BASE_URL"
 #: The keys a drain sends with (`settings.resolve`): only these make a request "bring its own".
@@ -115,10 +124,10 @@ class SdkMethods:
         (`{fingerprint, env}`); `{held: true}`. Checked on a thread (the fingerprint's hash)."""
         from .background.credentials import need_credentials
 
-        fingerprint, env = await asyncio.to_thread(need_credentials, parameters)
+        fingerprint, env = await _check(need_credentials, parameters)
         url = env.get("PROBE_BASE_URL")
-        if url and await asyncio.to_thread(self._check_fenced, connection.peer_pid) \
-                and not await asyncio.to_thread(callers.is_known_endpoint, url, {}):
+        if url and await _check(self._check_fenced, connection.peer_pid, unread=True) \
+                and not await _check(callers.is_known_endpoint, url, {}, unread=False):
             # A fenced caller's key goes only where this machine's config sends its own (D26, M1): a
             # key it read from that config, held with an address of its own, would leave the fence.
             from probe.foundation.service_api.wire import invalid_params
@@ -136,21 +145,40 @@ class SdkMethods:
         from .relay import need_api_call
 
         call = need_api_call(parameters, connection.take_fds())
-        call.caller_pid = connection.peer_pid
-        call.is_fenced = await asyncio.to_thread(self._check_fenced, connection.peer_pid)
-        if call.is_fenced:
-            call.env = {**drop_fence_endpoint_names(call.env), **get_network_env()}  # H-2: this service's own
+        try:  # its fds are this call's from here: closed by the relay once submitted, here before that
+            call.caller_pid = connection.peer_pid
+            call.is_fenced = await _check(self._check_fenced, connection.peer_pid, unread=True)
+            if call.is_fenced:
+                call.env = {**drop_fence_endpoint_names(call.env), **get_network_env()}  # H-2: this service's own
+            silent_s = get_silent_limit(call)
+        except BaseException:
+            call.close()
+            raise
+        # Still queued once its answer would be out of time, it never goes out (`expired`): a caller answered
+        # `timeout` below never sees its call sent after that (a margin for the two clocks' reads).
+        queued_until = time.monotonic() + max(silent_s - EXPIRE_MARGIN_S, 0.0)
+        call.expires_at = queued_until if call.expires_at is None else min(call.expires_at, queued_until)
         loop = asyncio.get_running_loop()
         request_id = connection.request_id
+        heard = [time.monotonic()]  # when the relay last reported progress (its thread writes it)
 
         def report_progress(done: int) -> bool:
             if connection.is_gone():
                 return False
+            heard[0] = time.monotonic()
             message = event(API_PROGRESS_TOPIC, {"id": request_id, "bytes": done})
             loop.call_soon_threadsafe(connection.send_nowait, message)
             return True
 
-        return await asyncio.wrap_future(self.relay.submit(call, report_progress))
+        future = asyncio.wrap_future(self.relay.submit(call, report_progress))
+        # A deadline, never a cancel (D6): a call past it is the relay thread's to end; its slot goes back then.
+        while not future.done():
+            left = heard[0] + silent_s - time.monotonic()
+            if left <= 0:
+                future.add_done_callback(_read_late)
+                return {"failed": RelayFailure.TIMEOUT, "message": "the Probe service got no answer in time"}
+            await asyncio.wait({future}, timeout=left)
+        return future.result()
 
     async def hash_files(self, connection: Connection, parameters: dict) -> dict:
         """`files.hash` (plan D20, D24): hash the files a training process opened, in this service's
@@ -214,7 +242,7 @@ class SdkMethods:
         if self.is_stopping:
             return {"accepted": False, "reason": BackgroundRefusal.STOPPING}
         pid = connection.peer_pid
-        if request["env"].get(CALLER_FENCED_ENV) != "1" and await asyncio.to_thread(self._check_fenced, pid):
+        if request["env"].get(CALLER_FENCED_ENV) != "1" and await _check(self._check_fenced, pid, unread=True):
             # D31: a sandboxed caller's drain or box watch is not served in this release (its journal
             # waits; `finish()` names `probe outbox drain` from an unsandboxed shell). A request the
             # machine service already fenced (`CALLER_FENCED_ENV`, its own) is its own.
@@ -246,6 +274,36 @@ class SdkMethods:
             return await asyncio.wait_for(asyncio.shield(future), BACKGROUND_WAIT_S)
         except (asyncio.TimeoutError, TimeoutError):
             return {"accepted": False, "reason": BackgroundRefusal.BUSY}
+
+
+_RAISE = object()
+
+
+async def _check(check: Callable, *args, unread: object = _RAISE):
+    """`check(*args)` on a thread by CHECK_WAIT_S (D6): past it `unread` (a fence check reads fenced, as an
+    unknown does), or RequestTimeout (answered BUSY). The thread's work is never cancelled; it ends on its own."""
+    future = asyncio.ensure_future(asyncio.to_thread(check, *args))
+    done, _ = await asyncio.wait({future}, timeout=CHECK_WAIT_S)
+    if done:
+        return future.result()
+    future.add_done_callback(_read_late)
+    if unread is _RAISE:
+        raise RequestTimeout(f"{getattr(check, '__qualname__', check)}: not done within {CHECK_WAIT_S:g}s")
+    return unread
+
+
+def get_silent_limit(call) -> float:
+    """How long `api.call`'s answer may be silent: its four timeouts, its upload and a margin."""
+    from .relay.upstream import get_timeout_parts
+
+    body = call.file_body.length if call.file_body is not None else len(call.body or b"")
+    return sum(get_timeout_parts(call.timeout).values()) + body / SLOWEST_UPLOAD_BPS + CALL_ANSWER_MARGIN_S
+
+
+def _read_late(future: asyncio.Future) -> None:
+    """An answer nobody waits for: read, so it is never reported unread."""
+    if not future.cancelled():
+        future.exception()
 
 
 def has_own_key(env: dict) -> bool:

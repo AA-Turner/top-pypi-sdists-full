@@ -1,6 +1,8 @@
 from collections.abc import Sequence
 from typing import Any
 
+from django.utils.functional import _StrOrPromise
+
 from .message import DEFAULT_ATTACHMENT_MIME_TYPE as DEFAULT_ATTACHMENT_MIME_TYPE
 from .message import BadHeaderError as BadHeaderError
 from .message import EmailMessage as EmailMessage
@@ -11,12 +13,10 @@ from .message import forbid_multi_line_headers as forbid_multi_line_headers
 from .utils import DNS_NAME as DNS_NAME
 from .utils import CachedDnsName as CachedDnsName
 
-def get_connection(
-    backend: str | None = ..., fail_silently: bool = ..., **kwds: Any
-) -> Any: ...
+def get_connection(backend: str | None = ..., fail_silently: bool = ..., **kwds: Any) -> Any: ...
 def send_mail(
-    subject: str,
-    message: str,
+    subject: _StrOrPromise,
+    message: _StrOrPromise,
     from_email: str | None,
     recipient_list: list[str],
     fail_silently: bool = ...,
@@ -33,15 +33,15 @@ def send_mass_mail(
     connection: Any | None = ...,
 ) -> int: ...
 def mail_admins(
-    subject: str,
-    message: str,
+    subject: _StrOrPromise,
+    message: _StrOrPromise,
     fail_silently: bool = ...,
     connection: Any | None = ...,
     html_message: str | None = ...,
 ) -> None: ...
 def mail_managers(
-    subject: str,
-    message: str,
+    subject: _StrOrPromise,
+    message: _StrOrPromise,
     fail_silently: bool = ...,
     connection: Any | None = ...,
     html_message: str | None = ...,

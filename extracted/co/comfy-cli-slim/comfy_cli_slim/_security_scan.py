@@ -3,9 +3,10 @@
 # version 3 only, the same as comfy-cli (see LICENSE).
 #
 # `comfy node validate` warns about exec, eval and semicolon-joined statements
-# by running `python -m ruff check . --select S102,S307,E702 --exit-zero`. This
-# module answers the same three rules without ruff, so comfy-cli-slim does not
-# need the ruff wheel. It reports everything ruff reports, and sometimes more:
+# by running `python -m ruff check . --select S102,S307,E702 --exit-zero`, and
+# `comfy node check-compatibility` runs the same rules with JSON output and no
+# default excludes, failing when a file could not be checked. This module
+# answers both without ruff, so comfy-cli-slim does not need the ruff wheel. It reports everything ruff reports, and sometimes more:
 # test_cli_slim.py checks that against ruff on the fixtures in testdata/scan.
 # noqa comments are not honoured: a pack cannot silence its own exec/eval warning.
 #
@@ -18,6 +19,7 @@ from __future__ import annotations
 
 import ast
 import io
+import json
 import os
 import subprocess
 import tokenize
@@ -79,9 +81,10 @@ class Finding:
         return f"{self.path}:{self.line}:{self.col}: {self.code} {RULES[self.code]}"
 
 
-def iter_sources(root: Path) -> Iterator[Path]:
+def iter_sources(root: Path, exclude: Iterable[str] = RUFF_0_15_DEFAULT_EXCLUDES) -> Iterator[Path]:
+    skip = frozenset(exclude)
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(d for d in dirnames if d not in RUFF_0_15_DEFAULT_EXCLUDES)
+        dirnames[:] = sorted(d for d in dirnames if d not in skip)
         for name in sorted(filenames):
             if name.endswith((".py", ".pyi")):
                 yield Path(dirpath) / name
@@ -204,16 +207,40 @@ def scan_file(path: Path, display: str, select: Iterable[str]) -> list[Finding]:
     return sorted(Finding(display, ln, col, code) for ln, col, code in hits)
 
 
-def scan_tree(root: str | os.PathLike[str], select: Iterable[str] = ("S102", "S307", "E702")) -> list[Finding]:
+def scan_tree(
+    root: str | os.PathLike[str],
+    select: Iterable[str] = ("S102", "S307", "E702"),
+    exclude: Iterable[str] = RUFF_0_15_DEFAULT_EXCLUDES,
+) -> list[Finding]:
     base = Path(root)
     select = tuple(select)
     out: list[Finding] = []
-    for path in iter_sources(base):
+    for path in iter_sources(base, exclude):
         out += scan_file(path, path.relative_to(base).as_posix(), select)
     return sorted(out)
 
 
-def run(root: str = ".", select: Iterable[str] = ("S102", "S307", "E702")) -> subprocess.CompletedProcess[str]:
-    findings = scan_tree(root, select)
-    stdout = "".join(f.render() + "\n" for f in findings)
+def _json_diagnostic(base: Path, f: Finding) -> dict:
+    """Ruff's JSON shape for the fields comfy-cli reads; a file not checked is coded invalid-syntax, as in ruff."""
+    syntax = f.code == INVALID_SYNTAX
+    return {
+        "code": f.code,
+        "filename": str(base / f.path),
+        "location": {"row": f.line, "column": f.col},
+        "message": f.message if syntax else RULES[f.code],
+    }
+
+
+def run(
+    root: str = ".",
+    select: Iterable[str] = ("S102", "S307", "E702"),
+    exclude: Iterable[str] = RUFF_0_15_DEFAULT_EXCLUDES,
+    output_format: str = "concise",
+) -> subprocess.CompletedProcess[str]:
+    findings = scan_tree(root, select, exclude)
+    if output_format == "json":
+        base = Path(root)
+        stdout = json.dumps([_json_diagnostic(base, f) for f in findings])
+    else:
+        stdout = "".join(f.render() + "\n" for f in findings)
     return subprocess.CompletedProcess(args=["comfy-cli-slim-scan", root], returncode=0, stdout=stdout, stderr="")

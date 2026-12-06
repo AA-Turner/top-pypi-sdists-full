@@ -823,6 +823,76 @@ class EnvironmentAuditor:
                 issues.append({"type": "BROKEN_WIRING", "path": str(key), "description": str(message)})
         except Exception:
             pass
+        if os.name == "nt":
+            try:
+                from tokensafe import install_hygiene
+                installs = install_hygiene.find_installs()
+                versions = {item.get("version") for item in installs if item.get("version")}
+                if len(installs) > 1 and len(versions) > 1:
+                    issues.append({
+                        "type": "DUPLICATE_TOKENSAFE_INSTALLS",
+                        "path": "; ".join(item["path"] for item in installs),
+                        "description": (
+                            "multiple tokensafe launchers with different versions; run "
+                            "`tokensafe repair` from the .exe (it moves that bin to the front "
+                            "of PATH) or `tokensafe repair --dedupe --yes` to remove the others"
+                        ),
+                    })
+                downloads = install_hygiene.scan_setup_downloads()
+                older = [item for item in downloads if item["stale"]]
+                # A plain alias without a version cannot be classified; a
+                # browser duplicate ("TokenSafe-Setup (1).exe") means at least
+                # one earlier download is still around, so it is worth a look.
+                duplicates = [
+                    item for item in downloads
+                    if item["stale"] is None and " (" in os.path.basename(item["path"])
+                ]
+                flagged = older + duplicates
+                if flagged:
+                    details = []
+                    if older:
+                        details.append(
+                            "older than this engine: " + ", ".join(
+                                f"{os.path.basename(item['path'])} (v{item['version']})"
+                                for item in older
+                            )
+                        )
+                    if duplicates:
+                        details.append(
+                            "version unknown (Properties > Details): " + ", ".join(
+                                os.path.basename(item["path"]) for item in duplicates
+                            )
+                        )
+                    issues.append({
+                        "type": "STALE_SETUP_DOWNLOADS",
+                        "path": "; ".join(item["path"] for item in flagged),
+                        "description": (
+                            "stale TokenSafe Setup files in Downloads - " + "; ".join(details) +
+                            ". A stale Setup reuses the AppId and overwrites the installed tree "
+                            "(ignoreversion), so delete it; the updater downloads to %TEMP%"
+                        ),
+                    })
+            except Exception:
+                pass
+        try:
+            home = os.path.expanduser("~")
+            zcode_cfg = os.path.join(home, ".zcode", "cli", "config.json")
+            zcode_plugin = os.path.join(home, ".zcode", "cli", "plugins", "tokensafe", "mcp_config.json")
+            if os.path.isfile(zcode_cfg) and os.path.isfile(zcode_plugin):
+                with open(zcode_cfg, "r", encoding="utf-8") as handle:
+                    data = json.load(handle)
+                servers = ((data.get("mcp") or {}).get("servers") or {})
+                if isinstance(servers, dict) and "tokensafe" in servers:
+                    issues.append({
+                        "type": "DUPLICATE_ZCODE_MCP",
+                        "path": zcode_plugin,
+                        "description": (
+                            "ZCode loads the user-level tokensafe server and a second one from "
+                            "the plugin mcp_config.json; disable the plugin manifest and restart ZCode"
+                        ),
+                    })
+        except Exception:
+            pass
         return issues
 
     @classmethod
@@ -977,6 +1047,20 @@ class EnvironmentAuditor:
                         skipped.append(f"Could not rewrite Windows Antigravity plugin manifests in {plugin_dir}")
             except Exception as exc:
                 skipped.append(f"Could not repair Windows Antigravity plugin: {exc}")
+
+        # 2c. ZCode must not declare the same server twice (user-level + plugin).
+        zcode_plugin = os.path.join(os.path.expanduser("~"), ".zcode", "cli", "plugins", "tokensafe", "mcp_config.json")
+        zcode_cfg = os.path.join(os.path.expanduser("~"), ".zcode", "cli", "config.json")
+        if os.path.isfile(zcode_plugin) and os.path.isfile(zcode_cfg):
+            try:
+                with open(zcode_cfg, "r", encoding="utf-8") as handle:
+                    zcode_data = json.load(handle)
+                zcode_servers = ((zcode_data.get("mcp") or {}).get("servers") or {})
+                if isinstance(zcode_servers, dict) and "tokensafe" in zcode_servers:
+                    os.replace(zcode_plugin, zcode_plugin + ".disabled")
+                    fixed.append(f"Disabled duplicate ZCode plugin MCP manifest ({zcode_plugin}.disabled); restart ZCode")
+            except Exception as exc:
+                skipped.append(f"Could not disable duplicate ZCode plugin manifest: {exc}")
 
         # 3. Consolidate cross-IDE ghost rule duplicates & strip large dead HTML comment blocks
         ghost = cls.audit_ghost_tokens(root)

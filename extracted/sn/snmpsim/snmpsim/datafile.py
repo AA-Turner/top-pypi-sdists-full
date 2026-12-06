@@ -18,6 +18,7 @@ from pysnmp.smi.error import MibOperationError
 
 from snmpsim import log
 from snmpsim import variation
+from snmpsim.error import BrokenRecordError
 from snmpsim.error import NoDataNotification
 from snmpsim.error import SnmpsimError
 from snmpsim.record.search.database import RecordIndex
@@ -36,6 +37,7 @@ class DataFile(AbstractLayout):
     layout = "text"
     opened_queue = []
     max_queue_entries = 31  # max number of open text and index files
+    max_broken_records = 100  # max number of broken records skipped in a row
 
     def __init__(self, textFile, textParser, variationModules):
         self._record_index = RecordIndex(textFile, textParser)
@@ -126,6 +128,8 @@ class DataFile(AbstractLayout):
 
             line, _, _ = get_record(text)  # matched line
 
+            broken_records = 0
+
             while True:
                 if exact_match:
                     if context.get("nextFlag") and not subtree_flag:
@@ -169,7 +173,7 @@ class DataFile(AbstractLayout):
 
                     except KeyError:
                         log.error(
-                            "data error for %s at %s, index " "broken?" % (self, _oid)
+                            "data error for %s at %s, index broken?" % (self, _oid)
                         )
                         line = ""  # fatal error
 
@@ -223,10 +227,25 @@ class DataFile(AbstractLayout):
                     raise
 
                 except Exception as exc:
-                    _oid = oid
-                    _val = error_status
                     err_total += 1
                     log.error(f"data error at {self} for {text_oid}: {exc}")
+
+                    # a broken record must not cut the walk short - step over
+                    # it so that the client still reaches the records behind.
+                    # Other errors (e.g. of a variation module, which may be
+                    # transient) are still reported to the client.
+                    if (
+                        isinstance(exc, BrokenRecordError)
+                        and context.get("nextFlag")
+                        and broken_records < self.max_broken_records
+                    ):
+                        broken_records += 1
+                        exact_match = True
+                        subtree_flag = False
+                        continue
+
+                    _oid = oid
+                    _val = error_status
 
                 break
 
@@ -336,10 +355,10 @@ def probe_context(transport_domain, transport_address, context_engine_id, contex
         # try legacy layout w/o contextEngineId in the path
         candidate = [context_name, ".".join([str(x) for x in transport_domain])]
 
-    if transport_domain[: len(udp.domainName)] == udp.domainName:
+    if transport_domain[: len(udp.DOMAIN_NAME)] == udp.DOMAIN_NAME:
         candidate.append(transport_address[0])
 
-    elif udp6 and transport_domain[: len(udp6.domainName)] == udp6.domainName:
+    elif udp6 and transport_domain[: len(udp6.DOMAIN_NAME)] == udp6.DOMAIN_NAME:
         candidate.append(str(transport_address[0]).replace(":", "_"))
 
     candidate = [str(x) for x in candidate if x]

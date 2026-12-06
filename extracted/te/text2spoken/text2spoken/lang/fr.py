@@ -144,6 +144,7 @@ from text2spoken.core.recognizers import (
     Cardinal,
     Decimal as DecimalRecognizer,
     Money,
+    OrdinalMark,
     Percent,
     Range,
     Telephone,
@@ -507,6 +508,19 @@ STREET_TYPES = {
 }
 
 
+ORDINAL_MARKS = {
+        "masculine": ["er", "\u1d49\u02b3"],
+        "feminine": ["re", "ère", "ere", "\u02b3\u1d49"],
+        "masculine_plural": ["ers", "\u1d49\u02b3\u02e2"],
+        "feminine_plural": ["res", "ères", "eres", "\u02b3\u1d49\u02e2"],
+        "other": ["e", "ème", "eme", "\u1d49", "\u1d49\u1d50\u1d49"],
+        "other_plural": ["es", "èmes", "emes", "\u1d49\u02e2", "\u1d49\u1d50\u1d49\u02e2"],
+        "second": ["nd", "d", "\u207f\u1d48", "\u1d48"],
+        "second_feminine": ["nde", "de", "\u207f\u1d48\u1d49", "\u1d48\u1d49"],
+        "second_plural": ["nds", "ds", "\u207f\u1d48\u02e2", "\u1d48\u02e2"],
+        "second_feminine_plural": ["ndes", "des", "\u207f\u1d48\u1d49\u02e2", "\u1d48\u1d49\u02e2"],
+}
+
 DATA = freeze(
     {
         "fraction_denominators": ("1000",),
@@ -845,18 +859,8 @@ DATA = freeze(
             "chap.": "chapitre",
             "vol.": "volume",
         },
-        "ordinal_marks": {
-            "masculine": ["er", "\u1d49\u02b3"],
-            "feminine": ["re", "ère", "ere", "\u02b3\u1d49"],
-            "masculine_plural": ["ers", "\u1d49\u02b3\u02e2"],
-            "feminine_plural": ["res", "ères", "eres", "\u02b3\u1d49\u02e2"],
-            "other": ["e", "ème", "eme", "\u1d49", "\u1d49\u1d50\u1d49"],
-            "other_plural": ["es", "èmes", "emes", "\u1d49\u02e2", "\u1d49\u1d50\u1d49\u02e2"],
-            "second": ["nd", "d", "\u207f\u1d48", "\u1d48"],
-            "second_feminine": ["nde", "de", "\u207f\u1d48\u1d49", "\u1d48\u1d49"],
-            "second_plural": ["nds", "ds", "\u207f\u1d48\u02e2", "\u1d48\u02e2"],
-            "second_feminine_plural": ["ndes", "des", "\u207f\u1d48\u1d49\u02e2", "\u1d48\u1d49\u02e2"],
-        },
+        "ordinal_marks": ORDINAL_MARKS,
+        "ordinal_spellings": tuple(mark for marks in ORDINAL_MARKS.values() for mark in marks),
         "feminine_nouns": FEMININE_NOUNS,
         "preposed_adjectives": PREPOSED_ADJECTIVES,
         "adjective_links": ["et", "ou"],
@@ -1342,6 +1346,17 @@ def speak_range(span: Span, context: SpanContext) -> str:
     return _with_de(f"{low} {request.data['range_word']} {high}", span, request)
 
 
+def ordinal_fits(text: str, number: Number, mark: str, request: Request) -> bool:
+    """`er`, `re` and `ère` mark 1 only, `nd` and `nde` mark 2 only, and `e` and `ème` mark any other number."""
+    kind = next(key for key, spellings in ORDINAL_MARKS.items() if mark in spellings)
+    value = number.integer.lstrip("0")
+    if kind.startswith(("masculine", "feminine")):
+        return value == "1"
+    if kind.startswith("second"):
+        return value == "2"
+    return value not in ("", "1")
+
+
 def _ordinal_words(digits: str, marker: str, request: Request) -> str:
     """ "1er" is "premier", "1re" and "1ère" "première", "2e" "deuxième", "2es" "deuxièmes", "2nd" "second"."""
     marks = request.data["ordinal_marks"]
@@ -1704,11 +1719,11 @@ class Roman:
                            and (value == 1) == kind.startswith(("masculine", "feminine"))), None)
             if marker is not None:
                 yield Span(start, end + len(marker), Form.ROMAN,
-                           FrozenMap({"value": value, "role": f"ordinal {marker}", "suffix": ""}),
+                           FrozenMap({"value": value, "role": f"ordinal {marker}"}),
                            recognizer=self.name)
             elif (end == len(text) or not is_word_char(text[end])) \
                     and self._named(text, start, run.group(), value, headings, names):
-                yield Span(start, end, Form.ROMAN, FrozenMap({"value": value, "role": "cardinal", "suffix": ""}),
+                yield Span(start, end, Form.ROMAN, FrozenMap({"value": value, "role": "cardinal"}),
                            recognizer=self.name)
 
     @staticmethod
@@ -1786,38 +1801,8 @@ class FrenchTime(TimeClock):
             if not valid and minute is None:
                 continue
             yield Span(start, end, Form.TIME,
-                       FrozenMap({"hour": hour, "minute": minute or 0, "second": None, "period": None, "prefix": "",
-                                  "suffix": ""}), recognizer=self.name, keep=not valid)
-
-
-@dataclass(frozen=True)
-class Ordinal:
-    """`1er`, `1re`, `1ère`, `2e`, `3ème`, `21e`, `4es`, `2nd`, `2nde`: a whole number that a marker follows with no
-    space. `er`, `re` and `ère` mark 1 only, `nd` and `nde` mark 2 only, and `e` and `ème` mark any other number."""
-
-    name: str = "ordinal"
-    form: Form = Form.ORDINAL
-
-    def find(self, text: str, tokens: Sequence[Token], request: Request) -> Iterator[Span]:
-        marks = request.data["ordinal_marks"]
-        spellings = sorted(((m, kind) for kind, ms in marks.items() for m in ms), key=lambda p: len(p[0]), reverse=True)
-        for number in numbers_in(text, request):
-            if number.sign or number.fraction is not None:
-                continue
-            value = number.integer.lstrip("0")
-            for marker, kind in spellings:
-                end = number.end + len(marker)
-                if not text.startswith(marker, number.end) or not is_bounded(text, number.start, end):
-                    continue
-                first = kind.startswith(("masculine", "feminine"))
-                second = kind.startswith("second")
-                plain = not (first or second)
-                if (first and value != "1") or (second and value != "2") or (plain and value in ("", "1")):
-                    continue
-                yield Span(number.start, end, Form.ORDINAL,
-                           FrozenMap({"digits": number.integer, "marker": marker, "prefix": "", "suffix": "",
-                                      "script": number.script}), recognizer=self.name)
-                break
+                       FrozenMap({"hour": hour, "minute": minute or 0, "second": None, "period": None}),
+                       recognizer=self.name, keep=not valid)
 
 
 @dataclass(frozen=True)
@@ -1980,8 +1965,7 @@ class DateNamed:
                     continue
                 yield Span(start, end, Form.DATE,
                            FrozenMap({"year": year_value, "month": month, "day": int(day) if day else None,
-                                      "written_order": "DMY", "month_written": "name", "era": "", "prefix": "",
-                                      "suffix": ""}), recognizer=self.name)
+                                      "month_written": "name", "era": ""}), recognizer=self.name)
 
 
 LANGUAGE = LanguageSpec(
@@ -2006,7 +1990,7 @@ LANGUAGE = LanguageSpec(
         SHARED["fraction"],
         FrenchRange(),
         Roman(),
-        Ordinal(),
+        OrdinalMark(accept=ordinal_fits, tables=("ordinal_spellings",)),
         Abbreviation(),
         FrenchDecimal(),
         FrenchCardinal(),

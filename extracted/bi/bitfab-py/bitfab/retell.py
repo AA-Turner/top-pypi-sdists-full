@@ -27,11 +27,17 @@ from typing import Any
 from bitfab.client import get_current_span, get_current_trace
 from bitfab.constants import INTEGRATION_FIXTURES_KEY, _replay_context
 from bitfab.integration_fixture import create_integration_fixture_context
-from bitfab.payload_budget import MAX_SPAN_CARRIER_BYTES, byte_length
+from bitfab.stable_ids import stable_ids, stable_uuid
+from bitfab.stream_finalization import StreamFinalizationError
+from bitfab.voice_turn import (
+    most_recent_within_budget,
+    parse_json,
+    turn_output,
+    turn_trace_name,
+)
 from bitfab.warn_once import warn_once
 
 INSTRUMENTATION = "retell"
-HISTORY_BUDGET_BYTES = int(MAX_SPAN_CARRIER_BYTES * 0.7)
 UNRECORDED_TOOL_OUTPUT = json.dumps(
     {
         "error": (
@@ -112,23 +118,6 @@ def _was_interrupted(entry: Mapping[str, Any]) -> bool:
     return isinstance(metadata, Mapping) and bool(metadata.get("interrupted"))
 
 
-def _parse_arguments(arguments: Any) -> Any:
-    if not isinstance(arguments, str):
-        return arguments
-    try:
-        return json.loads(arguments)
-    except ValueError:
-        return arguments
-
-
-def turn_output(
-    messages: list[str], tool_calls: list[dict[str, Any]], interrupted: bool
-) -> dict[str, Any]:
-    """A turn's output: what the agent said, the tools it called, and whether
-    the caller cut it off."""
-    return {"messages": messages, "toolCalls": tool_calls, "interrupted": interrupted}
-
-
 def _output_of(entries: list[Mapping[str, Any]]) -> dict[str, Any]:
     messages = [
         e["content"]
@@ -136,7 +125,7 @@ def _output_of(entries: list[Mapping[str, Any]]) -> dict[str, Any]:
         if e.get("role") == "agent" and isinstance(e.get("content"), str)
     ]
     tool_calls = [
-        {"name": e.get("name"), "arguments": _parse_arguments(e.get("arguments"))}
+        {"name": e.get("name"), "arguments": parse_json(e.get("arguments"))}
         for e in entries
         if e.get("role") == "tool_call_invocation"
     ]
@@ -158,7 +147,7 @@ def _recorded_tool_results(messages: list[dict[str, Any]]) -> list[dict[str, Any
             continue
         result: dict[str, Any] = {
             "name": invocation.get("name"),
-            "arguments": _parse_arguments(invocation.get("arguments")),
+            "arguments": parse_json(invocation.get("arguments")),
             "output": m.get("content", ""),
         }
         if "successful" in m:
@@ -187,21 +176,46 @@ def _string_variables(variables: Any) -> dict[str, str]:
     }
 
 
-def most_recent_messages_within_budget(
-    messages: list[dict[str, Any]], budget: int = HISTORY_BUDGET_BYTES
-) -> tuple[list[dict[str, Any]], int]:
-    """The most recent messages whose serialized size fits ``budget``, and
-    how many older ones were left out."""
-    kept: list[dict[str, Any]] = []
-    used = 0
-    for message in reversed(messages):
-        size = byte_length(json.dumps(message, default=str))
-        if used + size > budget:
-            break
-        kept.append(message)
-        used += size
-    kept.reverse()
-    return kept, len(messages) - len(kept)
+def _words(entry: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    words = entry.get("words")
+    if not isinstance(words, list):
+        return []
+    return [w for w in words if isinstance(w, Mapping)]
+
+
+def _reply_latency(
+    caller: Mapping[str, Any], produced: list[Mapping[str, Any]]
+) -> float | None:
+    caller_words = _words(caller)
+    caller_end = caller_words[-1].get("end") if caller_words else None
+    reply_start = next(
+        (
+            _words(e)[0].get("start")
+            for e in produced
+            if e.get("role") == "agent" and _words(e)
+        ),
+        None,
+    )
+    if not isinstance(caller_end, (int, float)) or not isinstance(
+        reply_start, (int, float)
+    ):
+        return None
+    latency = reply_start - caller_end
+    return round(latency, 3) if latency >= 0 else None
+
+
+CALLER_SIDE_ERRORS = frozenset({"error_no_audio_received", "error_user_not_joined"})
+
+
+def _ended_on_error(data: Mapping[str, Any]) -> str | None:
+    reason = data.get("disconnection_reason")
+    if (
+        isinstance(reason, str)
+        and reason.startswith("error")
+        and reason not in CALLER_SIDE_ERRORS
+    ):
+        return reason
+    return None
 
 
 def _last_caller_index(messages: list[dict[str, Any]], before: int) -> int | None:
@@ -221,13 +235,21 @@ def call_to_turns(call: Any) -> list[dict[str, Any]]:
     caller speaks again: utterances, tool calls and their results, node
     moves. A stretch with no utterance and no tool call is not a turn, and
     neither is a greeting before the caller first speaks. Each turn is
-    ``{"index", "user_input", "state", "output"}``: ``user_input`` is the
-    caller's words the agent answered, ``state`` is what Retell needs to
-    produce the turn again (the agent id and version, the dynamic variables,
-    the conversation before the caller's words in playground message shape,
-    the node or state the agent was on, and every tool result the call
-    recorded), and ``output`` is what the agent did. Word timings and key
-    presses are left out, since the playground takes neither.
+    ``{"index", "user_input", "state", "output", "tool_calls"}``:
+    ``user_input`` is the caller's words the agent answered, ``state`` is
+    what Retell needs to produce the turn again (the agent id and version,
+    the dynamic variables, the conversation before the caller's words in
+    playground message shape, the node or state the agent was on, and every
+    tool result the call recorded), ``output`` is what the agent did, and
+    ``tool_calls`` is each tool the agent called in the turn with its result.
+    ``latency`` is the seconds from the end of the caller's words to the
+    start of the agent's reply, when the transcript has word timings, and
+    ``disconnection_reason`` is why the call ended, when Retell says. When
+    the call ended on an error (a ``disconnection_reason`` starting with
+    ``error``), the last turn carries ``failure``; a caller's words the
+    agent never answered become that last turn, with an empty output. Word
+    timings and key presses are left out of ``state``, since the playground
+    takes neither.
     """
     data = _unwrap_call(call)
     raw_entries = (
@@ -240,11 +262,41 @@ def call_to_turns(call: Any) -> list[dict[str, Any]]:
         )
         if message is not None
     ]
+    entries = [entry for entry, _ in pairs]
     messages = [message for _, message in pairs]
     tool_results = _recorded_tool_results(messages)
     dynamic_variables = _string_variables(data.get("retell_llm_dynamic_variables"))
+    disconnection_reason = data.get("disconnection_reason")
+
+    def turn_at(start: int, end: int, caller_index: int) -> dict[str, Any]:
+        caller = messages[caller_index]
+        state: dict[str, Any] = {
+            "call_id": data.get("call_id"),
+            "agent_id": data.get("agent_id"),
+            "agent_version": data.get("agent_version"),
+            "dynamic_variables": dynamic_variables,
+            "messages": messages[:caller_index],
+            **_where_the_agent_was(messages[:start]),
+            "tool_results": tool_results,
+        }
+        if caller["role"] != "user":
+            state["caller_role"] = caller["role"]
+        turn: dict[str, Any] = {
+            "index": 0,
+            "user_input": caller.get("content", ""),
+            "state": state,
+            "output": _output_of(entries[start:end]),
+            "tool_calls": _recorded_tool_results(messages[start:end]),
+        }
+        latency = _reply_latency(entries[caller_index], entries[start:end])
+        if latency is not None:
+            turn["latency"] = latency
+        if isinstance(disconnection_reason, str):
+            turn["disconnection_reason"] = disconnection_reason
+        return turn
 
     turns: list[dict[str, Any]] = []
+    answered_through = -1
     i = 0
     while i < len(messages):
         if messages[i]["role"] not in _AGENT_SIDE_ROLES:
@@ -259,26 +311,18 @@ def call_to_turns(call: Any) -> list[dict[str, Any]]:
         caller_index = _last_caller_index(messages, start)
         if caller_index is None:
             continue
-        caller = messages[caller_index]
-        state: dict[str, Any] = {
-            "call_id": data.get("call_id"),
-            "agent_id": data.get("agent_id"),
-            "agent_version": data.get("agent_version"),
-            "dynamic_variables": dynamic_variables,
-            "messages": messages[:caller_index],
-            **_where_the_agent_was(messages[:start]),
-            "tool_results": tool_results,
-        }
-        if caller["role"] != "user":
-            state["caller_role"] = caller["role"]
-        turns.append(
-            {
-                "index": len(turns),
-                "user_input": caller.get("content", ""),
-                "state": state,
-                "output": _output_of([entry for entry, _ in pairs[start:i]]),
-            }
-        )
+        turns.append(turn_at(start, i, caller_index))
+        answered_through = i
+
+    error = _ended_on_error(data)
+    if error is not None:
+        unanswered = _last_caller_index(messages, len(messages))
+        if unanswered is not None and unanswered >= answered_through:
+            turns.append(turn_at(len(messages), len(messages), unanswered))
+        if turns:
+            turns[-1]["failure"] = f"The call ended with {error}"
+    for index, turn in enumerate(turns):
+        turn["index"] = index
     return turns
 
 
@@ -342,7 +386,7 @@ def tool_mocks_for(
 
 def _record_state(trace_function_key: str, turn: dict[str, Any]) -> None:
     state = dict(turn["state"])
-    kept, dropped = most_recent_messages_within_budget(state["messages"])
+    kept, dropped = most_recent_within_budget(state["messages"])
     if dropped:
         warn_once(
             f"retell-conversation-too-large:{trace_function_key}",
@@ -365,13 +409,26 @@ def _label_trace(turn: dict[str, Any]) -> None:
     metadata: dict[str, Any] = {"retell.turn_index": turn["index"]}
     if call_id:
         trace.set_session_id(str(call_id))
-        trace.set_name(f"Retell call {call_id}, turn {turn['index']}")
+        trace.set_name(turn_trace_name("Retell call", str(call_id), turn["index"]))
         metadata["retell.call_id"] = str(call_id)
     if state.get("agent_id"):
         metadata["retell.agent_id"] = str(state["agent_id"])
     if state.get("agent_version") is not None:
         metadata["retell.agent_version"] = str(state["agent_version"])
+    if "latency" in turn:
+        metadata["retell.e2e_latency"] = turn["latency"]
+    if turn.get("disconnection_reason"):
+        metadata["retell.disconnection_reason"] = turn["disconnection_reason"]
     trace.set_metadata(metadata)
+
+
+def _turn_root_output(turn: dict[str, Any]) -> Any:
+    def finalize(output: Any) -> Any:
+        if turn.get("failure"):
+            raise StreamFinalizationError(turn["failure"], output)
+        return output
+
+    return finalize
 
 
 def _refuse_unrecorded_tool_calls(produced: list[dict[str, Any]]) -> None:
@@ -419,31 +476,80 @@ class BitfabRetellIntegration:
         ``call_ended`` / ``call_analyzed`` webhook payload. Each turn is a
         replayable root ``agent`` span whose input is what the caller said
         and whose output is the agent's reply messages, tool calls, and
-        whether the caller interrupted it. The conversation before the turn,
+        whether the caller interrupted it, with a ``function`` span beneath it
+        for each tool call holding its arguments and result (marked failed
+        when Retell says the tool failed). The conversation before the turn,
         the agent id and version, the dynamic variables, and the call's tool
         results are kept on the root for replay. The turns of one call share
         the call id as their session id, and each trace is named for its call
-        and turn. Each turn is its own trace even when called inside another
+        and turn. Recording the same call again (both its ``call_ended`` and
+        ``call_analyzed`` webhooks, or a webhook Retell retried) updates the
+        turns already recorded instead of adding new ones. A call that ended
+        on an error marks its last turn failed,
+        and a caller's words the agent never answered before the error become
+        that last turn. Each turn is its own trace even when called inside another
         traced function. Retell is never called. Nothing is sent when client
         capture is off. Returns the number of turns recorded.
         """
         turns = call_to_turns(call)
         for turn in turns:
-            contextvars.Context().run(self._record_turn, turn)
+            contextvars.Context().run(self._record_turn_once, turn)
         return len(turns)
+
+    def _record_turn_once(self, turn: dict[str, Any]) -> None:
+        call_id = turn["state"].get("call_id")
+        if not isinstance(call_id, str) or not call_id:
+            self._record_turn(turn)
+            return
+        trace_id = stable_uuid(
+            "retell",
+            self._client.api_key or "",
+            self._trace_function_key,
+            call_id,
+            str(turn["index"]),
+        )
+        with stable_ids(trace_id):
+            self._record_turn(turn)
 
     def _record_turn(self, turn: dict[str, Any]) -> None:
         key = self._trace_function_key
 
         @self._client._integration_span(
-            key, name=key, type="agent", instrumentation=INSTRUMENTATION
+            key,
+            name=key,
+            type="agent",
+            finalize=_turn_root_output(turn),
+            instrumentation=INSTRUMENTATION,
         )
         def turn_root(_user_input: str) -> dict[str, Any]:
             _label_trace(turn)
             _record_state(key, turn)
+            for tool_call in turn["tool_calls"]:
+                self._record_tool_call(tool_call)
             return turn["output"]
 
         turn_root(turn["user_input"])
+
+    def _record_tool_call(self, tool_call: dict[str, Any]) -> None:
+        name = str(tool_call.get("name") or "tool")
+
+        def finalize(output: Any) -> Any:
+            if tool_call.get("successful") is False:
+                raise StreamFinalizationError(f'The tool "{name}" failed', output)
+            return output
+
+        @self._client._integration_span(
+            self._trace_function_key,
+            name=name,
+            type="function",
+            capture_when="nested",
+            finalize=finalize,
+            instrumentation=INSTRUMENTATION,
+        )
+        def recorded_tool_call(_arguments: Any) -> Any:
+            return tool_call.get("output", "")
+
+        recorded_tool_call(tool_call.get("arguments"))
 
     def _retell(self) -> Any:
         if self._retell_client is not None:
@@ -558,6 +664,8 @@ class BitfabRetellIntegration:
             if inspect.isawaitable(response):
                 response = await response
             produced = [_as_dict(m) for m in _as_dict(response).get("messages") or []]
+            for tool_call in _recorded_tool_results(produced):
+                integration._record_tool_call(tool_call)
             _refuse_unrecorded_tool_calls(produced)
             return _output_of(produced)
 

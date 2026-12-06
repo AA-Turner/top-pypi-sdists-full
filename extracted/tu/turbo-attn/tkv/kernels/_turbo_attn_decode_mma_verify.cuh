@@ -168,24 +168,26 @@ __host__ __device__ constexpr int tq_verify_mma_smem_bytes()
          + tq_verify_mma_scratch_bytes();
 }
 
+// One piece of a KV head's scan: tokens [split_start, split_end) of
+// sequence batch_idx, rows row_off .. row_off + M - 1 of its block, written
+// at o_base / lse_base (the split's slot, the KV head's first head) plus the
+// row and head strides. The split launch hands each CTA one
+// (tq_verify_mma_cta); the stream-K body hands a CTA several.
 template <typename Loader, typename RangePolicy, typename OutputPolicy>
-__device__ __forceinline__ void tq_verify_mma_cta(
+__device__ __forceinline__ void tq_verify_mma_piece(
     const TqIoDtype* __restrict__ q,
     const uint8_t* __restrict__ cache,
     const typename Loader::LoaderTensors& lt,
     const int32_t* __restrict__ page_indices,
-    const int32_t* __restrict__ page_indptr,
-    const int32_t* __restrict__ last_page_len,
     float* __restrict__ partial_o,
     float* __restrict__ partial_lse,
     const int64_t token_stride, const int64_t page_stride,
     const int num_kv_heads, const int head_dim, const int page_size,
     const int q_stride_seq, const int q_stride_tok, const int q_stride_h,
-    const int num_splits,
-    const int o_stride_batch, const int o_stride_split,
-    const int o_stride_row, const int o_stride_head,
-    const int lse_stride_batch, const int lse_stride_split,
-    const int lse_stride_row, const int lse_stride_head,
+    const int batch_idx, const int kv_head_idx, const int row_off,
+    const int p_start, const int seq_len, const int split_start, const int split_end,
+    const int64_t o_base, const int o_stride_row, const int o_stride_head,
+    const int64_t lse_base, const int lse_stride_row, const int lse_stride_head,
     const int sliding_window, const TqScoreMod& sm_base)
 {
     using namespace tq_mma;
@@ -232,46 +234,14 @@ __device__ __forceinline__ void tq_verify_mma_cta(
     const int tid = wid * BDX + tx;
 
     constexpr int M_TOTAL = OutputPolicy::M_TOTAL;
-    constexpr int NUM_ROW_GROUPS = OutputPolicy::NUM_ROW_GROUPS;
-    const int bx = blockIdx.x;
-    const int row_group = (NUM_ROW_GROUPS > 1) ? (bx % NUM_ROW_GROUPS) : 0;
-    const int bx_kv = (NUM_ROW_GROUPS > 1) ? (bx / NUM_ROW_GROUPS) : bx;
-    const int row_off = row_group * kRows;
-    const int split_idx = bx_kv % num_splits;
-    const int tmp2 = bx_kv / num_splits;
-    const int kv_head_idx = tmp2 % num_kv_heads;
-    const int batch_idx = tmp2 / num_kv_heads;
     // A head group under 8 pads the mma's N with zero heads, as in the
     // single-token body: their scores are 0 and their outputs never written.
     const int head0 = kv_head_idx * BDY;
-
-    const int p_start = page_indptr[batch_idx];
-    const int num_pages = page_indptr[batch_idx + 1] - p_start;
-    const int seq_len = (num_pages > 0)
-        ? (num_pages - 1) * page_size + last_page_len[batch_idx] : 0;
-    // The grid scan range comes from the BLOCK's leftmost row, as in the SIMT
-    // verify, so every row group partitions KV identically.
+    // The block's leftmost row's causal end (the scan range's anchor).
     const int block_causal = seq_len - M_TOTAL + 1;
-    const int scan_lo = RangePolicy::scan_lo(seq_len, sliding_window, block_causal);
-    const int scan_hi = RangePolicy::scan_hi(seq_len, sliding_window);
-    const int scan_len = scan_hi - scan_lo;
-    const int tokens_per_split = (scan_len > 0) ? (scan_len + num_splits - 1) / num_splits : 0;
-    const int split_start = scan_lo + split_idx * tokens_per_split;
-    const int split_end = (scan_len > 0) ? min(split_start + tokens_per_split, scan_hi) : scan_lo;
-    const bool is_null = (seq_len == 0) || (scan_len <= 0) || (split_start >= scan_hi)
-                         || (split_end <= split_start);
-
     auto lse_at = [&](int r, int h) {
-        return batch_idx * lse_stride_batch + split_idx * lse_stride_split
-             + (row_off + r) * lse_stride_row + (head0 + h) * lse_stride_head;
+        return lse_base + (row_off + r) * lse_stride_row + h * lse_stride_head;
     };
-    if (is_null) {
-        for (int i = tid; i < kRows * BDY; i += kBlock) {
-            partial_lse[lse_at(i / BDY, i % BDY) + 0] = -1e30f;
-            partial_lse[lse_at(i / BDY, i % BDY) + 1] = 0.0f;
-        }
-        return;
-    }
 
     extern __shared__ __align__(128) uint8_t smem_raw[];  // cp.async stage phase, see _turbo_attn_decode.cu
     float* codec_smem = reinterpret_cast<float*>(smem_raw + kKvBytes);
@@ -546,8 +516,7 @@ __device__ __forceinline__ void tq_verify_mma_cta(
     // order: one group writes its state as the split's; several store_o
     // scaled by exp(m_w - max), then a sum over groups from 0.
     auto o_at = [&](int r, int h) {
-        return batch_idx * o_stride_batch + split_idx * o_stride_split
-             + (row_off + r) * o_stride_row + (head0 + h) * o_stride_head;
+        return o_base + (row_off + r) * o_stride_row + h * o_stride_head;
     };
     const float dq = quad_sum(d_run);
     if constexpr (kWarps == 1) {
@@ -619,4 +588,77 @@ __device__ __forceinline__ void tq_verify_mma_cta(
         partial_lse[lse_at(ls.row, ls.head) + 0] = m;
         partial_lse[lse_at(ls.row, ls.head) + 1] = d;
     }
+}
+
+// The split launch's CTA: its (sequence, KV head, split, row group) from the
+// block index, the split's slice of the block's scan range, then the piece.
+template <typename Loader, typename RangePolicy, typename OutputPolicy>
+__device__ __forceinline__ void tq_verify_mma_cta(
+    const TqIoDtype* __restrict__ q,
+    const uint8_t* __restrict__ cache,
+    const typename Loader::LoaderTensors& lt,
+    const int32_t* __restrict__ page_indices,
+    const int32_t* __restrict__ page_indptr,
+    const int32_t* __restrict__ last_page_len,
+    float* __restrict__ partial_o,
+    float* __restrict__ partial_lse,
+    const int64_t token_stride, const int64_t page_stride,
+    const int num_kv_heads, const int head_dim, const int page_size,
+    const int q_stride_seq, const int q_stride_tok, const int q_stride_h,
+    const int num_splits,
+    const int o_stride_batch, const int o_stride_split,
+    const int o_stride_row, const int o_stride_head,
+    const int lse_stride_batch, const int lse_stride_split,
+    const int lse_stride_row, const int lse_stride_head,
+    const int sliding_window, const TqScoreMod& sm_base)
+{
+    constexpr int kRows = OutputPolicy::M;
+    constexpr int M_TOTAL = OutputPolicy::M_TOTAL;
+    constexpr int NUM_ROW_GROUPS = OutputPolicy::NUM_ROW_GROUPS;
+    constexpr int kBlock = tq_verify_mma_block_size();
+    const int tid = threadIdx.y * BDX + threadIdx.x;
+    const int bx = blockIdx.x;
+    const int row_group = (NUM_ROW_GROUPS > 1) ? (bx % NUM_ROW_GROUPS) : 0;
+    const int bx_kv = (NUM_ROW_GROUPS > 1) ? (bx / NUM_ROW_GROUPS) : bx;
+    const int row_off = row_group * kRows;
+    const int split_idx = bx_kv % num_splits;
+    const int tmp2 = bx_kv / num_splits;
+    const int kv_head_idx = tmp2 % num_kv_heads;
+    const int batch_idx = tmp2 / num_kv_heads;
+    const int head0 = kv_head_idx * BDY;
+
+    const int p_start = page_indptr[batch_idx];
+    const int num_pages = page_indptr[batch_idx + 1] - p_start;
+    const int seq_len = (num_pages > 0)
+        ? (num_pages - 1) * page_size + last_page_len[batch_idx] : 0;
+    // The grid scan range comes from the BLOCK's leftmost row, as in the SIMT
+    // verify, so every row group partitions KV identically.
+    const int block_causal = seq_len - M_TOTAL + 1;
+    const int scan_lo = RangePolicy::scan_lo(seq_len, sliding_window, block_causal);
+    const int scan_hi = RangePolicy::scan_hi(seq_len, sliding_window);
+    const int scan_len = scan_hi - scan_lo;
+    const int tokens_per_split = (scan_len > 0) ? (scan_len + num_splits - 1) / num_splits : 0;
+    const int split_start = scan_lo + split_idx * tokens_per_split;
+    const int split_end = (scan_len > 0) ? min(split_start + tokens_per_split, scan_hi) : scan_lo;
+    const bool is_null = (seq_len == 0) || (scan_len <= 0) || (split_start >= scan_hi)
+                         || (split_end <= split_start);
+    const int64_t o_base = (int64_t)batch_idx * o_stride_batch + (int64_t)split_idx * o_stride_split
+                         + (int64_t)head0 * o_stride_head;
+    const int64_t lse_base = (int64_t)batch_idx * lse_stride_batch
+                           + (int64_t)split_idx * lse_stride_split + (int64_t)head0 * lse_stride_head;
+    if (is_null) {
+        for (int i = tid; i < kRows * BDY; i += kBlock) {
+            const int64_t at = lse_base + (row_off + i / BDY) * lse_stride_row
+                             + (i % BDY) * lse_stride_head;
+            partial_lse[at + 0] = -1e30f;
+            partial_lse[at + 1] = 0.0f;
+        }
+        return;
+    }
+    tq_verify_mma_piece<Loader, RangePolicy, OutputPolicy>(
+        q, cache, lt, page_indices, partial_o, partial_lse, token_stride, page_stride,
+        num_kv_heads, head_dim, page_size, q_stride_seq, q_stride_tok, q_stride_h,
+        batch_idx, kv_head_idx, row_off, p_start, seq_len, split_start, split_end,
+        o_base, o_stride_row, o_stride_head, lse_base, lse_stride_row, lse_stride_head,
+        sliding_window, sm_base);
 }

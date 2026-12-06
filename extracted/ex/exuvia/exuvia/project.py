@@ -13,11 +13,15 @@ import json
 import os
 import re
 import shutil
+import time
+import unicodedata
+from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, tzinfo
 from pathlib import Path
 from typing import Any, Callable
 
+from . import attach
 from .keys import key_columns, on_duplicate_value
 
 NODE_NAME = re.compile(r"^[a-z_][a-z0-9_]*$")
@@ -30,10 +34,13 @@ PARAM_TYPES = ("date", "string", "number", "boolean")
 # A project's display name (exuvia.json `name`): what lists and the app bar
 # show. Its id (the folder, the URL) never changes; the name can.
 NAME_MAX = 100
-_NAME_BAD = re.compile(r"[\x00-\x1f\x7f\u2028\u2029]")
+_NAME_BAD = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]")  # controls, line breaks, bidi overrides
 HELPER_DIR = "lib"
 HELPER_MAX_BYTES = 512 * 1024
 _MODULE_PART = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+# How long a file has to have been left alone before Project.load trusts its
+# stamp (mtime, size) to say it has not changed since.
+LOAD_SETTLE_NS = 2_000_000_000
 
 # Project documents: Markdown for people (the working plan, a decision log,
 # open caveats) under ``docs/``, and a ``README.md`` at the root that says
@@ -126,6 +133,9 @@ class Node:
     # otherwise how many seconds an output stays recent enough not to re-run
     # (0, from ``live=True``: every time).
     live: float | None = None
+    # What a SQL node attaches before it runs (attach.py), by the name its
+    # SQL reads it under: a DuckDB attach target or a connector.
+    attach: dict[str, str] = field(default_factory=dict)
     schedule_source: str | None = None  # "code" | "config" (exuvia.json `schedules`)
     # The stage it belongs to on the canvas (exuvia.json `stages`). Kept out
     # of the node file so arranging nodes in stages never changes their code hash.
@@ -192,6 +202,12 @@ class Graph:
     nodes: dict[str, Node]
     views: dict[str, View] = field(default_factory=dict)
     stages: dict[str, Stage] = field(default_factory=dict)
+    # Built on first use: a graph's nodes and their deps do not change once
+    # Project.load returns it (a change loads a new Graph). Without them,
+    # downstream() scanned every node and effective_params() walked every
+    # ancestor, so status() and topo_order() were quadratic in the nodes.
+    _children: dict[str, list[str]] | None = field(default=None, init=False, repr=False, compare=False)
+    _params: dict[str, frozenset[str]] = field(default_factory=dict, init=False, repr=False, compare=False)
 
     def readers(self, name: str) -> list[str]:
         """Views that read node ``name``'s output."""
@@ -201,7 +217,13 @@ class Graph:
         return [d for d in self.nodes[name].deps if d in self.nodes]
 
     def downstream(self, name: str) -> list[str]:
-        return [n.name for n in self.nodes.values() if name in n.deps]
+        if self._children is None:
+            children: dict[str, list[str]] = {}
+            for n in self.nodes.values():
+                for d in dict.fromkeys(n.deps):
+                    children.setdefault(d, []).append(n.name)
+            self._children = children
+        return list(self._children.get(name, ()))
 
     def ancestors(self, name: str) -> set[str]:
         out: set[str] = set()
@@ -230,6 +252,21 @@ class Graph:
         A partitioned node's own parameters don't count: each run (one per
         ``as_of``, say) adds its partitions to one output, which downstream
         nodes read whole."""
+        if not self._params:
+            # Every node's at once, upstream first: a node's are its own and
+            # its upstream nodes' (which already hold their ancestors').
+            try:
+                order = self.topo_order()
+            except ValueError:  # a cycle: walk the ancestors each time
+                order = []
+            for n in order:
+                node = self.nodes[n]
+                names = set() if node.partition_by else set(node.params)
+                for d in self.upstream(n):
+                    names |= self._params[d]
+                self._params[n] = frozenset(names)
+        if name in self._params:
+            return sorted(self._params[name])
         names: set[str] = set()
         for n in {name} | self.ancestors(name):
             if not self.nodes[n].partition_by:
@@ -269,6 +306,8 @@ def clean_name(name: str) -> str:
     means none (the project shows its id). ValueError for one longer than
     NAME_MAX or with a line break or other control character in it."""
     name = name.strip()
+    if all(unicodedata.category(c) in ("Cf", "Zs") for c in name):  # nothing visible (U+200B, U+FEFF): none
+        return ""
     if _NAME_BAD.search(name):
         raise ValueError("a project name is one line, without tabs or control characters")
     if len(name) > NAME_MAX:
@@ -292,6 +331,8 @@ class Project:
         self.docs_dir.mkdir(parents=True, exist_ok=True)
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self.config = self._load_config()
+        # load()'s last graph, the stamp of the files it was parsed from, and the config it read.
+        self._loaded: tuple[tuple[tuple[str, int, int, int], ...], Graph, dict[str, Any]] | None = None
 
     @property
     def name(self) -> str:
@@ -391,7 +432,55 @@ class Project:
             if p.is_file() and p.suffix in NODE_SUFFIXES and not p.name.startswith("_")
         )
 
+    def _load_stamp(self) -> tuple[tuple[str, int, int, int], ...]:
+        """(path, mtime, size, inode) of every file and folder load() reads:
+        exuvia.json, nodes/, lib/ and the view folders. A load that changes
+        nothing costs these stats (a few ms for 300 nodes) instead of a parse."""
+        out: list[tuple[str, int, int, int]] = []
+
+        def add(path: str) -> None:
+            try:
+                st = os.stat(path)
+            except OSError:
+                return
+            out.append((path, st.st_mtime_ns, st.st_size, st.st_ino))
+
+        add(str(self.root / "exuvia.json"))
+        add(str(self.nodes_dir))
+        with suppress(OSError), os.scandir(self.nodes_dir) as it:
+            for e in it:
+                add(e.path)
+        for base, skip_top in ((self.lib_dir, False), (self.views_dir, True)):
+            for dirpath, dirnames, filenames in os.walk(base):
+                top = skip_top and dirpath == str(base)
+                dirnames[:] = [
+                    d for d in dirnames
+                    if d not in _VIEW_SKIP and (not d.startswith(".") if top or base == self.lib_dir else _VIEW_PART.match(d))
+                ]
+                add(dirpath)
+                for f in filenames:
+                    add(os.path.join(dirpath, f))
+        return tuple(out)
+
     def load(self) -> Graph:
+        """The project's graph as its files are now. Parsed again only when
+        one of them changed (_load_stamp): Workspace loads at the start of
+        every run, push, cascade and tick, on the event loop. Nothing changes a
+        Graph once returned, so an unchanged project gets the same one back."""
+        now = time.time_ns()
+        stamp = self._load_stamp()
+        kept = self._loaded
+        if kept is not None and kept[0] == stamp:
+            self.config = kept[2]
+            return kept[1]
+        graph = self._parse_all()
+        # A file written in the clock tick its stamp was taken in could change
+        # again without its stamp changing: keep only what has been still a while.
+        settled = all(now - mtime > LOAD_SETTLE_NS for _, mtime, _, _ in stamp)
+        self._loaded = (stamp, graph, self.config) if settled else None
+        return graph
+
+    def _parse_all(self) -> Graph:
         self.config = self._load_config()  # picks up hand edits to exuvia.json
         raw: dict[str, Node] = {}
         helper_cache: dict[Path, tuple[str, set[str]]] = {}
@@ -418,7 +507,7 @@ class Project:
         names = set(raw)
         for n in raw.values():
             if n.kind == "sql" and n.parse_error is None:
-                n.deps = sql_deps(self.source(n.name), names - {n.name})
+                n.deps = sql_deps(self.source(n.name), names - {n.name}, set(n.attach))
         graph = Graph(raw)
         for name in graph.cycle_members():
             graph.nodes[name].parse_error = "Dependency cycle: this node (indirectly) depends on itself."
@@ -430,6 +519,12 @@ class Project:
                 n.parse_error = f"Unknown upstream node(s): {', '.join(missing)}"
             if n.runs_on and n.deps and n.parse_error is None:
                 n.parse_error = RUNS_ON_DEPS
+            clash = sorted(a for a in n.attach if a.lower() in names)
+            if clash and n.parse_error is None:
+                n.parse_error = (
+                    f"`attach`: {', '.join(clash)} is also a node's name, and the SQL reads both the same way. "
+                    "Attach it under another name."
+                )
             unknown = [p for p in n.params if p not in declared]
             if unknown and n.parse_error is None:
                 n.parse_error = (
@@ -946,6 +1041,14 @@ def _sql_logic(text: str) -> str:
     return "\n".join(kept)
 
 
+def sql_header(text: str) -> Node:
+    """A SQL node's header settings, read as the graph reads them (the
+    runner's view of ``attach``)."""
+    node = Node(name="", kind="sql", path="")
+    _parse_sql(node, text)
+    return node
+
+
 def _sql_setting(line: str) -> tuple[str, str] | None:
     """``(key, value)`` when a leading ``--`` line is a header setting such
     as ``-- schedule: 0 17 * * 1-5``; None when it is description."""
@@ -1016,6 +1119,11 @@ def _parse_python(node: Node, text: str) -> None:
                 node.on_duplicate = on_duplicate_value(value)
             elif kw.arg == "merge":
                 node.merge = _merge_value(value)
+            elif kw.arg == "attach":
+                raise ValueError(
+                    "`attach` is for SQL nodes: a Python node attaches with DuckDB itself "
+                    "(`con = duckdb.connect(); con.execute(\"ATTACH ...\")`), reading secrets from os.environ."
+                )
     _check_key(node)
     if node.push:
         _check_push(node)
@@ -1206,6 +1314,11 @@ def _parse_sql(node: Node, text: str) -> None:
             node.merge = _merge_value(val)
         elif key == "runs_on":
             node.runs_on = runs_on_label(val)
+        elif key == "attach":
+            alias, source = attach.check(val)
+            if alias in node.attach:
+                raise ValueError(f"`attach`: {alias} is attached twice; give each database its own name.")
+            node.attach[alias] = source
     # Markdown, as a Python node's docstring is: its lines and blank lines kept.
     node.description = "\n".join(desc).strip()
     _check_key(node)
@@ -1219,8 +1332,24 @@ _SQL_STRING = re.compile(r"'(?:[^']|'')*'")
 _IDENT = re.compile(r'"([^"]+)"|\b([A-Za-z_][A-Za-z0-9_]*)\b')
 
 
-def sql_deps(text: str, names: set[str]) -> list[str]:
-    body = _SQL_STRING.sub("''", _SQL_COMMENT.sub(" ", text))
+_NAME_PART = r'(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_]*)'
+
+
+def sql_deps(text: str, names: set[str], attached: set[str] | None = None) -> list[str]:
+    """The nodes a SQL node reads: the names in its SQL that are nodes'.
+    A table of an attached database (``crm.public.orders``, by the header's
+    ``attach`` or an ``ATTACH ... AS crm`` statement) is never a node, even
+    one named ``orders``."""
+    uncommented = _SQL_COMMENT.sub(" ", text)
+    aliases = {a.lower() for a in attached or ()} | attach.aliases_in_sql(uncommented)
+    body = _SQL_STRING.sub("''", uncommented)
+    if aliases:
+        body = attach.ATTACH_STATEMENT.sub(" ", body)
+        alias = "|".join(re.escape(a) for a in sorted(aliases))
+        dotted = re.compile(
+            rf'(?:\b(?:{alias})\b|"(?:{alias})")\s*\.\s*{_NAME_PART}(?:\s*\.\s*{_NAME_PART})?', re.I
+        )
+        body = dotted.sub(" ", body)
     found: list[str] = []
     for m in _IDENT.finditer(body):
         ident = (m.group(1) or m.group(2) or "").lower()
@@ -1485,7 +1614,7 @@ RUN_OPTIONS = ("retries", "retry_delay", "overlap", "timeout")
 # Header settings a SQL node's leading `--` lines can make, and the ones of
 # them an empty value leaves out (that line is then description).
 _SQL_SETTINGS = {"schedule", "cascade", "params", "live", "partition_by", "key", "merge"}
-_SQL_SETTINGS_WITH_VALUE = {"chart", "tags", "on_duplicate", "runs_on", *RUN_OPTIONS}
+_SQL_SETTINGS_WITH_VALUE = {"chart", "tags", "on_duplicate", "runs_on", "attach", *RUN_OPTIONS}
 MAX_RETRIES = 10
 MAX_TIMEOUT = 86400
 OVERLAP_POLICIES = ("queue", "skip")

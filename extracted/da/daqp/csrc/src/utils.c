@@ -10,6 +10,12 @@
 #ifndef DAQP_AVI_PIVOT_TRIGGER
 #define DAQP_AVI_PIVOT_TRIGGER ((c_float)0.05)
 #endif
+#ifndef DAQP_AVI_RHO_SCALE
+#define DAQP_AVI_RHO_SCALE ((c_float)0.3)
+#endif
+#ifndef DAQP_AVI_KKT_EPS // H + DAQP_AVI_KKT_EPS*||H||_F*I is factored for a singular H
+#define DAQP_AVI_KKT_EPS ((c_float)1e-5)
+#endif
 #ifndef DAQP_AVI_RETRY_RHO_REDUCTION
 #define DAQP_AVI_RETRY_RHO_REDUCTION ((c_float)16.0)
 #endif
@@ -93,7 +99,7 @@ static c_float daqp_max_abs_diag(const c_float *H, const int n){
     return scale;
 }
 
-static int daqp_update_R(DAQPWorkspace *work, c_float *H,
+static int daqp_update_R(DAQPWorkspace *work, const c_float *H,
         int is_factored, int defer_inverse);
 static int daqp_finish_Rinv(DAQPWorkspace *work, const c_float *H, int is_factored);
 
@@ -119,6 +125,7 @@ static void daqp_install_avi_rho(
         avi->Hs_rho[i*n+i] += rho;
         avi->H_rho[i*n+i] += rho;
     }
+    avi->H_rho_factored = 0;
 }
 
 int daqp_retry_avi_with_reduced_rho(DAQPWorkspace* work){
@@ -130,7 +137,6 @@ int daqp_retry_avi_with_reduced_rho(DAQPWorkspace* work){
     avi->retry_rho_needed = 0; // At most one retry per setup
     retry_rho = avi->rho/DAQP_AVI_RETRY_RHO_REDUCTION;
     daqp_install_avi_rho(avi,work->qp,retry_rho);
-    daqp_lu(avi->H_rho,avi->P_H2,work->n);
     error_flag = daqp_update_Rinv(work,avi->Hs_rho,0);
     if(error_flag < 0) return error_flag;
     daqp_update_v(work->qp->f,work);
@@ -143,7 +149,7 @@ int daqp_retry_avi_with_reduced_rho(DAQPWorkspace* work){
 
 // A zero row is infeasible if its bounds cross (unless it is immutable, as in
 // daqp_check_bounds), or if 0 is outside its bounds (unless it is soft or ignored)
-static int daqp_zero_row_infeasible(DAQPWorkspace* work, int i, c_float* bupper, c_float* blower){
+static int daqp_zero_row_infeasible(DAQPWorkspace* work, int i, const c_float* bupper, const c_float* blower){
     const int s = DAQP_ZERO_ROW_SENSE(work->sense[i]);
     if(bupper[i]-blower[i] < -work->settings->primal_tol && !(s & DAQP_IMMUTABLE)) return 1;
     return (bupper[i] < -work->settings->zero_tol || blower[i] > work->settings->zero_tol) &&
@@ -218,7 +224,6 @@ static int daqp_update_ldp_core(int mask, DAQPWorkspace *work, DAQPProblem* qp){
                 // Early unconstrained check for AVI: skip Cholesky if x=-H^{-1}f is feasible
                 unconstrained_flag = daqp_check_unconstrained(work,mask);
                 if(unconstrained_flag == DAQP_UNCONSTRAINED_OPTIMAL) return 0;
-                daqp_lu(work->avi->H_rho, work->avi->P_H2, work->n);
                 error_flag = daqp_update_Rinv(work, work->avi->Hs_rho,0);
             }
         }
@@ -363,11 +368,11 @@ int daqp_update_ldp(int mask, DAQPWorkspace *work, DAQPProblem* qp){
     return DAQP_PRESOLVED_FLAG(flag,pq != qp);
 }
 
-int daqp_update_Rinv(DAQPWorkspace *work, c_float* H, int is_factored){
+int daqp_update_Rinv(DAQPWorkspace *work, const c_float* H, int is_factored){
     return daqp_update_R(work,H,is_factored,0);
 }
 
-static int daqp_update_R(DAQPWorkspace *work, c_float* H, int is_factored, int defer_inverse){
+static int daqp_update_R(DAQPWorkspace *work, const c_float* H, int is_factored, int defer_inverse){
     int i, j, k, disp;
     const int n = work->n;
     c_float eps = work->settings->eps_prox;
@@ -548,6 +553,8 @@ c_float daqp_get_proximal_regularization(const DAQPWorkspace *work){
     int i;
     c_float eps, recovered, rinv;
 
+    if(work->n_prox > 0 && work->Mop != NULL && work->Mop->prox_center != NULL)
+        return work->Mop->prox_eps;
     if(work->n_prox == 0 || work->qp == NULL || work->qp->H == NULL)
         return 0.0;
 
@@ -621,7 +628,7 @@ static void daqp_rinv_product_block(const c_float* Rinv, const c_float** a,
     }
 }
 
-int daqp_update_M(DAQPWorkspace *work, c_float *A){
+int daqp_update_M(DAQPWorkspace *work, const c_float *A){
     int i,j,k,disp;
     const int n = work->n;
     const int mA = work->m-work->ms;
@@ -666,32 +673,55 @@ int daqp_update_M(DAQPWorkspace *work, c_float *A){
     return daqp_normalize_M(work);
 }
 
-void daqp_update_v(c_float *f, DAQPWorkspace *work){
+void daqp_update_v(const c_float *f, DAQPWorkspace *work){
+    if(work->v == NULL || f == NULL) return;
+    daqp_form_v(work,f,work->v);
+}
+
+// v <-- R'\f (Rinv inverted)
+void daqp_form_v(DAQPWorkspace *work, const c_float *f, c_float *v){
     int i,j,disp;
     const int n = work->n;
-    if(work->v == NULL || f == NULL) return;
     if(work->Rinv == NULL){// Rinv = I => v = R'\v = f
         if(work->RinvD != NULL)
-            for(i=0;i<n;++i) work->v[i] = f[i]*work->RinvD[i];
+            for(i=0;i<n;++i) v[i] = f[i]*work->RinvD[i];
         else
-            for(i=0;i<n;++i) work->v[i] = f[i];
+            for(i=0;i<n;++i) v[i] = f[i];
         return;
     }
     int stop_id = (work->state & DAQP_STATE_RINV_NORMALIZED) ? work->ms : 0;
     for(j=n-1,disp=DAQP_ARSUM(n);j>=stop_id;j--){
         for(i=n-1;i>j;i--)
-            work->v[i] +=work->Rinv[--disp]*f[j];
-        work->v[j]=work->Rinv[--disp]*f[j];
+            v[i] +=work->Rinv[--disp]*f[j];
+        v[j]=work->Rinv[--disp]*f[j];
     }
     for(;j>=0;j--){// Take into accoutn scaling in Rinv
         c_float col_scaling = f[j]/work->scaling[j];
         for(i=n-1;i>j;i--)
-            work->v[i] +=work->Rinv[--disp]*col_scaling;
-        work->v[j]=work->Rinv[--disp]*col_scaling;
+            v[i] +=work->Rinv[--disp]*col_scaling;
+        v[j]=work->Rinv[--disp]*col_scaling;
     }
 }
 
-int daqp_update_d(DAQPWorkspace *work, c_float *bupper, c_float *blower){
+// x <-- -H\f and v <-- R'\f with the Cholesky factor R in Rinv (DAQP_STATE_CHOLESKY_PENDING; f NULL: zero)
+void daqp_cholesky_solve(DAQPWorkspace *work, const c_float *f, c_float *v, c_float *x){
+    int i, j, disp, offset;
+    const int n = work->n;
+    c_float sum;
+    for(i = 0; i < n; i++) v[i] = f != NULL ? f[i] : 0;
+    for(i = 0, disp = 0; i < n; i++){ // (row-wise to traverse R contiguously)
+        const c_float vi = (v[i] *= work->Rinv[disp++]);
+        for(j = i+1; j < n; j++) v[j] -= work->Rinv[disp++]*vi;
+    }
+    for(i = n-1, offset = n*(n+1)/2; i >= 0; i--){
+        sum = -v[i];
+        offset -= n-i;
+        for(j = i+1; j < n; j++) sum -= work->Rinv[offset+j-i]*x[j];
+        x[i] = sum*work->Rinv[offset];
+    }
+}
+
+int daqp_update_d(DAQPWorkspace *work, const c_float *bupper, const c_float *blower){
     /* Compute d  = b+M*v */
     int i,j,disp;
     int do_activate = 0;
@@ -734,7 +764,7 @@ int daqp_update_d(DAQPWorkspace *work, c_float *bupper, c_float *blower){
     return do_activate;
 }
 
-int daqp_check_bounds(DAQPWorkspace* work, c_float* bupper, c_float* blower){
+int daqp_check_bounds(DAQPWorkspace* work, const c_float* bupper, const c_float* blower){
     int do_activate = 0;
 #ifndef DAQP_ASSUME_VALID
     int i;
@@ -842,28 +872,11 @@ int daqp_check_unconstrained(DAQPWorkspace* work, const int mask){
     if(cholesky){
         // Form v only when checking the candidate: R' v = f, then R x = -v.
         // R is packed upper triangular with reciprocal diagonal entries.
-        c_float* v = work->v != NULL ? work->v : work->xldl;
-        int offset;
-        for(i = 0; i < n; i++) v[i] = work->qp->f != NULL ? work->qp->f[i] : 0;
-        for(i = 0, disp = 0; i < n; i++){ // (row-wise to traverse R contiguously)
-            const c_float vi = (v[i] *= work->Rinv[disp++]);
-            for(j = i+1; j < n; j++) v[j] -= work->Rinv[disp++]*vi;
-        }
-        for(i = n-1, offset = n*(n+1)/2; i >= 0; i--){
-            sum = -v[i];
-            offset -= n-i;
-            for(j = i+1; j < n; j++) sum -= work->Rinv[offset+j-i]*work->x[j];
-            work->x[i] = sum*work->Rinv[offset];
-            if(!isfinite(work->x[i])) feasible = 0;
-        }
+        daqp_cholesky_solve(work, work->qp->f, work->v != NULL ? work->v : work->xldl, work->x);
+        for(i = 0; i < n; i++) if(!isfinite(work->x[i])) feasible = 0;
     }
     else if(work->avi != NULL && !work->avi->is_symmetric){
-        // AVI: unconstrained solution is x = -H^{-1} f
-        if(work->qp->f != NULL)
-            daqp_lu_solve(work->avi->LU_H, work->avi->P_H, work->qp->f, work->x, n);
-        else
-            for(i = 0; i < n; i++) work->x[i] = 0.0;
-        for(i = 0; i < n; i++) work->x[i] = -work->x[i];
+        if(!daqp_avi_unconstrained(work, work->x)) feasible = 0;
     }
     else if(work->v != NULL){ // x = -Rinv*v
         for(i = 0; i < n; i++) work->x[i] = -work->v[i];
@@ -902,7 +915,7 @@ int daqp_check_unconstrained(DAQPWorkspace* work, const int mask){
 
 // Set the hierarchy (see DAQPHierarchy), and allocate its buffers (for the
 // workspace) the first time. Returns -1 if they cannot be allocated
-int daqp_set_hierarchy(DAQPWorkspace *work, int* break_points, const int nh){
+int daqp_set_hierarchy(DAQPWorkspace *work, const int* break_points, const int nh){
     if(work->hierarchy == NULL){
         if(nh <= 1) return 0;
         const int n = work->n, m = work->m;
@@ -944,6 +957,43 @@ void daqp_avi_reset_kkt_cache(DAQPAVI* avi, const int n, const int m){
     avi->kkt_nAS = -1;
 }
 
+// x = -H^{-1}f. For a singular H, by the proximal refinement x <-- -(H+eps*I)^{-1}(f-eps*x)
+// from x = 0, which converges if Hx = -f has a solution (returns 0 otherwise)
+int daqp_avi_unconstrained(DAQPWorkspace* work, c_float* x){
+    DAQPAVI* avi = work->avi;
+    const int n = work->n;
+    int i, it;
+    for(i = 0; i < n; i++) x[i] = 0;
+    if(work->qp->f == NULL) return 1;
+    for(it = 0; it < (avi->eps_kkt > 0 ? DAQP_AVI_KKT_REFINE : 1); it++){
+        c_float diff = 0, nx = 0;
+        for(i = 0; i < n; i++) avi->xtemp[i] = avi->eps_kkt*x[i] - work->qp->f[i];
+        daqp_lu_solve(avi->LU_H, avi->P_H, avi->xtemp, avi->Hx, n);
+        for(i = 0; i < n; i++){
+            if(fabs(avi->Hx[i]-x[i]) > diff) diff = fabs(avi->Hx[i]-x[i]);
+            if(fabs(avi->Hx[i]) > nx) nx = fabs(avi->Hx[i]);
+            x[i] = avi->Hx[i];
+        }
+        if(avi->eps_kkt == 0 || diff <= DAQP_AVI_KKT_REFINE_TOL*(1+nx)) return 1;
+    }
+    return 0;
+}
+
+// Estimate of ||(H-H')/2||_2 by power iterations
+static c_float daqp_avi_skew_norm(DAQPAVI* avi, const c_float* H, const int n){
+    int i, j, it;
+    c_float *v = avi->Hx, *w = avi->xtemp, nrm = 0;
+    for(i = 0; i < n; i++) v[i] = 1.0 + (c_float)(i%7)/7.0;
+    for(it = 0; it < 10; it++){
+        for(i = 0; i < n; i++)
+            for(j = 0, w[i] = 0; j < n; j++) w[i] += (H[i*n+j]-avi->Hsym[i*n+j])*v[j];
+        for(i = 0, nrm = 0; i < n; i++) nrm += w[i]*w[i];
+        if((nrm = sqrt(nrm)) == 0) return 0;
+        for(i = 0; i < n; i++) v[i] = w[i]/nrm;
+    }
+    return nrm;
+}
+
 int daqp_update_avi(DAQPAVI* avi, DAQPProblem* p, c_float zero_tol){
     const int n = p->n;
     // Setup matrices Hsym, Hs_rho, and H_rho, LU_H
@@ -981,7 +1031,17 @@ int daqp_update_avi(DAQPAVI* avi, DAQPProblem* p, c_float zero_tol){
     // Detect possible problematic rho from LU pivots
     int lu_status = daqp_lu(avi->LU_H, avi->P_H, n);
     daqp_avi_reset_kkt_cache(avi, n, p->m); // LU_H changed
-    if(lu_status == 0 && min_diag > 0.0){
+    for(i = 0; lu_status == 0 && i < n; i++)
+        if(fabs(avi->LU_H[i*n+i]) < 1e-10*sqrt(fro_norm_sq)) lu_status = -1;
+    avi->eps_kkt = 0;
+    if(lu_status != 0){ // Singular H (eps grows until H + eps*I is nonsingular)
+        avi->eps_kkt = DAQP_AVI_KKT_EPS*(fro_norm_sq > 0 ? sqrt(fro_norm_sq) : 1);
+        do{
+            for(i = 0, disp = 0; i < n; i++)
+                for(j = 0; j < n; j++, disp++) avi->LU_H[disp] = p->H[disp] + (i == j ? avi->eps_kkt : 0);
+        } while(daqp_lu(avi->LU_H, avi->P_H, n) != 0 && (avi->eps_kkt *= 10) < DAQP_INF);
+    }
+    else if(min_diag > 0.0){
         c_float min_lu_pivot = DAQP_INF;
         for(i = 0; i < n; i++){
             c_float pivot = fabs(avi->LU_H[i*n+i]);
@@ -996,12 +1056,14 @@ int daqp_update_avi(DAQPAVI* avi, DAQPProblem* p, c_float zero_tol){
         avi->rho = sqrt(min_diag * max_row_sum);
     else
         avi->rho = sqrt(fro_norm_sq)/2;
+    avi->rho *= DAQP_AVI_RHO_SCALE;
+    val = 1.2*daqp_avi_skew_norm(avi,p->H,n); // (DR is slow for rho < ||(H-H')/2||)
+    if(val > avi->rho) avi->rho = val;
     for(i = 0, disp = 0; i < n; i++, disp += n+1){
         avi->Hs_rho[disp] += avi->rho;
         avi->H_rho[disp] += avi->rho;
     }
-
-    // H_rho factorization deferred until needed (skipped if unconstrained optimal)
+    avi->H_rho_factored = 0; // (factored in daqp_solve_avi when first needed)
     return 1;
 }
 
@@ -1046,7 +1108,7 @@ int daqp_lu(c_float* A, int* P, int n) {
     return 0;
 }
 
-void daqp_lu_solve(c_float* LU, int* P, c_float* b, c_float* x, int n) {
+void daqp_lu_solve(c_float* LU, int* P, const c_float* b, c_float* x, int n) {
     // Solve Ly = Pb
     for (int i = 0; i < n; i++) {
         const c_float* LU_i = LU + i*n;

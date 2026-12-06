@@ -1,13 +1,8 @@
 """Character viewer views (1/2)."""
 
-# pylint: disable=unused-argument
-
-from typing import Optional, Tuple
-
 from django.contrib.auth.decorators import login_required, permission_required
 from django.core.exceptions import ObjectDoesNotExist
-from django.db import models
-from django.db.models import Count, F, Max, Q, Sum
+from django.db.models import Count, F, Max, Q
 from django.http import HttpResponse, HttpResponseNotFound, JsonResponse
 from django.shortcuts import render
 from django.urls import reverse
@@ -45,7 +40,7 @@ from memberaudit.views._common import add_common_context, bootstrap5_badge_html
 logger = get_extension_logger(__name__)
 
 
-def item_icon_plus_name_html(item, size=DEFAULT_ICON_SIZE) -> Tuple[str, str]:
+def item_icon_plus_name_html(item, size=DEFAULT_ICON_SIZE) -> tuple[str, str]:
     """Return generated HTML with name and icon for asset and contract items."""
     if item.is_blueprint_copy:
         variant = item.eve_type.IconVariant.BPC
@@ -147,18 +142,7 @@ def character_viewer(request, character_pk: int, character: Character) -> HttpRe
 
 
 def _asset_total_for_character(character):
-    character_assets_total = (
-        character.assets.exclude(is_blueprint_copy=True)
-        .aggregate(
-            total=Sum(
-                F("quantity") * F("eve_type__market_price__average_price"),
-                output_field=models.FloatField(),
-            )
-        )
-        .get("total")
-    )
-
-    return character_assets_total
+    return character.assets.total_value()
 
 
 def _mail_for_character(character):
@@ -210,10 +194,10 @@ def _mail_labels_for_character(character, mailing_lists):
         )
     )
     total_unread_count = sum(
-        (obj["unread_count_2"] for obj in mail_labels if obj["unread_count_2"])
+        obj["unread_count_2"] for obj in mail_labels if obj["unread_count_2"]
     )
     total_unread_count += sum(
-        (obj["unread_count"] for obj in mailing_lists if obj["unread_count"])
+        obj["unread_count"] for obj in mailing_lists if obj["unread_count"]
     )
     mail_labels.append(
         {
@@ -243,7 +227,10 @@ def _mailing_lists_for_character(character):
 
 
 def _identify_user_characters(request, character):
-    """Identify all characters owned by this user for sidebar."""
+    """Identify all characters owned by this user for sidebar.
+
+    Registered characters the requesting user can not access are excluded.
+    """
     if not character.user:
         eve_characters_of_user = EveCharacter.objects.none()
     else:
@@ -263,16 +250,12 @@ def _identify_user_characters(request, character):
             "pk", flat=True
         )
     )
-    all_characters = [
-        {
-            **obj,
-            **{
-                "has_access": (obj["memberaudit_character_pk"] in accessible_characters)
-            },
-        }
+    return [
+        obj
         for obj in all_characters
+        if not obj["memberaudit_character_pk"]
+        or obj["memberaudit_character_pk"] in accessible_characters
     ]
-    return all_characters
 
 
 @login_required
@@ -314,9 +297,10 @@ def character_assets_data(
             else:
                 actions_html = ""
 
-            location_name = (
-                f"{asset.location.name_plus} "
-                f"({location_counts.get(asset.location_id, 0)})"
+            location_name = format_html(
+                "{} ({})",
+                asset.location.name_plus,
+                location_counts.get(asset.location_id, 0),
             )
             if location_name not in location_totals:
                 location_totals[location_name] = 0.0
@@ -553,12 +537,16 @@ def character_contracts_data(
                 "contract_id": contract.contract_id,
                 "summary": contract.summary(),
                 "type": contract.get_contract_type_display().title(),
-                "from": contract.issuer.name,
-                "to": contract.assignee.name if contract.assignee else "(None)",
+                "from": format_html("{}", contract.issuer.name),
+                "to": (
+                    format_html("{}", contract.assignee.name)
+                    if contract.assignee
+                    else "(None)"
+                ),
                 "status": contract.get_status_display(),
                 "date_issued": contract.date_issued.isoformat(),
                 "time_left": time_left,
-                "info": contract.title,
+                "info": format_html("{}", contract.title),
                 "actions": actions_html,
             }
         )
@@ -742,7 +730,7 @@ def character_fw_stats(
 ) -> HttpResponse:
     """Render view for character FW stats."""
     try:
-        fw_stats: Optional[CharacterFwStats] = character.fw_stats
+        fw_stats: CharacterFwStats | None = character.fw_stats
     except ObjectDoesNotExist:
         fw_stats = None
     if fw_stats:

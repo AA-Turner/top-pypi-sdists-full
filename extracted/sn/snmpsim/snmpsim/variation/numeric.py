@@ -44,16 +44,24 @@ def init(**context):
 
         if context["options"]:
             for x in split(context["options"], ","):
-                for k, v in split(x, ":"):
-                    if k == "addon":
-                        if k in moduleContext["settings"]:
-                            moduleContext["settings"][k].append(v)
+                option = split(x, ":")
 
-                        else:
-                            moduleContext["settings"][k] = [v]
+                if len(option) != 2:
+                    raise error.SnmpsimError(
+                        "Bad numeric module option %r, expected NAME:VALUE" % x
+                    )
+
+                k, v = option
+
+                if k == "addon":
+                    if k in moduleContext["settings"]:
+                        moduleContext["settings"][k].append(v)
 
                     else:
-                        moduleContext["settings"][k] = v
+                        moduleContext["settings"][k] = [v]
+
+                else:
+                    moduleContext["settings"][k] = v
 
                 if "iterations" in moduleContext["settings"]:
                     moduleContext["settings"]["iterations"] = int(
@@ -243,9 +251,7 @@ def record(oid, tag, value, **context):
 
     if moduleContext["iterations"]:
         if context["stopFlag"]:  # switching to final iteration
-            log.info(
-                "numeric: %s iterations " "remaining" % moduleContext["iterations"]
-            )
+            log.info("numeric: %s iterations remaining" % moduleContext["iterations"])
 
             moduleContext["iterations"] -= 1
             moduleContext["started"] = time.time()

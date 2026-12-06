@@ -441,9 +441,8 @@ class Member3D:
         L = self.L()
         m = zeros((12, 12))
 
-        # Distribute half mass to each node's translational DOFs
-        # TODO: Distribute the mass based on distance from each load instead
-        i_node_mass = load_mass*(1 - x)/L
+        # Distribute mass to each node's translational DOFs based on the load location
+        i_node_mass = load_mass*(L - x)/L
         j_node_mass = load_mass*x/L
         m[0, 0] = i_node_mass   # FX i-node
         m[1, 1] = i_node_mass   # FY i-node
@@ -1369,7 +1368,7 @@ class Member3D:
             ax.legend(fontsize='small')
             ax.set_title('Member ' + self.name + '\nEnvelope')
 
-        ax.set_ylabel('Shear')
+        ax.set_ylabel(f'Shear ({Direction})')
         ax.set_xlabel('Location')
         Member3D.__plt.show()
 
@@ -1679,7 +1678,7 @@ class Member3D:
             ax.legend(fontsize='small')
             ax.set_title('Member ' + self.name + '\nEnvelope')
 
-        ax.set_ylabel('Moment')
+        ax.set_ylabel(f'Moment ({Direction})')
         ax.set_xlabel('Location')
         Member3D.__plt.show()
 
@@ -1941,7 +1940,7 @@ class Member3D:
             ax.legend(fontsize='small')
             ax.set_title('Member ' + self.name + '\nEnvelope')
 
-        ax.set_ylabel('Torsional Moment (Warping Torsion Not Included)')
+        ax.set_ylabel('Torsional Moment (Mx; Warping Torsion Not Included)')
         ax.set_xlabel('Location')
         Member3D.__plt.show()
 
@@ -2176,7 +2175,7 @@ class Member3D:
             ax.legend(fontsize='small')
             ax.set_title('Member ' + self.name + '\nEnvelope')
 
-        ax.set_ylabel('Axial Force')
+        ax.set_ylabel('Axial Force (Fx)')
         ax.set_xlabel('Location')
         Member3D.__plt.show()
 
@@ -2495,7 +2494,7 @@ class Member3D:
             ax.legend(fontsize='small')
             ax.set_title('Member ' + self.name + '\nEnvelope')
 
-        ax.set_ylabel('Deflection')
+        ax.set_ylabel(f'Deflection ({Direction})')
         ax.set_xlabel('Location')
         Member3D.__plt.show()
 
@@ -2690,7 +2689,7 @@ class Member3D:
         x, d_relative = self.rel_deflection_array(Direction, n_points, combo_name)
 
         Member3D.__plt.plot(x, d_relative)
-        Member3D.__plt.ylabel('Relative Deflection')
+        Member3D.__plt.ylabel(f'Relative Deflection ({Direction})')
         Member3D.__plt.xlabel('Location')
         Member3D.__plt.title('Member ' + self.name + '\n' + combo_name)
         Member3D.__plt.show()
@@ -3124,6 +3123,10 @@ class Member3D:
         compute_result = method_map.get(result_name)
         if compute_result is None:
             raise ValueError(f"Unsupported result_name: {result_name}")
+
+        # A submember may contain no sample points when the physical member is sampled sparsely.
+        if x_array.size == 0:
+            return zeros((2, 0))
 
         idx = 0  # Tracks current position in x_array
         n = x_array.size

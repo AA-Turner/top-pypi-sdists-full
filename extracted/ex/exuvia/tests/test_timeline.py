@@ -156,6 +156,24 @@ def test_posts_from_runs_someone_asked_for_are_hidden_unless_asked_for(tmp_path)
         assert nodes["alerts"]["posted"]["count"] == 1
 
 
+def test_a_cascade_posts_as_the_run_that_set_it_off(tmp_path):
+    ws = Workspace(project(tmp_path))
+    scheduled(ws)
+    # level run by hand: alerts reruns as a cascade, and its post is hidden
+    # like the manual run's own would be, under that run's trigger.
+    (tmp_path / "level.txt").write_text("8", encoding="utf-8")
+    run(ws, ["level"], force={"level"})
+    assert ws.store.runs_for("alerts")[0]["trigger"] == "cascade"
+    shown = timeline.listing(ws)["posts"]
+    assert [p["markdown"] for p in shown] == ["**level** is 7"]
+    mine = timeline.listing(ws, by_hand=True)["posts"]
+    assert [(p["markdown"], p["trigger"], p["by_hand"]) for p in mine][0] == ("**level** is 8", "manual", True)
+    # A schedule's cascade posts to everyone.
+    (tmp_path / "level.txt").write_text("9", encoding="utf-8")
+    run(ws, ["level"], force={"level"}, trigger="schedule")
+    assert [(p["markdown"], p["trigger"]) for p in timeline.listing(ws)["posts"]][0] == ("**level** is 9", "cascade")
+
+
 def test_filters_and_pages(tmp_path):
     root = project(tmp_path)
     with TestClient(create_app(root)) as client:
@@ -170,6 +188,27 @@ def test_filters_and_pages(tmp_path):
         assert client.get("/api/timeline", params={"node": "level"}).json()["posts"] == []
         assert len(client.get("/api/timeline", params={"stage": "reports"}).json()["posts"]) == 3
         assert client.get("/api/timeline", params={"stage": "nope"}).status_code == 404
+
+
+def test_paging_does_not_skip_the_rest_of_a_run_that_posted_several(tmp_path):
+    """``before`` is the last post's ``created_at``: the posts of one run
+    must not share it, or those past the page's end are never shown."""
+    root = project(tmp_path)
+    (root / "nodes" / "alerts.py").write_text(
+        ALERTS.replace('exuvia.post(f"**level** is {v}", view="board")',
+                       'for i in range(3):\n            exuvia.post(f"post {i}")'),
+        encoding="utf-8",
+    )
+    with TestClient(create_app(root)) as client:
+        scheduled(client.app.state.ws)
+        seen, before = [], None
+        while True:
+            page = client.get("/api/timeline", params={"limit": 2, **({"before": before} if before else {})}).json()
+            seen += [p["markdown"] for p in page["posts"]]
+            if not page["more"]:
+                break
+            before = page["posts"][-1]["created_at"]
+        assert seen == ["post 0", "post 1", "post 2"]
 
 
 def test_a_post_naming_a_view_that_does_not_exist_keeps_its_text(tmp_path):
@@ -258,6 +297,47 @@ def test_the_agent_reads_the_timeline(tmp_path):
     ok, text, _ = asyncio.run(call("read_timeline", {"node": "nope"}))
     assert not ok
     assert "## Timeline" in agent.instructions() and "exuvia.post" in agent.instructions()
+
+
+def test_the_agent_pages_back_through_the_timeline(tmp_path):
+    """read_timeline's ``next_before`` reads every post once, a page at a
+    time, though a run's posts are a microsecond apart."""
+    import time
+
+    agent = Agent(Workspace(project(tmp_path)))
+    now = time.time()
+    rows = [
+        {"id": f"{run}{seq}", "run_id": run, "node": "alerts", "seq": seq, "trigger": "schedule",
+         "created_at": now - hours * 3600 - seq * 1e-6, "body": f"{run} {seq}"}
+        for run, hours, n in (("a", 0, 3), ("b", 1, 4), ("c", 2, 1)) for seq in range(n)
+    ]
+    agent.ws.store.add_posts(rows)
+    seen, args = [], {"limit": 2}
+    for _ in range(10):
+        ok, text, _ = asyncio.run(agent._call("read_timeline", args))
+        got = json.loads(text)
+        assert ok, text
+        seen += [p["id"] for p in got["posts"]]
+        if not got["more"]:
+            assert "next_before" not in got
+            break
+        args = {"limit": 2, "before": got["next_before"]}
+    assert seen == [r["id"] for r in rows]
+    ok, text, _ = asyncio.run(agent._call("read_timeline", {"before": "last week"}))
+    assert not ok and "before" in text
+
+
+def test_a_timeline_cursor_reads_back_as_the_time_it_was_made_from():
+    """``next_before`` is the last post's stored time exactly, whatever the
+    clock said: a time rounded to microseconds skipped a post of the run."""
+    from exuvia.agent import _cursor, _instant
+
+    for i in range(5000):
+        ts = 1_796_551_933.0 + i * 0.0001237 - (i % 4) * 1e-6
+        assert _instant(_cursor(ts)) == ts
+    assert _cursor(1_796_551_933.25) == "2026-12-06T10:12:13.250000000Z"
+    assert _instant("2026-03-02") == _instant("2026-03-02T00:00:00Z") == _instant("2026-03-02T01:00:00+01:00")
+    assert _instant("2026-03-02T00:00:00.25") - _instant("2026-03-02") == 0.25
 
 
 def test_a_database_from_before_the_timeline_gets_its_table(tmp_path):

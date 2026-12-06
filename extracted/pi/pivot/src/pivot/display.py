@@ -22,7 +22,16 @@ if TYPE_CHECKING:
 # along a message, is not user-info. Every other character, a control character included,
 # stays inside the authority, so a carriage return in a credential cannot end it early and
 # leave the rest of the secret shown. Text without URL user-info comes back unchanged.
-_URL_USER_INFO = re.compile(r"([A-Za-z][A-Za-z0-9+.\-]*://)[^/?# ]*@")
+#
+# A scheme is a letter, then letters, digits, "+", "." and "-": without the lookbehind, a search
+# tries a scheme at each letter of a run of those characters, and each try reads to the end of
+# the run, so the time grows with the square of the run's length. "://" can stand only at the
+# end of a run, so the run's first letter is the only start that can match. The lookbehind
+# tries a scheme only where a run starts, and the first group keeps the run's leading digits,
+# "+", "." and "-", which cannot start a scheme.
+_URL_USER_INFO = re.compile(
+    r"(?<![A-Za-z0-9+.\-])([0-9+.\-]*)([A-Za-z][A-Za-z0-9+.\-]*://)[^/?# ]*@"
+)
 
 # Unicode category Cc is exactly these code points: C0 controls, DEL and C1 controls.
 CONTROL_CHARACTER = re.compile(r"[\x00-\x1f\x7f-\x9f]")
@@ -37,7 +46,7 @@ def redact_url_credentials(text: str) -> str:
     ``git@host:repo`` is not a URL and is left as is: it has no password field, and its user is
     the SSH login, not a secret.
     """
-    return _URL_USER_INFO.sub(r"\1***@", text)
+    return _URL_USER_INFO.sub(r"\1\2***@", text)
 
 
 def escape_control(text: str, *, keep_newlines: bool = False) -> str:
@@ -64,17 +73,17 @@ def escape_markup(text: str) -> str:
     """``text`` ready for a Rich or Textual renderable: controls escaped, then markup escaped.
 
     Rich strips only five C0 codes (BEL, BS, VT, FF, CR) from a renderable, so ESC, DEL and
-    the C1 controls would otherwise reach the terminal; ``rich.markup.escape`` covers only
+    the C1 controls would otherwise reach the terminal; Rich's markup escape covers only
     markup. One value stays on one line, as in plain text output.
 
-    Rich is imported here, not at module scope: ``path_policy`` imports this module for one
-    regex and every worker process imports ``path_policy`` through ``storage.lock``, so an
-    eager import loads Rich's 28 modules (about 14 ms) in every worker and 22 ms on
-    ``pivot --help``. Only a console or a TUI renderable needs Rich.
+    The markup escape is ``rich_patterns.escape``. Importing ``rich_patterns`` first puts its
+    linear patterns in Rich's place (see that module). It imports Rich, so it is imported here
+    and not with this module: ``path_policy`` and every worker import this module, and need no
+    Rich.
     """
-    import rich.markup
+    from pivot import rich_patterns
 
-    return rich.markup.escape(escape_control(text))
+    return rich_patterns.escape(escape_control(text))
 
 
 def to_json(

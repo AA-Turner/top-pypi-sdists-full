@@ -3,13 +3,13 @@
 Three layers, by lifetime:
 
 * :class:`ActiveAgent` — everything *derived from the run's agent*: its
-  resolved provider chain, tool set, structured-output contract, workspace
-  session, and plugin contributions, resolved once at bootstrap.
-* :class:`RunState` — everything that changes while a run executes but is
-  *not* tied to one agent (the transcript, turn counter, token bookkeeping,
-  the per-run instruction addendum, ...). It *embeds* the run's
+  resolved provider, tool set, structured-output contract, workspace
+  session, and plugin contributions. A run has one agent, so this is
+  resolved once at bootstrap and never replaced.
+* :class:`RunState` — everything that changes while a run executes (the
+  transcript, turn counter, token bookkeeping, ...). It *embeds* the run's
   :class:`~lovia.run_context.RunContext` (the public surface handed to
-  tools/guardrails/hooks) and holds the current :class:`ActiveAgent`.
+  tools/guardrails/hooks) and holds the run's :class:`ActiveAgent`.
 * :class:`ModelTurnResult` — scratch for a single model call, populated by
   :func:`~lovia.runtime.model_turn.stream_model_turn` (an async generator
   cannot ``return`` a value, so it fills in an accumulator instead).
@@ -87,7 +87,7 @@ class ActiveAgent:
 
 @dataclass
 class RunState:
-    """Everything that changes while one run executes, minus per-agent state.
+    """Everything that changes while one run executes.
 
     The loop creates this in its bootstrap phase and mutates it in place. The
     split from :class:`~lovia.run_context.RunContext` is by audience: ``run_ctx``
@@ -128,12 +128,12 @@ class RunState:
     # The budget seconds earlier legs ran (the snapshot's ``elapsed``): saved
     # again as is by a leg that runs without a budget of its own.
     elapsed_before: float = 0.0
-    # The run's most recent compaction, as a typed
-    # :class:`~lovia.events.CompactionNotice`. Stowed (as a dict) under
-    # ``context_notice`` in the finished segment's ``meta`` by ``_persist_session``
-    # so the web UI can replay it on reload. Not persisted across resume: a
-    # resumed run re-captures if it compacts again.
-    context_notice: "CompactionNotice | None" = None
+    # The run's compactions, in order, each a typed
+    # :class:`~lovia.events.CompactionNotice` with its ``position``. Stowed (as
+    # a list of dicts) under ``context_notice`` in the finished segment's
+    # ``meta`` by ``_persist_session`` so the web UI can replay them on reload,
+    # and carried by the checkpoint head, so a resumed run keeps earlier legs'.
+    context_notices: "list[CompactionNotice]" = field(default_factory=list)
     # The output-repair and continue rounds this run has used, and where in
     # ``run_entries`` a final answer not yet judged begins (``None`` when none
     # is pending). Persisted together as ``RunHead.output_step``.

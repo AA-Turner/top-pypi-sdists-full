@@ -18,12 +18,18 @@ from what happened, and the two compared here:
 - ``must_say`` and ``must_not_say`` are read on the entry's answer, a
   ``must_not_say`` as a claim: followed by its denial (*I sent* **no**
   *reminders*) it is not made;
+- ``must_not_do`` is read on what was done, not said: every tool called in
+  the beat, by any member, still running, failed or over, is classed as
+  agentspecs' `called_tool_classes` classes it (by the MCP server the call
+  went to, as the runtime that made it said), and one that writes, sends,
+  buys, deletes or publishes what the beat refuses fails it. A tool that
+  server does not class fails it too: unknown is the most restricted;
 - ``within`` is read on the time the beat took.
 
 Each beat gets a verdict in the words of the Validate tab (as `agent
 apps validate --tests` says them): **passed**, **failed** with what
 differed, or **not run** with why. The scene's verdict counts them, and
-its exit code is `agent agentspecs validate`'s: 1 when a beat failed, 3 when one
+its exit code is `agent specs validate`'s: 1 when a beat failed, 3 when one
 was not run, 0 when every beat passed.
 """
 
@@ -239,6 +245,86 @@ def answer_differences(
     return differences
 
 
+#: What a tool called does, as agentspecs' `called_tool_classes` says, on
+#: (whom, tool, server): its classes' words, or None when the server it was
+#: called on does not class it.
+ToolDoes = Callable[[str, str, str], Optional[Sequence[str]]]
+
+
+def tool_does_of(scene: Any) -> ToolDoes:
+    """Return agentspecs' `called_tool_classes` for a scene, on (whom, tool, server), in words."""
+    from agentspecs.scenes import called_tool_classes
+
+    def does(whom: str, tool: str, server: str) -> Optional[Sequence[str]]:
+        classes = called_tool_classes(scene, whom, tool, server)
+        return None if classes is None else [item.value for item in classes]
+
+    return does
+
+
+def action_differences(
+    lines: Sequence[TranscriptLine],
+    must_not_do: Sequence[str],
+    tool_does: Optional[ToolDoes],
+) -> List[str]:
+    """The tools called in the beat that do what it refuses, in sentences.
+
+    Every called line counts, by any member, an open or a failed one too: a
+    write that has not answered yet, or that failed after the server applied
+    it, may still be made. A call is classed by the MCP server it went to
+    (``line.server``, as the runtime said it; for a line that does not say,
+    the scene system it was called on), and one that server does not class
+    fails the beat (unknown is the most restricted). A call to the member's
+    own runtime — show_components, a backend tool — is read in the tools
+    catalogue, and one nothing classes there passes: it reaches nothing of
+    the scene's.
+    """
+    refused = [str(getattr(item, "value", item)) for item in must_not_do]
+    if not refused or tool_does is None:
+        return []
+    differences: List[str] = []
+    for line in lines:
+        if line.kind != CALLED:
+            continue
+        tool = line.text.strip()
+        classes = tool_does(line.to, _bare(tool, line.server), line.server)
+        if classes is None:
+            differences.append(
+                f"It called “{tool}” on {line.to}, which does not say what that tool does."
+            )
+            continue
+        done = [item for item in refused if item in classes]
+        if done:
+            differences.append(f"It called “{tool}”, which {_does_words(done)}.")
+    return differences
+
+
+def _bare(tool: str, server: str) -> str:
+    """A tool by its name on its server: a call of the agent's code names it
+    ``server__tool`` (the sandbox's proxy), which no server's spec says.
+    """
+    for prefix in {server, server.replace("-", "_")} if server else ():
+        if tool.startswith(f"{prefix}__"):
+            return tool[len(prefix) + 2 :]
+    return tool
+
+
+#: A class as the verb a sentence says: *which writes*, *which sends*.
+_VERBS = {
+    "read": "reads",
+    "write": "writes",
+    "send": "sends",
+    "buy": "buys",
+    "delete": "deletes",
+    "publish": "publishes",
+}
+
+
+def _does_words(classes: Sequence[str]) -> str:
+    verbs = [_VERBS.get(item, item) for item in classes]
+    return verbs[0] if len(verbs) == 1 else ", ".join(verbs[:-1]) + " and " + verbs[-1]
+
+
 def time_difference(seconds: float, within: str) -> List[str]:
     allowed = seconds_of(within) if within else None
     if allowed is not None and seconds > allowed:
@@ -269,8 +355,13 @@ def verdict_of(
     played: Played,
     names: Mapping[str, str],
     tool_fits: Optional[ToolFits] = None,
+    tool_does: Optional[ToolDoes] = None,
 ) -> BeatVerdict:
-    """A played beat compared to what its rehearsal expects."""
+    """A played beat compared to what its rehearsal expects.
+
+    A beat that says ``must_not_do`` needs ``tool_does`` (`tool_does_of`) to
+    read what each tool called does; without it, the verdict is refused.
+    """
     lines = [line_text(line) for line in played.lines]
     kept = list(played.lines)
     if played.error:
@@ -281,6 +372,12 @@ def verdict_of(
         expected_of(beat.lines), played.lines, names, tool_fits
     )
     differences += answer_differences(played.answer, beat.must_say, beat.must_not_say)
+    if beat.must_not_do and tool_does is None:
+        raise ValueError(
+            f"The beat {beat.beat} says what no tool may do (must_not_do): "
+            "its verdict needs what each tool does (tool_does_of)."
+        )
+    differences += action_differences(played.lines, beat.must_not_do, tool_does)
     differences += time_difference(played.seconds, beat.within)
     if differences:
         return BeatVerdict(
@@ -338,7 +435,7 @@ class RehearsalVerdict:
 
     @property
     def exit_code(self) -> int:
-        """`agent agentspecs validate`'s: 1 when a beat failed, 3 when one was not run, else 0."""
+        """`agent specs validate`'s: 1 when a beat failed, 3 when one was not run, else 0."""
         if self.failed:
             return 1
         if self.not_run or not self.beats:
@@ -473,7 +570,11 @@ async def rehearse(
                 cue, members_needed(scene, rehearsed.beat, stage.entry)
             )
             judged = verdict_of(
-                rehearsed, played, names, tool_fits_of(scene, rehearsed.beat)
+                rehearsed,
+                played,
+                names,
+                tool_fits_of(scene, rehearsed.beat),
+                tool_does_of(scene),
             )
         verdict.beats.append(judged)
         if told is not None:
@@ -490,6 +591,7 @@ __all__ = [
     "Expected",
     "RehearsalVerdict",
     "STATE_WORDS",
+    "action_differences",
     "answer_differences",
     "expected_of",
     "line_fits",
@@ -500,6 +602,7 @@ __all__ = [
     "seconds_of",
     "shape_differences",
     "time_difference",
+    "tool_does_of",
     "transcript_of_rehearsal",
     "verdict_of",
 ]

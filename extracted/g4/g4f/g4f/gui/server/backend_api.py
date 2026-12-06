@@ -18,6 +18,7 @@ from flask import Flask, Response, redirect, request, jsonify, send_from_directo
 from werkzeug.exceptions import NotFound
 from typing import Generator
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from ...proxy.constants import (
     _PROXY_DROP_REQUEST_HEADERS,
@@ -26,6 +27,14 @@ from ...proxy.constants import (
     _PROXY_MAX_BODY_SIZE,
     _PROXY_JSON_CONTENT_TYPES,
 )
+
+# Server-controlled upstream allowlist for the CORS proxy.
+# Replace with the exact hosts your deployment is intended to proxy.
+PROXY_ALLOWED_HOSTS = {
+    "api.kilo.ai",
+    "api.openai.com",
+    "generativelanguage.googleapis.com",
+}
 
 try:
     from PIL import Image, UnidentifiedImageError
@@ -900,6 +909,8 @@ class Backend_Api(Api):
                     if response.startswith("/media/"):
                         media_dir = os.path.realpath(get_media_dir())
                         filename = secure_filename(os.path.basename(response.split("?")[0]))
+                        if not filename:
+                            return jsonify({"error": {"message": "Invalid file"}}), 400
                         target_file = os.path.realpath(os.path.join(media_dir, filename))
                         if not target_file.startswith(media_dir + os.sep):
                             return jsonify({"error": {"message": "Invalid file"}}), 400
@@ -1077,15 +1088,18 @@ class Backend_Api(Api):
         def get_media(bucket_id, file_type: str, filename, dirname: str = None):
             if file_type not in ["media", "thumbnail"]:
                 return jsonify({"error": {"message": "Invalid file type"}}), 400
+            safe_filename = secure_filename(os.path.basename(filename))
+            if not safe_filename:
+                return jsonify({"error": {"message": "Invalid file name"}}), 400
             if file_type == "thumbnail":
                 media_dir = get_bucket_dir(dirname, bucket_id, "thumbnail")
                 try:
-                    return send_from_directory(os.path.abspath(media_dir), filename)
+                    return send_from_directory(os.path.abspath(media_dir), safe_filename)
                 except NotFound:
                     pass
             media_dir = get_bucket_dir(dirname, bucket_id, "media")
             try:
-                return send_from_directory(os.path.abspath(media_dir), filename)
+                return send_from_directory(os.path.abspath(media_dir), safe_filename)
             except NotFound:
                 raise
 
@@ -1220,6 +1234,12 @@ class Backend_Api(Api):
                 return response
             if not url.startswith("https://"):
                 return jsonify({"error": {"message": "CORS proxy expects a target URL: /api/https://<url>"}}), 404
+            parsed = urlsplit(url)
+            host = (parsed.hostname or "").lower()
+            if not host:
+                return jsonify({"error": {"message": "Invalid proxy URL host"}}), 400
+            if not any(host == allowed or host.endswith(f".{allowed}") for allowed in PROXY_ALLOWED_HOSTS):
+                return jsonify({"error": {"message": "Disallowed proxy host"}}), 400
             if not _is_safe_url(url):
                 return jsonify({"error": {"message": "Invalid or disallowed proxy URL"}}), 400
             if request.method not in _PROXY_ALLOWED_METHODS or request.method == "OPTIONS":

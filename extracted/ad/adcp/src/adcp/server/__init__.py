@@ -55,6 +55,7 @@ from __future__ import annotations
 from adcp._principal_ref import PrincipalRef
 from adcp.capabilities import validate_capabilities
 from adcp.server._hooks import (
+    GLOBAL_PRE_VALIDATION_HOOK_KEY,
     PreValidationHook,
     PreValidationHookChain,
     PreValidationHookError,
@@ -133,6 +134,7 @@ from adcp.server.helpers import (  # noqa: F401
     resolve_account_into_context,
     valid_actions_for_status,
 )
+from adcp.server.http_policy import HostValidator
 from adcp.server.idempotency import IdempotencyStore, MemoryBackend
 from adcp.server.implementation import ImplementationReport, adcp_sdk_entry
 from adcp.server.mcp_sessions import MCPSessionStats, get_mcp_session_stats
@@ -293,6 +295,7 @@ __all__ = [
     "ADCPAgentExecutor",
     "MessageParser",
     "PublicUrlResolver",
+    "HostValidator",
     "ASGIMiddlewareEntry",
     "SkillMiddleware",
     "create_a2a_server",
@@ -352,6 +355,7 @@ __all__ = [
     "PreValidationHookError",
     "PreValidationHooks",
     "compose_pre_validation_hooks",
+    "GLOBAL_PRE_VALIDATION_HOOK_KEY",
     "spec_compat_hooks",
     # DX helpers
     "AccountError",

@@ -8,7 +8,7 @@ from django.utils import timezone
 from django.utils.translation import gettext, override
 from django.utils.translation import gettext_noop as _
 
-from django_cfg.apps.system.mailer.templatetags.email_content import fill_placeholders
+from django_cfg.apps.system.mailer.services.copy_rendering import fill_placeholders
 from django_cfg.core.site import Site, site_for
 from django_cfg.modules.django_email import DjangoEmailService
 from django_cfg.modules.django_email.service import text_direction
@@ -111,6 +111,7 @@ class AccountNotifications:
         subject_ensure: str = "",
         use_stored_subject: bool = True,
         subject_prefix: str = "",
+        fallback_template_name: str | None = None,
     ):
         """Private method for sending templated emails.
 
@@ -169,13 +170,14 @@ class AccountNotifications:
             text_only=text_only,
             site=site,
             **({"sensitive_subject": True} if subject_prefix else {}),
+            **({"fallback_template_name": fallback_template_name} if fallback_template_name else {}),
         )
 
     # === EMAIL NOTIFICATIONS ===
 
     @staticmethod
     def send_welcome_email(
-        user, locale=None, send_email=True, send_telegram=True, text_only=True, site=None
+        user, locale=None, send_email=True, send_telegram=True, text_only=True, site=None, *, to_email=None
     ):
         """Send welcome email and telegram notification for new user.
 
@@ -187,12 +189,14 @@ class AccountNotifications:
 
         Prefer ``services.welcome.send_welcome_email``, which resolves the
         locale and guarantees one send per user. Calling this directly sends
-        unconditionally.
+        unconditionally. A preview can supply a separate delivery address with
+        ``to_email``; the account still provides the name, site and template context.
         """
         if send_email:
             site = _site(site, user)
             AccountNotifications._send_email(
                 user=user,
+                to_email=to_email,
                 site=site,
                 subject=_("Welcome to %(project_name)s"),
                 main_text=f"Welcome {user.username}! Your account has been successfully created.",
@@ -201,13 +205,14 @@ class AccountNotifications:
                 button_text=f"Go to {site.name}",
                 button_url=site.site_url,
                 template_name="emails/welcome",
+                fallback_template_name="emails/welcome_email",
                 locale=locale,
                 # Plain text by default: this letter is written in the first
                 # person and asks for a reply, and an HTML page imitating a typed
                 # message reads as marketing however carefully it is styled.
                 text_only=text_only,
             )
-            logger.info(f"Welcome email sent to {user.email}")
+            logger.info("Welcome email sent to %s", to_email or user.email)
 
         if send_telegram:
             DjangoTelegram.send_success(

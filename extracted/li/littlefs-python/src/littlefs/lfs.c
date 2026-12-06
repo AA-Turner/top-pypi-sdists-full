@@ -1719,7 +1719,7 @@ struct __pyx_obj_8littlefs_3lfs_LFSFile;
 struct __pyx_obj_8littlefs_3lfs_LFSDirectory;
 struct __pyx_obj_8littlefs_3lfs___pyx_scope_struct__genexpr;
 
-/* "littlefs/lfs.pyx":86
+/* "littlefs/lfs.pyx":129
  * 
  * 
  * cdef class LFSConfig:             # <<<<<<<<<<<<<<
@@ -1733,7 +1733,7 @@ struct __pyx_obj_8littlefs_3lfs_LFSConfig {
 };
 
 
-/* "littlefs/lfs.pyx":258
+/* "littlefs/lfs.pyx":301
  * 
  * 
  * cdef class LFSFilesystem:             # <<<<<<<<<<<<<<
@@ -1746,7 +1746,7 @@ struct __pyx_obj_8littlefs_3lfs_LFSFilesystem {
 };
 
 
-/* "littlefs/lfs.pyx":266
+/* "littlefs/lfs.pyx":309
  * 
  * 
  * cdef class LFSFile:             # <<<<<<<<<<<<<<
@@ -1759,7 +1759,7 @@ struct __pyx_obj_8littlefs_3lfs_LFSFile {
 };
 
 
-/* "littlefs/lfs.pyx":275
+/* "littlefs/lfs.pyx":318
  * 
  * 
  * cdef class LFSDirectory:             # <<<<<<<<<<<<<<
@@ -1772,7 +1772,7 @@ struct __pyx_obj_8littlefs_3lfs_LFSDirectory {
 };
 
 
-/* "littlefs/lfs.pyx":422
+/* "littlefs/lfs.pyx":465
  *         exclusive_modes = (creating, reading, writing, appending)
  * 
  *         if sum(int(m) for m in exclusive_modes) > 1:             # <<<<<<<<<<<<<<
@@ -1952,33 +1952,8 @@ static CYTHON_INLINE PyObject* __Pyx_PyObject_GetAttrStrNoError(PyObject* obj, P
 /* GetBuiltinName.proto */
 static PyObject *__Pyx_GetBuiltinName(PyObject *name);
 
-/* PyObjectCall.proto (used by PyObjectFastCall) */
-#if CYTHON_COMPILING_IN_CPYTHON
-static CYTHON_INLINE PyObject* __Pyx_PyObject_Call(PyObject *func, PyObject *arg, PyObject *kw);
-#else
-#define __Pyx_PyObject_Call(func, arg, kw) PyObject_Call(func, arg, kw)
-#endif
-
-/* PyObjectCallMethO.proto (used by PyObjectFastCall) */
-#if CYTHON_COMPILING_IN_CPYTHON
-static CYTHON_INLINE PyObject* __Pyx_PyObject_CallMethO(PyObject *func, PyObject *arg);
-#endif
-
-/* PyObjectFastCall.proto (used by PyObjectFastCallMethod) */
-#define __Pyx_PyObject_FastCall(func, args, nargs)  __Pyx_PyObject_FastCallDict(func, args, (size_t)(nargs), NULL)
-static CYTHON_INLINE PyObject* __Pyx_PyObject_FastCallDict(PyObject *func, PyObject * const*args, size_t nargsf, PyObject *kwargs);
-
-/* PyObjectFastCallMethod.proto */
-#if CYTHON_VECTORCALL
-#define __Pyx_PyObject_FastCallMethod(name, args, nargsf) PyObject_VectorcallMethod(name, args, nargsf, NULL)
-#else
-static PyObject *__Pyx_PyObject_FastCallMethod(PyObject *name, PyObject *const *args, size_t nargsf);
-#endif
-
-/* WriteUnraisableException.proto */
-static void __Pyx_WriteUnraisable(const char *name, int clineno,
-                                  int lineno, const char *filename,
-                                  int full_traceback, int nogil);
+/* PyBaseException_Check.proto */
+#define __Pyx_PyExc_BaseException_Check(obj)  PyExceptionInstance_Check(obj)
 
 /* IgnoreException.proto (used by GetModuleGlobalName) */
 static CYTHON_INLINE int __Pyx_IgnoreGivenException(PyObject *given_exception, PyObject *ignorable_exception);
@@ -2030,6 +2005,77 @@ static PyObject *__Pyx__GetModuleGlobalName(PyObject *name, PY_UINT64_T *dict_ve
 #define __Pyx_GetModuleGlobalNameUncached(var, name)  (var) = __Pyx__GetModuleGlobalName(name)
 static CYTHON_INLINE PyObject *__Pyx__GetModuleGlobalName(PyObject *name);
 #endif
+
+/* PyObjectDelAttr.proto (used by PyObjectSetAttrStr) */
+#if CYTHON_COMPILING_IN_LIMITED_API && __PYX_LIMITED_VERSION_HEX < 0x030d0000
+#define __Pyx_PyObject_DelAttr(o, n) PyObject_SetAttr(o, n, NULL)
+#else
+#define __Pyx_PyObject_DelAttr(o, n) PyObject_DelAttr(o, n)
+#endif
+
+/* PyObjectSetAttrStr.proto */
+#if CYTHON_USE_TYPE_SLOTS
+#define __Pyx_PyObject_DelAttrStr(o,n) __Pyx_PyObject_SetAttrStr(o, n, NULL)
+static CYTHON_INLINE int __Pyx_PyObject_SetAttrStr(PyObject* obj, PyObject* attr_name, PyObject* value);
+#else
+#define __Pyx_PyObject_DelAttrStr(o,n)   __Pyx_PyObject_DelAttr(o,n)
+#define __Pyx_PyObject_SetAttrStr(o,n,v) PyObject_SetAttr(o,n,v)
+#endif
+
+/* WriteUnraisableException.proto */
+static void __Pyx_WriteUnraisable(const char *name, int clineno,
+                                  int lineno, const char *filename,
+                                  int full_traceback, int nogil);
+
+/* PyObjectCall.proto (used by PyObjectFastCall) */
+#if CYTHON_COMPILING_IN_CPYTHON
+static CYTHON_INLINE PyObject* __Pyx_PyObject_Call(PyObject *func, PyObject *arg, PyObject *kw);
+#else
+#define __Pyx_PyObject_Call(func, arg, kw) PyObject_Call(func, arg, kw)
+#endif
+
+/* PyObjectCallMethO.proto (used by PyObjectFastCall) */
+#if CYTHON_COMPILING_IN_CPYTHON
+static CYTHON_INLINE PyObject* __Pyx_PyObject_CallMethO(PyObject *func, PyObject *arg);
+#endif
+
+/* PyObjectFastCall.proto (used by PyObjectFastCallMethod) */
+#define __Pyx_PyObject_FastCall(func, args, nargs)  __Pyx_PyObject_FastCallDict(func, args, (size_t)(nargs), NULL)
+static CYTHON_INLINE PyObject* __Pyx_PyObject_FastCallDict(PyObject *func, PyObject * const*args, size_t nargsf, PyObject *kwargs);
+
+/* PyObjectFastCallMethod.proto */
+#if CYTHON_VECTORCALL
+#define __Pyx_PyObject_FastCallMethod(name, args, nargsf) PyObject_VectorcallMethod(name, args, nargsf, NULL)
+#else
+static PyObject *__Pyx_PyObject_FastCallMethod(PyObject *name, PyObject *const *args, size_t nargsf);
+#endif
+
+/* GetTopmostException.proto (used by SaveResetException) */
+#if CYTHON_USE_EXC_INFO_STACK && CYTHON_FAST_THREAD_STATE
+static _PyErr_StackItem * __Pyx_PyErr_GetTopmostException(PyThreadState *tstate);
+#endif
+
+/* SaveResetException.proto */
+#if CYTHON_FAST_THREAD_STATE
+#define __Pyx_ExceptionSave(type, value, tb)  __Pyx__ExceptionSave(__pyx_tstate, type, value, tb)
+static CYTHON_INLINE void __Pyx__ExceptionSave(PyThreadState *tstate, PyObject **type, PyObject **value, PyObject **tb);
+#define __Pyx_ExceptionReset(type, value, tb)  __Pyx__ExceptionReset(__pyx_tstate, type, value, tb)
+static CYTHON_INLINE void __Pyx__ExceptionReset(PyThreadState *tstate, PyObject *type, PyObject *value, PyObject *tb);
+#else
+#define __Pyx_ExceptionSave(type, value, tb)   PyErr_GetExcInfo(type, value, tb)
+#define __Pyx_ExceptionReset(type, value, tb)  PyErr_SetExcInfo(type, value, tb)
+#endif
+
+/* GetException.proto */
+#if CYTHON_FAST_THREAD_STATE
+#define __Pyx_GetException(type, value, tb)  __Pyx__GetException(__pyx_tstate, type, value, tb)
+static int __Pyx__GetException(PyThreadState *tstate, PyObject **type, PyObject **value, PyObject **tb);
+#else
+static int __Pyx_GetException(PyObject **type, PyObject **value, PyObject **tb);
+#endif
+
+/* PyException_Check.proto */
+#define __Pyx_PyExc_Exception_Check(obj)  __Pyx_TypeCheck(obj, PyExc_Exception)
 
 /* RaiseException.export */
 static void __Pyx_Raise(PyObject *type, PyObject *value, PyObject *tb, PyObject *cause);
@@ -2288,22 +2334,6 @@ static CYTHON_INLINE int __Pyx_PyObject_CompareBoolLt_int_int(PyObject *op1, PyO
 /* PyObjectCompare.proto */
 static CYTHON_INLINE int __Pyx_PyObject_CompareBoolGt_int_int(PyObject *op1, PyObject *op2, int pyop);
 
-/* PyObjectDelAttr.proto (used by PyObjectSetAttrStr) */
-#if CYTHON_COMPILING_IN_LIMITED_API && __PYX_LIMITED_VERSION_HEX < 0x030d0000
-#define __Pyx_PyObject_DelAttr(o, n) PyObject_SetAttr(o, n, NULL)
-#else
-#define __Pyx_PyObject_DelAttr(o, n) PyObject_DelAttr(o, n)
-#endif
-
-/* PyObjectSetAttrStr.proto */
-#if CYTHON_USE_TYPE_SLOTS
-#define __Pyx_PyObject_DelAttrStr(o,n) __Pyx_PyObject_SetAttrStr(o, n, NULL)
-static CYTHON_INLINE int __Pyx_PyObject_SetAttrStr(PyObject* obj, PyObject* attr_name, PyObject* value);
-#else
-#define __Pyx_PyObject_DelAttrStr(o,n)   __Pyx_PyObject_DelAttr(o,n)
-#define __Pyx_PyObject_SetAttrStr(o,n,v) PyObject_SetAttr(o,n,v)
-#endif
-
 /* PyObjectFormatAndDecref.proto */
 static CYTHON_INLINE PyObject* __Pyx_PyObject_FormatSimpleAndDecref(PyObject* s, PyObject* f);
 static CYTHON_INLINE PyObject* __Pyx_PyObject_FormatAndDecref(PyObject* s, PyObject* f);
@@ -2378,36 +2408,12 @@ static PyObject* __Pyx_PyUnicode_Join(PyObject** values, Py_ssize_t value_count,
 /* PyTypeError_Check.proto */
 #define __Pyx_PyExc_TypeError_Check(obj)  __Pyx_TypeCheck(obj, PyExc_TypeError)
 
-/* GetException.proto */
-#if CYTHON_FAST_THREAD_STATE
-#define __Pyx_GetException(type, value, tb)  __Pyx__GetException(__pyx_tstate, type, value, tb)
-static int __Pyx__GetException(PyThreadState *tstate, PyObject **type, PyObject **value, PyObject **tb);
-#else
-static int __Pyx_GetException(PyObject **type, PyObject **value, PyObject **tb);
-#endif
-
 /* SwapException.proto */
 #if CYTHON_FAST_THREAD_STATE
 #define __Pyx_ExceptionSwap(type, value, tb)  __Pyx__ExceptionSwap(__pyx_tstate, type, value, tb)
 static CYTHON_INLINE void __Pyx__ExceptionSwap(PyThreadState *tstate, PyObject **type, PyObject **value, PyObject **tb);
 #else
 static CYTHON_INLINE void __Pyx_ExceptionSwap(PyObject **type, PyObject **value, PyObject **tb);
-#endif
-
-/* GetTopmostException.proto (used by SaveResetException) */
-#if CYTHON_USE_EXC_INFO_STACK && CYTHON_FAST_THREAD_STATE
-static _PyErr_StackItem * __Pyx_PyErr_GetTopmostException(PyThreadState *tstate);
-#endif
-
-/* SaveResetException.proto */
-#if CYTHON_FAST_THREAD_STATE
-#define __Pyx_ExceptionSave(type, value, tb)  __Pyx__ExceptionSave(__pyx_tstate, type, value, tb)
-static CYTHON_INLINE void __Pyx__ExceptionSave(PyThreadState *tstate, PyObject **type, PyObject **value, PyObject **tb);
-#define __Pyx_ExceptionReset(type, value, tb)  __Pyx__ExceptionReset(__pyx_tstate, type, value, tb)
-static CYTHON_INLINE void __Pyx__ExceptionReset(PyThreadState *tstate, PyObject *type, PyObject *value, PyObject *tb);
-#else
-#define __Pyx_ExceptionSave(type, value, tb)   PyErr_GetExcInfo(type, value, tb)
-#define __Pyx_ExceptionReset(type, value, tb)  PyErr_SetExcInfo(type, value, tb)
 #endif
 
 /* RaiseErrorWithObjectType1.proto (used by RaiseUnexpectedTypeError) */
@@ -2893,11 +2899,11 @@ static CYTHON_INLINE PyObject* __Pyx_PyLong_From_enum__lfs_open_flags(enum lfs_o
 /* CIntToPy.proto */
 static CYTHON_INLINE PyObject* __Pyx_PyLong_From_int(int value);
 
-/* CIntToPy.proto */
-static CYTHON_INLINE PyObject* __Pyx_PyLong_From_uint32_t(uint32_t value);
-
 /* CIntFromPy.proto */
 static CYTHON_INLINE int __Pyx_PyLong_As_int(PyObject *);
+
+/* CIntToPy.proto */
+static CYTHON_INLINE PyObject* __Pyx_PyLong_From_uint32_t(uint32_t value);
 
 /* CIntFromPy.proto */
 static CYTHON_INLINE uint32_t __Pyx_PyLong_As_uint32_t(PyObject *);
@@ -3123,6 +3129,8 @@ static int __Pyx_State_RemoveModule(void*);
 /* Module declarations from "libc.stdlib" */
 
 /* Module declarations from "littlefs.lfs" */
+static int __pyx_f_8littlefs_3lfs__store_callback_exception(PyObject *); /*proto*/
+static int __pyx_f_8littlefs_3lfs__callback_result(PyObject *); /*proto*/
 static int __pyx_f_8littlefs_3lfs__lfs_read(struct lfs_config const *, lfs_block_t, lfs_off_t, void *, lfs_size_t); /*proto*/
 static int __pyx_f_8littlefs_3lfs__lfs_prog(struct lfs_config const *, lfs_block_t, lfs_off_t, void const *, lfs_size_t); /*proto*/
 static int __pyx_f_8littlefs_3lfs__lfs_erase(struct lfs_config const *, lfs_block_t); /*proto*/
@@ -3356,7 +3364,7 @@ namespace {
     __Pyx_CachedCFunction __pyx_umethod_PyMemoryView_Type__tobytes;
     PyObject *__pyx_tuple[1];
     PyObject *__pyx_codeobj_tab[40];
-    PyObject *__pyx_string_tab[247];
+    PyObject *__pyx_string_tab[252];
     PyObject *__pyx_number_tab[8];
 /* #### Code section: module_state_contents ### */
 
@@ -3478,189 +3486,194 @@ static __pyx_mstatetype * const __pyx_mstate_global = &__pyx_mstate_global_stati
 #define __pyx_n_u_TYPE_DIR __pyx_string_tab[61]
 #define __pyx_n_u_TYPE_REG __pyx_string_tab[62]
 #define __pyx_n_u_UserContext __pyx_string_tab[63]
-#define __pyx_n_u_LFS_DISK_VERSION __pyx_string_tab[64]
-#define __pyx_n_u_LFS_VERSION __pyx_string_tab[65]
-#define __pyx_n_u_Pyx_PyDict_NextRef __pyx_string_tab[66]
-#define __pyx_n_u_annotate __pyx_string_tab[67]
-#define __pyx_n_u_annotations __pyx_string_tab[68]
-#define __pyx_n_u_class __pyx_string_tab[69]
-#define __pyx_n_u_doc __pyx_string_tab[70]
-#define __pyx_n_u_func __pyx_string_tab[71]
-#define __pyx_n_u_getstate __pyx_string_tab[72]
-#define __pyx_n_u_main __pyx_string_tab[73]
-#define __pyx_n_u_metaclass __pyx_string_tab[74]
-#define __pyx_n_u_module __pyx_string_tab[75]
-#define __pyx_n_u_mro_entries __pyx_string_tab[76]
-#define __pyx_n_u_name __pyx_string_tab[77]
-#define __pyx_n_u_prepare __pyx_string_tab[78]
-#define __pyx_n_u_pyx_state __pyx_string_tab[79]
-#define __pyx_n_u_qualname __pyx_string_tab[80]
-#define __pyx_n_u_reduce __pyx_string_tab[81]
-#define __pyx_n_u_reduce_cython __pyx_string_tab[82]
-#define __pyx_n_u_reduce_ex __pyx_string_tab[83]
-#define __pyx_n_u_set_name __pyx_string_tab[84]
-#define __pyx_n_u_setstate __pyx_string_tab[85]
-#define __pyx_n_u_setstate_cython __pyx_string_tab[86]
-#define __pyx_n_u_test __pyx_string_tab[87]
-#define __pyx_n_u_is_coroutine __pyx_string_tab[88]
-#define __pyx_n_u_a __pyx_string_tab[89]
-#define __pyx_n_u_append __pyx_string_tab[90]
-#define __pyx_n_u_appending __pyx_string_tab[91]
-#define __pyx_n_u_asyncio_coroutines __pyx_string_tab[92]
-#define __pyx_n_u_attr_max __pyx_string_tab[93]
-#define __pyx_n_u_attr_size __pyx_string_tab[94]
-#define __pyx_n_u_b __pyx_string_tab[95]
-#define __pyx_n_u_block_count __pyx_string_tab[96]
-#define __pyx_n_u_block_cycles __pyx_string_tab[97]
-#define __pyx_n_u_block_size __pyx_string_tab[98]
-#define __pyx_n_u_buf __pyx_string_tab[99]
-#define __pyx_n_u_buffer __pyx_string_tab[100]
-#define __pyx_n_u_cache_size __pyx_string_tab[101]
-#define __pyx_n_u_cfg __pyx_string_tab[102]
-#define __pyx_n_u_ch __pyx_string_tab[103]
-#define __pyx_n_u_cline_in_traceback __pyx_string_tab[104]
-#define __pyx_n_u_close __pyx_string_tab[105]
-#define __pyx_n_u_code __pyx_string_tab[106]
-#define __pyx_n_u_config __pyx_string_tab[107]
-#define __pyx_n_u_context __pyx_string_tab[108]
-#define __pyx_n_u_creat __pyx_string_tab[109]
-#define __pyx_n_u_creating __pyx_string_tab[110]
-#define __pyx_n_u_data __pyx_string_tab[111]
-#define __pyx_n_u_decode __pyx_string_tab[112]
-#define __pyx_n_u_dh __pyx_string_tab[113]
-#define __pyx_n_u_dir_close __pyx_string_tab[114]
-#define __pyx_n_u_dir_open __pyx_string_tab[115]
-#define __pyx_n_u_dir_read __pyx_string_tab[116]
-#define __pyx_n_u_dir_rewind __pyx_string_tab[117]
-#define __pyx_n_u_dir_tell __pyx_string_tab[118]
-#define __pyx_n_u_disk_version __pyx_string_tab[119]
-#define __pyx_n_u_encode __pyx_string_tab[120]
-#define __pyx_n_u_enum __pyx_string_tab[121]
-#define __pyx_n_u_erase __pyx_string_tab[122]
-#define __pyx_n_u_errors __pyx_string_tab[123]
-#define __pyx_n_u_excl __pyx_string_tab[124]
-#define __pyx_n_u_exclusive_modes __pyx_string_tab[125]
-#define __pyx_n_u_fh __pyx_string_tab[126]
-#define __pyx_n_u_file_close __pyx_string_tab[127]
-#define __pyx_n_u_file_max __pyx_string_tab[128]
-#define __pyx_n_u_file_open __pyx_string_tab[129]
-#define __pyx_n_u_file_open_locals_genexpr __pyx_string_tab[130]
-#define __pyx_n_u_file_open_cfg __pyx_string_tab[131]
-#define __pyx_n_u_file_read __pyx_string_tab[132]
-#define __pyx_n_u_file_rewind __pyx_string_tab[133]
-#define __pyx_n_u_file_seek __pyx_string_tab[134]
-#define __pyx_n_u_file_size __pyx_string_tab[135]
-#define __pyx_n_u_file_sync __pyx_string_tab[136]
-#define __pyx_n_u_file_tell __pyx_string_tab[137]
-#define __pyx_n_u_file_truncate __pyx_string_tab[138]
-#define __pyx_n_u_file_write __pyx_string_tab[139]
-#define __pyx_n_u_filename_encoding __pyx_string_tab[140]
-#define __pyx_n_u_flags __pyx_string_tab[141]
-#define __pyx_n_u_format __pyx_string_tab[142]
-#define __pyx_n_u_fs __pyx_string_tab[143]
-#define __pyx_n_u_fs_gc __pyx_string_tab[144]
-#define __pyx_n_u_fs_grow __pyx_string_tab[145]
-#define __pyx_n_u_fs_mkconsistent __pyx_string_tab[146]
-#define __pyx_n_u_fs_size __pyx_string_tab[147]
-#define __pyx_n_u_fs_stat __pyx_string_tab[148]
-#define __pyx_n_u_genexpr __pyx_string_tab[149]
-#define __pyx_n_u_getattr __pyx_string_tab[150]
-#define __pyx_n_u_handle __pyx_string_tab[151]
-#define __pyx_n_u_info __pyx_string_tab[152]
-#define __pyx_n_u_inline_max __pyx_string_tab[153]
-#define __pyx_n_u_int __pyx_string_tab[154]
-#define __pyx_n_u_items __pyx_string_tab[155]
-#define __pyx_n_u_itemsize __pyx_string_tab[156]
-#define __pyx_n_u_littlefs __pyx_string_tab[157]
-#define __pyx_n_u_littlefs_context __pyx_string_tab[158]
-#define __pyx_n_u_littlefs_lfs __pyx_string_tab[159]
-#define __pyx_n_u_logging __pyx_string_tab[160]
-#define __pyx_n_u_lookahead_size __pyx_string_tab[161]
-#define __pyx_n_u_m __pyx_string_tab[162]
-#define __pyx_n_u_metadata_max __pyx_string_tab[163]
-#define __pyx_n_u_mkdir __pyx_string_tab[164]
-#define __pyx_n_u_mount __pyx_string_tab[165]
-#define __pyx_n_u_name_2 __pyx_string_tab[166]
-#define __pyx_n_u_name_max __pyx_string_tab[167]
-#define __pyx_n_u_newpath __pyx_string_tab[168]
-#define __pyx_n_u_next __pyx_string_tab[169]
-#define __pyx_n_u_off __pyx_string_tab[170]
-#define __pyx_n_u_oldpath __pyx_string_tab[171]
-#define __pyx_n_u_p __pyx_string_tab[172]
-#define __pyx_n_u_path __pyx_string_tab[173]
-#define __pyx_n_u_pdata __pyx_string_tab[174]
-#define __pyx_n_u_pop __pyx_string_tab[175]
-#define __pyx_n_u_prog __pyx_string_tab[176]
-#define __pyx_n_u_prog_size __pyx_string_tab[177]
-#define __pyx_n_u_r __pyx_string_tab[178]
-#define __pyx_n_u_rdonly __pyx_string_tab[179]
-#define __pyx_n_u_rdwr __pyx_string_tab[180]
-#define __pyx_n_u_read __pyx_string_tab[181]
-#define __pyx_n_u_read_size __pyx_string_tab[182]
-#define __pyx_n_u_reading __pyx_string_tab[183]
-#define __pyx_n_u_remove __pyx_string_tab[184]
-#define __pyx_n_u_removeattr __pyx_string_tab[185]
-#define __pyx_n_u_rename __pyx_string_tab[186]
-#define __pyx_n_u_return __pyx_string_tab[187]
-#define __pyx_n_u_retval __pyx_string_tab[188]
-#define __pyx_n_u_rsize __pyx_string_tab[189]
-#define __pyx_n_u_self __pyx_string_tab[190]
-#define __pyx_n_u_send __pyx_string_tab[191]
-#define __pyx_n_u_setattr __pyx_string_tab[192]
-#define __pyx_n_u_setdefault __pyx_string_tab[193]
-#define __pyx_n_u_size __pyx_string_tab[194]
-#define __pyx_n_u_stat __pyx_string_tab[195]
-#define __pyx_n_u_str __pyx_string_tab[196]
-#define __pyx_n_u_sum __pyx_string_tab[197]
-#define __pyx_n_u_sync __pyx_string_tab[198]
-#define __pyx_n_u_t __pyx_string_tab[199]
-#define __pyx_n_u_throw __pyx_string_tab[200]
-#define __pyx_n_u_tobytes __pyx_string_tab[201]
-#define __pyx_n_u_trunc __pyx_string_tab[202]
-#define __pyx_n_u_typ __pyx_string_tab[203]
-#define __pyx_n_u_type __pyx_string_tab[204]
-#define __pyx_n_u_typing __pyx_string_tab[205]
-#define __pyx_n_u_unmount __pyx_string_tab[206]
-#define __pyx_n_u_updating __pyx_string_tab[207]
-#define __pyx_n_u_user_context __pyx_string_tab[208]
-#define __pyx_n_u_value __pyx_string_tab[209]
-#define __pyx_n_u_values __pyx_string_tab[210]
-#define __pyx_n_u_view __pyx_string_tab[211]
-#define __pyx_n_u_w __pyx_string_tab[212]
-#define __pyx_n_u_whence __pyx_string_tab[213]
-#define __pyx_n_u_writing __pyx_string_tab[214]
-#define __pyx_n_u_wronly __pyx_string_tab[215]
-#define __pyx_n_u_x __pyx_string_tab[216]
-#define __pyx_kp_b_xff __pyx_string_tab[217]
-#define __pyx_kp_b_iso88591__9 __pyx_string_tab[218]
-#define __pyx_kp_b_iso88591_Q __pyx_string_tab[219]
-#define __pyx_kp_b_iso88591_5_3a_Yb_O1M_2XQb_PQ_6_1 __pyx_string_tab[220]
-#define __pyx_kp_b_iso88591_QgWA_HA_HARxxvSPQQR_uCs_1_l_1_1 __pyx_string_tab[221]
-#define __pyx_kp_b_iso88591_9AQb __pyx_string_tab[222]
-#define __pyx_kp_b_iso88591_aq __pyx_string_tab[223]
-#define __pyx_kp_b_iso88591_q_81Ba __pyx_string_tab[224]
-#define __pyx_kp_b_iso88591_HARq __pyx_string_tab[225]
-#define __pyx_kp_b_iso88591_HARxuA __pyx_string_tab[226]
-#define __pyx_kp_b_iso88591_2XQb __pyx_string_tab[227]
-#define __pyx_kp_b_iso88591_1Bhar __pyx_string_tab[228]
-#define __pyx_kp_b_iso88591_AQb_81 __pyx_string_tab[229]
-#define __pyx_kp_b_iso88591_9AQb_A __pyx_string_tab[230]
-#define __pyx_kp_b_iso88591_Qar_Q __pyx_string_tab[231]
-#define __pyx_kp_b_iso88591_aq_3 __pyx_string_tab[232]
-#define __pyx_kp_b_iso88591_6_q_1ARxq_y_AQ __pyx_string_tab[233]
-#define __pyx_kp_b_iso88591_aq_2 __pyx_string_tab[234]
-#define __pyx_kp_b_iso88591__8 __pyx_string_tab[235]
-#define __pyx_kp_b_iso88591_Q_vQa_q_HD_q8LA_wat7_gT_gQa_AQ __pyx_string_tab[236]
-#define __pyx_kp_b_iso88591_Q_9AQb_G1A __pyx_string_tab[237]
-#define __pyx_kp_b_iso88591_1_Q_Qar_WAQ __pyx_string_tab[238]
-#define __pyx_kp_b_iso88591_Q_Q_1L_HAV84waq_1 __pyx_string_tab[239]
-#define __pyx_kp_b_iso88591_Q_1A_Q_q_1ARxt7_CWW____5_Ba __pyx_string_tab[240]
-#define __pyx_kp_b_iso88591_A_Q_1N_1Bhd_Na __pyx_string_tab[241]
-#define __pyx_kp_b_iso88591_Q_z_1_A_1_F_s_Q_1_Cq_Cq_Cq_A_Cq __pyx_string_tab[242]
-#define __pyx_kp_b_iso88591_a_aq __pyx_string_tab[243]
-#define __pyx_kp_b_iso88591_q_Q_t_QfA_z_4z_A_A_VVXX_t81_1_1 __pyx_string_tab[244]
-#define __pyx_kp_b_iso88591_q_Q_Qar_q_waq __pyx_string_tab[245]
-#define __pyx_kp_b_iso88591_0_Q_vQa_Qar_HA_7_Q_1_wat7_gT_gQ __pyx_string_tab[246]
+#define __pyx_n_u_CallbackState __pyx_string_tab[64]
+#define __pyx_n_u_LFS_DISK_VERSION __pyx_string_tab[65]
+#define __pyx_n_u_LFS_VERSION __pyx_string_tab[66]
+#define __pyx_n_u_Pyx_PyDict_NextRef __pyx_string_tab[67]
+#define __pyx_n_u_annotate __pyx_string_tab[68]
+#define __pyx_n_u_annotations __pyx_string_tab[69]
+#define __pyx_n_u_class __pyx_string_tab[70]
+#define __pyx_n_u_doc __pyx_string_tab[71]
+#define __pyx_n_u_func __pyx_string_tab[72]
+#define __pyx_n_u_getstate __pyx_string_tab[73]
+#define __pyx_n_u_main __pyx_string_tab[74]
+#define __pyx_n_u_metaclass __pyx_string_tab[75]
+#define __pyx_n_u_module __pyx_string_tab[76]
+#define __pyx_n_u_mro_entries __pyx_string_tab[77]
+#define __pyx_n_u_name __pyx_string_tab[78]
+#define __pyx_n_u_prepare __pyx_string_tab[79]
+#define __pyx_n_u_pyx_state __pyx_string_tab[80]
+#define __pyx_n_u_qualname __pyx_string_tab[81]
+#define __pyx_n_u_reduce __pyx_string_tab[82]
+#define __pyx_n_u_reduce_cython __pyx_string_tab[83]
+#define __pyx_n_u_reduce_ex __pyx_string_tab[84]
+#define __pyx_n_u_set_name __pyx_string_tab[85]
+#define __pyx_n_u_setstate __pyx_string_tab[86]
+#define __pyx_n_u_setstate_cython __pyx_string_tab[87]
+#define __pyx_n_u_test __pyx_string_tab[88]
+#define __pyx_n_u_callback_state __pyx_string_tab[89]
+#define __pyx_n_u_is_coroutine __pyx_string_tab[90]
+#define __pyx_n_u_a __pyx_string_tab[91]
+#define __pyx_n_u_append __pyx_string_tab[92]
+#define __pyx_n_u_appending __pyx_string_tab[93]
+#define __pyx_n_u_asyncio_coroutines __pyx_string_tab[94]
+#define __pyx_n_u_attr_max __pyx_string_tab[95]
+#define __pyx_n_u_attr_size __pyx_string_tab[96]
+#define __pyx_n_u_b __pyx_string_tab[97]
+#define __pyx_n_u_block_count __pyx_string_tab[98]
+#define __pyx_n_u_block_cycles __pyx_string_tab[99]
+#define __pyx_n_u_block_size __pyx_string_tab[100]
+#define __pyx_n_u_buf __pyx_string_tab[101]
+#define __pyx_n_u_buffer __pyx_string_tab[102]
+#define __pyx_n_u_cache_size __pyx_string_tab[103]
+#define __pyx_n_u_cfg __pyx_string_tab[104]
+#define __pyx_n_u_ch __pyx_string_tab[105]
+#define __pyx_n_u_cline_in_traceback __pyx_string_tab[106]
+#define __pyx_n_u_close __pyx_string_tab[107]
+#define __pyx_n_u_code __pyx_string_tab[108]
+#define __pyx_n_u_config __pyx_string_tab[109]
+#define __pyx_n_u_context __pyx_string_tab[110]
+#define __pyx_n_u_creat __pyx_string_tab[111]
+#define __pyx_n_u_creating __pyx_string_tab[112]
+#define __pyx_n_u_data __pyx_string_tab[113]
+#define __pyx_n_u_decode __pyx_string_tab[114]
+#define __pyx_n_u_dh __pyx_string_tab[115]
+#define __pyx_n_u_dir_close __pyx_string_tab[116]
+#define __pyx_n_u_dir_open __pyx_string_tab[117]
+#define __pyx_n_u_dir_read __pyx_string_tab[118]
+#define __pyx_n_u_dir_rewind __pyx_string_tab[119]
+#define __pyx_n_u_dir_tell __pyx_string_tab[120]
+#define __pyx_n_u_disk_version __pyx_string_tab[121]
+#define __pyx_n_u_encode __pyx_string_tab[122]
+#define __pyx_n_u_enum __pyx_string_tab[123]
+#define __pyx_n_u_erase __pyx_string_tab[124]
+#define __pyx_n_u_errors __pyx_string_tab[125]
+#define __pyx_n_u_exception __pyx_string_tab[126]
+#define __pyx_n_u_excl __pyx_string_tab[127]
+#define __pyx_n_u_exclusive_modes __pyx_string_tab[128]
+#define __pyx_n_u_fh __pyx_string_tab[129]
+#define __pyx_n_u_file_close __pyx_string_tab[130]
+#define __pyx_n_u_file_max __pyx_string_tab[131]
+#define __pyx_n_u_file_open __pyx_string_tab[132]
+#define __pyx_n_u_file_open_locals_genexpr __pyx_string_tab[133]
+#define __pyx_n_u_file_open_cfg __pyx_string_tab[134]
+#define __pyx_n_u_file_read __pyx_string_tab[135]
+#define __pyx_n_u_file_rewind __pyx_string_tab[136]
+#define __pyx_n_u_file_seek __pyx_string_tab[137]
+#define __pyx_n_u_file_size __pyx_string_tab[138]
+#define __pyx_n_u_file_sync __pyx_string_tab[139]
+#define __pyx_n_u_file_tell __pyx_string_tab[140]
+#define __pyx_n_u_file_truncate __pyx_string_tab[141]
+#define __pyx_n_u_file_write __pyx_string_tab[142]
+#define __pyx_n_u_filename_encoding __pyx_string_tab[143]
+#define __pyx_n_u_flags __pyx_string_tab[144]
+#define __pyx_n_u_format __pyx_string_tab[145]
+#define __pyx_n_u_fs __pyx_string_tab[146]
+#define __pyx_n_u_fs_gc __pyx_string_tab[147]
+#define __pyx_n_u_fs_grow __pyx_string_tab[148]
+#define __pyx_n_u_fs_mkconsistent __pyx_string_tab[149]
+#define __pyx_n_u_fs_size __pyx_string_tab[150]
+#define __pyx_n_u_fs_stat __pyx_string_tab[151]
+#define __pyx_n_u_genexpr __pyx_string_tab[152]
+#define __pyx_n_u_getattr __pyx_string_tab[153]
+#define __pyx_n_u_handle __pyx_string_tab[154]
+#define __pyx_n_u_info __pyx_string_tab[155]
+#define __pyx_n_u_inline_max __pyx_string_tab[156]
+#define __pyx_n_u_int __pyx_string_tab[157]
+#define __pyx_n_u_items __pyx_string_tab[158]
+#define __pyx_n_u_itemsize __pyx_string_tab[159]
+#define __pyx_n_u_littlefs __pyx_string_tab[160]
+#define __pyx_n_u_littlefs_context __pyx_string_tab[161]
+#define __pyx_n_u_littlefs_lfs __pyx_string_tab[162]
+#define __pyx_n_u_local __pyx_string_tab[163]
+#define __pyx_n_u_logging __pyx_string_tab[164]
+#define __pyx_n_u_lookahead_size __pyx_string_tab[165]
+#define __pyx_n_u_m __pyx_string_tab[166]
+#define __pyx_n_u_metadata_max __pyx_string_tab[167]
+#define __pyx_n_u_mkdir __pyx_string_tab[168]
+#define __pyx_n_u_mount __pyx_string_tab[169]
+#define __pyx_n_u_name_2 __pyx_string_tab[170]
+#define __pyx_n_u_name_max __pyx_string_tab[171]
+#define __pyx_n_u_newpath __pyx_string_tab[172]
+#define __pyx_n_u_next __pyx_string_tab[173]
+#define __pyx_n_u_off __pyx_string_tab[174]
+#define __pyx_n_u_oldpath __pyx_string_tab[175]
+#define __pyx_n_u_p __pyx_string_tab[176]
+#define __pyx_n_u_path __pyx_string_tab[177]
+#define __pyx_n_u_pdata __pyx_string_tab[178]
+#define __pyx_n_u_pop __pyx_string_tab[179]
+#define __pyx_n_u_prog __pyx_string_tab[180]
+#define __pyx_n_u_prog_size __pyx_string_tab[181]
+#define __pyx_n_u_r __pyx_string_tab[182]
+#define __pyx_n_u_rdonly __pyx_string_tab[183]
+#define __pyx_n_u_rdwr __pyx_string_tab[184]
+#define __pyx_n_u_read __pyx_string_tab[185]
+#define __pyx_n_u_read_size __pyx_string_tab[186]
+#define __pyx_n_u_reading __pyx_string_tab[187]
+#define __pyx_n_u_remove __pyx_string_tab[188]
+#define __pyx_n_u_removeattr __pyx_string_tab[189]
+#define __pyx_n_u_rename __pyx_string_tab[190]
+#define __pyx_n_u_return __pyx_string_tab[191]
+#define __pyx_n_u_retval __pyx_string_tab[192]
+#define __pyx_n_u_rsize __pyx_string_tab[193]
+#define __pyx_n_u_self __pyx_string_tab[194]
+#define __pyx_n_u_send __pyx_string_tab[195]
+#define __pyx_n_u_setattr __pyx_string_tab[196]
+#define __pyx_n_u_setdefault __pyx_string_tab[197]
+#define __pyx_n_u_size __pyx_string_tab[198]
+#define __pyx_n_u_stat __pyx_string_tab[199]
+#define __pyx_n_u_str __pyx_string_tab[200]
+#define __pyx_n_u_sum __pyx_string_tab[201]
+#define __pyx_n_u_sync __pyx_string_tab[202]
+#define __pyx_n_u_t __pyx_string_tab[203]
+#define __pyx_n_u_threading __pyx_string_tab[204]
+#define __pyx_n_u_throw __pyx_string_tab[205]
+#define __pyx_n_u_tobytes __pyx_string_tab[206]
+#define __pyx_n_u_trunc __pyx_string_tab[207]
+#define __pyx_n_u_typ __pyx_string_tab[208]
+#define __pyx_n_u_type __pyx_string_tab[209]
+#define __pyx_n_u_typing __pyx_string_tab[210]
+#define __pyx_n_u_unmount __pyx_string_tab[211]
+#define __pyx_n_u_updating __pyx_string_tab[212]
+#define __pyx_n_u_user_context __pyx_string_tab[213]
+#define __pyx_n_u_value __pyx_string_tab[214]
+#define __pyx_n_u_values __pyx_string_tab[215]
+#define __pyx_n_u_view __pyx_string_tab[216]
+#define __pyx_n_u_w __pyx_string_tab[217]
+#define __pyx_n_u_whence __pyx_string_tab[218]
+#define __pyx_n_u_writing __pyx_string_tab[219]
+#define __pyx_n_u_wronly __pyx_string_tab[220]
+#define __pyx_n_u_x __pyx_string_tab[221]
+#define __pyx_kp_b_xff __pyx_string_tab[222]
+#define __pyx_kp_b_iso88591__9 __pyx_string_tab[223]
+#define __pyx_kp_b_iso88591_Q __pyx_string_tab[224]
+#define __pyx_kp_b_iso88591_5_3a_Yb_O1M_2XQb_PQ_6_1 __pyx_string_tab[225]
+#define __pyx_kp_b_iso88591_QgWA_HA_HARxxvSPQQR_uCs_1_l_1_1 __pyx_string_tab[226]
+#define __pyx_kp_b_iso88591_9AQb __pyx_string_tab[227]
+#define __pyx_kp_b_iso88591_aq __pyx_string_tab[228]
+#define __pyx_kp_b_iso88591_q_81Ba __pyx_string_tab[229]
+#define __pyx_kp_b_iso88591_HARq __pyx_string_tab[230]
+#define __pyx_kp_b_iso88591_HARxuA __pyx_string_tab[231]
+#define __pyx_kp_b_iso88591_2XQb __pyx_string_tab[232]
+#define __pyx_kp_b_iso88591_1Bhar __pyx_string_tab[233]
+#define __pyx_kp_b_iso88591_AQb_81 __pyx_string_tab[234]
+#define __pyx_kp_b_iso88591_9AQb_A __pyx_string_tab[235]
+#define __pyx_kp_b_iso88591_Qar_Q __pyx_string_tab[236]
+#define __pyx_kp_b_iso88591_aq_3 __pyx_string_tab[237]
+#define __pyx_kp_b_iso88591_6_q_1ARxq_y_AQ __pyx_string_tab[238]
+#define __pyx_kp_b_iso88591_aq_2 __pyx_string_tab[239]
+#define __pyx_kp_b_iso88591__8 __pyx_string_tab[240]
+#define __pyx_kp_b_iso88591_Q_vQa_q_HD_q8LA_wat7_gT_gQa_AQ __pyx_string_tab[241]
+#define __pyx_kp_b_iso88591_Q_9AQb_G1A __pyx_string_tab[242]
+#define __pyx_kp_b_iso88591_1_Q_Qar_WAQ __pyx_string_tab[243]
+#define __pyx_kp_b_iso88591_Q_Q_1L_HAV84waq_1 __pyx_string_tab[244]
+#define __pyx_kp_b_iso88591_Q_1A_Q_q_1ARxt7_CWW____5_Ba __pyx_string_tab[245]
+#define __pyx_kp_b_iso88591_A_Q_1N_1Bhd_Na __pyx_string_tab[246]
+#define __pyx_kp_b_iso88591_Q_z_1_A_1_F_s_Q_1_Cq_Cq_Cq_A_Cq __pyx_string_tab[247]
+#define __pyx_kp_b_iso88591_a_aq __pyx_string_tab[248]
+#define __pyx_kp_b_iso88591_q_Q_t_QfA_z_4z_A_A_VVXX_t81_1_1 __pyx_string_tab[249]
+#define __pyx_kp_b_iso88591_q_Q_Qar_q_waq __pyx_string_tab[250]
+#define __pyx_kp_b_iso88591_0_Q_vQa_Qar_HA_7_Q_1_wat7_gT_gQ __pyx_string_tab[251]
 #define __pyx_int_0 __pyx_number_tab[0]
 #define __pyx_int_neg_1 __pyx_number_tab[1]
 #define __pyx_int_1 __pyx_number_tab[2]
@@ -3699,7 +3712,7 @@ static CYTHON_SMALL_CODE int __pyx_m_clear(PyObject *m) {
   Py_CLEAR(clear_module_state->__pyx_umethod_PyMemoryView_Type__tobytes.method);
   for (int i=0; i<1; ++i) { Py_CLEAR(clear_module_state->__pyx_tuple[i]); }
   for (int i=0; i<40; ++i) { Py_CLEAR(clear_module_state->__pyx_codeobj_tab[i]); }
-  for (int i=0; i<247; ++i) { Py_CLEAR(clear_module_state->__pyx_string_tab[i]); }
+  for (int i=0; i<252; ++i) { Py_CLEAR(clear_module_state->__pyx_string_tab[i]); }
   for (int i=0; i<8; ++i) { Py_CLEAR(clear_module_state->__pyx_number_tab[i]); }
 /* #### Code section: module_state_clear_contents ### */
 /* CommonTypesMetaclass.module_state_clear */
@@ -3742,7 +3755,7 @@ static CYTHON_SMALL_CODE int __pyx_m_traverse(PyObject *m, visitproc visit, void
   Py_VISIT(traverse_module_state->__pyx_umethod_PyMemoryView_Type__tobytes.method);
   for (int i=0; i<1; ++i) { __Pyx_VISIT_CONST(traverse_module_state->__pyx_tuple[i]); }
   for (int i=0; i<40; ++i) { __Pyx_VISIT_CONST(traverse_module_state->__pyx_codeobj_tab[i]); }
-  for (int i=0; i<247; ++i) { __Pyx_VISIT_CONST(traverse_module_state->__pyx_string_tab[i]); }
+  for (int i=0; i<252; ++i) { __Pyx_VISIT_CONST(traverse_module_state->__pyx_string_tab[i]); }
   for (int i=0; i<8; ++i) { __Pyx_VISIT_CONST(traverse_module_state->__pyx_number_tab[i]); }
 /* #### Code section: module_state_traverse_contents ### */
 /* CommonTypesMetaclass.module_state_traverse */
@@ -3760,17 +3773,864 @@ return 0;
 #endif
 /* #### Code section: module_code ### */
 
-/* "littlefs/lfs.pyx":56
+/* "littlefs/lfs.pyx":69
+ * 
+ * 
+ * cdef int _store_callback_exception(BaseException exc) noexcept:             # <<<<<<<<<<<<<<
+ *     if _callback_state.exception is None:
+ *         _callback_state.exception = exc
+*/
+
+static int __pyx_f_8littlefs_3lfs__store_callback_exception(PyObject *__pyx_v_exc) {
+  int __pyx_r;
+  __Pyx_RefNannyDeclarations
+  PyObject *__pyx_t_1 = NULL;
+  PyObject *__pyx_t_2 = NULL;
+  int __pyx_t_3;
+  int __pyx_lineno = 0;
+  const char *__pyx_filename = NULL;
+  int __pyx_clineno = 0;
+  __Pyx_RefNannySetupContext("_store_callback_exception", 0);
+
+  /* "littlefs/lfs.pyx":70
+ * 
+ * cdef int _store_callback_exception(BaseException exc) noexcept:
+ *     if _callback_state.exception is None:             # <<<<<<<<<<<<<<
+ *         _callback_state.exception = exc
+ *     return LFS_ERR_IO
+*/
+  __Pyx_GetModuleGlobalName(__pyx_t_1, __pyx_mstate_global->__pyx_n_u_callback_state); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 70, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_1);
+  __pyx_t_2 = __Pyx_PyObject_GetAttrStr(__pyx_t_1, __pyx_mstate_global->__pyx_n_u_exception); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 70, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
+  __Pyx_DECREF(__pyx_t_1); __pyx_t_1 = 0;
+  __pyx_t_3 = (__pyx_t_2 == Py_None);
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
+  if (__pyx_t_3) {
+
+
+    /* "littlefs/lfs.pyx":71
+ * cdef int _store_callback_exception(BaseException exc) noexcept:
+ *     if _callback_state.exception is None:
+ *         _callback_state.exception = exc             # <<<<<<<<<<<<<<
+ *     return LFS_ERR_IO
+ * 
+*/
+    __Pyx_GetModuleGlobalName(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_callback_state); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 71, __pyx_L1_error)
+    __Pyx_GOTREF(__pyx_t_2);
+    if (__Pyx_PyObject_SetAttrStr(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_exception, __pyx_v_exc) < (0)) __PYX_ERR(0, 71, __pyx_L1_error)
+    __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
+
+    /* "littlefs/lfs.pyx":70
+ * 
+ * cdef int _store_callback_exception(BaseException exc) noexcept:
+ *     if _callback_state.exception is None:             # <<<<<<<<<<<<<<
+ *         _callback_state.exception = exc
+ *     return LFS_ERR_IO
+*/
+  }
+
+  /* "littlefs/lfs.pyx":72
+ *     if _callback_state.exception is None:
+ *         _callback_state.exception = exc
+ *     return LFS_ERR_IO             # <<<<<<<<<<<<<<
+ * 
+ * 
+*/
+  {
+
+    __pyx_r = LFS_ERR_IO;
+  }
+  goto __pyx_L0;
+
+  /* "littlefs/lfs.pyx":69
+ * 
+ * 
+ * cdef int _store_callback_exception(BaseException exc) noexcept:             # <<<<<<<<<<<<<<
+ *     if _callback_state.exception is None:
+ *         _callback_state.exception = exc
+*/
+
+  /* function exit code */
+  __pyx_L1_error:;
+  __Pyx_XDECREF(__pyx_t_1);
+  __Pyx_XDECREF(__pyx_t_2);
+  __Pyx_WriteUnraisable("littlefs.lfs._store_callback_exception", __pyx_clineno, __pyx_lineno, __pyx_filename, 1, 0);
+  __pyx_r = 0;
+  __pyx_L0:;
+
+  __Pyx_RefNannyFinishContext();
+  return __pyx_r;
+}
+
+/* "littlefs/lfs.pyx":75
+ * 
+ * 
+ * cdef int _callback_result(ret) except? -1:             # <<<<<<<<<<<<<<
+ *     # Contexts that return None from prog/erase/sync are treated as successful.
+ *     return 0 if ret is None else ret
+*/
+
+static int __pyx_f_8littlefs_3lfs__callback_result(PyObject *__pyx_v_ret) {
+  int __pyx_r;
+  int __pyx_t_1;
+  int __pyx_t_2;
+  int __pyx_t_3;
+  int __pyx_lineno = 0;
+  const char *__pyx_filename = NULL;
+  int __pyx_clineno = 0;
+
+  /* "littlefs/lfs.pyx":77
+ * cdef int _callback_result(ret) except? -1:
+ *     # Contexts that return None from prog/erase/sync are treated as successful.
+ *     return 0 if ret is None else ret             # <<<<<<<<<<<<<<
+ * 
+ * 
+*/
+  __pyx_t_2 = (__pyx_v_ret == Py_None);
+  if (__pyx_t_2) {
+
+    __pyx_t_1 = 0;
+  } else {
+    __pyx_t_3 = __Pyx_PyLong_As_int(__pyx_v_ret); if (unlikely((__pyx_t_3 == (int)-1) && PyErr_Occurred())) __PYX_ERR(0, 77, __pyx_L1_error)
+    __pyx_t_1 = __pyx_t_3;
+  }
+
+  {
+    __pyx_r = __pyx_t_1;
+  }
+  goto __pyx_L0;
+
+  /* "littlefs/lfs.pyx":75
+ * 
+ * 
+ * cdef int _callback_result(ret) except? -1:             # <<<<<<<<<<<<<<
+ *     # Contexts that return None from prog/erase/sync are treated as successful.
+ *     return 0 if ret is None else ret
+*/
+
+  /* function exit code */
+  __pyx_L1_error:;
+  __Pyx_AddTraceback("littlefs.lfs._callback_result", __pyx_clineno, __pyx_lineno, __pyx_filename);
+  __pyx_r = -1;
+  __pyx_L0:;
+
+  return __pyx_r;
+}
+
+/* "littlefs/lfs.pyx":80
  * 
  * 
  * cdef int _lfs_read(const lfs_config *c, lfs_block_t block, lfs_off_t off, void * buffer, lfs_size_t size) noexcept:             # <<<<<<<<<<<<<<
- *     ctx = <object>c.context
- *     data = ctx.user_context.read(ctx, block, off, size)
+ *     try:
+ *         ctx = <object>c.context
 */
 
 static int __pyx_f_8littlefs_3lfs__lfs_read(struct lfs_config const *__pyx_v_c, lfs_block_t __pyx_v_block, lfs_off_t __pyx_v_off, void *__pyx_v_buffer, lfs_size_t __pyx_v_size) {
   PyObject *__pyx_v_ctx = NULL;
   PyObject *__pyx_v_data = NULL;
+  PyObject *__pyx_v_e = NULL;
+  int __pyx_r;
+  __Pyx_RefNannyDeclarations
+  PyObject *__pyx_t_1 = NULL;
+  PyObject *__pyx_t_2 = NULL;
+  PyObject *__pyx_t_3 = NULL;
+  PyObject *__pyx_t_4 = NULL;
+  PyObject *__pyx_t_5 = NULL;
+  PyObject *__pyx_t_6 = NULL;
+  PyObject *__pyx_t_7 = NULL;
+  PyObject *__pyx_t_8 = NULL;
+  PyObject *__pyx_t_9 = NULL;
+  size_t __pyx_t_10;
+  Py_ssize_t __pyx_t_11;
+  int __pyx_t_12;
+  char *__pyx_t_13;
+  int __pyx_t_14;
+  int __pyx_lineno = 0;
+  const char *__pyx_filename = NULL;
+  int __pyx_clineno = 0;
+  __Pyx_RefNannySetupContext("_lfs_read", 0);
+
+  /* "littlefs/lfs.pyx":81
+ * 
+ * cdef int _lfs_read(const lfs_config *c, lfs_block_t block, lfs_off_t off, void * buffer, lfs_size_t size) noexcept:
+ *     try:             # <<<<<<<<<<<<<<
+ *         ctx = <object>c.context
+ *         data = ctx.user_context.read(ctx, block, off, size)
+*/
+  {
+    __Pyx_PyThreadState_declare
+    __Pyx_PyThreadState_assign
+    __Pyx_ExceptionSave(&__pyx_t_1, &__pyx_t_2, &__pyx_t_3);
+    __Pyx_XGOTREF(__pyx_t_1);
+    __Pyx_XGOTREF(__pyx_t_2);
+    __Pyx_XGOTREF(__pyx_t_3);
+    /*try:*/ {
+
+      /* "littlefs/lfs.pyx":82
+ * cdef int _lfs_read(const lfs_config *c, lfs_block_t block, lfs_off_t off, void * buffer, lfs_size_t size) noexcept:
+ *     try:
+ *         ctx = <object>c.context             # <<<<<<<<<<<<<<
+ *         data = ctx.user_context.read(ctx, block, off, size)
+ *         if len(data) < size:
+*/
+      __pyx_t_4 = ((PyObject *)__pyx_v_c->context);
+      __Pyx_INCREF(__pyx_t_4);
+      __pyx_v_ctx = __pyx_t_4;
+      __pyx_t_4 = 0;
+
+      /* "littlefs/lfs.pyx":83
+ *     try:
+ *         ctx = <object>c.context
+ *         data = ctx.user_context.read(ctx, block, off, size)             # <<<<<<<<<<<<<<
+ *         if len(data) < size:
+ *             return LFS_ERR_IO
+*/
+      __pyx_t_6 = __Pyx_PyObject_GetAttrStr(__pyx_v_ctx, __pyx_mstate_global->__pyx_n_u_user_context); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 83, __pyx_L3_error)
+      __Pyx_GOTREF(__pyx_t_6);
+      __pyx_t_5 = __pyx_t_6;
+      __Pyx_INCREF(__pyx_t_5);
+      __pyx_t_7 = __Pyx_PyLong_From_uint32_t(__pyx_v_block); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 83, __pyx_L3_error)
+      __Pyx_GOTREF(__pyx_t_7);
+      __pyx_t_8 = __Pyx_PyLong_From_uint32_t(__pyx_v_off); if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 83, __pyx_L3_error)
+      __Pyx_GOTREF(__pyx_t_8);
+      __pyx_t_9 = __Pyx_PyLong_From_uint32_t(__pyx_v_size); if (unlikely(!__pyx_t_9)) __PYX_ERR(0, 83, __pyx_L3_error)
+      __Pyx_GOTREF(__pyx_t_9);
+      __pyx_t_10 = 0;
+      {
+        PyObject *__pyx_callargs[5] = {__pyx_t_5, __pyx_v_ctx, __pyx_t_7, __pyx_t_8, __pyx_t_9};
+        __pyx_t_4 = __Pyx_PyObject_FastCallMethod((PyObject*)__pyx_mstate_global->__pyx_n_u_read, __pyx_callargs+__pyx_t_10, (5-__pyx_t_10) | (1*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
+        __Pyx_XDECREF(__pyx_t_5); __pyx_t_5 = 0;
+        __Pyx_DECREF(__pyx_t_7); __pyx_t_7 = 0;
+        __Pyx_DECREF(__pyx_t_8); __pyx_t_8 = 0;
+        __Pyx_DECREF(__pyx_t_9); __pyx_t_9 = 0;
+        __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
+        if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 83, __pyx_L3_error)
+        __Pyx_GOTREF(__pyx_t_4);
+      }
+      __pyx_v_data = __pyx_t_4;
+      __pyx_t_4 = 0;
+
+      /* "littlefs/lfs.pyx":84
+ *         ctx = <object>c.context
+ *         data = ctx.user_context.read(ctx, block, off, size)
+ *         if len(data) < size:             # <<<<<<<<<<<<<<
+ *             return LFS_ERR_IO
+ *         memcpy(buffer, <char *>data, size)
+*/
+      __pyx_t_11 = PyObject_Length(__pyx_v_data); if (unlikely(__pyx_t_11 == ((Py_ssize_t)-1))) __PYX_ERR(0, 84, __pyx_L3_error)
+      __pyx_t_12 = (__pyx_t_11 < __pyx_v_size);
+
+
+      if (__pyx_t_12) {
+
+
+        /* "littlefs/lfs.pyx":85
+ *         data = ctx.user_context.read(ctx, block, off, size)
+ *         if len(data) < size:
+ *             return LFS_ERR_IO             # <<<<<<<<<<<<<<
+ *         memcpy(buffer, <char *>data, size)
+ *         return 0
+*/
+        {
+
+          __pyx_r = LFS_ERR_IO;
+        }
+        goto __pyx_L7_try_return;
+
+        /* "littlefs/lfs.pyx":84
+ *         ctx = <object>c.context
+ *         data = ctx.user_context.read(ctx, block, off, size)
+ *         if len(data) < size:             # <<<<<<<<<<<<<<
+ *             return LFS_ERR_IO
+ *         memcpy(buffer, <char *>data, size)
+*/
+      }
+
+      /* "littlefs/lfs.pyx":86
+ *         if len(data) < size:
+ *             return LFS_ERR_IO
+ *         memcpy(buffer, <char *>data, size)             # <<<<<<<<<<<<<<
+ *         return 0
+ *     except BaseException as e:
+*/
+      __pyx_t_13 = __Pyx_PyObject_AsWritableString(__pyx_v_data); if (unlikely((!__pyx_t_13) && PyErr_Occurred())) __PYX_ERR(0, 86, __pyx_L3_error)
+      (void)(memcpy(__pyx_v_buffer, ((char *)__pyx_t_13), __pyx_v_size));
+
+
+      /* "littlefs/lfs.pyx":87
+ *             return LFS_ERR_IO
+ *         memcpy(buffer, <char *>data, size)
+ *         return 0             # <<<<<<<<<<<<<<
+ *     except BaseException as e:
+ *         return _store_callback_exception(e)
+*/
+      {
+
+        __pyx_r = 0;
+      }
+      goto __pyx_L7_try_return;
+
+      /* "littlefs/lfs.pyx":81
+ * 
+ * cdef int _lfs_read(const lfs_config *c, lfs_block_t block, lfs_off_t off, void * buffer, lfs_size_t size) noexcept:
+ *     try:             # <<<<<<<<<<<<<<
+ *         ctx = <object>c.context
+ *         data = ctx.user_context.read(ctx, block, off, size)
+*/
+    }
+    __pyx_L3_error:;
+    __Pyx_XDECREF(__pyx_t_4); __pyx_t_4 = 0;
+    __Pyx_XDECREF(__pyx_t_5); __pyx_t_5 = 0;
+    __Pyx_XDECREF(__pyx_t_6); __pyx_t_6 = 0;
+    __Pyx_XDECREF(__pyx_t_7); __pyx_t_7 = 0;
+    __Pyx_XDECREF(__pyx_t_8); __pyx_t_8 = 0;
+    __Pyx_XDECREF(__pyx_t_9); __pyx_t_9 = 0;
+
+    /* "littlefs/lfs.pyx":88
+ *         memcpy(buffer, <char *>data, size)
+ *         return 0
+ *     except BaseException as e:             # <<<<<<<<<<<<<<
+ *         return _store_callback_exception(e)
+ * 
+*/
+    __pyx_t_14 = __Pyx_PyErr_ExceptionMatches(((PyObject *)(((PyTypeObject*)PyExc_BaseException))));
+    if (__pyx_t_14) {
+      __Pyx_AddTraceback("littlefs.lfs._lfs_read", __pyx_clineno, __pyx_lineno, __pyx_filename);
+      if (__Pyx_GetException(&__pyx_t_4, &__pyx_t_6, &__pyx_t_9) < 0) __PYX_ERR(0, 88, __pyx_L5_except_error)
+      __Pyx_XGOTREF(__pyx_t_4);
+      __Pyx_XGOTREF(__pyx_t_6);
+      __Pyx_XGOTREF(__pyx_t_9);
+      __Pyx_INCREF(__pyx_t_6);
+      __pyx_v_e = __pyx_t_6;
+      /*try:*/ {
+
+        /* "littlefs/lfs.pyx":89
+ *         return 0
+ *     except BaseException as e:
+ *         return _store_callback_exception(e)             # <<<<<<<<<<<<<<
+ * 
+ * 
+*/
+        {
+
+          __pyx_r = __pyx_f_8littlefs_3lfs__store_callback_exception(__pyx_v_e);
+        }
+        __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+        __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
+        __Pyx_DECREF(__pyx_t_9); __pyx_t_9 = 0;
+        goto __pyx_L14_return;
+      }
+
+      /* "littlefs/lfs.pyx":88
+ *         memcpy(buffer, <char *>data, size)
+ *         return 0
+ *     except BaseException as e:             # <<<<<<<<<<<<<<
+ *         return _store_callback_exception(e)
+ * 
+*/
+      /*finally:*/ {
+        __pyx_L14_return: {
+          __pyx_t_14 = __pyx_r;
+          __Pyx_DECREF(__pyx_v_e); __pyx_v_e = 0;
+          __pyx_r = __pyx_t_14;
+          goto __pyx_L6_except_return;
+        }
+      }
+    }
+    goto __pyx_L5_except_error;
+
+    /* "littlefs/lfs.pyx":81
+ * 
+ * cdef int _lfs_read(const lfs_config *c, lfs_block_t block, lfs_off_t off, void * buffer, lfs_size_t size) noexcept:
+ *     try:             # <<<<<<<<<<<<<<
+ *         ctx = <object>c.context
+ *         data = ctx.user_context.read(ctx, block, off, size)
+*/
+    __pyx_L5_except_error:;
+    __Pyx_XGIVEREF(__pyx_t_1);
+    __Pyx_XGIVEREF(__pyx_t_2);
+    __Pyx_XGIVEREF(__pyx_t_3);
+    __Pyx_ExceptionReset(__pyx_t_1, __pyx_t_2, __pyx_t_3);
+    goto __pyx_L1_error;
+    __pyx_L7_try_return:;
+    __Pyx_XGIVEREF(__pyx_t_1);
+    __Pyx_XGIVEREF(__pyx_t_2);
+    __Pyx_XGIVEREF(__pyx_t_3);
+    __Pyx_ExceptionReset(__pyx_t_1, __pyx_t_2, __pyx_t_3);
+    goto __pyx_L0;
+    __pyx_L6_except_return:;
+    __Pyx_XGIVEREF(__pyx_t_1);
+    __Pyx_XGIVEREF(__pyx_t_2);
+    __Pyx_XGIVEREF(__pyx_t_3);
+    __Pyx_ExceptionReset(__pyx_t_1, __pyx_t_2, __pyx_t_3);
+    goto __pyx_L0;
+  }
+
+  /* "littlefs/lfs.pyx":80
+ * 
+ * 
+ * cdef int _lfs_read(const lfs_config *c, lfs_block_t block, lfs_off_t off, void * buffer, lfs_size_t size) noexcept:             # <<<<<<<<<<<<<<
+ *     try:
+ *         ctx = <object>c.context
+*/
+
+  /* function exit code */
+  __pyx_L1_error:;
+  __Pyx_XDECREF(__pyx_t_4);
+  __Pyx_XDECREF(__pyx_t_5);
+  __Pyx_XDECREF(__pyx_t_6);
+  __Pyx_XDECREF(__pyx_t_7);
+  __Pyx_XDECREF(__pyx_t_8);
+  __Pyx_XDECREF(__pyx_t_9);
+  __Pyx_WriteUnraisable("littlefs.lfs._lfs_read", __pyx_clineno, __pyx_lineno, __pyx_filename, 1, 0);
+  __pyx_r = 0;
+  __pyx_L0:;
+  __Pyx_XDECREF(__pyx_v_ctx);
+  __Pyx_XDECREF(__pyx_v_data);
+  __Pyx_XDECREF(__pyx_v_e);
+
+  __Pyx_RefNannyFinishContext();
+  return __pyx_r;
+}
+
+/* "littlefs/lfs.pyx":92
+ * 
+ * 
+ * cdef int _lfs_prog(const lfs_config *c, lfs_block_t block, lfs_off_t off, const void * buffer, lfs_size_t size) noexcept:             # <<<<<<<<<<<<<<
+ *     try:
+ *         ctx = <object>c.context
+*/
+
+static int __pyx_f_8littlefs_3lfs__lfs_prog(struct lfs_config const *__pyx_v_c, lfs_block_t __pyx_v_block, lfs_off_t __pyx_v_off, void const *__pyx_v_buffer, lfs_size_t __pyx_v_size) {
+  PyObject *__pyx_v_ctx = NULL;
+  PyObject *__pyx_v_data = NULL;
+  PyObject *__pyx_v_e = NULL;
+  int __pyx_r;
+  __Pyx_RefNannyDeclarations
+  PyObject *__pyx_t_1 = NULL;
+  PyObject *__pyx_t_2 = NULL;
+  PyObject *__pyx_t_3 = NULL;
+  PyObject *__pyx_t_4 = NULL;
+  PyObject *__pyx_t_5 = NULL;
+  PyObject *__pyx_t_6 = NULL;
+  PyObject *__pyx_t_7 = NULL;
+  PyObject *__pyx_t_8 = NULL;
+  size_t __pyx_t_9;
+  int __pyx_t_10;
+  int __pyx_lineno = 0;
+  const char *__pyx_filename = NULL;
+  int __pyx_clineno = 0;
+  __Pyx_RefNannySetupContext("_lfs_prog", 0);
+
+  /* "littlefs/lfs.pyx":93
+ * 
+ * cdef int _lfs_prog(const lfs_config *c, lfs_block_t block, lfs_off_t off, const void * buffer, lfs_size_t size) noexcept:
+ *     try:             # <<<<<<<<<<<<<<
+ *         ctx = <object>c.context
+ *         data = (<char*>buffer)[:size]
+*/
+  {
+    __Pyx_PyThreadState_declare
+    __Pyx_PyThreadState_assign
+    __Pyx_ExceptionSave(&__pyx_t_1, &__pyx_t_2, &__pyx_t_3);
+    __Pyx_XGOTREF(__pyx_t_1);
+    __Pyx_XGOTREF(__pyx_t_2);
+    __Pyx_XGOTREF(__pyx_t_3);
+    /*try:*/ {
+
+      /* "littlefs/lfs.pyx":94
+ * cdef int _lfs_prog(const lfs_config *c, lfs_block_t block, lfs_off_t off, const void * buffer, lfs_size_t size) noexcept:
+ *     try:
+ *         ctx = <object>c.context             # <<<<<<<<<<<<<<
+ *         data = (<char*>buffer)[:size]
+ *         return _callback_result(ctx.user_context.prog(ctx, block, off, data))
+*/
+      __pyx_t_4 = ((PyObject *)__pyx_v_c->context);
+      __Pyx_INCREF(__pyx_t_4);
+      __pyx_v_ctx = __pyx_t_4;
+      __pyx_t_4 = 0;
+
+      /* "littlefs/lfs.pyx":95
+ *     try:
+ *         ctx = <object>c.context
+ *         data = (<char*>buffer)[:size]             # <<<<<<<<<<<<<<
+ *         return _callback_result(ctx.user_context.prog(ctx, block, off, data))
+ *     except BaseException as e:
+*/
+      __pyx_t_4 = __Pyx_PyBytes_FromStringAndSize(((char *)__pyx_v_buffer) + 0, __pyx_v_size - 0); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 95, __pyx_L3_error)
+      __Pyx_GOTREF(__pyx_t_4);
+      __pyx_v_data = ((PyObject*)__pyx_t_4);
+      __pyx_t_4 = 0;
+
+      /* "littlefs/lfs.pyx":96
+ *         ctx = <object>c.context
+ *         data = (<char*>buffer)[:size]
+ *         return _callback_result(ctx.user_context.prog(ctx, block, off, data))             # <<<<<<<<<<<<<<
+ *     except BaseException as e:
+ *         return _store_callback_exception(e)
+*/
+      __pyx_t_6 = __Pyx_PyObject_GetAttrStr(__pyx_v_ctx, __pyx_mstate_global->__pyx_n_u_user_context); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 96, __pyx_L3_error)
+      __Pyx_GOTREF(__pyx_t_6);
+      __pyx_t_5 = __pyx_t_6;
+      __Pyx_INCREF(__pyx_t_5);
+      __pyx_t_7 = __Pyx_PyLong_From_uint32_t(__pyx_v_block); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 96, __pyx_L3_error)
+      __Pyx_GOTREF(__pyx_t_7);
+      __pyx_t_8 = __Pyx_PyLong_From_uint32_t(__pyx_v_off); if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 96, __pyx_L3_error)
+      __Pyx_GOTREF(__pyx_t_8);
+      __pyx_t_9 = 0;
+      {
+        PyObject *__pyx_callargs[5] = {__pyx_t_5, __pyx_v_ctx, __pyx_t_7, __pyx_t_8, __pyx_v_data};
+        __pyx_t_4 = __Pyx_PyObject_FastCallMethod((PyObject*)__pyx_mstate_global->__pyx_n_u_prog, __pyx_callargs+__pyx_t_9, (5-__pyx_t_9) | (1*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
+        __Pyx_XDECREF(__pyx_t_5); __pyx_t_5 = 0;
+        __Pyx_DECREF(__pyx_t_7); __pyx_t_7 = 0;
+        __Pyx_DECREF(__pyx_t_8); __pyx_t_8 = 0;
+        __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
+        if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 96, __pyx_L3_error)
+        __Pyx_GOTREF(__pyx_t_4);
+      }
+      __pyx_t_10 = __pyx_f_8littlefs_3lfs__callback_result(__pyx_t_4); if (unlikely(__pyx_t_10 == ((int)-1) && PyErr_Occurred())) __PYX_ERR(0, 96, __pyx_L3_error)
+      __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+      {
+        __pyx_r = __pyx_t_10;
+      }
+      goto __pyx_L7_try_return;
+
+      /* "littlefs/lfs.pyx":93
+ * 
+ * cdef int _lfs_prog(const lfs_config *c, lfs_block_t block, lfs_off_t off, const void * buffer, lfs_size_t size) noexcept:
+ *     try:             # <<<<<<<<<<<<<<
+ *         ctx = <object>c.context
+ *         data = (<char*>buffer)[:size]
+*/
+    }
+    __pyx_L3_error:;
+    __Pyx_XDECREF(__pyx_t_4); __pyx_t_4 = 0;
+    __Pyx_XDECREF(__pyx_t_5); __pyx_t_5 = 0;
+    __Pyx_XDECREF(__pyx_t_6); __pyx_t_6 = 0;
+    __Pyx_XDECREF(__pyx_t_7); __pyx_t_7 = 0;
+    __Pyx_XDECREF(__pyx_t_8); __pyx_t_8 = 0;
+
+    /* "littlefs/lfs.pyx":97
+ *         data = (<char*>buffer)[:size]
+ *         return _callback_result(ctx.user_context.prog(ctx, block, off, data))
+ *     except BaseException as e:             # <<<<<<<<<<<<<<
+ *         return _store_callback_exception(e)
+ * 
+*/
+    __pyx_t_10 = __Pyx_PyErr_ExceptionMatches(((PyObject *)(((PyTypeObject*)PyExc_BaseException))));
+    if (__pyx_t_10) {
+      __Pyx_AddTraceback("littlefs.lfs._lfs_prog", __pyx_clineno, __pyx_lineno, __pyx_filename);
+      if (__Pyx_GetException(&__pyx_t_4, &__pyx_t_6, &__pyx_t_8) < 0) __PYX_ERR(0, 97, __pyx_L5_except_error)
+      __Pyx_XGOTREF(__pyx_t_4);
+      __Pyx_XGOTREF(__pyx_t_6);
+      __Pyx_XGOTREF(__pyx_t_8);
+      __Pyx_INCREF(__pyx_t_6);
+      __pyx_v_e = __pyx_t_6;
+      /*try:*/ {
+
+        /* "littlefs/lfs.pyx":98
+ *         return _callback_result(ctx.user_context.prog(ctx, block, off, data))
+ *     except BaseException as e:
+ *         return _store_callback_exception(e)             # <<<<<<<<<<<<<<
+ * 
+ * 
+*/
+        {
+
+          __pyx_r = __pyx_f_8littlefs_3lfs__store_callback_exception(__pyx_v_e);
+        }
+        __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+        __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
+        __Pyx_DECREF(__pyx_t_8); __pyx_t_8 = 0;
+        goto __pyx_L13_return;
+      }
+
+      /* "littlefs/lfs.pyx":97
+ *         data = (<char*>buffer)[:size]
+ *         return _callback_result(ctx.user_context.prog(ctx, block, off, data))
+ *     except BaseException as e:             # <<<<<<<<<<<<<<
+ *         return _store_callback_exception(e)
+ * 
+*/
+      /*finally:*/ {
+        __pyx_L13_return: {
+          __pyx_t_10 = __pyx_r;
+          __Pyx_DECREF(__pyx_v_e); __pyx_v_e = 0;
+          __pyx_r = __pyx_t_10;
+          goto __pyx_L6_except_return;
+        }
+      }
+    }
+    goto __pyx_L5_except_error;
+
+    /* "littlefs/lfs.pyx":93
+ * 
+ * cdef int _lfs_prog(const lfs_config *c, lfs_block_t block, lfs_off_t off, const void * buffer, lfs_size_t size) noexcept:
+ *     try:             # <<<<<<<<<<<<<<
+ *         ctx = <object>c.context
+ *         data = (<char*>buffer)[:size]
+*/
+    __pyx_L5_except_error:;
+    __Pyx_XGIVEREF(__pyx_t_1);
+    __Pyx_XGIVEREF(__pyx_t_2);
+    __Pyx_XGIVEREF(__pyx_t_3);
+    __Pyx_ExceptionReset(__pyx_t_1, __pyx_t_2, __pyx_t_3);
+    goto __pyx_L1_error;
+    __pyx_L7_try_return:;
+    __Pyx_XGIVEREF(__pyx_t_1);
+    __Pyx_XGIVEREF(__pyx_t_2);
+    __Pyx_XGIVEREF(__pyx_t_3);
+    __Pyx_ExceptionReset(__pyx_t_1, __pyx_t_2, __pyx_t_3);
+    goto __pyx_L0;
+    __pyx_L6_except_return:;
+    __Pyx_XGIVEREF(__pyx_t_1);
+    __Pyx_XGIVEREF(__pyx_t_2);
+    __Pyx_XGIVEREF(__pyx_t_3);
+    __Pyx_ExceptionReset(__pyx_t_1, __pyx_t_2, __pyx_t_3);
+    goto __pyx_L0;
+  }
+
+  /* "littlefs/lfs.pyx":92
+ * 
+ * 
+ * cdef int _lfs_prog(const lfs_config *c, lfs_block_t block, lfs_off_t off, const void * buffer, lfs_size_t size) noexcept:             # <<<<<<<<<<<<<<
+ *     try:
+ *         ctx = <object>c.context
+*/
+
+  /* function exit code */
+  __pyx_L1_error:;
+  __Pyx_XDECREF(__pyx_t_4);
+  __Pyx_XDECREF(__pyx_t_5);
+  __Pyx_XDECREF(__pyx_t_6);
+  __Pyx_XDECREF(__pyx_t_7);
+  __Pyx_XDECREF(__pyx_t_8);
+  __Pyx_WriteUnraisable("littlefs.lfs._lfs_prog", __pyx_clineno, __pyx_lineno, __pyx_filename, 1, 0);
+  __pyx_r = 0;
+  __pyx_L0:;
+  __Pyx_XDECREF(__pyx_v_ctx);
+  __Pyx_XDECREF(__pyx_v_data);
+  __Pyx_XDECREF(__pyx_v_e);
+
+  __Pyx_RefNannyFinishContext();
+  return __pyx_r;
+}
+
+/* "littlefs/lfs.pyx":101
+ * 
+ * 
+ * cdef int _lfs_erase(const lfs_config *c, lfs_block_t block) noexcept:             # <<<<<<<<<<<<<<
+ *     try:
+ *         ctx = <object>c.context
+*/
+
+static int __pyx_f_8littlefs_3lfs__lfs_erase(struct lfs_config const *__pyx_v_c, lfs_block_t __pyx_v_block) {
+  PyObject *__pyx_v_ctx = NULL;
+  PyObject *__pyx_v_e = NULL;
+  int __pyx_r;
+  __Pyx_RefNannyDeclarations
+  PyObject *__pyx_t_1 = NULL;
+  PyObject *__pyx_t_2 = NULL;
+  PyObject *__pyx_t_3 = NULL;
+  PyObject *__pyx_t_4 = NULL;
+  PyObject *__pyx_t_5 = NULL;
+  PyObject *__pyx_t_6 = NULL;
+  PyObject *__pyx_t_7 = NULL;
+  size_t __pyx_t_8;
+  int __pyx_t_9;
+  int __pyx_lineno = 0;
+  const char *__pyx_filename = NULL;
+  int __pyx_clineno = 0;
+  __Pyx_RefNannySetupContext("_lfs_erase", 0);
+
+  /* "littlefs/lfs.pyx":102
+ * 
+ * cdef int _lfs_erase(const lfs_config *c, lfs_block_t block) noexcept:
+ *     try:             # <<<<<<<<<<<<<<
+ *         ctx = <object>c.context
+ *         return _callback_result(ctx.user_context.erase(ctx, block))
+*/
+  {
+    __Pyx_PyThreadState_declare
+    __Pyx_PyThreadState_assign
+    __Pyx_ExceptionSave(&__pyx_t_1, &__pyx_t_2, &__pyx_t_3);
+    __Pyx_XGOTREF(__pyx_t_1);
+    __Pyx_XGOTREF(__pyx_t_2);
+    __Pyx_XGOTREF(__pyx_t_3);
+    /*try:*/ {
+
+      /* "littlefs/lfs.pyx":103
+ * cdef int _lfs_erase(const lfs_config *c, lfs_block_t block) noexcept:
+ *     try:
+ *         ctx = <object>c.context             # <<<<<<<<<<<<<<
+ *         return _callback_result(ctx.user_context.erase(ctx, block))
+ *     except BaseException as e:
+*/
+      __pyx_t_4 = ((PyObject *)__pyx_v_c->context);
+      __Pyx_INCREF(__pyx_t_4);
+      __pyx_v_ctx = __pyx_t_4;
+      __pyx_t_4 = 0;
+
+      /* "littlefs/lfs.pyx":104
+ *     try:
+ *         ctx = <object>c.context
+ *         return _callback_result(ctx.user_context.erase(ctx, block))             # <<<<<<<<<<<<<<
+ *     except BaseException as e:
+ *         return _store_callback_exception(e)
+*/
+      __pyx_t_6 = __Pyx_PyObject_GetAttrStr(__pyx_v_ctx, __pyx_mstate_global->__pyx_n_u_user_context); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 104, __pyx_L3_error)
+      __Pyx_GOTREF(__pyx_t_6);
+      __pyx_t_5 = __pyx_t_6;
+      __Pyx_INCREF(__pyx_t_5);
+      __pyx_t_7 = __Pyx_PyLong_From_uint32_t(__pyx_v_block); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 104, __pyx_L3_error)
+      __Pyx_GOTREF(__pyx_t_7);
+      __pyx_t_8 = 0;
+      {
+        PyObject *__pyx_callargs[3] = {__pyx_t_5, __pyx_v_ctx, __pyx_t_7};
+        __pyx_t_4 = __Pyx_PyObject_FastCallMethod((PyObject*)__pyx_mstate_global->__pyx_n_u_erase, __pyx_callargs+__pyx_t_8, (3-__pyx_t_8) | (1*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
+        __Pyx_XDECREF(__pyx_t_5); __pyx_t_5 = 0;
+        __Pyx_DECREF(__pyx_t_7); __pyx_t_7 = 0;
+        __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
+        if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 104, __pyx_L3_error)
+        __Pyx_GOTREF(__pyx_t_4);
+      }
+      __pyx_t_9 = __pyx_f_8littlefs_3lfs__callback_result(__pyx_t_4); if (unlikely(__pyx_t_9 == ((int)-1) && PyErr_Occurred())) __PYX_ERR(0, 104, __pyx_L3_error)
+      __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+      {
+        __pyx_r = __pyx_t_9;
+      }
+      goto __pyx_L7_try_return;
+
+      /* "littlefs/lfs.pyx":102
+ * 
+ * cdef int _lfs_erase(const lfs_config *c, lfs_block_t block) noexcept:
+ *     try:             # <<<<<<<<<<<<<<
+ *         ctx = <object>c.context
+ *         return _callback_result(ctx.user_context.erase(ctx, block))
+*/
+    }
+    __pyx_L3_error:;
+    __Pyx_XDECREF(__pyx_t_4); __pyx_t_4 = 0;
+    __Pyx_XDECREF(__pyx_t_5); __pyx_t_5 = 0;
+    __Pyx_XDECREF(__pyx_t_6); __pyx_t_6 = 0;
+    __Pyx_XDECREF(__pyx_t_7); __pyx_t_7 = 0;
+
+    /* "littlefs/lfs.pyx":105
+ *         ctx = <object>c.context
+ *         return _callback_result(ctx.user_context.erase(ctx, block))
+ *     except BaseException as e:             # <<<<<<<<<<<<<<
+ *         return _store_callback_exception(e)
+ * 
+*/
+    __pyx_t_9 = __Pyx_PyErr_ExceptionMatches(((PyObject *)(((PyTypeObject*)PyExc_BaseException))));
+    if (__pyx_t_9) {
+      __Pyx_AddTraceback("littlefs.lfs._lfs_erase", __pyx_clineno, __pyx_lineno, __pyx_filename);
+      if (__Pyx_GetException(&__pyx_t_4, &__pyx_t_6, &__pyx_t_7) < 0) __PYX_ERR(0, 105, __pyx_L5_except_error)
+      __Pyx_XGOTREF(__pyx_t_4);
+      __Pyx_XGOTREF(__pyx_t_6);
+      __Pyx_XGOTREF(__pyx_t_7);
+      __Pyx_INCREF(__pyx_t_6);
+      __pyx_v_e = __pyx_t_6;
+      /*try:*/ {
+
+        /* "littlefs/lfs.pyx":106
+ *         return _callback_result(ctx.user_context.erase(ctx, block))
+ *     except BaseException as e:
+ *         return _store_callback_exception(e)             # <<<<<<<<<<<<<<
+ * 
+ * 
+*/
+        {
+
+          __pyx_r = __pyx_f_8littlefs_3lfs__store_callback_exception(__pyx_v_e);
+        }
+        __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+        __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
+        __Pyx_DECREF(__pyx_t_7); __pyx_t_7 = 0;
+        goto __pyx_L13_return;
+      }
+
+      /* "littlefs/lfs.pyx":105
+ *         ctx = <object>c.context
+ *         return _callback_result(ctx.user_context.erase(ctx, block))
+ *     except BaseException as e:             # <<<<<<<<<<<<<<
+ *         return _store_callback_exception(e)
+ * 
+*/
+      /*finally:*/ {
+        __pyx_L13_return: {
+          __pyx_t_9 = __pyx_r;
+          __Pyx_DECREF(__pyx_v_e); __pyx_v_e = 0;
+          __pyx_r = __pyx_t_9;
+          goto __pyx_L6_except_return;
+        }
+      }
+    }
+    goto __pyx_L5_except_error;
+
+    /* "littlefs/lfs.pyx":102
+ * 
+ * cdef int _lfs_erase(const lfs_config *c, lfs_block_t block) noexcept:
+ *     try:             # <<<<<<<<<<<<<<
+ *         ctx = <object>c.context
+ *         return _callback_result(ctx.user_context.erase(ctx, block))
+*/
+    __pyx_L5_except_error:;
+    __Pyx_XGIVEREF(__pyx_t_1);
+    __Pyx_XGIVEREF(__pyx_t_2);
+    __Pyx_XGIVEREF(__pyx_t_3);
+    __Pyx_ExceptionReset(__pyx_t_1, __pyx_t_2, __pyx_t_3);
+    goto __pyx_L1_error;
+    __pyx_L7_try_return:;
+    __Pyx_XGIVEREF(__pyx_t_1);
+    __Pyx_XGIVEREF(__pyx_t_2);
+    __Pyx_XGIVEREF(__pyx_t_3);
+    __Pyx_ExceptionReset(__pyx_t_1, __pyx_t_2, __pyx_t_3);
+    goto __pyx_L0;
+    __pyx_L6_except_return:;
+    __Pyx_XGIVEREF(__pyx_t_1);
+    __Pyx_XGIVEREF(__pyx_t_2);
+    __Pyx_XGIVEREF(__pyx_t_3);
+    __Pyx_ExceptionReset(__pyx_t_1, __pyx_t_2, __pyx_t_3);
+    goto __pyx_L0;
+  }
+
+  /* "littlefs/lfs.pyx":101
+ * 
+ * 
+ * cdef int _lfs_erase(const lfs_config *c, lfs_block_t block) noexcept:             # <<<<<<<<<<<<<<
+ *     try:
+ *         ctx = <object>c.context
+*/
+
+  /* function exit code */
+  __pyx_L1_error:;
+  __Pyx_XDECREF(__pyx_t_4);
+  __Pyx_XDECREF(__pyx_t_5);
+  __Pyx_XDECREF(__pyx_t_6);
+  __Pyx_XDECREF(__pyx_t_7);
+  __Pyx_WriteUnraisable("littlefs.lfs._lfs_erase", __pyx_clineno, __pyx_lineno, __pyx_filename, 1, 0);
+  __pyx_r = 0;
+  __pyx_L0:;
+  __Pyx_XDECREF(__pyx_v_ctx);
+  __Pyx_XDECREF(__pyx_v_e);
+
+  __Pyx_RefNannyFinishContext();
+  return __pyx_r;
+}
+
+/* "littlefs/lfs.pyx":109
+ * 
+ * 
+ * cdef int _lfs_sync(const lfs_config *c) noexcept:             # <<<<<<<<<<<<<<
+ *     try:
+ *         ctx = <object>c.context
+*/
+
+static int __pyx_f_8littlefs_3lfs__lfs_sync(struct lfs_config const *__pyx_v_c) {
+  PyObject *__pyx_v_ctx = NULL;
+  PyObject *__pyx_v_e = NULL;
   int __pyx_r;
   __Pyx_RefNannyDeclarations
   PyObject *__pyx_t_1 = NULL;
@@ -3780,470 +4640,345 @@ static int __pyx_f_8littlefs_3lfs__lfs_read(struct lfs_config const *__pyx_v_c, 
   PyObject *__pyx_t_5 = NULL;
   PyObject *__pyx_t_6 = NULL;
   size_t __pyx_t_7;
-  char *__pyx_t_8;
-  int __pyx_lineno = 0;
-  const char *__pyx_filename = NULL;
-  int __pyx_clineno = 0;
-  __Pyx_RefNannySetupContext("_lfs_read", 0);
-
-  /* "littlefs/lfs.pyx":57
- * 
- * cdef int _lfs_read(const lfs_config *c, lfs_block_t block, lfs_off_t off, void * buffer, lfs_size_t size) noexcept:
- *     ctx = <object>c.context             # <<<<<<<<<<<<<<
- *     data = ctx.user_context.read(ctx, block, off, size)
- *     memcpy(buffer, <char *>data, size)
-*/
-  __pyx_t_1 = ((PyObject *)__pyx_v_c->context);
-  __Pyx_INCREF(__pyx_t_1);
-  __pyx_v_ctx = __pyx_t_1;
-  __pyx_t_1 = 0;
-
-  /* "littlefs/lfs.pyx":58
- * cdef int _lfs_read(const lfs_config *c, lfs_block_t block, lfs_off_t off, void * buffer, lfs_size_t size) noexcept:
- *     ctx = <object>c.context
- *     data = ctx.user_context.read(ctx, block, off, size)             # <<<<<<<<<<<<<<
- *     memcpy(buffer, <char *>data, size)
- *     return 0
-*/
-  __pyx_t_3 = __Pyx_PyObject_GetAttrStr(__pyx_v_ctx, __pyx_mstate_global->__pyx_n_u_user_context); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 58, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_3);
-  __pyx_t_2 = __pyx_t_3;
-  __Pyx_INCREF(__pyx_t_2);
-  __pyx_t_4 = __Pyx_PyLong_From_uint32_t(__pyx_v_block); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 58, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_4);
-  __pyx_t_5 = __Pyx_PyLong_From_uint32_t(__pyx_v_off); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 58, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_5);
-  __pyx_t_6 = __Pyx_PyLong_From_uint32_t(__pyx_v_size); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 58, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_6);
-  __pyx_t_7 = 0;
-  {
-    PyObject *__pyx_callargs[5] = {__pyx_t_2, __pyx_v_ctx, __pyx_t_4, __pyx_t_5, __pyx_t_6};
-    __pyx_t_1 = __Pyx_PyObject_FastCallMethod((PyObject*)__pyx_mstate_global->__pyx_n_u_read, __pyx_callargs+__pyx_t_7, (5-__pyx_t_7) | (1*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
-    __Pyx_XDECREF(__pyx_t_2); __pyx_t_2 = 0;
-    __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
-    __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
-    __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
-    __Pyx_DECREF(__pyx_t_3); __pyx_t_3 = 0;
-    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 58, __pyx_L1_error)
-    __Pyx_GOTREF(__pyx_t_1);
-  }
-  __pyx_v_data = __pyx_t_1;
-  __pyx_t_1 = 0;
-
-  /* "littlefs/lfs.pyx":59
- *     ctx = <object>c.context
- *     data = ctx.user_context.read(ctx, block, off, size)
- *     memcpy(buffer, <char *>data, size)             # <<<<<<<<<<<<<<
- *     return 0
- * 
-*/
-  __pyx_t_8 = __Pyx_PyObject_AsWritableString(__pyx_v_data); if (unlikely((!__pyx_t_8) && PyErr_Occurred())) __PYX_ERR(0, 59, __pyx_L1_error)
-  (void)(memcpy(__pyx_v_buffer, ((char *)__pyx_t_8), __pyx_v_size));
-
-
-  /* "littlefs/lfs.pyx":60
- *     data = ctx.user_context.read(ctx, block, off, size)
- *     memcpy(buffer, <char *>data, size)
- *     return 0             # <<<<<<<<<<<<<<
- * 
- * 
-*/
-  {
-
-    __pyx_r = 0;
-  }
-  goto __pyx_L0;
-
-  /* "littlefs/lfs.pyx":56
- * 
- * 
- * cdef int _lfs_read(const lfs_config *c, lfs_block_t block, lfs_off_t off, void * buffer, lfs_size_t size) noexcept:             # <<<<<<<<<<<<<<
- *     ctx = <object>c.context
- *     data = ctx.user_context.read(ctx, block, off, size)
-*/
-
-  /* function exit code */
-  __pyx_L1_error:;
-  __Pyx_XDECREF(__pyx_t_1);
-  __Pyx_XDECREF(__pyx_t_2);
-  __Pyx_XDECREF(__pyx_t_3);
-  __Pyx_XDECREF(__pyx_t_4);
-  __Pyx_XDECREF(__pyx_t_5);
-  __Pyx_XDECREF(__pyx_t_6);
-  __Pyx_WriteUnraisable("littlefs.lfs._lfs_read", __pyx_clineno, __pyx_lineno, __pyx_filename, 1, 0);
-  __pyx_r = 0;
-  __pyx_L0:;
-  __Pyx_XDECREF(__pyx_v_ctx);
-  __Pyx_XDECREF(__pyx_v_data);
-
-  __Pyx_RefNannyFinishContext();
-  return __pyx_r;
-}
-
-/* "littlefs/lfs.pyx":63
- * 
- * 
- * cdef int _lfs_prog(const lfs_config *c, lfs_block_t block, lfs_off_t off, const void * buffer, lfs_size_t size) noexcept:             # <<<<<<<<<<<<<<
- *     ctx = <object>c.context
- *     data = (<char*>buffer)[:size]
-*/
-
-static int __pyx_f_8littlefs_3lfs__lfs_prog(struct lfs_config const *__pyx_v_c, lfs_block_t __pyx_v_block, lfs_off_t __pyx_v_off, void const *__pyx_v_buffer, lfs_size_t __pyx_v_size) {
-  PyObject *__pyx_v_ctx = NULL;
-  PyObject *__pyx_v_data = NULL;
-  int __pyx_r;
-  __Pyx_RefNannyDeclarations
-  PyObject *__pyx_t_1 = NULL;
-  PyObject *__pyx_t_2 = NULL;
-  PyObject *__pyx_t_3 = NULL;
-  PyObject *__pyx_t_4 = NULL;
-  PyObject *__pyx_t_5 = NULL;
-  size_t __pyx_t_6;
-  int __pyx_t_7;
-  int __pyx_lineno = 0;
-  const char *__pyx_filename = NULL;
-  int __pyx_clineno = 0;
-  __Pyx_RefNannySetupContext("_lfs_prog", 0);
-
-  /* "littlefs/lfs.pyx":64
- * 
- * cdef int _lfs_prog(const lfs_config *c, lfs_block_t block, lfs_off_t off, const void * buffer, lfs_size_t size) noexcept:
- *     ctx = <object>c.context             # <<<<<<<<<<<<<<
- *     data = (<char*>buffer)[:size]
- *     return ctx.user_context.prog(ctx, block, off, data)
-*/
-  __pyx_t_1 = ((PyObject *)__pyx_v_c->context);
-  __Pyx_INCREF(__pyx_t_1);
-  __pyx_v_ctx = __pyx_t_1;
-  __pyx_t_1 = 0;
-
-  /* "littlefs/lfs.pyx":65
- * cdef int _lfs_prog(const lfs_config *c, lfs_block_t block, lfs_off_t off, const void * buffer, lfs_size_t size) noexcept:
- *     ctx = <object>c.context
- *     data = (<char*>buffer)[:size]             # <<<<<<<<<<<<<<
- *     return ctx.user_context.prog(ctx, block, off, data)
- * 
-*/
-  __pyx_t_1 = __Pyx_PyBytes_FromStringAndSize(((char *)__pyx_v_buffer) + 0, __pyx_v_size - 0); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 65, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_1);
-  __pyx_v_data = ((PyObject*)__pyx_t_1);
-  __pyx_t_1 = 0;
-
-  /* "littlefs/lfs.pyx":66
- *     ctx = <object>c.context
- *     data = (<char*>buffer)[:size]
- *     return ctx.user_context.prog(ctx, block, off, data)             # <<<<<<<<<<<<<<
- * 
- * 
-*/
-  __pyx_t_3 = __Pyx_PyObject_GetAttrStr(__pyx_v_ctx, __pyx_mstate_global->__pyx_n_u_user_context); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 66, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_3);
-  __pyx_t_2 = __pyx_t_3;
-  __Pyx_INCREF(__pyx_t_2);
-  __pyx_t_4 = __Pyx_PyLong_From_uint32_t(__pyx_v_block); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 66, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_4);
-  __pyx_t_5 = __Pyx_PyLong_From_uint32_t(__pyx_v_off); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 66, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_5);
-  __pyx_t_6 = 0;
-  {
-    PyObject *__pyx_callargs[5] = {__pyx_t_2, __pyx_v_ctx, __pyx_t_4, __pyx_t_5, __pyx_v_data};
-    __pyx_t_1 = __Pyx_PyObject_FastCallMethod((PyObject*)__pyx_mstate_global->__pyx_n_u_prog, __pyx_callargs+__pyx_t_6, (5-__pyx_t_6) | (1*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
-    __Pyx_XDECREF(__pyx_t_2); __pyx_t_2 = 0;
-    __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
-    __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
-    __Pyx_DECREF(__pyx_t_3); __pyx_t_3 = 0;
-    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 66, __pyx_L1_error)
-    __Pyx_GOTREF(__pyx_t_1);
-  }
-  __pyx_t_7 = __Pyx_PyLong_As_int(__pyx_t_1); if (unlikely((__pyx_t_7 == (int)-1) && PyErr_Occurred())) __PYX_ERR(0, 66, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_1); __pyx_t_1 = 0;
-  {
-    __pyx_r = __pyx_t_7;
-  }
-  goto __pyx_L0;
-
-  /* "littlefs/lfs.pyx":63
- * 
- * 
- * cdef int _lfs_prog(const lfs_config *c, lfs_block_t block, lfs_off_t off, const void * buffer, lfs_size_t size) noexcept:             # <<<<<<<<<<<<<<
- *     ctx = <object>c.context
- *     data = (<char*>buffer)[:size]
-*/
-
-  /* function exit code */
-  __pyx_L1_error:;
-  __Pyx_XDECREF(__pyx_t_1);
-  __Pyx_XDECREF(__pyx_t_2);
-  __Pyx_XDECREF(__pyx_t_3);
-  __Pyx_XDECREF(__pyx_t_4);
-  __Pyx_XDECREF(__pyx_t_5);
-  __Pyx_WriteUnraisable("littlefs.lfs._lfs_prog", __pyx_clineno, __pyx_lineno, __pyx_filename, 1, 0);
-  __pyx_r = 0;
-  __pyx_L0:;
-  __Pyx_XDECREF(__pyx_v_ctx);
-  __Pyx_XDECREF(__pyx_v_data);
-
-  __Pyx_RefNannyFinishContext();
-  return __pyx_r;
-}
-
-/* "littlefs/lfs.pyx":69
- * 
- * 
- * cdef int _lfs_erase(const lfs_config *c, lfs_block_t block) noexcept:             # <<<<<<<<<<<<<<
- *     ctx = <object>c.context
- *     return ctx.user_context.erase(ctx, block)
-*/
-
-static int __pyx_f_8littlefs_3lfs__lfs_erase(struct lfs_config const *__pyx_v_c, lfs_block_t __pyx_v_block) {
-  PyObject *__pyx_v_ctx = NULL;
-  int __pyx_r;
-  __Pyx_RefNannyDeclarations
-  PyObject *__pyx_t_1 = NULL;
-  PyObject *__pyx_t_2 = NULL;
-  PyObject *__pyx_t_3 = NULL;
-  PyObject *__pyx_t_4 = NULL;
-  size_t __pyx_t_5;
-  int __pyx_t_6;
-  int __pyx_lineno = 0;
-  const char *__pyx_filename = NULL;
-  int __pyx_clineno = 0;
-  __Pyx_RefNannySetupContext("_lfs_erase", 0);
-
-  /* "littlefs/lfs.pyx":70
- * 
- * cdef int _lfs_erase(const lfs_config *c, lfs_block_t block) noexcept:
- *     ctx = <object>c.context             # <<<<<<<<<<<<<<
- *     return ctx.user_context.erase(ctx, block)
- * 
-*/
-  __pyx_t_1 = ((PyObject *)__pyx_v_c->context);
-  __Pyx_INCREF(__pyx_t_1);
-  __pyx_v_ctx = __pyx_t_1;
-  __pyx_t_1 = 0;
-
-  /* "littlefs/lfs.pyx":71
- * cdef int _lfs_erase(const lfs_config *c, lfs_block_t block) noexcept:
- *     ctx = <object>c.context
- *     return ctx.user_context.erase(ctx, block)             # <<<<<<<<<<<<<<
- * 
- * 
-*/
-  __pyx_t_3 = __Pyx_PyObject_GetAttrStr(__pyx_v_ctx, __pyx_mstate_global->__pyx_n_u_user_context); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 71, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_3);
-  __pyx_t_2 = __pyx_t_3;
-  __Pyx_INCREF(__pyx_t_2);
-  __pyx_t_4 = __Pyx_PyLong_From_uint32_t(__pyx_v_block); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 71, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_4);
-  __pyx_t_5 = 0;
-  {
-    PyObject *__pyx_callargs[3] = {__pyx_t_2, __pyx_v_ctx, __pyx_t_4};
-    __pyx_t_1 = __Pyx_PyObject_FastCallMethod((PyObject*)__pyx_mstate_global->__pyx_n_u_erase, __pyx_callargs+__pyx_t_5, (3-__pyx_t_5) | (1*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
-    __Pyx_XDECREF(__pyx_t_2); __pyx_t_2 = 0;
-    __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
-    __Pyx_DECREF(__pyx_t_3); __pyx_t_3 = 0;
-    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 71, __pyx_L1_error)
-    __Pyx_GOTREF(__pyx_t_1);
-  }
-  __pyx_t_6 = __Pyx_PyLong_As_int(__pyx_t_1); if (unlikely((__pyx_t_6 == (int)-1) && PyErr_Occurred())) __PYX_ERR(0, 71, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_1); __pyx_t_1 = 0;
-  {
-    __pyx_r = __pyx_t_6;
-  }
-  goto __pyx_L0;
-
-  /* "littlefs/lfs.pyx":69
- * 
- * 
- * cdef int _lfs_erase(const lfs_config *c, lfs_block_t block) noexcept:             # <<<<<<<<<<<<<<
- *     ctx = <object>c.context
- *     return ctx.user_context.erase(ctx, block)
-*/
-
-  /* function exit code */
-  __pyx_L1_error:;
-  __Pyx_XDECREF(__pyx_t_1);
-  __Pyx_XDECREF(__pyx_t_2);
-  __Pyx_XDECREF(__pyx_t_3);
-  __Pyx_XDECREF(__pyx_t_4);
-  __Pyx_WriteUnraisable("littlefs.lfs._lfs_erase", __pyx_clineno, __pyx_lineno, __pyx_filename, 1, 0);
-  __pyx_r = 0;
-  __pyx_L0:;
-  __Pyx_XDECREF(__pyx_v_ctx);
-
-  __Pyx_RefNannyFinishContext();
-  return __pyx_r;
-}
-
-/* "littlefs/lfs.pyx":74
- * 
- * 
- * cdef int _lfs_sync(const lfs_config *c) noexcept:             # <<<<<<<<<<<<<<
- *     ctx = <object>c.context
- *     return ctx.user_context.sync(ctx)
-*/
-
-static int __pyx_f_8littlefs_3lfs__lfs_sync(struct lfs_config const *__pyx_v_c) {
-  PyObject *__pyx_v_ctx = NULL;
-  int __pyx_r;
-  __Pyx_RefNannyDeclarations
-  PyObject *__pyx_t_1 = NULL;
-  PyObject *__pyx_t_2 = NULL;
-  PyObject *__pyx_t_3 = NULL;
-  size_t __pyx_t_4;
-  int __pyx_t_5;
+  int __pyx_t_8;
   int __pyx_lineno = 0;
   const char *__pyx_filename = NULL;
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("_lfs_sync", 0);
 
-  /* "littlefs/lfs.pyx":75
+  /* "littlefs/lfs.pyx":110
  * 
  * cdef int _lfs_sync(const lfs_config *c) noexcept:
- *     ctx = <object>c.context             # <<<<<<<<<<<<<<
- *     return ctx.user_context.sync(ctx)
- * 
+ *     try:             # <<<<<<<<<<<<<<
+ *         ctx = <object>c.context
+ *         return _callback_result(ctx.user_context.sync(ctx))
 */
-  __pyx_t_1 = ((PyObject *)__pyx_v_c->context);
-  __Pyx_INCREF(__pyx_t_1);
-  __pyx_v_ctx = __pyx_t_1;
-  __pyx_t_1 = 0;
+  {
+    __Pyx_PyThreadState_declare
+    __Pyx_PyThreadState_assign
+    __Pyx_ExceptionSave(&__pyx_t_1, &__pyx_t_2, &__pyx_t_3);
+    __Pyx_XGOTREF(__pyx_t_1);
+    __Pyx_XGOTREF(__pyx_t_2);
+    __Pyx_XGOTREF(__pyx_t_3);
+    /*try:*/ {
 
-  /* "littlefs/lfs.pyx":76
+      /* "littlefs/lfs.pyx":111
  * cdef int _lfs_sync(const lfs_config *c) noexcept:
- *     ctx = <object>c.context
- *     return ctx.user_context.sync(ctx)             # <<<<<<<<<<<<<<
+ *     try:
+ *         ctx = <object>c.context             # <<<<<<<<<<<<<<
+ *         return _callback_result(ctx.user_context.sync(ctx))
+ *     except BaseException as e:
+*/
+      __pyx_t_4 = ((PyObject *)__pyx_v_c->context);
+      __Pyx_INCREF(__pyx_t_4);
+      __pyx_v_ctx = __pyx_t_4;
+      __pyx_t_4 = 0;
+
+      /* "littlefs/lfs.pyx":112
+ *     try:
+ *         ctx = <object>c.context
+ *         return _callback_result(ctx.user_context.sync(ctx))             # <<<<<<<<<<<<<<
+ *     except BaseException as e:
+ *         return _store_callback_exception(e)
+*/
+      __pyx_t_6 = __Pyx_PyObject_GetAttrStr(__pyx_v_ctx, __pyx_mstate_global->__pyx_n_u_user_context); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 112, __pyx_L3_error)
+      __Pyx_GOTREF(__pyx_t_6);
+      __pyx_t_5 = __pyx_t_6;
+      __Pyx_INCREF(__pyx_t_5);
+      __pyx_t_7 = 0;
+      {
+        PyObject *__pyx_callargs[2] = {__pyx_t_5, __pyx_v_ctx};
+        __pyx_t_4 = __Pyx_PyObject_FastCallMethod((PyObject*)__pyx_mstate_global->__pyx_n_u_sync, __pyx_callargs+__pyx_t_7, (2-__pyx_t_7) | (1*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
+        __Pyx_XDECREF(__pyx_t_5); __pyx_t_5 = 0;
+        __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
+        if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 112, __pyx_L3_error)
+        __Pyx_GOTREF(__pyx_t_4);
+      }
+      __pyx_t_8 = __pyx_f_8littlefs_3lfs__callback_result(__pyx_t_4); if (unlikely(__pyx_t_8 == ((int)-1) && PyErr_Occurred())) __PYX_ERR(0, 112, __pyx_L3_error)
+      __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+      {
+        __pyx_r = __pyx_t_8;
+      }
+      goto __pyx_L7_try_return;
+
+      /* "littlefs/lfs.pyx":110
+ * 
+ * cdef int _lfs_sync(const lfs_config *c) noexcept:
+ *     try:             # <<<<<<<<<<<<<<
+ *         ctx = <object>c.context
+ *         return _callback_result(ctx.user_context.sync(ctx))
+*/
+    }
+    __pyx_L3_error:;
+    __Pyx_XDECREF(__pyx_t_4); __pyx_t_4 = 0;
+    __Pyx_XDECREF(__pyx_t_5); __pyx_t_5 = 0;
+    __Pyx_XDECREF(__pyx_t_6); __pyx_t_6 = 0;
+
+    /* "littlefs/lfs.pyx":113
+ *         ctx = <object>c.context
+ *         return _callback_result(ctx.user_context.sync(ctx))
+ *     except BaseException as e:             # <<<<<<<<<<<<<<
+ *         return _store_callback_exception(e)
+ * 
+*/
+    __pyx_t_8 = __Pyx_PyErr_ExceptionMatches(((PyObject *)(((PyTypeObject*)PyExc_BaseException))));
+    if (__pyx_t_8) {
+      __Pyx_AddTraceback("littlefs.lfs._lfs_sync", __pyx_clineno, __pyx_lineno, __pyx_filename);
+      if (__Pyx_GetException(&__pyx_t_4, &__pyx_t_6, &__pyx_t_5) < 0) __PYX_ERR(0, 113, __pyx_L5_except_error)
+      __Pyx_XGOTREF(__pyx_t_4);
+      __Pyx_XGOTREF(__pyx_t_6);
+      __Pyx_XGOTREF(__pyx_t_5);
+      __Pyx_INCREF(__pyx_t_6);
+      __pyx_v_e = __pyx_t_6;
+      /*try:*/ {
+
+        /* "littlefs/lfs.pyx":114
+ *         return _callback_result(ctx.user_context.sync(ctx))
+ *     except BaseException as e:
+ *         return _store_callback_exception(e)             # <<<<<<<<<<<<<<
  * 
  * 
 */
-  __pyx_t_3 = __Pyx_PyObject_GetAttrStr(__pyx_v_ctx, __pyx_mstate_global->__pyx_n_u_user_context); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 76, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_3);
-  __pyx_t_2 = __pyx_t_3;
-  __Pyx_INCREF(__pyx_t_2);
-  __pyx_t_4 = 0;
-  {
-    PyObject *__pyx_callargs[2] = {__pyx_t_2, __pyx_v_ctx};
-    __pyx_t_1 = __Pyx_PyObject_FastCallMethod((PyObject*)__pyx_mstate_global->__pyx_n_u_sync, __pyx_callargs+__pyx_t_4, (2-__pyx_t_4) | (1*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
-    __Pyx_XDECREF(__pyx_t_2); __pyx_t_2 = 0;
-    __Pyx_DECREF(__pyx_t_3); __pyx_t_3 = 0;
-    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 76, __pyx_L1_error)
-    __Pyx_GOTREF(__pyx_t_1);
-  }
-  __pyx_t_5 = __Pyx_PyLong_As_int(__pyx_t_1); if (unlikely((__pyx_t_5 == (int)-1) && PyErr_Occurred())) __PYX_ERR(0, 76, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_1); __pyx_t_1 = 0;
-  {
-    __pyx_r = __pyx_t_5;
-  }
-  goto __pyx_L0;
+        {
 
-  /* "littlefs/lfs.pyx":74
+          __pyx_r = __pyx_f_8littlefs_3lfs__store_callback_exception(__pyx_v_e);
+        }
+        __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+        __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
+        __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
+        goto __pyx_L13_return;
+      }
+
+      /* "littlefs/lfs.pyx":113
+ *         ctx = <object>c.context
+ *         return _callback_result(ctx.user_context.sync(ctx))
+ *     except BaseException as e:             # <<<<<<<<<<<<<<
+ *         return _store_callback_exception(e)
+ * 
+*/
+      /*finally:*/ {
+        __pyx_L13_return: {
+          __pyx_t_8 = __pyx_r;
+          __Pyx_DECREF(__pyx_v_e); __pyx_v_e = 0;
+          __pyx_r = __pyx_t_8;
+          goto __pyx_L6_except_return;
+        }
+      }
+    }
+    goto __pyx_L5_except_error;
+
+    /* "littlefs/lfs.pyx":110
+ * 
+ * cdef int _lfs_sync(const lfs_config *c) noexcept:
+ *     try:             # <<<<<<<<<<<<<<
+ *         ctx = <object>c.context
+ *         return _callback_result(ctx.user_context.sync(ctx))
+*/
+    __pyx_L5_except_error:;
+    __Pyx_XGIVEREF(__pyx_t_1);
+    __Pyx_XGIVEREF(__pyx_t_2);
+    __Pyx_XGIVEREF(__pyx_t_3);
+    __Pyx_ExceptionReset(__pyx_t_1, __pyx_t_2, __pyx_t_3);
+    goto __pyx_L1_error;
+    __pyx_L7_try_return:;
+    __Pyx_XGIVEREF(__pyx_t_1);
+    __Pyx_XGIVEREF(__pyx_t_2);
+    __Pyx_XGIVEREF(__pyx_t_3);
+    __Pyx_ExceptionReset(__pyx_t_1, __pyx_t_2, __pyx_t_3);
+    goto __pyx_L0;
+    __pyx_L6_except_return:;
+    __Pyx_XGIVEREF(__pyx_t_1);
+    __Pyx_XGIVEREF(__pyx_t_2);
+    __Pyx_XGIVEREF(__pyx_t_3);
+    __Pyx_ExceptionReset(__pyx_t_1, __pyx_t_2, __pyx_t_3);
+    goto __pyx_L0;
+  }
+
+  /* "littlefs/lfs.pyx":109
  * 
  * 
  * cdef int _lfs_sync(const lfs_config *c) noexcept:             # <<<<<<<<<<<<<<
- *     ctx = <object>c.context
- *     return ctx.user_context.sync(ctx)
+ *     try:
+ *         ctx = <object>c.context
 */
 
   /* function exit code */
   __pyx_L1_error:;
-  __Pyx_XDECREF(__pyx_t_1);
-  __Pyx_XDECREF(__pyx_t_2);
-  __Pyx_XDECREF(__pyx_t_3);
+  __Pyx_XDECREF(__pyx_t_4);
+  __Pyx_XDECREF(__pyx_t_5);
+  __Pyx_XDECREF(__pyx_t_6);
   __Pyx_WriteUnraisable("littlefs.lfs._lfs_sync", __pyx_clineno, __pyx_lineno, __pyx_filename, 1, 0);
   __pyx_r = 0;
   __pyx_L0:;
   __Pyx_XDECREF(__pyx_v_ctx);
+  __Pyx_XDECREF(__pyx_v_e);
 
   __Pyx_RefNannyFinishContext();
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":79
+/* "littlefs/lfs.pyx":117
  * 
  * 
  * cdef int _raise_on_error(int code) except -1:             # <<<<<<<<<<<<<<
- *     if code < 0:
- *         raise errors.LittleFSError(code)
+ *     exc = _callback_state.exception
+ *     _callback_state.exception = None
 */
 
 static int __pyx_f_8littlefs_3lfs__raise_on_error(int __pyx_v_code) {
+  PyObject *__pyx_v_exc = NULL;
   int __pyx_r;
   __Pyx_RefNannyDeclarations
-  int __pyx_t_1;
+  PyObject *__pyx_t_1 = NULL;
   PyObject *__pyx_t_2 = NULL;
-  PyObject *__pyx_t_3 = NULL;
-  PyObject *__pyx_t_4 = NULL;
-  PyObject *__pyx_t_5 = NULL;
-  size_t __pyx_t_6;
+  int __pyx_t_3;
+  int __pyx_t_4;
+  int __pyx_t_5;
+  PyObject *__pyx_t_6 = NULL;
+  PyObject *__pyx_t_7 = NULL;
+  size_t __pyx_t_8;
   int __pyx_lineno = 0;
   const char *__pyx_filename = NULL;
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("_raise_on_error", 0);
 
-  /* "littlefs/lfs.pyx":80
+  /* "littlefs/lfs.pyx":118
  * 
  * cdef int _raise_on_error(int code) except -1:
- *     if code < 0:             # <<<<<<<<<<<<<<
- *         raise errors.LittleFSError(code)
- *     return code
+ *     exc = _callback_state.exception             # <<<<<<<<<<<<<<
+ *     _callback_state.exception = None
+ *     if exc is not None and not isinstance(exc, Exception):
 */
-  __pyx_t_1 = (__pyx_v_code < 0);
+  __Pyx_GetModuleGlobalName(__pyx_t_1, __pyx_mstate_global->__pyx_n_u_callback_state); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 118, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_1);
+  __pyx_t_2 = __Pyx_PyObject_GetAttrStr(__pyx_t_1, __pyx_mstate_global->__pyx_n_u_exception); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 118, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
+  __Pyx_DECREF(__pyx_t_1); __pyx_t_1 = 0;
+  __pyx_v_exc = __pyx_t_2;
+  __pyx_t_2 = 0;
 
-  if (unlikely(__pyx_t_1)) {
-
-
-    /* "littlefs/lfs.pyx":81
+  /* "littlefs/lfs.pyx":119
  * cdef int _raise_on_error(int code) except -1:
+ *     exc = _callback_state.exception
+ *     _callback_state.exception = None             # <<<<<<<<<<<<<<
+ *     if exc is not None and not isinstance(exc, Exception):
+ *         # KeyboardInterrupt, SystemExit, etc. propagate unchanged.
+*/
+  __Pyx_GetModuleGlobalName(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_callback_state); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 119, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
+  if (__Pyx_PyObject_SetAttrStr(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_exception, Py_None) < (0)) __PYX_ERR(0, 119, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
+
+  /* "littlefs/lfs.pyx":120
+ *     exc = _callback_state.exception
+ *     _callback_state.exception = None
+ *     if exc is not None and not isinstance(exc, Exception):             # <<<<<<<<<<<<<<
+ *         # KeyboardInterrupt, SystemExit, etc. propagate unchanged.
+ *         raise exc
+*/
+  __pyx_t_4 = (__pyx_v_exc != Py_None);
+  if (__pyx_t_4) {
+
+  } else {
+
+    __pyx_t_3 = __pyx_t_4;
+
+    goto __pyx_L4_bool_binop_done;
+  }
+  __pyx_t_4 = __Pyx_PyExc_Exception_Check(__pyx_v_exc); 
+  __pyx_t_5 = (!__pyx_t_4);
+
+
+
+  __pyx_t_3 = __pyx_t_5;
+
+  __pyx_L4_bool_binop_done:;
+  if (unlikely(__pyx_t_3)) {
+
+
+    /* "littlefs/lfs.pyx":122
+ *     if exc is not None and not isinstance(exc, Exception):
+ *         # KeyboardInterrupt, SystemExit, etc. propagate unchanged.
+ *         raise exc             # <<<<<<<<<<<<<<
  *     if code < 0:
- *         raise errors.LittleFSError(code)             # <<<<<<<<<<<<<<
+ *         raise errors.LittleFSError(code) from exc
+*/
+    __Pyx_Raise(__pyx_v_exc, 0, 0, 0);
+    __PYX_ERR(0, 122, __pyx_L1_error)
+
+    /* "littlefs/lfs.pyx":120
+ *     exc = _callback_state.exception
+ *     _callback_state.exception = None
+ *     if exc is not None and not isinstance(exc, Exception):             # <<<<<<<<<<<<<<
+ *         # KeyboardInterrupt, SystemExit, etc. propagate unchanged.
+ *         raise exc
+*/
+  }
+
+  /* "littlefs/lfs.pyx":123
+ *         # KeyboardInterrupt, SystemExit, etc. propagate unchanged.
+ *         raise exc
+ *     if code < 0:             # <<<<<<<<<<<<<<
+ *         raise errors.LittleFSError(code) from exc
+ *     return code
+*/
+  __pyx_t_3 = (__pyx_v_code < 0);
+
+  if (unlikely(__pyx_t_3)) {
+
+
+    /* "littlefs/lfs.pyx":124
+ *         raise exc
+ *     if code < 0:
+ *         raise errors.LittleFSError(code) from exc             # <<<<<<<<<<<<<<
  *     return code
  * 
 */
-    __pyx_t_3 = NULL;
-    __Pyx_GetModuleGlobalName(__pyx_t_4, __pyx_mstate_global->__pyx_n_u_errors); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 81, __pyx_L1_error)
-    __Pyx_GOTREF(__pyx_t_4);
-    __pyx_t_5 = __Pyx_PyObject_GetAttrStr(__pyx_t_4, __pyx_mstate_global->__pyx_n_u_LittleFSError); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 81, __pyx_L1_error)
-    __Pyx_GOTREF(__pyx_t_5);
-    __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
-    __pyx_t_4 = __Pyx_PyLong_From_int(__pyx_v_code); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 81, __pyx_L1_error)
-    __Pyx_GOTREF(__pyx_t_4);
-    __pyx_t_6 = 1;
+    __pyx_t_1 = NULL;
+    __Pyx_GetModuleGlobalName(__pyx_t_6, __pyx_mstate_global->__pyx_n_u_errors); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 124, __pyx_L1_error)
+    __Pyx_GOTREF(__pyx_t_6);
+    __pyx_t_7 = __Pyx_PyObject_GetAttrStr(__pyx_t_6, __pyx_mstate_global->__pyx_n_u_LittleFSError); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 124, __pyx_L1_error)
+    __Pyx_GOTREF(__pyx_t_7);
+    __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
+    __pyx_t_6 = __Pyx_PyLong_From_int(__pyx_v_code); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 124, __pyx_L1_error)
+    __Pyx_GOTREF(__pyx_t_6);
+    __pyx_t_8 = 1;
     #if CYTHON_UNPACK_METHODS
-    if (unlikely(PyMethod_Check(__pyx_t_5))) {
-      __pyx_t_3 = PyMethod_GET_SELF(__pyx_t_5);
-      assert(__pyx_t_3);
-      PyObject* __pyx__function = PyMethod_GET_FUNCTION(__pyx_t_5);
-      __Pyx_INCREF(__pyx_t_3);
+    if (unlikely(PyMethod_Check(__pyx_t_7))) {
+      __pyx_t_1 = PyMethod_GET_SELF(__pyx_t_7);
+      assert(__pyx_t_1);
+      PyObject* __pyx__function = PyMethod_GET_FUNCTION(__pyx_t_7);
+      __Pyx_INCREF(__pyx_t_1);
       __Pyx_INCREF(__pyx__function);
-      __Pyx_DECREF_SET(__pyx_t_5, __pyx__function);
-      __pyx_t_6 = 0;
+      __Pyx_DECREF_SET(__pyx_t_7, __pyx__function);
+      __pyx_t_8 = 0;
     }
     #endif
     {
-      PyObject *__pyx_callargs[2] = {__pyx_t_3, __pyx_t_4};
-      __pyx_t_2 = __Pyx_PyObject_FastCall((PyObject*)__pyx_t_5, __pyx_callargs+__pyx_t_6, (2-__pyx_t_6) | (__pyx_t_6*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
-      __Pyx_XDECREF(__pyx_t_3); __pyx_t_3 = 0;
-      __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
-      __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
-      if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 81, __pyx_L1_error)
+      PyObject *__pyx_callargs[2] = {__pyx_t_1, __pyx_t_6};
+      __pyx_t_2 = __Pyx_PyObject_FastCall((PyObject*)__pyx_t_7, __pyx_callargs+__pyx_t_8, (2-__pyx_t_8) | (__pyx_t_8*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
+      __Pyx_XDECREF(__pyx_t_1); __pyx_t_1 = 0;
+      __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
+      __Pyx_DECREF(__pyx_t_7); __pyx_t_7 = 0;
+      if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 124, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_2);
     }
-    __Pyx_Raise(__pyx_t_2, 0, 0, 0);
+    __Pyx_Raise(__pyx_t_2, 0, 0, __pyx_v_exc);
     __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
-    __PYX_ERR(0, 81, __pyx_L1_error)
+    __PYX_ERR(0, 124, __pyx_L1_error)
 
-    /* "littlefs/lfs.pyx":80
- * 
- * cdef int _raise_on_error(int code) except -1:
+    /* "littlefs/lfs.pyx":123
+ *         # KeyboardInterrupt, SystemExit, etc. propagate unchanged.
+ *         raise exc
  *     if code < 0:             # <<<<<<<<<<<<<<
- *         raise errors.LittleFSError(code)
+ *         raise errors.LittleFSError(code) from exc
  *     return code
 */
   }
 
-  /* "littlefs/lfs.pyx":82
+  /* "littlefs/lfs.pyx":125
  *     if code < 0:
- *         raise errors.LittleFSError(code)
+ *         raise errors.LittleFSError(code) from exc
  *     return code             # <<<<<<<<<<<<<<
  * 
  * 
@@ -4254,29 +4989,30 @@ static int __pyx_f_8littlefs_3lfs__raise_on_error(int __pyx_v_code) {
   }
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":79
+  /* "littlefs/lfs.pyx":117
  * 
  * 
  * cdef int _raise_on_error(int code) except -1:             # <<<<<<<<<<<<<<
- *     if code < 0:
- *         raise errors.LittleFSError(code)
+ *     exc = _callback_state.exception
+ *     _callback_state.exception = None
 */
 
   /* function exit code */
   __pyx_L1_error:;
+  __Pyx_XDECREF(__pyx_t_1);
   __Pyx_XDECREF(__pyx_t_2);
-  __Pyx_XDECREF(__pyx_t_3);
-  __Pyx_XDECREF(__pyx_t_4);
-  __Pyx_XDECREF(__pyx_t_5);
+  __Pyx_XDECREF(__pyx_t_6);
+  __Pyx_XDECREF(__pyx_t_7);
   __Pyx_AddTraceback("littlefs.lfs._raise_on_error", __pyx_clineno, __pyx_lineno, __pyx_filename);
   __pyx_r = -1;
   __pyx_L0:;
+  __Pyx_XDECREF(__pyx_v_exc);
 
   __Pyx_RefNannyFinishContext();
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":91
+/* "littlefs/lfs.pyx":134
  *     cdef dict __dict__
  * 
  *     def __cinit__(self):             # <<<<<<<<<<<<<<
@@ -4328,7 +5064,7 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
 static int __pyx_pf_8littlefs_3lfs_9LFSConfig___cinit__(struct __pyx_obj_8littlefs_3lfs_LFSConfig *__pyx_v_self) {
   int __pyx_r;
 
-  /* "littlefs/lfs.pyx":92
+  /* "littlefs/lfs.pyx":135
  * 
  *     def __cinit__(self):
  *         self._impl.read = &_lfs_read             # <<<<<<<<<<<<<<
@@ -4337,7 +5073,7 @@ static int __pyx_pf_8littlefs_3lfs_9LFSConfig___cinit__(struct __pyx_obj_8little
 */
   __pyx_v_self->_impl.read = (&__pyx_f_8littlefs_3lfs__lfs_read);
 
-  /* "littlefs/lfs.pyx":93
+  /* "littlefs/lfs.pyx":136
  *     def __cinit__(self):
  *         self._impl.read = &_lfs_read
  *         self._impl.prog = &_lfs_prog             # <<<<<<<<<<<<<<
@@ -4346,7 +5082,7 @@ static int __pyx_pf_8littlefs_3lfs_9LFSConfig___cinit__(struct __pyx_obj_8little
 */
   __pyx_v_self->_impl.prog = (&__pyx_f_8littlefs_3lfs__lfs_prog);
 
-  /* "littlefs/lfs.pyx":94
+  /* "littlefs/lfs.pyx":137
  *         self._impl.read = &_lfs_read
  *         self._impl.prog = &_lfs_prog
  *         self._impl.erase = &_lfs_erase             # <<<<<<<<<<<<<<
@@ -4355,7 +5091,7 @@ static int __pyx_pf_8littlefs_3lfs_9LFSConfig___cinit__(struct __pyx_obj_8little
 */
   __pyx_v_self->_impl.erase = (&__pyx_f_8littlefs_3lfs__lfs_erase);
 
-  /* "littlefs/lfs.pyx":95
+  /* "littlefs/lfs.pyx":138
  *         self._impl.prog = &_lfs_prog
  *         self._impl.erase = &_lfs_erase
  *         self._impl.sync = &_lfs_sync             # <<<<<<<<<<<<<<
@@ -4364,7 +5100,7 @@ static int __pyx_pf_8littlefs_3lfs_9LFSConfig___cinit__(struct __pyx_obj_8little
 */
   __pyx_v_self->_impl.sync = (&__pyx_f_8littlefs_3lfs__lfs_sync);
 
-  /* "littlefs/lfs.pyx":91
+  /* "littlefs/lfs.pyx":134
  *     cdef dict __dict__
  * 
  *     def __cinit__(self):             # <<<<<<<<<<<<<<
@@ -4378,7 +5114,7 @@ static int __pyx_pf_8littlefs_3lfs_9LFSConfig___cinit__(struct __pyx_obj_8little
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":98
+/* "littlefs/lfs.pyx":141
  * 
  * 
  *     def __init__(self,             # <<<<<<<<<<<<<<
@@ -4441,20 +5177,20 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_context,&__pyx_mstate_global->__pyx_n_u_block_size,&__pyx_mstate_global->__pyx_n_u_block_count,&__pyx_mstate_global->__pyx_n_u_read_size,&__pyx_mstate_global->__pyx_n_u_prog_size,&__pyx_mstate_global->__pyx_n_u_block_cycles,&__pyx_mstate_global->__pyx_n_u_cache_size,&__pyx_mstate_global->__pyx_n_u_lookahead_size,&__pyx_mstate_global->__pyx_n_u_name_max,&__pyx_mstate_global->__pyx_n_u_file_max,&__pyx_mstate_global->__pyx_n_u_attr_max,&__pyx_mstate_global->__pyx_n_u_metadata_max,&__pyx_mstate_global->__pyx_n_u_inline_max,&__pyx_mstate_global->__pyx_n_u_disk_version,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL_TPNEW(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 98, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 141, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL_TPNEW(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 98, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 141, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "__init__", 0) < (0)) __PYX_ERR(0, 98, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "__init__", 0) < (0)) __PYX_ERR(0, 141, __pyx_L3_error)
 
-      /* "littlefs/lfs.pyx":99
+      /* "littlefs/lfs.pyx":142
  * 
  *     def __init__(self,
  *                  context=None,             # <<<<<<<<<<<<<<
@@ -4479,7 +5215,7 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
       switch (__pyx_nargs) {
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL_TPNEW(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 98, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 141, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
@@ -4500,36 +5236,36 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
       if (!values[13]) values[13] = __Pyx_NewRef(((PyObject*)__pyx_mstate_global->__pyx_int_0));
     }
     __pyx_v_context = values[0];
-    if (__Pyx_PyInt_FromNumber(&values[1], "block_size", 0) < (0)) __PYX_ERR(0, 101, __pyx_L3_error)
+    if (__Pyx_PyInt_FromNumber(&values[1], "block_size", 0) < (0)) __PYX_ERR(0, 144, __pyx_L3_error)
     __pyx_v_block_size = ((PyObject*)values[1]);
-    if (__Pyx_PyInt_FromNumber(&values[2], "block_count", 0) < (0)) __PYX_ERR(0, 102, __pyx_L3_error)
+    if (__Pyx_PyInt_FromNumber(&values[2], "block_count", 0) < (0)) __PYX_ERR(0, 145, __pyx_L3_error)
     __pyx_v_block_count = ((PyObject*)values[2]);
-    if (__Pyx_PyInt_FromNumber(&values[3], "read_size", 0) < (0)) __PYX_ERR(0, 103, __pyx_L3_error)
+    if (__Pyx_PyInt_FromNumber(&values[3], "read_size", 0) < (0)) __PYX_ERR(0, 146, __pyx_L3_error)
     __pyx_v_read_size = ((PyObject*)values[3]);
-    if (__Pyx_PyInt_FromNumber(&values[4], "prog_size", 0) < (0)) __PYX_ERR(0, 104, __pyx_L3_error)
+    if (__Pyx_PyInt_FromNumber(&values[4], "prog_size", 0) < (0)) __PYX_ERR(0, 147, __pyx_L3_error)
     __pyx_v_prog_size = ((PyObject*)values[4]);
-    if (__Pyx_PyInt_FromNumber(&values[5], "block_cycles", 0) < (0)) __PYX_ERR(0, 105, __pyx_L3_error)
+    if (__Pyx_PyInt_FromNumber(&values[5], "block_cycles", 0) < (0)) __PYX_ERR(0, 148, __pyx_L3_error)
     __pyx_v_block_cycles = ((PyObject*)values[5]);
-    if (__Pyx_PyInt_FromNumber(&values[6], "cache_size", 0) < (0)) __PYX_ERR(0, 106, __pyx_L3_error)
+    if (__Pyx_PyInt_FromNumber(&values[6], "cache_size", 0) < (0)) __PYX_ERR(0, 149, __pyx_L3_error)
     __pyx_v_cache_size = ((PyObject*)values[6]);
-    if (__Pyx_PyInt_FromNumber(&values[7], "lookahead_size", 0) < (0)) __PYX_ERR(0, 107, __pyx_L3_error)
+    if (__Pyx_PyInt_FromNumber(&values[7], "lookahead_size", 0) < (0)) __PYX_ERR(0, 150, __pyx_L3_error)
     __pyx_v_lookahead_size = ((PyObject*)values[7]);
-    if (__Pyx_PyInt_FromNumber(&values[8], "name_max", 0) < (0)) __PYX_ERR(0, 108, __pyx_L3_error)
+    if (__Pyx_PyInt_FromNumber(&values[8], "name_max", 0) < (0)) __PYX_ERR(0, 151, __pyx_L3_error)
     __pyx_v_name_max = ((PyObject*)values[8]);
-    if (__Pyx_PyInt_FromNumber(&values[9], "file_max", 0) < (0)) __PYX_ERR(0, 109, __pyx_L3_error)
+    if (__Pyx_PyInt_FromNumber(&values[9], "file_max", 0) < (0)) __PYX_ERR(0, 152, __pyx_L3_error)
     __pyx_v_file_max = ((PyObject*)values[9]);
-    if (__Pyx_PyInt_FromNumber(&values[10], "attr_max", 0) < (0)) __PYX_ERR(0, 110, __pyx_L3_error)
+    if (__Pyx_PyInt_FromNumber(&values[10], "attr_max", 0) < (0)) __PYX_ERR(0, 153, __pyx_L3_error)
     __pyx_v_attr_max = ((PyObject*)values[10]);
-    if (__Pyx_PyInt_FromNumber(&values[11], "metadata_max", 0) < (0)) __PYX_ERR(0, 111, __pyx_L3_error)
+    if (__Pyx_PyInt_FromNumber(&values[11], "metadata_max", 0) < (0)) __PYX_ERR(0, 154, __pyx_L3_error)
     __pyx_v_metadata_max = ((PyObject*)values[11]);
-    if (__Pyx_PyInt_FromNumber(&values[12], "inline_max", 0) < (0)) __PYX_ERR(0, 112, __pyx_L3_error)
+    if (__Pyx_PyInt_FromNumber(&values[12], "inline_max", 0) < (0)) __PYX_ERR(0, 155, __pyx_L3_error)
     __pyx_v_inline_max = ((PyObject*)values[12]);
-    if (__Pyx_PyInt_FromNumber(&values[13], "disk_version", 0) < (0)) __PYX_ERR(0, 113, __pyx_L3_error)
+    if (__Pyx_PyInt_FromNumber(&values[13], "disk_version", 0) < (0)) __PYX_ERR(0, 156, __pyx_L3_error)
     __pyx_v_disk_version = ((PyObject*)values[13]);
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("__init__", 0, 0, 1, __pyx_nargs); __PYX_ERR(0, 98, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("__init__", 0, 0, 1, __pyx_nargs); __PYX_ERR(0, 141, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -4540,22 +5276,22 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   __Pyx_RefNannyFinishContext();
   return -1;
   __pyx_L4_argument_unpacking_done:;
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_block_size), (&PyLong_Type), 0, "block_size", 2))) __PYX_ERR(0, 101, __pyx_L1_error)
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_block_count), (&PyLong_Type), 0, "block_count", 2))) __PYX_ERR(0, 102, __pyx_L1_error)
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_read_size), (&PyLong_Type), 0, "read_size", 2))) __PYX_ERR(0, 103, __pyx_L1_error)
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_prog_size), (&PyLong_Type), 0, "prog_size", 2))) __PYX_ERR(0, 104, __pyx_L1_error)
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_block_cycles), (&PyLong_Type), 0, "block_cycles", 2))) __PYX_ERR(0, 105, __pyx_L1_error)
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_cache_size), (&PyLong_Type), 0, "cache_size", 2))) __PYX_ERR(0, 106, __pyx_L1_error)
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_lookahead_size), (&PyLong_Type), 0, "lookahead_size", 2))) __PYX_ERR(0, 107, __pyx_L1_error)
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_name_max), (&PyLong_Type), 0, "name_max", 2))) __PYX_ERR(0, 108, __pyx_L1_error)
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_file_max), (&PyLong_Type), 0, "file_max", 2))) __PYX_ERR(0, 109, __pyx_L1_error)
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_attr_max), (&PyLong_Type), 0, "attr_max", 2))) __PYX_ERR(0, 110, __pyx_L1_error)
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_metadata_max), (&PyLong_Type), 0, "metadata_max", 2))) __PYX_ERR(0, 111, __pyx_L1_error)
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_inline_max), (&PyLong_Type), 0, "inline_max", 2))) __PYX_ERR(0, 112, __pyx_L1_error)
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_disk_version), (&PyLong_Type), 0, "disk_version", 2))) __PYX_ERR(0, 113, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_block_size), (&PyLong_Type), 0, "block_size", 2))) __PYX_ERR(0, 144, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_block_count), (&PyLong_Type), 0, "block_count", 2))) __PYX_ERR(0, 145, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_read_size), (&PyLong_Type), 0, "read_size", 2))) __PYX_ERR(0, 146, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_prog_size), (&PyLong_Type), 0, "prog_size", 2))) __PYX_ERR(0, 147, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_block_cycles), (&PyLong_Type), 0, "block_cycles", 2))) __PYX_ERR(0, 148, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_cache_size), (&PyLong_Type), 0, "cache_size", 2))) __PYX_ERR(0, 149, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_lookahead_size), (&PyLong_Type), 0, "lookahead_size", 2))) __PYX_ERR(0, 150, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_name_max), (&PyLong_Type), 0, "name_max", 2))) __PYX_ERR(0, 151, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_file_max), (&PyLong_Type), 0, "file_max", 2))) __PYX_ERR(0, 152, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_attr_max), (&PyLong_Type), 0, "attr_max", 2))) __PYX_ERR(0, 153, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_metadata_max), (&PyLong_Type), 0, "metadata_max", 2))) __PYX_ERR(0, 154, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_inline_max), (&PyLong_Type), 0, "inline_max", 2))) __PYX_ERR(0, 155, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_disk_version), (&PyLong_Type), 0, "disk_version", 2))) __PYX_ERR(0, 156, __pyx_L1_error)
   __pyx_r = __pyx_pf_8littlefs_3lfs_9LFSConfig_2__init__(((struct __pyx_obj_8littlefs_3lfs_LFSConfig *)__pyx_v_self), __pyx_v_context, __pyx_v_block_size, __pyx_v_block_count, __pyx_v_read_size, __pyx_v_prog_size, __pyx_v_block_cycles, __pyx_v_cache_size, __pyx_v_lookahead_size, __pyx_v_name_max, __pyx_v_file_max, __pyx_v_attr_max, __pyx_v_metadata_max, __pyx_v_inline_max, __pyx_v_disk_version);
 
-  /* "littlefs/lfs.pyx":98
+  /* "littlefs/lfs.pyx":141
  * 
  * 
  *     def __init__(self,             # <<<<<<<<<<<<<<
@@ -4602,18 +5338,18 @@ static int __pyx_pf_8littlefs_3lfs_9LFSConfig_2__init__(struct __pyx_obj_8little
   __Pyx_RefNannySetupContext("__init__", 0);
   __Pyx_INCREF(__pyx_v_context);
 
-  /* "littlefs/lfs.pyx":162
+  /* "littlefs/lfs.pyx":205
  *         """
  * 
  *         if block_size < 128:             # <<<<<<<<<<<<<<
  *             raise ValueError('Minimal block size is 128')
  * 
 */
-  __pyx_t_1 = __Pyx_PyObject_CompareBoolLt_int_int(__pyx_v_block_size, __pyx_mstate_global->__pyx_int_128, Py_LT); if (unlikely((__pyx_t_1 < 0))) __PYX_ERR(0, 162, __pyx_L1_error)
+  __pyx_t_1 = __Pyx_PyObject_CompareBoolLt_int_int(__pyx_v_block_size, __pyx_mstate_global->__pyx_int_128, Py_LT); if (unlikely((__pyx_t_1 < 0))) __PYX_ERR(0, 205, __pyx_L1_error)
   if (unlikely(__pyx_t_1)) {
 
 
-    /* "littlefs/lfs.pyx":163
+    /* "littlefs/lfs.pyx":206
  * 
  *         if block_size < 128:
  *             raise ValueError('Minimal block size is 128')             # <<<<<<<<<<<<<<
@@ -4626,14 +5362,14 @@ static int __pyx_pf_8littlefs_3lfs_9LFSConfig_2__init__(struct __pyx_obj_8little
       PyObject *__pyx_callargs[2] = {__pyx_t_3, __pyx_mstate_global->__pyx_kp_u_Minimal_block_size_is_128};
       __pyx_t_2 = __Pyx_PyObject_FastCall((PyObject*)(((PyTypeObject*)PyExc_ValueError)), __pyx_callargs+__pyx_t_4, (2-__pyx_t_4) | (__pyx_t_4*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
       __Pyx_XDECREF(__pyx_t_3); __pyx_t_3 = 0;
-      if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 163, __pyx_L1_error)
+      if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 206, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_2);
     }
     __Pyx_Raise(__pyx_t_2, 0, 0, 0);
     __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
-    __PYX_ERR(0, 163, __pyx_L1_error)
+    __PYX_ERR(0, 206, __pyx_L1_error)
 
-    /* "littlefs/lfs.pyx":162
+    /* "littlefs/lfs.pyx":205
  *         """
  * 
  *         if block_size < 128:             # <<<<<<<<<<<<<<
@@ -4642,18 +5378,18 @@ static int __pyx_pf_8littlefs_3lfs_9LFSConfig_2__init__(struct __pyx_obj_8little
 */
   }
 
-  /* "littlefs/lfs.pyx":165
+  /* "littlefs/lfs.pyx":208
  *             raise ValueError('Minimal block size is 128')
  * 
  *         if name_max > 1022:  # LittleFS maximum name length limitation             # <<<<<<<<<<<<<<
  *             raise ValueError(f"name_max must be <=1022.")
  * 
 */
-  __pyx_t_1 = __Pyx_PyObject_CompareBoolGt_int_int(__pyx_v_name_max, __pyx_mstate_global->__pyx_int_1022, Py_GT); if (unlikely((__pyx_t_1 < 0))) __PYX_ERR(0, 165, __pyx_L1_error)
+  __pyx_t_1 = __Pyx_PyObject_CompareBoolGt_int_int(__pyx_v_name_max, __pyx_mstate_global->__pyx_int_1022, Py_GT); if (unlikely((__pyx_t_1 < 0))) __PYX_ERR(0, 208, __pyx_L1_error)
   if (unlikely(__pyx_t_1)) {
 
 
-    /* "littlefs/lfs.pyx":166
+    /* "littlefs/lfs.pyx":209
  * 
  *         if name_max > 1022:  # LittleFS maximum name length limitation
  *             raise ValueError(f"name_max must be <=1022.")             # <<<<<<<<<<<<<<
@@ -4666,14 +5402,14 @@ static int __pyx_pf_8littlefs_3lfs_9LFSConfig_2__init__(struct __pyx_obj_8little
       PyObject *__pyx_callargs[2] = {__pyx_t_3, __pyx_mstate_global->__pyx_kp_u_name_max_must_be_1022};
       __pyx_t_2 = __Pyx_PyObject_FastCall((PyObject*)(((PyTypeObject*)PyExc_ValueError)), __pyx_callargs+__pyx_t_4, (2-__pyx_t_4) | (__pyx_t_4*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
       __Pyx_XDECREF(__pyx_t_3); __pyx_t_3 = 0;
-      if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 166, __pyx_L1_error)
+      if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 209, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_2);
     }
     __Pyx_Raise(__pyx_t_2, 0, 0, 0);
     __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
-    __PYX_ERR(0, 166, __pyx_L1_error)
+    __PYX_ERR(0, 209, __pyx_L1_error)
 
-    /* "littlefs/lfs.pyx":165
+    /* "littlefs/lfs.pyx":208
  *             raise ValueError('Minimal block size is 128')
  * 
  *         if name_max > 1022:  # LittleFS maximum name length limitation             # <<<<<<<<<<<<<<
@@ -4682,7 +5418,7 @@ static int __pyx_pf_8littlefs_3lfs_9LFSConfig_2__init__(struct __pyx_obj_8little
 */
   }
 
-  /* "littlefs/lfs.pyx":168
+  /* "littlefs/lfs.pyx":211
  *             raise ValueError(f"name_max must be <=1022.")
  * 
  *         self._impl.read_size = read_size if read_size else block_size             # <<<<<<<<<<<<<<
@@ -4691,21 +5427,21 @@ static int __pyx_pf_8littlefs_3lfs_9LFSConfig_2__init__(struct __pyx_obj_8little
 */
   {
     Py_ssize_t __pyx_temp = __Pyx_PyLong_IsNonZero(__pyx_v_read_size);
-    if (unlikely(((!CYTHON_USE_PYLONG_INTERNALS) && __pyx_temp < 0))) __PYX_ERR(0, 168, __pyx_L1_error)
+    if (unlikely(((!CYTHON_USE_PYLONG_INTERNALS) && __pyx_temp < 0))) __PYX_ERR(0, 211, __pyx_L1_error)
     __pyx_t_1 = (__pyx_temp != 0);
   }
 
   if (__pyx_t_1) {
-    __pyx_t_6 = __Pyx_PyLong_As_uint32_t(__pyx_v_read_size); if (unlikely((__pyx_t_6 == ((lfs_size_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 168, __pyx_L1_error)
+    __pyx_t_6 = __Pyx_PyLong_As_uint32_t(__pyx_v_read_size); if (unlikely((__pyx_t_6 == ((lfs_size_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 211, __pyx_L1_error)
     __pyx_t_5 = __pyx_t_6;
   } else {
-    __pyx_t_6 = __Pyx_PyLong_As_uint32_t(__pyx_v_block_size); if (unlikely((__pyx_t_6 == ((lfs_size_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 168, __pyx_L1_error)
+    __pyx_t_6 = __Pyx_PyLong_As_uint32_t(__pyx_v_block_size); if (unlikely((__pyx_t_6 == ((lfs_size_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 211, __pyx_L1_error)
     __pyx_t_5 = __pyx_t_6;
   }
 
   __pyx_v_self->_impl.read_size = __pyx_t_5;
 
-  /* "littlefs/lfs.pyx":169
+  /* "littlefs/lfs.pyx":212
  * 
  *         self._impl.read_size = read_size if read_size else block_size
  *         self._impl.prog_size = prog_size if prog_size else block_size             # <<<<<<<<<<<<<<
@@ -4714,51 +5450,51 @@ static int __pyx_pf_8littlefs_3lfs_9LFSConfig_2__init__(struct __pyx_obj_8little
 */
   {
     Py_ssize_t __pyx_temp = __Pyx_PyLong_IsNonZero(__pyx_v_prog_size);
-    if (unlikely(((!CYTHON_USE_PYLONG_INTERNALS) && __pyx_temp < 0))) __PYX_ERR(0, 169, __pyx_L1_error)
+    if (unlikely(((!CYTHON_USE_PYLONG_INTERNALS) && __pyx_temp < 0))) __PYX_ERR(0, 212, __pyx_L1_error)
     __pyx_t_1 = (__pyx_temp != 0);
   }
 
   if (__pyx_t_1) {
-    __pyx_t_6 = __Pyx_PyLong_As_uint32_t(__pyx_v_prog_size); if (unlikely((__pyx_t_6 == ((lfs_size_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 169, __pyx_L1_error)
+    __pyx_t_6 = __Pyx_PyLong_As_uint32_t(__pyx_v_prog_size); if (unlikely((__pyx_t_6 == ((lfs_size_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 212, __pyx_L1_error)
     __pyx_t_5 = __pyx_t_6;
   } else {
-    __pyx_t_6 = __Pyx_PyLong_As_uint32_t(__pyx_v_block_size); if (unlikely((__pyx_t_6 == ((lfs_size_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 169, __pyx_L1_error)
+    __pyx_t_6 = __Pyx_PyLong_As_uint32_t(__pyx_v_block_size); if (unlikely((__pyx_t_6 == ((lfs_size_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 212, __pyx_L1_error)
     __pyx_t_5 = __pyx_t_6;
   }
 
   __pyx_v_self->_impl.prog_size = __pyx_t_5;
 
-  /* "littlefs/lfs.pyx":170
+  /* "littlefs/lfs.pyx":213
  *         self._impl.read_size = read_size if read_size else block_size
  *         self._impl.prog_size = prog_size if prog_size else block_size
  *         self._impl.block_size = block_size             # <<<<<<<<<<<<<<
  *         self._impl.block_count = block_count
  *         self._impl.block_cycles = block_cycles
 */
-  __pyx_t_5 = __Pyx_PyLong_As_uint32_t(__pyx_v_block_size); if (unlikely((__pyx_t_5 == ((lfs_size_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 170, __pyx_L1_error)
+  __pyx_t_5 = __Pyx_PyLong_As_uint32_t(__pyx_v_block_size); if (unlikely((__pyx_t_5 == ((lfs_size_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 213, __pyx_L1_error)
   __pyx_v_self->_impl.block_size = __pyx_t_5;
 
-  /* "littlefs/lfs.pyx":171
+  /* "littlefs/lfs.pyx":214
  *         self._impl.prog_size = prog_size if prog_size else block_size
  *         self._impl.block_size = block_size
  *         self._impl.block_count = block_count             # <<<<<<<<<<<<<<
  *         self._impl.block_cycles = block_cycles
  *         # Cache size, at least as big as read / prog size
 */
-  __pyx_t_5 = __Pyx_PyLong_As_uint32_t(__pyx_v_block_count); if (unlikely((__pyx_t_5 == ((lfs_size_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 171, __pyx_L1_error)
+  __pyx_t_5 = __Pyx_PyLong_As_uint32_t(__pyx_v_block_count); if (unlikely((__pyx_t_5 == ((lfs_size_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 214, __pyx_L1_error)
   __pyx_v_self->_impl.block_count = __pyx_t_5;
 
-  /* "littlefs/lfs.pyx":172
+  /* "littlefs/lfs.pyx":215
  *         self._impl.block_size = block_size
  *         self._impl.block_count = block_count
  *         self._impl.block_cycles = block_cycles             # <<<<<<<<<<<<<<
  *         # Cache size, at least as big as read / prog size
  *         self._impl.cache_size = cache_size if cache_size else max(self._impl.read_size, self._impl.prog_size)
 */
-  __pyx_t_7 = __Pyx_PyLong_As_int32_t(__pyx_v_block_cycles); if (unlikely((__pyx_t_7 == ((int32_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 172, __pyx_L1_error)
+  __pyx_t_7 = __Pyx_PyLong_As_int32_t(__pyx_v_block_cycles); if (unlikely((__pyx_t_7 == ((int32_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 215, __pyx_L1_error)
   __pyx_v_self->_impl.block_cycles = __pyx_t_7;
 
-  /* "littlefs/lfs.pyx":174
+  /* "littlefs/lfs.pyx":217
  *         self._impl.block_cycles = block_cycles
  *         # Cache size, at least as big as read / prog size
  *         self._impl.cache_size = cache_size if cache_size else max(self._impl.read_size, self._impl.prog_size)             # <<<<<<<<<<<<<<
@@ -4767,12 +5503,12 @@ static int __pyx_pf_8littlefs_3lfs_9LFSConfig_2__init__(struct __pyx_obj_8little
 */
   {
     Py_ssize_t __pyx_temp = __Pyx_PyLong_IsNonZero(__pyx_v_cache_size);
-    if (unlikely(((!CYTHON_USE_PYLONG_INTERNALS) && __pyx_temp < 0))) __PYX_ERR(0, 174, __pyx_L1_error)
+    if (unlikely(((!CYTHON_USE_PYLONG_INTERNALS) && __pyx_temp < 0))) __PYX_ERR(0, 217, __pyx_L1_error)
     __pyx_t_1 = (__pyx_temp != 0);
   }
 
   if (__pyx_t_1) {
-    __pyx_t_6 = __Pyx_PyLong_As_uint32_t(__pyx_v_cache_size); if (unlikely((__pyx_t_6 == ((lfs_size_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 174, __pyx_L1_error)
+    __pyx_t_6 = __Pyx_PyLong_As_uint32_t(__pyx_v_cache_size); if (unlikely((__pyx_t_6 == ((lfs_size_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 217, __pyx_L1_error)
     __pyx_t_5 = __pyx_t_6;
   } else {
 
@@ -4796,77 +5532,77 @@ static int __pyx_pf_8littlefs_3lfs_9LFSConfig_2__init__(struct __pyx_obj_8little
 
   __pyx_v_self->_impl.cache_size = __pyx_t_5;
 
-  /* "littlefs/lfs.pyx":176
+  /* "littlefs/lfs.pyx":219
  *         self._impl.cache_size = cache_size if cache_size else max(self._impl.read_size, self._impl.prog_size)
  *         # Lookahead buffer size in bytes
  *         self._impl.lookahead_size = lookahead_size             # <<<<<<<<<<<<<<
  *         self._impl.name_max = name_max
  *         self._impl.file_max = file_max
 */
-  __pyx_t_5 = __Pyx_PyLong_As_uint32_t(__pyx_v_lookahead_size); if (unlikely((__pyx_t_5 == ((lfs_size_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 176, __pyx_L1_error)
+  __pyx_t_5 = __Pyx_PyLong_As_uint32_t(__pyx_v_lookahead_size); if (unlikely((__pyx_t_5 == ((lfs_size_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 219, __pyx_L1_error)
   __pyx_v_self->_impl.lookahead_size = __pyx_t_5;
 
-  /* "littlefs/lfs.pyx":177
+  /* "littlefs/lfs.pyx":220
  *         # Lookahead buffer size in bytes
  *         self._impl.lookahead_size = lookahead_size
  *         self._impl.name_max = name_max             # <<<<<<<<<<<<<<
  *         self._impl.file_max = file_max
  *         self._impl.attr_max = attr_max
 */
-  __pyx_t_5 = __Pyx_PyLong_As_uint32_t(__pyx_v_name_max); if (unlikely((__pyx_t_5 == ((lfs_size_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 177, __pyx_L1_error)
+  __pyx_t_5 = __Pyx_PyLong_As_uint32_t(__pyx_v_name_max); if (unlikely((__pyx_t_5 == ((lfs_size_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 220, __pyx_L1_error)
   __pyx_v_self->_impl.name_max = __pyx_t_5;
 
-  /* "littlefs/lfs.pyx":178
+  /* "littlefs/lfs.pyx":221
  *         self._impl.lookahead_size = lookahead_size
  *         self._impl.name_max = name_max
  *         self._impl.file_max = file_max             # <<<<<<<<<<<<<<
  *         self._impl.attr_max = attr_max
  *         self._impl.metadata_max = metadata_max
 */
-  __pyx_t_5 = __Pyx_PyLong_As_uint32_t(__pyx_v_file_max); if (unlikely((__pyx_t_5 == ((lfs_size_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 178, __pyx_L1_error)
+  __pyx_t_5 = __Pyx_PyLong_As_uint32_t(__pyx_v_file_max); if (unlikely((__pyx_t_5 == ((lfs_size_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 221, __pyx_L1_error)
   __pyx_v_self->_impl.file_max = __pyx_t_5;
 
-  /* "littlefs/lfs.pyx":179
+  /* "littlefs/lfs.pyx":222
  *         self._impl.name_max = name_max
  *         self._impl.file_max = file_max
  *         self._impl.attr_max = attr_max             # <<<<<<<<<<<<<<
  *         self._impl.metadata_max = metadata_max
  *         self._impl.inline_max = inline_max
 */
-  __pyx_t_5 = __Pyx_PyLong_As_uint32_t(__pyx_v_attr_max); if (unlikely((__pyx_t_5 == ((lfs_size_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 179, __pyx_L1_error)
+  __pyx_t_5 = __Pyx_PyLong_As_uint32_t(__pyx_v_attr_max); if (unlikely((__pyx_t_5 == ((lfs_size_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 222, __pyx_L1_error)
   __pyx_v_self->_impl.attr_max = __pyx_t_5;
 
-  /* "littlefs/lfs.pyx":180
+  /* "littlefs/lfs.pyx":223
  *         self._impl.file_max = file_max
  *         self._impl.attr_max = attr_max
  *         self._impl.metadata_max = metadata_max             # <<<<<<<<<<<<<<
  *         self._impl.inline_max = inline_max
  *         self._impl.disk_version = disk_version
 */
-  __pyx_t_5 = __Pyx_PyLong_As_uint32_t(__pyx_v_metadata_max); if (unlikely((__pyx_t_5 == ((lfs_size_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 180, __pyx_L1_error)
+  __pyx_t_5 = __Pyx_PyLong_As_uint32_t(__pyx_v_metadata_max); if (unlikely((__pyx_t_5 == ((lfs_size_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 223, __pyx_L1_error)
   __pyx_v_self->_impl.metadata_max = __pyx_t_5;
 
-  /* "littlefs/lfs.pyx":181
+  /* "littlefs/lfs.pyx":224
  *         self._impl.attr_max = attr_max
  *         self._impl.metadata_max = metadata_max
  *         self._impl.inline_max = inline_max             # <<<<<<<<<<<<<<
  *         self._impl.disk_version = disk_version
  * 
 */
-  __pyx_t_5 = __Pyx_PyLong_As_uint32_t(__pyx_v_inline_max); if (unlikely((__pyx_t_5 == ((lfs_size_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 181, __pyx_L1_error)
+  __pyx_t_5 = __Pyx_PyLong_As_uint32_t(__pyx_v_inline_max); if (unlikely((__pyx_t_5 == ((lfs_size_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 224, __pyx_L1_error)
   __pyx_v_self->_impl.inline_max = __pyx_t_5;
 
-  /* "littlefs/lfs.pyx":182
+  /* "littlefs/lfs.pyx":225
  *         self._impl.metadata_max = metadata_max
  *         self._impl.inline_max = inline_max
  *         self._impl.disk_version = disk_version             # <<<<<<<<<<<<<<
  * 
  *         if context is None:
 */
-  __pyx_t_11 = __Pyx_PyLong_As_uint32_t(__pyx_v_disk_version); if (unlikely((__pyx_t_11 == ((uint32_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 182, __pyx_L1_error)
+  __pyx_t_11 = __Pyx_PyLong_As_uint32_t(__pyx_v_disk_version); if (unlikely((__pyx_t_11 == ((uint32_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 225, __pyx_L1_error)
   __pyx_v_self->_impl.disk_version = __pyx_t_11;
 
-  /* "littlefs/lfs.pyx":184
+  /* "littlefs/lfs.pyx":227
  *         self._impl.disk_version = disk_version
  * 
  *         if context is None:             # <<<<<<<<<<<<<<
@@ -4877,7 +5613,7 @@ static int __pyx_pf_8littlefs_3lfs_9LFSConfig_2__init__(struct __pyx_obj_8little
   if (__pyx_t_1) {
 
 
-    /* "littlefs/lfs.pyx":185
+    /* "littlefs/lfs.pyx":228
  * 
  *         if context is None:
  *             context = UserContext(self._impl.block_size * self._impl.block_count)             # <<<<<<<<<<<<<<
@@ -4885,9 +5621,9 @@ static int __pyx_pf_8littlefs_3lfs_9LFSConfig_2__init__(struct __pyx_obj_8little
  *         self.user_context = context
 */
     __pyx_t_3 = NULL;
-    __Pyx_GetModuleGlobalName(__pyx_t_12, __pyx_mstate_global->__pyx_n_u_UserContext); if (unlikely(!__pyx_t_12)) __PYX_ERR(0, 185, __pyx_L1_error)
+    __Pyx_GetModuleGlobalName(__pyx_t_12, __pyx_mstate_global->__pyx_n_u_UserContext); if (unlikely(!__pyx_t_12)) __PYX_ERR(0, 228, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_12);
-    __pyx_t_13 = __Pyx_PyLong_From_uint32_t((__pyx_v_self->_impl.block_size * __pyx_v_self->_impl.block_count)); if (unlikely(!__pyx_t_13)) __PYX_ERR(0, 185, __pyx_L1_error)
+    __pyx_t_13 = __Pyx_PyLong_From_uint32_t((__pyx_v_self->_impl.block_size * __pyx_v_self->_impl.block_count)); if (unlikely(!__pyx_t_13)) __PYX_ERR(0, 228, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_13);
     __pyx_t_4 = 1;
     #if CYTHON_UNPACK_METHODS
@@ -4907,13 +5643,13 @@ static int __pyx_pf_8littlefs_3lfs_9LFSConfig_2__init__(struct __pyx_obj_8little
       __Pyx_XDECREF(__pyx_t_3); __pyx_t_3 = 0;
       __Pyx_DECREF(__pyx_t_13); __pyx_t_13 = 0;
       __Pyx_DECREF(__pyx_t_12); __pyx_t_12 = 0;
-      if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 185, __pyx_L1_error)
+      if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 228, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_2);
     }
     __Pyx_DECREF_SET(__pyx_v_context, __pyx_t_2);
     __pyx_t_2 = 0;
 
-    /* "littlefs/lfs.pyx":184
+    /* "littlefs/lfs.pyx":227
  *         self._impl.disk_version = disk_version
  * 
  *         if context is None:             # <<<<<<<<<<<<<<
@@ -4922,16 +5658,16 @@ static int __pyx_pf_8littlefs_3lfs_9LFSConfig_2__init__(struct __pyx_obj_8little
 */
   }
 
-  /* "littlefs/lfs.pyx":187
+  /* "littlefs/lfs.pyx":230
  *             context = UserContext(self._impl.block_size * self._impl.block_count)
  * 
  *         self.user_context = context             # <<<<<<<<<<<<<<
  *         self._impl.context = <void *>self
  * 
 */
-  if (__Pyx_PyObject_SetAttrStr(((PyObject *)__pyx_v_self), __pyx_mstate_global->__pyx_n_u_user_context, __pyx_v_context) < (0)) __PYX_ERR(0, 187, __pyx_L1_error)
+  if (__Pyx_PyObject_SetAttrStr(((PyObject *)__pyx_v_self), __pyx_mstate_global->__pyx_n_u_user_context, __pyx_v_context) < (0)) __PYX_ERR(0, 230, __pyx_L1_error)
 
-  /* "littlefs/lfs.pyx":188
+  /* "littlefs/lfs.pyx":231
  * 
  *         self.user_context = context
  *         self._impl.context = <void *>self             # <<<<<<<<<<<<<<
@@ -4940,7 +5676,7 @@ static int __pyx_pf_8littlefs_3lfs_9LFSConfig_2__init__(struct __pyx_obj_8little
 */
   __pyx_v_self->_impl.context = ((void *)__pyx_v_self);
 
-  /* "littlefs/lfs.pyx":98
+  /* "littlefs/lfs.pyx":141
  * 
  * 
  *     def __init__(self,             # <<<<<<<<<<<<<<
@@ -4965,7 +5701,7 @@ static int __pyx_pf_8littlefs_3lfs_9LFSConfig_2__init__(struct __pyx_obj_8little
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":190
+/* "littlefs/lfs.pyx":233
  *         self._impl.context = <void *>self
  * 
  *     def __repr__(self):             # <<<<<<<<<<<<<<
@@ -5015,228 +5751,228 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_4__repr__(struct __pyx_obj_8
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("__repr__", 0);
 
-  /* "littlefs/lfs.pyx":192
+  /* "littlefs/lfs.pyx":235
  *     def __repr__(self):
  *         args = (
  *             f"context={self.user_context!r}",             # <<<<<<<<<<<<<<
  *             f"block_size={self._impl.block_size}",
  *             f"block_count={self._impl.block_count}",
 */
-  __pyx_t_1 = __Pyx_PyObject_GetAttrStr(((PyObject *)__pyx_v_self), __pyx_mstate_global->__pyx_n_u_user_context); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 192, __pyx_L1_error)
+  __pyx_t_1 = __Pyx_PyObject_GetAttrStr(((PyObject *)__pyx_v_self), __pyx_mstate_global->__pyx_n_u_user_context); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 235, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_1);
-  __pyx_t_2 = __Pyx_PyObject_FormatSimpleAndDecref(PyObject_Repr(__pyx_t_1), __pyx_mstate_global->__pyx_empty_unicode); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 192, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyObject_FormatSimpleAndDecref(PyObject_Repr(__pyx_t_1), __pyx_mstate_global->__pyx_empty_unicode); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 235, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
   __Pyx_DECREF(__pyx_t_1); __pyx_t_1 = 0;
-  __pyx_t_1 = __Pyx_PyUnicode_Concat(__pyx_mstate_global->__pyx_kp_u_context_2, __pyx_t_2); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 192, __pyx_L1_error)
+  __pyx_t_1 = __Pyx_PyUnicode_Concat(__pyx_mstate_global->__pyx_kp_u_context_2, __pyx_t_2); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 235, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_1);
   __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-  /* "littlefs/lfs.pyx":193
+  /* "littlefs/lfs.pyx":236
  *         args = (
  *             f"context={self.user_context!r}",
  *             f"block_size={self._impl.block_size}",             # <<<<<<<<<<<<<<
  *             f"block_count={self._impl.block_count}",
  *             f"read_size={self._impl.read_size}",
 */
-  __pyx_t_2 = __Pyx_PyUnicode_From_lfs_size_t(__pyx_v_self->_impl.block_size, 0, ' ', 'd'); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 193, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyUnicode_From_lfs_size_t(__pyx_v_self->_impl.block_size, 0, ' ', 'd'); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 236, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
-  __pyx_t_3 = __Pyx_PyUnicode_Concat(__pyx_mstate_global->__pyx_kp_u_block_size_2, __pyx_t_2); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 193, __pyx_L1_error)
+  __pyx_t_3 = __Pyx_PyUnicode_Concat(__pyx_mstate_global->__pyx_kp_u_block_size_2, __pyx_t_2); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 236, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_3);
   __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-  /* "littlefs/lfs.pyx":194
+  /* "littlefs/lfs.pyx":237
  *             f"context={self.user_context!r}",
  *             f"block_size={self._impl.block_size}",
  *             f"block_count={self._impl.block_count}",             # <<<<<<<<<<<<<<
  *             f"read_size={self._impl.read_size}",
  *             f"prog_size={self._impl.prog_size}",
 */
-  __pyx_t_2 = __Pyx_PyUnicode_From_lfs_size_t(__pyx_v_self->_impl.block_count, 0, ' ', 'd'); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 194, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyUnicode_From_lfs_size_t(__pyx_v_self->_impl.block_count, 0, ' ', 'd'); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 237, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
-  __pyx_t_4 = __Pyx_PyUnicode_Concat(__pyx_mstate_global->__pyx_kp_u_block_count_2, __pyx_t_2); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 194, __pyx_L1_error)
+  __pyx_t_4 = __Pyx_PyUnicode_Concat(__pyx_mstate_global->__pyx_kp_u_block_count_2, __pyx_t_2); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 237, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_4);
   __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-  /* "littlefs/lfs.pyx":195
+  /* "littlefs/lfs.pyx":238
  *             f"block_size={self._impl.block_size}",
  *             f"block_count={self._impl.block_count}",
  *             f"read_size={self._impl.read_size}",             # <<<<<<<<<<<<<<
  *             f"prog_size={self._impl.prog_size}",
  *             f"block_cycles={self._impl.block_cycles}",
 */
-  __pyx_t_2 = __Pyx_PyUnicode_From_lfs_size_t(__pyx_v_self->_impl.read_size, 0, ' ', 'd'); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 195, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyUnicode_From_lfs_size_t(__pyx_v_self->_impl.read_size, 0, ' ', 'd'); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 238, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
-  __pyx_t_5 = __Pyx_PyUnicode_Concat(__pyx_mstate_global->__pyx_kp_u_read_size_2, __pyx_t_2); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 195, __pyx_L1_error)
+  __pyx_t_5 = __Pyx_PyUnicode_Concat(__pyx_mstate_global->__pyx_kp_u_read_size_2, __pyx_t_2); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 238, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_5);
   __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-  /* "littlefs/lfs.pyx":196
+  /* "littlefs/lfs.pyx":239
  *             f"block_count={self._impl.block_count}",
  *             f"read_size={self._impl.read_size}",
  *             f"prog_size={self._impl.prog_size}",             # <<<<<<<<<<<<<<
  *             f"block_cycles={self._impl.block_cycles}",
  *             f"cache_size={self._impl.cache_size}",
 */
-  __pyx_t_2 = __Pyx_PyUnicode_From_lfs_size_t(__pyx_v_self->_impl.prog_size, 0, ' ', 'd'); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 196, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyUnicode_From_lfs_size_t(__pyx_v_self->_impl.prog_size, 0, ' ', 'd'); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 239, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
-  __pyx_t_6 = __Pyx_PyUnicode_Concat(__pyx_mstate_global->__pyx_kp_u_prog_size_2, __pyx_t_2); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 196, __pyx_L1_error)
+  __pyx_t_6 = __Pyx_PyUnicode_Concat(__pyx_mstate_global->__pyx_kp_u_prog_size_2, __pyx_t_2); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 239, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_6);
   __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-  /* "littlefs/lfs.pyx":197
+  /* "littlefs/lfs.pyx":240
  *             f"read_size={self._impl.read_size}",
  *             f"prog_size={self._impl.prog_size}",
  *             f"block_cycles={self._impl.block_cycles}",             # <<<<<<<<<<<<<<
  *             f"cache_size={self._impl.cache_size}",
  *             f"lookahead_size={self._impl.lookahead_size}",
 */
-  __pyx_t_2 = __Pyx_PyUnicode_From_int32_t(__pyx_v_self->_impl.block_cycles, 0, ' ', 'd'); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 197, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyUnicode_From_int32_t(__pyx_v_self->_impl.block_cycles, 0, ' ', 'd'); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 240, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
-  __pyx_t_7 = __Pyx_PyUnicode_Concat(__pyx_mstate_global->__pyx_kp_u_block_cycles_2, __pyx_t_2); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 197, __pyx_L1_error)
+  __pyx_t_7 = __Pyx_PyUnicode_Concat(__pyx_mstate_global->__pyx_kp_u_block_cycles_2, __pyx_t_2); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 240, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_7);
   __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-  /* "littlefs/lfs.pyx":198
+  /* "littlefs/lfs.pyx":241
  *             f"prog_size={self._impl.prog_size}",
  *             f"block_cycles={self._impl.block_cycles}",
  *             f"cache_size={self._impl.cache_size}",             # <<<<<<<<<<<<<<
  *             f"lookahead_size={self._impl.lookahead_size}",
  *             f"name_max={self._impl.name_max}",
 */
-  __pyx_t_2 = __Pyx_PyUnicode_From_lfs_size_t(__pyx_v_self->_impl.cache_size, 0, ' ', 'd'); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 198, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyUnicode_From_lfs_size_t(__pyx_v_self->_impl.cache_size, 0, ' ', 'd'); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 241, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
-  __pyx_t_8 = __Pyx_PyUnicode_Concat(__pyx_mstate_global->__pyx_kp_u_cache_size_2, __pyx_t_2); if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 198, __pyx_L1_error)
+  __pyx_t_8 = __Pyx_PyUnicode_Concat(__pyx_mstate_global->__pyx_kp_u_cache_size_2, __pyx_t_2); if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 241, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_8);
   __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-  /* "littlefs/lfs.pyx":199
+  /* "littlefs/lfs.pyx":242
  *             f"block_cycles={self._impl.block_cycles}",
  *             f"cache_size={self._impl.cache_size}",
  *             f"lookahead_size={self._impl.lookahead_size}",             # <<<<<<<<<<<<<<
  *             f"name_max={self._impl.name_max}",
  *             f"file_max={self._impl.file_max}",
 */
-  __pyx_t_2 = __Pyx_PyUnicode_From_lfs_size_t(__pyx_v_self->_impl.lookahead_size, 0, ' ', 'd'); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 199, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyUnicode_From_lfs_size_t(__pyx_v_self->_impl.lookahead_size, 0, ' ', 'd'); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 242, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
-  __pyx_t_9 = __Pyx_PyUnicode_Concat(__pyx_mstate_global->__pyx_kp_u_lookahead_size_2, __pyx_t_2); if (unlikely(!__pyx_t_9)) __PYX_ERR(0, 199, __pyx_L1_error)
+  __pyx_t_9 = __Pyx_PyUnicode_Concat(__pyx_mstate_global->__pyx_kp_u_lookahead_size_2, __pyx_t_2); if (unlikely(!__pyx_t_9)) __PYX_ERR(0, 242, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_9);
   __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-  /* "littlefs/lfs.pyx":200
+  /* "littlefs/lfs.pyx":243
  *             f"cache_size={self._impl.cache_size}",
  *             f"lookahead_size={self._impl.lookahead_size}",
  *             f"name_max={self._impl.name_max}",             # <<<<<<<<<<<<<<
  *             f"file_max={self._impl.file_max}",
  *             f"attr_max={self._impl.attr_max}",
 */
-  __pyx_t_2 = __Pyx_PyUnicode_From_lfs_size_t(__pyx_v_self->_impl.name_max, 0, ' ', 'd'); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 200, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyUnicode_From_lfs_size_t(__pyx_v_self->_impl.name_max, 0, ' ', 'd'); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 243, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
-  __pyx_t_10 = __Pyx_PyUnicode_Concat(__pyx_mstate_global->__pyx_kp_u_name_max_2, __pyx_t_2); if (unlikely(!__pyx_t_10)) __PYX_ERR(0, 200, __pyx_L1_error)
+  __pyx_t_10 = __Pyx_PyUnicode_Concat(__pyx_mstate_global->__pyx_kp_u_name_max_2, __pyx_t_2); if (unlikely(!__pyx_t_10)) __PYX_ERR(0, 243, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_10);
   __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-  /* "littlefs/lfs.pyx":201
+  /* "littlefs/lfs.pyx":244
  *             f"lookahead_size={self._impl.lookahead_size}",
  *             f"name_max={self._impl.name_max}",
  *             f"file_max={self._impl.file_max}",             # <<<<<<<<<<<<<<
  *             f"attr_max={self._impl.attr_max}",
  *             f"metadata_max={self._impl.metadata_max}",
 */
-  __pyx_t_2 = __Pyx_PyUnicode_From_lfs_size_t(__pyx_v_self->_impl.file_max, 0, ' ', 'd'); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 201, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyUnicode_From_lfs_size_t(__pyx_v_self->_impl.file_max, 0, ' ', 'd'); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 244, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
-  __pyx_t_11 = __Pyx_PyUnicode_Concat(__pyx_mstate_global->__pyx_kp_u_file_max_2, __pyx_t_2); if (unlikely(!__pyx_t_11)) __PYX_ERR(0, 201, __pyx_L1_error)
+  __pyx_t_11 = __Pyx_PyUnicode_Concat(__pyx_mstate_global->__pyx_kp_u_file_max_2, __pyx_t_2); if (unlikely(!__pyx_t_11)) __PYX_ERR(0, 244, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_11);
   __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-  /* "littlefs/lfs.pyx":202
+  /* "littlefs/lfs.pyx":245
  *             f"name_max={self._impl.name_max}",
  *             f"file_max={self._impl.file_max}",
  *             f"attr_max={self._impl.attr_max}",             # <<<<<<<<<<<<<<
  *             f"metadata_max={self._impl.metadata_max}",
  *             f"inline_max={self._impl.inline_max}",
 */
-  __pyx_t_2 = __Pyx_PyUnicode_From_lfs_size_t(__pyx_v_self->_impl.attr_max, 0, ' ', 'd'); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 202, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyUnicode_From_lfs_size_t(__pyx_v_self->_impl.attr_max, 0, ' ', 'd'); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 245, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
-  __pyx_t_12 = __Pyx_PyUnicode_Concat(__pyx_mstate_global->__pyx_kp_u_attr_max_2, __pyx_t_2); if (unlikely(!__pyx_t_12)) __PYX_ERR(0, 202, __pyx_L1_error)
+  __pyx_t_12 = __Pyx_PyUnicode_Concat(__pyx_mstate_global->__pyx_kp_u_attr_max_2, __pyx_t_2); if (unlikely(!__pyx_t_12)) __PYX_ERR(0, 245, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_12);
   __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-  /* "littlefs/lfs.pyx":203
+  /* "littlefs/lfs.pyx":246
  *             f"file_max={self._impl.file_max}",
  *             f"attr_max={self._impl.attr_max}",
  *             f"metadata_max={self._impl.metadata_max}",             # <<<<<<<<<<<<<<
  *             f"inline_max={self._impl.inline_max}",
  *             f"disk_version={self._impl.disk_version}"
 */
-  __pyx_t_2 = __Pyx_PyUnicode_From_lfs_size_t(__pyx_v_self->_impl.metadata_max, 0, ' ', 'd'); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 203, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyUnicode_From_lfs_size_t(__pyx_v_self->_impl.metadata_max, 0, ' ', 'd'); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 246, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
-  __pyx_t_13 = __Pyx_PyUnicode_Concat(__pyx_mstate_global->__pyx_kp_u_metadata_max_2, __pyx_t_2); if (unlikely(!__pyx_t_13)) __PYX_ERR(0, 203, __pyx_L1_error)
+  __pyx_t_13 = __Pyx_PyUnicode_Concat(__pyx_mstate_global->__pyx_kp_u_metadata_max_2, __pyx_t_2); if (unlikely(!__pyx_t_13)) __PYX_ERR(0, 246, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_13);
   __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-  /* "littlefs/lfs.pyx":204
+  /* "littlefs/lfs.pyx":247
  *             f"attr_max={self._impl.attr_max}",
  *             f"metadata_max={self._impl.metadata_max}",
  *             f"inline_max={self._impl.inline_max}",             # <<<<<<<<<<<<<<
  *             f"disk_version={self._impl.disk_version}"
  *         )
 */
-  __pyx_t_2 = __Pyx_PyUnicode_From_lfs_size_t(__pyx_v_self->_impl.inline_max, 0, ' ', 'd'); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 204, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyUnicode_From_lfs_size_t(__pyx_v_self->_impl.inline_max, 0, ' ', 'd'); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 247, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
-  __pyx_t_14 = __Pyx_PyUnicode_Concat(__pyx_mstate_global->__pyx_kp_u_inline_max_2, __pyx_t_2); if (unlikely(!__pyx_t_14)) __PYX_ERR(0, 204, __pyx_L1_error)
+  __pyx_t_14 = __Pyx_PyUnicode_Concat(__pyx_mstate_global->__pyx_kp_u_inline_max_2, __pyx_t_2); if (unlikely(!__pyx_t_14)) __PYX_ERR(0, 247, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_14);
   __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-  /* "littlefs/lfs.pyx":205
+  /* "littlefs/lfs.pyx":248
  *             f"metadata_max={self._impl.metadata_max}",
  *             f"inline_max={self._impl.inline_max}",
  *             f"disk_version={self._impl.disk_version}"             # <<<<<<<<<<<<<<
  *         )
  *         return f"{self.__class__.__name__}({', '.join(args)})"
 */
-  __pyx_t_2 = __Pyx_PyUnicode_From_uint32_t(__pyx_v_self->_impl.disk_version, 0, ' ', 'd'); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 205, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyUnicode_From_uint32_t(__pyx_v_self->_impl.disk_version, 0, ' ', 'd'); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 248, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
-  __pyx_t_15 = __Pyx_PyUnicode_Concat(__pyx_mstate_global->__pyx_kp_u_disk_version_2, __pyx_t_2); if (unlikely(!__pyx_t_15)) __PYX_ERR(0, 205, __pyx_L1_error)
+  __pyx_t_15 = __Pyx_PyUnicode_Concat(__pyx_mstate_global->__pyx_kp_u_disk_version_2, __pyx_t_2); if (unlikely(!__pyx_t_15)) __PYX_ERR(0, 248, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_15);
   __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-  /* "littlefs/lfs.pyx":192
+  /* "littlefs/lfs.pyx":235
  *     def __repr__(self):
  *         args = (
  *             f"context={self.user_context!r}",             # <<<<<<<<<<<<<<
  *             f"block_size={self._impl.block_size}",
  *             f"block_count={self._impl.block_count}",
 */
-  __pyx_t_2 = PyTuple_New(14); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 192, __pyx_L1_error)
+  __pyx_t_2 = PyTuple_New(14); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 235, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
   __Pyx_GIVEREF(__pyx_t_1);
-  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_2, 0, __pyx_t_1) != (0)) __PYX_ERR(0, 192, __pyx_L1_error);
+  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_2, 0, __pyx_t_1) != (0)) __PYX_ERR(0, 235, __pyx_L1_error);
   __Pyx_GIVEREF(__pyx_t_3);
-  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_2, 1, __pyx_t_3) != (0)) __PYX_ERR(0, 192, __pyx_L1_error);
+  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_2, 1, __pyx_t_3) != (0)) __PYX_ERR(0, 235, __pyx_L1_error);
   __Pyx_GIVEREF(__pyx_t_4);
-  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_2, 2, __pyx_t_4) != (0)) __PYX_ERR(0, 192, __pyx_L1_error);
+  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_2, 2, __pyx_t_4) != (0)) __PYX_ERR(0, 235, __pyx_L1_error);
   __Pyx_GIVEREF(__pyx_t_5);
-  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_2, 3, __pyx_t_5) != (0)) __PYX_ERR(0, 192, __pyx_L1_error);
+  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_2, 3, __pyx_t_5) != (0)) __PYX_ERR(0, 235, __pyx_L1_error);
   __Pyx_GIVEREF(__pyx_t_6);
-  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_2, 4, __pyx_t_6) != (0)) __PYX_ERR(0, 192, __pyx_L1_error);
+  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_2, 4, __pyx_t_6) != (0)) __PYX_ERR(0, 235, __pyx_L1_error);
   __Pyx_GIVEREF(__pyx_t_7);
-  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_2, 5, __pyx_t_7) != (0)) __PYX_ERR(0, 192, __pyx_L1_error);
+  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_2, 5, __pyx_t_7) != (0)) __PYX_ERR(0, 235, __pyx_L1_error);
   __Pyx_GIVEREF(__pyx_t_8);
-  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_2, 6, __pyx_t_8) != (0)) __PYX_ERR(0, 192, __pyx_L1_error);
+  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_2, 6, __pyx_t_8) != (0)) __PYX_ERR(0, 235, __pyx_L1_error);
   __Pyx_GIVEREF(__pyx_t_9);
-  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_2, 7, __pyx_t_9) != (0)) __PYX_ERR(0, 192, __pyx_L1_error);
+  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_2, 7, __pyx_t_9) != (0)) __PYX_ERR(0, 235, __pyx_L1_error);
   __Pyx_GIVEREF(__pyx_t_10);
-  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_2, 8, __pyx_t_10) != (0)) __PYX_ERR(0, 192, __pyx_L1_error);
+  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_2, 8, __pyx_t_10) != (0)) __PYX_ERR(0, 235, __pyx_L1_error);
   __Pyx_GIVEREF(__pyx_t_11);
-  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_2, 9, __pyx_t_11) != (0)) __PYX_ERR(0, 192, __pyx_L1_error);
+  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_2, 9, __pyx_t_11) != (0)) __PYX_ERR(0, 235, __pyx_L1_error);
   __Pyx_GIVEREF(__pyx_t_12);
-  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_2, 10, __pyx_t_12) != (0)) __PYX_ERR(0, 192, __pyx_L1_error);
+  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_2, 10, __pyx_t_12) != (0)) __PYX_ERR(0, 235, __pyx_L1_error);
   __Pyx_GIVEREF(__pyx_t_13);
-  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_2, 11, __pyx_t_13) != (0)) __PYX_ERR(0, 192, __pyx_L1_error);
+  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_2, 11, __pyx_t_13) != (0)) __PYX_ERR(0, 235, __pyx_L1_error);
   __Pyx_GIVEREF(__pyx_t_14);
-  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_2, 12, __pyx_t_14) != (0)) __PYX_ERR(0, 192, __pyx_L1_error);
+  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_2, 12, __pyx_t_14) != (0)) __PYX_ERR(0, 235, __pyx_L1_error);
   __Pyx_GIVEREF(__pyx_t_15);
-  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_2, 13, __pyx_t_15) != (0)) __PYX_ERR(0, 192, __pyx_L1_error);
+  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_2, 13, __pyx_t_15) != (0)) __PYX_ERR(0, 235, __pyx_L1_error);
   __pyx_t_1 = 0;
   __pyx_t_3 = 0;
   __pyx_t_4 = 0;
@@ -5254,22 +5990,22 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_4__repr__(struct __pyx_obj_8
   __pyx_v_args = ((PyObject*)__pyx_t_2);
   __pyx_t_2 = 0;
 
-  /* "littlefs/lfs.pyx":207
+  /* "littlefs/lfs.pyx":250
  *             f"disk_version={self._impl.disk_version}"
  *         )
  *         return f"{self.__class__.__name__}({', '.join(args)})"             # <<<<<<<<<<<<<<
  * 
  *     @property
 */
-  __pyx_t_2 = __Pyx_PyObject_GetAttrStr(((PyObject *)__pyx_v_self), __pyx_mstate_global->__pyx_n_u_class); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 207, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyObject_GetAttrStr(((PyObject *)__pyx_v_self), __pyx_mstate_global->__pyx_n_u_class); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 250, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
-  __pyx_t_15 = __Pyx_PyObject_GetAttrStr(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_name); if (unlikely(!__pyx_t_15)) __PYX_ERR(0, 207, __pyx_L1_error)
+  __pyx_t_15 = __Pyx_PyObject_GetAttrStr(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_name); if (unlikely(!__pyx_t_15)) __PYX_ERR(0, 250, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_15);
   __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
-  __pyx_t_2 = __Pyx_PyObject_FormatSimple(__pyx_t_15, __pyx_mstate_global->__pyx_empty_unicode); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 207, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyObject_FormatSimple(__pyx_t_15, __pyx_mstate_global->__pyx_empty_unicode); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 250, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
   __Pyx_DECREF(__pyx_t_15); __pyx_t_15 = 0;
-  __pyx_t_15 = PyUnicode_Join(__pyx_mstate_global->__pyx_kp_u__3, __pyx_v_args); if (unlikely(!__pyx_t_15)) __PYX_ERR(0, 207, __pyx_L1_error)
+  __pyx_t_15 = PyUnicode_Join(__pyx_mstate_global->__pyx_kp_u__3, __pyx_v_args); if (unlikely(!__pyx_t_15)) __PYX_ERR(0, 250, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_15);
   __pyx_t_16[0] = __pyx_t_2;
   __pyx_t_16[1] = __pyx_mstate_global->__pyx_kp_u__2;
@@ -5284,7 +6020,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_4__repr__(struct __pyx_obj_8
   __pyx_t_18 |= __Pyx_PyUnicode_KIND_04(__pyx_t_16[0]) | __Pyx_PyUnicode_KIND_04(__pyx_t_16[2]);
   #endif
   __pyx_t_14 = __Pyx_PyUnicode_Join(__pyx_t_16, 4, __pyx_t_17, __pyx_t_18);
-  if (unlikely(!__pyx_t_14)) __PYX_ERR(0, 207, __pyx_L1_error)
+  if (unlikely(!__pyx_t_14)) __PYX_ERR(0, 250, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_14);
   __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
   __Pyx_DECREF(__pyx_t_15); __pyx_t_15 = 0;
@@ -5299,7 +6035,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_4__repr__(struct __pyx_obj_8
   __pyx_t_14 = 0;
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":190
+  /* "littlefs/lfs.pyx":233
  *         self._impl.context = <void *>self
  * 
  *     def __repr__(self):             # <<<<<<<<<<<<<<
@@ -5333,7 +6069,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_4__repr__(struct __pyx_obj_8
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":209
+/* "littlefs/lfs.pyx":252
  *         return f"{self.__class__.__name__}({', '.join(args)})"
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -5365,14 +6101,14 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_9read_size___get__(struct __
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("__get__", 0);
 
-  /* "littlefs/lfs.pyx":211
+  /* "littlefs/lfs.pyx":254
  *     @property
  *     def read_size(self):
  *         return self._impl.read_size             # <<<<<<<<<<<<<<
  * 
  *     @property
 */
-  __pyx_t_1 = __Pyx_PyLong_From_uint32_t(__pyx_v_self->_impl.read_size); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 211, __pyx_L1_error)
+  __pyx_t_1 = __Pyx_PyLong_From_uint32_t(__pyx_v_self->_impl.read_size); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 254, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_1);
   {
     PyObject *__pyx_temp;
@@ -5385,7 +6121,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_9read_size___get__(struct __
   __pyx_t_1 = 0;
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":209
+  /* "littlefs/lfs.pyx":252
  *         return f"{self.__class__.__name__}({', '.join(args)})"
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -5404,7 +6140,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_9read_size___get__(struct __
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":213
+/* "littlefs/lfs.pyx":256
  *         return self._impl.read_size
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -5436,14 +6172,14 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_9prog_size___get__(struct __
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("__get__", 0);
 
-  /* "littlefs/lfs.pyx":215
+  /* "littlefs/lfs.pyx":258
  *     @property
  *     def prog_size(self):
  *         return self._impl.prog_size             # <<<<<<<<<<<<<<
  * 
  *     @property
 */
-  __pyx_t_1 = __Pyx_PyLong_From_uint32_t(__pyx_v_self->_impl.prog_size); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 215, __pyx_L1_error)
+  __pyx_t_1 = __Pyx_PyLong_From_uint32_t(__pyx_v_self->_impl.prog_size); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 258, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_1);
   {
     PyObject *__pyx_temp;
@@ -5456,7 +6192,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_9prog_size___get__(struct __
   __pyx_t_1 = 0;
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":213
+  /* "littlefs/lfs.pyx":256
  *         return self._impl.read_size
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -5475,7 +6211,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_9prog_size___get__(struct __
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":217
+/* "littlefs/lfs.pyx":260
  *         return self._impl.prog_size
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -5507,14 +6243,14 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_10block_size___get__(struct 
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("__get__", 0);
 
-  /* "littlefs/lfs.pyx":219
+  /* "littlefs/lfs.pyx":262
  *     @property
  *     def block_size(self):
  *         return self._impl.block_size             # <<<<<<<<<<<<<<
  * 
  *     @property
 */
-  __pyx_t_1 = __Pyx_PyLong_From_uint32_t(__pyx_v_self->_impl.block_size); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 219, __pyx_L1_error)
+  __pyx_t_1 = __Pyx_PyLong_From_uint32_t(__pyx_v_self->_impl.block_size); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 262, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_1);
   {
     PyObject *__pyx_temp;
@@ -5527,7 +6263,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_10block_size___get__(struct 
   __pyx_t_1 = 0;
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":217
+  /* "littlefs/lfs.pyx":260
  *         return self._impl.prog_size
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -5546,7 +6282,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_10block_size___get__(struct 
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":221
+/* "littlefs/lfs.pyx":264
  *         return self._impl.block_size
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -5578,14 +6314,14 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_11block_count___get__(struct
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("__get__", 0);
 
-  /* "littlefs/lfs.pyx":223
+  /* "littlefs/lfs.pyx":266
  *     @property
  *     def block_count(self):
  *         return self._impl.block_count             # <<<<<<<<<<<<<<
  * 
  *     @property
 */
-  __pyx_t_1 = __Pyx_PyLong_From_uint32_t(__pyx_v_self->_impl.block_count); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 223, __pyx_L1_error)
+  __pyx_t_1 = __Pyx_PyLong_From_uint32_t(__pyx_v_self->_impl.block_count); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 266, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_1);
   {
     PyObject *__pyx_temp;
@@ -5598,7 +6334,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_11block_count___get__(struct
   __pyx_t_1 = 0;
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":221
+  /* "littlefs/lfs.pyx":264
  *         return self._impl.block_size
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -5617,7 +6353,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_11block_count___get__(struct
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":225
+/* "littlefs/lfs.pyx":268
  *         return self._impl.block_count
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -5649,14 +6385,14 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_10cache_size___get__(struct 
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("__get__", 0);
 
-  /* "littlefs/lfs.pyx":227
+  /* "littlefs/lfs.pyx":270
  *     @property
  *     def cache_size(self):
  *         return self._impl.cache_size             # <<<<<<<<<<<<<<
  * 
  *     @property
 */
-  __pyx_t_1 = __Pyx_PyLong_From_uint32_t(__pyx_v_self->_impl.cache_size); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 227, __pyx_L1_error)
+  __pyx_t_1 = __Pyx_PyLong_From_uint32_t(__pyx_v_self->_impl.cache_size); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 270, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_1);
   {
     PyObject *__pyx_temp;
@@ -5669,7 +6405,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_10cache_size___get__(struct 
   __pyx_t_1 = 0;
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":225
+  /* "littlefs/lfs.pyx":268
  *         return self._impl.block_count
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -5688,7 +6424,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_10cache_size___get__(struct 
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":229
+/* "littlefs/lfs.pyx":272
  *         return self._impl.cache_size
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -5720,14 +6456,14 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_14lookahead_size___get__(str
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("__get__", 0);
 
-  /* "littlefs/lfs.pyx":231
+  /* "littlefs/lfs.pyx":274
  *     @property
  *     def lookahead_size(self):
  *         return self._impl.lookahead_size             # <<<<<<<<<<<<<<
  * 
  *     @property
 */
-  __pyx_t_1 = __Pyx_PyLong_From_uint32_t(__pyx_v_self->_impl.lookahead_size); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 231, __pyx_L1_error)
+  __pyx_t_1 = __Pyx_PyLong_From_uint32_t(__pyx_v_self->_impl.lookahead_size); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 274, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_1);
   {
     PyObject *__pyx_temp;
@@ -5740,7 +6476,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_14lookahead_size___get__(str
   __pyx_t_1 = 0;
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":229
+  /* "littlefs/lfs.pyx":272
  *         return self._impl.cache_size
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -5759,7 +6495,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_14lookahead_size___get__(str
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":233
+/* "littlefs/lfs.pyx":276
  *         return self._impl.lookahead_size
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -5791,14 +6527,14 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_8name_max___get__(struct __p
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("__get__", 0);
 
-  /* "littlefs/lfs.pyx":235
+  /* "littlefs/lfs.pyx":278
  *     @property
  *     def name_max(self):
  *         return self._impl.name_max             # <<<<<<<<<<<<<<
  * 
  *     @property
 */
-  __pyx_t_1 = __Pyx_PyLong_From_uint32_t(__pyx_v_self->_impl.name_max); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 235, __pyx_L1_error)
+  __pyx_t_1 = __Pyx_PyLong_From_uint32_t(__pyx_v_self->_impl.name_max); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 278, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_1);
   {
     PyObject *__pyx_temp;
@@ -5811,7 +6547,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_8name_max___get__(struct __p
   __pyx_t_1 = 0;
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":233
+  /* "littlefs/lfs.pyx":276
  *         return self._impl.lookahead_size
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -5830,7 +6566,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_8name_max___get__(struct __p
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":237
+/* "littlefs/lfs.pyx":280
  *         return self._impl.name_max
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -5862,14 +6598,14 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_8file_max___get__(struct __p
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("__get__", 0);
 
-  /* "littlefs/lfs.pyx":239
+  /* "littlefs/lfs.pyx":282
  *     @property
  *     def file_max(self):
  *         return self._impl.file_max             # <<<<<<<<<<<<<<
  * 
  *     @property
 */
-  __pyx_t_1 = __Pyx_PyLong_From_uint32_t(__pyx_v_self->_impl.file_max); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 239, __pyx_L1_error)
+  __pyx_t_1 = __Pyx_PyLong_From_uint32_t(__pyx_v_self->_impl.file_max); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 282, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_1);
   {
     PyObject *__pyx_temp;
@@ -5882,7 +6618,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_8file_max___get__(struct __p
   __pyx_t_1 = 0;
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":237
+  /* "littlefs/lfs.pyx":280
  *         return self._impl.name_max
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -5901,7 +6637,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_8file_max___get__(struct __p
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":241
+/* "littlefs/lfs.pyx":284
  *         return self._impl.file_max
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -5933,14 +6669,14 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_8attr_max___get__(struct __p
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("__get__", 0);
 
-  /* "littlefs/lfs.pyx":243
+  /* "littlefs/lfs.pyx":286
  *     @property
  *     def attr_max(self):
  *         return self._impl.attr_max             # <<<<<<<<<<<<<<
  * 
  *     @property
 */
-  __pyx_t_1 = __Pyx_PyLong_From_uint32_t(__pyx_v_self->_impl.attr_max); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 243, __pyx_L1_error)
+  __pyx_t_1 = __Pyx_PyLong_From_uint32_t(__pyx_v_self->_impl.attr_max); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 286, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_1);
   {
     PyObject *__pyx_temp;
@@ -5953,7 +6689,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_8attr_max___get__(struct __p
   __pyx_t_1 = 0;
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":241
+  /* "littlefs/lfs.pyx":284
  *         return self._impl.file_max
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -5972,7 +6708,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_8attr_max___get__(struct __p
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":245
+/* "littlefs/lfs.pyx":288
  *         return self._impl.attr_max
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -6004,14 +6740,14 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_12metadata_max___get__(struc
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("__get__", 0);
 
-  /* "littlefs/lfs.pyx":247
+  /* "littlefs/lfs.pyx":290
  *     @property
  *     def metadata_max(self):
  *         return self._impl.metadata_max             # <<<<<<<<<<<<<<
  * 
  *     @property
 */
-  __pyx_t_1 = __Pyx_PyLong_From_uint32_t(__pyx_v_self->_impl.metadata_max); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 247, __pyx_L1_error)
+  __pyx_t_1 = __Pyx_PyLong_From_uint32_t(__pyx_v_self->_impl.metadata_max); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 290, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_1);
   {
     PyObject *__pyx_temp;
@@ -6024,7 +6760,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_12metadata_max___get__(struc
   __pyx_t_1 = 0;
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":245
+  /* "littlefs/lfs.pyx":288
  *         return self._impl.attr_max
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -6043,7 +6779,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_12metadata_max___get__(struc
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":249
+/* "littlefs/lfs.pyx":292
  *         return self._impl.metadata_max
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -6075,14 +6811,14 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_10inline_max___get__(struct 
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("__get__", 0);
 
-  /* "littlefs/lfs.pyx":251
+  /* "littlefs/lfs.pyx":294
  *     @property
  *     def inline_max(self):
  *         return self._impl.inline_max             # <<<<<<<<<<<<<<
  * 
  *     @property
 */
-  __pyx_t_1 = __Pyx_PyLong_From_uint32_t(__pyx_v_self->_impl.inline_max); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 251, __pyx_L1_error)
+  __pyx_t_1 = __Pyx_PyLong_From_uint32_t(__pyx_v_self->_impl.inline_max); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 294, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_1);
   {
     PyObject *__pyx_temp;
@@ -6095,7 +6831,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_10inline_max___get__(struct 
   __pyx_t_1 = 0;
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":249
+  /* "littlefs/lfs.pyx":292
  *         return self._impl.metadata_max
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -6114,7 +6850,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_10inline_max___get__(struct 
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":253
+/* "littlefs/lfs.pyx":296
  *         return self._impl.inline_max
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -6146,14 +6882,14 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_12disk_version___get__(struc
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("__get__", 0);
 
-  /* "littlefs/lfs.pyx":255
+  /* "littlefs/lfs.pyx":298
  *     @property
  *     def disk_version(self):
  *         return self._impl.disk_version             # <<<<<<<<<<<<<<
  * 
  * 
 */
-  __pyx_t_1 = __Pyx_PyLong_From_uint32_t(__pyx_v_self->_impl.disk_version); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 255, __pyx_L1_error)
+  __pyx_t_1 = __Pyx_PyLong_From_uint32_t(__pyx_v_self->_impl.disk_version); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 298, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_1);
   {
     PyObject *__pyx_temp;
@@ -6166,7 +6902,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_12disk_version___get__(struc
   __pyx_t_1 = 0;
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":253
+  /* "littlefs/lfs.pyx":296
  *         return self._impl.inline_max
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -6391,7 +7127,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9LFSConfig_8__setstate_cython__(CYTHON_
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":261
+/* "littlefs/lfs.pyx":304
  *     cdef lfs_t _impl
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -6423,14 +7159,14 @@ static PyObject *__pyx_pf_8littlefs_3lfs_13LFSFilesystem_11block_count___get__(s
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("__get__", 0);
 
-  /* "littlefs/lfs.pyx":263
+  /* "littlefs/lfs.pyx":306
  *     @property
  *     def block_count(self) -> lfs_size_t:
  *         return self._impl.block_count             # <<<<<<<<<<<<<<
  * 
  * 
 */
-  __pyx_t_1 = __Pyx_PyLong_From_uint32_t(__pyx_v_self->_impl.block_count); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 263, __pyx_L1_error)
+  __pyx_t_1 = __Pyx_PyLong_From_uint32_t(__pyx_v_self->_impl.block_count); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 306, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_1);
   {
     PyObject *__pyx_temp;
@@ -6443,7 +7179,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_13LFSFilesystem_11block_count___get__(s
   __pyx_t_1 = 0;
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":261
+  /* "littlefs/lfs.pyx":304
  *     cdef lfs_t _impl
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -6668,7 +7404,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_13LFSFilesystem_2__setstate_cython__(CY
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":269
+/* "littlefs/lfs.pyx":312
  *     cdef lfs_file_t _impl
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -6704,7 +7440,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_7LFSFile_5flags___get__(struct __pyx_ob
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("__get__", 0);
 
-  /* "littlefs/lfs.pyx":272
+  /* "littlefs/lfs.pyx":315
  *     def flags(self) -> LFSFileFlag:
  *         """Mode flags of an open file"""
  *         return LFSFileFlag(self._impl.flags)             # <<<<<<<<<<<<<<
@@ -6712,9 +7448,9 @@ static PyObject *__pyx_pf_8littlefs_3lfs_7LFSFile_5flags___get__(struct __pyx_ob
  * 
 */
   __pyx_t_2 = NULL;
-  __Pyx_GetModuleGlobalName(__pyx_t_3, __pyx_mstate_global->__pyx_n_u_LFSFileFlag); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 272, __pyx_L1_error)
+  __Pyx_GetModuleGlobalName(__pyx_t_3, __pyx_mstate_global->__pyx_n_u_LFSFileFlag); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 315, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_3);
-  __pyx_t_4 = __Pyx_PyLong_From_uint32_t(__pyx_v_self->_impl.flags); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 272, __pyx_L1_error)
+  __pyx_t_4 = __Pyx_PyLong_From_uint32_t(__pyx_v_self->_impl.flags); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 315, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_4);
   __pyx_t_5 = 1;
   #if CYTHON_UNPACK_METHODS
@@ -6734,7 +7470,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_7LFSFile_5flags___get__(struct __pyx_ob
     __Pyx_XDECREF(__pyx_t_2); __pyx_t_2 = 0;
     __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
     __Pyx_DECREF(__pyx_t_3); __pyx_t_3 = 0;
-    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 272, __pyx_L1_error)
+    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 315, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_1);
   }
   {
@@ -6748,7 +7484,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_7LFSFile_5flags___get__(struct __pyx_ob
   __pyx_t_1 = 0;
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":269
+  /* "littlefs/lfs.pyx":312
  *     cdef lfs_file_t _impl
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -7182,7 +7918,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_12LFSDirectory_2__setstate_cython__(CYT
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":279
+/* "littlefs/lfs.pyx":322
  * 
  * 
  * def fs_stat(LFSFilesystem fs):             # <<<<<<<<<<<<<<
@@ -7230,32 +7966,32 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_fs,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 279, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 322, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 279, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 322, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "fs_stat", 0) < (0)) __PYX_ERR(0, 279, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "fs_stat", 0) < (0)) __PYX_ERR(0, 322, __pyx_L3_error)
       for (Py_ssize_t i = __pyx_nargs; i < 1; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("fs_stat", 1, 1, 1, i); __PYX_ERR(0, 279, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("fs_stat", 1, 1, 1, i); __PYX_ERR(0, 322, __pyx_L3_error) }
       }
     } else if (unlikely(__pyx_nargs != 1)) {
       goto __pyx_L5_argtuple_error;
     } else {
       values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 279, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 322, __pyx_L3_error)
     }
     __pyx_v_fs = ((struct __pyx_obj_8littlefs_3lfs_LFSFilesystem *)values[0]);
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("fs_stat", 1, 1, 1, __pyx_nargs); __PYX_ERR(0, 279, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("fs_stat", 1, 1, 1, __pyx_nargs); __PYX_ERR(0, 322, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -7266,7 +8002,7 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   __Pyx_RefNannyFinishContext();
   return NULL;
   __pyx_L4_argument_unpacking_done:;
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 279, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 322, __pyx_L1_error)
   __pyx_r = __pyx_pf_8littlefs_3lfs_fs_stat(__pyx_self, __pyx_v_fs);
 
   /* function exit code */
@@ -7314,7 +8050,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_fs_stat(CYTHON_UNUSED PyObject *__pyx_s
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("fs_stat", 0);
 
-  /* "littlefs/lfs.pyx":281
+  /* "littlefs/lfs.pyx":324
  * def fs_stat(LFSFilesystem fs):
  *     """Get filesystem status"""
  *     cdef lfs_fsinfo * info = <lfs_fsinfo *>malloc(sizeof(lfs_fsinfo))             # <<<<<<<<<<<<<<
@@ -7323,7 +8059,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_fs_stat(CYTHON_UNUSED PyObject *__pyx_s
 */
   __pyx_v_info = ((struct lfs_fsinfo *)malloc((sizeof(struct lfs_fsinfo))));
 
-  /* "littlefs/lfs.pyx":282
+  /* "littlefs/lfs.pyx":325
  *     """Get filesystem status"""
  *     cdef lfs_fsinfo * info = <lfs_fsinfo *>malloc(sizeof(lfs_fsinfo))
  *     try:             # <<<<<<<<<<<<<<
@@ -7332,17 +8068,17 @@ static PyObject *__pyx_pf_8littlefs_3lfs_fs_stat(CYTHON_UNUSED PyObject *__pyx_s
 */
   /*try:*/ {
 
-    /* "littlefs/lfs.pyx":283
+    /* "littlefs/lfs.pyx":326
  *     cdef lfs_fsinfo * info = <lfs_fsinfo *>malloc(sizeof(lfs_fsinfo))
  *     try:
  *         _raise_on_error(lfs_fs_stat(&fs._impl, info))             # <<<<<<<<<<<<<<
  *         return LFSFSStat(
  *             info.disk_version,
 */
-    __pyx_t_1 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_fs_stat((&__pyx_v_fs->_impl), __pyx_v_info)); if (unlikely(__pyx_t_1 == ((int)-1))) __PYX_ERR(0, 283, __pyx_L4_error)
+    __pyx_t_1 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_fs_stat((&__pyx_v_fs->_impl), __pyx_v_info)); if (unlikely(__pyx_t_1 == ((int)-1))) __PYX_ERR(0, 326, __pyx_L4_error)
 
 
-    /* "littlefs/lfs.pyx":284
+    /* "littlefs/lfs.pyx":327
  *     try:
  *         _raise_on_error(lfs_fs_stat(&fs._impl, info))
  *         return LFSFSStat(             # <<<<<<<<<<<<<<
@@ -7350,67 +8086,67 @@ static PyObject *__pyx_pf_8littlefs_3lfs_fs_stat(CYTHON_UNUSED PyObject *__pyx_s
  *             info.name_max,
 */
     __pyx_t_3 = NULL;
-    __Pyx_GetModuleGlobalName(__pyx_t_4, __pyx_mstate_global->__pyx_n_u_LFSFSStat); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 284, __pyx_L4_error)
+    __Pyx_GetModuleGlobalName(__pyx_t_4, __pyx_mstate_global->__pyx_n_u_LFSFSStat); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 327, __pyx_L4_error)
     __Pyx_GOTREF(__pyx_t_4);
 
-    /* "littlefs/lfs.pyx":285
+    /* "littlefs/lfs.pyx":328
  *         _raise_on_error(lfs_fs_stat(&fs._impl, info))
  *         return LFSFSStat(
  *             info.disk_version,             # <<<<<<<<<<<<<<
  *             info.name_max,
  *             info.file_max,
 */
-    __pyx_t_5 = __Pyx_PyLong_From_uint32_t(__pyx_v_info->disk_version); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 285, __pyx_L4_error)
+    __pyx_t_5 = __Pyx_PyLong_From_uint32_t(__pyx_v_info->disk_version); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 328, __pyx_L4_error)
     __Pyx_GOTREF(__pyx_t_5);
 
-    /* "littlefs/lfs.pyx":286
+    /* "littlefs/lfs.pyx":329
  *         return LFSFSStat(
  *             info.disk_version,
  *             info.name_max,             # <<<<<<<<<<<<<<
  *             info.file_max,
  *             info.attr_max,
 */
-    __pyx_t_6 = __Pyx_PyLong_From_uint32_t(__pyx_v_info->name_max); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 286, __pyx_L4_error)
+    __pyx_t_6 = __Pyx_PyLong_From_uint32_t(__pyx_v_info->name_max); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 329, __pyx_L4_error)
     __Pyx_GOTREF(__pyx_t_6);
 
-    /* "littlefs/lfs.pyx":287
+    /* "littlefs/lfs.pyx":330
  *             info.disk_version,
  *             info.name_max,
  *             info.file_max,             # <<<<<<<<<<<<<<
  *             info.attr_max,
  *             info.block_count,
 */
-    __pyx_t_7 = __Pyx_PyLong_From_uint32_t(__pyx_v_info->file_max); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 287, __pyx_L4_error)
+    __pyx_t_7 = __Pyx_PyLong_From_uint32_t(__pyx_v_info->file_max); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 330, __pyx_L4_error)
     __Pyx_GOTREF(__pyx_t_7);
 
-    /* "littlefs/lfs.pyx":288
+    /* "littlefs/lfs.pyx":331
  *             info.name_max,
  *             info.file_max,
  *             info.attr_max,             # <<<<<<<<<<<<<<
  *             info.block_count,
  *             info.block_size,
 */
-    __pyx_t_8 = __Pyx_PyLong_From_uint32_t(__pyx_v_info->attr_max); if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 288, __pyx_L4_error)
+    __pyx_t_8 = __Pyx_PyLong_From_uint32_t(__pyx_v_info->attr_max); if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 331, __pyx_L4_error)
     __Pyx_GOTREF(__pyx_t_8);
 
-    /* "littlefs/lfs.pyx":289
+    /* "littlefs/lfs.pyx":332
  *             info.file_max,
  *             info.attr_max,
  *             info.block_count,             # <<<<<<<<<<<<<<
  *             info.block_size,
  *         )
 */
-    __pyx_t_9 = __Pyx_PyLong_From_uint32_t(__pyx_v_info->block_count); if (unlikely(!__pyx_t_9)) __PYX_ERR(0, 289, __pyx_L4_error)
+    __pyx_t_9 = __Pyx_PyLong_From_uint32_t(__pyx_v_info->block_count); if (unlikely(!__pyx_t_9)) __PYX_ERR(0, 332, __pyx_L4_error)
     __Pyx_GOTREF(__pyx_t_9);
 
-    /* "littlefs/lfs.pyx":290
+    /* "littlefs/lfs.pyx":333
  *             info.attr_max,
  *             info.block_count,
  *             info.block_size,             # <<<<<<<<<<<<<<
  *         )
  *     finally:
 */
-    __pyx_t_10 = __Pyx_PyLong_From_uint32_t(__pyx_v_info->block_size); if (unlikely(!__pyx_t_10)) __PYX_ERR(0, 290, __pyx_L4_error)
+    __pyx_t_10 = __Pyx_PyLong_From_uint32_t(__pyx_v_info->block_size); if (unlikely(!__pyx_t_10)) __PYX_ERR(0, 333, __pyx_L4_error)
     __Pyx_GOTREF(__pyx_t_10);
     __pyx_t_11 = 1;
     #if CYTHON_UNPACK_METHODS
@@ -7435,7 +8171,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_fs_stat(CYTHON_UNUSED PyObject *__pyx_s
       __Pyx_DECREF(__pyx_t_9); __pyx_t_9 = 0;
       __Pyx_DECREF(__pyx_t_10); __pyx_t_10 = 0;
       __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
-      if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 284, __pyx_L4_error)
+      if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 327, __pyx_L4_error)
       __Pyx_GOTREF(__pyx_t_2);
     }
     {
@@ -7450,7 +8186,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_fs_stat(CYTHON_UNUSED PyObject *__pyx_s
     goto __pyx_L3_return;
   }
 
-  /* "littlefs/lfs.pyx":293
+  /* "littlefs/lfs.pyx":336
  *         )
  *     finally:
  *         free(info)             # <<<<<<<<<<<<<<
@@ -7506,7 +8242,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_fs_stat(CYTHON_UNUSED PyObject *__pyx_s
     }
   }
 
-  /* "littlefs/lfs.pyx":279
+  /* "littlefs/lfs.pyx":322
  * 
  * 
  * def fs_stat(LFSFilesystem fs):             # <<<<<<<<<<<<<<
@@ -7534,7 +8270,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_fs_stat(CYTHON_UNUSED PyObject *__pyx_s
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":296
+/* "littlefs/lfs.pyx":339
  * 
  * 
  * def fs_size(LFSFilesystem fs):             # <<<<<<<<<<<<<<
@@ -7582,32 +8318,32 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_fs,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 296, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 339, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 296, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 339, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "fs_size", 0) < (0)) __PYX_ERR(0, 296, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "fs_size", 0) < (0)) __PYX_ERR(0, 339, __pyx_L3_error)
       for (Py_ssize_t i = __pyx_nargs; i < 1; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("fs_size", 1, 1, 1, i); __PYX_ERR(0, 296, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("fs_size", 1, 1, 1, i); __PYX_ERR(0, 339, __pyx_L3_error) }
       }
     } else if (unlikely(__pyx_nargs != 1)) {
       goto __pyx_L5_argtuple_error;
     } else {
       values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 296, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 339, __pyx_L3_error)
     }
     __pyx_v_fs = ((struct __pyx_obj_8littlefs_3lfs_LFSFilesystem *)values[0]);
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("fs_size", 1, 1, 1, __pyx_nargs); __PYX_ERR(0, 296, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("fs_size", 1, 1, 1, __pyx_nargs); __PYX_ERR(0, 339, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -7618,7 +8354,7 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   __Pyx_RefNannyFinishContext();
   return NULL;
   __pyx_L4_argument_unpacking_done:;
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 296, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 339, __pyx_L1_error)
   __pyx_r = __pyx_pf_8littlefs_3lfs_2fs_size(__pyx_self, __pyx_v_fs);
 
   /* function exit code */
@@ -7648,15 +8384,15 @@ static PyObject *__pyx_pf_8littlefs_3lfs_2fs_size(CYTHON_UNUSED PyObject *__pyx_
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("fs_size", 0);
 
-  /* "littlefs/lfs.pyx":297
+  /* "littlefs/lfs.pyx":340
  * 
  * def fs_size(LFSFilesystem fs):
  *     return _raise_on_error(lfs_fs_size(&fs._impl))             # <<<<<<<<<<<<<<
  * 
  * def fs_gc(LFSFilesystem fs):
 */
-  __pyx_t_1 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_fs_size((&__pyx_v_fs->_impl))); if (unlikely(__pyx_t_1 == ((int)-1))) __PYX_ERR(0, 297, __pyx_L1_error)
-  __pyx_t_2 = __Pyx_PyLong_From_int(__pyx_t_1); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 297, __pyx_L1_error)
+  __pyx_t_1 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_fs_size((&__pyx_v_fs->_impl))); if (unlikely(__pyx_t_1 == ((int)-1))) __PYX_ERR(0, 340, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyLong_From_int(__pyx_t_1); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 340, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
 
   {
@@ -7670,7 +8406,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_2fs_size(CYTHON_UNUSED PyObject *__pyx_
   __pyx_t_2 = 0;
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":296
+  /* "littlefs/lfs.pyx":339
  * 
  * 
  * def fs_size(LFSFilesystem fs):             # <<<<<<<<<<<<<<
@@ -7689,7 +8425,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_2fs_size(CYTHON_UNUSED PyObject *__pyx_
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":299
+/* "littlefs/lfs.pyx":342
  *     return _raise_on_error(lfs_fs_size(&fs._impl))
  * 
  * def fs_gc(LFSFilesystem fs):             # <<<<<<<<<<<<<<
@@ -7737,32 +8473,32 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_fs,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 299, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 342, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 299, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 342, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "fs_gc", 0) < (0)) __PYX_ERR(0, 299, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "fs_gc", 0) < (0)) __PYX_ERR(0, 342, __pyx_L3_error)
       for (Py_ssize_t i = __pyx_nargs; i < 1; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("fs_gc", 1, 1, 1, i); __PYX_ERR(0, 299, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("fs_gc", 1, 1, 1, i); __PYX_ERR(0, 342, __pyx_L3_error) }
       }
     } else if (unlikely(__pyx_nargs != 1)) {
       goto __pyx_L5_argtuple_error;
     } else {
       values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 299, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 342, __pyx_L3_error)
     }
     __pyx_v_fs = ((struct __pyx_obj_8littlefs_3lfs_LFSFilesystem *)values[0]);
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("fs_gc", 1, 1, 1, __pyx_nargs); __PYX_ERR(0, 299, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("fs_gc", 1, 1, 1, __pyx_nargs); __PYX_ERR(0, 342, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -7773,7 +8509,7 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   __Pyx_RefNannyFinishContext();
   return NULL;
   __pyx_L4_argument_unpacking_done:;
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 299, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 342, __pyx_L1_error)
   __pyx_r = __pyx_pf_8littlefs_3lfs_4fs_gc(__pyx_self, __pyx_v_fs);
 
   /* function exit code */
@@ -7803,15 +8539,15 @@ static PyObject *__pyx_pf_8littlefs_3lfs_4fs_gc(CYTHON_UNUSED PyObject *__pyx_se
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("fs_gc", 0);
 
-  /* "littlefs/lfs.pyx":300
+  /* "littlefs/lfs.pyx":343
  * 
  * def fs_gc(LFSFilesystem fs):
  *     return _raise_on_error(lfs_fs_gc(&fs._impl))             # <<<<<<<<<<<<<<
  * 
  * def format(LFSFilesystem fs, LFSConfig cfg):
 */
-  __pyx_t_1 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_fs_gc((&__pyx_v_fs->_impl))); if (unlikely(__pyx_t_1 == ((int)-1))) __PYX_ERR(0, 300, __pyx_L1_error)
-  __pyx_t_2 = __Pyx_PyLong_From_int(__pyx_t_1); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 300, __pyx_L1_error)
+  __pyx_t_1 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_fs_gc((&__pyx_v_fs->_impl))); if (unlikely(__pyx_t_1 == ((int)-1))) __PYX_ERR(0, 343, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyLong_From_int(__pyx_t_1); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 343, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
 
   {
@@ -7825,7 +8561,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_4fs_gc(CYTHON_UNUSED PyObject *__pyx_se
   __pyx_t_2 = 0;
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":299
+  /* "littlefs/lfs.pyx":342
  *     return _raise_on_error(lfs_fs_size(&fs._impl))
  * 
  * def fs_gc(LFSFilesystem fs):             # <<<<<<<<<<<<<<
@@ -7844,7 +8580,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_4fs_gc(CYTHON_UNUSED PyObject *__pyx_se
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":302
+/* "littlefs/lfs.pyx":345
  *     return _raise_on_error(lfs_fs_gc(&fs._impl))
  * 
  * def format(LFSFilesystem fs, LFSConfig cfg):             # <<<<<<<<<<<<<<
@@ -7893,39 +8629,39 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_fs,&__pyx_mstate_global->__pyx_n_u_cfg,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 302, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 345, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  2:
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 302, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 345, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 302, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 345, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "format", 0) < (0)) __PYX_ERR(0, 302, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "format", 0) < (0)) __PYX_ERR(0, 345, __pyx_L3_error)
       for (Py_ssize_t i = __pyx_nargs; i < 2; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("format", 1, 2, 2, i); __PYX_ERR(0, 302, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("format", 1, 2, 2, i); __PYX_ERR(0, 345, __pyx_L3_error) }
       }
     } else if (unlikely(__pyx_nargs != 2)) {
       goto __pyx_L5_argtuple_error;
     } else {
       values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 302, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 345, __pyx_L3_error)
       values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 302, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 345, __pyx_L3_error)
     }
     __pyx_v_fs = ((struct __pyx_obj_8littlefs_3lfs_LFSFilesystem *)values[0]);
     __pyx_v_cfg = ((struct __pyx_obj_8littlefs_3lfs_LFSConfig *)values[1]);
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("format", 1, 2, 2, __pyx_nargs); __PYX_ERR(0, 302, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("format", 1, 2, 2, __pyx_nargs); __PYX_ERR(0, 345, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -7936,8 +8672,8 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   __Pyx_RefNannyFinishContext();
   return NULL;
   __pyx_L4_argument_unpacking_done:;
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 302, __pyx_L1_error)
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_cfg), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSConfig, 1, "cfg", 0))) __PYX_ERR(0, 302, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 345, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_cfg), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSConfig, 1, "cfg", 0))) __PYX_ERR(0, 345, __pyx_L1_error)
   __pyx_r = __pyx_pf_8littlefs_3lfs_6format(__pyx_self, __pyx_v_fs, __pyx_v_cfg);
 
   /* function exit code */
@@ -7967,15 +8703,15 @@ static PyObject *__pyx_pf_8littlefs_3lfs_6format(CYTHON_UNUSED PyObject *__pyx_s
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("format", 0);
 
-  /* "littlefs/lfs.pyx":304
+  /* "littlefs/lfs.pyx":347
  * def format(LFSFilesystem fs, LFSConfig cfg):
  *     """Format the filesystem"""
  *     return _raise_on_error(lfs_format(&fs._impl, &cfg._impl))             # <<<<<<<<<<<<<<
  * 
  * 
 */
-  __pyx_t_1 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_format((&__pyx_v_fs->_impl), (&__pyx_v_cfg->_impl))); if (unlikely(__pyx_t_1 == ((int)-1))) __PYX_ERR(0, 304, __pyx_L1_error)
-  __pyx_t_2 = __Pyx_PyLong_From_int(__pyx_t_1); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 304, __pyx_L1_error)
+  __pyx_t_1 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_format((&__pyx_v_fs->_impl), (&__pyx_v_cfg->_impl))); if (unlikely(__pyx_t_1 == ((int)-1))) __PYX_ERR(0, 347, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyLong_From_int(__pyx_t_1); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 347, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
 
   {
@@ -7989,7 +8725,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_6format(CYTHON_UNUSED PyObject *__pyx_s
   __pyx_t_2 = 0;
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":302
+  /* "littlefs/lfs.pyx":345
  *     return _raise_on_error(lfs_fs_gc(&fs._impl))
  * 
  * def format(LFSFilesystem fs, LFSConfig cfg):             # <<<<<<<<<<<<<<
@@ -8008,7 +8744,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_6format(CYTHON_UNUSED PyObject *__pyx_s
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":307
+/* "littlefs/lfs.pyx":350
  * 
  * 
  * def mount(LFSFilesystem fs, LFSConfig cfg):             # <<<<<<<<<<<<<<
@@ -8057,39 +8793,39 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_fs,&__pyx_mstate_global->__pyx_n_u_cfg,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 307, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 350, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  2:
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 307, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 350, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 307, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 350, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "mount", 0) < (0)) __PYX_ERR(0, 307, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "mount", 0) < (0)) __PYX_ERR(0, 350, __pyx_L3_error)
       for (Py_ssize_t i = __pyx_nargs; i < 2; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("mount", 1, 2, 2, i); __PYX_ERR(0, 307, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("mount", 1, 2, 2, i); __PYX_ERR(0, 350, __pyx_L3_error) }
       }
     } else if (unlikely(__pyx_nargs != 2)) {
       goto __pyx_L5_argtuple_error;
     } else {
       values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 307, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 350, __pyx_L3_error)
       values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 307, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 350, __pyx_L3_error)
     }
     __pyx_v_fs = ((struct __pyx_obj_8littlefs_3lfs_LFSFilesystem *)values[0]);
     __pyx_v_cfg = ((struct __pyx_obj_8littlefs_3lfs_LFSConfig *)values[1]);
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("mount", 1, 2, 2, __pyx_nargs); __PYX_ERR(0, 307, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("mount", 1, 2, 2, __pyx_nargs); __PYX_ERR(0, 350, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -8100,8 +8836,8 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   __Pyx_RefNannyFinishContext();
   return NULL;
   __pyx_L4_argument_unpacking_done:;
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 307, __pyx_L1_error)
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_cfg), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSConfig, 1, "cfg", 0))) __PYX_ERR(0, 307, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 350, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_cfg), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSConfig, 1, "cfg", 0))) __PYX_ERR(0, 350, __pyx_L1_error)
   __pyx_r = __pyx_pf_8littlefs_3lfs_8mount(__pyx_self, __pyx_v_fs, __pyx_v_cfg);
 
   /* function exit code */
@@ -8131,15 +8867,15 @@ static PyObject *__pyx_pf_8littlefs_3lfs_8mount(CYTHON_UNUSED PyObject *__pyx_se
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("mount", 0);
 
-  /* "littlefs/lfs.pyx":309
+  /* "littlefs/lfs.pyx":352
  * def mount(LFSFilesystem fs, LFSConfig cfg):
  *     """Mount the filesystem"""
  *     return _raise_on_error(lfs_mount(&fs._impl, &cfg._impl))             # <<<<<<<<<<<<<<
  * 
  * 
 */
-  __pyx_t_1 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_mount((&__pyx_v_fs->_impl), (&__pyx_v_cfg->_impl))); if (unlikely(__pyx_t_1 == ((int)-1))) __PYX_ERR(0, 309, __pyx_L1_error)
-  __pyx_t_2 = __Pyx_PyLong_From_int(__pyx_t_1); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 309, __pyx_L1_error)
+  __pyx_t_1 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_mount((&__pyx_v_fs->_impl), (&__pyx_v_cfg->_impl))); if (unlikely(__pyx_t_1 == ((int)-1))) __PYX_ERR(0, 352, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyLong_From_int(__pyx_t_1); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 352, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
 
   {
@@ -8153,7 +8889,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_8mount(CYTHON_UNUSED PyObject *__pyx_se
   __pyx_t_2 = 0;
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":307
+  /* "littlefs/lfs.pyx":350
  * 
  * 
  * def mount(LFSFilesystem fs, LFSConfig cfg):             # <<<<<<<<<<<<<<
@@ -8172,7 +8908,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_8mount(CYTHON_UNUSED PyObject *__pyx_se
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":312
+/* "littlefs/lfs.pyx":355
  * 
  * 
  * def unmount(LFSFilesystem fs):             # <<<<<<<<<<<<<<
@@ -8220,32 +8956,32 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_fs,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 312, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 355, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 312, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 355, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "unmount", 0) < (0)) __PYX_ERR(0, 312, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "unmount", 0) < (0)) __PYX_ERR(0, 355, __pyx_L3_error)
       for (Py_ssize_t i = __pyx_nargs; i < 1; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("unmount", 1, 1, 1, i); __PYX_ERR(0, 312, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("unmount", 1, 1, 1, i); __PYX_ERR(0, 355, __pyx_L3_error) }
       }
     } else if (unlikely(__pyx_nargs != 1)) {
       goto __pyx_L5_argtuple_error;
     } else {
       values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 312, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 355, __pyx_L3_error)
     }
     __pyx_v_fs = ((struct __pyx_obj_8littlefs_3lfs_LFSFilesystem *)values[0]);
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("unmount", 1, 1, 1, __pyx_nargs); __PYX_ERR(0, 312, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("unmount", 1, 1, 1, __pyx_nargs); __PYX_ERR(0, 355, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -8256,7 +8992,7 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   __Pyx_RefNannyFinishContext();
   return NULL;
   __pyx_L4_argument_unpacking_done:;
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 312, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 355, __pyx_L1_error)
   __pyx_r = __pyx_pf_8littlefs_3lfs_10unmount(__pyx_self, __pyx_v_fs);
 
   /* function exit code */
@@ -8286,15 +9022,15 @@ static PyObject *__pyx_pf_8littlefs_3lfs_10unmount(CYTHON_UNUSED PyObject *__pyx
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("unmount", 0);
 
-  /* "littlefs/lfs.pyx":317
+  /* "littlefs/lfs.pyx":360
  *     This does nothing beside releasing any allocated resources
  *     """
  *     return _raise_on_error(lfs_unmount(&fs._impl))             # <<<<<<<<<<<<<<
  * 
  * 
 */
-  __pyx_t_1 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_unmount((&__pyx_v_fs->_impl))); if (unlikely(__pyx_t_1 == ((int)-1))) __PYX_ERR(0, 317, __pyx_L1_error)
-  __pyx_t_2 = __Pyx_PyLong_From_int(__pyx_t_1); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 317, __pyx_L1_error)
+  __pyx_t_1 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_unmount((&__pyx_v_fs->_impl))); if (unlikely(__pyx_t_1 == ((int)-1))) __PYX_ERR(0, 360, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyLong_From_int(__pyx_t_1); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 360, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
 
   {
@@ -8308,7 +9044,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_10unmount(CYTHON_UNUSED PyObject *__pyx
   __pyx_t_2 = 0;
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":312
+  /* "littlefs/lfs.pyx":355
  * 
  * 
  * def unmount(LFSFilesystem fs):             # <<<<<<<<<<<<<<
@@ -8327,7 +9063,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_10unmount(CYTHON_UNUSED PyObject *__pyx
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":320
+/* "littlefs/lfs.pyx":363
  * 
  * 
  * def fs_mkconsistent(LFSFilesystem fs):             # <<<<<<<<<<<<<<
@@ -8375,32 +9111,32 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_fs,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 320, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 363, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 320, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 363, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "fs_mkconsistent", 0) < (0)) __PYX_ERR(0, 320, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "fs_mkconsistent", 0) < (0)) __PYX_ERR(0, 363, __pyx_L3_error)
       for (Py_ssize_t i = __pyx_nargs; i < 1; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("fs_mkconsistent", 1, 1, 1, i); __PYX_ERR(0, 320, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("fs_mkconsistent", 1, 1, 1, i); __PYX_ERR(0, 363, __pyx_L3_error) }
       }
     } else if (unlikely(__pyx_nargs != 1)) {
       goto __pyx_L5_argtuple_error;
     } else {
       values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 320, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 363, __pyx_L3_error)
     }
     __pyx_v_fs = ((struct __pyx_obj_8littlefs_3lfs_LFSFilesystem *)values[0]);
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("fs_mkconsistent", 1, 1, 1, __pyx_nargs); __PYX_ERR(0, 320, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("fs_mkconsistent", 1, 1, 1, __pyx_nargs); __PYX_ERR(0, 363, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -8411,7 +9147,7 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   __Pyx_RefNannyFinishContext();
   return NULL;
   __pyx_L4_argument_unpacking_done:;
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 320, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 363, __pyx_L1_error)
   __pyx_r = __pyx_pf_8littlefs_3lfs_12fs_mkconsistent(__pyx_self, __pyx_v_fs);
 
   /* function exit code */
@@ -8441,15 +9177,15 @@ static PyObject *__pyx_pf_8littlefs_3lfs_12fs_mkconsistent(CYTHON_UNUSED PyObjec
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("fs_mkconsistent", 0);
 
-  /* "littlefs/lfs.pyx":322
+  /* "littlefs/lfs.pyx":365
  * def fs_mkconsistent(LFSFilesystem fs):
  *     """Attempt to make the filesystem consistent and ready for writing"""
  *     return _raise_on_error(lfs_fs_mkconsistent(&fs._impl))             # <<<<<<<<<<<<<<
  * 
  * 
 */
-  __pyx_t_1 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_fs_mkconsistent((&__pyx_v_fs->_impl))); if (unlikely(__pyx_t_1 == ((int)-1))) __PYX_ERR(0, 322, __pyx_L1_error)
-  __pyx_t_2 = __Pyx_PyLong_From_int(__pyx_t_1); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 322, __pyx_L1_error)
+  __pyx_t_1 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_fs_mkconsistent((&__pyx_v_fs->_impl))); if (unlikely(__pyx_t_1 == ((int)-1))) __PYX_ERR(0, 365, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyLong_From_int(__pyx_t_1); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 365, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
 
   {
@@ -8463,7 +9199,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_12fs_mkconsistent(CYTHON_UNUSED PyObjec
   __pyx_t_2 = 0;
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":320
+  /* "littlefs/lfs.pyx":363
  * 
  * 
  * def fs_mkconsistent(LFSFilesystem fs):             # <<<<<<<<<<<<<<
@@ -8482,7 +9218,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_12fs_mkconsistent(CYTHON_UNUSED PyObjec
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":325
+/* "littlefs/lfs.pyx":368
  * 
  * 
  * def fs_grow(LFSFilesystem fs, block_count) -> int:             # <<<<<<<<<<<<<<
@@ -8531,39 +9267,39 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_fs,&__pyx_mstate_global->__pyx_n_u_block_count,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 325, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 368, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  2:
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 325, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 368, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 325, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 368, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "fs_grow", 0) < (0)) __PYX_ERR(0, 325, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "fs_grow", 0) < (0)) __PYX_ERR(0, 368, __pyx_L3_error)
       for (Py_ssize_t i = __pyx_nargs; i < 2; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("fs_grow", 1, 2, 2, i); __PYX_ERR(0, 325, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("fs_grow", 1, 2, 2, i); __PYX_ERR(0, 368, __pyx_L3_error) }
       }
     } else if (unlikely(__pyx_nargs != 2)) {
       goto __pyx_L5_argtuple_error;
     } else {
       values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 325, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 368, __pyx_L3_error)
       values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 325, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 368, __pyx_L3_error)
     }
     __pyx_v_fs = ((struct __pyx_obj_8littlefs_3lfs_LFSFilesystem *)values[0]);
     __pyx_v_block_count = values[1];
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("fs_grow", 1, 2, 2, __pyx_nargs); __PYX_ERR(0, 325, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("fs_grow", 1, 2, 2, __pyx_nargs); __PYX_ERR(0, 368, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -8574,7 +9310,7 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   __Pyx_RefNannyFinishContext();
   return NULL;
   __pyx_L4_argument_unpacking_done:;
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 325, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 368, __pyx_L1_error)
   __pyx_r = __pyx_pf_8littlefs_3lfs_14fs_grow(__pyx_self, __pyx_v_fs, __pyx_v_block_count);
 
   /* function exit code */
@@ -8605,20 +9341,20 @@ static PyObject *__pyx_pf_8littlefs_3lfs_14fs_grow(CYTHON_UNUSED PyObject *__pyx
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("fs_grow", 0);
 
-  /* "littlefs/lfs.pyx":334
+  /* "littlefs/lfs.pyx":377
  *         Number of blocks in the new filesystem.
  *     """
  *     return _raise_on_error(lfs_fs_grow(&fs._impl, block_count))             # <<<<<<<<<<<<<<
  * 
  * 
 */
-  __pyx_t_1 = __Pyx_PyLong_As_uint32_t(__pyx_v_block_count); if (unlikely((__pyx_t_1 == ((lfs_size_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 334, __pyx_L1_error)
-  __pyx_t_2 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_fs_grow((&__pyx_v_fs->_impl), __pyx_t_1)); if (unlikely(__pyx_t_2 == ((int)-1))) __PYX_ERR(0, 334, __pyx_L1_error)
+  __pyx_t_1 = __Pyx_PyLong_As_uint32_t(__pyx_v_block_count); if (unlikely((__pyx_t_1 == ((lfs_size_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 377, __pyx_L1_error)
+  __pyx_t_2 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_fs_grow((&__pyx_v_fs->_impl), __pyx_t_1)); if (unlikely(__pyx_t_2 == ((int)-1))) __PYX_ERR(0, 377, __pyx_L1_error)
 
-  __pyx_t_3 = __Pyx_PyLong_From_int(__pyx_t_2); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 334, __pyx_L1_error)
+  __pyx_t_3 = __Pyx_PyLong_From_int(__pyx_t_2); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 377, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_3);
 
-  if (__Pyx_PyInt_FromNumber(&__pyx_t_3, NULL, 0) < (0)) __PYX_ERR(0, 334, __pyx_L1_error)
+  if (__Pyx_PyInt_FromNumber(&__pyx_t_3, NULL, 0) < (0)) __PYX_ERR(0, 377, __pyx_L1_error)
   {
     PyObject *__pyx_temp;
     {
@@ -8630,7 +9366,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_14fs_grow(CYTHON_UNUSED PyObject *__pyx
   __pyx_t_3 = 0;
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":325
+  /* "littlefs/lfs.pyx":368
  * 
  * 
  * def fs_grow(LFSFilesystem fs, block_count) -> int:             # <<<<<<<<<<<<<<
@@ -8649,7 +9385,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_14fs_grow(CYTHON_UNUSED PyObject *__pyx
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":337
+/* "littlefs/lfs.pyx":380
  * 
  * 
  * def remove(LFSFilesystem fs, path, filename_encoding=None):             # <<<<<<<<<<<<<<
@@ -8699,41 +9435,41 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_fs,&__pyx_mstate_global->__pyx_n_u_path,&__pyx_mstate_global->__pyx_n_u_filename_encoding,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 337, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 380, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  3:
         values[2] = __Pyx_ArgRef_FASTCALL(__pyx_args, 2);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 337, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 380, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  2:
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 337, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 380, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 337, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 380, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "remove", 0) < (0)) __PYX_ERR(0, 337, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "remove", 0) < (0)) __PYX_ERR(0, 380, __pyx_L3_error)
       if (!values[2]) values[2] = __Pyx_NewRef(((PyObject *)Py_None));
       for (Py_ssize_t i = __pyx_nargs; i < 2; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("remove", 0, 2, 3, i); __PYX_ERR(0, 337, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("remove", 0, 2, 3, i); __PYX_ERR(0, 380, __pyx_L3_error) }
       }
     } else {
       switch (__pyx_nargs) {
         case  3:
         values[2] = __Pyx_ArgRef_FASTCALL(__pyx_args, 2);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 337, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 380, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  2:
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 337, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 380, __pyx_L3_error)
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 337, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 380, __pyx_L3_error)
         break;
         default: goto __pyx_L5_argtuple_error;
       }
@@ -8745,7 +9481,7 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("remove", 0, 2, 3, __pyx_nargs); __PYX_ERR(0, 337, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("remove", 0, 2, 3, __pyx_nargs); __PYX_ERR(0, 380, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -8756,7 +9492,7 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   __Pyx_RefNannyFinishContext();
   return NULL;
   __pyx_L4_argument_unpacking_done:;
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 337, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 380, __pyx_L1_error)
   __pyx_r = __pyx_pf_8littlefs_3lfs_16remove(__pyx_self, __pyx_v_fs, __pyx_v_path, __pyx_v_filename_encoding);
 
   /* function exit code */
@@ -8791,21 +9527,21 @@ static PyObject *__pyx_pf_8littlefs_3lfs_16remove(CYTHON_UNUSED PyObject *__pyx_
   __Pyx_RefNannySetupContext("remove", 0);
   __Pyx_INCREF(__pyx_v_filename_encoding);
 
-  /* "littlefs/lfs.pyx":342
+  /* "littlefs/lfs.pyx":385
  *     If removing a directory, the directory must be empty.
  *     """
  *     filename_encoding = filename_encoding or FILENAME_ENCODING             # <<<<<<<<<<<<<<
  *     return _raise_on_error(lfs_remove(&fs._impl, path.encode(filename_encoding)))
  * 
 */
-  __pyx_t_2 = __Pyx_PyObject_IsTrue(__pyx_v_filename_encoding); if (unlikely((__pyx_t_2 < 0))) __PYX_ERR(0, 342, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyObject_IsTrue(__pyx_v_filename_encoding); if (unlikely((__pyx_t_2 < 0))) __PYX_ERR(0, 385, __pyx_L1_error)
   if (!__pyx_t_2) {
   } else {
     __Pyx_INCREF(__pyx_v_filename_encoding);
     __pyx_t_1 = __pyx_v_filename_encoding;
     goto __pyx_L3_bool_binop_done;
   }
-  __Pyx_GetModuleGlobalName(__pyx_t_3, __pyx_mstate_global->__pyx_n_u_FILENAME_ENCODING); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 342, __pyx_L1_error)
+  __Pyx_GetModuleGlobalName(__pyx_t_3, __pyx_mstate_global->__pyx_n_u_FILENAME_ENCODING); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 385, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_3);
   __Pyx_INCREF(__pyx_t_3);
   __pyx_t_1 = __pyx_t_3;
@@ -8814,7 +9550,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_16remove(CYTHON_UNUSED PyObject *__pyx_
   __Pyx_DECREF_SET(__pyx_v_filename_encoding, __pyx_t_1);
   __pyx_t_1 = 0;
 
-  /* "littlefs/lfs.pyx":343
+  /* "littlefs/lfs.pyx":386
  *     """
  *     filename_encoding = filename_encoding or FILENAME_ENCODING
  *     return _raise_on_error(lfs_remove(&fs._impl, path.encode(filename_encoding)))             # <<<<<<<<<<<<<<
@@ -8828,14 +9564,14 @@ static PyObject *__pyx_pf_8littlefs_3lfs_16remove(CYTHON_UNUSED PyObject *__pyx_
     PyObject *__pyx_callargs[2] = {__pyx_t_3, __pyx_v_filename_encoding};
     __pyx_t_1 = __Pyx_PyObject_FastCallMethod((PyObject*)__pyx_mstate_global->__pyx_n_u_encode, __pyx_callargs+__pyx_t_4, (2-__pyx_t_4) | (1*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
     __Pyx_XDECREF(__pyx_t_3); __pyx_t_3 = 0;
-    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 343, __pyx_L1_error)
+    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 386, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_1);
   }
-  __pyx_t_5 = __Pyx_PyObject_AsString(__pyx_t_1); if (unlikely((!__pyx_t_5) && PyErr_Occurred())) __PYX_ERR(0, 343, __pyx_L1_error)
-  __pyx_t_6 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_remove((&__pyx_v_fs->_impl), __pyx_t_5)); if (unlikely(__pyx_t_6 == ((int)-1))) __PYX_ERR(0, 343, __pyx_L1_error)
+  __pyx_t_5 = __Pyx_PyObject_AsString(__pyx_t_1); if (unlikely((!__pyx_t_5) && PyErr_Occurred())) __PYX_ERR(0, 386, __pyx_L1_error)
+  __pyx_t_6 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_remove((&__pyx_v_fs->_impl), __pyx_t_5)); if (unlikely(__pyx_t_6 == ((int)-1))) __PYX_ERR(0, 386, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_1); __pyx_t_1 = 0;
 
-  __pyx_t_1 = __Pyx_PyLong_From_int(__pyx_t_6); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 343, __pyx_L1_error)
+  __pyx_t_1 = __Pyx_PyLong_From_int(__pyx_t_6); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 386, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_1);
 
   {
@@ -8849,7 +9585,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_16remove(CYTHON_UNUSED PyObject *__pyx_
   __pyx_t_1 = 0;
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":337
+  /* "littlefs/lfs.pyx":380
  * 
  * 
  * def remove(LFSFilesystem fs, path, filename_encoding=None):             # <<<<<<<<<<<<<<
@@ -8870,7 +9606,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_16remove(CYTHON_UNUSED PyObject *__pyx_
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":345
+/* "littlefs/lfs.pyx":388
  *     return _raise_on_error(lfs_remove(&fs._impl, path.encode(filename_encoding)))
  * 
  * def rename(LFSFilesystem fs, oldpath, newpath, filename_encoding=None):             # <<<<<<<<<<<<<<
@@ -8921,47 +9657,47 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_fs,&__pyx_mstate_global->__pyx_n_u_oldpath,&__pyx_mstate_global->__pyx_n_u_newpath,&__pyx_mstate_global->__pyx_n_u_filename_encoding,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 345, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 388, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  4:
         values[3] = __Pyx_ArgRef_FASTCALL(__pyx_args, 3);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[3])) __PYX_ERR(0, 345, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[3])) __PYX_ERR(0, 388, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  3:
         values[2] = __Pyx_ArgRef_FASTCALL(__pyx_args, 2);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 345, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 388, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  2:
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 345, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 388, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 345, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 388, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "rename", 0) < (0)) __PYX_ERR(0, 345, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "rename", 0) < (0)) __PYX_ERR(0, 388, __pyx_L3_error)
       if (!values[3]) values[3] = __Pyx_NewRef(((PyObject *)Py_None));
       for (Py_ssize_t i = __pyx_nargs; i < 3; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("rename", 0, 3, 4, i); __PYX_ERR(0, 345, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("rename", 0, 3, 4, i); __PYX_ERR(0, 388, __pyx_L3_error) }
       }
     } else {
       switch (__pyx_nargs) {
         case  4:
         values[3] = __Pyx_ArgRef_FASTCALL(__pyx_args, 3);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[3])) __PYX_ERR(0, 345, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[3])) __PYX_ERR(0, 388, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  3:
         values[2] = __Pyx_ArgRef_FASTCALL(__pyx_args, 2);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 345, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 388, __pyx_L3_error)
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 345, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 388, __pyx_L3_error)
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 345, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 388, __pyx_L3_error)
         break;
         default: goto __pyx_L5_argtuple_error;
       }
@@ -8974,7 +9710,7 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("rename", 0, 3, 4, __pyx_nargs); __PYX_ERR(0, 345, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("rename", 0, 3, 4, __pyx_nargs); __PYX_ERR(0, 388, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -8985,7 +9721,7 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   __Pyx_RefNannyFinishContext();
   return NULL;
   __pyx_L4_argument_unpacking_done:;
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 345, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 388, __pyx_L1_error)
   __pyx_r = __pyx_pf_8littlefs_3lfs_18rename(__pyx_self, __pyx_v_fs, __pyx_v_oldpath, __pyx_v_newpath, __pyx_v_filename_encoding);
 
   /* function exit code */
@@ -9022,21 +9758,21 @@ static PyObject *__pyx_pf_8littlefs_3lfs_18rename(CYTHON_UNUSED PyObject *__pyx_
   __Pyx_RefNannySetupContext("rename", 0);
   __Pyx_INCREF(__pyx_v_filename_encoding);
 
-  /* "littlefs/lfs.pyx":351
+  /* "littlefs/lfs.pyx":394
  *     If the destination is a directory, the directory must be empty.
  *     """
  *     filename_encoding = filename_encoding or FILENAME_ENCODING             # <<<<<<<<<<<<<<
  *     return _raise_on_error(lfs_rename(&fs._impl, oldpath.encode(filename_encoding),
  *                                         newpath.encode(filename_encoding)))
 */
-  __pyx_t_2 = __Pyx_PyObject_IsTrue(__pyx_v_filename_encoding); if (unlikely((__pyx_t_2 < 0))) __PYX_ERR(0, 351, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyObject_IsTrue(__pyx_v_filename_encoding); if (unlikely((__pyx_t_2 < 0))) __PYX_ERR(0, 394, __pyx_L1_error)
   if (!__pyx_t_2) {
   } else {
     __Pyx_INCREF(__pyx_v_filename_encoding);
     __pyx_t_1 = __pyx_v_filename_encoding;
     goto __pyx_L3_bool_binop_done;
   }
-  __Pyx_GetModuleGlobalName(__pyx_t_3, __pyx_mstate_global->__pyx_n_u_FILENAME_ENCODING); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 351, __pyx_L1_error)
+  __Pyx_GetModuleGlobalName(__pyx_t_3, __pyx_mstate_global->__pyx_n_u_FILENAME_ENCODING); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 394, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_3);
   __Pyx_INCREF(__pyx_t_3);
   __pyx_t_1 = __pyx_t_3;
@@ -9045,7 +9781,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_18rename(CYTHON_UNUSED PyObject *__pyx_
   __Pyx_DECREF_SET(__pyx_v_filename_encoding, __pyx_t_1);
   __pyx_t_1 = 0;
 
-  /* "littlefs/lfs.pyx":352
+  /* "littlefs/lfs.pyx":395
  *     """
  *     filename_encoding = filename_encoding or FILENAME_ENCODING
  *     return _raise_on_error(lfs_rename(&fs._impl, oldpath.encode(filename_encoding),             # <<<<<<<<<<<<<<
@@ -9059,12 +9795,12 @@ static PyObject *__pyx_pf_8littlefs_3lfs_18rename(CYTHON_UNUSED PyObject *__pyx_
     PyObject *__pyx_callargs[2] = {__pyx_t_3, __pyx_v_filename_encoding};
     __pyx_t_1 = __Pyx_PyObject_FastCallMethod((PyObject*)__pyx_mstate_global->__pyx_n_u_encode, __pyx_callargs+__pyx_t_4, (2-__pyx_t_4) | (1*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
     __Pyx_XDECREF(__pyx_t_3); __pyx_t_3 = 0;
-    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 352, __pyx_L1_error)
+    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 395, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_1);
   }
-  __pyx_t_5 = __Pyx_PyObject_AsString(__pyx_t_1); if (unlikely((!__pyx_t_5) && PyErr_Occurred())) __PYX_ERR(0, 352, __pyx_L1_error)
+  __pyx_t_5 = __Pyx_PyObject_AsString(__pyx_t_1); if (unlikely((!__pyx_t_5) && PyErr_Occurred())) __PYX_ERR(0, 395, __pyx_L1_error)
 
-  /* "littlefs/lfs.pyx":353
+  /* "littlefs/lfs.pyx":396
  *     filename_encoding = filename_encoding or FILENAME_ENCODING
  *     return _raise_on_error(lfs_rename(&fs._impl, oldpath.encode(filename_encoding),
  *                                         newpath.encode(filename_encoding)))             # <<<<<<<<<<<<<<
@@ -9078,24 +9814,24 @@ static PyObject *__pyx_pf_8littlefs_3lfs_18rename(CYTHON_UNUSED PyObject *__pyx_
     PyObject *__pyx_callargs[2] = {__pyx_t_6, __pyx_v_filename_encoding};
     __pyx_t_3 = __Pyx_PyObject_FastCallMethod((PyObject*)__pyx_mstate_global->__pyx_n_u_encode, __pyx_callargs+__pyx_t_4, (2-__pyx_t_4) | (1*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
     __Pyx_XDECREF(__pyx_t_6); __pyx_t_6 = 0;
-    if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 353, __pyx_L1_error)
+    if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 396, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_3);
   }
-  __pyx_t_7 = __Pyx_PyObject_AsString(__pyx_t_3); if (unlikely((!__pyx_t_7) && PyErr_Occurred())) __PYX_ERR(0, 353, __pyx_L1_error)
+  __pyx_t_7 = __Pyx_PyObject_AsString(__pyx_t_3); if (unlikely((!__pyx_t_7) && PyErr_Occurred())) __PYX_ERR(0, 396, __pyx_L1_error)
 
-  /* "littlefs/lfs.pyx":352
+  /* "littlefs/lfs.pyx":395
  *     """
  *     filename_encoding = filename_encoding or FILENAME_ENCODING
  *     return _raise_on_error(lfs_rename(&fs._impl, oldpath.encode(filename_encoding),             # <<<<<<<<<<<<<<
  *                                         newpath.encode(filename_encoding)))
  * 
 */
-  __pyx_t_8 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_rename((&__pyx_v_fs->_impl), __pyx_t_5, __pyx_t_7)); if (unlikely(__pyx_t_8 == ((int)-1))) __PYX_ERR(0, 352, __pyx_L1_error)
+  __pyx_t_8 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_rename((&__pyx_v_fs->_impl), __pyx_t_5, __pyx_t_7)); if (unlikely(__pyx_t_8 == ((int)-1))) __PYX_ERR(0, 395, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_1); __pyx_t_1 = 0;
 
   __Pyx_DECREF(__pyx_t_3); __pyx_t_3 = 0;
 
-  __pyx_t_3 = __Pyx_PyLong_From_int(__pyx_t_8); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 352, __pyx_L1_error)
+  __pyx_t_3 = __Pyx_PyLong_From_int(__pyx_t_8); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 395, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_3);
 
   {
@@ -9109,7 +9845,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_18rename(CYTHON_UNUSED PyObject *__pyx_
   __pyx_t_3 = 0;
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":345
+  /* "littlefs/lfs.pyx":388
  *     return _raise_on_error(lfs_remove(&fs._impl, path.encode(filename_encoding)))
  * 
  * def rename(LFSFilesystem fs, oldpath, newpath, filename_encoding=None):             # <<<<<<<<<<<<<<
@@ -9131,7 +9867,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_18rename(CYTHON_UNUSED PyObject *__pyx_
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":356
+/* "littlefs/lfs.pyx":399
  * 
  * 
  * def stat(LFSFilesystem fs, path, filename_encoding=None):             # <<<<<<<<<<<<<<
@@ -9181,41 +9917,41 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_fs,&__pyx_mstate_global->__pyx_n_u_path,&__pyx_mstate_global->__pyx_n_u_filename_encoding,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 356, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 399, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  3:
         values[2] = __Pyx_ArgRef_FASTCALL(__pyx_args, 2);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 356, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 399, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  2:
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 356, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 399, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 356, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 399, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "stat", 0) < (0)) __PYX_ERR(0, 356, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "stat", 0) < (0)) __PYX_ERR(0, 399, __pyx_L3_error)
       if (!values[2]) values[2] = __Pyx_NewRef(((PyObject *)Py_None));
       for (Py_ssize_t i = __pyx_nargs; i < 2; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("stat", 0, 2, 3, i); __PYX_ERR(0, 356, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("stat", 0, 2, 3, i); __PYX_ERR(0, 399, __pyx_L3_error) }
       }
     } else {
       switch (__pyx_nargs) {
         case  3:
         values[2] = __Pyx_ArgRef_FASTCALL(__pyx_args, 2);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 356, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 399, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  2:
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 356, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 399, __pyx_L3_error)
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 356, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 399, __pyx_L3_error)
         break;
         default: goto __pyx_L5_argtuple_error;
       }
@@ -9227,7 +9963,7 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("stat", 0, 2, 3, __pyx_nargs); __PYX_ERR(0, 356, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("stat", 0, 2, 3, __pyx_nargs); __PYX_ERR(0, 399, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -9238,7 +9974,7 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   __Pyx_RefNannyFinishContext();
   return NULL;
   __pyx_L4_argument_unpacking_done:;
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 356, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 399, __pyx_L1_error)
   __pyx_r = __pyx_pf_8littlefs_3lfs_20stat(__pyx_self, __pyx_v_fs, __pyx_v_path, __pyx_v_filename_encoding);
 
   /* function exit code */
@@ -9288,21 +10024,21 @@ static PyObject *__pyx_pf_8littlefs_3lfs_20stat(CYTHON_UNUSED PyObject *__pyx_se
   __Pyx_RefNannySetupContext("stat", 0);
   __Pyx_INCREF(__pyx_v_filename_encoding);
 
-  /* "littlefs/lfs.pyx":358
+  /* "littlefs/lfs.pyx":401
  * def stat(LFSFilesystem fs, path, filename_encoding=None):
  *     """Find info about a file or directory"""
  *     filename_encoding = filename_encoding or FILENAME_ENCODING             # <<<<<<<<<<<<<<
  *     cdef lfs_info * info = <lfs_info *>malloc(sizeof(lfs_info))
  *     try:
 */
-  __pyx_t_2 = __Pyx_PyObject_IsTrue(__pyx_v_filename_encoding); if (unlikely((__pyx_t_2 < 0))) __PYX_ERR(0, 358, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyObject_IsTrue(__pyx_v_filename_encoding); if (unlikely((__pyx_t_2 < 0))) __PYX_ERR(0, 401, __pyx_L1_error)
   if (!__pyx_t_2) {
   } else {
     __Pyx_INCREF(__pyx_v_filename_encoding);
     __pyx_t_1 = __pyx_v_filename_encoding;
     goto __pyx_L3_bool_binop_done;
   }
-  __Pyx_GetModuleGlobalName(__pyx_t_3, __pyx_mstate_global->__pyx_n_u_FILENAME_ENCODING); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 358, __pyx_L1_error)
+  __Pyx_GetModuleGlobalName(__pyx_t_3, __pyx_mstate_global->__pyx_n_u_FILENAME_ENCODING); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 401, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_3);
   __Pyx_INCREF(__pyx_t_3);
   __pyx_t_1 = __pyx_t_3;
@@ -9311,7 +10047,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_20stat(CYTHON_UNUSED PyObject *__pyx_se
   __Pyx_DECREF_SET(__pyx_v_filename_encoding, __pyx_t_1);
   __pyx_t_1 = 0;
 
-  /* "littlefs/lfs.pyx":359
+  /* "littlefs/lfs.pyx":402
  *     """Find info about a file or directory"""
  *     filename_encoding = filename_encoding or FILENAME_ENCODING
  *     cdef lfs_info * info = <lfs_info *>malloc(sizeof(lfs_info))             # <<<<<<<<<<<<<<
@@ -9320,7 +10056,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_20stat(CYTHON_UNUSED PyObject *__pyx_se
 */
   __pyx_v_info = ((struct lfs_info *)malloc((sizeof(struct lfs_info))));
 
-  /* "littlefs/lfs.pyx":360
+  /* "littlefs/lfs.pyx":403
  *     filename_encoding = filename_encoding or FILENAME_ENCODING
  *     cdef lfs_info * info = <lfs_info *>malloc(sizeof(lfs_info))
  *     try:             # <<<<<<<<<<<<<<
@@ -9329,7 +10065,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_20stat(CYTHON_UNUSED PyObject *__pyx_se
 */
   /*try:*/ {
 
-    /* "littlefs/lfs.pyx":361
+    /* "littlefs/lfs.pyx":404
  *     cdef lfs_info * info = <lfs_info *>malloc(sizeof(lfs_info))
  *     try:
  *         _raise_on_error(lfs_stat(&fs._impl, path.encode(filename_encoding), info))             # <<<<<<<<<<<<<<
@@ -9343,16 +10079,16 @@ static PyObject *__pyx_pf_8littlefs_3lfs_20stat(CYTHON_UNUSED PyObject *__pyx_se
       PyObject *__pyx_callargs[2] = {__pyx_t_3, __pyx_v_filename_encoding};
       __pyx_t_1 = __Pyx_PyObject_FastCallMethod((PyObject*)__pyx_mstate_global->__pyx_n_u_encode, __pyx_callargs+__pyx_t_4, (2-__pyx_t_4) | (1*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
       __Pyx_XDECREF(__pyx_t_3); __pyx_t_3 = 0;
-      if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 361, __pyx_L6_error)
+      if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 404, __pyx_L6_error)
       __Pyx_GOTREF(__pyx_t_1);
     }
-    __pyx_t_5 = __Pyx_PyObject_AsString(__pyx_t_1); if (unlikely((!__pyx_t_5) && PyErr_Occurred())) __PYX_ERR(0, 361, __pyx_L6_error)
-    __pyx_t_6 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_stat((&__pyx_v_fs->_impl), __pyx_t_5, __pyx_v_info)); if (unlikely(__pyx_t_6 == ((int)-1))) __PYX_ERR(0, 361, __pyx_L6_error)
+    __pyx_t_5 = __Pyx_PyObject_AsString(__pyx_t_1); if (unlikely((!__pyx_t_5) && PyErr_Occurred())) __PYX_ERR(0, 404, __pyx_L6_error)
+    __pyx_t_6 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_stat((&__pyx_v_fs->_impl), __pyx_t_5, __pyx_v_info)); if (unlikely(__pyx_t_6 == ((int)-1))) __PYX_ERR(0, 404, __pyx_L6_error)
     __Pyx_DECREF(__pyx_t_1); __pyx_t_1 = 0;
 
 
 
-    /* "littlefs/lfs.pyx":362
+    /* "littlefs/lfs.pyx":405
  *     try:
  *         _raise_on_error(lfs_stat(&fs._impl, path.encode(filename_encoding), info))
  *         return LFSStat(info.type, info.size, info.name.decode(filename_encoding))             # <<<<<<<<<<<<<<
@@ -9360,13 +10096,13 @@ static PyObject *__pyx_pf_8littlefs_3lfs_20stat(CYTHON_UNUSED PyObject *__pyx_se
  *         free(info)
 */
     __pyx_t_3 = NULL;
-    __Pyx_GetModuleGlobalName(__pyx_t_7, __pyx_mstate_global->__pyx_n_u_LFSStat); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 362, __pyx_L6_error)
+    __Pyx_GetModuleGlobalName(__pyx_t_7, __pyx_mstate_global->__pyx_n_u_LFSStat); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 405, __pyx_L6_error)
     __Pyx_GOTREF(__pyx_t_7);
-    __pyx_t_8 = __Pyx_PyLong_From_uint8_t(__pyx_v_info->type); if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 362, __pyx_L6_error)
+    __pyx_t_8 = __Pyx_PyLong_From_uint8_t(__pyx_v_info->type); if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 405, __pyx_L6_error)
     __Pyx_GOTREF(__pyx_t_8);
-    __pyx_t_9 = __Pyx_PyLong_From_uint32_t(__pyx_v_info->size); if (unlikely(!__pyx_t_9)) __PYX_ERR(0, 362, __pyx_L6_error)
+    __pyx_t_9 = __Pyx_PyLong_From_uint32_t(__pyx_v_info->size); if (unlikely(!__pyx_t_9)) __PYX_ERR(0, 405, __pyx_L6_error)
     __Pyx_GOTREF(__pyx_t_9);
-    __pyx_t_12 = __Pyx_PyBytes_FromString(__pyx_v_info->name); if (unlikely(!__pyx_t_12)) __PYX_ERR(0, 362, __pyx_L6_error)
+    __pyx_t_12 = __Pyx_PyBytes_FromString(__pyx_v_info->name); if (unlikely(!__pyx_t_12)) __PYX_ERR(0, 405, __pyx_L6_error)
     __Pyx_GOTREF(__pyx_t_12);
     __pyx_t_11 = __pyx_t_12;
     __Pyx_INCREF(__pyx_t_11);
@@ -9376,10 +10112,10 @@ static PyObject *__pyx_pf_8littlefs_3lfs_20stat(CYTHON_UNUSED PyObject *__pyx_se
       __pyx_t_10 = __Pyx_PyObject_FastCallMethod((PyObject*)__pyx_mstate_global->__pyx_n_u_decode, __pyx_callargs+__pyx_t_4, (2-__pyx_t_4) | (1*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
       __Pyx_XDECREF(__pyx_t_11); __pyx_t_11 = 0;
       __Pyx_DECREF(__pyx_t_12); __pyx_t_12 = 0;
-      if (unlikely(!__pyx_t_10)) __PYX_ERR(0, 362, __pyx_L6_error)
+      if (unlikely(!__pyx_t_10)) __PYX_ERR(0, 405, __pyx_L6_error)
       __Pyx_GOTREF(__pyx_t_10);
     }
-    if (!(likely(PyUnicode_CheckExact(__pyx_t_10))||((__pyx_t_10) == Py_None) || __Pyx_RaiseUnexpectedTypeError("str", __pyx_t_10))) __PYX_ERR(0, 362, __pyx_L6_error)
+    if (!(likely(PyUnicode_CheckExact(__pyx_t_10))||((__pyx_t_10) == Py_None) || __Pyx_RaiseUnexpectedTypeError("str", __pyx_t_10))) __PYX_ERR(0, 405, __pyx_L6_error)
     __pyx_t_4 = 1;
     #if CYTHON_UNPACK_METHODS
     if (unlikely(PyMethod_Check(__pyx_t_7))) {
@@ -9400,7 +10136,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_20stat(CYTHON_UNUSED PyObject *__pyx_se
       __Pyx_DECREF(__pyx_t_9); __pyx_t_9 = 0;
       __Pyx_DECREF(__pyx_t_10); __pyx_t_10 = 0;
       __Pyx_DECREF(__pyx_t_7); __pyx_t_7 = 0;
-      if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 362, __pyx_L6_error)
+      if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 405, __pyx_L6_error)
       __Pyx_GOTREF(__pyx_t_1);
     }
     {
@@ -9415,7 +10151,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_20stat(CYTHON_UNUSED PyObject *__pyx_se
     goto __pyx_L5_return;
   }
 
-  /* "littlefs/lfs.pyx":364
+  /* "littlefs/lfs.pyx":407
  *         return LFSStat(info.type, info.size, info.name.decode(filename_encoding))
  *     finally:
  *         free(info)             # <<<<<<<<<<<<<<
@@ -9470,7 +10206,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_20stat(CYTHON_UNUSED PyObject *__pyx_se
     }
   }
 
-  /* "littlefs/lfs.pyx":356
+  /* "littlefs/lfs.pyx":399
  * 
  * 
  * def stat(LFSFilesystem fs, path, filename_encoding=None):             # <<<<<<<<<<<<<<
@@ -9498,7 +10234,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_20stat(CYTHON_UNUSED PyObject *__pyx_se
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":369
+/* "littlefs/lfs.pyx":412
  * # getattr/setattr take plain pointers rather than typed memoryviews: typed memoryviews need Py_buffer,
  * # which the limited API (abi3) only has from Python 3.11, and they reject empty or non-contiguous data.
  * def getattr(LFSFilesystem fs, path, typ, filename_encoding=None):             # <<<<<<<<<<<<<<
@@ -9549,47 +10285,47 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_fs,&__pyx_mstate_global->__pyx_n_u_path,&__pyx_mstate_global->__pyx_n_u_typ,&__pyx_mstate_global->__pyx_n_u_filename_encoding,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 369, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 412, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  4:
         values[3] = __Pyx_ArgRef_FASTCALL(__pyx_args, 3);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[3])) __PYX_ERR(0, 369, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[3])) __PYX_ERR(0, 412, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  3:
         values[2] = __Pyx_ArgRef_FASTCALL(__pyx_args, 2);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 369, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 412, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  2:
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 369, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 412, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 369, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 412, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "getattr", 0) < (0)) __PYX_ERR(0, 369, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "getattr", 0) < (0)) __PYX_ERR(0, 412, __pyx_L3_error)
       if (!values[3]) values[3] = __Pyx_NewRef(((PyObject *)Py_None));
       for (Py_ssize_t i = __pyx_nargs; i < 3; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("getattr", 0, 3, 4, i); __PYX_ERR(0, 369, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("getattr", 0, 3, 4, i); __PYX_ERR(0, 412, __pyx_L3_error) }
       }
     } else {
       switch (__pyx_nargs) {
         case  4:
         values[3] = __Pyx_ArgRef_FASTCALL(__pyx_args, 3);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[3])) __PYX_ERR(0, 369, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[3])) __PYX_ERR(0, 412, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  3:
         values[2] = __Pyx_ArgRef_FASTCALL(__pyx_args, 2);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 369, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 412, __pyx_L3_error)
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 369, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 412, __pyx_L3_error)
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 369, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 412, __pyx_L3_error)
         break;
         default: goto __pyx_L5_argtuple_error;
       }
@@ -9602,7 +10338,7 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("getattr", 0, 3, 4, __pyx_nargs); __PYX_ERR(0, 369, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("getattr", 0, 3, 4, __pyx_nargs); __PYX_ERR(0, 412, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -9613,7 +10349,7 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   __Pyx_RefNannyFinishContext();
   return NULL;
   __pyx_L4_argument_unpacking_done:;
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 369, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 412, __pyx_L1_error)
   __pyx_r = __pyx_pf_8littlefs_3lfs_22getattr(__pyx_self, __pyx_v_fs, __pyx_v_path, __pyx_v_typ, __pyx_v_filename_encoding);
 
   /* function exit code */
@@ -9654,21 +10390,21 @@ static PyObject *__pyx_pf_8littlefs_3lfs_22getattr(CYTHON_UNUSED PyObject *__pyx
   __Pyx_RefNannySetupContext("getattr", 0);
   __Pyx_INCREF(__pyx_v_filename_encoding);
 
-  /* "littlefs/lfs.pyx":370
+  /* "littlefs/lfs.pyx":413
  * # which the limited API (abi3) only has from Python 3.11, and they reject empty or non-contiguous data.
  * def getattr(LFSFilesystem fs, path, typ, filename_encoding=None):
  *     filename_encoding = filename_encoding or FILENAME_ENCODING             # <<<<<<<<<<<<<<
  *     buf = bytearray(LFS_ATTR_MAX)
  *     cdef unsigned char * p = buf
 */
-  __pyx_t_2 = __Pyx_PyObject_IsTrue(__pyx_v_filename_encoding); if (unlikely((__pyx_t_2 < 0))) __PYX_ERR(0, 370, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyObject_IsTrue(__pyx_v_filename_encoding); if (unlikely((__pyx_t_2 < 0))) __PYX_ERR(0, 413, __pyx_L1_error)
   if (!__pyx_t_2) {
   } else {
     __Pyx_INCREF(__pyx_v_filename_encoding);
     __pyx_t_1 = __pyx_v_filename_encoding;
     goto __pyx_L3_bool_binop_done;
   }
-  __Pyx_GetModuleGlobalName(__pyx_t_3, __pyx_mstate_global->__pyx_n_u_FILENAME_ENCODING); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 370, __pyx_L1_error)
+  __Pyx_GetModuleGlobalName(__pyx_t_3, __pyx_mstate_global->__pyx_n_u_FILENAME_ENCODING); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 413, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_3);
   __Pyx_INCREF(__pyx_t_3);
   __pyx_t_1 = __pyx_t_3;
@@ -9677,7 +10413,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_22getattr(CYTHON_UNUSED PyObject *__pyx
   __Pyx_DECREF_SET(__pyx_v_filename_encoding, __pyx_t_1);
   __pyx_t_1 = 0;
 
-  /* "littlefs/lfs.pyx":371
+  /* "littlefs/lfs.pyx":414
  * def getattr(LFSFilesystem fs, path, typ, filename_encoding=None):
  *     filename_encoding = filename_encoding or FILENAME_ENCODING
  *     buf = bytearray(LFS_ATTR_MAX)             # <<<<<<<<<<<<<<
@@ -9685,7 +10421,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_22getattr(CYTHON_UNUSED PyObject *__pyx
  *     attr_size = _raise_on_error(lfs_getattr(&fs._impl, path.encode(filename_encoding), typ, p, LFS_ATTR_MAX))
 */
   __pyx_t_3 = NULL;
-  __pyx_t_4 = __Pyx_PyLong_From_int(LFS_ATTR_MAX); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 371, __pyx_L1_error)
+  __pyx_t_4 = __Pyx_PyLong_From_int(LFS_ATTR_MAX); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 414, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_4);
   __pyx_t_5 = 1;
   {
@@ -9693,23 +10429,23 @@ static PyObject *__pyx_pf_8littlefs_3lfs_22getattr(CYTHON_UNUSED PyObject *__pyx
     __pyx_t_1 = __Pyx_PyObject_FastCall((PyObject*)(&PyByteArray_Type), __pyx_callargs+__pyx_t_5, (2-__pyx_t_5) | (__pyx_t_5*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
     __Pyx_XDECREF(__pyx_t_3); __pyx_t_3 = 0;
     __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
-    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 371, __pyx_L1_error)
+    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 414, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_1);
   }
   __pyx_v_buf = ((PyObject*)__pyx_t_1);
   __pyx_t_1 = 0;
 
-  /* "littlefs/lfs.pyx":372
+  /* "littlefs/lfs.pyx":415
  *     filename_encoding = filename_encoding or FILENAME_ENCODING
  *     buf = bytearray(LFS_ATTR_MAX)
  *     cdef unsigned char * p = buf             # <<<<<<<<<<<<<<
  *     attr_size = _raise_on_error(lfs_getattr(&fs._impl, path.encode(filename_encoding), typ, p, LFS_ATTR_MAX))
  *     return bytes(buf[:attr_size])
 */
-  __pyx_t_6 = __Pyx_PyObject_AsWritableUString(__pyx_v_buf); if (unlikely((!__pyx_t_6) && PyErr_Occurred())) __PYX_ERR(0, 372, __pyx_L1_error)
+  __pyx_t_6 = __Pyx_PyObject_AsWritableUString(__pyx_v_buf); if (unlikely((!__pyx_t_6) && PyErr_Occurred())) __PYX_ERR(0, 415, __pyx_L1_error)
   __pyx_v_p = __pyx_t_6;
 
-  /* "littlefs/lfs.pyx":373
+  /* "littlefs/lfs.pyx":416
  *     buf = bytearray(LFS_ATTR_MAX)
  *     cdef unsigned char * p = buf
  *     attr_size = _raise_on_error(lfs_getattr(&fs._impl, path.encode(filename_encoding), typ, p, LFS_ATTR_MAX))             # <<<<<<<<<<<<<<
@@ -9723,18 +10459,18 @@ static PyObject *__pyx_pf_8littlefs_3lfs_22getattr(CYTHON_UNUSED PyObject *__pyx
     PyObject *__pyx_callargs[2] = {__pyx_t_4, __pyx_v_filename_encoding};
     __pyx_t_1 = __Pyx_PyObject_FastCallMethod((PyObject*)__pyx_mstate_global->__pyx_n_u_encode, __pyx_callargs+__pyx_t_5, (2-__pyx_t_5) | (1*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
     __Pyx_XDECREF(__pyx_t_4); __pyx_t_4 = 0;
-    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 373, __pyx_L1_error)
+    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 416, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_1);
   }
-  __pyx_t_7 = __Pyx_PyObject_AsString(__pyx_t_1); if (unlikely((!__pyx_t_7) && PyErr_Occurred())) __PYX_ERR(0, 373, __pyx_L1_error)
-  __pyx_t_8 = __Pyx_PyLong_As_uint8_t(__pyx_v_typ); if (unlikely((__pyx_t_8 == ((uint8_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 373, __pyx_L1_error)
-  __pyx_t_9 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_getattr((&__pyx_v_fs->_impl), __pyx_t_7, __pyx_t_8, __pyx_v_p, LFS_ATTR_MAX)); if (unlikely(__pyx_t_9 == ((int)-1))) __PYX_ERR(0, 373, __pyx_L1_error)
+  __pyx_t_7 = __Pyx_PyObject_AsString(__pyx_t_1); if (unlikely((!__pyx_t_7) && PyErr_Occurred())) __PYX_ERR(0, 416, __pyx_L1_error)
+  __pyx_t_8 = __Pyx_PyLong_As_uint8_t(__pyx_v_typ); if (unlikely((__pyx_t_8 == ((uint8_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 416, __pyx_L1_error)
+  __pyx_t_9 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_getattr((&__pyx_v_fs->_impl), __pyx_t_7, __pyx_t_8, __pyx_v_p, LFS_ATTR_MAX)); if (unlikely(__pyx_t_9 == ((int)-1))) __PYX_ERR(0, 416, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_1); __pyx_t_1 = 0;
 
 
   __pyx_v_attr_size = __pyx_t_9;
 
-  /* "littlefs/lfs.pyx":374
+  /* "littlefs/lfs.pyx":417
  *     cdef unsigned char * p = buf
  *     attr_size = _raise_on_error(lfs_getattr(&fs._impl, path.encode(filename_encoding), typ, p, LFS_ATTR_MAX))
  *     return bytes(buf[:attr_size])             # <<<<<<<<<<<<<<
@@ -9742,7 +10478,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_22getattr(CYTHON_UNUSED PyObject *__pyx
  * 
 */
   __pyx_t_4 = NULL;
-  __pyx_t_3 = PySequence_GetSlice(__pyx_v_buf, 0, __pyx_v_attr_size); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 374, __pyx_L1_error)
+  __pyx_t_3 = PySequence_GetSlice(__pyx_v_buf, 0, __pyx_v_attr_size); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 417, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_3);
   __pyx_t_5 = 1;
   {
@@ -9750,7 +10486,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_22getattr(CYTHON_UNUSED PyObject *__pyx
     __pyx_t_1 = __Pyx_PyObject_FastCall((PyObject*)(&PyBytes_Type), __pyx_callargs+__pyx_t_5, (2-__pyx_t_5) | (__pyx_t_5*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
     __Pyx_XDECREF(__pyx_t_4); __pyx_t_4 = 0;
     __Pyx_DECREF(__pyx_t_3); __pyx_t_3 = 0;
-    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 374, __pyx_L1_error)
+    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 417, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_1);
   }
   {
@@ -9764,7 +10500,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_22getattr(CYTHON_UNUSED PyObject *__pyx
   __pyx_t_1 = 0;
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":369
+  /* "littlefs/lfs.pyx":412
  * # getattr/setattr take plain pointers rather than typed memoryviews: typed memoryviews need Py_buffer,
  * # which the limited API (abi3) only has from Python 3.11, and they reject empty or non-contiguous data.
  * def getattr(LFSFilesystem fs, path, typ, filename_encoding=None):             # <<<<<<<<<<<<<<
@@ -9789,7 +10525,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_22getattr(CYTHON_UNUSED PyObject *__pyx
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":377
+/* "littlefs/lfs.pyx":420
  * 
  * 
  * def setattr(LFSFilesystem fs, path, typ, data, filename_encoding=None):             # <<<<<<<<<<<<<<
@@ -9841,53 +10577,53 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_fs,&__pyx_mstate_global->__pyx_n_u_path,&__pyx_mstate_global->__pyx_n_u_typ,&__pyx_mstate_global->__pyx_n_u_data,&__pyx_mstate_global->__pyx_n_u_filename_encoding,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 377, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 420, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  5:
         values[4] = __Pyx_ArgRef_FASTCALL(__pyx_args, 4);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[4])) __PYX_ERR(0, 377, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[4])) __PYX_ERR(0, 420, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  4:
         values[3] = __Pyx_ArgRef_FASTCALL(__pyx_args, 3);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[3])) __PYX_ERR(0, 377, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[3])) __PYX_ERR(0, 420, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  3:
         values[2] = __Pyx_ArgRef_FASTCALL(__pyx_args, 2);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 377, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 420, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  2:
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 377, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 420, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 377, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 420, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "setattr", 0) < (0)) __PYX_ERR(0, 377, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "setattr", 0) < (0)) __PYX_ERR(0, 420, __pyx_L3_error)
       if (!values[4]) values[4] = __Pyx_NewRef(((PyObject *)Py_None));
       for (Py_ssize_t i = __pyx_nargs; i < 4; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("setattr", 0, 4, 5, i); __PYX_ERR(0, 377, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("setattr", 0, 4, 5, i); __PYX_ERR(0, 420, __pyx_L3_error) }
       }
     } else {
       switch (__pyx_nargs) {
         case  5:
         values[4] = __Pyx_ArgRef_FASTCALL(__pyx_args, 4);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[4])) __PYX_ERR(0, 377, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[4])) __PYX_ERR(0, 420, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  4:
         values[3] = __Pyx_ArgRef_FASTCALL(__pyx_args, 3);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[3])) __PYX_ERR(0, 377, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[3])) __PYX_ERR(0, 420, __pyx_L3_error)
         values[2] = __Pyx_ArgRef_FASTCALL(__pyx_args, 2);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 377, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 420, __pyx_L3_error)
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 377, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 420, __pyx_L3_error)
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 377, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 420, __pyx_L3_error)
         break;
         default: goto __pyx_L5_argtuple_error;
       }
@@ -9901,7 +10637,7 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("setattr", 0, 4, 5, __pyx_nargs); __PYX_ERR(0, 377, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("setattr", 0, 4, 5, __pyx_nargs); __PYX_ERR(0, 420, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -9912,7 +10648,7 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   __Pyx_RefNannyFinishContext();
   return NULL;
   __pyx_L4_argument_unpacking_done:;
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 377, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 420, __pyx_L1_error)
   __pyx_r = __pyx_pf_8littlefs_3lfs_24setattr(__pyx_self, __pyx_v_fs, __pyx_v_path, __pyx_v_typ, __pyx_v_data, __pyx_v_filename_encoding);
 
   /* function exit code */
@@ -9956,21 +10692,21 @@ static PyObject *__pyx_pf_8littlefs_3lfs_24setattr(CYTHON_UNUSED PyObject *__pyx
   __Pyx_INCREF(__pyx_v_data);
   __Pyx_INCREF(__pyx_v_filename_encoding);
 
-  /* "littlefs/lfs.pyx":378
+  /* "littlefs/lfs.pyx":421
  * 
  * def setattr(LFSFilesystem fs, path, typ, data, filename_encoding=None):
  *     filename_encoding = filename_encoding or FILENAME_ENCODING             # <<<<<<<<<<<<<<
  *     if not isinstance(data, bytes):
  *         view = memoryview(data)
 */
-  __pyx_t_2 = __Pyx_PyObject_IsTrue(__pyx_v_filename_encoding); if (unlikely((__pyx_t_2 < 0))) __PYX_ERR(0, 378, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyObject_IsTrue(__pyx_v_filename_encoding); if (unlikely((__pyx_t_2 < 0))) __PYX_ERR(0, 421, __pyx_L1_error)
   if (!__pyx_t_2) {
   } else {
     __Pyx_INCREF(__pyx_v_filename_encoding);
     __pyx_t_1 = __pyx_v_filename_encoding;
     goto __pyx_L3_bool_binop_done;
   }
-  __Pyx_GetModuleGlobalName(__pyx_t_3, __pyx_mstate_global->__pyx_n_u_FILENAME_ENCODING); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 378, __pyx_L1_error)
+  __Pyx_GetModuleGlobalName(__pyx_t_3, __pyx_mstate_global->__pyx_n_u_FILENAME_ENCODING); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 421, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_3);
   __Pyx_INCREF(__pyx_t_3);
   __pyx_t_1 = __pyx_t_3;
@@ -9979,7 +10715,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_24setattr(CYTHON_UNUSED PyObject *__pyx
   __Pyx_DECREF_SET(__pyx_v_filename_encoding, __pyx_t_1);
   __pyx_t_1 = 0;
 
-  /* "littlefs/lfs.pyx":379
+  /* "littlefs/lfs.pyx":422
  * def setattr(LFSFilesystem fs, path, typ, data, filename_encoding=None):
  *     filename_encoding = filename_encoding or FILENAME_ENCODING
  *     if not isinstance(data, bytes):             # <<<<<<<<<<<<<<
@@ -9993,33 +10729,33 @@ static PyObject *__pyx_pf_8littlefs_3lfs_24setattr(CYTHON_UNUSED PyObject *__pyx
   if (__pyx_t_4) {
 
 
-    /* "littlefs/lfs.pyx":380
+    /* "littlefs/lfs.pyx":423
  *     filename_encoding = filename_encoding or FILENAME_ENCODING
  *     if not isinstance(data, bytes):
  *         view = memoryview(data)             # <<<<<<<<<<<<<<
  *         # Single-byte items only, as before: wider items would be stored in the host's byte order.
  *         if view.itemsize != 1:
 */
-    __pyx_t_1 = PyMemoryView_FromObject(__pyx_v_data); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 380, __pyx_L1_error)
+    __pyx_t_1 = PyMemoryView_FromObject(__pyx_v_data); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 423, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_1);
     __pyx_v_view = ((PyObject*)__pyx_t_1);
     __pyx_t_1 = 0;
 
-    /* "littlefs/lfs.pyx":382
+    /* "littlefs/lfs.pyx":425
  *         view = memoryview(data)
  *         # Single-byte items only, as before: wider items would be stored in the host's byte order.
  *         if view.itemsize != 1:             # <<<<<<<<<<<<<<
  *             raise ValueError("attribute data must have 1-byte items, got itemsize %d" % view.itemsize)
  *         data = view.tobytes()
 */
-    __pyx_t_5 = __Pyx_PyMemoryView_Get_itemsize(__pyx_v_view); if (unlikely(__pyx_t_5 == ((Py_ssize_t)-1) && PyErr_Occurred())) __PYX_ERR(0, 382, __pyx_L1_error)
+    __pyx_t_5 = __Pyx_PyMemoryView_Get_itemsize(__pyx_v_view); if (unlikely(__pyx_t_5 == ((Py_ssize_t)-1) && PyErr_Occurred())) __PYX_ERR(0, 425, __pyx_L1_error)
     __pyx_t_4 = (__pyx_t_5 != 1);
 
 
     if (unlikely(__pyx_t_4)) {
 
 
-      /* "littlefs/lfs.pyx":383
+      /* "littlefs/lfs.pyx":426
  *         # Single-byte items only, as before: wider items would be stored in the host's byte order.
  *         if view.itemsize != 1:
  *             raise ValueError("attribute data must have 1-byte items, got itemsize %d" % view.itemsize)             # <<<<<<<<<<<<<<
@@ -10027,11 +10763,11 @@ static PyObject *__pyx_pf_8littlefs_3lfs_24setattr(CYTHON_UNUSED PyObject *__pyx
  *     cdef const unsigned char * p = data
 */
       __pyx_t_3 = NULL;
-      __pyx_t_5 = __Pyx_PyMemoryView_Get_itemsize(__pyx_v_view); if (unlikely(__pyx_t_5 == ((Py_ssize_t)-1) && PyErr_Occurred())) __PYX_ERR(0, 383, __pyx_L1_error)
-      __pyx_t_6 = PyLong_FromSsize_t(__pyx_t_5); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 383, __pyx_L1_error)
+      __pyx_t_5 = __Pyx_PyMemoryView_Get_itemsize(__pyx_v_view); if (unlikely(__pyx_t_5 == ((Py_ssize_t)-1) && PyErr_Occurred())) __PYX_ERR(0, 426, __pyx_L1_error)
+      __pyx_t_6 = PyLong_FromSsize_t(__pyx_t_5); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 426, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_6);
 
-      __pyx_t_7 = PyUnicode_Format(__pyx_mstate_global->__pyx_kp_u_attribute_data_must_have_1_byte, __pyx_t_6); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 383, __pyx_L1_error)
+      __pyx_t_7 = PyUnicode_Format(__pyx_mstate_global->__pyx_kp_u_attribute_data_must_have_1_byte, __pyx_t_6); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 426, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_7);
       __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
       __pyx_t_8 = 1;
@@ -10040,14 +10776,14 @@ static PyObject *__pyx_pf_8littlefs_3lfs_24setattr(CYTHON_UNUSED PyObject *__pyx
         __pyx_t_1 = __Pyx_PyObject_FastCall((PyObject*)(((PyTypeObject*)PyExc_ValueError)), __pyx_callargs+__pyx_t_8, (2-__pyx_t_8) | (__pyx_t_8*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
         __Pyx_XDECREF(__pyx_t_3); __pyx_t_3 = 0;
         __Pyx_DECREF(__pyx_t_7); __pyx_t_7 = 0;
-        if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 383, __pyx_L1_error)
+        if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 426, __pyx_L1_error)
         __Pyx_GOTREF(__pyx_t_1);
       }
       __Pyx_Raise(__pyx_t_1, 0, 0, 0);
       __Pyx_DECREF(__pyx_t_1); __pyx_t_1 = 0;
-      __PYX_ERR(0, 383, __pyx_L1_error)
+      __PYX_ERR(0, 426, __pyx_L1_error)
 
-      /* "littlefs/lfs.pyx":382
+      /* "littlefs/lfs.pyx":425
  *         view = memoryview(data)
  *         # Single-byte items only, as before: wider items would be stored in the host's byte order.
  *         if view.itemsize != 1:             # <<<<<<<<<<<<<<
@@ -10056,20 +10792,20 @@ static PyObject *__pyx_pf_8littlefs_3lfs_24setattr(CYTHON_UNUSED PyObject *__pyx
 */
     }
 
-    /* "littlefs/lfs.pyx":384
+    /* "littlefs/lfs.pyx":427
  *         if view.itemsize != 1:
  *             raise ValueError("attribute data must have 1-byte items, got itemsize %d" % view.itemsize)
  *         data = view.tobytes()             # <<<<<<<<<<<<<<
  *     cdef const unsigned char * p = data
  *     _raise_on_error(lfs_setattr(&fs._impl, path.encode(filename_encoding), typ, p, len(data)))
 */
-    __pyx_t_1 = __Pyx_CallUnboundCMethod0(&__pyx_mstate_global->__pyx_umethod_PyMemoryView_Type__tobytes, __pyx_v_view); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 384, __pyx_L1_error)
+    __pyx_t_1 = __Pyx_CallUnboundCMethod0(&__pyx_mstate_global->__pyx_umethod_PyMemoryView_Type__tobytes, __pyx_v_view); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 427, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_1);
-    if (!(likely(PyBytes_CheckExact(__pyx_t_1)) || __Pyx_RaiseUnexpectedTypeError("bytes", __pyx_t_1))) __PYX_ERR(0, 384, __pyx_L1_error)
+    if (!(likely(PyBytes_CheckExact(__pyx_t_1)) || __Pyx_RaiseUnexpectedTypeError("bytes", __pyx_t_1))) __PYX_ERR(0, 427, __pyx_L1_error)
     __Pyx_DECREF_SET(__pyx_v_data, __pyx_t_1);
     __pyx_t_1 = 0;
 
-    /* "littlefs/lfs.pyx":379
+    /* "littlefs/lfs.pyx":422
  * def setattr(LFSFilesystem fs, path, typ, data, filename_encoding=None):
  *     filename_encoding = filename_encoding or FILENAME_ENCODING
  *     if not isinstance(data, bytes):             # <<<<<<<<<<<<<<
@@ -10078,17 +10814,17 @@ static PyObject *__pyx_pf_8littlefs_3lfs_24setattr(CYTHON_UNUSED PyObject *__pyx
 */
   }
 
-  /* "littlefs/lfs.pyx":385
+  /* "littlefs/lfs.pyx":428
  *             raise ValueError("attribute data must have 1-byte items, got itemsize %d" % view.itemsize)
  *         data = view.tobytes()
  *     cdef const unsigned char * p = data             # <<<<<<<<<<<<<<
  *     _raise_on_error(lfs_setattr(&fs._impl, path.encode(filename_encoding), typ, p, len(data)))
  * 
 */
-  __pyx_t_9 = __Pyx_PyObject_AsUString(__pyx_v_data); if (unlikely((!__pyx_t_9) && PyErr_Occurred())) __PYX_ERR(0, 385, __pyx_L1_error)
+  __pyx_t_9 = __Pyx_PyObject_AsUString(__pyx_v_data); if (unlikely((!__pyx_t_9) && PyErr_Occurred())) __PYX_ERR(0, 428, __pyx_L1_error)
   __pyx_v_p = __pyx_t_9;
 
-  /* "littlefs/lfs.pyx":386
+  /* "littlefs/lfs.pyx":429
  *         data = view.tobytes()
  *     cdef const unsigned char * p = data
  *     _raise_on_error(lfs_setattr(&fs._impl, path.encode(filename_encoding), typ, p, len(data)))             # <<<<<<<<<<<<<<
@@ -10102,20 +10838,20 @@ static PyObject *__pyx_pf_8littlefs_3lfs_24setattr(CYTHON_UNUSED PyObject *__pyx
     PyObject *__pyx_callargs[2] = {__pyx_t_7, __pyx_v_filename_encoding};
     __pyx_t_1 = __Pyx_PyObject_FastCallMethod((PyObject*)__pyx_mstate_global->__pyx_n_u_encode, __pyx_callargs+__pyx_t_8, (2-__pyx_t_8) | (1*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
     __Pyx_XDECREF(__pyx_t_7); __pyx_t_7 = 0;
-    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 386, __pyx_L1_error)
+    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 429, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_1);
   }
-  __pyx_t_10 = __Pyx_PyObject_AsString(__pyx_t_1); if (unlikely((!__pyx_t_10) && PyErr_Occurred())) __PYX_ERR(0, 386, __pyx_L1_error)
-  __pyx_t_11 = __Pyx_PyLong_As_uint8_t(__pyx_v_typ); if (unlikely((__pyx_t_11 == ((uint8_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 386, __pyx_L1_error)
-  __pyx_t_5 = PyObject_Length(__pyx_v_data); if (unlikely(__pyx_t_5 == ((Py_ssize_t)-1))) __PYX_ERR(0, 386, __pyx_L1_error)
-  __pyx_t_12 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_setattr((&__pyx_v_fs->_impl), __pyx_t_10, __pyx_t_11, __pyx_v_p, __pyx_t_5)); if (unlikely(__pyx_t_12 == ((int)-1))) __PYX_ERR(0, 386, __pyx_L1_error)
+  __pyx_t_10 = __Pyx_PyObject_AsString(__pyx_t_1); if (unlikely((!__pyx_t_10) && PyErr_Occurred())) __PYX_ERR(0, 429, __pyx_L1_error)
+  __pyx_t_11 = __Pyx_PyLong_As_uint8_t(__pyx_v_typ); if (unlikely((__pyx_t_11 == ((uint8_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 429, __pyx_L1_error)
+  __pyx_t_5 = PyObject_Length(__pyx_v_data); if (unlikely(__pyx_t_5 == ((Py_ssize_t)-1))) __PYX_ERR(0, 429, __pyx_L1_error)
+  __pyx_t_12 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_setattr((&__pyx_v_fs->_impl), __pyx_t_10, __pyx_t_11, __pyx_v_p, __pyx_t_5)); if (unlikely(__pyx_t_12 == ((int)-1))) __PYX_ERR(0, 429, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_1); __pyx_t_1 = 0;
 
 
 
 
 
-  /* "littlefs/lfs.pyx":377
+  /* "littlefs/lfs.pyx":420
  * 
  * 
  * def setattr(LFSFilesystem fs, path, typ, data, filename_encoding=None):             # <<<<<<<<<<<<<<
@@ -10143,7 +10879,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_24setattr(CYTHON_UNUSED PyObject *__pyx
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":389
+/* "littlefs/lfs.pyx":432
  * 
  * 
  * def removeattr(LFSFilesystem fs, path, typ, filename_encoding=None):             # <<<<<<<<<<<<<<
@@ -10194,47 +10930,47 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_fs,&__pyx_mstate_global->__pyx_n_u_path,&__pyx_mstate_global->__pyx_n_u_typ,&__pyx_mstate_global->__pyx_n_u_filename_encoding,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 389, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 432, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  4:
         values[3] = __Pyx_ArgRef_FASTCALL(__pyx_args, 3);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[3])) __PYX_ERR(0, 389, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[3])) __PYX_ERR(0, 432, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  3:
         values[2] = __Pyx_ArgRef_FASTCALL(__pyx_args, 2);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 389, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 432, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  2:
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 389, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 432, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 389, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 432, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "removeattr", 0) < (0)) __PYX_ERR(0, 389, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "removeattr", 0) < (0)) __PYX_ERR(0, 432, __pyx_L3_error)
       if (!values[3]) values[3] = __Pyx_NewRef(((PyObject *)Py_None));
       for (Py_ssize_t i = __pyx_nargs; i < 3; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("removeattr", 0, 3, 4, i); __PYX_ERR(0, 389, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("removeattr", 0, 3, 4, i); __PYX_ERR(0, 432, __pyx_L3_error) }
       }
     } else {
       switch (__pyx_nargs) {
         case  4:
         values[3] = __Pyx_ArgRef_FASTCALL(__pyx_args, 3);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[3])) __PYX_ERR(0, 389, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[3])) __PYX_ERR(0, 432, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  3:
         values[2] = __Pyx_ArgRef_FASTCALL(__pyx_args, 2);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 389, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 432, __pyx_L3_error)
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 389, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 432, __pyx_L3_error)
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 389, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 432, __pyx_L3_error)
         break;
         default: goto __pyx_L5_argtuple_error;
       }
@@ -10247,7 +10983,7 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("removeattr", 0, 3, 4, __pyx_nargs); __PYX_ERR(0, 389, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("removeattr", 0, 3, 4, __pyx_nargs); __PYX_ERR(0, 432, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -10258,7 +10994,7 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   __Pyx_RefNannyFinishContext();
   return NULL;
   __pyx_L4_argument_unpacking_done:;
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 389, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 432, __pyx_L1_error)
   __pyx_r = __pyx_pf_8littlefs_3lfs_26removeattr(__pyx_self, __pyx_v_fs, __pyx_v_path, __pyx_v_typ, __pyx_v_filename_encoding);
 
   /* function exit code */
@@ -10294,21 +11030,21 @@ static PyObject *__pyx_pf_8littlefs_3lfs_26removeattr(CYTHON_UNUSED PyObject *__
   __Pyx_RefNannySetupContext("removeattr", 0);
   __Pyx_INCREF(__pyx_v_filename_encoding);
 
-  /* "littlefs/lfs.pyx":390
+  /* "littlefs/lfs.pyx":433
  * 
  * def removeattr(LFSFilesystem fs, path, typ, filename_encoding=None):
  *     filename_encoding = filename_encoding or FILENAME_ENCODING             # <<<<<<<<<<<<<<
  *     _raise_on_error(lfs_removeattr(&fs._impl, path.encode(filename_encoding), typ))
  * 
 */
-  __pyx_t_2 = __Pyx_PyObject_IsTrue(__pyx_v_filename_encoding); if (unlikely((__pyx_t_2 < 0))) __PYX_ERR(0, 390, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyObject_IsTrue(__pyx_v_filename_encoding); if (unlikely((__pyx_t_2 < 0))) __PYX_ERR(0, 433, __pyx_L1_error)
   if (!__pyx_t_2) {
   } else {
     __Pyx_INCREF(__pyx_v_filename_encoding);
     __pyx_t_1 = __pyx_v_filename_encoding;
     goto __pyx_L3_bool_binop_done;
   }
-  __Pyx_GetModuleGlobalName(__pyx_t_3, __pyx_mstate_global->__pyx_n_u_FILENAME_ENCODING); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 390, __pyx_L1_error)
+  __Pyx_GetModuleGlobalName(__pyx_t_3, __pyx_mstate_global->__pyx_n_u_FILENAME_ENCODING); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 433, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_3);
   __Pyx_INCREF(__pyx_t_3);
   __pyx_t_1 = __pyx_t_3;
@@ -10317,7 +11053,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_26removeattr(CYTHON_UNUSED PyObject *__
   __Pyx_DECREF_SET(__pyx_v_filename_encoding, __pyx_t_1);
   __pyx_t_1 = 0;
 
-  /* "littlefs/lfs.pyx":391
+  /* "littlefs/lfs.pyx":434
  * def removeattr(LFSFilesystem fs, path, typ, filename_encoding=None):
  *     filename_encoding = filename_encoding or FILENAME_ENCODING
  *     _raise_on_error(lfs_removeattr(&fs._impl, path.encode(filename_encoding), typ))             # <<<<<<<<<<<<<<
@@ -10331,18 +11067,18 @@ static PyObject *__pyx_pf_8littlefs_3lfs_26removeattr(CYTHON_UNUSED PyObject *__
     PyObject *__pyx_callargs[2] = {__pyx_t_3, __pyx_v_filename_encoding};
     __pyx_t_1 = __Pyx_PyObject_FastCallMethod((PyObject*)__pyx_mstate_global->__pyx_n_u_encode, __pyx_callargs+__pyx_t_4, (2-__pyx_t_4) | (1*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
     __Pyx_XDECREF(__pyx_t_3); __pyx_t_3 = 0;
-    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 391, __pyx_L1_error)
+    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 434, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_1);
   }
-  __pyx_t_5 = __Pyx_PyObject_AsString(__pyx_t_1); if (unlikely((!__pyx_t_5) && PyErr_Occurred())) __PYX_ERR(0, 391, __pyx_L1_error)
-  __pyx_t_6 = __Pyx_PyLong_As_uint8_t(__pyx_v_typ); if (unlikely((__pyx_t_6 == ((uint8_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 391, __pyx_L1_error)
-  __pyx_t_7 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_removeattr((&__pyx_v_fs->_impl), __pyx_t_5, __pyx_t_6)); if (unlikely(__pyx_t_7 == ((int)-1))) __PYX_ERR(0, 391, __pyx_L1_error)
+  __pyx_t_5 = __Pyx_PyObject_AsString(__pyx_t_1); if (unlikely((!__pyx_t_5) && PyErr_Occurred())) __PYX_ERR(0, 434, __pyx_L1_error)
+  __pyx_t_6 = __Pyx_PyLong_As_uint8_t(__pyx_v_typ); if (unlikely((__pyx_t_6 == ((uint8_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 434, __pyx_L1_error)
+  __pyx_t_7 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_removeattr((&__pyx_v_fs->_impl), __pyx_t_5, __pyx_t_6)); if (unlikely(__pyx_t_7 == ((int)-1))) __PYX_ERR(0, 434, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_1); __pyx_t_1 = 0;
 
 
 
 
-  /* "littlefs/lfs.pyx":389
+  /* "littlefs/lfs.pyx":432
  * 
  * 
  * def removeattr(LFSFilesystem fs, path, typ, filename_encoding=None):             # <<<<<<<<<<<<<<
@@ -10365,7 +11101,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_26removeattr(CYTHON_UNUSED PyObject *__
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":394
+/* "littlefs/lfs.pyx":437
  * 
  * 
  * def file_open(LFSFilesystem fs, path, flags, filename_encoding=None):             # <<<<<<<<<<<<<<
@@ -10416,47 +11152,47 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_fs,&__pyx_mstate_global->__pyx_n_u_path,&__pyx_mstate_global->__pyx_n_u_flags,&__pyx_mstate_global->__pyx_n_u_filename_encoding,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 394, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 437, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  4:
         values[3] = __Pyx_ArgRef_FASTCALL(__pyx_args, 3);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[3])) __PYX_ERR(0, 394, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[3])) __PYX_ERR(0, 437, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  3:
         values[2] = __Pyx_ArgRef_FASTCALL(__pyx_args, 2);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 394, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 437, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  2:
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 394, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 437, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 394, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 437, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "file_open", 0) < (0)) __PYX_ERR(0, 394, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "file_open", 0) < (0)) __PYX_ERR(0, 437, __pyx_L3_error)
       if (!values[3]) values[3] = __Pyx_NewRef(((PyObject *)Py_None));
       for (Py_ssize_t i = __pyx_nargs; i < 3; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("file_open", 0, 3, 4, i); __PYX_ERR(0, 394, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("file_open", 0, 3, 4, i); __PYX_ERR(0, 437, __pyx_L3_error) }
       }
     } else {
       switch (__pyx_nargs) {
         case  4:
         values[3] = __Pyx_ArgRef_FASTCALL(__pyx_args, 3);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[3])) __PYX_ERR(0, 394, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[3])) __PYX_ERR(0, 437, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  3:
         values[2] = __Pyx_ArgRef_FASTCALL(__pyx_args, 2);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 394, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 437, __pyx_L3_error)
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 394, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 437, __pyx_L3_error)
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 394, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 437, __pyx_L3_error)
         break;
         default: goto __pyx_L5_argtuple_error;
       }
@@ -10469,7 +11205,7 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("file_open", 0, 3, 4, __pyx_nargs); __PYX_ERR(0, 394, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("file_open", 0, 3, 4, __pyx_nargs); __PYX_ERR(0, 437, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -10480,7 +11216,7 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   __Pyx_RefNannyFinishContext();
   return NULL;
   __pyx_L4_argument_unpacking_done:;
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 394, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 437, __pyx_L1_error)
   __pyx_r = __pyx_pf_8littlefs_3lfs_28file_open(__pyx_self, __pyx_v_fs, __pyx_v_path, __pyx_v_flags, __pyx_v_filename_encoding);
 
   /* function exit code */
@@ -10501,7 +11237,7 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
 }
 static PyObject *__pyx_gb_8littlefs_3lfs_9file_open_2generator(__pyx_CoroutineObject *__pyx_generator, CYTHON_UNUSED PyThreadState *__pyx_tstate, PyObject *__pyx_sent_value); /* proto */
 
-/* "littlefs/lfs.pyx":422
+/* "littlefs/lfs.pyx":465
  *         exclusive_modes = (creating, reading, writing, appending)
  * 
  *         if sum(int(m) for m in exclusive_modes) > 1:             # <<<<<<<<<<<<<<
@@ -10521,7 +11257,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9file_open_genexpr(CYTHON_UNUSED PyObje
   if (unlikely(!__pyx_cur_scope)) {
     __pyx_cur_scope = ((struct __pyx_obj_8littlefs_3lfs___pyx_scope_struct__genexpr *)Py_None);
     __Pyx_INCREF(Py_None);
-    __PYX_ERR(0, 422, __pyx_L1_error)
+    __PYX_ERR(0, 465, __pyx_L1_error)
   } else {
     __Pyx_GOTREF((PyObject *)__pyx_cur_scope);
   }
@@ -10529,7 +11265,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_9file_open_genexpr(CYTHON_UNUSED PyObje
   __Pyx_INCREF(__pyx_cur_scope->__pyx_genexpr_arg_0);
   __Pyx_GIVEREF(__pyx_cur_scope->__pyx_genexpr_arg_0);
   {
-    __pyx_CoroutineObject *gen = __Pyx_Generator_New((__pyx_coroutine_body_t) __pyx_gb_8littlefs_3lfs_9file_open_2generator, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[0]), (PyObject *) __pyx_cur_scope, __pyx_mstate_global->__pyx_n_u_genexpr, __pyx_mstate_global->__pyx_n_u_file_open_locals_genexpr, __pyx_mstate_global->__pyx_n_u_littlefs_lfs); if (unlikely(!gen)) __PYX_ERR(0, 422, __pyx_L1_error)
+    __pyx_CoroutineObject *gen = __Pyx_Generator_New((__pyx_coroutine_body_t) __pyx_gb_8littlefs_3lfs_9file_open_2generator, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[0]), (PyObject *) __pyx_cur_scope, __pyx_mstate_global->__pyx_n_u_genexpr, __pyx_mstate_global->__pyx_n_u_file_open_locals_genexpr, __pyx_mstate_global->__pyx_n_u_littlefs_lfs); if (unlikely(!gen)) __PYX_ERR(0, 465, __pyx_L1_error)
     __Pyx_DECREF(__pyx_cur_scope);
     __Pyx_RefNannyFinishContext();
     return (PyObject *) gen;
@@ -10567,16 +11303,16 @@ static PyObject *__pyx_gb_8littlefs_3lfs_9file_open_2generator(__pyx_CoroutineOb
   __pyx_L3_first_run:;
   if (unlikely(__pyx_sent_value != Py_None)) {
     if (unlikely(__pyx_sent_value)) PyErr_SetString(PyExc_TypeError, "can't send non-None value to a just-started generator");
-    __PYX_ERR(0, 422, __pyx_L1_error)
+    __PYX_ERR(0, 465, __pyx_L1_error)
   }
-  if (unlikely(!__pyx_cur_scope->__pyx_genexpr_arg_0)) { __Pyx_RaiseUnboundLocalError(".0"); __PYX_ERR(0, 422, __pyx_L1_error) }
+  if (unlikely(!__pyx_cur_scope->__pyx_genexpr_arg_0)) { __Pyx_RaiseUnboundLocalError(".0"); __PYX_ERR(0, 465, __pyx_L1_error) }
   __pyx_t_1 = __pyx_cur_scope->__pyx_genexpr_arg_0; __Pyx_INCREF(__pyx_t_1);
   __pyx_t_2 = 0;
   for (;;) {
     {
       Py_ssize_t __pyx_temp = __Pyx_PyTuple_GET_SIZE(__pyx_t_1);
       #if !CYTHON_ASSUME_SAFE_SIZE
-      if (unlikely((__pyx_temp < 0))) __PYX_ERR(0, 422, __pyx_L1_error)
+      if (unlikely((__pyx_temp < 0))) __PYX_ERR(0, 465, __pyx_L1_error)
       #endif
       if (__pyx_t_2 >= __pyx_temp) break;
     }
@@ -10586,13 +11322,13 @@ static PyObject *__pyx_gb_8littlefs_3lfs_9file_open_2generator(__pyx_CoroutineOb
     __pyx_t_3 = __Pyx_PySequence_ITEM(__pyx_t_1, __pyx_t_2);
     #endif
     ++__pyx_t_2;
-    if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 422, __pyx_L1_error)
+    if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 465, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_3);
     __Pyx_XGOTREF(__pyx_cur_scope->__pyx_v_m);
     __Pyx_XDECREF_SET(__pyx_cur_scope->__pyx_v_m, __pyx_t_3);
     __Pyx_GIVEREF(__pyx_t_3);
     __pyx_t_3 = 0;
-    __pyx_t_3 = __Pyx_PyNumber_Int(__pyx_cur_scope->__pyx_v_m); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 422, __pyx_L1_error)
+    __pyx_t_3 = __Pyx_PyNumber_Int(__pyx_cur_scope->__pyx_v_m); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 465, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_3);
     __pyx_r = __pyx_t_3;
     __pyx_t_3 = 0;
@@ -10611,7 +11347,7 @@ static PyObject *__pyx_gb_8littlefs_3lfs_9file_open_2generator(__pyx_CoroutineOb
     __pyx_cur_scope->__pyx_t_0 = 0;
     __Pyx_XGOTREF(__pyx_t_1);
     __pyx_t_2 = __pyx_cur_scope->__pyx_t_1;
-    if (unlikely(!__pyx_sent_value)) __PYX_ERR(0, 422, __pyx_L1_error)
+    if (unlikely(!__pyx_sent_value)) __PYX_ERR(0, 465, __pyx_L1_error)
   }
   __Pyx_DECREF(__pyx_t_1); __pyx_t_1 = 0;
   CYTHON_MAYBE_UNUSED_VAR(__pyx_cur_scope);
@@ -10637,7 +11373,7 @@ static PyObject *__pyx_gb_8littlefs_3lfs_9file_open_2generator(__pyx_CoroutineOb
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":394
+/* "littlefs/lfs.pyx":437
  * 
  * 
  * def file_open(LFSFilesystem fs, path, flags, filename_encoding=None):             # <<<<<<<<<<<<<<
@@ -10679,7 +11415,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
   __Pyx_INCREF(__pyx_v_flags);
   __Pyx_INCREF(__pyx_v_filename_encoding);
 
-  /* "littlefs/lfs.pyx":395
+  /* "littlefs/lfs.pyx":438
  * 
  * def file_open(LFSFilesystem fs, path, flags, filename_encoding=None):
  *     if isinstance(flags, str):             # <<<<<<<<<<<<<<
@@ -10690,7 +11426,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
   if (__pyx_t_1) {
 
 
-    /* "littlefs/lfs.pyx":396
+    /* "littlefs/lfs.pyx":439
  * def file_open(LFSFilesystem fs, path, flags, filename_encoding=None):
  *     if isinstance(flags, str):
  *         creating = False             # <<<<<<<<<<<<<<
@@ -10699,7 +11435,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
 */
     __pyx_v_creating = 0;
 
-    /* "littlefs/lfs.pyx":397
+    /* "littlefs/lfs.pyx":440
  *     if isinstance(flags, str):
  *         creating = False
  *         reading = False             # <<<<<<<<<<<<<<
@@ -10708,7 +11444,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
 */
     __pyx_v_reading = 0;
 
-    /* "littlefs/lfs.pyx":398
+    /* "littlefs/lfs.pyx":441
  *         creating = False
  *         reading = False
  *         writing = False             # <<<<<<<<<<<<<<
@@ -10717,7 +11453,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
 */
     __pyx_v_writing = 0;
 
-    /* "littlefs/lfs.pyx":399
+    /* "littlefs/lfs.pyx":442
  *         reading = False
  *         writing = False
  *         appending = False             # <<<<<<<<<<<<<<
@@ -10726,7 +11462,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
 */
     __pyx_v_appending = 0;
 
-    /* "littlefs/lfs.pyx":400
+    /* "littlefs/lfs.pyx":443
  *         writing = False
  *         appending = False
  *         updating = False             # <<<<<<<<<<<<<<
@@ -10735,7 +11471,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
 */
     __pyx_v_updating = 0;
 
-    /* "littlefs/lfs.pyx":402
+    /* "littlefs/lfs.pyx":445
  *         updating = False
  * 
  *         for ch in flags:             # <<<<<<<<<<<<<<
@@ -10747,9 +11483,9 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
       __pyx_t_3 = 0;
       __pyx_t_4 = NULL;
     } else {
-      __pyx_t_3 = -1; __pyx_t_2 = PyObject_GetIter(__pyx_v_flags); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 402, __pyx_L1_error)
+      __pyx_t_3 = -1; __pyx_t_2 = PyObject_GetIter(__pyx_v_flags); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 445, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_2);
-      __pyx_t_4 = (CYTHON_COMPILING_IN_LIMITED_API) ? PyIter_Next : __Pyx_PyObject_GetIterNextFunc(__pyx_t_2); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 402, __pyx_L1_error)
+      __pyx_t_4 = (CYTHON_COMPILING_IN_LIMITED_API) ? PyIter_Next : __Pyx_PyObject_GetIterNextFunc(__pyx_t_2); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 445, __pyx_L1_error)
     }
     for (;;) {
       if (likely(!__pyx_t_4)) {
@@ -10757,7 +11493,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
           {
             Py_ssize_t __pyx_temp = __Pyx_PyList_GET_SIZE(__pyx_t_2);
             #if !CYTHON_ASSUME_SAFE_SIZE
-            if (unlikely((__pyx_temp < 0))) __PYX_ERR(0, 402, __pyx_L1_error)
+            if (unlikely((__pyx_temp < 0))) __PYX_ERR(0, 445, __pyx_L1_error)
             #endif
             if (__pyx_t_3 >= __pyx_temp) break;
           }
@@ -10767,7 +11503,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
           {
             Py_ssize_t __pyx_temp = __Pyx_PyTuple_GET_SIZE(__pyx_t_2);
             #if !CYTHON_ASSUME_SAFE_SIZE
-            if (unlikely((__pyx_temp < 0))) __PYX_ERR(0, 402, __pyx_L1_error)
+            if (unlikely((__pyx_temp < 0))) __PYX_ERR(0, 445, __pyx_L1_error)
             #endif
             if (__pyx_t_3 >= __pyx_temp) break;
           }
@@ -10778,13 +11514,13 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
           #endif
           ++__pyx_t_3;
         }
-        if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 402, __pyx_L1_error)
+        if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 445, __pyx_L1_error)
       } else {
         __pyx_t_5 = __pyx_t_4(__pyx_t_2);
         if (unlikely(!__pyx_t_5)) {
           PyObject* exc_type = PyErr_Occurred();
           if (exc_type) {
-            if (unlikely(!__Pyx_PyErr_GivenExceptionMatches(exc_type, PyExc_StopIteration))) __PYX_ERR(0, 402, __pyx_L1_error)
+            if (unlikely(!__Pyx_PyErr_GivenExceptionMatches(exc_type, PyExc_StopIteration))) __PYX_ERR(0, 445, __pyx_L1_error)
             PyErr_Clear();
           }
           break;
@@ -10794,18 +11530,18 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
       __Pyx_XDECREF_SET(__pyx_v_ch, __pyx_t_5);
       __pyx_t_5 = 0;
 
-      /* "littlefs/lfs.pyx":403
+      /* "littlefs/lfs.pyx":446
  * 
  *         for ch in flags:
  *             if ch == "x":             # <<<<<<<<<<<<<<
  *                 creating = True
  *             elif ch == "r":
 */
-      __pyx_t_1 = (__Pyx_PyObject_Equals_obj_ch120(__pyx_v_ch, __pyx_mstate_global->__pyx_n_u_x, Py_EQ)); if (unlikely((__pyx_t_1 < 0))) __PYX_ERR(0, 403, __pyx_L1_error)
+      __pyx_t_1 = (__Pyx_PyObject_Equals_obj_ch120(__pyx_v_ch, __pyx_mstate_global->__pyx_n_u_x, Py_EQ)); if (unlikely((__pyx_t_1 < 0))) __PYX_ERR(0, 446, __pyx_L1_error)
       if (__pyx_t_1) {
 
 
-        /* "littlefs/lfs.pyx":404
+        /* "littlefs/lfs.pyx":447
  *         for ch in flags:
  *             if ch == "x":
  *                 creating = True             # <<<<<<<<<<<<<<
@@ -10814,7 +11550,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
 */
         __pyx_v_creating = 1;
 
-        /* "littlefs/lfs.pyx":403
+        /* "littlefs/lfs.pyx":446
  * 
  *         for ch in flags:
  *             if ch == "x":             # <<<<<<<<<<<<<<
@@ -10824,18 +11560,18 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
         goto __pyx_L6;
       }
 
-      /* "littlefs/lfs.pyx":405
+      /* "littlefs/lfs.pyx":448
  *             if ch == "x":
  *                 creating = True
  *             elif ch == "r":             # <<<<<<<<<<<<<<
  *                 reading = True
  *             elif ch == "w":
 */
-      __pyx_t_1 = (__Pyx_PyObject_Equals_obj_ch114(__pyx_v_ch, __pyx_mstate_global->__pyx_n_u_r, Py_EQ)); if (unlikely((__pyx_t_1 < 0))) __PYX_ERR(0, 405, __pyx_L1_error)
+      __pyx_t_1 = (__Pyx_PyObject_Equals_obj_ch114(__pyx_v_ch, __pyx_mstate_global->__pyx_n_u_r, Py_EQ)); if (unlikely((__pyx_t_1 < 0))) __PYX_ERR(0, 448, __pyx_L1_error)
       if (__pyx_t_1) {
 
 
-        /* "littlefs/lfs.pyx":406
+        /* "littlefs/lfs.pyx":449
  *                 creating = True
  *             elif ch == "r":
  *                 reading = True             # <<<<<<<<<<<<<<
@@ -10844,7 +11580,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
 */
         __pyx_v_reading = 1;
 
-        /* "littlefs/lfs.pyx":405
+        /* "littlefs/lfs.pyx":448
  *             if ch == "x":
  *                 creating = True
  *             elif ch == "r":             # <<<<<<<<<<<<<<
@@ -10854,18 +11590,18 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
         goto __pyx_L6;
       }
 
-      /* "littlefs/lfs.pyx":407
+      /* "littlefs/lfs.pyx":450
  *             elif ch == "r":
  *                 reading = True
  *             elif ch == "w":             # <<<<<<<<<<<<<<
  *                 writing = True
  *             elif ch == "a":
 */
-      __pyx_t_1 = (__Pyx_PyObject_Equals_obj_ch119(__pyx_v_ch, __pyx_mstate_global->__pyx_n_u_w, Py_EQ)); if (unlikely((__pyx_t_1 < 0))) __PYX_ERR(0, 407, __pyx_L1_error)
+      __pyx_t_1 = (__Pyx_PyObject_Equals_obj_ch119(__pyx_v_ch, __pyx_mstate_global->__pyx_n_u_w, Py_EQ)); if (unlikely((__pyx_t_1 < 0))) __PYX_ERR(0, 450, __pyx_L1_error)
       if (__pyx_t_1) {
 
 
-        /* "littlefs/lfs.pyx":408
+        /* "littlefs/lfs.pyx":451
  *                 reading = True
  *             elif ch == "w":
  *                 writing = True             # <<<<<<<<<<<<<<
@@ -10874,7 +11610,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
 */
         __pyx_v_writing = 1;
 
-        /* "littlefs/lfs.pyx":407
+        /* "littlefs/lfs.pyx":450
  *             elif ch == "r":
  *                 reading = True
  *             elif ch == "w":             # <<<<<<<<<<<<<<
@@ -10884,18 +11620,18 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
         goto __pyx_L6;
       }
 
-      /* "littlefs/lfs.pyx":409
+      /* "littlefs/lfs.pyx":452
  *             elif ch == "w":
  *                 writing = True
  *             elif ch == "a":             # <<<<<<<<<<<<<<
  *                 appending = True
  *             elif ch == "+":
 */
-      __pyx_t_1 = (__Pyx_PyObject_Equals_obj_ch97(__pyx_v_ch, __pyx_mstate_global->__pyx_n_u_a, Py_EQ)); if (unlikely((__pyx_t_1 < 0))) __PYX_ERR(0, 409, __pyx_L1_error)
+      __pyx_t_1 = (__Pyx_PyObject_Equals_obj_ch97(__pyx_v_ch, __pyx_mstate_global->__pyx_n_u_a, Py_EQ)); if (unlikely((__pyx_t_1 < 0))) __PYX_ERR(0, 452, __pyx_L1_error)
       if (__pyx_t_1) {
 
 
-        /* "littlefs/lfs.pyx":410
+        /* "littlefs/lfs.pyx":453
  *                 writing = True
  *             elif ch == "a":
  *                 appending = True             # <<<<<<<<<<<<<<
@@ -10904,7 +11640,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
 */
         __pyx_v_appending = 1;
 
-        /* "littlefs/lfs.pyx":409
+        /* "littlefs/lfs.pyx":452
  *             elif ch == "w":
  *                 writing = True
  *             elif ch == "a":             # <<<<<<<<<<<<<<
@@ -10914,18 +11650,18 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
         goto __pyx_L6;
       }
 
-      /* "littlefs/lfs.pyx":411
+      /* "littlefs/lfs.pyx":454
  *             elif ch == "a":
  *                 appending = True
  *             elif ch == "+":             # <<<<<<<<<<<<<<
  *                 updating = True
  *             elif ch in ("t", "b"):
 */
-      __pyx_t_1 = (__Pyx_PyObject_Equals_obj_ch43(__pyx_v_ch, __pyx_mstate_global->__pyx_kp_u__5, Py_EQ)); if (unlikely((__pyx_t_1 < 0))) __PYX_ERR(0, 411, __pyx_L1_error)
+      __pyx_t_1 = (__Pyx_PyObject_Equals_obj_ch43(__pyx_v_ch, __pyx_mstate_global->__pyx_kp_u__5, Py_EQ)); if (unlikely((__pyx_t_1 < 0))) __PYX_ERR(0, 454, __pyx_L1_error)
       if (__pyx_t_1) {
 
 
-        /* "littlefs/lfs.pyx":412
+        /* "littlefs/lfs.pyx":455
  *                 appending = True
  *             elif ch == "+":
  *                 updating = True             # <<<<<<<<<<<<<<
@@ -10934,7 +11670,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
 */
         __pyx_v_updating = 1;
 
-        /* "littlefs/lfs.pyx":411
+        /* "littlefs/lfs.pyx":454
  *             elif ch == "a":
  *                 appending = True
  *             elif ch == "+":             # <<<<<<<<<<<<<<
@@ -10944,7 +11680,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
         goto __pyx_L6;
       }
 
-      /* "littlefs/lfs.pyx":413
+      /* "littlefs/lfs.pyx":456
  *             elif ch == "+":
  *                 updating = True
  *             elif ch in ("t", "b"):             # <<<<<<<<<<<<<<
@@ -10953,7 +11689,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
 */
       __Pyx_INCREF(__pyx_v_ch);
       __pyx_t_5 = __pyx_v_ch;
-      __pyx_t_6 = (__Pyx_PyObject_Equals_obj_ch116(__pyx_t_5, __pyx_mstate_global->__pyx_n_u_t, Py_EQ)); if (unlikely((__pyx_t_6 < 0))) __PYX_ERR(0, 413, __pyx_L1_error)
+      __pyx_t_6 = (__Pyx_PyObject_Equals_obj_ch116(__pyx_t_5, __pyx_mstate_global->__pyx_n_u_t, Py_EQ)); if (unlikely((__pyx_t_6 < 0))) __PYX_ERR(0, 456, __pyx_L1_error)
       if (!__pyx_t_6) {
 
       } else {
@@ -10962,7 +11698,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
 
         goto __pyx_L7_bool_binop_done;
       }
-      __pyx_t_6 = (__Pyx_PyObject_Equals_obj_ch98(__pyx_t_5, __pyx_mstate_global->__pyx_n_u_b, Py_EQ)); if (unlikely((__pyx_t_6 < 0))) __PYX_ERR(0, 413, __pyx_L1_error)
+      __pyx_t_6 = (__Pyx_PyObject_Equals_obj_ch98(__pyx_t_5, __pyx_mstate_global->__pyx_n_u_b, Py_EQ)); if (unlikely((__pyx_t_6 < 0))) __PYX_ERR(0, 456, __pyx_L1_error)
 
       __pyx_t_1 = __pyx_t_6;
 
@@ -10976,7 +11712,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
         goto __pyx_L6;
       }
 
-      /* "littlefs/lfs.pyx":418
+      /* "littlefs/lfs.pyx":461
  *                 pass
  *             else:
  *                 raise ValueError(f"invalid mode: '{flags}'")             # <<<<<<<<<<<<<<
@@ -10985,7 +11721,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
 */
       /*else*/ {
         __pyx_t_7 = NULL;
-        __pyx_t_8 = __Pyx_PyObject_FormatSimple(__pyx_v_flags, __pyx_mstate_global->__pyx_empty_unicode); if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 418, __pyx_L1_error)
+        __pyx_t_8 = __Pyx_PyObject_FormatSimple(__pyx_v_flags, __pyx_mstate_global->__pyx_empty_unicode); if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 461, __pyx_L1_error)
         __Pyx_GOTREF(__pyx_t_8);
         __pyx_t_9[0] = __pyx_mstate_global->__pyx_kp_u_invalid_mode;
         __pyx_t_9[1] = __pyx_t_8;
@@ -10999,7 +11735,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
         __pyx_t_11 |= __Pyx_PyUnicode_KIND_04(__pyx_t_9[1]);
         #endif
         __pyx_t_12 = __Pyx_PyUnicode_Join(__pyx_t_9, 3, __pyx_t_10, __pyx_t_11);
-        if (unlikely(!__pyx_t_12)) __PYX_ERR(0, 418, __pyx_L1_error)
+        if (unlikely(!__pyx_t_12)) __PYX_ERR(0, 461, __pyx_L1_error)
         __Pyx_GOTREF(__pyx_t_12);
         __Pyx_DECREF(__pyx_t_8); __pyx_t_8 = 0;
         __pyx_t_13 = 1;
@@ -11008,16 +11744,16 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
           __pyx_t_5 = __Pyx_PyObject_FastCall((PyObject*)(((PyTypeObject*)PyExc_ValueError)), __pyx_callargs+__pyx_t_13, (2-__pyx_t_13) | (__pyx_t_13*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
           __Pyx_XDECREF(__pyx_t_7); __pyx_t_7 = 0;
           __Pyx_DECREF(__pyx_t_12); __pyx_t_12 = 0;
-          if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 418, __pyx_L1_error)
+          if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 461, __pyx_L1_error)
           __Pyx_GOTREF(__pyx_t_5);
         }
         __Pyx_Raise(__pyx_t_5, 0, 0, 0);
         __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
-        __PYX_ERR(0, 418, __pyx_L1_error)
+        __PYX_ERR(0, 461, __pyx_L1_error)
       }
       __pyx_L6:;
 
-      /* "littlefs/lfs.pyx":402
+      /* "littlefs/lfs.pyx":445
  *         updating = False
  * 
  *         for ch in flags:             # <<<<<<<<<<<<<<
@@ -11027,31 +11763,31 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
     }
     __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-    /* "littlefs/lfs.pyx":420
+    /* "littlefs/lfs.pyx":463
  *                 raise ValueError(f"invalid mode: '{flags}'")
  * 
  *         exclusive_modes = (creating, reading, writing, appending)             # <<<<<<<<<<<<<<
  * 
  *         if sum(int(m) for m in exclusive_modes) > 1:
 */
-    __pyx_t_2 = __Pyx_PyBool_FromLong(__pyx_v_creating); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 420, __pyx_L1_error)
+    __pyx_t_2 = __Pyx_PyBool_FromLong(__pyx_v_creating); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 463, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_2);
-    __pyx_t_5 = __Pyx_PyBool_FromLong(__pyx_v_reading); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 420, __pyx_L1_error)
+    __pyx_t_5 = __Pyx_PyBool_FromLong(__pyx_v_reading); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 463, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_5);
-    __pyx_t_12 = __Pyx_PyBool_FromLong(__pyx_v_writing); if (unlikely(!__pyx_t_12)) __PYX_ERR(0, 420, __pyx_L1_error)
+    __pyx_t_12 = __Pyx_PyBool_FromLong(__pyx_v_writing); if (unlikely(!__pyx_t_12)) __PYX_ERR(0, 463, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_12);
-    __pyx_t_7 = __Pyx_PyBool_FromLong(__pyx_v_appending); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 420, __pyx_L1_error)
+    __pyx_t_7 = __Pyx_PyBool_FromLong(__pyx_v_appending); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 463, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_7);
-    __pyx_t_8 = PyTuple_New(4); if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 420, __pyx_L1_error)
+    __pyx_t_8 = PyTuple_New(4); if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 463, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_8);
     __Pyx_GIVEREF(__pyx_t_2);
-    if (__Pyx_PyTuple_SET_ITEM(__pyx_t_8, 0, __pyx_t_2) != (0)) __PYX_ERR(0, 420, __pyx_L1_error);
+    if (__Pyx_PyTuple_SET_ITEM(__pyx_t_8, 0, __pyx_t_2) != (0)) __PYX_ERR(0, 463, __pyx_L1_error);
     __Pyx_GIVEREF(__pyx_t_5);
-    if (__Pyx_PyTuple_SET_ITEM(__pyx_t_8, 1, __pyx_t_5) != (0)) __PYX_ERR(0, 420, __pyx_L1_error);
+    if (__Pyx_PyTuple_SET_ITEM(__pyx_t_8, 1, __pyx_t_5) != (0)) __PYX_ERR(0, 463, __pyx_L1_error);
     __Pyx_GIVEREF(__pyx_t_12);
-    if (__Pyx_PyTuple_SET_ITEM(__pyx_t_8, 2, __pyx_t_12) != (0)) __PYX_ERR(0, 420, __pyx_L1_error);
+    if (__Pyx_PyTuple_SET_ITEM(__pyx_t_8, 2, __pyx_t_12) != (0)) __PYX_ERR(0, 463, __pyx_L1_error);
     __Pyx_GIVEREF(__pyx_t_7);
-    if (__Pyx_PyTuple_SET_ITEM(__pyx_t_8, 3, __pyx_t_7) != (0)) __PYX_ERR(0, 420, __pyx_L1_error);
+    if (__Pyx_PyTuple_SET_ITEM(__pyx_t_8, 3, __pyx_t_7) != (0)) __PYX_ERR(0, 463, __pyx_L1_error);
     __pyx_t_2 = 0;
     __pyx_t_5 = 0;
     __pyx_t_12 = 0;
@@ -11059,7 +11795,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
     __pyx_v_exclusive_modes = ((PyObject*)__pyx_t_8);
     __pyx_t_8 = 0;
 
-    /* "littlefs/lfs.pyx":422
+    /* "littlefs/lfs.pyx":465
  *         exclusive_modes = (creating, reading, writing, appending)
  * 
  *         if sum(int(m) for m in exclusive_modes) > 1:             # <<<<<<<<<<<<<<
@@ -11067,7 +11803,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
  *                 "must have exactly one of create/read/write/append mode"
 */
     __pyx_t_7 = NULL;
-    __pyx_t_12 = __pyx_pf_8littlefs_3lfs_9file_open_genexpr(NULL, __pyx_v_exclusive_modes); if (unlikely(!__pyx_t_12)) __PYX_ERR(0, 422, __pyx_L1_error)
+    __pyx_t_12 = __pyx_pf_8littlefs_3lfs_9file_open_genexpr(NULL, __pyx_v_exclusive_modes); if (unlikely(!__pyx_t_12)) __PYX_ERR(0, 465, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_12);
     __pyx_t_13 = 1;
     {
@@ -11075,15 +11811,15 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
       __pyx_t_8 = __Pyx_PyObject_FastCall((PyObject*)__pyx_builtin_sum, __pyx_callargs+__pyx_t_13, (2-__pyx_t_13) | (__pyx_t_13*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
       __Pyx_XDECREF(__pyx_t_7); __pyx_t_7 = 0;
       __Pyx_DECREF(__pyx_t_12); __pyx_t_12 = 0;
-      if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 422, __pyx_L1_error)
+      if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 465, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_8);
     }
-    __pyx_t_6 = __Pyx_PyObject_CompareBoolGt_object_int(__pyx_t_8, __pyx_mstate_global->__pyx_int_1, Py_GT); if (unlikely((__pyx_t_6 < 0))) __PYX_ERR(0, 422, __pyx_L1_error)
+    __pyx_t_6 = __Pyx_PyObject_CompareBoolGt_object_int(__pyx_t_8, __pyx_mstate_global->__pyx_int_1, Py_GT); if (unlikely((__pyx_t_6 < 0))) __PYX_ERR(0, 465, __pyx_L1_error)
     __Pyx_DECREF(__pyx_t_8); __pyx_t_8 = 0;
     if (unlikely(__pyx_t_6)) {
 
 
-      /* "littlefs/lfs.pyx":423
+      /* "littlefs/lfs.pyx":466
  * 
  *         if sum(int(m) for m in exclusive_modes) > 1:
  *             raise ValueError(             # <<<<<<<<<<<<<<
@@ -11096,14 +11832,14 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
         PyObject *__pyx_callargs[2] = {__pyx_t_12, __pyx_mstate_global->__pyx_kp_u_must_have_exactly_one_of_create};
         __pyx_t_8 = __Pyx_PyObject_FastCall((PyObject*)(((PyTypeObject*)PyExc_ValueError)), __pyx_callargs+__pyx_t_13, (2-__pyx_t_13) | (__pyx_t_13*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
         __Pyx_XDECREF(__pyx_t_12); __pyx_t_12 = 0;
-        if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 423, __pyx_L1_error)
+        if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 466, __pyx_L1_error)
         __Pyx_GOTREF(__pyx_t_8);
       }
       __Pyx_Raise(__pyx_t_8, 0, 0, 0);
       __Pyx_DECREF(__pyx_t_8); __pyx_t_8 = 0;
-      __PYX_ERR(0, 423, __pyx_L1_error)
+      __PYX_ERR(0, 466, __pyx_L1_error)
 
-      /* "littlefs/lfs.pyx":422
+      /* "littlefs/lfs.pyx":465
  *         exclusive_modes = (creating, reading, writing, appending)
  * 
  *         if sum(int(m) for m in exclusive_modes) > 1:             # <<<<<<<<<<<<<<
@@ -11112,7 +11848,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
 */
     }
 
-    /* "littlefs/lfs.pyx":427
+    /* "littlefs/lfs.pyx":470
  *             )
  * 
  *         if creating:             # <<<<<<<<<<<<<<
@@ -11121,40 +11857,40 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
 */
     if (__pyx_v_creating) {
 
-      /* "littlefs/lfs.pyx":428
+      /* "littlefs/lfs.pyx":471
  * 
  *         if creating:
  *             flags = LFSFileFlag.creat | LFSFileFlag.excl | LFSFileFlag.wronly             # <<<<<<<<<<<<<<
  *         elif reading:
  *             flags = LFSFileFlag.rdonly
 */
-      __Pyx_GetModuleGlobalName(__pyx_t_8, __pyx_mstate_global->__pyx_n_u_LFSFileFlag); if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 428, __pyx_L1_error)
+      __Pyx_GetModuleGlobalName(__pyx_t_8, __pyx_mstate_global->__pyx_n_u_LFSFileFlag); if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 471, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_8);
-      __pyx_t_12 = __Pyx_PyObject_GetAttrStr(__pyx_t_8, __pyx_mstate_global->__pyx_n_u_creat); if (unlikely(!__pyx_t_12)) __PYX_ERR(0, 428, __pyx_L1_error)
+      __pyx_t_12 = __Pyx_PyObject_GetAttrStr(__pyx_t_8, __pyx_mstate_global->__pyx_n_u_creat); if (unlikely(!__pyx_t_12)) __PYX_ERR(0, 471, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_12);
       __Pyx_DECREF(__pyx_t_8); __pyx_t_8 = 0;
-      __Pyx_GetModuleGlobalName(__pyx_t_8, __pyx_mstate_global->__pyx_n_u_LFSFileFlag); if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 428, __pyx_L1_error)
+      __Pyx_GetModuleGlobalName(__pyx_t_8, __pyx_mstate_global->__pyx_n_u_LFSFileFlag); if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 471, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_8);
-      __pyx_t_7 = __Pyx_PyObject_GetAttrStr(__pyx_t_8, __pyx_mstate_global->__pyx_n_u_excl); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 428, __pyx_L1_error)
+      __pyx_t_7 = __Pyx_PyObject_GetAttrStr(__pyx_t_8, __pyx_mstate_global->__pyx_n_u_excl); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 471, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_7);
       __Pyx_DECREF(__pyx_t_8); __pyx_t_8 = 0;
-      __pyx_t_8 = __Pyx_PyNumber_Or_object_object(__pyx_t_12, __pyx_t_7); if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 428, __pyx_L1_error)
+      __pyx_t_8 = __Pyx_PyNumber_Or_object_object(__pyx_t_12, __pyx_t_7); if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 471, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_8);
       __Pyx_DECREF(__pyx_t_12); __pyx_t_12 = 0;
       __Pyx_DECREF(__pyx_t_7); __pyx_t_7 = 0;
-      __Pyx_GetModuleGlobalName(__pyx_t_7, __pyx_mstate_global->__pyx_n_u_LFSFileFlag); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 428, __pyx_L1_error)
+      __Pyx_GetModuleGlobalName(__pyx_t_7, __pyx_mstate_global->__pyx_n_u_LFSFileFlag); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 471, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_7);
-      __pyx_t_12 = __Pyx_PyObject_GetAttrStr(__pyx_t_7, __pyx_mstate_global->__pyx_n_u_wronly); if (unlikely(!__pyx_t_12)) __PYX_ERR(0, 428, __pyx_L1_error)
+      __pyx_t_12 = __Pyx_PyObject_GetAttrStr(__pyx_t_7, __pyx_mstate_global->__pyx_n_u_wronly); if (unlikely(!__pyx_t_12)) __PYX_ERR(0, 471, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_12);
       __Pyx_DECREF(__pyx_t_7); __pyx_t_7 = 0;
-      __pyx_t_7 = __Pyx_PyNumber_Or_object_object(__pyx_t_8, __pyx_t_12); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 428, __pyx_L1_error)
+      __pyx_t_7 = __Pyx_PyNumber_Or_object_object(__pyx_t_8, __pyx_t_12); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 471, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_7);
       __Pyx_DECREF(__pyx_t_8); __pyx_t_8 = 0;
       __Pyx_DECREF(__pyx_t_12); __pyx_t_12 = 0;
       __Pyx_DECREF_SET(__pyx_v_flags, __pyx_t_7);
       __pyx_t_7 = 0;
 
-      /* "littlefs/lfs.pyx":427
+      /* "littlefs/lfs.pyx":470
  *             )
  * 
  *         if creating:             # <<<<<<<<<<<<<<
@@ -11164,7 +11900,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
       goto __pyx_L11;
     }
 
-    /* "littlefs/lfs.pyx":429
+    /* "littlefs/lfs.pyx":472
  *         if creating:
  *             flags = LFSFileFlag.creat | LFSFileFlag.excl | LFSFileFlag.wronly
  *         elif reading:             # <<<<<<<<<<<<<<
@@ -11173,22 +11909,22 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
 */
     if (__pyx_v_reading) {
 
-      /* "littlefs/lfs.pyx":430
+      /* "littlefs/lfs.pyx":473
  *             flags = LFSFileFlag.creat | LFSFileFlag.excl | LFSFileFlag.wronly
  *         elif reading:
  *             flags = LFSFileFlag.rdonly             # <<<<<<<<<<<<<<
  *         elif writing:
  *             flags = LFSFileFlag.creat | LFSFileFlag.wronly | LFSFileFlag.trunc
 */
-      __Pyx_GetModuleGlobalName(__pyx_t_7, __pyx_mstate_global->__pyx_n_u_LFSFileFlag); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 430, __pyx_L1_error)
+      __Pyx_GetModuleGlobalName(__pyx_t_7, __pyx_mstate_global->__pyx_n_u_LFSFileFlag); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 473, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_7);
-      __pyx_t_12 = __Pyx_PyObject_GetAttrStr(__pyx_t_7, __pyx_mstate_global->__pyx_n_u_rdonly); if (unlikely(!__pyx_t_12)) __PYX_ERR(0, 430, __pyx_L1_error)
+      __pyx_t_12 = __Pyx_PyObject_GetAttrStr(__pyx_t_7, __pyx_mstate_global->__pyx_n_u_rdonly); if (unlikely(!__pyx_t_12)) __PYX_ERR(0, 473, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_12);
       __Pyx_DECREF(__pyx_t_7); __pyx_t_7 = 0;
       __Pyx_DECREF_SET(__pyx_v_flags, __pyx_t_12);
       __pyx_t_12 = 0;
 
-      /* "littlefs/lfs.pyx":429
+      /* "littlefs/lfs.pyx":472
  *         if creating:
  *             flags = LFSFileFlag.creat | LFSFileFlag.excl | LFSFileFlag.wronly
  *         elif reading:             # <<<<<<<<<<<<<<
@@ -11198,7 +11934,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
       goto __pyx_L11;
     }
 
-    /* "littlefs/lfs.pyx":431
+    /* "littlefs/lfs.pyx":474
  *         elif reading:
  *             flags = LFSFileFlag.rdonly
  *         elif writing:             # <<<<<<<<<<<<<<
@@ -11207,40 +11943,40 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
 */
     if (__pyx_v_writing) {
 
-      /* "littlefs/lfs.pyx":432
+      /* "littlefs/lfs.pyx":475
  *             flags = LFSFileFlag.rdonly
  *         elif writing:
  *             flags = LFSFileFlag.creat | LFSFileFlag.wronly | LFSFileFlag.trunc             # <<<<<<<<<<<<<<
  *         elif appending:
  *             flags = LFSFileFlag.wronly | LFSFileFlag.append
 */
-      __Pyx_GetModuleGlobalName(__pyx_t_12, __pyx_mstate_global->__pyx_n_u_LFSFileFlag); if (unlikely(!__pyx_t_12)) __PYX_ERR(0, 432, __pyx_L1_error)
+      __Pyx_GetModuleGlobalName(__pyx_t_12, __pyx_mstate_global->__pyx_n_u_LFSFileFlag); if (unlikely(!__pyx_t_12)) __PYX_ERR(0, 475, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_12);
-      __pyx_t_7 = __Pyx_PyObject_GetAttrStr(__pyx_t_12, __pyx_mstate_global->__pyx_n_u_creat); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 432, __pyx_L1_error)
+      __pyx_t_7 = __Pyx_PyObject_GetAttrStr(__pyx_t_12, __pyx_mstate_global->__pyx_n_u_creat); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 475, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_7);
       __Pyx_DECREF(__pyx_t_12); __pyx_t_12 = 0;
-      __Pyx_GetModuleGlobalName(__pyx_t_12, __pyx_mstate_global->__pyx_n_u_LFSFileFlag); if (unlikely(!__pyx_t_12)) __PYX_ERR(0, 432, __pyx_L1_error)
+      __Pyx_GetModuleGlobalName(__pyx_t_12, __pyx_mstate_global->__pyx_n_u_LFSFileFlag); if (unlikely(!__pyx_t_12)) __PYX_ERR(0, 475, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_12);
-      __pyx_t_8 = __Pyx_PyObject_GetAttrStr(__pyx_t_12, __pyx_mstate_global->__pyx_n_u_wronly); if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 432, __pyx_L1_error)
+      __pyx_t_8 = __Pyx_PyObject_GetAttrStr(__pyx_t_12, __pyx_mstate_global->__pyx_n_u_wronly); if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 475, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_8);
       __Pyx_DECREF(__pyx_t_12); __pyx_t_12 = 0;
-      __pyx_t_12 = __Pyx_PyNumber_Or_object_object(__pyx_t_7, __pyx_t_8); if (unlikely(!__pyx_t_12)) __PYX_ERR(0, 432, __pyx_L1_error)
+      __pyx_t_12 = __Pyx_PyNumber_Or_object_object(__pyx_t_7, __pyx_t_8); if (unlikely(!__pyx_t_12)) __PYX_ERR(0, 475, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_12);
       __Pyx_DECREF(__pyx_t_7); __pyx_t_7 = 0;
       __Pyx_DECREF(__pyx_t_8); __pyx_t_8 = 0;
-      __Pyx_GetModuleGlobalName(__pyx_t_8, __pyx_mstate_global->__pyx_n_u_LFSFileFlag); if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 432, __pyx_L1_error)
+      __Pyx_GetModuleGlobalName(__pyx_t_8, __pyx_mstate_global->__pyx_n_u_LFSFileFlag); if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 475, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_8);
-      __pyx_t_7 = __Pyx_PyObject_GetAttrStr(__pyx_t_8, __pyx_mstate_global->__pyx_n_u_trunc); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 432, __pyx_L1_error)
+      __pyx_t_7 = __Pyx_PyObject_GetAttrStr(__pyx_t_8, __pyx_mstate_global->__pyx_n_u_trunc); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 475, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_7);
       __Pyx_DECREF(__pyx_t_8); __pyx_t_8 = 0;
-      __pyx_t_8 = __Pyx_PyNumber_Or_object_object(__pyx_t_12, __pyx_t_7); if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 432, __pyx_L1_error)
+      __pyx_t_8 = __Pyx_PyNumber_Or_object_object(__pyx_t_12, __pyx_t_7); if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 475, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_8);
       __Pyx_DECREF(__pyx_t_12); __pyx_t_12 = 0;
       __Pyx_DECREF(__pyx_t_7); __pyx_t_7 = 0;
       __Pyx_DECREF_SET(__pyx_v_flags, __pyx_t_8);
       __pyx_t_8 = 0;
 
-      /* "littlefs/lfs.pyx":431
+      /* "littlefs/lfs.pyx":474
  *         elif reading:
  *             flags = LFSFileFlag.rdonly
  *         elif writing:             # <<<<<<<<<<<<<<
@@ -11250,7 +11986,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
       goto __pyx_L11;
     }
 
-    /* "littlefs/lfs.pyx":433
+    /* "littlefs/lfs.pyx":476
  *         elif writing:
  *             flags = LFSFileFlag.creat | LFSFileFlag.wronly | LFSFileFlag.trunc
  *         elif appending:             # <<<<<<<<<<<<<<
@@ -11259,31 +11995,31 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
 */
     if (__pyx_v_appending) {
 
-      /* "littlefs/lfs.pyx":434
+      /* "littlefs/lfs.pyx":477
  *             flags = LFSFileFlag.creat | LFSFileFlag.wronly | LFSFileFlag.trunc
  *         elif appending:
  *             flags = LFSFileFlag.wronly | LFSFileFlag.append             # <<<<<<<<<<<<<<
  * 
  *         if updating:
 */
-      __Pyx_GetModuleGlobalName(__pyx_t_8, __pyx_mstate_global->__pyx_n_u_LFSFileFlag); if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 434, __pyx_L1_error)
+      __Pyx_GetModuleGlobalName(__pyx_t_8, __pyx_mstate_global->__pyx_n_u_LFSFileFlag); if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 477, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_8);
-      __pyx_t_7 = __Pyx_PyObject_GetAttrStr(__pyx_t_8, __pyx_mstate_global->__pyx_n_u_wronly); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 434, __pyx_L1_error)
+      __pyx_t_7 = __Pyx_PyObject_GetAttrStr(__pyx_t_8, __pyx_mstate_global->__pyx_n_u_wronly); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 477, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_7);
       __Pyx_DECREF(__pyx_t_8); __pyx_t_8 = 0;
-      __Pyx_GetModuleGlobalName(__pyx_t_8, __pyx_mstate_global->__pyx_n_u_LFSFileFlag); if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 434, __pyx_L1_error)
+      __Pyx_GetModuleGlobalName(__pyx_t_8, __pyx_mstate_global->__pyx_n_u_LFSFileFlag); if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 477, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_8);
-      __pyx_t_12 = __Pyx_PyObject_GetAttrStr(__pyx_t_8, __pyx_mstate_global->__pyx_n_u_append); if (unlikely(!__pyx_t_12)) __PYX_ERR(0, 434, __pyx_L1_error)
+      __pyx_t_12 = __Pyx_PyObject_GetAttrStr(__pyx_t_8, __pyx_mstate_global->__pyx_n_u_append); if (unlikely(!__pyx_t_12)) __PYX_ERR(0, 477, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_12);
       __Pyx_DECREF(__pyx_t_8); __pyx_t_8 = 0;
-      __pyx_t_8 = __Pyx_PyNumber_Or_object_object(__pyx_t_7, __pyx_t_12); if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 434, __pyx_L1_error)
+      __pyx_t_8 = __Pyx_PyNumber_Or_object_object(__pyx_t_7, __pyx_t_12); if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 477, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_8);
       __Pyx_DECREF(__pyx_t_7); __pyx_t_7 = 0;
       __Pyx_DECREF(__pyx_t_12); __pyx_t_12 = 0;
       __Pyx_DECREF_SET(__pyx_v_flags, __pyx_t_8);
       __pyx_t_8 = 0;
 
-      /* "littlefs/lfs.pyx":433
+      /* "littlefs/lfs.pyx":476
  *         elif writing:
  *             flags = LFSFileFlag.creat | LFSFileFlag.wronly | LFSFileFlag.trunc
  *         elif appending:             # <<<<<<<<<<<<<<
@@ -11293,7 +12029,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
     }
     __pyx_L11:;
 
-    /* "littlefs/lfs.pyx":436
+    /* "littlefs/lfs.pyx":479
  *             flags = LFSFileFlag.wronly | LFSFileFlag.append
  * 
  *         if updating:             # <<<<<<<<<<<<<<
@@ -11302,25 +12038,25 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
 */
     if (__pyx_v_updating) {
 
-      /* "littlefs/lfs.pyx":437
+      /* "littlefs/lfs.pyx":480
  * 
  *         if updating:
  *             flags |= LFSFileFlag.rdwr             # <<<<<<<<<<<<<<
  * 
  *     flags = int(flags)
 */
-      __Pyx_GetModuleGlobalName(__pyx_t_8, __pyx_mstate_global->__pyx_n_u_LFSFileFlag); if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 437, __pyx_L1_error)
+      __Pyx_GetModuleGlobalName(__pyx_t_8, __pyx_mstate_global->__pyx_n_u_LFSFileFlag); if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 480, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_8);
-      __pyx_t_12 = __Pyx_PyObject_GetAttrStr(__pyx_t_8, __pyx_mstate_global->__pyx_n_u_rdwr); if (unlikely(!__pyx_t_12)) __PYX_ERR(0, 437, __pyx_L1_error)
+      __pyx_t_12 = __Pyx_PyObject_GetAttrStr(__pyx_t_8, __pyx_mstate_global->__pyx_n_u_rdwr); if (unlikely(!__pyx_t_12)) __PYX_ERR(0, 480, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_12);
       __Pyx_DECREF(__pyx_t_8); __pyx_t_8 = 0;
-      __pyx_t_8 = __Pyx_PyNumber_InPlaceOr_object_object(__pyx_v_flags, __pyx_t_12); if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 437, __pyx_L1_error)
+      __pyx_t_8 = __Pyx_PyNumber_InPlaceOr_object_object(__pyx_v_flags, __pyx_t_12); if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 480, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_8);
       __Pyx_DECREF(__pyx_t_12); __pyx_t_12 = 0;
       __Pyx_DECREF_SET(__pyx_v_flags, __pyx_t_8);
       __pyx_t_8 = 0;
 
-      /* "littlefs/lfs.pyx":436
+      /* "littlefs/lfs.pyx":479
  *             flags = LFSFileFlag.wronly | LFSFileFlag.append
  * 
  *         if updating:             # <<<<<<<<<<<<<<
@@ -11329,7 +12065,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
 */
     }
 
-    /* "littlefs/lfs.pyx":395
+    /* "littlefs/lfs.pyx":438
  * 
  * def file_open(LFSFilesystem fs, path, flags, filename_encoding=None):
  *     if isinstance(flags, str):             # <<<<<<<<<<<<<<
@@ -11338,33 +12074,33 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
 */
   }
 
-  /* "littlefs/lfs.pyx":439
+  /* "littlefs/lfs.pyx":482
  *             flags |= LFSFileFlag.rdwr
  * 
  *     flags = int(flags)             # <<<<<<<<<<<<<<
  *     filename_encoding = filename_encoding or FILENAME_ENCODING
  *     fh = LFSFile()
 */
-  __pyx_t_8 = __Pyx_PyNumber_Int(__pyx_v_flags); if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 439, __pyx_L1_error)
+  __pyx_t_8 = __Pyx_PyNumber_Int(__pyx_v_flags); if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 482, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_8);
   __Pyx_DECREF_SET(__pyx_v_flags, __pyx_t_8);
   __pyx_t_8 = 0;
 
-  /* "littlefs/lfs.pyx":440
+  /* "littlefs/lfs.pyx":483
  * 
  *     flags = int(flags)
  *     filename_encoding = filename_encoding or FILENAME_ENCODING             # <<<<<<<<<<<<<<
  *     fh = LFSFile()
  *     _raise_on_error(lfs_file_open(&fs._impl, &fh._impl, path.encode(filename_encoding), flags))
 */
-  __pyx_t_6 = __Pyx_PyObject_IsTrue(__pyx_v_filename_encoding); if (unlikely((__pyx_t_6 < 0))) __PYX_ERR(0, 440, __pyx_L1_error)
+  __pyx_t_6 = __Pyx_PyObject_IsTrue(__pyx_v_filename_encoding); if (unlikely((__pyx_t_6 < 0))) __PYX_ERR(0, 483, __pyx_L1_error)
   if (!__pyx_t_6) {
   } else {
     __Pyx_INCREF(__pyx_v_filename_encoding);
     __pyx_t_8 = __pyx_v_filename_encoding;
     goto __pyx_L13_bool_binop_done;
   }
-  __Pyx_GetModuleGlobalName(__pyx_t_12, __pyx_mstate_global->__pyx_n_u_FILENAME_ENCODING); if (unlikely(!__pyx_t_12)) __PYX_ERR(0, 440, __pyx_L1_error)
+  __Pyx_GetModuleGlobalName(__pyx_t_12, __pyx_mstate_global->__pyx_n_u_FILENAME_ENCODING); if (unlikely(!__pyx_t_12)) __PYX_ERR(0, 483, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_12);
   __Pyx_INCREF(__pyx_t_12);
   __pyx_t_8 = __pyx_t_12;
@@ -11373,7 +12109,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
   __Pyx_DECREF_SET(__pyx_v_filename_encoding, __pyx_t_8);
   __pyx_t_8 = 0;
 
-  /* "littlefs/lfs.pyx":441
+  /* "littlefs/lfs.pyx":484
  *     flags = int(flags)
  *     filename_encoding = filename_encoding or FILENAME_ENCODING
  *     fh = LFSFile()             # <<<<<<<<<<<<<<
@@ -11386,13 +12122,13 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
     PyObject *__pyx_callargs[2] = {__pyx_t_12, NULL};
     __pyx_t_8 = __Pyx_PyObject_FastCall((PyObject*)__pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFile, __pyx_callargs+__pyx_t_13, (1-__pyx_t_13) | (__pyx_t_13*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
     __Pyx_XDECREF(__pyx_t_12); __pyx_t_12 = 0;
-    if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 441, __pyx_L1_error)
+    if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 484, __pyx_L1_error)
     __Pyx_GOTREF((PyObject *)__pyx_t_8);
   }
   __pyx_v_fh = ((struct __pyx_obj_8littlefs_3lfs_LFSFile *)__pyx_t_8);
   __pyx_t_8 = 0;
 
-  /* "littlefs/lfs.pyx":442
+  /* "littlefs/lfs.pyx":485
  *     filename_encoding = filename_encoding or FILENAME_ENCODING
  *     fh = LFSFile()
  *     _raise_on_error(lfs_file_open(&fs._impl, &fh._impl, path.encode(filename_encoding), flags))             # <<<<<<<<<<<<<<
@@ -11406,18 +12142,18 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
     PyObject *__pyx_callargs[2] = {__pyx_t_12, __pyx_v_filename_encoding};
     __pyx_t_8 = __Pyx_PyObject_FastCallMethod((PyObject*)__pyx_mstate_global->__pyx_n_u_encode, __pyx_callargs+__pyx_t_13, (2-__pyx_t_13) | (1*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
     __Pyx_XDECREF(__pyx_t_12); __pyx_t_12 = 0;
-    if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 442, __pyx_L1_error)
+    if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 485, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_8);
   }
-  __pyx_t_14 = __Pyx_PyObject_AsString(__pyx_t_8); if (unlikely((!__pyx_t_14) && PyErr_Occurred())) __PYX_ERR(0, 442, __pyx_L1_error)
-  __pyx_t_11 = __Pyx_PyLong_As_int(__pyx_v_flags); if (unlikely((__pyx_t_11 == (int)-1) && PyErr_Occurred())) __PYX_ERR(0, 442, __pyx_L1_error)
-  __pyx_t_15 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_file_open((&__pyx_v_fs->_impl), (&__pyx_v_fh->_impl), __pyx_t_14, __pyx_t_11)); if (unlikely(__pyx_t_15 == ((int)-1))) __PYX_ERR(0, 442, __pyx_L1_error)
+  __pyx_t_14 = __Pyx_PyObject_AsString(__pyx_t_8); if (unlikely((!__pyx_t_14) && PyErr_Occurred())) __PYX_ERR(0, 485, __pyx_L1_error)
+  __pyx_t_11 = __Pyx_PyLong_As_int(__pyx_v_flags); if (unlikely((__pyx_t_11 == (int)-1) && PyErr_Occurred())) __PYX_ERR(0, 485, __pyx_L1_error)
+  __pyx_t_15 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_file_open((&__pyx_v_fs->_impl), (&__pyx_v_fh->_impl), __pyx_t_14, __pyx_t_11)); if (unlikely(__pyx_t_15 == ((int)-1))) __PYX_ERR(0, 485, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_8); __pyx_t_8 = 0;
 
 
 
 
-  /* "littlefs/lfs.pyx":443
+  /* "littlefs/lfs.pyx":486
  *     fh = LFSFile()
  *     _raise_on_error(lfs_file_open(&fs._impl, &fh._impl, path.encode(filename_encoding), flags))
  *     return fh             # <<<<<<<<<<<<<<
@@ -11435,7 +12171,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
   }
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":394
+  /* "littlefs/lfs.pyx":437
  * 
  * 
  * def file_open(LFSFilesystem fs, path, flags, filename_encoding=None):             # <<<<<<<<<<<<<<
@@ -11469,7 +12205,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_28file_open(CYTHON_UNUSED PyObject *__p
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":446
+/* "littlefs/lfs.pyx":489
  * 
  * 
  * def file_open_cfg(self, path, flags, config):             # <<<<<<<<<<<<<<
@@ -11520,44 +12256,44 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_self,&__pyx_mstate_global->__pyx_n_u_path,&__pyx_mstate_global->__pyx_n_u_flags,&__pyx_mstate_global->__pyx_n_u_config,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 446, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 489, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  4:
         values[3] = __Pyx_ArgRef_FASTCALL(__pyx_args, 3);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[3])) __PYX_ERR(0, 446, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[3])) __PYX_ERR(0, 489, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  3:
         values[2] = __Pyx_ArgRef_FASTCALL(__pyx_args, 2);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 446, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 489, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  2:
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 446, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 489, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 446, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 489, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "file_open_cfg", 0) < (0)) __PYX_ERR(0, 446, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "file_open_cfg", 0) < (0)) __PYX_ERR(0, 489, __pyx_L3_error)
       for (Py_ssize_t i = __pyx_nargs; i < 4; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("file_open_cfg", 1, 4, 4, i); __PYX_ERR(0, 446, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("file_open_cfg", 1, 4, 4, i); __PYX_ERR(0, 489, __pyx_L3_error) }
       }
     } else if (unlikely(__pyx_nargs != 4)) {
       goto __pyx_L5_argtuple_error;
     } else {
       values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 446, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 489, __pyx_L3_error)
       values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 446, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 489, __pyx_L3_error)
       values[2] = __Pyx_ArgRef_FASTCALL(__pyx_args, 2);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 446, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 489, __pyx_L3_error)
       values[3] = __Pyx_ArgRef_FASTCALL(__pyx_args, 3);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[3])) __PYX_ERR(0, 446, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[3])) __PYX_ERR(0, 489, __pyx_L3_error)
     }
     __pyx_v_self = values[0];
     __pyx_v_path = values[1];
@@ -11566,7 +12302,7 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("file_open_cfg", 1, 4, 4, __pyx_nargs); __PYX_ERR(0, 446, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("file_open_cfg", 1, 4, 4, __pyx_nargs); __PYX_ERR(0, 489, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -11595,7 +12331,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_30file_open_cfg(CYTHON_UNUSED PyObject 
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("file_open_cfg", 0);
 
-  /* "littlefs/lfs.pyx":447
+  /* "littlefs/lfs.pyx":490
  * 
  * def file_open_cfg(self, path, flags, config):
  *     raise NotImplementedError             # <<<<<<<<<<<<<<
@@ -11603,9 +12339,9 @@ static PyObject *__pyx_pf_8littlefs_3lfs_30file_open_cfg(CYTHON_UNUSED PyObject 
  * 
 */
   __Pyx_Raise(((PyObject *)(((PyTypeObject*)PyExc_NotImplementedError))), 0, 0, 0);
-  __PYX_ERR(0, 447, __pyx_L1_error)
+  __PYX_ERR(0, 490, __pyx_L1_error)
 
-  /* "littlefs/lfs.pyx":446
+  /* "littlefs/lfs.pyx":489
  * 
  * 
  * def file_open_cfg(self, path, flags, config):             # <<<<<<<<<<<<<<
@@ -11622,7 +12358,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_30file_open_cfg(CYTHON_UNUSED PyObject 
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":450
+/* "littlefs/lfs.pyx":493
  * 
  * 
  * def file_close(LFSFilesystem fs, LFSFile fh):             # <<<<<<<<<<<<<<
@@ -11671,39 +12407,39 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_fs,&__pyx_mstate_global->__pyx_n_u_fh,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 450, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 493, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  2:
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 450, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 493, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 450, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 493, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "file_close", 0) < (0)) __PYX_ERR(0, 450, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "file_close", 0) < (0)) __PYX_ERR(0, 493, __pyx_L3_error)
       for (Py_ssize_t i = __pyx_nargs; i < 2; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("file_close", 1, 2, 2, i); __PYX_ERR(0, 450, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("file_close", 1, 2, 2, i); __PYX_ERR(0, 493, __pyx_L3_error) }
       }
     } else if (unlikely(__pyx_nargs != 2)) {
       goto __pyx_L5_argtuple_error;
     } else {
       values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 450, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 493, __pyx_L3_error)
       values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 450, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 493, __pyx_L3_error)
     }
     __pyx_v_fs = ((struct __pyx_obj_8littlefs_3lfs_LFSFilesystem *)values[0]);
     __pyx_v_fh = ((struct __pyx_obj_8littlefs_3lfs_LFSFile *)values[1]);
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("file_close", 1, 2, 2, __pyx_nargs); __PYX_ERR(0, 450, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("file_close", 1, 2, 2, __pyx_nargs); __PYX_ERR(0, 493, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -11714,8 +12450,8 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   __Pyx_RefNannyFinishContext();
   return NULL;
   __pyx_L4_argument_unpacking_done:;
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 450, __pyx_L1_error)
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fh), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFile, 1, "fh", 0))) __PYX_ERR(0, 450, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 493, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fh), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFile, 1, "fh", 0))) __PYX_ERR(0, 493, __pyx_L1_error)
   __pyx_r = __pyx_pf_8littlefs_3lfs_32file_close(__pyx_self, __pyx_v_fs, __pyx_v_fh);
 
   /* function exit code */
@@ -11745,15 +12481,15 @@ static PyObject *__pyx_pf_8littlefs_3lfs_32file_close(CYTHON_UNUSED PyObject *__
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("file_close", 0);
 
-  /* "littlefs/lfs.pyx":451
+  /* "littlefs/lfs.pyx":494
  * 
  * def file_close(LFSFilesystem fs, LFSFile fh):
  *     return _raise_on_error(lfs_file_close(&fs._impl, &fh._impl))             # <<<<<<<<<<<<<<
  * 
  * 
 */
-  __pyx_t_1 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_file_close((&__pyx_v_fs->_impl), (&__pyx_v_fh->_impl))); if (unlikely(__pyx_t_1 == ((int)-1))) __PYX_ERR(0, 451, __pyx_L1_error)
-  __pyx_t_2 = __Pyx_PyLong_From_int(__pyx_t_1); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 451, __pyx_L1_error)
+  __pyx_t_1 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_file_close((&__pyx_v_fs->_impl), (&__pyx_v_fh->_impl))); if (unlikely(__pyx_t_1 == ((int)-1))) __PYX_ERR(0, 494, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyLong_From_int(__pyx_t_1); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 494, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
 
   {
@@ -11767,7 +12503,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_32file_close(CYTHON_UNUSED PyObject *__
   __pyx_t_2 = 0;
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":450
+  /* "littlefs/lfs.pyx":493
  * 
  * 
  * def file_close(LFSFilesystem fs, LFSFile fh):             # <<<<<<<<<<<<<<
@@ -11786,7 +12522,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_32file_close(CYTHON_UNUSED PyObject *__
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":454
+/* "littlefs/lfs.pyx":497
  * 
  * 
  * def file_sync(LFSFilesystem fs, LFSFile fh):             # <<<<<<<<<<<<<<
@@ -11835,39 +12571,39 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_fs,&__pyx_mstate_global->__pyx_n_u_fh,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 454, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 497, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  2:
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 454, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 497, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 454, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 497, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "file_sync", 0) < (0)) __PYX_ERR(0, 454, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "file_sync", 0) < (0)) __PYX_ERR(0, 497, __pyx_L3_error)
       for (Py_ssize_t i = __pyx_nargs; i < 2; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("file_sync", 1, 2, 2, i); __PYX_ERR(0, 454, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("file_sync", 1, 2, 2, i); __PYX_ERR(0, 497, __pyx_L3_error) }
       }
     } else if (unlikely(__pyx_nargs != 2)) {
       goto __pyx_L5_argtuple_error;
     } else {
       values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 454, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 497, __pyx_L3_error)
       values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 454, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 497, __pyx_L3_error)
     }
     __pyx_v_fs = ((struct __pyx_obj_8littlefs_3lfs_LFSFilesystem *)values[0]);
     __pyx_v_fh = ((struct __pyx_obj_8littlefs_3lfs_LFSFile *)values[1]);
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("file_sync", 1, 2, 2, __pyx_nargs); __PYX_ERR(0, 454, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("file_sync", 1, 2, 2, __pyx_nargs); __PYX_ERR(0, 497, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -11878,8 +12614,8 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   __Pyx_RefNannyFinishContext();
   return NULL;
   __pyx_L4_argument_unpacking_done:;
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 454, __pyx_L1_error)
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fh), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFile, 1, "fh", 0))) __PYX_ERR(0, 454, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 497, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fh), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFile, 1, "fh", 0))) __PYX_ERR(0, 497, __pyx_L1_error)
   __pyx_r = __pyx_pf_8littlefs_3lfs_34file_sync(__pyx_self, __pyx_v_fs, __pyx_v_fh);
 
   /* function exit code */
@@ -11909,15 +12645,15 @@ static PyObject *__pyx_pf_8littlefs_3lfs_34file_sync(CYTHON_UNUSED PyObject *__p
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("file_sync", 0);
 
-  /* "littlefs/lfs.pyx":455
+  /* "littlefs/lfs.pyx":498
  * 
  * def file_sync(LFSFilesystem fs, LFSFile fh):
  *     return _raise_on_error(lfs_file_sync(&fs._impl, &fh._impl))             # <<<<<<<<<<<<<<
  * 
  * 
 */
-  __pyx_t_1 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_file_sync((&__pyx_v_fs->_impl), (&__pyx_v_fh->_impl))); if (unlikely(__pyx_t_1 == ((int)-1))) __PYX_ERR(0, 455, __pyx_L1_error)
-  __pyx_t_2 = __Pyx_PyLong_From_int(__pyx_t_1); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 455, __pyx_L1_error)
+  __pyx_t_1 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_file_sync((&__pyx_v_fs->_impl), (&__pyx_v_fh->_impl))); if (unlikely(__pyx_t_1 == ((int)-1))) __PYX_ERR(0, 498, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyLong_From_int(__pyx_t_1); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 498, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
 
   {
@@ -11931,7 +12667,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_34file_sync(CYTHON_UNUSED PyObject *__p
   __pyx_t_2 = 0;
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":454
+  /* "littlefs/lfs.pyx":497
  * 
  * 
  * def file_sync(LFSFilesystem fs, LFSFile fh):             # <<<<<<<<<<<<<<
@@ -11950,7 +12686,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_34file_sync(CYTHON_UNUSED PyObject *__p
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":458
+/* "littlefs/lfs.pyx":501
  * 
  * 
  * def file_read(LFSFilesystem fs, LFSFile fh, size):             # <<<<<<<<<<<<<<
@@ -12000,38 +12736,38 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_fs,&__pyx_mstate_global->__pyx_n_u_fh,&__pyx_mstate_global->__pyx_n_u_size,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 458, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 501, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  3:
         values[2] = __Pyx_ArgRef_FASTCALL(__pyx_args, 2);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 458, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 501, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  2:
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 458, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 501, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 458, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 501, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "file_read", 0) < (0)) __PYX_ERR(0, 458, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "file_read", 0) < (0)) __PYX_ERR(0, 501, __pyx_L3_error)
       for (Py_ssize_t i = __pyx_nargs; i < 3; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("file_read", 1, 3, 3, i); __PYX_ERR(0, 458, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("file_read", 1, 3, 3, i); __PYX_ERR(0, 501, __pyx_L3_error) }
       }
     } else if (unlikely(__pyx_nargs != 3)) {
       goto __pyx_L5_argtuple_error;
     } else {
       values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 458, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 501, __pyx_L3_error)
       values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 458, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 501, __pyx_L3_error)
       values[2] = __Pyx_ArgRef_FASTCALL(__pyx_args, 2);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 458, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 501, __pyx_L3_error)
     }
     __pyx_v_fs = ((struct __pyx_obj_8littlefs_3lfs_LFSFilesystem *)values[0]);
     __pyx_v_fh = ((struct __pyx_obj_8littlefs_3lfs_LFSFile *)values[1]);
@@ -12039,7 +12775,7 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("file_read", 1, 3, 3, __pyx_nargs); __PYX_ERR(0, 458, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("file_read", 1, 3, 3, __pyx_nargs); __PYX_ERR(0, 501, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -12050,8 +12786,8 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   __Pyx_RefNannyFinishContext();
   return NULL;
   __pyx_L4_argument_unpacking_done:;
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 458, __pyx_L1_error)
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fh), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFile, 1, "fh", 0))) __PYX_ERR(0, 458, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 501, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fh), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFile, 1, "fh", 0))) __PYX_ERR(0, 501, __pyx_L1_error)
   __pyx_r = __pyx_pf_8littlefs_3lfs_36file_read(__pyx_self, __pyx_v_fs, __pyx_v_fh, __pyx_v_size);
 
   /* function exit code */
@@ -12086,7 +12822,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_36file_read(CYTHON_UNUSED PyObject *__p
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("file_read", 0);
 
-  /* "littlefs/lfs.pyx":459
+  /* "littlefs/lfs.pyx":502
  * 
  * def file_read(LFSFilesystem fs, LFSFile fh, size):
  *     assert size >= 0, 'Size must be >= 0'             # <<<<<<<<<<<<<<
@@ -12095,51 +12831,51 @@ static PyObject *__pyx_pf_8littlefs_3lfs_36file_read(CYTHON_UNUSED PyObject *__p
 */
   #ifndef CYTHON_WITHOUT_ASSERTIONS
   if (unlikely(__pyx_assertions_enabled())) {
-    __pyx_t_1 = __Pyx_PyObject_CompareBoolGe_object_int(__pyx_v_size, __pyx_mstate_global->__pyx_int_0, Py_GE); if (unlikely((__pyx_t_1 < 0))) __PYX_ERR(0, 459, __pyx_L1_error)
+    __pyx_t_1 = __Pyx_PyObject_CompareBoolGe_object_int(__pyx_v_size, __pyx_mstate_global->__pyx_int_0, Py_GE); if (unlikely((__pyx_t_1 < 0))) __PYX_ERR(0, 502, __pyx_L1_error)
     if (unlikely(!__pyx_t_1)) {
       __Pyx_Raise(((PyObject *)(((PyTypeObject*)PyExc_AssertionError))), __pyx_mstate_global->__pyx_kp_u_Size_must_be_0, 0, 0);
-      __PYX_ERR(0, 459, __pyx_L1_error)
+      __PYX_ERR(0, 502, __pyx_L1_error)
     }
 
   }
   #else
-  if ((1)); else __PYX_ERR(0, 459, __pyx_L1_error)
+  if ((1)); else __PYX_ERR(0, 502, __pyx_L1_error)
   #endif
 
-  /* "littlefs/lfs.pyx":460
+  /* "littlefs/lfs.pyx":503
  * def file_read(LFSFilesystem fs, LFSFile fh, size):
  *     assert size >= 0, 'Size must be >= 0'
  *     buffer = b'\0xff' * size             # <<<<<<<<<<<<<<
  *     rsize = _raise_on_error(lfs_file_read(&fs._impl, &fh._impl, <char *>buffer, size))
  *     return buffer[:rsize]
 */
-  __pyx_t_2 = PyNumber_Multiply(__pyx_mstate_global->__pyx_kp_b_xff, __pyx_v_size); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 460, __pyx_L1_error)
+  __pyx_t_2 = PyNumber_Multiply(__pyx_mstate_global->__pyx_kp_b_xff, __pyx_v_size); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 503, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
   __pyx_v_buffer = __pyx_t_2;
   __pyx_t_2 = 0;
 
-  /* "littlefs/lfs.pyx":461
+  /* "littlefs/lfs.pyx":504
  *     assert size >= 0, 'Size must be >= 0'
  *     buffer = b'\0xff' * size
  *     rsize = _raise_on_error(lfs_file_read(&fs._impl, &fh._impl, <char *>buffer, size))             # <<<<<<<<<<<<<<
  *     return buffer[:rsize]
  * 
 */
-  __pyx_t_3 = __Pyx_PyObject_AsWritableString(__pyx_v_buffer); if (unlikely((!__pyx_t_3) && PyErr_Occurred())) __PYX_ERR(0, 461, __pyx_L1_error)
-  __pyx_t_4 = __Pyx_PyLong_As_uint32_t(__pyx_v_size); if (unlikely((__pyx_t_4 == ((lfs_size_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 461, __pyx_L1_error)
-  __pyx_t_5 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_file_read((&__pyx_v_fs->_impl), (&__pyx_v_fh->_impl), ((char *)__pyx_t_3), __pyx_t_4)); if (unlikely(__pyx_t_5 == ((int)-1))) __PYX_ERR(0, 461, __pyx_L1_error)
+  __pyx_t_3 = __Pyx_PyObject_AsWritableString(__pyx_v_buffer); if (unlikely((!__pyx_t_3) && PyErr_Occurred())) __PYX_ERR(0, 504, __pyx_L1_error)
+  __pyx_t_4 = __Pyx_PyLong_As_uint32_t(__pyx_v_size); if (unlikely((__pyx_t_4 == ((lfs_size_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 504, __pyx_L1_error)
+  __pyx_t_5 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_file_read((&__pyx_v_fs->_impl), (&__pyx_v_fh->_impl), ((char *)__pyx_t_3), __pyx_t_4)); if (unlikely(__pyx_t_5 == ((int)-1))) __PYX_ERR(0, 504, __pyx_L1_error)
 
 
   __pyx_v_rsize = __pyx_t_5;
 
-  /* "littlefs/lfs.pyx":462
+  /* "littlefs/lfs.pyx":505
  *     buffer = b'\0xff' * size
  *     rsize = _raise_on_error(lfs_file_read(&fs._impl, &fh._impl, <char *>buffer, size))
  *     return buffer[:rsize]             # <<<<<<<<<<<<<<
  * 
  * 
 */
-  __pyx_t_2 = __Pyx_PyObject_GetSlice(__pyx_v_buffer, 0, __pyx_v_rsize, NULL, NULL, NULL, 0, 1, 1); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 462, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyObject_GetSlice(__pyx_v_buffer, 0, __pyx_v_rsize, NULL, NULL, NULL, 0, 1, 1); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 505, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
   {
     PyObject *__pyx_temp;
@@ -12152,7 +12888,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_36file_read(CYTHON_UNUSED PyObject *__p
   __pyx_t_2 = 0;
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":458
+  /* "littlefs/lfs.pyx":501
  * 
  * 
  * def file_read(LFSFilesystem fs, LFSFile fh, size):             # <<<<<<<<<<<<<<
@@ -12173,7 +12909,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_36file_read(CYTHON_UNUSED PyObject *__p
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":465
+/* "littlefs/lfs.pyx":508
  * 
  * 
  * def file_write(LFSFilesystem fs, LFSFile fh, data):             # <<<<<<<<<<<<<<
@@ -12223,38 +12959,38 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_fs,&__pyx_mstate_global->__pyx_n_u_fh,&__pyx_mstate_global->__pyx_n_u_data,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 465, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 508, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  3:
         values[2] = __Pyx_ArgRef_FASTCALL(__pyx_args, 2);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 465, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 508, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  2:
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 465, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 508, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 465, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 508, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "file_write", 0) < (0)) __PYX_ERR(0, 465, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "file_write", 0) < (0)) __PYX_ERR(0, 508, __pyx_L3_error)
       for (Py_ssize_t i = __pyx_nargs; i < 3; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("file_write", 1, 3, 3, i); __PYX_ERR(0, 465, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("file_write", 1, 3, 3, i); __PYX_ERR(0, 508, __pyx_L3_error) }
       }
     } else if (unlikely(__pyx_nargs != 3)) {
       goto __pyx_L5_argtuple_error;
     } else {
       values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 465, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 508, __pyx_L3_error)
       values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 465, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 508, __pyx_L3_error)
       values[2] = __Pyx_ArgRef_FASTCALL(__pyx_args, 2);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 465, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 508, __pyx_L3_error)
     }
     __pyx_v_fs = ((struct __pyx_obj_8littlefs_3lfs_LFSFilesystem *)values[0]);
     __pyx_v_fh = ((struct __pyx_obj_8littlefs_3lfs_LFSFile *)values[1]);
@@ -12262,7 +12998,7 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("file_write", 1, 3, 3, __pyx_nargs); __PYX_ERR(0, 465, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("file_write", 1, 3, 3, __pyx_nargs); __PYX_ERR(0, 508, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -12273,8 +13009,8 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   __Pyx_RefNannyFinishContext();
   return NULL;
   __pyx_L4_argument_unpacking_done:;
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 465, __pyx_L1_error)
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fh), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFile, 1, "fh", 0))) __PYX_ERR(0, 465, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 508, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fh), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFile, 1, "fh", 0))) __PYX_ERR(0, 508, __pyx_L1_error)
   __pyx_r = __pyx_pf_8littlefs_3lfs_38file_write(__pyx_self, __pyx_v_fs, __pyx_v_fh, __pyx_v_data);
 
   /* function exit code */
@@ -12312,7 +13048,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_38file_write(CYTHON_UNUSED PyObject *__
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("file_write", 0);
 
-  /* "littlefs/lfs.pyx":466
+  /* "littlefs/lfs.pyx":509
  * 
  * def file_write(LFSFilesystem fs, LFSFile fh, data):
  *     assert isinstance(data, (bytes, bytearray))             # <<<<<<<<<<<<<<
@@ -12337,54 +13073,54 @@ static PyObject *__pyx_pf_8littlefs_3lfs_38file_write(CYTHON_UNUSED PyObject *__
     __pyx_L3_bool_binop_done:;
     if (unlikely(!__pyx_t_1)) {
       __Pyx_Raise(((PyObject *)(((PyTypeObject*)PyExc_AssertionError))), 0, 0, 0);
-      __PYX_ERR(0, 466, __pyx_L1_error)
+      __PYX_ERR(0, 509, __pyx_L1_error)
     }
 
   }
   #else
-  if ((1)); else __PYX_ERR(0, 466, __pyx_L1_error)
+  if ((1)); else __PYX_ERR(0, 509, __pyx_L1_error)
   #endif
 
-  /* "littlefs/lfs.pyx":467
+  /* "littlefs/lfs.pyx":510
  * def file_write(LFSFilesystem fs, LFSFile fh, data):
  *     assert isinstance(data, (bytes, bytearray))
  *     pdata = <char *>data             # <<<<<<<<<<<<<<
  *     code =_raise_on_error(lfs_file_write(&fs._impl, &fh._impl, <char *>data, len(data)))
  *     if code != len(data):
 */
-  __pyx_t_3 = __Pyx_PyObject_AsWritableString(__pyx_v_data); if (unlikely((!__pyx_t_3) && PyErr_Occurred())) __PYX_ERR(0, 467, __pyx_L1_error)
+  __pyx_t_3 = __Pyx_PyObject_AsWritableString(__pyx_v_data); if (unlikely((!__pyx_t_3) && PyErr_Occurred())) __PYX_ERR(0, 510, __pyx_L1_error)
   __pyx_v_pdata = ((char *)__pyx_t_3);
 
 
-  /* "littlefs/lfs.pyx":468
+  /* "littlefs/lfs.pyx":511
  *     assert isinstance(data, (bytes, bytearray))
  *     pdata = <char *>data
  *     code =_raise_on_error(lfs_file_write(&fs._impl, &fh._impl, <char *>data, len(data)))             # <<<<<<<<<<<<<<
  *     if code != len(data):
  *         raise RuntimeError("Not all data written")
 */
-  __pyx_t_3 = __Pyx_PyObject_AsWritableString(__pyx_v_data); if (unlikely((!__pyx_t_3) && PyErr_Occurred())) __PYX_ERR(0, 468, __pyx_L1_error)
-  __pyx_t_4 = PyObject_Length(__pyx_v_data); if (unlikely(__pyx_t_4 == ((Py_ssize_t)-1))) __PYX_ERR(0, 468, __pyx_L1_error)
-  __pyx_t_5 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_file_write((&__pyx_v_fs->_impl), (&__pyx_v_fh->_impl), ((char *)__pyx_t_3), __pyx_t_4)); if (unlikely(__pyx_t_5 == ((int)-1))) __PYX_ERR(0, 468, __pyx_L1_error)
+  __pyx_t_3 = __Pyx_PyObject_AsWritableString(__pyx_v_data); if (unlikely((!__pyx_t_3) && PyErr_Occurred())) __PYX_ERR(0, 511, __pyx_L1_error)
+  __pyx_t_4 = PyObject_Length(__pyx_v_data); if (unlikely(__pyx_t_4 == ((Py_ssize_t)-1))) __PYX_ERR(0, 511, __pyx_L1_error)
+  __pyx_t_5 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_file_write((&__pyx_v_fs->_impl), (&__pyx_v_fh->_impl), ((char *)__pyx_t_3), __pyx_t_4)); if (unlikely(__pyx_t_5 == ((int)-1))) __PYX_ERR(0, 511, __pyx_L1_error)
 
 
   __pyx_v_code = __pyx_t_5;
 
-  /* "littlefs/lfs.pyx":469
+  /* "littlefs/lfs.pyx":512
  *     pdata = <char *>data
  *     code =_raise_on_error(lfs_file_write(&fs._impl, &fh._impl, <char *>data, len(data)))
  *     if code != len(data):             # <<<<<<<<<<<<<<
  *         raise RuntimeError("Not all data written")
  *     return code
 */
-  __pyx_t_4 = PyObject_Length(__pyx_v_data); if (unlikely(__pyx_t_4 == ((Py_ssize_t)-1))) __PYX_ERR(0, 469, __pyx_L1_error)
+  __pyx_t_4 = PyObject_Length(__pyx_v_data); if (unlikely(__pyx_t_4 == ((Py_ssize_t)-1))) __PYX_ERR(0, 512, __pyx_L1_error)
   __pyx_t_1 = (__pyx_v_code != __pyx_t_4);
 
 
   if (unlikely(__pyx_t_1)) {
 
 
-    /* "littlefs/lfs.pyx":470
+    /* "littlefs/lfs.pyx":513
  *     code =_raise_on_error(lfs_file_write(&fs._impl, &fh._impl, <char *>data, len(data)))
  *     if code != len(data):
  *         raise RuntimeError("Not all data written")             # <<<<<<<<<<<<<<
@@ -12397,14 +13133,14 @@ static PyObject *__pyx_pf_8littlefs_3lfs_38file_write(CYTHON_UNUSED PyObject *__
       PyObject *__pyx_callargs[2] = {__pyx_t_7, __pyx_mstate_global->__pyx_kp_u_Not_all_data_written};
       __pyx_t_6 = __Pyx_PyObject_FastCall((PyObject*)(((PyTypeObject*)PyExc_RuntimeError)), __pyx_callargs+__pyx_t_8, (2-__pyx_t_8) | (__pyx_t_8*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
       __Pyx_XDECREF(__pyx_t_7); __pyx_t_7 = 0;
-      if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 470, __pyx_L1_error)
+      if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 513, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_6);
     }
     __Pyx_Raise(__pyx_t_6, 0, 0, 0);
     __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
-    __PYX_ERR(0, 470, __pyx_L1_error)
+    __PYX_ERR(0, 513, __pyx_L1_error)
 
-    /* "littlefs/lfs.pyx":469
+    /* "littlefs/lfs.pyx":512
  *     pdata = <char *>data
  *     code =_raise_on_error(lfs_file_write(&fs._impl, &fh._impl, <char *>data, len(data)))
  *     if code != len(data):             # <<<<<<<<<<<<<<
@@ -12413,14 +13149,14 @@ static PyObject *__pyx_pf_8littlefs_3lfs_38file_write(CYTHON_UNUSED PyObject *__
 */
   }
 
-  /* "littlefs/lfs.pyx":471
+  /* "littlefs/lfs.pyx":514
  *     if code != len(data):
  *         raise RuntimeError("Not all data written")
  *     return code             # <<<<<<<<<<<<<<
  * 
  * 
 */
-  __pyx_t_6 = __Pyx_PyLong_From_int(__pyx_v_code); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 471, __pyx_L1_error)
+  __pyx_t_6 = __Pyx_PyLong_From_int(__pyx_v_code); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 514, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_6);
   {
     PyObject *__pyx_temp;
@@ -12433,7 +13169,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_38file_write(CYTHON_UNUSED PyObject *__
   __pyx_t_6 = 0;
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":465
+  /* "littlefs/lfs.pyx":508
  * 
  * 
  * def file_write(LFSFilesystem fs, LFSFile fh, data):             # <<<<<<<<<<<<<<
@@ -12455,7 +13191,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_38file_write(CYTHON_UNUSED PyObject *__
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":474
+/* "littlefs/lfs.pyx":517
  * 
  * 
  * def file_seek(LFSFilesystem fs, LFSFile fh, off, whence):             # <<<<<<<<<<<<<<
@@ -12506,44 +13242,44 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_fs,&__pyx_mstate_global->__pyx_n_u_fh,&__pyx_mstate_global->__pyx_n_u_off,&__pyx_mstate_global->__pyx_n_u_whence,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 474, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 517, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  4:
         values[3] = __Pyx_ArgRef_FASTCALL(__pyx_args, 3);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[3])) __PYX_ERR(0, 474, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[3])) __PYX_ERR(0, 517, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  3:
         values[2] = __Pyx_ArgRef_FASTCALL(__pyx_args, 2);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 474, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 517, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  2:
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 474, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 517, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 474, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 517, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "file_seek", 0) < (0)) __PYX_ERR(0, 474, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "file_seek", 0) < (0)) __PYX_ERR(0, 517, __pyx_L3_error)
       for (Py_ssize_t i = __pyx_nargs; i < 4; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("file_seek", 1, 4, 4, i); __PYX_ERR(0, 474, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("file_seek", 1, 4, 4, i); __PYX_ERR(0, 517, __pyx_L3_error) }
       }
     } else if (unlikely(__pyx_nargs != 4)) {
       goto __pyx_L5_argtuple_error;
     } else {
       values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 474, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 517, __pyx_L3_error)
       values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 474, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 517, __pyx_L3_error)
       values[2] = __Pyx_ArgRef_FASTCALL(__pyx_args, 2);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 474, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 517, __pyx_L3_error)
       values[3] = __Pyx_ArgRef_FASTCALL(__pyx_args, 3);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[3])) __PYX_ERR(0, 474, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[3])) __PYX_ERR(0, 517, __pyx_L3_error)
     }
     __pyx_v_fs = ((struct __pyx_obj_8littlefs_3lfs_LFSFilesystem *)values[0]);
     __pyx_v_fh = ((struct __pyx_obj_8littlefs_3lfs_LFSFile *)values[1]);
@@ -12552,7 +13288,7 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("file_seek", 1, 4, 4, __pyx_nargs); __PYX_ERR(0, 474, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("file_seek", 1, 4, 4, __pyx_nargs); __PYX_ERR(0, 517, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -12563,8 +13299,8 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   __Pyx_RefNannyFinishContext();
   return NULL;
   __pyx_L4_argument_unpacking_done:;
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 474, __pyx_L1_error)
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fh), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFile, 1, "fh", 0))) __PYX_ERR(0, 474, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 517, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fh), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFile, 1, "fh", 0))) __PYX_ERR(0, 517, __pyx_L1_error)
   __pyx_r = __pyx_pf_8littlefs_3lfs_40file_seek(__pyx_self, __pyx_v_fs, __pyx_v_fh, __pyx_v_off, __pyx_v_whence);
 
   /* function exit code */
@@ -12596,19 +13332,19 @@ static PyObject *__pyx_pf_8littlefs_3lfs_40file_seek(CYTHON_UNUSED PyObject *__p
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("file_seek", 0);
 
-  /* "littlefs/lfs.pyx":475
+  /* "littlefs/lfs.pyx":518
  * 
  * def file_seek(LFSFilesystem fs, LFSFile fh, off, whence):
  *     return _raise_on_error(lfs_file_seek(&fs._impl, &fh._impl, off, whence))             # <<<<<<<<<<<<<<
  * 
  * 
 */
-  __pyx_t_1 = __Pyx_PyLong_As_int32_t(__pyx_v_off); if (unlikely((__pyx_t_1 == ((lfs_soff_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 475, __pyx_L1_error)
-  __pyx_t_2 = __Pyx_PyLong_As_int(__pyx_v_whence); if (unlikely((__pyx_t_2 == (int)-1) && PyErr_Occurred())) __PYX_ERR(0, 475, __pyx_L1_error)
-  __pyx_t_3 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_file_seek((&__pyx_v_fs->_impl), (&__pyx_v_fh->_impl), __pyx_t_1, __pyx_t_2)); if (unlikely(__pyx_t_3 == ((int)-1))) __PYX_ERR(0, 475, __pyx_L1_error)
+  __pyx_t_1 = __Pyx_PyLong_As_int32_t(__pyx_v_off); if (unlikely((__pyx_t_1 == ((lfs_soff_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 518, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyLong_As_int(__pyx_v_whence); if (unlikely((__pyx_t_2 == (int)-1) && PyErr_Occurred())) __PYX_ERR(0, 518, __pyx_L1_error)
+  __pyx_t_3 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_file_seek((&__pyx_v_fs->_impl), (&__pyx_v_fh->_impl), __pyx_t_1, __pyx_t_2)); if (unlikely(__pyx_t_3 == ((int)-1))) __PYX_ERR(0, 518, __pyx_L1_error)
 
 
-  __pyx_t_4 = __Pyx_PyLong_From_int(__pyx_t_3); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 475, __pyx_L1_error)
+  __pyx_t_4 = __Pyx_PyLong_From_int(__pyx_t_3); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 518, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_4);
 
   {
@@ -12622,7 +13358,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_40file_seek(CYTHON_UNUSED PyObject *__p
   __pyx_t_4 = 0;
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":474
+  /* "littlefs/lfs.pyx":517
  * 
  * 
  * def file_seek(LFSFilesystem fs, LFSFile fh, off, whence):             # <<<<<<<<<<<<<<
@@ -12641,7 +13377,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_40file_seek(CYTHON_UNUSED PyObject *__p
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":478
+/* "littlefs/lfs.pyx":521
  * 
  * 
  * def file_truncate(LFSFilesystem fs, LFSFile fh, size):             # <<<<<<<<<<<<<<
@@ -12691,38 +13427,38 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_fs,&__pyx_mstate_global->__pyx_n_u_fh,&__pyx_mstate_global->__pyx_n_u_size,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 478, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 521, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  3:
         values[2] = __Pyx_ArgRef_FASTCALL(__pyx_args, 2);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 478, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 521, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  2:
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 478, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 521, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 478, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 521, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "file_truncate", 0) < (0)) __PYX_ERR(0, 478, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "file_truncate", 0) < (0)) __PYX_ERR(0, 521, __pyx_L3_error)
       for (Py_ssize_t i = __pyx_nargs; i < 3; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("file_truncate", 1, 3, 3, i); __PYX_ERR(0, 478, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("file_truncate", 1, 3, 3, i); __PYX_ERR(0, 521, __pyx_L3_error) }
       }
     } else if (unlikely(__pyx_nargs != 3)) {
       goto __pyx_L5_argtuple_error;
     } else {
       values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 478, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 521, __pyx_L3_error)
       values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 478, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 521, __pyx_L3_error)
       values[2] = __Pyx_ArgRef_FASTCALL(__pyx_args, 2);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 478, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 521, __pyx_L3_error)
     }
     __pyx_v_fs = ((struct __pyx_obj_8littlefs_3lfs_LFSFilesystem *)values[0]);
     __pyx_v_fh = ((struct __pyx_obj_8littlefs_3lfs_LFSFile *)values[1]);
@@ -12730,7 +13466,7 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("file_truncate", 1, 3, 3, __pyx_nargs); __PYX_ERR(0, 478, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("file_truncate", 1, 3, 3, __pyx_nargs); __PYX_ERR(0, 521, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -12741,8 +13477,8 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   __Pyx_RefNannyFinishContext();
   return NULL;
   __pyx_L4_argument_unpacking_done:;
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 478, __pyx_L1_error)
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fh), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFile, 1, "fh", 0))) __PYX_ERR(0, 478, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 521, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fh), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFile, 1, "fh", 0))) __PYX_ERR(0, 521, __pyx_L1_error)
   __pyx_r = __pyx_pf_8littlefs_3lfs_42file_truncate(__pyx_self, __pyx_v_fs, __pyx_v_fh, __pyx_v_size);
 
   /* function exit code */
@@ -12773,17 +13509,17 @@ static PyObject *__pyx_pf_8littlefs_3lfs_42file_truncate(CYTHON_UNUSED PyObject 
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("file_truncate", 0);
 
-  /* "littlefs/lfs.pyx":479
+  /* "littlefs/lfs.pyx":522
  * 
  * def file_truncate(LFSFilesystem fs, LFSFile fh, size):
  *     return _raise_on_error(lfs_file_truncate(&fs._impl, &fh._impl, size))             # <<<<<<<<<<<<<<
  * 
  * 
 */
-  __pyx_t_1 = __Pyx_PyLong_As_uint32_t(__pyx_v_size); if (unlikely((__pyx_t_1 == ((lfs_off_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 479, __pyx_L1_error)
-  __pyx_t_2 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_file_truncate((&__pyx_v_fs->_impl), (&__pyx_v_fh->_impl), __pyx_t_1)); if (unlikely(__pyx_t_2 == ((int)-1))) __PYX_ERR(0, 479, __pyx_L1_error)
+  __pyx_t_1 = __Pyx_PyLong_As_uint32_t(__pyx_v_size); if (unlikely((__pyx_t_1 == ((lfs_off_t)-1)) && PyErr_Occurred())) __PYX_ERR(0, 522, __pyx_L1_error)
+  __pyx_t_2 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_file_truncate((&__pyx_v_fs->_impl), (&__pyx_v_fh->_impl), __pyx_t_1)); if (unlikely(__pyx_t_2 == ((int)-1))) __PYX_ERR(0, 522, __pyx_L1_error)
 
-  __pyx_t_3 = __Pyx_PyLong_From_int(__pyx_t_2); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 479, __pyx_L1_error)
+  __pyx_t_3 = __Pyx_PyLong_From_int(__pyx_t_2); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 522, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_3);
 
   {
@@ -12797,7 +13533,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_42file_truncate(CYTHON_UNUSED PyObject 
   __pyx_t_3 = 0;
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":478
+  /* "littlefs/lfs.pyx":521
  * 
  * 
  * def file_truncate(LFSFilesystem fs, LFSFile fh, size):             # <<<<<<<<<<<<<<
@@ -12816,7 +13552,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_42file_truncate(CYTHON_UNUSED PyObject 
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":482
+/* "littlefs/lfs.pyx":525
  * 
  * 
  * def file_tell(LFSFilesystem fs, LFSFile fh):             # <<<<<<<<<<<<<<
@@ -12865,39 +13601,39 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_fs,&__pyx_mstate_global->__pyx_n_u_fh,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 482, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 525, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  2:
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 482, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 525, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 482, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 525, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "file_tell", 0) < (0)) __PYX_ERR(0, 482, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "file_tell", 0) < (0)) __PYX_ERR(0, 525, __pyx_L3_error)
       for (Py_ssize_t i = __pyx_nargs; i < 2; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("file_tell", 1, 2, 2, i); __PYX_ERR(0, 482, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("file_tell", 1, 2, 2, i); __PYX_ERR(0, 525, __pyx_L3_error) }
       }
     } else if (unlikely(__pyx_nargs != 2)) {
       goto __pyx_L5_argtuple_error;
     } else {
       values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 482, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 525, __pyx_L3_error)
       values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 482, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 525, __pyx_L3_error)
     }
     __pyx_v_fs = ((struct __pyx_obj_8littlefs_3lfs_LFSFilesystem *)values[0]);
     __pyx_v_fh = ((struct __pyx_obj_8littlefs_3lfs_LFSFile *)values[1]);
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("file_tell", 1, 2, 2, __pyx_nargs); __PYX_ERR(0, 482, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("file_tell", 1, 2, 2, __pyx_nargs); __PYX_ERR(0, 525, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -12908,8 +13644,8 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   __Pyx_RefNannyFinishContext();
   return NULL;
   __pyx_L4_argument_unpacking_done:;
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 482, __pyx_L1_error)
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fh), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFile, 1, "fh", 0))) __PYX_ERR(0, 482, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 525, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fh), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFile, 1, "fh", 0))) __PYX_ERR(0, 525, __pyx_L1_error)
   __pyx_r = __pyx_pf_8littlefs_3lfs_44file_tell(__pyx_self, __pyx_v_fs, __pyx_v_fh);
 
   /* function exit code */
@@ -12939,15 +13675,15 @@ static PyObject *__pyx_pf_8littlefs_3lfs_44file_tell(CYTHON_UNUSED PyObject *__p
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("file_tell", 0);
 
-  /* "littlefs/lfs.pyx":483
+  /* "littlefs/lfs.pyx":526
  * 
  * def file_tell(LFSFilesystem fs, LFSFile fh):
  *     return _raise_on_error(lfs_file_tell(&fs._impl, &fh._impl))             # <<<<<<<<<<<<<<
  * 
  * 
 */
-  __pyx_t_1 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_file_tell((&__pyx_v_fs->_impl), (&__pyx_v_fh->_impl))); if (unlikely(__pyx_t_1 == ((int)-1))) __PYX_ERR(0, 483, __pyx_L1_error)
-  __pyx_t_2 = __Pyx_PyLong_From_int(__pyx_t_1); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 483, __pyx_L1_error)
+  __pyx_t_1 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_file_tell((&__pyx_v_fs->_impl), (&__pyx_v_fh->_impl))); if (unlikely(__pyx_t_1 == ((int)-1))) __PYX_ERR(0, 526, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyLong_From_int(__pyx_t_1); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 526, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
 
   {
@@ -12961,7 +13697,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_44file_tell(CYTHON_UNUSED PyObject *__p
   __pyx_t_2 = 0;
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":482
+  /* "littlefs/lfs.pyx":525
  * 
  * 
  * def file_tell(LFSFilesystem fs, LFSFile fh):             # <<<<<<<<<<<<<<
@@ -12980,7 +13716,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_44file_tell(CYTHON_UNUSED PyObject *__p
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":486
+/* "littlefs/lfs.pyx":529
  * 
  * 
  * def file_rewind(LFSFilesystem fs, LFSFile fh):             # <<<<<<<<<<<<<<
@@ -13029,39 +13765,39 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_fs,&__pyx_mstate_global->__pyx_n_u_fh,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 486, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 529, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  2:
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 486, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 529, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 486, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 529, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "file_rewind", 0) < (0)) __PYX_ERR(0, 486, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "file_rewind", 0) < (0)) __PYX_ERR(0, 529, __pyx_L3_error)
       for (Py_ssize_t i = __pyx_nargs; i < 2; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("file_rewind", 1, 2, 2, i); __PYX_ERR(0, 486, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("file_rewind", 1, 2, 2, i); __PYX_ERR(0, 529, __pyx_L3_error) }
       }
     } else if (unlikely(__pyx_nargs != 2)) {
       goto __pyx_L5_argtuple_error;
     } else {
       values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 486, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 529, __pyx_L3_error)
       values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 486, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 529, __pyx_L3_error)
     }
     __pyx_v_fs = ((struct __pyx_obj_8littlefs_3lfs_LFSFilesystem *)values[0]);
     __pyx_v_fh = ((struct __pyx_obj_8littlefs_3lfs_LFSFile *)values[1]);
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("file_rewind", 1, 2, 2, __pyx_nargs); __PYX_ERR(0, 486, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("file_rewind", 1, 2, 2, __pyx_nargs); __PYX_ERR(0, 529, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -13072,8 +13808,8 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   __Pyx_RefNannyFinishContext();
   return NULL;
   __pyx_L4_argument_unpacking_done:;
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 486, __pyx_L1_error)
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fh), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFile, 1, "fh", 0))) __PYX_ERR(0, 486, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 529, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fh), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFile, 1, "fh", 0))) __PYX_ERR(0, 529, __pyx_L1_error)
   __pyx_r = __pyx_pf_8littlefs_3lfs_46file_rewind(__pyx_self, __pyx_v_fs, __pyx_v_fh);
 
   /* function exit code */
@@ -13103,15 +13839,15 @@ static PyObject *__pyx_pf_8littlefs_3lfs_46file_rewind(CYTHON_UNUSED PyObject *_
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("file_rewind", 0);
 
-  /* "littlefs/lfs.pyx":487
+  /* "littlefs/lfs.pyx":530
  * 
  * def file_rewind(LFSFilesystem fs, LFSFile fh):
  *     return _raise_on_error(lfs_file_rewind(&fs._impl, &fh._impl))             # <<<<<<<<<<<<<<
  * 
  * 
 */
-  __pyx_t_1 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_file_rewind((&__pyx_v_fs->_impl), (&__pyx_v_fh->_impl))); if (unlikely(__pyx_t_1 == ((int)-1))) __PYX_ERR(0, 487, __pyx_L1_error)
-  __pyx_t_2 = __Pyx_PyLong_From_int(__pyx_t_1); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 487, __pyx_L1_error)
+  __pyx_t_1 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_file_rewind((&__pyx_v_fs->_impl), (&__pyx_v_fh->_impl))); if (unlikely(__pyx_t_1 == ((int)-1))) __PYX_ERR(0, 530, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyLong_From_int(__pyx_t_1); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 530, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
 
   {
@@ -13125,7 +13861,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_46file_rewind(CYTHON_UNUSED PyObject *_
   __pyx_t_2 = 0;
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":486
+  /* "littlefs/lfs.pyx":529
  * 
  * 
  * def file_rewind(LFSFilesystem fs, LFSFile fh):             # <<<<<<<<<<<<<<
@@ -13144,7 +13880,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_46file_rewind(CYTHON_UNUSED PyObject *_
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":490
+/* "littlefs/lfs.pyx":533
  * 
  * 
  * def file_size(LFSFilesystem fs, LFSFile fh):             # <<<<<<<<<<<<<<
@@ -13193,39 +13929,39 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_fs,&__pyx_mstate_global->__pyx_n_u_fh,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 490, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 533, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  2:
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 490, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 533, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 490, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 533, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "file_size", 0) < (0)) __PYX_ERR(0, 490, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "file_size", 0) < (0)) __PYX_ERR(0, 533, __pyx_L3_error)
       for (Py_ssize_t i = __pyx_nargs; i < 2; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("file_size", 1, 2, 2, i); __PYX_ERR(0, 490, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("file_size", 1, 2, 2, i); __PYX_ERR(0, 533, __pyx_L3_error) }
       }
     } else if (unlikely(__pyx_nargs != 2)) {
       goto __pyx_L5_argtuple_error;
     } else {
       values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 490, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 533, __pyx_L3_error)
       values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 490, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 533, __pyx_L3_error)
     }
     __pyx_v_fs = ((struct __pyx_obj_8littlefs_3lfs_LFSFilesystem *)values[0]);
     __pyx_v_fh = ((struct __pyx_obj_8littlefs_3lfs_LFSFile *)values[1]);
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("file_size", 1, 2, 2, __pyx_nargs); __PYX_ERR(0, 490, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("file_size", 1, 2, 2, __pyx_nargs); __PYX_ERR(0, 533, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -13236,8 +13972,8 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   __Pyx_RefNannyFinishContext();
   return NULL;
   __pyx_L4_argument_unpacking_done:;
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 490, __pyx_L1_error)
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fh), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFile, 1, "fh", 0))) __PYX_ERR(0, 490, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 533, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fh), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFile, 1, "fh", 0))) __PYX_ERR(0, 533, __pyx_L1_error)
   __pyx_r = __pyx_pf_8littlefs_3lfs_48file_size(__pyx_self, __pyx_v_fs, __pyx_v_fh);
 
   /* function exit code */
@@ -13267,15 +14003,15 @@ static PyObject *__pyx_pf_8littlefs_3lfs_48file_size(CYTHON_UNUSED PyObject *__p
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("file_size", 0);
 
-  /* "littlefs/lfs.pyx":491
+  /* "littlefs/lfs.pyx":534
  * 
  * def file_size(LFSFilesystem fs, LFSFile fh):
  *     return _raise_on_error(lfs_file_size(&fs._impl, &fh._impl))             # <<<<<<<<<<<<<<
  * 
  * def mkdir(LFSFilesystem fs, path, filename_encoding=None):
 */
-  __pyx_t_1 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_file_size((&__pyx_v_fs->_impl), (&__pyx_v_fh->_impl))); if (unlikely(__pyx_t_1 == ((int)-1))) __PYX_ERR(0, 491, __pyx_L1_error)
-  __pyx_t_2 = __Pyx_PyLong_From_int(__pyx_t_1); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 491, __pyx_L1_error)
+  __pyx_t_1 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_file_size((&__pyx_v_fs->_impl), (&__pyx_v_fh->_impl))); if (unlikely(__pyx_t_1 == ((int)-1))) __PYX_ERR(0, 534, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyLong_From_int(__pyx_t_1); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 534, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
 
   {
@@ -13289,7 +14025,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_48file_size(CYTHON_UNUSED PyObject *__p
   __pyx_t_2 = 0;
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":490
+  /* "littlefs/lfs.pyx":533
  * 
  * 
  * def file_size(LFSFilesystem fs, LFSFile fh):             # <<<<<<<<<<<<<<
@@ -13308,7 +14044,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_48file_size(CYTHON_UNUSED PyObject *__p
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":493
+/* "littlefs/lfs.pyx":536
  *     return _raise_on_error(lfs_file_size(&fs._impl, &fh._impl))
  * 
  * def mkdir(LFSFilesystem fs, path, filename_encoding=None):             # <<<<<<<<<<<<<<
@@ -13358,41 +14094,41 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_fs,&__pyx_mstate_global->__pyx_n_u_path,&__pyx_mstate_global->__pyx_n_u_filename_encoding,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 493, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 536, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  3:
         values[2] = __Pyx_ArgRef_FASTCALL(__pyx_args, 2);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 493, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 536, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  2:
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 493, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 536, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 493, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 536, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "mkdir", 0) < (0)) __PYX_ERR(0, 493, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "mkdir", 0) < (0)) __PYX_ERR(0, 536, __pyx_L3_error)
       if (!values[2]) values[2] = __Pyx_NewRef(((PyObject *)Py_None));
       for (Py_ssize_t i = __pyx_nargs; i < 2; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("mkdir", 0, 2, 3, i); __PYX_ERR(0, 493, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("mkdir", 0, 2, 3, i); __PYX_ERR(0, 536, __pyx_L3_error) }
       }
     } else {
       switch (__pyx_nargs) {
         case  3:
         values[2] = __Pyx_ArgRef_FASTCALL(__pyx_args, 2);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 493, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 536, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  2:
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 493, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 536, __pyx_L3_error)
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 493, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 536, __pyx_L3_error)
         break;
         default: goto __pyx_L5_argtuple_error;
       }
@@ -13404,7 +14140,7 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("mkdir", 0, 2, 3, __pyx_nargs); __PYX_ERR(0, 493, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("mkdir", 0, 2, 3, __pyx_nargs); __PYX_ERR(0, 536, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -13415,7 +14151,7 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   __Pyx_RefNannyFinishContext();
   return NULL;
   __pyx_L4_argument_unpacking_done:;
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 493, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 536, __pyx_L1_error)
   __pyx_r = __pyx_pf_8littlefs_3lfs_50mkdir(__pyx_self, __pyx_v_fs, __pyx_v_path, __pyx_v_filename_encoding);
 
   /* function exit code */
@@ -13450,21 +14186,21 @@ static PyObject *__pyx_pf_8littlefs_3lfs_50mkdir(CYTHON_UNUSED PyObject *__pyx_s
   __Pyx_RefNannySetupContext("mkdir", 0);
   __Pyx_INCREF(__pyx_v_filename_encoding);
 
-  /* "littlefs/lfs.pyx":494
+  /* "littlefs/lfs.pyx":537
  * 
  * def mkdir(LFSFilesystem fs, path, filename_encoding=None):
  *     filename_encoding = filename_encoding or FILENAME_ENCODING             # <<<<<<<<<<<<<<
  *     return _raise_on_error(lfs_mkdir(&fs._impl, path.encode(filename_encoding)))
  * 
 */
-  __pyx_t_2 = __Pyx_PyObject_IsTrue(__pyx_v_filename_encoding); if (unlikely((__pyx_t_2 < 0))) __PYX_ERR(0, 494, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyObject_IsTrue(__pyx_v_filename_encoding); if (unlikely((__pyx_t_2 < 0))) __PYX_ERR(0, 537, __pyx_L1_error)
   if (!__pyx_t_2) {
   } else {
     __Pyx_INCREF(__pyx_v_filename_encoding);
     __pyx_t_1 = __pyx_v_filename_encoding;
     goto __pyx_L3_bool_binop_done;
   }
-  __Pyx_GetModuleGlobalName(__pyx_t_3, __pyx_mstate_global->__pyx_n_u_FILENAME_ENCODING); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 494, __pyx_L1_error)
+  __Pyx_GetModuleGlobalName(__pyx_t_3, __pyx_mstate_global->__pyx_n_u_FILENAME_ENCODING); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 537, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_3);
   __Pyx_INCREF(__pyx_t_3);
   __pyx_t_1 = __pyx_t_3;
@@ -13473,7 +14209,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_50mkdir(CYTHON_UNUSED PyObject *__pyx_s
   __Pyx_DECREF_SET(__pyx_v_filename_encoding, __pyx_t_1);
   __pyx_t_1 = 0;
 
-  /* "littlefs/lfs.pyx":495
+  /* "littlefs/lfs.pyx":538
  * def mkdir(LFSFilesystem fs, path, filename_encoding=None):
  *     filename_encoding = filename_encoding or FILENAME_ENCODING
  *     return _raise_on_error(lfs_mkdir(&fs._impl, path.encode(filename_encoding)))             # <<<<<<<<<<<<<<
@@ -13487,14 +14223,14 @@ static PyObject *__pyx_pf_8littlefs_3lfs_50mkdir(CYTHON_UNUSED PyObject *__pyx_s
     PyObject *__pyx_callargs[2] = {__pyx_t_3, __pyx_v_filename_encoding};
     __pyx_t_1 = __Pyx_PyObject_FastCallMethod((PyObject*)__pyx_mstate_global->__pyx_n_u_encode, __pyx_callargs+__pyx_t_4, (2-__pyx_t_4) | (1*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
     __Pyx_XDECREF(__pyx_t_3); __pyx_t_3 = 0;
-    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 495, __pyx_L1_error)
+    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 538, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_1);
   }
-  __pyx_t_5 = __Pyx_PyObject_AsString(__pyx_t_1); if (unlikely((!__pyx_t_5) && PyErr_Occurred())) __PYX_ERR(0, 495, __pyx_L1_error)
-  __pyx_t_6 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_mkdir((&__pyx_v_fs->_impl), __pyx_t_5)); if (unlikely(__pyx_t_6 == ((int)-1))) __PYX_ERR(0, 495, __pyx_L1_error)
+  __pyx_t_5 = __Pyx_PyObject_AsString(__pyx_t_1); if (unlikely((!__pyx_t_5) && PyErr_Occurred())) __PYX_ERR(0, 538, __pyx_L1_error)
+  __pyx_t_6 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_mkdir((&__pyx_v_fs->_impl), __pyx_t_5)); if (unlikely(__pyx_t_6 == ((int)-1))) __PYX_ERR(0, 538, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_1); __pyx_t_1 = 0;
 
-  __pyx_t_1 = __Pyx_PyLong_From_int(__pyx_t_6); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 495, __pyx_L1_error)
+  __pyx_t_1 = __Pyx_PyLong_From_int(__pyx_t_6); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 538, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_1);
 
   {
@@ -13508,7 +14244,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_50mkdir(CYTHON_UNUSED PyObject *__pyx_s
   __pyx_t_1 = 0;
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":493
+  /* "littlefs/lfs.pyx":536
  *     return _raise_on_error(lfs_file_size(&fs._impl, &fh._impl))
  * 
  * def mkdir(LFSFilesystem fs, path, filename_encoding=None):             # <<<<<<<<<<<<<<
@@ -13529,7 +14265,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_50mkdir(CYTHON_UNUSED PyObject *__pyx_s
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":497
+/* "littlefs/lfs.pyx":540
  *     return _raise_on_error(lfs_mkdir(&fs._impl, path.encode(filename_encoding)))
  * 
  * def dir_open(LFSFilesystem fs, path, filename_encoding=None):             # <<<<<<<<<<<<<<
@@ -13579,41 +14315,41 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_fs,&__pyx_mstate_global->__pyx_n_u_path,&__pyx_mstate_global->__pyx_n_u_filename_encoding,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 497, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 540, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  3:
         values[2] = __Pyx_ArgRef_FASTCALL(__pyx_args, 2);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 497, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 540, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  2:
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 497, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 540, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 497, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 540, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "dir_open", 0) < (0)) __PYX_ERR(0, 497, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "dir_open", 0) < (0)) __PYX_ERR(0, 540, __pyx_L3_error)
       if (!values[2]) values[2] = __Pyx_NewRef(((PyObject *)Py_None));
       for (Py_ssize_t i = __pyx_nargs; i < 2; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("dir_open", 0, 2, 3, i); __PYX_ERR(0, 497, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("dir_open", 0, 2, 3, i); __PYX_ERR(0, 540, __pyx_L3_error) }
       }
     } else {
       switch (__pyx_nargs) {
         case  3:
         values[2] = __Pyx_ArgRef_FASTCALL(__pyx_args, 2);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 497, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 540, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  2:
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 497, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 540, __pyx_L3_error)
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 497, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 540, __pyx_L3_error)
         break;
         default: goto __pyx_L5_argtuple_error;
       }
@@ -13625,7 +14361,7 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("dir_open", 0, 2, 3, __pyx_nargs); __PYX_ERR(0, 497, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("dir_open", 0, 2, 3, __pyx_nargs); __PYX_ERR(0, 540, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -13636,7 +14372,7 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   __Pyx_RefNannyFinishContext();
   return NULL;
   __pyx_L4_argument_unpacking_done:;
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 497, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 540, __pyx_L1_error)
   __pyx_r = __pyx_pf_8littlefs_3lfs_52dir_open(__pyx_self, __pyx_v_fs, __pyx_v_path, __pyx_v_filename_encoding);
 
   /* function exit code */
@@ -13672,21 +14408,21 @@ static PyObject *__pyx_pf_8littlefs_3lfs_52dir_open(CYTHON_UNUSED PyObject *__py
   __Pyx_RefNannySetupContext("dir_open", 0);
   __Pyx_INCREF(__pyx_v_filename_encoding);
 
-  /* "littlefs/lfs.pyx":498
+  /* "littlefs/lfs.pyx":541
  * 
  * def dir_open(LFSFilesystem fs, path, filename_encoding=None):
  *     filename_encoding = filename_encoding or FILENAME_ENCODING             # <<<<<<<<<<<<<<
  *     handle = LFSDirectory()
  *     _raise_on_error(lfs_dir_open(&fs._impl, &handle._impl, path.encode(filename_encoding)))
 */
-  __pyx_t_2 = __Pyx_PyObject_IsTrue(__pyx_v_filename_encoding); if (unlikely((__pyx_t_2 < 0))) __PYX_ERR(0, 498, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyObject_IsTrue(__pyx_v_filename_encoding); if (unlikely((__pyx_t_2 < 0))) __PYX_ERR(0, 541, __pyx_L1_error)
   if (!__pyx_t_2) {
   } else {
     __Pyx_INCREF(__pyx_v_filename_encoding);
     __pyx_t_1 = __pyx_v_filename_encoding;
     goto __pyx_L3_bool_binop_done;
   }
-  __Pyx_GetModuleGlobalName(__pyx_t_3, __pyx_mstate_global->__pyx_n_u_FILENAME_ENCODING); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 498, __pyx_L1_error)
+  __Pyx_GetModuleGlobalName(__pyx_t_3, __pyx_mstate_global->__pyx_n_u_FILENAME_ENCODING); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 541, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_3);
   __Pyx_INCREF(__pyx_t_3);
   __pyx_t_1 = __pyx_t_3;
@@ -13695,7 +14431,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_52dir_open(CYTHON_UNUSED PyObject *__py
   __Pyx_DECREF_SET(__pyx_v_filename_encoding, __pyx_t_1);
   __pyx_t_1 = 0;
 
-  /* "littlefs/lfs.pyx":499
+  /* "littlefs/lfs.pyx":542
  * def dir_open(LFSFilesystem fs, path, filename_encoding=None):
  *     filename_encoding = filename_encoding or FILENAME_ENCODING
  *     handle = LFSDirectory()             # <<<<<<<<<<<<<<
@@ -13708,13 +14444,13 @@ static PyObject *__pyx_pf_8littlefs_3lfs_52dir_open(CYTHON_UNUSED PyObject *__py
     PyObject *__pyx_callargs[2] = {__pyx_t_3, NULL};
     __pyx_t_1 = __Pyx_PyObject_FastCall((PyObject*)__pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSDirectory, __pyx_callargs+__pyx_t_4, (1-__pyx_t_4) | (__pyx_t_4*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
     __Pyx_XDECREF(__pyx_t_3); __pyx_t_3 = 0;
-    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 499, __pyx_L1_error)
+    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 542, __pyx_L1_error)
     __Pyx_GOTREF((PyObject *)__pyx_t_1);
   }
   __pyx_v_handle = ((struct __pyx_obj_8littlefs_3lfs_LFSDirectory *)__pyx_t_1);
   __pyx_t_1 = 0;
 
-  /* "littlefs/lfs.pyx":500
+  /* "littlefs/lfs.pyx":543
  *     filename_encoding = filename_encoding or FILENAME_ENCODING
  *     handle = LFSDirectory()
  *     _raise_on_error(lfs_dir_open(&fs._impl, &handle._impl, path.encode(filename_encoding)))             # <<<<<<<<<<<<<<
@@ -13728,16 +14464,16 @@ static PyObject *__pyx_pf_8littlefs_3lfs_52dir_open(CYTHON_UNUSED PyObject *__py
     PyObject *__pyx_callargs[2] = {__pyx_t_3, __pyx_v_filename_encoding};
     __pyx_t_1 = __Pyx_PyObject_FastCallMethod((PyObject*)__pyx_mstate_global->__pyx_n_u_encode, __pyx_callargs+__pyx_t_4, (2-__pyx_t_4) | (1*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
     __Pyx_XDECREF(__pyx_t_3); __pyx_t_3 = 0;
-    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 500, __pyx_L1_error)
+    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 543, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_1);
   }
-  __pyx_t_5 = __Pyx_PyObject_AsString(__pyx_t_1); if (unlikely((!__pyx_t_5) && PyErr_Occurred())) __PYX_ERR(0, 500, __pyx_L1_error)
-  __pyx_t_6 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_dir_open((&__pyx_v_fs->_impl), (&__pyx_v_handle->_impl), __pyx_t_5)); if (unlikely(__pyx_t_6 == ((int)-1))) __PYX_ERR(0, 500, __pyx_L1_error)
+  __pyx_t_5 = __Pyx_PyObject_AsString(__pyx_t_1); if (unlikely((!__pyx_t_5) && PyErr_Occurred())) __PYX_ERR(0, 543, __pyx_L1_error)
+  __pyx_t_6 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_dir_open((&__pyx_v_fs->_impl), (&__pyx_v_handle->_impl), __pyx_t_5)); if (unlikely(__pyx_t_6 == ((int)-1))) __PYX_ERR(0, 543, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_1); __pyx_t_1 = 0;
 
 
 
-  /* "littlefs/lfs.pyx":501
+  /* "littlefs/lfs.pyx":544
  *     handle = LFSDirectory()
  *     _raise_on_error(lfs_dir_open(&fs._impl, &handle._impl, path.encode(filename_encoding)))
  *     return handle             # <<<<<<<<<<<<<<
@@ -13755,7 +14491,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_52dir_open(CYTHON_UNUSED PyObject *__py
   }
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":497
+  /* "littlefs/lfs.pyx":540
  *     return _raise_on_error(lfs_mkdir(&fs._impl, path.encode(filename_encoding)))
  * 
  * def dir_open(LFSFilesystem fs, path, filename_encoding=None):             # <<<<<<<<<<<<<<
@@ -13777,7 +14513,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_52dir_open(CYTHON_UNUSED PyObject *__py
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":503
+/* "littlefs/lfs.pyx":546
  *     return handle
  * 
  * def dir_close(LFSFilesystem fs, LFSDirectory dh):             # <<<<<<<<<<<<<<
@@ -13826,39 +14562,39 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_fs,&__pyx_mstate_global->__pyx_n_u_dh,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 503, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 546, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  2:
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 503, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 546, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 503, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 546, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "dir_close", 0) < (0)) __PYX_ERR(0, 503, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "dir_close", 0) < (0)) __PYX_ERR(0, 546, __pyx_L3_error)
       for (Py_ssize_t i = __pyx_nargs; i < 2; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("dir_close", 1, 2, 2, i); __PYX_ERR(0, 503, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("dir_close", 1, 2, 2, i); __PYX_ERR(0, 546, __pyx_L3_error) }
       }
     } else if (unlikely(__pyx_nargs != 2)) {
       goto __pyx_L5_argtuple_error;
     } else {
       values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 503, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 546, __pyx_L3_error)
       values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 503, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 546, __pyx_L3_error)
     }
     __pyx_v_fs = ((struct __pyx_obj_8littlefs_3lfs_LFSFilesystem *)values[0]);
     __pyx_v_dh = ((struct __pyx_obj_8littlefs_3lfs_LFSDirectory *)values[1]);
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("dir_close", 1, 2, 2, __pyx_nargs); __PYX_ERR(0, 503, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("dir_close", 1, 2, 2, __pyx_nargs); __PYX_ERR(0, 546, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -13869,8 +14605,8 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   __Pyx_RefNannyFinishContext();
   return NULL;
   __pyx_L4_argument_unpacking_done:;
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 503, __pyx_L1_error)
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_dh), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSDirectory, 1, "dh", 0))) __PYX_ERR(0, 503, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 546, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_dh), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSDirectory, 1, "dh", 0))) __PYX_ERR(0, 546, __pyx_L1_error)
   __pyx_r = __pyx_pf_8littlefs_3lfs_54dir_close(__pyx_self, __pyx_v_fs, __pyx_v_dh);
 
   /* function exit code */
@@ -13900,15 +14636,15 @@ static PyObject *__pyx_pf_8littlefs_3lfs_54dir_close(CYTHON_UNUSED PyObject *__p
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("dir_close", 0);
 
-  /* "littlefs/lfs.pyx":504
+  /* "littlefs/lfs.pyx":547
  * 
  * def dir_close(LFSFilesystem fs, LFSDirectory dh):
  *     return _raise_on_error(lfs_dir_close(&fs._impl, &dh._impl))             # <<<<<<<<<<<<<<
  * 
  * def dir_read(LFSFilesystem fs, LFSDirectory dh, filename_encoding=None):
 */
-  __pyx_t_1 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_dir_close((&__pyx_v_fs->_impl), (&__pyx_v_dh->_impl))); if (unlikely(__pyx_t_1 == ((int)-1))) __PYX_ERR(0, 504, __pyx_L1_error)
-  __pyx_t_2 = __Pyx_PyLong_From_int(__pyx_t_1); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 504, __pyx_L1_error)
+  __pyx_t_1 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_dir_close((&__pyx_v_fs->_impl), (&__pyx_v_dh->_impl))); if (unlikely(__pyx_t_1 == ((int)-1))) __PYX_ERR(0, 547, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyLong_From_int(__pyx_t_1); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 547, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
 
   {
@@ -13922,7 +14658,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_54dir_close(CYTHON_UNUSED PyObject *__p
   __pyx_t_2 = 0;
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":503
+  /* "littlefs/lfs.pyx":546
  *     return handle
  * 
  * def dir_close(LFSFilesystem fs, LFSDirectory dh):             # <<<<<<<<<<<<<<
@@ -13941,7 +14677,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_54dir_close(CYTHON_UNUSED PyObject *__p
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":506
+/* "littlefs/lfs.pyx":549
  *     return _raise_on_error(lfs_dir_close(&fs._impl, &dh._impl))
  * 
  * def dir_read(LFSFilesystem fs, LFSDirectory dh, filename_encoding=None):             # <<<<<<<<<<<<<<
@@ -13991,41 +14727,41 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_fs,&__pyx_mstate_global->__pyx_n_u_dh,&__pyx_mstate_global->__pyx_n_u_filename_encoding,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 506, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 549, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  3:
         values[2] = __Pyx_ArgRef_FASTCALL(__pyx_args, 2);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 506, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 549, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  2:
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 506, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 549, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 506, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 549, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "dir_read", 0) < (0)) __PYX_ERR(0, 506, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "dir_read", 0) < (0)) __PYX_ERR(0, 549, __pyx_L3_error)
       if (!values[2]) values[2] = __Pyx_NewRef(((PyObject *)Py_None));
       for (Py_ssize_t i = __pyx_nargs; i < 2; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("dir_read", 0, 2, 3, i); __PYX_ERR(0, 506, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("dir_read", 0, 2, 3, i); __PYX_ERR(0, 549, __pyx_L3_error) }
       }
     } else {
       switch (__pyx_nargs) {
         case  3:
         values[2] = __Pyx_ArgRef_FASTCALL(__pyx_args, 2);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 506, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 549, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  2:
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 506, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 549, __pyx_L3_error)
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 506, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 549, __pyx_L3_error)
         break;
         default: goto __pyx_L5_argtuple_error;
       }
@@ -14037,7 +14773,7 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("dir_read", 0, 2, 3, __pyx_nargs); __PYX_ERR(0, 506, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("dir_read", 0, 2, 3, __pyx_nargs); __PYX_ERR(0, 549, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -14048,8 +14784,8 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   __Pyx_RefNannyFinishContext();
   return NULL;
   __pyx_L4_argument_unpacking_done:;
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 506, __pyx_L1_error)
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_dh), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSDirectory, 1, "dh", 0))) __PYX_ERR(0, 506, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 549, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_dh), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSDirectory, 1, "dh", 0))) __PYX_ERR(0, 549, __pyx_L1_error)
   __pyx_r = __pyx_pf_8littlefs_3lfs_56dir_read(__pyx_self, __pyx_v_fs, __pyx_v_dh, __pyx_v_filename_encoding);
 
   /* function exit code */
@@ -14099,21 +14835,21 @@ static PyObject *__pyx_pf_8littlefs_3lfs_56dir_read(CYTHON_UNUSED PyObject *__py
   __Pyx_RefNannySetupContext("dir_read", 0);
   __Pyx_INCREF(__pyx_v_filename_encoding);
 
-  /* "littlefs/lfs.pyx":507
+  /* "littlefs/lfs.pyx":550
  * 
  * def dir_read(LFSFilesystem fs, LFSDirectory dh, filename_encoding=None):
  *     filename_encoding = filename_encoding or FILENAME_ENCODING             # <<<<<<<<<<<<<<
  *     cdef lfs_info * info = <lfs_info *>malloc(sizeof(lfs_info))
  *     try:
 */
-  __pyx_t_2 = __Pyx_PyObject_IsTrue(__pyx_v_filename_encoding); if (unlikely((__pyx_t_2 < 0))) __PYX_ERR(0, 507, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyObject_IsTrue(__pyx_v_filename_encoding); if (unlikely((__pyx_t_2 < 0))) __PYX_ERR(0, 550, __pyx_L1_error)
   if (!__pyx_t_2) {
   } else {
     __Pyx_INCREF(__pyx_v_filename_encoding);
     __pyx_t_1 = __pyx_v_filename_encoding;
     goto __pyx_L3_bool_binop_done;
   }
-  __Pyx_GetModuleGlobalName(__pyx_t_3, __pyx_mstate_global->__pyx_n_u_FILENAME_ENCODING); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 507, __pyx_L1_error)
+  __Pyx_GetModuleGlobalName(__pyx_t_3, __pyx_mstate_global->__pyx_n_u_FILENAME_ENCODING); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 550, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_3);
   __Pyx_INCREF(__pyx_t_3);
   __pyx_t_1 = __pyx_t_3;
@@ -14122,7 +14858,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_56dir_read(CYTHON_UNUSED PyObject *__py
   __Pyx_DECREF_SET(__pyx_v_filename_encoding, __pyx_t_1);
   __pyx_t_1 = 0;
 
-  /* "littlefs/lfs.pyx":508
+  /* "littlefs/lfs.pyx":551
  * def dir_read(LFSFilesystem fs, LFSDirectory dh, filename_encoding=None):
  *     filename_encoding = filename_encoding or FILENAME_ENCODING
  *     cdef lfs_info * info = <lfs_info *>malloc(sizeof(lfs_info))             # <<<<<<<<<<<<<<
@@ -14131,7 +14867,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_56dir_read(CYTHON_UNUSED PyObject *__py
 */
   __pyx_v_info = ((struct lfs_info *)malloc((sizeof(struct lfs_info))));
 
-  /* "littlefs/lfs.pyx":509
+  /* "littlefs/lfs.pyx":552
  *     filename_encoding = filename_encoding or FILENAME_ENCODING
  *     cdef lfs_info * info = <lfs_info *>malloc(sizeof(lfs_info))
  *     try:             # <<<<<<<<<<<<<<
@@ -14140,17 +14876,17 @@ static PyObject *__pyx_pf_8littlefs_3lfs_56dir_read(CYTHON_UNUSED PyObject *__py
 */
   /*try:*/ {
 
-    /* "littlefs/lfs.pyx":510
+    /* "littlefs/lfs.pyx":553
  *     cdef lfs_info * info = <lfs_info *>malloc(sizeof(lfs_info))
  *     try:
  *         retval = _raise_on_error(lfs_dir_read(&fs._impl, &dh._impl, info))             # <<<<<<<<<<<<<<
  *         if retval == 0:
  *             return None
 */
-    __pyx_t_4 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_dir_read((&__pyx_v_fs->_impl), (&__pyx_v_dh->_impl), __pyx_v_info)); if (unlikely(__pyx_t_4 == ((int)-1))) __PYX_ERR(0, 510, __pyx_L6_error)
+    __pyx_t_4 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_dir_read((&__pyx_v_fs->_impl), (&__pyx_v_dh->_impl), __pyx_v_info)); if (unlikely(__pyx_t_4 == ((int)-1))) __PYX_ERR(0, 553, __pyx_L6_error)
     __pyx_v_retval = __pyx_t_4;
 
-    /* "littlefs/lfs.pyx":511
+    /* "littlefs/lfs.pyx":554
  *     try:
  *         retval = _raise_on_error(lfs_dir_read(&fs._impl, &dh._impl, info))
  *         if retval == 0:             # <<<<<<<<<<<<<<
@@ -14162,7 +14898,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_56dir_read(CYTHON_UNUSED PyObject *__py
     if (__pyx_t_2) {
 
 
-      /* "littlefs/lfs.pyx":512
+      /* "littlefs/lfs.pyx":555
  *         retval = _raise_on_error(lfs_dir_read(&fs._impl, &dh._impl, info))
  *         if retval == 0:
  *             return None             # <<<<<<<<<<<<<<
@@ -14179,7 +14915,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_56dir_read(CYTHON_UNUSED PyObject *__py
       }
       goto __pyx_L5_return;
 
-      /* "littlefs/lfs.pyx":511
+      /* "littlefs/lfs.pyx":554
  *     try:
  *         retval = _raise_on_error(lfs_dir_read(&fs._impl, &dh._impl, info))
  *         if retval == 0:             # <<<<<<<<<<<<<<
@@ -14188,7 +14924,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_56dir_read(CYTHON_UNUSED PyObject *__py
 */
     }
 
-    /* "littlefs/lfs.pyx":513
+    /* "littlefs/lfs.pyx":556
  *         if retval == 0:
  *             return None
  *         return LFSStat(info.type, info.size, info.name.decode(filename_encoding))             # <<<<<<<<<<<<<<
@@ -14196,13 +14932,13 @@ static PyObject *__pyx_pf_8littlefs_3lfs_56dir_read(CYTHON_UNUSED PyObject *__py
  *         free(info)
 */
     __pyx_t_3 = NULL;
-    __Pyx_GetModuleGlobalName(__pyx_t_5, __pyx_mstate_global->__pyx_n_u_LFSStat); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 513, __pyx_L6_error)
+    __Pyx_GetModuleGlobalName(__pyx_t_5, __pyx_mstate_global->__pyx_n_u_LFSStat); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 556, __pyx_L6_error)
     __Pyx_GOTREF(__pyx_t_5);
-    __pyx_t_6 = __Pyx_PyLong_From_uint8_t(__pyx_v_info->type); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 513, __pyx_L6_error)
+    __pyx_t_6 = __Pyx_PyLong_From_uint8_t(__pyx_v_info->type); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 556, __pyx_L6_error)
     __Pyx_GOTREF(__pyx_t_6);
-    __pyx_t_7 = __Pyx_PyLong_From_uint32_t(__pyx_v_info->size); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 513, __pyx_L6_error)
+    __pyx_t_7 = __Pyx_PyLong_From_uint32_t(__pyx_v_info->size); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 556, __pyx_L6_error)
     __Pyx_GOTREF(__pyx_t_7);
-    __pyx_t_10 = __Pyx_PyBytes_FromString(__pyx_v_info->name); if (unlikely(!__pyx_t_10)) __PYX_ERR(0, 513, __pyx_L6_error)
+    __pyx_t_10 = __Pyx_PyBytes_FromString(__pyx_v_info->name); if (unlikely(!__pyx_t_10)) __PYX_ERR(0, 556, __pyx_L6_error)
     __Pyx_GOTREF(__pyx_t_10);
     __pyx_t_9 = __pyx_t_10;
     __Pyx_INCREF(__pyx_t_9);
@@ -14212,10 +14948,10 @@ static PyObject *__pyx_pf_8littlefs_3lfs_56dir_read(CYTHON_UNUSED PyObject *__py
       __pyx_t_8 = __Pyx_PyObject_FastCallMethod((PyObject*)__pyx_mstate_global->__pyx_n_u_decode, __pyx_callargs+__pyx_t_11, (2-__pyx_t_11) | (1*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
       __Pyx_XDECREF(__pyx_t_9); __pyx_t_9 = 0;
       __Pyx_DECREF(__pyx_t_10); __pyx_t_10 = 0;
-      if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 513, __pyx_L6_error)
+      if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 556, __pyx_L6_error)
       __Pyx_GOTREF(__pyx_t_8);
     }
-    if (!(likely(PyUnicode_CheckExact(__pyx_t_8))||((__pyx_t_8) == Py_None) || __Pyx_RaiseUnexpectedTypeError("str", __pyx_t_8))) __PYX_ERR(0, 513, __pyx_L6_error)
+    if (!(likely(PyUnicode_CheckExact(__pyx_t_8))||((__pyx_t_8) == Py_None) || __Pyx_RaiseUnexpectedTypeError("str", __pyx_t_8))) __PYX_ERR(0, 556, __pyx_L6_error)
     __pyx_t_11 = 1;
     #if CYTHON_UNPACK_METHODS
     if (unlikely(PyMethod_Check(__pyx_t_5))) {
@@ -14236,7 +14972,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_56dir_read(CYTHON_UNUSED PyObject *__py
       __Pyx_DECREF(__pyx_t_7); __pyx_t_7 = 0;
       __Pyx_DECREF(__pyx_t_8); __pyx_t_8 = 0;
       __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
-      if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 513, __pyx_L6_error)
+      if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 556, __pyx_L6_error)
       __Pyx_GOTREF(__pyx_t_1);
     }
     {
@@ -14251,7 +14987,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_56dir_read(CYTHON_UNUSED PyObject *__py
     goto __pyx_L5_return;
   }
 
-  /* "littlefs/lfs.pyx":515
+  /* "littlefs/lfs.pyx":558
  *         return LFSStat(info.type, info.size, info.name.decode(filename_encoding))
  *     finally:
  *         free(info)             # <<<<<<<<<<<<<<
@@ -14306,7 +15042,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_56dir_read(CYTHON_UNUSED PyObject *__py
     }
   }
 
-  /* "littlefs/lfs.pyx":506
+  /* "littlefs/lfs.pyx":549
  *     return _raise_on_error(lfs_dir_close(&fs._impl, &dh._impl))
  * 
  * def dir_read(LFSFilesystem fs, LFSDirectory dh, filename_encoding=None):             # <<<<<<<<<<<<<<
@@ -14335,7 +15071,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_56dir_read(CYTHON_UNUSED PyObject *__py
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":517
+/* "littlefs/lfs.pyx":560
  *         free(info)
  * 
  * def dir_tell(LFSFilesystem fs, LFSDirectory dh):             # <<<<<<<<<<<<<<
@@ -14384,39 +15120,39 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_fs,&__pyx_mstate_global->__pyx_n_u_dh,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 517, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 560, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  2:
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 517, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 560, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 517, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 560, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "dir_tell", 0) < (0)) __PYX_ERR(0, 517, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "dir_tell", 0) < (0)) __PYX_ERR(0, 560, __pyx_L3_error)
       for (Py_ssize_t i = __pyx_nargs; i < 2; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("dir_tell", 1, 2, 2, i); __PYX_ERR(0, 517, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("dir_tell", 1, 2, 2, i); __PYX_ERR(0, 560, __pyx_L3_error) }
       }
     } else if (unlikely(__pyx_nargs != 2)) {
       goto __pyx_L5_argtuple_error;
     } else {
       values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 517, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 560, __pyx_L3_error)
       values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 517, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 560, __pyx_L3_error)
     }
     __pyx_v_fs = ((struct __pyx_obj_8littlefs_3lfs_LFSFilesystem *)values[0]);
     __pyx_v_dh = ((struct __pyx_obj_8littlefs_3lfs_LFSDirectory *)values[1]);
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("dir_tell", 1, 2, 2, __pyx_nargs); __PYX_ERR(0, 517, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("dir_tell", 1, 2, 2, __pyx_nargs); __PYX_ERR(0, 560, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -14427,8 +15163,8 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   __Pyx_RefNannyFinishContext();
   return NULL;
   __pyx_L4_argument_unpacking_done:;
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 517, __pyx_L1_error)
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_dh), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSDirectory, 1, "dh", 0))) __PYX_ERR(0, 517, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 560, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_dh), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSDirectory, 1, "dh", 0))) __PYX_ERR(0, 560, __pyx_L1_error)
   __pyx_r = __pyx_pf_8littlefs_3lfs_58dir_tell(__pyx_self, __pyx_v_fs, __pyx_v_dh);
 
   /* function exit code */
@@ -14458,15 +15194,15 @@ static PyObject *__pyx_pf_8littlefs_3lfs_58dir_tell(CYTHON_UNUSED PyObject *__py
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("dir_tell", 0);
 
-  /* "littlefs/lfs.pyx":518
+  /* "littlefs/lfs.pyx":561
  * 
  * def dir_tell(LFSFilesystem fs, LFSDirectory dh):
  *     return _raise_on_error(lfs_dir_tell(&fs._impl, &dh._impl))             # <<<<<<<<<<<<<<
  * 
  * def dir_rewind(LFSFilesystem fs, LFSDirectory dh):
 */
-  __pyx_t_1 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_dir_tell((&__pyx_v_fs->_impl), (&__pyx_v_dh->_impl))); if (unlikely(__pyx_t_1 == ((int)-1))) __PYX_ERR(0, 518, __pyx_L1_error)
-  __pyx_t_2 = __Pyx_PyLong_From_int(__pyx_t_1); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 518, __pyx_L1_error)
+  __pyx_t_1 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_dir_tell((&__pyx_v_fs->_impl), (&__pyx_v_dh->_impl))); if (unlikely(__pyx_t_1 == ((int)-1))) __PYX_ERR(0, 561, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyLong_From_int(__pyx_t_1); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 561, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
 
   {
@@ -14480,7 +15216,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_58dir_tell(CYTHON_UNUSED PyObject *__py
   __pyx_t_2 = 0;
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":517
+  /* "littlefs/lfs.pyx":560
  *         free(info)
  * 
  * def dir_tell(LFSFilesystem fs, LFSDirectory dh):             # <<<<<<<<<<<<<<
@@ -14499,7 +15235,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_58dir_tell(CYTHON_UNUSED PyObject *__py
   return __pyx_r;
 }
 
-/* "littlefs/lfs.pyx":520
+/* "littlefs/lfs.pyx":563
  *     return _raise_on_error(lfs_dir_tell(&fs._impl, &dh._impl))
  * 
  * def dir_rewind(LFSFilesystem fs, LFSDirectory dh):             # <<<<<<<<<<<<<<
@@ -14547,39 +15283,39 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_fs,&__pyx_mstate_global->__pyx_n_u_dh,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 520, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 563, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  2:
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 520, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 563, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 520, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 563, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "dir_rewind", 0) < (0)) __PYX_ERR(0, 520, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "dir_rewind", 0) < (0)) __PYX_ERR(0, 563, __pyx_L3_error)
       for (Py_ssize_t i = __pyx_nargs; i < 2; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("dir_rewind", 1, 2, 2, i); __PYX_ERR(0, 520, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("dir_rewind", 1, 2, 2, i); __PYX_ERR(0, 563, __pyx_L3_error) }
       }
     } else if (unlikely(__pyx_nargs != 2)) {
       goto __pyx_L5_argtuple_error;
     } else {
       values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 520, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 563, __pyx_L3_error)
       values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 520, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 563, __pyx_L3_error)
     }
     __pyx_v_fs = ((struct __pyx_obj_8littlefs_3lfs_LFSFilesystem *)values[0]);
     __pyx_v_dh = ((struct __pyx_obj_8littlefs_3lfs_LFSDirectory *)values[1]);
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("dir_rewind", 1, 2, 2, __pyx_nargs); __PYX_ERR(0, 520, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("dir_rewind", 1, 2, 2, __pyx_nargs); __PYX_ERR(0, 563, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -14590,8 +15326,8 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   __Pyx_RefNannyFinishContext();
   return NULL;
   __pyx_L4_argument_unpacking_done:;
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 520, __pyx_L1_error)
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_dh), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSDirectory, 1, "dh", 0))) __PYX_ERR(0, 520, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_fs), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSFilesystem, 1, "fs", 0))) __PYX_ERR(0, 563, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_dh), __pyx_mstate_global->__pyx_ptype_8littlefs_3lfs_LFSDirectory, 1, "dh", 0))) __PYX_ERR(0, 563, __pyx_L1_error)
   __pyx_r = __pyx_pf_8littlefs_3lfs_60dir_rewind(__pyx_self, __pyx_v_fs, __pyx_v_dh);
 
   /* function exit code */
@@ -14621,13 +15357,13 @@ static PyObject *__pyx_pf_8littlefs_3lfs_60dir_rewind(CYTHON_UNUSED PyObject *__
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("dir_rewind", 0);
 
-  /* "littlefs/lfs.pyx":521
+  /* "littlefs/lfs.pyx":564
  * 
  * def dir_rewind(LFSFilesystem fs, LFSDirectory dh):
  *     return _raise_on_error(lfs_dir_rewind(&fs._impl, &dh._impl))             # <<<<<<<<<<<<<<
 */
-  __pyx_t_1 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_dir_rewind((&__pyx_v_fs->_impl), (&__pyx_v_dh->_impl))); if (unlikely(__pyx_t_1 == ((int)-1))) __PYX_ERR(0, 521, __pyx_L1_error)
-  __pyx_t_2 = __Pyx_PyLong_From_int(__pyx_t_1); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 521, __pyx_L1_error)
+  __pyx_t_1 = __pyx_f_8littlefs_3lfs__raise_on_error(lfs_dir_rewind((&__pyx_v_fs->_impl), (&__pyx_v_dh->_impl))); if (unlikely(__pyx_t_1 == ((int)-1))) __PYX_ERR(0, 564, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyLong_From_int(__pyx_t_1); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 564, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
 
   {
@@ -14641,7 +15377,7 @@ static PyObject *__pyx_pf_8littlefs_3lfs_60dir_rewind(CYTHON_UNUSED PyObject *__
   __pyx_t_2 = 0;
   goto __pyx_L0;
 
-  /* "littlefs/lfs.pyx":520
+  /* "littlefs/lfs.pyx":563
  *     return _raise_on_error(lfs_dir_tell(&fs._impl, &dh._impl))
  * 
  * def dir_rewind(LFSFilesystem fs, LFSDirectory dh):             # <<<<<<<<<<<<<<
@@ -15781,21 +16517,21 @@ static int __Pyx_modinit_Exttype___pyx_obj_8littlefs_3lfs_LFSConfig(__pyx_mstate
   __Pyx_RefNannySetupContext("__Pyx_modinit_Exttype___pyx_obj_8littlefs_3lfs_LFSConfig", 0);
   /*--- Exttype __pyx_obj_8littlefs_3lfs_LFSConfig ---*/
   #if CYTHON_USE_TYPE_SPECS
-  __pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSConfig = (PyTypeObject *) __Pyx_PyType_FromModuleAndSpec(__pyx_m, &__pyx_type_8littlefs_3lfs_LFSConfig_spec, NULL); if (unlikely(!__pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSConfig)) __PYX_ERR(0, 86, __pyx_L1_error)
+  __pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSConfig = (PyTypeObject *) __Pyx_PyType_FromModuleAndSpec(__pyx_m, &__pyx_type_8littlefs_3lfs_LFSConfig_spec, NULL); if (unlikely(!__pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSConfig)) __PYX_ERR(0, 129, __pyx_L1_error)
   #else
   __pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSConfig = &__pyx_type_8littlefs_3lfs_LFSConfig;
   #endif
   #if !CYTHON_COMPILING_IN_LIMITED_API
   #endif
   #if !CYTHON_USE_TYPE_SPECS
-  if (__Pyx_PyType_Ready(__pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSConfig) < (0)) __PYX_ERR(0, 86, __pyx_L1_error)
+  if (__Pyx_PyType_Ready(__pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSConfig) < (0)) __PYX_ERR(0, 129, __pyx_L1_error)
   #endif
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
   PyUnstable_Object_EnableDeferredRefcount((PyObject*)__pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSConfig);
   #endif
   #if CYTHON_UPDATE_DESCRIPTOR_DOC
   {
-    PyObject *wrapper = PyObject_GetAttrString((PyObject *)__pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSConfig, "__init__"); if (unlikely(!wrapper)) __PYX_ERR(0, 86, __pyx_L1_error)
+    PyObject *wrapper = PyObject_GetAttrString((PyObject *)__pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSConfig, "__init__"); if (unlikely(!wrapper)) __PYX_ERR(0, 129, __pyx_L1_error)
     if (Py_IS_TYPE(wrapper, &PyWrapperDescr_Type)) {
       __pyx_wrapperbase_8littlefs_3lfs_9LFSConfig_2__init__ = *((PyWrapperDescrObject *)wrapper)->d_base;
       __pyx_wrapperbase_8littlefs_3lfs_9LFSConfig_2__init__.doc = __pyx_doc_8littlefs_3lfs_9LFSConfig_2__init__;
@@ -15803,8 +16539,8 @@ static int __Pyx_modinit_Exttype___pyx_obj_8littlefs_3lfs_LFSConfig(__pyx_mstate
     }
   }
   #endif
-  if (PyObject_SetAttr(__pyx_m, __pyx_mstate_global->__pyx_n_u_LFSConfig, (PyObject *) __pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSConfig) < (0)) __PYX_ERR(0, 86, __pyx_L1_error)
-  if (__Pyx_setup_reduce((PyObject *) __pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSConfig) < (0)) __PYX_ERR(0, 86, __pyx_L1_error)
+  if (PyObject_SetAttr(__pyx_m, __pyx_mstate_global->__pyx_n_u_LFSConfig, (PyObject *) __pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSConfig) < (0)) __PYX_ERR(0, 129, __pyx_L1_error)
+  if (__Pyx_setup_reduce((PyObject *) __pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSConfig) < (0)) __PYX_ERR(0, 129, __pyx_L1_error)
   __Pyx_RefNannyFinishContext();
   return 0;
   __pyx_L1_error:;
@@ -15821,14 +16557,14 @@ static int __Pyx_modinit_Exttype___pyx_obj_8littlefs_3lfs_LFSFilesystem(__pyx_ms
   __Pyx_RefNannySetupContext("__Pyx_modinit_Exttype___pyx_obj_8littlefs_3lfs_LFSFilesystem", 0);
   /*--- Exttype __pyx_obj_8littlefs_3lfs_LFSFilesystem ---*/
   #if CYTHON_USE_TYPE_SPECS
-  __pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSFilesystem = (PyTypeObject *) __Pyx_PyType_FromModuleAndSpec(__pyx_m, &__pyx_type_8littlefs_3lfs_LFSFilesystem_spec, NULL); if (unlikely(!__pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSFilesystem)) __PYX_ERR(0, 258, __pyx_L1_error)
+  __pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSFilesystem = (PyTypeObject *) __Pyx_PyType_FromModuleAndSpec(__pyx_m, &__pyx_type_8littlefs_3lfs_LFSFilesystem_spec, NULL); if (unlikely(!__pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSFilesystem)) __PYX_ERR(0, 301, __pyx_L1_error)
   #else
   __pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSFilesystem = &__pyx_type_8littlefs_3lfs_LFSFilesystem;
   #endif
   #if !CYTHON_COMPILING_IN_LIMITED_API
   #endif
   #if !CYTHON_USE_TYPE_SPECS
-  if (__Pyx_PyType_Ready(__pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSFilesystem) < (0)) __PYX_ERR(0, 258, __pyx_L1_error)
+  if (__Pyx_PyType_Ready(__pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSFilesystem) < (0)) __PYX_ERR(0, 301, __pyx_L1_error)
   #endif
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
   PyUnstable_Object_EnableDeferredRefcount((PyObject*)__pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSFilesystem);
@@ -15838,8 +16574,8 @@ static int __Pyx_modinit_Exttype___pyx_obj_8littlefs_3lfs_LFSFilesystem(__pyx_ms
     __pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSFilesystem->tp_getattro = PyObject_GenericGetAttr;
   }
   #endif
-  if (PyObject_SetAttr(__pyx_m, __pyx_mstate_global->__pyx_n_u_LFSFilesystem, (PyObject *) __pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSFilesystem) < (0)) __PYX_ERR(0, 258, __pyx_L1_error)
-  if (__Pyx_setup_reduce((PyObject *) __pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSFilesystem) < (0)) __PYX_ERR(0, 258, __pyx_L1_error)
+  if (PyObject_SetAttr(__pyx_m, __pyx_mstate_global->__pyx_n_u_LFSFilesystem, (PyObject *) __pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSFilesystem) < (0)) __PYX_ERR(0, 301, __pyx_L1_error)
+  if (__Pyx_setup_reduce((PyObject *) __pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSFilesystem) < (0)) __PYX_ERR(0, 301, __pyx_L1_error)
   __Pyx_RefNannyFinishContext();
   return 0;
   __pyx_L1_error:;
@@ -15856,14 +16592,14 @@ static int __Pyx_modinit_Exttype___pyx_obj_8littlefs_3lfs_LFSFile(__pyx_mstatety
   __Pyx_RefNannySetupContext("__Pyx_modinit_Exttype___pyx_obj_8littlefs_3lfs_LFSFile", 0);
   /*--- Exttype __pyx_obj_8littlefs_3lfs_LFSFile ---*/
   #if CYTHON_USE_TYPE_SPECS
-  __pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSFile = (PyTypeObject *) __Pyx_PyType_FromModuleAndSpec(__pyx_m, &__pyx_type_8littlefs_3lfs_LFSFile_spec, NULL); if (unlikely(!__pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSFile)) __PYX_ERR(0, 266, __pyx_L1_error)
+  __pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSFile = (PyTypeObject *) __Pyx_PyType_FromModuleAndSpec(__pyx_m, &__pyx_type_8littlefs_3lfs_LFSFile_spec, NULL); if (unlikely(!__pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSFile)) __PYX_ERR(0, 309, __pyx_L1_error)
   #else
   __pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSFile = &__pyx_type_8littlefs_3lfs_LFSFile;
   #endif
   #if !CYTHON_COMPILING_IN_LIMITED_API
   #endif
   #if !CYTHON_USE_TYPE_SPECS
-  if (__Pyx_PyType_Ready(__pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSFile) < (0)) __PYX_ERR(0, 266, __pyx_L1_error)
+  if (__Pyx_PyType_Ready(__pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSFile) < (0)) __PYX_ERR(0, 309, __pyx_L1_error)
   #endif
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
   PyUnstable_Object_EnableDeferredRefcount((PyObject*)__pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSFile);
@@ -15873,8 +16609,8 @@ static int __Pyx_modinit_Exttype___pyx_obj_8littlefs_3lfs_LFSFile(__pyx_mstatety
     __pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSFile->tp_getattro = PyObject_GenericGetAttr;
   }
   #endif
-  if (PyObject_SetAttr(__pyx_m, __pyx_mstate_global->__pyx_n_u_LFSFile, (PyObject *) __pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSFile) < (0)) __PYX_ERR(0, 266, __pyx_L1_error)
-  if (__Pyx_setup_reduce((PyObject *) __pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSFile) < (0)) __PYX_ERR(0, 266, __pyx_L1_error)
+  if (PyObject_SetAttr(__pyx_m, __pyx_mstate_global->__pyx_n_u_LFSFile, (PyObject *) __pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSFile) < (0)) __PYX_ERR(0, 309, __pyx_L1_error)
+  if (__Pyx_setup_reduce((PyObject *) __pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSFile) < (0)) __PYX_ERR(0, 309, __pyx_L1_error)
   __Pyx_RefNannyFinishContext();
   return 0;
   __pyx_L1_error:;
@@ -15891,14 +16627,14 @@ static int __Pyx_modinit_Exttype___pyx_obj_8littlefs_3lfs_LFSDirectory(__pyx_mst
   __Pyx_RefNannySetupContext("__Pyx_modinit_Exttype___pyx_obj_8littlefs_3lfs_LFSDirectory", 0);
   /*--- Exttype __pyx_obj_8littlefs_3lfs_LFSDirectory ---*/
   #if CYTHON_USE_TYPE_SPECS
-  __pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSDirectory = (PyTypeObject *) __Pyx_PyType_FromModuleAndSpec(__pyx_m, &__pyx_type_8littlefs_3lfs_LFSDirectory_spec, NULL); if (unlikely(!__pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSDirectory)) __PYX_ERR(0, 275, __pyx_L1_error)
+  __pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSDirectory = (PyTypeObject *) __Pyx_PyType_FromModuleAndSpec(__pyx_m, &__pyx_type_8littlefs_3lfs_LFSDirectory_spec, NULL); if (unlikely(!__pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSDirectory)) __PYX_ERR(0, 318, __pyx_L1_error)
   #else
   __pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSDirectory = &__pyx_type_8littlefs_3lfs_LFSDirectory;
   #endif
   #if !CYTHON_COMPILING_IN_LIMITED_API
   #endif
   #if !CYTHON_USE_TYPE_SPECS
-  if (__Pyx_PyType_Ready(__pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSDirectory) < (0)) __PYX_ERR(0, 275, __pyx_L1_error)
+  if (__Pyx_PyType_Ready(__pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSDirectory) < (0)) __PYX_ERR(0, 318, __pyx_L1_error)
   #endif
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
   PyUnstable_Object_EnableDeferredRefcount((PyObject*)__pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSDirectory);
@@ -15908,8 +16644,8 @@ static int __Pyx_modinit_Exttype___pyx_obj_8littlefs_3lfs_LFSDirectory(__pyx_mst
     __pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSDirectory->tp_getattro = PyObject_GenericGetAttr;
   }
   #endif
-  if (PyObject_SetAttr(__pyx_m, __pyx_mstate_global->__pyx_n_u_LFSDirectory, (PyObject *) __pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSDirectory) < (0)) __PYX_ERR(0, 275, __pyx_L1_error)
-  if (__Pyx_setup_reduce((PyObject *) __pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSDirectory) < (0)) __PYX_ERR(0, 275, __pyx_L1_error)
+  if (PyObject_SetAttr(__pyx_m, __pyx_mstate_global->__pyx_n_u_LFSDirectory, (PyObject *) __pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSDirectory) < (0)) __PYX_ERR(0, 318, __pyx_L1_error)
+  if (__Pyx_setup_reduce((PyObject *) __pyx_mstate->__pyx_ptype_8littlefs_3lfs_LFSDirectory) < (0)) __PYX_ERR(0, 318, __pyx_L1_error)
   __Pyx_RefNannyFinishContext();
   return 0;
   __pyx_L1_error:;
@@ -15926,14 +16662,14 @@ static int __Pyx_modinit_Exttype___pyx_obj_8littlefs_3lfs___pyx_scope_struct__ge
   __Pyx_RefNannySetupContext("__Pyx_modinit_Exttype___pyx_obj_8littlefs_3lfs___pyx_scope_struct__genexpr", 0);
   /*--- Exttype __pyx_obj_8littlefs_3lfs___pyx_scope_struct__genexpr ---*/
   #if CYTHON_USE_TYPE_SPECS
-  __pyx_mstate->__pyx_ptype_8littlefs_3lfs___pyx_scope_struct__genexpr = (PyTypeObject *) __Pyx_PyType_FromModuleAndSpec(__pyx_m, &__pyx_type_8littlefs_3lfs___pyx_scope_struct__genexpr_spec, NULL); if (unlikely(!__pyx_mstate->__pyx_ptype_8littlefs_3lfs___pyx_scope_struct__genexpr)) __PYX_ERR(0, 422, __pyx_L1_error)
+  __pyx_mstate->__pyx_ptype_8littlefs_3lfs___pyx_scope_struct__genexpr = (PyTypeObject *) __Pyx_PyType_FromModuleAndSpec(__pyx_m, &__pyx_type_8littlefs_3lfs___pyx_scope_struct__genexpr_spec, NULL); if (unlikely(!__pyx_mstate->__pyx_ptype_8littlefs_3lfs___pyx_scope_struct__genexpr)) __PYX_ERR(0, 465, __pyx_L1_error)
   #else
   __pyx_mstate->__pyx_ptype_8littlefs_3lfs___pyx_scope_struct__genexpr = &__pyx_type_8littlefs_3lfs___pyx_scope_struct__genexpr;
   #endif
   #if !CYTHON_COMPILING_IN_LIMITED_API
   #endif
   #if !CYTHON_USE_TYPE_SPECS
-  if (__Pyx_PyType_Ready(__pyx_mstate->__pyx_ptype_8littlefs_3lfs___pyx_scope_struct__genexpr) < (0)) __PYX_ERR(0, 422, __pyx_L1_error)
+  if (__Pyx_PyType_Ready(__pyx_mstate->__pyx_ptype_8littlefs_3lfs___pyx_scope_struct__genexpr) < (0)) __PYX_ERR(0, 465, __pyx_L1_error)
   #endif
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
   PyUnstable_Object_EnableDeferredRefcount((PyObject*)__pyx_mstate->__pyx_ptype_8littlefs_3lfs___pyx_scope_struct__genexpr);
@@ -16172,6 +16908,7 @@ static CYTHON_SMALL_CODE int __pyx_pymod_exec_lfs(PyObject *__pyx_pyinit_module)
   PyObject *__pyx_t_4 = NULL;
   PyObject *__pyx_t_5 = NULL;
   PyObject *__pyx_t_6 = NULL;
+  size_t __pyx_t_7;
   int __pyx_lineno = 0;
   const char *__pyx_filename = NULL;
   int __pyx_clineno = 0;
@@ -16269,7 +17006,7 @@ __Pyx_RefNannySetupContext("PyInit_lfs", 0);
   /* "littlefs/lfs.pyx":1
  * import logging             # <<<<<<<<<<<<<<
  * import enum
- * from typing import NamedTuple
+ * import threading
 */
   __pyx_t_1 = __Pyx_Import(__pyx_mstate_global->__pyx_n_u_logging, 0, 0, NULL, 0); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 1, __pyx_L1_error)
   __pyx_t_2 = __pyx_t_1;
@@ -16280,8 +17017,8 @@ __Pyx_RefNannySetupContext("PyInit_lfs", 0);
   /* "littlefs/lfs.pyx":2
  * import logging
  * import enum             # <<<<<<<<<<<<<<
+ * import threading
  * from typing import NamedTuple
- * # Import all definitions
 */
   __pyx_t_1 = __Pyx_Import(__pyx_mstate_global->__pyx_n_u_enum, 0, 0, NULL, 0); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 2, __pyx_L1_error)
   __pyx_t_2 = __pyx_t_1;
@@ -16292,28 +17029,41 @@ __Pyx_RefNannySetupContext("PyInit_lfs", 0);
   /* "littlefs/lfs.pyx":3
  * import logging
  * import enum
+ * import threading             # <<<<<<<<<<<<<<
+ * from typing import NamedTuple
+ * # Import all definitions
+*/
+  __pyx_t_1 = __Pyx_Import(__pyx_mstate_global->__pyx_n_u_threading, 0, 0, NULL, 0); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 3, __pyx_L1_error)
+  __pyx_t_2 = __pyx_t_1;
+  __Pyx_GOTREF(__pyx_t_2);
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_threading, __pyx_t_2) < (0)) __PYX_ERR(0, 3, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
+
+  /* "littlefs/lfs.pyx":4
+ * import enum
+ * import threading
  * from typing import NamedTuple             # <<<<<<<<<<<<<<
  * # Import all definitions
  * # from littlefs._lfs cimport *
 */
   {
     PyObject* const __pyx_imported_names[] = {__pyx_mstate_global->__pyx_n_u_NamedTuple};
-    __pyx_t_1 = __Pyx_Import(__pyx_mstate_global->__pyx_n_u_typing, __pyx_imported_names, 1, NULL, 0); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 3, __pyx_L1_error)
+    __pyx_t_1 = __Pyx_Import(__pyx_mstate_global->__pyx_n_u_typing, __pyx_imported_names, 1, NULL, 0); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 4, __pyx_L1_error)
   }
   __pyx_t_2 = __pyx_t_1;
   __Pyx_GOTREF(__pyx_t_2);
   {
     PyObject* const __pyx_imported_names[] = {__pyx_mstate_global->__pyx_n_u_NamedTuple};
     __pyx_t_3 = 0; {
-      __pyx_t_4 = __Pyx_ImportFrom(__pyx_t_2, __pyx_imported_names[__pyx_t_3]); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 3, __pyx_L1_error)
+      __pyx_t_4 = __Pyx_ImportFrom(__pyx_t_2, __pyx_imported_names[__pyx_t_3]); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 4, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_4);
-      if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_imported_names[__pyx_t_3], __pyx_t_4) < (0)) __PYX_ERR(0, 3, __pyx_L1_error)
+      if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_imported_names[__pyx_t_3], __pyx_t_4) < (0)) __PYX_ERR(0, 4, __pyx_L1_error)
       __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
     }
   }
   __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-  /* "littlefs/lfs.pyx":7
+  /* "littlefs/lfs.pyx":8
  * # from littlefs._lfs cimport *
  * 
  * from littlefs.context import UserContext             # <<<<<<<<<<<<<<
@@ -16322,36 +17072,12 @@ __Pyx_RefNannySetupContext("PyInit_lfs", 0);
 */
   {
     PyObject* const __pyx_imported_names[] = {__pyx_mstate_global->__pyx_n_u_UserContext};
-    __pyx_t_1 = __Pyx_Import(__pyx_mstate_global->__pyx_n_u_littlefs_context, __pyx_imported_names, 1, NULL, 0); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 7, __pyx_L1_error)
+    __pyx_t_1 = __Pyx_Import(__pyx_mstate_global->__pyx_n_u_littlefs_context, __pyx_imported_names, 1, NULL, 0); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 8, __pyx_L1_error)
   }
   __pyx_t_2 = __pyx_t_1;
   __Pyx_GOTREF(__pyx_t_2);
   {
     PyObject* const __pyx_imported_names[] = {__pyx_mstate_global->__pyx_n_u_UserContext};
-    __pyx_t_3 = 0; {
-      __pyx_t_4 = __Pyx_ImportFrom(__pyx_t_2, __pyx_imported_names[__pyx_t_3]); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 7, __pyx_L1_error)
-      __Pyx_GOTREF(__pyx_t_4);
-      if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_imported_names[__pyx_t_3], __pyx_t_4) < (0)) __PYX_ERR(0, 7, __pyx_L1_error)
-      __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
-    }
-  }
-  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
-
-  /* "littlefs/lfs.pyx":8
- * 
- * from littlefs.context import UserContext
- * from littlefs import errors             # <<<<<<<<<<<<<<
- * 
- * 
-*/
-  {
-    PyObject* const __pyx_imported_names[] = {__pyx_mstate_global->__pyx_n_u_errors};
-    __pyx_t_1 = __Pyx_Import(__pyx_mstate_global->__pyx_n_u_littlefs, __pyx_imported_names, 1, NULL, 0); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 8, __pyx_L1_error)
-  }
-  __pyx_t_2 = __pyx_t_1;
-  __Pyx_GOTREF(__pyx_t_2);
-  {
-    PyObject* const __pyx_imported_names[] = {__pyx_mstate_global->__pyx_n_u_errors};
     __pyx_t_3 = 0; {
       __pyx_t_4 = __Pyx_ImportFrom(__pyx_t_2, __pyx_imported_names[__pyx_t_3]); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 8, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_4);
@@ -16361,338 +17087,443 @@ __Pyx_RefNannySetupContext("PyInit_lfs", 0);
   }
   __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-  /* "littlefs/lfs.pyx":11
+  /* "littlefs/lfs.pyx":9
+ * 
+ * from littlefs.context import UserContext
+ * from littlefs import errors             # <<<<<<<<<<<<<<
+ * 
+ * 
+*/
+  {
+    PyObject* const __pyx_imported_names[] = {__pyx_mstate_global->__pyx_n_u_errors};
+    __pyx_t_1 = __Pyx_Import(__pyx_mstate_global->__pyx_n_u_littlefs, __pyx_imported_names, 1, NULL, 0); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 9, __pyx_L1_error)
+  }
+  __pyx_t_2 = __pyx_t_1;
+  __Pyx_GOTREF(__pyx_t_2);
+  {
+    PyObject* const __pyx_imported_names[] = {__pyx_mstate_global->__pyx_n_u_errors};
+    __pyx_t_3 = 0; {
+      __pyx_t_4 = __Pyx_ImportFrom(__pyx_t_2, __pyx_imported_names[__pyx_t_3]); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 9, __pyx_L1_error)
+      __Pyx_GOTREF(__pyx_t_4);
+      if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_imported_names[__pyx_t_3], __pyx_t_4) < (0)) __PYX_ERR(0, 9, __pyx_L1_error)
+      __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+    }
+  }
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
+
+  /* "littlefs/lfs.pyx":12
  * 
  * 
  * FILENAME_ENCODING = 'utf-8'             # <<<<<<<<<<<<<<
  * """Default filename encoding.
  * 
 */
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_FILENAME_ENCODING, __pyx_mstate_global->__pyx_kp_u_utf_8) < (0)) __PYX_ERR(0, 11, __pyx_L1_error)
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_FILENAME_ENCODING, __pyx_mstate_global->__pyx_kp_u_utf_8) < (0)) __PYX_ERR(0, 12, __pyx_L1_error)
 
-  /* "littlefs/lfs.pyx":19
+  /* "littlefs/lfs.pyx":20
  * """
  * 
  * class LFSStat(NamedTuple):             # <<<<<<<<<<<<<<
  *     """Littlefs File / Directory status."""
  *     type: int
 */
-  __Pyx_GetModuleGlobalName(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_NamedTuple); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 19, __pyx_L1_error)
+  __Pyx_GetModuleGlobalName(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_NamedTuple); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 20, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
   {
     PyObject* __pyx_temp[1] = {__pyx_t_2};
-    __pyx_t_4 = __Pyx_PyTuple_FromArray(__pyx_temp, 1); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 19, __pyx_L1_error)
+    __pyx_t_4 = __Pyx_PyTuple_FromArray(__pyx_temp, 1); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 20, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_4);
   }
   __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
   __pyx_t_2 = __pyx_t_4;
   __Pyx_INCREF(__pyx_t_2);
-  __pyx_t_5 = __Pyx_PEP560_update_bases(__pyx_t_2); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 19, __pyx_L1_error)
+  __pyx_t_5 = __Pyx_PEP560_update_bases(__pyx_t_2); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 20, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_5);
   __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
-  __pyx_t_2 = __Pyx_CalculateMetaclass(NULL, __pyx_t_5); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 19, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_CalculateMetaclass(NULL, __pyx_t_5); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 20, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
-  __pyx_t_6 = __Pyx_Py3MetaclassPrepare(__pyx_t_2, __pyx_t_5, __pyx_mstate_global->__pyx_n_u_LFSStat, __pyx_mstate_global->__pyx_n_u_LFSStat, (PyObject *) NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_kp_u_Littlefs_File_Directory_status); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 19, __pyx_L1_error)
+  __pyx_t_6 = __Pyx_Py3MetaclassPrepare(__pyx_t_2, __pyx_t_5, __pyx_mstate_global->__pyx_n_u_LFSStat, __pyx_mstate_global->__pyx_n_u_LFSStat, (PyObject *) NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_kp_u_Littlefs_File_Directory_status); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 20, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_6);
   if (__pyx_t_5 != __pyx_t_4) {
-    if (unlikely((PyDict_SetItemString(__pyx_t_6, "__orig_bases__", __pyx_t_4) < 0))) __PYX_ERR(0, 19, __pyx_L1_error)
+    if (unlikely((PyDict_SetItemString(__pyx_t_6, "__orig_bases__", __pyx_t_4) < 0))) __PYX_ERR(0, 20, __pyx_L1_error)
   }
   __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
-  __pyx_t_4 = __Pyx_PyDict_NewPresized(3); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 19, __pyx_L1_error)
+  __pyx_t_4 = __Pyx_PyDict_NewPresized(3); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 20, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_4);
-  if (PyDict_SetItem(__pyx_t_4, __pyx_mstate_global->__pyx_n_u_type, __pyx_mstate_global->__pyx_n_u_int) < (0)) __PYX_ERR(0, 19, __pyx_L1_error)
-  if (PyDict_SetItem(__pyx_t_4, __pyx_mstate_global->__pyx_n_u_size, __pyx_mstate_global->__pyx_n_u_int) < (0)) __PYX_ERR(0, 19, __pyx_L1_error)
-  if (PyDict_SetItem(__pyx_t_4, __pyx_mstate_global->__pyx_n_u_name_2, __pyx_mstate_global->__pyx_n_u_str) < (0)) __PYX_ERR(0, 19, __pyx_L1_error)
-  if (__Pyx_SetNameInClass(__pyx_t_6, __pyx_mstate_global->__pyx_n_u_annotations, __pyx_t_4) < (0)) __PYX_ERR(0, 19, __pyx_L1_error)
+  if (PyDict_SetItem(__pyx_t_4, __pyx_mstate_global->__pyx_n_u_type, __pyx_mstate_global->__pyx_n_u_int) < (0)) __PYX_ERR(0, 20, __pyx_L1_error)
+  if (PyDict_SetItem(__pyx_t_4, __pyx_mstate_global->__pyx_n_u_size, __pyx_mstate_global->__pyx_n_u_int) < (0)) __PYX_ERR(0, 20, __pyx_L1_error)
+  if (PyDict_SetItem(__pyx_t_4, __pyx_mstate_global->__pyx_n_u_name_2, __pyx_mstate_global->__pyx_n_u_str) < (0)) __PYX_ERR(0, 20, __pyx_L1_error)
+  if (__Pyx_SetNameInClass(__pyx_t_6, __pyx_mstate_global->__pyx_n_u_annotations, __pyx_t_4) < (0)) __PYX_ERR(0, 20, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
 
-  /* "littlefs/lfs.pyx":26
+  /* "littlefs/lfs.pyx":27
  * 
  *     # Constants
  *     TYPE_REG = LFS_TYPE_REG             # <<<<<<<<<<<<<<
  *     TYPE_DIR = LFS_TYPE_DIR
  * 
 */
-  __pyx_t_4 = __Pyx_PyLong_From_enum__lfs_type(LFS_TYPE_REG); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 26, __pyx_L1_error)
+  __pyx_t_4 = __Pyx_PyLong_From_enum__lfs_type(LFS_TYPE_REG); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 27, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_4);
-  if (__Pyx_SetNameInClass(__pyx_t_6, __pyx_mstate_global->__pyx_n_u_TYPE_REG, __pyx_t_4) < (0)) __PYX_ERR(0, 26, __pyx_L1_error)
+  if (__Pyx_SetNameInClass(__pyx_t_6, __pyx_mstate_global->__pyx_n_u_TYPE_REG, __pyx_t_4) < (0)) __PYX_ERR(0, 27, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
 
-  /* "littlefs/lfs.pyx":27
+  /* "littlefs/lfs.pyx":28
  *     # Constants
  *     TYPE_REG = LFS_TYPE_REG
  *     TYPE_DIR = LFS_TYPE_DIR             # <<<<<<<<<<<<<<
  * 
  * 
 */
-  __pyx_t_4 = __Pyx_PyLong_From_enum__lfs_type(LFS_TYPE_DIR); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 27, __pyx_L1_error)
+  __pyx_t_4 = __Pyx_PyLong_From_enum__lfs_type(LFS_TYPE_DIR); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 28, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_4);
-  if (__Pyx_SetNameInClass(__pyx_t_6, __pyx_mstate_global->__pyx_n_u_TYPE_DIR, __pyx_t_4) < (0)) __PYX_ERR(0, 27, __pyx_L1_error)
+  if (__Pyx_SetNameInClass(__pyx_t_6, __pyx_mstate_global->__pyx_n_u_TYPE_DIR, __pyx_t_4) < (0)) __PYX_ERR(0, 28, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
 
-  /* "littlefs/lfs.pyx":19
+  /* "littlefs/lfs.pyx":20
  * """
  * 
  * class LFSStat(NamedTuple):             # <<<<<<<<<<<<<<
  *     """Littlefs File / Directory status."""
  *     type: int
 */
-  __pyx_t_4 = __Pyx_Py3ClassCreate(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_LFSStat, __pyx_t_5, __pyx_t_6, NULL, 0, 0); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 19, __pyx_L1_error)
+  __pyx_t_4 = __Pyx_Py3ClassCreate(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_LFSStat, __pyx_t_5, __pyx_t_6, NULL, 0, 0); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 20, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_4);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
   PyUnstable_Object_EnableDeferredRefcount(__pyx_t_4);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_LFSStat, __pyx_t_4) < (0)) __PYX_ERR(0, 19, __pyx_L1_error)
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_LFSStat, __pyx_t_4) < (0)) __PYX_ERR(0, 20, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
   __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
   __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
   __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
 
-  /* "littlefs/lfs.pyx":30
+  /* "littlefs/lfs.pyx":31
  * 
  * 
  * class LFSFSStat(NamedTuple):             # <<<<<<<<<<<<<<
  *     """Littlefs filesystem status."""
  *     disk_version: int
 */
-  __Pyx_GetModuleGlobalName(__pyx_t_5, __pyx_mstate_global->__pyx_n_u_NamedTuple); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 30, __pyx_L1_error)
+  __Pyx_GetModuleGlobalName(__pyx_t_5, __pyx_mstate_global->__pyx_n_u_NamedTuple); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 31, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_5);
   {
     PyObject* __pyx_temp[1] = {__pyx_t_5};
-    __pyx_t_2 = __Pyx_PyTuple_FromArray(__pyx_temp, 1); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 30, __pyx_L1_error)
+    __pyx_t_2 = __Pyx_PyTuple_FromArray(__pyx_temp, 1); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 31, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_2);
   }
   __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
   __pyx_t_5 = __pyx_t_2;
   __Pyx_INCREF(__pyx_t_5);
-  __pyx_t_6 = __Pyx_PEP560_update_bases(__pyx_t_5); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 30, __pyx_L1_error)
+  __pyx_t_6 = __Pyx_PEP560_update_bases(__pyx_t_5); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 31, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_6);
   __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
-  __pyx_t_5 = __Pyx_CalculateMetaclass(NULL, __pyx_t_6); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 30, __pyx_L1_error)
+  __pyx_t_5 = __Pyx_CalculateMetaclass(NULL, __pyx_t_6); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 31, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_5);
-  __pyx_t_4 = __Pyx_Py3MetaclassPrepare(__pyx_t_5, __pyx_t_6, __pyx_mstate_global->__pyx_n_u_LFSFSStat, __pyx_mstate_global->__pyx_n_u_LFSFSStat, (PyObject *) NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_kp_u_Littlefs_filesystem_status); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 30, __pyx_L1_error)
+  __pyx_t_4 = __Pyx_Py3MetaclassPrepare(__pyx_t_5, __pyx_t_6, __pyx_mstate_global->__pyx_n_u_LFSFSStat, __pyx_mstate_global->__pyx_n_u_LFSFSStat, (PyObject *) NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_kp_u_Littlefs_filesystem_status); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 31, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_4);
   if (__pyx_t_6 != __pyx_t_2) {
-    if (unlikely((PyDict_SetItemString(__pyx_t_4, "__orig_bases__", __pyx_t_2) < 0))) __PYX_ERR(0, 30, __pyx_L1_error)
+    if (unlikely((PyDict_SetItemString(__pyx_t_4, "__orig_bases__", __pyx_t_2) < 0))) __PYX_ERR(0, 31, __pyx_L1_error)
   }
   __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
-  __pyx_t_2 = __Pyx_PyDict_NewPresized(6); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 30, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyDict_NewPresized(6); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 31, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
-  if (PyDict_SetItem(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_disk_version, __pyx_mstate_global->__pyx_n_u_int) < (0)) __PYX_ERR(0, 30, __pyx_L1_error)
-  if (PyDict_SetItem(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_name_max, __pyx_mstate_global->__pyx_n_u_int) < (0)) __PYX_ERR(0, 30, __pyx_L1_error)
-  if (PyDict_SetItem(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_file_max, __pyx_mstate_global->__pyx_n_u_int) < (0)) __PYX_ERR(0, 30, __pyx_L1_error)
-  if (PyDict_SetItem(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_attr_max, __pyx_mstate_global->__pyx_n_u_int) < (0)) __PYX_ERR(0, 30, __pyx_L1_error)
-  if (PyDict_SetItem(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_block_count, __pyx_mstate_global->__pyx_n_u_int) < (0)) __PYX_ERR(0, 30, __pyx_L1_error)
-  if (PyDict_SetItem(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_block_size, __pyx_mstate_global->__pyx_n_u_int) < (0)) __PYX_ERR(0, 30, __pyx_L1_error)
-  if (__Pyx_SetNameInClass(__pyx_t_4, __pyx_mstate_global->__pyx_n_u_annotations, __pyx_t_2) < (0)) __PYX_ERR(0, 30, __pyx_L1_error)
+  if (PyDict_SetItem(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_disk_version, __pyx_mstate_global->__pyx_n_u_int) < (0)) __PYX_ERR(0, 31, __pyx_L1_error)
+  if (PyDict_SetItem(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_name_max, __pyx_mstate_global->__pyx_n_u_int) < (0)) __PYX_ERR(0, 31, __pyx_L1_error)
+  if (PyDict_SetItem(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_file_max, __pyx_mstate_global->__pyx_n_u_int) < (0)) __PYX_ERR(0, 31, __pyx_L1_error)
+  if (PyDict_SetItem(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_attr_max, __pyx_mstate_global->__pyx_n_u_int) < (0)) __PYX_ERR(0, 31, __pyx_L1_error)
+  if (PyDict_SetItem(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_block_count, __pyx_mstate_global->__pyx_n_u_int) < (0)) __PYX_ERR(0, 31, __pyx_L1_error)
+  if (PyDict_SetItem(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_block_size, __pyx_mstate_global->__pyx_n_u_int) < (0)) __PYX_ERR(0, 31, __pyx_L1_error)
+  if (__Pyx_SetNameInClass(__pyx_t_4, __pyx_mstate_global->__pyx_n_u_annotations, __pyx_t_2) < (0)) __PYX_ERR(0, 31, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-  /* "littlefs/lfs.pyx":37
+  /* "littlefs/lfs.pyx":38
  *     attr_max: int
  *     block_count: int
  *     block_size: int             # <<<<<<<<<<<<<<
  * 
  * 
 */
-  __pyx_t_2 = __Pyx_Py3ClassCreate(__pyx_t_5, __pyx_mstate_global->__pyx_n_u_LFSFSStat, __pyx_t_6, __pyx_t_4, NULL, 0, 0); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 30, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_Py3ClassCreate(__pyx_t_5, __pyx_mstate_global->__pyx_n_u_LFSFSStat, __pyx_t_6, __pyx_t_4, NULL, 0, 0); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 31, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
   PyUnstable_Object_EnableDeferredRefcount(__pyx_t_2);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_LFSFSStat, __pyx_t_2) < (0)) __PYX_ERR(0, 30, __pyx_L1_error)
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_LFSFSStat, __pyx_t_2) < (0)) __PYX_ERR(0, 31, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
   __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
   __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
   __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
 
-  /* "littlefs/lfs.pyx":40
+  /* "littlefs/lfs.pyx":41
  * 
  * 
  * class LFSFileFlag(enum.IntFlag):             # <<<<<<<<<<<<<<
  *     """Littlefs file mode flags"""
  *     rdonly = LFS_O_RDONLY
 */
-  __Pyx_GetModuleGlobalName(__pyx_t_6, __pyx_mstate_global->__pyx_n_u_enum); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 40, __pyx_L1_error)
+  __Pyx_GetModuleGlobalName(__pyx_t_6, __pyx_mstate_global->__pyx_n_u_enum); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 41, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_6);
-  __pyx_t_5 = __Pyx_PyObject_GetAttrStr(__pyx_t_6, __pyx_mstate_global->__pyx_n_u_IntFlag); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 40, __pyx_L1_error)
+  __pyx_t_5 = __Pyx_PyObject_GetAttrStr(__pyx_t_6, __pyx_mstate_global->__pyx_n_u_IntFlag); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 41, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_5);
   __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
   {
     PyObject* __pyx_temp[1] = {__pyx_t_5};
-    __pyx_t_6 = __Pyx_PyTuple_FromArray(__pyx_temp, 1); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 40, __pyx_L1_error)
+    __pyx_t_6 = __Pyx_PyTuple_FromArray(__pyx_temp, 1); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 41, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_6);
   }
   __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
   __pyx_t_5 = __pyx_t_6;
   __Pyx_INCREF(__pyx_t_5);
-  __pyx_t_4 = __Pyx_PEP560_update_bases(__pyx_t_5); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 40, __pyx_L1_error)
+  __pyx_t_4 = __Pyx_PEP560_update_bases(__pyx_t_5); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 41, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_4);
   __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
-  __pyx_t_5 = __Pyx_CalculateMetaclass(NULL, __pyx_t_4); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 40, __pyx_L1_error)
+  __pyx_t_5 = __Pyx_CalculateMetaclass(NULL, __pyx_t_4); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 41, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_5);
-  __pyx_t_2 = __Pyx_Py3MetaclassPrepare(__pyx_t_5, __pyx_t_4, __pyx_mstate_global->__pyx_n_u_LFSFileFlag, __pyx_mstate_global->__pyx_n_u_LFSFileFlag, (PyObject *) NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_kp_u_Littlefs_file_mode_flags); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 40, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_Py3MetaclassPrepare(__pyx_t_5, __pyx_t_4, __pyx_mstate_global->__pyx_n_u_LFSFileFlag, __pyx_mstate_global->__pyx_n_u_LFSFileFlag, (PyObject *) NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_kp_u_Littlefs_file_mode_flags); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 41, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
   if (__pyx_t_4 != __pyx_t_6) {
-    if (unlikely((PyDict_SetItemString(__pyx_t_2, "__orig_bases__", __pyx_t_6) < 0))) __PYX_ERR(0, 40, __pyx_L1_error)
+    if (unlikely((PyDict_SetItemString(__pyx_t_2, "__orig_bases__", __pyx_t_6) < 0))) __PYX_ERR(0, 41, __pyx_L1_error)
   }
   __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
 
-  /* "littlefs/lfs.pyx":42
+  /* "littlefs/lfs.pyx":43
  * class LFSFileFlag(enum.IntFlag):
  *     """Littlefs file mode flags"""
  *     rdonly = LFS_O_RDONLY             # <<<<<<<<<<<<<<
  *     wronly = LFS_O_WRONLY
  *     rdwr = LFS_O_RDWR
 */
-  __pyx_t_6 = __Pyx_PyLong_From_enum__lfs_open_flags(LFS_O_RDONLY); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 42, __pyx_L1_error)
+  __pyx_t_6 = __Pyx_PyLong_From_enum__lfs_open_flags(LFS_O_RDONLY); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 43, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_6);
-  if (__Pyx_SetNameInClass(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_rdonly, __pyx_t_6) < (0)) __PYX_ERR(0, 42, __pyx_L1_error)
+  if (__Pyx_SetNameInClass(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_rdonly, __pyx_t_6) < (0)) __PYX_ERR(0, 43, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
 
-  /* "littlefs/lfs.pyx":43
+  /* "littlefs/lfs.pyx":44
  *     """Littlefs file mode flags"""
  *     rdonly = LFS_O_RDONLY
  *     wronly = LFS_O_WRONLY             # <<<<<<<<<<<<<<
  *     rdwr = LFS_O_RDWR
  *     creat = LFS_O_CREAT
 */
-  __pyx_t_6 = __Pyx_PyLong_From_enum__lfs_open_flags(LFS_O_WRONLY); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 43, __pyx_L1_error)
+  __pyx_t_6 = __Pyx_PyLong_From_enum__lfs_open_flags(LFS_O_WRONLY); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 44, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_6);
-  if (__Pyx_SetNameInClass(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_wronly, __pyx_t_6) < (0)) __PYX_ERR(0, 43, __pyx_L1_error)
+  if (__Pyx_SetNameInClass(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_wronly, __pyx_t_6) < (0)) __PYX_ERR(0, 44, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
 
-  /* "littlefs/lfs.pyx":44
+  /* "littlefs/lfs.pyx":45
  *     rdonly = LFS_O_RDONLY
  *     wronly = LFS_O_WRONLY
  *     rdwr = LFS_O_RDWR             # <<<<<<<<<<<<<<
  *     creat = LFS_O_CREAT
  *     excl = LFS_O_EXCL
 */
-  __pyx_t_6 = __Pyx_PyLong_From_enum__lfs_open_flags(LFS_O_RDWR); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 44, __pyx_L1_error)
+  __pyx_t_6 = __Pyx_PyLong_From_enum__lfs_open_flags(LFS_O_RDWR); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 45, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_6);
-  if (__Pyx_SetNameInClass(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_rdwr, __pyx_t_6) < (0)) __PYX_ERR(0, 44, __pyx_L1_error)
+  if (__Pyx_SetNameInClass(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_rdwr, __pyx_t_6) < (0)) __PYX_ERR(0, 45, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
 
-  /* "littlefs/lfs.pyx":45
+  /* "littlefs/lfs.pyx":46
  *     wronly = LFS_O_WRONLY
  *     rdwr = LFS_O_RDWR
  *     creat = LFS_O_CREAT             # <<<<<<<<<<<<<<
  *     excl = LFS_O_EXCL
  *     trunc = LFS_O_TRUNC
 */
-  __pyx_t_6 = __Pyx_PyLong_From_enum__lfs_open_flags(LFS_O_CREAT); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 45, __pyx_L1_error)
+  __pyx_t_6 = __Pyx_PyLong_From_enum__lfs_open_flags(LFS_O_CREAT); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 46, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_6);
-  if (__Pyx_SetNameInClass(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_creat, __pyx_t_6) < (0)) __PYX_ERR(0, 45, __pyx_L1_error)
+  if (__Pyx_SetNameInClass(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_creat, __pyx_t_6) < (0)) __PYX_ERR(0, 46, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
 
-  /* "littlefs/lfs.pyx":46
+  /* "littlefs/lfs.pyx":47
  *     rdwr = LFS_O_RDWR
  *     creat = LFS_O_CREAT
  *     excl = LFS_O_EXCL             # <<<<<<<<<<<<<<
  *     trunc = LFS_O_TRUNC
  *     append = LFS_O_APPEND
 */
-  __pyx_t_6 = __Pyx_PyLong_From_enum__lfs_open_flags(LFS_O_EXCL); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 46, __pyx_L1_error)
+  __pyx_t_6 = __Pyx_PyLong_From_enum__lfs_open_flags(LFS_O_EXCL); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 47, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_6);
-  if (__Pyx_SetNameInClass(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_excl, __pyx_t_6) < (0)) __PYX_ERR(0, 46, __pyx_L1_error)
+  if (__Pyx_SetNameInClass(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_excl, __pyx_t_6) < (0)) __PYX_ERR(0, 47, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
 
-  /* "littlefs/lfs.pyx":47
+  /* "littlefs/lfs.pyx":48
  *     creat = LFS_O_CREAT
  *     excl = LFS_O_EXCL
  *     trunc = LFS_O_TRUNC             # <<<<<<<<<<<<<<
  *     append = LFS_O_APPEND
  * 
 */
-  __pyx_t_6 = __Pyx_PyLong_From_enum__lfs_open_flags(LFS_O_TRUNC); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 47, __pyx_L1_error)
+  __pyx_t_6 = __Pyx_PyLong_From_enum__lfs_open_flags(LFS_O_TRUNC); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 48, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_6);
-  if (__Pyx_SetNameInClass(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_trunc, __pyx_t_6) < (0)) __PYX_ERR(0, 47, __pyx_L1_error)
+  if (__Pyx_SetNameInClass(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_trunc, __pyx_t_6) < (0)) __PYX_ERR(0, 48, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
 
-  /* "littlefs/lfs.pyx":48
+  /* "littlefs/lfs.pyx":49
  *     excl = LFS_O_EXCL
  *     trunc = LFS_O_TRUNC
  *     append = LFS_O_APPEND             # <<<<<<<<<<<<<<
  * 
  * 
 */
-  __pyx_t_6 = __Pyx_PyLong_From_enum__lfs_open_flags(LFS_O_APPEND); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 48, __pyx_L1_error)
+  __pyx_t_6 = __Pyx_PyLong_From_enum__lfs_open_flags(LFS_O_APPEND); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 49, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_6);
-  if (__Pyx_SetNameInClass(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_append, __pyx_t_6) < (0)) __PYX_ERR(0, 48, __pyx_L1_error)
+  if (__Pyx_SetNameInClass(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_append, __pyx_t_6) < (0)) __PYX_ERR(0, 49, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
 
-  /* "littlefs/lfs.pyx":40
+  /* "littlefs/lfs.pyx":41
  * 
  * 
  * class LFSFileFlag(enum.IntFlag):             # <<<<<<<<<<<<<<
  *     """Littlefs file mode flags"""
  *     rdonly = LFS_O_RDONLY
 */
-  __pyx_t_6 = __Pyx_Py3ClassCreate(__pyx_t_5, __pyx_mstate_global->__pyx_n_u_LFSFileFlag, __pyx_t_4, __pyx_t_2, NULL, 0, 0); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 40, __pyx_L1_error)
+  __pyx_t_6 = __Pyx_Py3ClassCreate(__pyx_t_5, __pyx_mstate_global->__pyx_n_u_LFSFileFlag, __pyx_t_4, __pyx_t_2, NULL, 0, 0); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 41, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_6);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
   PyUnstable_Object_EnableDeferredRefcount(__pyx_t_6);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_LFSFileFlag, __pyx_t_6) < (0)) __PYX_ERR(0, 40, __pyx_L1_error)
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_LFSFileFlag, __pyx_t_6) < (0)) __PYX_ERR(0, 41, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
   __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
   __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
   __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
 
-  /* "littlefs/lfs.pyx":52
+  /* "littlefs/lfs.pyx":53
  * 
  * # Export LFS version and disk version to python
  * __LFS_VERSION__ = (LFS_VERSION_MAJOR, LFS_VERSION_MINOR)             # <<<<<<<<<<<<<<
  * __LFS_DISK_VERSION__ = (LFS_DISK_VERSION_MAJOR, LFS_DISK_VERSION_MINOR)
  * 
 */
-  __pyx_t_4 = __Pyx_PyLong_From_int(LFS_VERSION_MAJOR); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 52, __pyx_L1_error)
+  __pyx_t_4 = __Pyx_PyLong_From_int(LFS_VERSION_MAJOR); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 53, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_4);
-  __pyx_t_5 = __Pyx_PyLong_From_int(LFS_VERSION_MINOR); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 52, __pyx_L1_error)
+  __pyx_t_5 = __Pyx_PyLong_From_int(LFS_VERSION_MINOR); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 53, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_5);
   {
     PyObject* __pyx_temp[2] = {__pyx_t_4, __pyx_t_5};
-    __pyx_t_2 = __Pyx_PyTuple_FromArray(__pyx_temp, 2); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 52, __pyx_L1_error)
+    __pyx_t_2 = __Pyx_PyTuple_FromArray(__pyx_temp, 2); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 53, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_2);
   }
   __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
   __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_LFS_VERSION, __pyx_t_2) < (0)) __PYX_ERR(0, 52, __pyx_L1_error)
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_LFS_VERSION, __pyx_t_2) < (0)) __PYX_ERR(0, 53, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-  /* "littlefs/lfs.pyx":53
+  /* "littlefs/lfs.pyx":54
  * # Export LFS version and disk version to python
  * __LFS_VERSION__ = (LFS_VERSION_MAJOR, LFS_VERSION_MINOR)
  * __LFS_DISK_VERSION__ = (LFS_DISK_VERSION_MAJOR, LFS_DISK_VERSION_MINOR)             # <<<<<<<<<<<<<<
  * 
  * 
 */
-  __pyx_t_2 = __Pyx_PyLong_From_int(LFS_DISK_VERSION_MAJOR); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 53, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyLong_From_int(LFS_DISK_VERSION_MAJOR); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 54, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
-  __pyx_t_5 = __Pyx_PyLong_From_int(LFS_DISK_VERSION_MINOR); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 53, __pyx_L1_error)
+  __pyx_t_5 = __Pyx_PyLong_From_int(LFS_DISK_VERSION_MINOR); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 54, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_5);
   {
     PyObject* __pyx_temp[2] = {__pyx_t_2, __pyx_t_5};
-    __pyx_t_4 = __Pyx_PyTuple_FromArray(__pyx_temp, 2); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 53, __pyx_L1_error)
+    __pyx_t_4 = __Pyx_PyTuple_FromArray(__pyx_temp, 2); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 54, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_4);
   }
   __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
   __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_LFS_DISK_VERSION, __pyx_t_4) < (0)) __PYX_ERR(0, 53, __pyx_L1_error)
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_LFS_DISK_VERSION, __pyx_t_4) < (0)) __PYX_ERR(0, 54, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+
+  /* "littlefs/lfs.pyx":62
+ * # callbacks run on the thread that made the littlefs call, so a thread-local
+ * # keeps concurrent filesystems on other threads apart.
+ * class _CallbackState(threading.local):             # <<<<<<<<<<<<<<
+ *     exception = None
+ * 
+*/
+  __Pyx_GetModuleGlobalName(__pyx_t_4, __pyx_mstate_global->__pyx_n_u_threading); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 62, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_4);
+  __pyx_t_5 = __Pyx_PyObject_GetAttrStr(__pyx_t_4, __pyx_mstate_global->__pyx_n_u_local); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 62, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_5);
+  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+  {
+    PyObject* __pyx_temp[1] = {__pyx_t_5};
+    __pyx_t_4 = __Pyx_PyTuple_FromArray(__pyx_temp, 1); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 62, __pyx_L1_error)
+    __Pyx_GOTREF(__pyx_t_4);
+  }
+  __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
+  __pyx_t_5 = __pyx_t_4;
+  __Pyx_INCREF(__pyx_t_5);
+  __pyx_t_2 = __Pyx_PEP560_update_bases(__pyx_t_5); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 62, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
+  __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
+  __pyx_t_5 = __Pyx_CalculateMetaclass(NULL, __pyx_t_2); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 62, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_5);
+  __pyx_t_6 = __Pyx_Py3MetaclassPrepare(__pyx_t_5, __pyx_t_2, __pyx_mstate_global->__pyx_n_u_CallbackState, __pyx_mstate_global->__pyx_n_u_CallbackState, (PyObject *) NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, (PyObject *) NULL); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 62, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_6);
+  if (__pyx_t_2 != __pyx_t_4) {
+    if (unlikely((PyDict_SetItemString(__pyx_t_6, "__orig_bases__", __pyx_t_4) < 0))) __PYX_ERR(0, 62, __pyx_L1_error)
+  }
+  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+
+  /* "littlefs/lfs.pyx":63
+ * # keeps concurrent filesystems on other threads apart.
+ * class _CallbackState(threading.local):
+ *     exception = None             # <<<<<<<<<<<<<<
+ * 
+ * 
+*/
+  if (__Pyx_SetNameInClass(__pyx_t_6, __pyx_mstate_global->__pyx_n_u_exception, Py_None) < (0)) __PYX_ERR(0, 63, __pyx_L1_error)
+
+  /* "littlefs/lfs.pyx":62
+ * # callbacks run on the thread that made the littlefs call, so a thread-local
+ * # keeps concurrent filesystems on other threads apart.
+ * class _CallbackState(threading.local):             # <<<<<<<<<<<<<<
+ *     exception = None
+ * 
+*/
+  __pyx_t_4 = __Pyx_Py3ClassCreate(__pyx_t_5, __pyx_mstate_global->__pyx_n_u_CallbackState, __pyx_t_2, __pyx_t_6, NULL, 0, 0); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 62, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_4);
+  #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_4);
+  #endif
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_CallbackState, __pyx_t_4) < (0)) __PYX_ERR(0, 62, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+  __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
+  __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
+
+  /* "littlefs/lfs.pyx":66
+ * 
+ * 
+ * _callback_state = _CallbackState()             # <<<<<<<<<<<<<<
+ * 
+ * 
+*/
+  __pyx_t_5 = NULL;
+  __Pyx_GetModuleGlobalName(__pyx_t_6, __pyx_mstate_global->__pyx_n_u_CallbackState); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 66, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_6);
+  __pyx_t_7 = 1;
+  {
+    PyObject *__pyx_callargs[2] = {__pyx_t_5, NULL};
+    __pyx_t_2 = __Pyx_PyObject_FastCall((PyObject*)__pyx_t_6, __pyx_callargs+__pyx_t_7, (1-__pyx_t_7) | (__pyx_t_7*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
+    __Pyx_XDECREF(__pyx_t_5); __pyx_t_5 = 0;
+    __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
+    if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 66, __pyx_L1_error)
+    __Pyx_GOTREF(__pyx_t_2);
+  }
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_callback_state, __pyx_t_2) < (0)) __PYX_ERR(0, 66, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
   /* "(tree fragment)":1
  * def __reduce_cython__(self):             # <<<<<<<<<<<<<<
  *     raise TypeError, "no default __reduce__ due to non-trivial __cinit__"
  * def __setstate_cython__(self, __pyx_state):
 */
-  __pyx_t_4 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_9LFSConfig_7__reduce_cython__, __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_LFSConfig___reduce_cython, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[1])); if (unlikely(!__pyx_t_4)) __PYX_ERR(1, 1, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_4);
+  __pyx_t_2 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_9LFSConfig_7__reduce_cython__, __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_LFSConfig___reduce_cython, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[1])); if (unlikely(!__pyx_t_2)) __PYX_ERR(1, 1, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_4);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_2);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_reduce_cython, __pyx_t_4) < (0)) __PYX_ERR(1, 1, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_reduce_cython, __pyx_t_2) < (0)) __PYX_ERR(1, 1, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
   /* "(tree fragment)":3
  * def __reduce_cython__(self):
@@ -16700,26 +17531,26 @@ __Pyx_RefNannySetupContext("PyInit_lfs", 0);
  * def __setstate_cython__(self, __pyx_state):             # <<<<<<<<<<<<<<
  *     raise TypeError, "no default __reduce__ due to non-trivial __cinit__"
 */
-  __pyx_t_4 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_9LFSConfig_9__setstate_cython__, __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_LFSConfig___setstate_cython, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[2])); if (unlikely(!__pyx_t_4)) __PYX_ERR(1, 3, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_4);
+  __pyx_t_2 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_9LFSConfig_9__setstate_cython__, __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_LFSConfig___setstate_cython, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[2])); if (unlikely(!__pyx_t_2)) __PYX_ERR(1, 3, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_4);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_2);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_setstate_cython, __pyx_t_4) < (0)) __PYX_ERR(1, 3, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_setstate_cython, __pyx_t_2) < (0)) __PYX_ERR(1, 3, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
   /* "(tree fragment)":1
  * def __reduce_cython__(self):             # <<<<<<<<<<<<<<
  *     raise TypeError, "Pickling of struct members such as self._impl must be explicitly requested with @auto_pickle(True)"
  * def __setstate_cython__(self, __pyx_state):
 */
-  __pyx_t_4 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_13LFSFilesystem_1__reduce_cython__, __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_LFSFilesystem___reduce_cython, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[3])); if (unlikely(!__pyx_t_4)) __PYX_ERR(1, 1, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_4);
+  __pyx_t_2 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_13LFSFilesystem_1__reduce_cython__, __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_LFSFilesystem___reduce_cython, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[3])); if (unlikely(!__pyx_t_2)) __PYX_ERR(1, 1, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_4);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_2);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_reduce_cython, __pyx_t_4) < (0)) __PYX_ERR(1, 1, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_reduce_cython, __pyx_t_2) < (0)) __PYX_ERR(1, 1, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
   /* "(tree fragment)":3
  * def __reduce_cython__(self):
@@ -16727,26 +17558,26 @@ __Pyx_RefNannySetupContext("PyInit_lfs", 0);
  * def __setstate_cython__(self, __pyx_state):             # <<<<<<<<<<<<<<
  *     raise TypeError, "Pickling of struct members such as self._impl must be explicitly requested with @auto_pickle(True)"
 */
-  __pyx_t_4 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_13LFSFilesystem_3__setstate_cython__, __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_LFSFilesystem___setstate_cython, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[4])); if (unlikely(!__pyx_t_4)) __PYX_ERR(1, 3, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_4);
+  __pyx_t_2 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_13LFSFilesystem_3__setstate_cython__, __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_LFSFilesystem___setstate_cython, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[4])); if (unlikely(!__pyx_t_2)) __PYX_ERR(1, 3, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_4);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_2);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_setstate_cython, __pyx_t_4) < (0)) __PYX_ERR(1, 3, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_setstate_cython, __pyx_t_2) < (0)) __PYX_ERR(1, 3, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
   /* "(tree fragment)":1
  * def __reduce_cython__(self):             # <<<<<<<<<<<<<<
  *     raise TypeError, "Pickling of struct members such as self._impl must be explicitly requested with @auto_pickle(True)"
  * def __setstate_cython__(self, __pyx_state):
 */
-  __pyx_t_4 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_7LFSFile_1__reduce_cython__, __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_LFSFile___reduce_cython, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[5])); if (unlikely(!__pyx_t_4)) __PYX_ERR(1, 1, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_4);
+  __pyx_t_2 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_7LFSFile_1__reduce_cython__, __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_LFSFile___reduce_cython, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[5])); if (unlikely(!__pyx_t_2)) __PYX_ERR(1, 1, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_4);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_2);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_reduce_cython, __pyx_t_4) < (0)) __PYX_ERR(1, 1, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_reduce_cython, __pyx_t_2) < (0)) __PYX_ERR(1, 1, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
   /* "(tree fragment)":3
  * def __reduce_cython__(self):
@@ -16754,26 +17585,26 @@ __Pyx_RefNannySetupContext("PyInit_lfs", 0);
  * def __setstate_cython__(self, __pyx_state):             # <<<<<<<<<<<<<<
  *     raise TypeError, "Pickling of struct members such as self._impl must be explicitly requested with @auto_pickle(True)"
 */
-  __pyx_t_4 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_7LFSFile_3__setstate_cython__, __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_LFSFile___setstate_cython, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[6])); if (unlikely(!__pyx_t_4)) __PYX_ERR(1, 3, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_4);
+  __pyx_t_2 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_7LFSFile_3__setstate_cython__, __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_LFSFile___setstate_cython, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[6])); if (unlikely(!__pyx_t_2)) __PYX_ERR(1, 3, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_4);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_2);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_setstate_cython, __pyx_t_4) < (0)) __PYX_ERR(1, 3, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_setstate_cython, __pyx_t_2) < (0)) __PYX_ERR(1, 3, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
   /* "(tree fragment)":1
  * def __reduce_cython__(self):             # <<<<<<<<<<<<<<
  *     raise TypeError, "Pickling of struct members such as self._impl must be explicitly requested with @auto_pickle(True)"
  * def __setstate_cython__(self, __pyx_state):
 */
-  __pyx_t_4 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_12LFSDirectory_1__reduce_cython__, __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_LFSDirectory___reduce_cython, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[7])); if (unlikely(!__pyx_t_4)) __PYX_ERR(1, 1, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_4);
+  __pyx_t_2 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_12LFSDirectory_1__reduce_cython__, __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_LFSDirectory___reduce_cython, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[7])); if (unlikely(!__pyx_t_2)) __PYX_ERR(1, 1, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_4);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_2);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_reduce_cython, __pyx_t_4) < (0)) __PYX_ERR(1, 1, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_reduce_cython, __pyx_t_2) < (0)) __PYX_ERR(1, 1, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
   /* "(tree fragment)":3
  * def __reduce_cython__(self):
@@ -16781,502 +17612,502 @@ __Pyx_RefNannySetupContext("PyInit_lfs", 0);
  * def __setstate_cython__(self, __pyx_state):             # <<<<<<<<<<<<<<
  *     raise TypeError, "Pickling of struct members such as self._impl must be explicitly requested with @auto_pickle(True)"
 */
-  __pyx_t_4 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_12LFSDirectory_3__setstate_cython__, __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_LFSDirectory___setstate_cython, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[8])); if (unlikely(!__pyx_t_4)) __PYX_ERR(1, 3, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_4);
+  __pyx_t_2 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_12LFSDirectory_3__setstate_cython__, __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_LFSDirectory___setstate_cython, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[8])); if (unlikely(!__pyx_t_2)) __PYX_ERR(1, 3, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_4);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_2);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_setstate_cython, __pyx_t_4) < (0)) __PYX_ERR(1, 3, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_setstate_cython, __pyx_t_2) < (0)) __PYX_ERR(1, 3, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-  /* "littlefs/lfs.pyx":279
+  /* "littlefs/lfs.pyx":322
  * 
  * 
  * def fs_stat(LFSFilesystem fs):             # <<<<<<<<<<<<<<
  *     """Get filesystem status"""
  *     cdef lfs_fsinfo * info = <lfs_fsinfo *>malloc(sizeof(lfs_fsinfo))
 */
-  __pyx_t_4 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_1fs_stat, 0, __pyx_mstate_global->__pyx_n_u_fs_stat, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[9])); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 279, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_4);
+  __pyx_t_2 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_1fs_stat, 0, __pyx_mstate_global->__pyx_n_u_fs_stat, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[9])); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 322, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_4);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_2);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_fs_stat, __pyx_t_4) < (0)) __PYX_ERR(0, 279, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_fs_stat, __pyx_t_2) < (0)) __PYX_ERR(0, 322, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-  /* "littlefs/lfs.pyx":296
+  /* "littlefs/lfs.pyx":339
  * 
  * 
  * def fs_size(LFSFilesystem fs):             # <<<<<<<<<<<<<<
  *     return _raise_on_error(lfs_fs_size(&fs._impl))
  * 
 */
-  __pyx_t_4 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_3fs_size, 0, __pyx_mstate_global->__pyx_n_u_fs_size, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[10])); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 296, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_4);
+  __pyx_t_2 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_3fs_size, 0, __pyx_mstate_global->__pyx_n_u_fs_size, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[10])); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 339, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_4);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_2);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_fs_size, __pyx_t_4) < (0)) __PYX_ERR(0, 296, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_fs_size, __pyx_t_2) < (0)) __PYX_ERR(0, 339, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-  /* "littlefs/lfs.pyx":299
+  /* "littlefs/lfs.pyx":342
  *     return _raise_on_error(lfs_fs_size(&fs._impl))
  * 
  * def fs_gc(LFSFilesystem fs):             # <<<<<<<<<<<<<<
  *     return _raise_on_error(lfs_fs_gc(&fs._impl))
  * 
 */
-  __pyx_t_4 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_5fs_gc, 0, __pyx_mstate_global->__pyx_n_u_fs_gc, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[11])); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 299, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_4);
+  __pyx_t_2 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_5fs_gc, 0, __pyx_mstate_global->__pyx_n_u_fs_gc, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[11])); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 342, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_4);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_2);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_fs_gc, __pyx_t_4) < (0)) __PYX_ERR(0, 299, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_fs_gc, __pyx_t_2) < (0)) __PYX_ERR(0, 342, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-  /* "littlefs/lfs.pyx":302
+  /* "littlefs/lfs.pyx":345
  *     return _raise_on_error(lfs_fs_gc(&fs._impl))
  * 
  * def format(LFSFilesystem fs, LFSConfig cfg):             # <<<<<<<<<<<<<<
  *     """Format the filesystem"""
  *     return _raise_on_error(lfs_format(&fs._impl, &cfg._impl))
 */
-  __pyx_t_4 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_7format, 0, __pyx_mstate_global->__pyx_n_u_format, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[12])); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 302, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_4);
+  __pyx_t_2 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_7format, 0, __pyx_mstate_global->__pyx_n_u_format, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[12])); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 345, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_4);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_2);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_format, __pyx_t_4) < (0)) __PYX_ERR(0, 302, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_format, __pyx_t_2) < (0)) __PYX_ERR(0, 345, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-  /* "littlefs/lfs.pyx":307
+  /* "littlefs/lfs.pyx":350
  * 
  * 
  * def mount(LFSFilesystem fs, LFSConfig cfg):             # <<<<<<<<<<<<<<
  *     """Mount the filesystem"""
  *     return _raise_on_error(lfs_mount(&fs._impl, &cfg._impl))
 */
-  __pyx_t_4 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_9mount, 0, __pyx_mstate_global->__pyx_n_u_mount, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[13])); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 307, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_4);
+  __pyx_t_2 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_9mount, 0, __pyx_mstate_global->__pyx_n_u_mount, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[13])); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 350, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_4);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_2);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_mount, __pyx_t_4) < (0)) __PYX_ERR(0, 307, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_mount, __pyx_t_2) < (0)) __PYX_ERR(0, 350, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-  /* "littlefs/lfs.pyx":312
+  /* "littlefs/lfs.pyx":355
  * 
  * 
  * def unmount(LFSFilesystem fs):             # <<<<<<<<<<<<<<
  *     """Unmount the filesystem
  * 
 */
-  __pyx_t_4 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_11unmount, 0, __pyx_mstate_global->__pyx_n_u_unmount, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[14])); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 312, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_4);
+  __pyx_t_2 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_11unmount, 0, __pyx_mstate_global->__pyx_n_u_unmount, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[14])); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 355, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_4);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_2);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_unmount, __pyx_t_4) < (0)) __PYX_ERR(0, 312, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_unmount, __pyx_t_2) < (0)) __PYX_ERR(0, 355, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-  /* "littlefs/lfs.pyx":320
+  /* "littlefs/lfs.pyx":363
  * 
  * 
  * def fs_mkconsistent(LFSFilesystem fs):             # <<<<<<<<<<<<<<
  *     """Attempt to make the filesystem consistent and ready for writing"""
  *     return _raise_on_error(lfs_fs_mkconsistent(&fs._impl))
 */
-  __pyx_t_4 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_13fs_mkconsistent, 0, __pyx_mstate_global->__pyx_n_u_fs_mkconsistent, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[15])); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 320, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_4);
+  __pyx_t_2 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_13fs_mkconsistent, 0, __pyx_mstate_global->__pyx_n_u_fs_mkconsistent, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[15])); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 363, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_4);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_2);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_fs_mkconsistent, __pyx_t_4) < (0)) __PYX_ERR(0, 320, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_fs_mkconsistent, __pyx_t_2) < (0)) __PYX_ERR(0, 363, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-  /* "littlefs/lfs.pyx":325
+  /* "littlefs/lfs.pyx":368
  * 
  * 
  * def fs_grow(LFSFilesystem fs, block_count) -> int:             # <<<<<<<<<<<<<<
  *     """Irreversibly grows the filesystem to a new size.
  * 
 */
-  __pyx_t_4 = __Pyx_PyDict_NewPresized(1); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 325, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_4);
-  if (PyDict_SetItem(__pyx_t_4, __pyx_mstate_global->__pyx_n_u_return, __pyx_mstate_global->__pyx_n_u_int) < (0)) __PYX_ERR(0, 325, __pyx_L1_error)
-  __pyx_t_5 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_15fs_grow, 0, __pyx_mstate_global->__pyx_n_u_fs_grow, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[16])); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 325, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_5);
+  __pyx_t_2 = __Pyx_PyDict_NewPresized(1); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 368, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
+  if (PyDict_SetItem(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_return, __pyx_mstate_global->__pyx_n_u_int) < (0)) __PYX_ERR(0, 368, __pyx_L1_error)
+  __pyx_t_6 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_15fs_grow, 0, __pyx_mstate_global->__pyx_n_u_fs_grow, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[16])); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 368, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_6);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_5);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_6);
   #endif
-  __Pyx_CyFunction_SetAnnotationsDict(__pyx_t_5, __pyx_t_4);
-  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_fs_grow, __pyx_t_5) < (0)) __PYX_ERR(0, 325, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
+  __Pyx_CyFunction_SetAnnotationsDict(__pyx_t_6, __pyx_t_2);
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_fs_grow, __pyx_t_6) < (0)) __PYX_ERR(0, 368, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
 
-  /* "littlefs/lfs.pyx":337
+  /* "littlefs/lfs.pyx":380
  * 
  * 
  * def remove(LFSFilesystem fs, path, filename_encoding=None):             # <<<<<<<<<<<<<<
  *     """Remove a file or directory
  * 
 */
-  __pyx_t_5 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_17remove, 0, __pyx_mstate_global->__pyx_n_u_remove, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[17])); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 337, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_5);
+  __pyx_t_6 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_17remove, 0, __pyx_mstate_global->__pyx_n_u_remove, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[17])); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 380, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_6);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_5);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_6);
   #endif
-  __Pyx_CyFunction_SetDefaultsTuple(__pyx_t_5, __pyx_mstate_global->__pyx_tuple[0]);
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_remove, __pyx_t_5) < (0)) __PYX_ERR(0, 337, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
+  __Pyx_CyFunction_SetDefaultsTuple(__pyx_t_6, __pyx_mstate_global->__pyx_tuple[0]);
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_remove, __pyx_t_6) < (0)) __PYX_ERR(0, 380, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
 
-  /* "littlefs/lfs.pyx":345
+  /* "littlefs/lfs.pyx":388
  *     return _raise_on_error(lfs_remove(&fs._impl, path.encode(filename_encoding)))
  * 
  * def rename(LFSFilesystem fs, oldpath, newpath, filename_encoding=None):             # <<<<<<<<<<<<<<
  *     """Rename or move a file or directory
  * 
 */
-  __pyx_t_5 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_19rename, 0, __pyx_mstate_global->__pyx_n_u_rename, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[18])); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 345, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_5);
+  __pyx_t_6 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_19rename, 0, __pyx_mstate_global->__pyx_n_u_rename, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[18])); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 388, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_6);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_5);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_6);
   #endif
-  __Pyx_CyFunction_SetDefaultsTuple(__pyx_t_5, __pyx_mstate_global->__pyx_tuple[0]);
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_rename, __pyx_t_5) < (0)) __PYX_ERR(0, 345, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
+  __Pyx_CyFunction_SetDefaultsTuple(__pyx_t_6, __pyx_mstate_global->__pyx_tuple[0]);
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_rename, __pyx_t_6) < (0)) __PYX_ERR(0, 388, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
 
-  /* "littlefs/lfs.pyx":356
+  /* "littlefs/lfs.pyx":399
  * 
  * 
  * def stat(LFSFilesystem fs, path, filename_encoding=None):             # <<<<<<<<<<<<<<
  *     """Find info about a file or directory"""
  *     filename_encoding = filename_encoding or FILENAME_ENCODING
 */
-  __pyx_t_5 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_21stat, 0, __pyx_mstate_global->__pyx_n_u_stat, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[19])); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 356, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_5);
+  __pyx_t_6 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_21stat, 0, __pyx_mstate_global->__pyx_n_u_stat, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[19])); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 399, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_6);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_5);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_6);
   #endif
-  __Pyx_CyFunction_SetDefaultsTuple(__pyx_t_5, __pyx_mstate_global->__pyx_tuple[0]);
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_stat, __pyx_t_5) < (0)) __PYX_ERR(0, 356, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
+  __Pyx_CyFunction_SetDefaultsTuple(__pyx_t_6, __pyx_mstate_global->__pyx_tuple[0]);
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_stat, __pyx_t_6) < (0)) __PYX_ERR(0, 399, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
 
-  /* "littlefs/lfs.pyx":369
+  /* "littlefs/lfs.pyx":412
  * # getattr/setattr take plain pointers rather than typed memoryviews: typed memoryviews need Py_buffer,
  * # which the limited API (abi3) only has from Python 3.11, and they reject empty or non-contiguous data.
  * def getattr(LFSFilesystem fs, path, typ, filename_encoding=None):             # <<<<<<<<<<<<<<
  *     filename_encoding = filename_encoding or FILENAME_ENCODING
  *     buf = bytearray(LFS_ATTR_MAX)
 */
-  __pyx_t_5 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_23getattr, 0, __pyx_mstate_global->__pyx_n_u_getattr, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[20])); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 369, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_5);
+  __pyx_t_6 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_23getattr, 0, __pyx_mstate_global->__pyx_n_u_getattr, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[20])); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 412, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_6);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_5);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_6);
   #endif
-  __Pyx_CyFunction_SetDefaultsTuple(__pyx_t_5, __pyx_mstate_global->__pyx_tuple[0]);
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_getattr, __pyx_t_5) < (0)) __PYX_ERR(0, 369, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
+  __Pyx_CyFunction_SetDefaultsTuple(__pyx_t_6, __pyx_mstate_global->__pyx_tuple[0]);
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_getattr, __pyx_t_6) < (0)) __PYX_ERR(0, 412, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
 
-  /* "littlefs/lfs.pyx":377
+  /* "littlefs/lfs.pyx":420
  * 
  * 
  * def setattr(LFSFilesystem fs, path, typ, data, filename_encoding=None):             # <<<<<<<<<<<<<<
  *     filename_encoding = filename_encoding or FILENAME_ENCODING
  *     if not isinstance(data, bytes):
 */
-  __pyx_t_5 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_25setattr, 0, __pyx_mstate_global->__pyx_n_u_setattr, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[21])); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 377, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_5);
+  __pyx_t_6 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_25setattr, 0, __pyx_mstate_global->__pyx_n_u_setattr, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[21])); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 420, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_6);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_5);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_6);
   #endif
-  __Pyx_CyFunction_SetDefaultsTuple(__pyx_t_5, __pyx_mstate_global->__pyx_tuple[0]);
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_setattr, __pyx_t_5) < (0)) __PYX_ERR(0, 377, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
+  __Pyx_CyFunction_SetDefaultsTuple(__pyx_t_6, __pyx_mstate_global->__pyx_tuple[0]);
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_setattr, __pyx_t_6) < (0)) __PYX_ERR(0, 420, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
 
-  /* "littlefs/lfs.pyx":389
+  /* "littlefs/lfs.pyx":432
  * 
  * 
  * def removeattr(LFSFilesystem fs, path, typ, filename_encoding=None):             # <<<<<<<<<<<<<<
  *     filename_encoding = filename_encoding or FILENAME_ENCODING
  *     _raise_on_error(lfs_removeattr(&fs._impl, path.encode(filename_encoding), typ))
 */
-  __pyx_t_5 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_27removeattr, 0, __pyx_mstate_global->__pyx_n_u_removeattr, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[22])); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 389, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_5);
+  __pyx_t_6 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_27removeattr, 0, __pyx_mstate_global->__pyx_n_u_removeattr, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[22])); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 432, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_6);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_5);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_6);
   #endif
-  __Pyx_CyFunction_SetDefaultsTuple(__pyx_t_5, __pyx_mstate_global->__pyx_tuple[0]);
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_removeattr, __pyx_t_5) < (0)) __PYX_ERR(0, 389, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
+  __Pyx_CyFunction_SetDefaultsTuple(__pyx_t_6, __pyx_mstate_global->__pyx_tuple[0]);
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_removeattr, __pyx_t_6) < (0)) __PYX_ERR(0, 432, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
 
-  /* "littlefs/lfs.pyx":394
+  /* "littlefs/lfs.pyx":437
  * 
  * 
  * def file_open(LFSFilesystem fs, path, flags, filename_encoding=None):             # <<<<<<<<<<<<<<
  *     if isinstance(flags, str):
  *         creating = False
 */
-  __pyx_t_5 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_29file_open, 0, __pyx_mstate_global->__pyx_n_u_file_open, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[23])); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 394, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_5);
+  __pyx_t_6 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_29file_open, 0, __pyx_mstate_global->__pyx_n_u_file_open, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[23])); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 437, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_6);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_5);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_6);
   #endif
-  __Pyx_CyFunction_SetDefaultsTuple(__pyx_t_5, __pyx_mstate_global->__pyx_tuple[0]);
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_file_open, __pyx_t_5) < (0)) __PYX_ERR(0, 394, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
+  __Pyx_CyFunction_SetDefaultsTuple(__pyx_t_6, __pyx_mstate_global->__pyx_tuple[0]);
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_file_open, __pyx_t_6) < (0)) __PYX_ERR(0, 437, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
 
-  /* "littlefs/lfs.pyx":446
+  /* "littlefs/lfs.pyx":489
  * 
  * 
  * def file_open_cfg(self, path, flags, config):             # <<<<<<<<<<<<<<
  *     raise NotImplementedError
  * 
 */
-  __pyx_t_5 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_31file_open_cfg, 0, __pyx_mstate_global->__pyx_n_u_file_open_cfg, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[24])); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 446, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_5);
+  __pyx_t_6 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_31file_open_cfg, 0, __pyx_mstate_global->__pyx_n_u_file_open_cfg, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[24])); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 489, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_6);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_5);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_6);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_file_open_cfg, __pyx_t_5) < (0)) __PYX_ERR(0, 446, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_file_open_cfg, __pyx_t_6) < (0)) __PYX_ERR(0, 489, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
 
-  /* "littlefs/lfs.pyx":450
+  /* "littlefs/lfs.pyx":493
  * 
  * 
  * def file_close(LFSFilesystem fs, LFSFile fh):             # <<<<<<<<<<<<<<
  *     return _raise_on_error(lfs_file_close(&fs._impl, &fh._impl))
  * 
 */
-  __pyx_t_5 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_33file_close, 0, __pyx_mstate_global->__pyx_n_u_file_close, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[25])); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 450, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_5);
+  __pyx_t_6 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_33file_close, 0, __pyx_mstate_global->__pyx_n_u_file_close, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[25])); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 493, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_6);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_5);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_6);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_file_close, __pyx_t_5) < (0)) __PYX_ERR(0, 450, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_file_close, __pyx_t_6) < (0)) __PYX_ERR(0, 493, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
 
-  /* "littlefs/lfs.pyx":454
+  /* "littlefs/lfs.pyx":497
  * 
  * 
  * def file_sync(LFSFilesystem fs, LFSFile fh):             # <<<<<<<<<<<<<<
  *     return _raise_on_error(lfs_file_sync(&fs._impl, &fh._impl))
  * 
 */
-  __pyx_t_5 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_35file_sync, 0, __pyx_mstate_global->__pyx_n_u_file_sync, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[26])); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 454, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_5);
+  __pyx_t_6 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_35file_sync, 0, __pyx_mstate_global->__pyx_n_u_file_sync, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[26])); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 497, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_6);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_5);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_6);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_file_sync, __pyx_t_5) < (0)) __PYX_ERR(0, 454, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_file_sync, __pyx_t_6) < (0)) __PYX_ERR(0, 497, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
 
-  /* "littlefs/lfs.pyx":458
+  /* "littlefs/lfs.pyx":501
  * 
  * 
  * def file_read(LFSFilesystem fs, LFSFile fh, size):             # <<<<<<<<<<<<<<
  *     assert size >= 0, 'Size must be >= 0'
  *     buffer = b'\0xff' * size
 */
-  __pyx_t_5 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_37file_read, 0, __pyx_mstate_global->__pyx_n_u_file_read, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[27])); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 458, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_5);
+  __pyx_t_6 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_37file_read, 0, __pyx_mstate_global->__pyx_n_u_file_read, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[27])); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 501, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_6);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_5);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_6);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_file_read, __pyx_t_5) < (0)) __PYX_ERR(0, 458, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_file_read, __pyx_t_6) < (0)) __PYX_ERR(0, 501, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
 
-  /* "littlefs/lfs.pyx":465
+  /* "littlefs/lfs.pyx":508
  * 
  * 
  * def file_write(LFSFilesystem fs, LFSFile fh, data):             # <<<<<<<<<<<<<<
  *     assert isinstance(data, (bytes, bytearray))
  *     pdata = <char *>data
 */
-  __pyx_t_5 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_39file_write, 0, __pyx_mstate_global->__pyx_n_u_file_write, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[28])); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 465, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_5);
+  __pyx_t_6 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_39file_write, 0, __pyx_mstate_global->__pyx_n_u_file_write, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[28])); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 508, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_6);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_5);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_6);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_file_write, __pyx_t_5) < (0)) __PYX_ERR(0, 465, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_file_write, __pyx_t_6) < (0)) __PYX_ERR(0, 508, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
 
-  /* "littlefs/lfs.pyx":474
+  /* "littlefs/lfs.pyx":517
  * 
  * 
  * def file_seek(LFSFilesystem fs, LFSFile fh, off, whence):             # <<<<<<<<<<<<<<
  *     return _raise_on_error(lfs_file_seek(&fs._impl, &fh._impl, off, whence))
  * 
 */
-  __pyx_t_5 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_41file_seek, 0, __pyx_mstate_global->__pyx_n_u_file_seek, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[29])); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 474, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_5);
+  __pyx_t_6 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_41file_seek, 0, __pyx_mstate_global->__pyx_n_u_file_seek, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[29])); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 517, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_6);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_5);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_6);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_file_seek, __pyx_t_5) < (0)) __PYX_ERR(0, 474, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_file_seek, __pyx_t_6) < (0)) __PYX_ERR(0, 517, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
 
-  /* "littlefs/lfs.pyx":478
+  /* "littlefs/lfs.pyx":521
  * 
  * 
  * def file_truncate(LFSFilesystem fs, LFSFile fh, size):             # <<<<<<<<<<<<<<
  *     return _raise_on_error(lfs_file_truncate(&fs._impl, &fh._impl, size))
  * 
 */
-  __pyx_t_5 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_43file_truncate, 0, __pyx_mstate_global->__pyx_n_u_file_truncate, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[30])); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 478, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_5);
+  __pyx_t_6 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_43file_truncate, 0, __pyx_mstate_global->__pyx_n_u_file_truncate, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[30])); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 521, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_6);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_5);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_6);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_file_truncate, __pyx_t_5) < (0)) __PYX_ERR(0, 478, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_file_truncate, __pyx_t_6) < (0)) __PYX_ERR(0, 521, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
 
-  /* "littlefs/lfs.pyx":482
+  /* "littlefs/lfs.pyx":525
  * 
  * 
  * def file_tell(LFSFilesystem fs, LFSFile fh):             # <<<<<<<<<<<<<<
  *     return _raise_on_error(lfs_file_tell(&fs._impl, &fh._impl))
  * 
 */
-  __pyx_t_5 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_45file_tell, 0, __pyx_mstate_global->__pyx_n_u_file_tell, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[31])); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 482, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_5);
+  __pyx_t_6 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_45file_tell, 0, __pyx_mstate_global->__pyx_n_u_file_tell, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[31])); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 525, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_6);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_5);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_6);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_file_tell, __pyx_t_5) < (0)) __PYX_ERR(0, 482, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_file_tell, __pyx_t_6) < (0)) __PYX_ERR(0, 525, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
 
-  /* "littlefs/lfs.pyx":486
+  /* "littlefs/lfs.pyx":529
  * 
  * 
  * def file_rewind(LFSFilesystem fs, LFSFile fh):             # <<<<<<<<<<<<<<
  *     return _raise_on_error(lfs_file_rewind(&fs._impl, &fh._impl))
  * 
 */
-  __pyx_t_5 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_47file_rewind, 0, __pyx_mstate_global->__pyx_n_u_file_rewind, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[32])); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 486, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_5);
+  __pyx_t_6 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_47file_rewind, 0, __pyx_mstate_global->__pyx_n_u_file_rewind, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[32])); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 529, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_6);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_5);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_6);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_file_rewind, __pyx_t_5) < (0)) __PYX_ERR(0, 486, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_file_rewind, __pyx_t_6) < (0)) __PYX_ERR(0, 529, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
 
-  /* "littlefs/lfs.pyx":490
+  /* "littlefs/lfs.pyx":533
  * 
  * 
  * def file_size(LFSFilesystem fs, LFSFile fh):             # <<<<<<<<<<<<<<
  *     return _raise_on_error(lfs_file_size(&fs._impl, &fh._impl))
  * 
 */
-  __pyx_t_5 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_49file_size, 0, __pyx_mstate_global->__pyx_n_u_file_size, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[33])); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 490, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_5);
+  __pyx_t_6 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_49file_size, 0, __pyx_mstate_global->__pyx_n_u_file_size, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[33])); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 533, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_6);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_5);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_6);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_file_size, __pyx_t_5) < (0)) __PYX_ERR(0, 490, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_file_size, __pyx_t_6) < (0)) __PYX_ERR(0, 533, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
 
-  /* "littlefs/lfs.pyx":493
+  /* "littlefs/lfs.pyx":536
  *     return _raise_on_error(lfs_file_size(&fs._impl, &fh._impl))
  * 
  * def mkdir(LFSFilesystem fs, path, filename_encoding=None):             # <<<<<<<<<<<<<<
  *     filename_encoding = filename_encoding or FILENAME_ENCODING
  *     return _raise_on_error(lfs_mkdir(&fs._impl, path.encode(filename_encoding)))
 */
-  __pyx_t_5 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_51mkdir, 0, __pyx_mstate_global->__pyx_n_u_mkdir, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[34])); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 493, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_5);
+  __pyx_t_6 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_51mkdir, 0, __pyx_mstate_global->__pyx_n_u_mkdir, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[34])); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 536, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_6);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_5);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_6);
   #endif
-  __Pyx_CyFunction_SetDefaultsTuple(__pyx_t_5, __pyx_mstate_global->__pyx_tuple[0]);
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_mkdir, __pyx_t_5) < (0)) __PYX_ERR(0, 493, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
+  __Pyx_CyFunction_SetDefaultsTuple(__pyx_t_6, __pyx_mstate_global->__pyx_tuple[0]);
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_mkdir, __pyx_t_6) < (0)) __PYX_ERR(0, 536, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
 
-  /* "littlefs/lfs.pyx":497
+  /* "littlefs/lfs.pyx":540
  *     return _raise_on_error(lfs_mkdir(&fs._impl, path.encode(filename_encoding)))
  * 
  * def dir_open(LFSFilesystem fs, path, filename_encoding=None):             # <<<<<<<<<<<<<<
  *     filename_encoding = filename_encoding or FILENAME_ENCODING
  *     handle = LFSDirectory()
 */
-  __pyx_t_5 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_53dir_open, 0, __pyx_mstate_global->__pyx_n_u_dir_open, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[35])); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 497, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_5);
+  __pyx_t_6 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_53dir_open, 0, __pyx_mstate_global->__pyx_n_u_dir_open, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[35])); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 540, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_6);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_5);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_6);
   #endif
-  __Pyx_CyFunction_SetDefaultsTuple(__pyx_t_5, __pyx_mstate_global->__pyx_tuple[0]);
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_dir_open, __pyx_t_5) < (0)) __PYX_ERR(0, 497, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
+  __Pyx_CyFunction_SetDefaultsTuple(__pyx_t_6, __pyx_mstate_global->__pyx_tuple[0]);
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_dir_open, __pyx_t_6) < (0)) __PYX_ERR(0, 540, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
 
-  /* "littlefs/lfs.pyx":503
+  /* "littlefs/lfs.pyx":546
  *     return handle
  * 
  * def dir_close(LFSFilesystem fs, LFSDirectory dh):             # <<<<<<<<<<<<<<
  *     return _raise_on_error(lfs_dir_close(&fs._impl, &dh._impl))
  * 
 */
-  __pyx_t_5 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_55dir_close, 0, __pyx_mstate_global->__pyx_n_u_dir_close, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[36])); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 503, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_5);
+  __pyx_t_6 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_55dir_close, 0, __pyx_mstate_global->__pyx_n_u_dir_close, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[36])); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 546, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_6);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_5);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_6);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_dir_close, __pyx_t_5) < (0)) __PYX_ERR(0, 503, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_dir_close, __pyx_t_6) < (0)) __PYX_ERR(0, 546, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
 
-  /* "littlefs/lfs.pyx":506
+  /* "littlefs/lfs.pyx":549
  *     return _raise_on_error(lfs_dir_close(&fs._impl, &dh._impl))
  * 
  * def dir_read(LFSFilesystem fs, LFSDirectory dh, filename_encoding=None):             # <<<<<<<<<<<<<<
  *     filename_encoding = filename_encoding or FILENAME_ENCODING
  *     cdef lfs_info * info = <lfs_info *>malloc(sizeof(lfs_info))
 */
-  __pyx_t_5 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_57dir_read, 0, __pyx_mstate_global->__pyx_n_u_dir_read, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[37])); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 506, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_5);
+  __pyx_t_6 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_57dir_read, 0, __pyx_mstate_global->__pyx_n_u_dir_read, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[37])); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 549, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_6);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_5);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_6);
   #endif
-  __Pyx_CyFunction_SetDefaultsTuple(__pyx_t_5, __pyx_mstate_global->__pyx_tuple[0]);
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_dir_read, __pyx_t_5) < (0)) __PYX_ERR(0, 506, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
+  __Pyx_CyFunction_SetDefaultsTuple(__pyx_t_6, __pyx_mstate_global->__pyx_tuple[0]);
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_dir_read, __pyx_t_6) < (0)) __PYX_ERR(0, 549, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
 
-  /* "littlefs/lfs.pyx":517
+  /* "littlefs/lfs.pyx":560
  *         free(info)
  * 
  * def dir_tell(LFSFilesystem fs, LFSDirectory dh):             # <<<<<<<<<<<<<<
  *     return _raise_on_error(lfs_dir_tell(&fs._impl, &dh._impl))
  * 
 */
-  __pyx_t_5 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_59dir_tell, 0, __pyx_mstate_global->__pyx_n_u_dir_tell, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[38])); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 517, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_5);
+  __pyx_t_6 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_59dir_tell, 0, __pyx_mstate_global->__pyx_n_u_dir_tell, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[38])); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 560, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_6);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_5);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_6);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_dir_tell, __pyx_t_5) < (0)) __PYX_ERR(0, 517, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_dir_tell, __pyx_t_6) < (0)) __PYX_ERR(0, 560, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
 
-  /* "littlefs/lfs.pyx":520
+  /* "littlefs/lfs.pyx":563
  *     return _raise_on_error(lfs_dir_tell(&fs._impl, &dh._impl))
  * 
  * def dir_rewind(LFSFilesystem fs, LFSDirectory dh):             # <<<<<<<<<<<<<<
  *     return _raise_on_error(lfs_dir_rewind(&fs._impl, &dh._impl))
 */
-  __pyx_t_5 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_61dir_rewind, 0, __pyx_mstate_global->__pyx_n_u_dir_rewind, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[39])); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 520, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_5);
+  __pyx_t_6 = __Pyx_CyFunction_New(&__pyx_mdef_8littlefs_3lfs_61dir_rewind, 0, __pyx_mstate_global->__pyx_n_u_dir_rewind, NULL, __pyx_mstate_global->__pyx_n_u_littlefs_lfs, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[39])); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 563, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_6);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_5);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_6);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_dir_rewind, __pyx_t_5) < (0)) __PYX_ERR(0, 520, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_dir_rewind, __pyx_t_6) < (0)) __PYX_ERR(0, 563, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
 
   /* "littlefs/lfs.pyx":1
  * import logging             # <<<<<<<<<<<<<<
  * import enum
- * from typing import NamedTuple
+ * import threading
 */
-  __pyx_t_5 = __Pyx_PyDict_NewPresized(0); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 1, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_5);
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_test, __pyx_t_5) < (0)) __PYX_ERR(0, 1, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
+  __pyx_t_6 = __Pyx_PyDict_NewPresized(0); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 1, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_6);
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_test, __pyx_t_6) < (0)) __PYX_ERR(0, 1, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
 
   /*--- Wrapped vars code ---*/
 
@@ -17320,7 +18151,7 @@ static int __Pyx_InitCachedBuiltins(__pyx_mstatetype *__pyx_mstate) {
   const char *__pyx_filename = NULL;
   int __pyx_clineno = 0;
   CYTHON_UNUSED_VAR(__pyx_mstate);
-  __pyx_builtin_sum = __Pyx_GetBuiltinName(__pyx_mstate->__pyx_n_u_sum); if (!__pyx_builtin_sum) __PYX_ERR(0, 422, __pyx_L1_error)
+  __pyx_builtin_sum = __Pyx_GetBuiltinName(__pyx_mstate->__pyx_n_u_sum); if (!__pyx_builtin_sum) __PYX_ERR(0, 465, __pyx_L1_error)
 
   /* Cached unbound methods */
   __pyx_mstate->__pyx_umethod_PyDict_Type_items.type = (PyObject*)&PyDict_Type;
@@ -17345,7 +18176,7 @@ static int __Pyx_InitCachedConstants(__pyx_mstatetype *__pyx_mstate) {
   CYTHON_UNUSED_VAR(__pyx_mstate);
   __Pyx_RefNannySetupContext("__Pyx_InitCachedConstants", 0);
 
-  /* "littlefs/lfs.pyx":337
+  /* "littlefs/lfs.pyx":380
  * 
  * 
  * def remove(LFSFilesystem fs, path, filename_encoding=None):             # <<<<<<<<<<<<<<
@@ -17354,7 +18185,7 @@ static int __Pyx_InitCachedConstants(__pyx_mstatetype *__pyx_mstate) {
 */
   {
     PyObject* __pyx_temp[1] = {Py_None};
-    __pyx_mstate_global->__pyx_tuple[0] = __Pyx_PyTuple_FromArray(__pyx_temp, 1); if (unlikely(!__pyx_mstate_global->__pyx_tuple[0])) __PYX_ERR(0, 337, __pyx_L1_error)
+    __pyx_mstate_global->__pyx_tuple[0] = __Pyx_PyTuple_FromArray(__pyx_temp, 1); if (unlikely(!__pyx_mstate_global->__pyx_tuple[0])) __PYX_ERR(0, 380, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_mstate_global->__pyx_tuple[0]);
   }
   __Pyx_GIVEREF(__pyx_mstate_global->__pyx_tuple[0]);
@@ -17395,38 +18226,38 @@ static int __Pyx_InitConstants(__pyx_mstatetype *__pyx_mstate) {
   int __pyx_clineno = 0;
   CYTHON_UNUSED_VAR(__pyx_mstate);
   {
-    const struct { const unsigned int length: 8; } str_length_index[] = {{1},{1},{15},{1},{1},{2},{1},{1},{33},{24},{27},{25},{20},{179},{98},{17},{8},{9},{54},{12},{13},{11},{11},{8},{7},{13},{6},{9},{2},{11},{15},{9},{15},{13},{54},{24},{9},{50},{10},{10},{20},{5},{17},{7},{9},{27},{29},{12},{30},{32},{9},{7},{25},{27},{11},{13},{31},{33},{7},{13},{10},{8},{8},{11},{20},{15},{20},{12},{15},{9},{7},{8},{12},{8},{13},{10},{15},{8},{11},{11},{12},{10},{17},{13},{12},{12},{19},{8},{13},{1},{6},{9},{18},{8},{9},{1},{11},{12},{10},{3},{6},{10},{3},{2},{18},{5},{4},{6},{7},{5},{8},{4},{6},{2},{9},{8},{8},{10},{8},{12},{6},{4},{5},{6},{4},{15},{2},{10},{8},{9},{26},{13},{9},{11},{9},{9},{9},{9},{13},{10},{17},{5},{6},{2},{5},{7},{15},{7},{7},{7},{7},{6},{4},{10},{3},{5},{8},{8},{16},{12},{7},{14},{1},{12},{5},{5},{4},{8},{7},{4},{3},{7},{1},{4},{5},{3},{4},{9},{1},{6},{4},{4},{9},{7},{6},{10},{6},{6},{6},{5},{4},{4},{7},{10},{4},{4},{3},{3},{4},{1},{5},{7},{5},{3},{4},{6},{7},{8},{12},{5},{6},{4},{1},{6},{7},{6},{1}};
+    const struct { const unsigned int length: 8; } str_length_index[] = {{1},{1},{15},{1},{1},{2},{1},{1},{33},{24},{27},{25},{20},{179},{98},{17},{8},{9},{54},{12},{13},{11},{11},{8},{7},{13},{6},{9},{2},{11},{15},{9},{15},{13},{54},{24},{9},{50},{10},{10},{20},{5},{17},{7},{9},{27},{29},{12},{30},{32},{9},{7},{25},{27},{11},{13},{31},{33},{7},{13},{10},{8},{8},{11},{14},{20},{15},{20},{12},{15},{9},{7},{8},{12},{8},{13},{10},{15},{8},{11},{11},{12},{10},{17},{13},{12},{12},{19},{8},{15},{13},{1},{6},{9},{18},{8},{9},{1},{11},{12},{10},{3},{6},{10},{3},{2},{18},{5},{4},{6},{7},{5},{8},{4},{6},{2},{9},{8},{8},{10},{8},{12},{6},{4},{5},{6},{9},{4},{15},{2},{10},{8},{9},{26},{13},{9},{11},{9},{9},{9},{9},{13},{10},{17},{5},{6},{2},{5},{7},{15},{7},{7},{7},{7},{6},{4},{10},{3},{5},{8},{8},{16},{12},{5},{7},{14},{1},{12},{5},{5},{4},{8},{7},{4},{3},{7},{1},{4},{5},{3},{4},{9},{1},{6},{4},{4},{9},{7},{6},{10},{6},{6},{6},{5},{4},{4},{7},{10},{4},{4},{3},{3},{4},{1},{9},{5},{7},{5},{3},{4},{6},{7},{8},{12},{5},{6},{4},{1},{6},{7},{6},{1}};
     const struct { const unsigned int length: 9; } bytes_length_index[] = {{4},{7},{9},{61},{84},{19},{19},{25},{25},{29},{25},{25},{28},{25},{25},{20},{79},{21},{2},{87},{40},{42},{56},{77},{41},{320},{26},{119},{51},{100}};
     #ifndef CYTHON_COMPRESS_STRINGS
       #define CYTHON_COMPRESS_STRINGS 90
     #endif
-    #if (CYTHON_COMPRESS_STRINGS) == 1 /* compression: zlib (2118 bytes) */
-static const char cstring[] = "x\332}\026\315w\323F>\356\206\215KL\211\003}\260\233\362v\014\333\227\320\202\203\323\024\262\224\300\232|@\036!\304\t\313\307+\273\332\2614\262\325\310\222=3\212mN\034}\324\321G\035u\324QG\037s\324\321G\376\004\376\204\376f$\313\016\r\345\021\315o~\337\337\343\305\245%N\tA:\305\265\006\261\370\315\233?\336B\305G\273\006\347&\321\031\3326L\202\226\321\246A\211\312m\332E\214c\356\260b\312\240\013\206\206\255\201\n\023\327\330)<\3532N\032#\221\347\206e4\260\211\252\246\255\036!f\274\047\310`\250\264\262\266gs\204M\023i\230c\324\246\240\201X\200#\210\3271G\033]^\267-\301\252\021\323\250\022\21291\205\037\324P9\241\202\311B\373[\373\267W\327V\021\2664D\311o\340+C\314\251\252&f\2140d\353\250\352\030&7,\304\273M\302\212hGG]\333A\026!\032\3426j\002\337\244\000\257\023\0131\302\005\200\026\261e\331\020\203a[\n\210\033Vm\021i2!\3061\021\322\333\330d\244\270o\250G&\020\2055\360\316Q9j\220\0068,4\253u\204\341$\246^T\214F\323D\r\207qT%\210t\232\246\241\032\034B\242\244\345\020\310\230\206\332\006\257\243\177c\207\333JSh%K/\251Cn\036\212\234\215\004\037\256\243;X\323\024p\215`\316\251\322\300\235u\001\030U\007r\047\223)y\353\030\274,\335\256v\001k@=\330-T\203\214KP(\374^\223\025QT\333\261\370z\002wU(_r\021\\\353*V\353$\001m\213\223\016_\327\014\206\253&\201\343H9\2060!?\353\304\022(Q|\351OM5,\310I|1\254cl\032\232\354\226\373h\321`1\263f\332\366\021\256\023\254\305\352\033\204c\341\275\224\031G@:X\025Y\262-\"2\254R\210\232,\303W[\026=C\226q\263I\254X\273\205\033\322d\232\254\007\353\245;++\305\021~\335\262\241\233t\354\230\034)\n%\232\243\022EA\232#\313i\331\326mH\343\261\001\315\252(\020\201\301\025\245I\355Z\354\037M=eT]6\223\206_6uVlv;\016\327o\257m\357\354n\355\225\237o)[{\033/6w\366\236\354X|\033\306cw\373p\303\266tc\014\024S\363\252\354sE\231$A\007\212\3419ELGq\022>S\315$\365,M\333\207\207\200\022\000\224+9\316T\224\020\316\324\001\244$\262\355t\342O]\276\2501%\237\245Wz&S\273}\270E\251M\367\240t\332K\247i\222\227o\367\267\224\315\235\003y\036l=\371\017#t#nI)\n\264\303g""\312\253\255\203\303\235\027{\212\022\343&\256\373\335\016\374m\302\366P\366@\346\200\350\212\222L8\021\364\361\2643q\225+A\000\232\255\212Cw,y\326F^\303\277\0066,yB\353\246\374\320\210\216\031\223\251\255\300n\245\006\221\004\331\205\212h)\322\3044\006\301\247D[\313\301\346\210c\324\231\177Ha\212 \035q\201\014\246Z\331\204_\177\310\254\242p\3300p\030\014\346\235\332\016\254D\202\343\311\211\277\260\3000\353Z\252a\027S\0066\332/\362\024\255_\235X\031\223\033c\2740\252\216\016\377uB\307\213C\325kj]\225\353\000\322\305)VI\025\253G\252i3\242\302\324\252\262\355\223\355\"\347[~\300#\261\0164\311\243\325a\363*RD\000\266t\231*b&\343\263mX\022\202G\302\234\334L\304\022\342\304r\032\360\2020BDO1\322\001\247\341\317a\260\311E\301\010\323\353ryI\013\2435&Oa*\005\212\017 P\330\372\017\2135b\301\n\247)E\201(\345E\270\224\000\302\047\t\202\335\243\030\200t\304\000\244Z\002\302\337\030\240\320`P3y\221\233M@\262\2722\006H\207|iu\23360\327\231\316\224\232*>\324n\303\3218\202\0042\003F\313\002bl\210\311\336J<\205\276\025e\204WS3\211a\351\366xC\033\026\217_\205\344i\030\355\266\321YLj\223\336a\347\231v\255\006.\235\336\341\215\311\035\3368\202z4D\247\210 F+\330\"\355&\346up\211\333\272n\233\232\2705\345G\0106\355\246\330\270\351\326\245T\263-\263K\2656\025\211Mw\260\000\300<%\r\033\n-\277\":*\355P\302\035j\301\027\336\035*\270\305\373\013\257\216\306\342\034\300\221\274\002\222\0108x\267\231\323\020E\341\274\016\t\345\266x6\231\254\t<\375\342\307C\374\013\300\261dD\216pV\\a\007)Iv\300\230C\344\207\035\033\244\335n\303o\t\225\210J\002c\233\2120:S\035]\377\220\031N\237\357\025\342\343G\267\"\200\331\336\317\356_\334\237\\<\234\276\320{\353V\373\200\313\365^\364K\375\347~\336/\370+\376\233\240\022T\303\354 {\222\215\366+B\342\256;\357\226b\341\373n\305\255\365_{e!\365\324-\013\315\313\375|\277\350g@\374\272\3774(\007\007A\047\354\014\216O\016A<\252\034\014\247g>8\275\215\036s\013ni\230\375\246g\366\013\375\222P\226\350|\004\367\177ye\257\342U\375\314\030\365\213\207\275\226\377\225_""\030\243\036\000\"\343\317\373kA)x\034\3401a\375\224\371\326\227\010\235\320\031\224\307\304\207\247\"\2360\375\010\320%\377\261_\017p@\303|J\210\026n\371e\277\342W\203l\230\t\347\303\265\001\204\360\361\263\020\262A&\270\024\224\307\204\373\200\306\036\365\257\006\371\340FPI\t\321B\321\307~+\370*(\010\334\265\376\377\374\273\300R\030N\237\033f\257\270\255\376\254W\002\235\007^\307o\r\263\027{]\250Un\316\375\362\347\323_\247\276\276\320+\367\300\304\247\363S\347r\247\323\350\026\242\251\202\227\3778}5\272\372\203\177\303\207\322.@F\217!\036\234\232\314z\031/\357]\367\236\372\233\301L\320\212\326vO\312\302v\333\305.\357\337\363\376\351\325\374\227\301\267A-\254\204\370c6\047\254ES\327=pz\254\366\363|L\007O\302RX\216\246nx%\341\330\337>\343\034\047\350r\360:,\207\240\361{\2572\251\361B\357]\077\077\234\276\344\226\334\335\324\303\262\377*X\013W\303\366\000\017Z\262\237\242\251\233~~R\356|\357&\210@\227^\353\303m\316\275\330oy\263P\332\262\177\340w\002\036\336\033\024\242\215\327\321\353w\321;%R\376\037\217G\306\275\344>vq4\005\305\236T&\254\357y\005(\312c\257\356k\301b\230\217\356\357\235\000\343mA\236\371\360\336\315\273\213\340g\366\222h\364y\267\220|.\203\007\002\047\362\265\r\210\334E\030\206\033ne8\267\000\203\220\277\354n\270\255\341\334\337\373\2053\341\357\372\345\024N\3707\373\347\372\025\310d\376\212\373\233\227\211\n+A!\000\355\013\220\311\267\276\021\264>fg{?\365\264h\376\216h\256an\336\375\001\224\314\345E\203\344z\245a\356\262\373\254\337\206\332\314\006w\241\215\177\031\340\341\205obl+\205b\372Z\270\022\376z\222I\261\035\250\323BP\026\026@\317\267\356\257\036\264n\016\306\273\005M8\221\254\257{W\004B\344\3549\324\253\340\255xo\222\311\231\016\237\014J\321\346\233\350\315\333\244j0\007\237\346?o\330\245\000\032v\031Z\177B\353\314\007.W\220\336\227]\371\0366OA\270\262\n\340%\300\305\221F\327^E\257@=T\365\277\202\215\273kb\341@\367\305\016A\224\320D\363\336\232\277\352\267\003\034\335{v\362s\264\177\030\035\202\0304\303\033i\366S\356\317\032\365J8\023\266""\006\231\341\322\262\320\000\2032u\0478\025\377\351\321\312\273\377\000\213\337\211\273O\203\253a>\274\036>\035@\014\263\275{\262\023r\262e\376|\316~\0078a\376\311";
-    PyObject *data = __Pyx_DecompressString(cstring, 2118, 1);
+    #if (CYTHON_COMPRESS_STRINGS) == 1 /* compression: zlib (2143 bytes) */
+static const char cstring[] = "x\332}\026Mw\323H2\236\r\213\207\230!N\230\007\273\031\336\312\260\363Bf\300\301\031\006\262\014\2015\371\200< \3041\313\307\033v\265m\251ek\"Kv\253\025\333\2348\372\250\243\217:\352\250\243\216>\346\250\243\217\374\004~\302T\265d\331a\302\344\305\335\325U\325\365]\325Z\276~\2353J%\215\221z\223\232|e\345\307\033R\361\3413\235s\203j\266\264\243\033TZ\225\266tF\025n\261\236ds\302\035\273\2302h\310\320\264T\020a\220\272}\002o\367lN\233\343+\317uSo\022C\252\031\226r(\331\372{*\351\266TZ[\337\263\270D\014CR\t\047R\207\201\004j\002\216J\274A\270\264\331\343\r\313DV\225\032z\2152\302\251\201v0]\341\224!\223)\355o\357\337\274\275~[\"\246*1\372\033\330jK\266SS\014b\333\324\226,M\2529\272\301uS\342\275\026\265\213\322\256&\365,G2)U%nI-\340\233\276\300\033\324\224l\312\021\220\226\211iZ\340\203n\2312\\\327\315\372\262\244\212\200\350G\024o\357\020\303\246\305}]94\200\210\332\300:G\341R\2236\301`\224\2544$\002;5\264\242\2547[\206\324tl.\325\250D\273-CWt\016.1\332v(DL\225::oH\377&\016\267\344\026J\245\327_2\207\256T1f\343\213\0176\244[DUe0\215\022\316\231\334$\335\r\004\364\232\003\261\023\301\024\274\r\002V\226n\326z\200\325!\037\366\r\251\016\021\027 \n\374^\025\031\221\025\3131\371F\002\367\024H_r@\256\r\205(\r\232\200\226\311i\227o\250\272Mj\006\205\355P>\0027!>\033\324D\024&_\330SWt\023b\022\037t\363\210\030\272*\252\345\236\264\254\3331\263jX\326!iP\242\306\342\233\224\023\264^\334\231x@\273D\301(Y&\305\010+\014\274\246\253\260\252\253X3t\225\264Z\324\214\245\233\244)T\246\301\272\277Q\272\265\266V\034\3437L\013\252I#\216\301%YfTu\024*\313\222\352\210t\232\226y\023\302x\244C\261\3122x\240sYn1\253\036\333\307RKm\246\254\032I\301\257\032\232]l\365\272\016\327n\256\357\354>\333\336+?\337\226\267\3676_l\355\356=\3365\371\016\264\307\263\235\352\246ej\372\004(\246\352\025Q\347\262<M\202\n\304\3469AL[q\032>U\3144\3654I;\325*\240\020\200t%\333\251\202\022\302\2512\200\224x\266\223v\374\211\303\027%\246\344\323\344\n\313Dhw\252\333\214Yl\017R\247\276tZ\006}\371v\177[\336\332=\020""\373\301\366\343\377\330\224m\306%)o\302\034\251\021\345\260*\344\241 \340\254>\225_m\037Tw_\354\311r\214\233:\356\367\272\360\333\202Y\"\357\201\204\003\252\311r\322\357\024\351\223\336\267\361(\006\004\002\252\245\340\2469\246\330\353c\037\340\257ItS\354P\310)?\224\245c\304df\3110i\231N\005A\324\244\214\005F[\204\305 \330\224Hk;\304\030s\214\353\364\017\001M\021\264\213\007\210g*\325\236\262\353\017q\226e\016\363\006\275J\302\226h\325m\030\006\314r`^R\022\267U\274\302t#v\317Tt\253\2302\330\343\341#v\354\213\332\324<\231\036\047\223iRs4\370\327(\233L\025E\253+\rE\314\n\210\036gD\241h\221bX6U\240\245\025\321\023\311\350\021\315/\026\260\010g\205*x\324\006\214eY\\A\300\022&3\031\0336\336;\272) xA\214\351\261EM\274NM\247\t\317\213M)\026\234M\273\nma\342\0010\360\347\3300\3571\221\324\326\032b\304\tU\343a\047v\324\231\002\305\373\3401\274\r\017\212u\nRZ,\245\310\340\2568\240m\t\200\306\t\020\0148\214\001\210K\014@\314\005\200\206\307\000\203\302\203\\\211\203\230\177\010\211\254\013g .\342=\326,\326$\\\2635[\256+\2700\253\003[\363\020\"i\353\320\200&\020cE\266\310~b)\3243\346\023\336V\325\240\272\251Y\2239\256\233<~;\222\007d<\001\307{1IRz\206\311(\342`X\365:\330ur\3347\247\307}\363\020\262\323\304\272AO\306\323\332\244\235\026\341\r\260\213[\232f\031*\236Zb\301\213-\253\205\3039\035\320\214\251\226i\364\230\332a\030\335t\\#\000\352\031mZ\220v\261\242\213L\350a\224;\314\204\025\236(\206\334\370T\303\003\245\332q `K\036\014A\004\034<\361\266\323\304\314p\336Hd\003`u\270\205O\255-2\004\237\013\370\301\021\17758\246p\315A\253\361\010sKNb\005Z\035*\026\373H\247\235N\007\276?\024\212y\005\306\016C\177\2723]M\373\220\031\315\236\353\027\342\355G\267\202\300\\\377g\367/\356O.\031\315\236\357\277uk\003\300\345\372/\006\245\301s?\357\027\3745\377MP\tjav\230=\316F\373\025\274q\307]pK\361\345{n\305\255\017^{e\274\365\304-\243\344\325A~P\3643p\375\252\377$(\007\007A7\354\016\217\216\253p=\252\034\214f\317~p\372\233}\333-\270\245Q\366\233\2761(\014J(,\221\371\020\316\377\362\312^""\305\253\371\231\t\352\027\217xm\377+\2770A\335\007D\306_\360\327\203R\360( \023\302\306\t\365\355/\021\272\2413,O\210\017Nx<\245\372!\240K\376#\277\021\220\200\205\371\224\020-\335\360\313~\305\257\005\3310\023.\204\353Cp\341\343g.d\203L\260\030\224\047\204{\200&\036\363/\007\371\340ZPI\t\321R\321\047~;\370*( \356\312\340\177\376\035`)\214f\317\214\262\227\334\366`\316+\201\314\003\257\353\267G\331\013\375\036\344*7\357~y\371\364\327\231\257\317\367\313}P\361\351\334\314\231\334\3110\272\205h\246\340\345?\316^\216.\377\340_\363!\265K\020\321#\360\207\244*\263^\306\313{W\275\047\376Vp6hG\353\317\216\313\250\273\343\022\227\017\356z\377\364\352\376\313\340\333\240\036VB\3621\233Cm\321\314U\017\214\236\210\375<\036\263\301\343\260\024\226\243\231k^\t\r\373\333g\234\223\000]\014^\207\345\020$~\357U\246%\236\357\277\033\344G\263\213n\311}\226ZX\366_\005\353\341\355\2603$\303\266\250\247hf\305\317O\337;\327_\201+P\245W\006p\232w/\014\332\336\034\244\266\354\037\370\335\200\207w\207\205h\363u\364\372]\364N\216\344\377\307\355\221q\027\335G.\211f \331\323\302P\373\236W\200\244<\362\032\276\032,\207\371\350\336\33610\336D\362\331\017\357\335\274\273\014vf\027\261\320\027\334B\262\\\004\013\020\207\361\332\001D\356\0024\3035\2672\232_\202F\310_t7\335\366h\376\357\203\302\251\360w\203r\n\047\374[\2033\203\nD2\177\311\375\315\313D\205\265\240\020\200\364%\210\344[_\017\332\037\263s\375\237\372j\264p\013\213k\224[p\177\000!\363y,\220\\\2774\312]t\237\016:\220\233\271\340\016\224\361/C2:\377M\214m\247PL_\017\327\302_\2173)\266\013yZ\n\312\250\001\344|\353\376\352A\351\346\240\275\333P\204S\301\372\272\177\t\021\030\263\347\220\257\202\267\346\275I:g6|<,E[o\2427o\223\254A\037|Z\370\274`\257\007P\260\253P\372SR\317~\340b\004i\003Q\225\357a\362\024\320\224\333\000.\002.\3664\272\362*z\005\342!\253\377E6\356\256\343\300\201\352\213\r\002/\241\210\026\274u\377\266\337\tHt\367\351\361\317\321~5\252\3025(\2067B\355\247\334\237\025\352\245\360l\330\036fF\327WQ\0024\312\314\255\340\204""\377\047[+\357\376\0034~\207g\237\005\227\303|x5|2\004\037\346\372wE%\344D\311\374y\237\375\016F\016\023\341";
+    PyObject *data = __Pyx_DecompressString(cstring, 2143, 1);
     #define __Pyx_DecompressString_LZSS_UNUSED
     if (unlikely(!data)) __PYX_ERR(0, 1, __pyx_L1_error)
     const char* const bytes = __Pyx_PyBytes_AsString(data);
     #if !CYTHON_ASSUME_SAFE_MACROS
     if (likely(bytes)); else { Py_DECREF(data); __PYX_ERR(0, 1, __pyx_L1_error) }
     #endif
-    #elif (CYTHON_COMPRESS_STRINGS) > 0 && (CYTHON_COMPRESS_STRINGS) <= 90 /* compression: lzss (2818 bytes) */
-static const char cstring[] = "\377\047((tree \377fragment\377))+, .?L\377ittlefs \377File / D\377irectory\377 status.\272\030\006f\035\001mod@\000l\367ags\013\nsyst\373em+\005Minim\377al block\377 size is\377 128Not \377all data\267 wrx\000en\021\000e\377 that Cy\357thon\047\001del\377iberatel~\204\001ricter!\001\377n PEP-48\3774 and re\375j\251\000s subc\377lasses o\377f builti\377n types.\377 If you \377need to \371p%\000%\tthen \367set\200\000e \047a\367nno\364\000ion_~<\000ing\047 d\214\"\373iv\242\000o Fal\377se.Pickl\374\032\000j\001struct\317 mem\256\000\207\001ch\373 a\220\000elf._\377impl mus\377t be exp\337licit\320\000re\367que\257 d wi\377th @auto\373_pR\001e(Tru\347e)S\260!1\005>= \3370add_\230\000ea\377ttr_max=>\005\001ibute\307#`\002{ha\243\0001-by\023\000=i\215@s, g\357 \006\002\366\201A%d\215B_cou\367nt=\005\004ycle\371s\006\004\247A=cach\373e_\005\003ontex\377t=disabl\375e\004\000k_vers\216\235 =en\017\001\221a\213\002g\327cin\221 e\230\002in\277valid \252a:\357 \047is\047\003dlo\177okaheadY\003\217meta\207a\314\002\270\007ewxac\242!one\314A\333cr\363\000e/\003\000d/\376\260ae/appen\316X\003namn\002\335&<=\3371022.\020\005=n\377o defaul\377t __redu\177ce__ du\312B\377non-triv\347ial\033\000\277\000it___prog\371\003r\241\006\337src/l\243\205\004/l\377fs.pyxut\377f-8FILEN\377AME_ENCO\377DINGIntF\377lagLFSCo\267nfi\000\006g.v\006c\206\343\204\002__\033\006\030\000\377`\354\205\001e\001_\022\010\202\206\006J\000\216\206\0062\022\022\t6\021?FSStat\221\000\341\206\001\000\000\004{\022\201\207\001w\024\234\207\001\323\004\247\207\001\354\206\003\200L\004\371\206\0039\026\026\006\322\021\225\002\200\210\002F\177SErrorN\320@\377dTupleTY\277PE_DIR\003\002R\177EGUserC\215\204\003\374\271\"\031\000SK_VER?SION__\016\003\004\010\377Pyx_PyDi\377ct_NextR\217ef__\333\206\004\202`\003\006i\307ons:\001\277\207\002C\001do\335cJ\001fun\003\002geyt\226C`\000mainf\001|\267\204\001\047\006modulM\002\277mro_en\320`e\370M\002\231\204\002\226\000prepa\351ro\002\266`_G\004quaal\032\005\222\204\005\224n""\254\204\006ex\336\001/set_N\005s\215\010\257n\277__test\222 i\377s_corout\317inea\264\205\003\272\205\003in\377gasyncioE.\030\006s\330\207\005\343\207\002\266\212\001b\250\207\010\370\246\207\t\304\207\003\035\002ufbuf\367fer\257\207\007cfgc\363hc\212\207\002\254 trac\377ebackclo\237secod\001\000\227\205\001c8\330\207\003\333\206\002\340\206\002ing\226\213\001\034\001\377dedhdir_\204.\002\005\001o\357\206\001\016\000\203\207\001\025\001r\337ewind\037\001te\333ll\216\210\ten_\001en\377umerasee\276\320asexcl\000\001u\337sive_\302\214\001sf\201h\270\210\002\220\002\277\210\005\312\210\002g\001\000\006.\377<locals>\377.genexpr\002\032\006_\343\000\372\210\002\226\210\001\002\004\220\001\216\211\002:u\000k\003\003ize\014\003\350 h\251\211\002\254\001\003\003r\336`at\031\003\360\325\210\002\337\215\001\315\210\002\277\002ingf\376\346\215\001formatf\277sfs_gc\001\001r\333ow\t\000mk\276 si\017sten\032\000\254\212\002\037\000\262\216\001\356\243\004get\253\213\001han\177dleinfo\230\212\007\347int\220\213\003\242\213\001ize\344\324\210\005\334\210\005.\225D\007\006lfs\177logging\266\212\013\375m\270\212\tmkdirm\370\331\213\001\223\212\001\223\212\005newpa\373th\272 toffo\313ld\n\001p\000\002\204\217\001po\371p\356\211\001\355\211\006rrdon?lyrdwr\357\212\001\373\211\006\376\374\212\001ingremo\263ve\000\003\211\215\001re\377\212\001r\337eturn\003\000va\373lr\355\217\001selfs\357ends\376\003set\374\377\212\004\030\002tatstrwsum\374\204\001tth\316 \363to\263\215\001\312\216\001ncty\331p\271\217\001\374\216\003un\315\002up\377datingus\367er_\263\204\004valu\375e\000\002svieww\353wh\371`e\324\220\001ing\373wr\303\001x\000xff\177\200\001\330\004\n\210!\001\003\367+\220Q\014\001\013\2105\220\377\003\2203\220a\330\004\r\337\210Y\220b\230!\000\014\210\377O\2301\230M\250\021\250\377!\2502\250X\260Q\260\377b\270\010\300\010\310\010\320\377PQ\330\004\013\2106\220\367\022\22017\003:\220Q\220\377g\230W\240A\330\004\014\367\210H\220\004\000\n\210/\230\337\021\230.\250\001<\000\"\250\377H""\260A\260R\260x\270\337x\300v\310S<\000\320Q\377R\330\004\007\200u\210C\377\210s\220!\2201\330\010\177\016\210l\230!\2301T\001\372M\004?\r\0009\240A\240Q\317\240b\250\001\236\003\017\001;\240\177a\240q\250\002\250!\t\007\375<\016\000\001\250\022\2508\260_1\260B\260a\"\007=r\n}q\001\025x\270u\300AX\007\351>\345\np\010?\206 1\250B\377\250h\260a\260r\270\021\376\213\006\320\033,\250A\250Q\377\250b\260\010\270\001\270\022\227\2708\300\224 \340\237 \267\t\010\237\260\001\260\023\260d\000\021\005:\376\327\000a\240r\250\030\260\021\347\260#\260\203@+\004\320\033.\177\250a\250q\260\002\260\240@\177\340\004\035\230^\2506 \000\377!\330\004\005\330\010\027\220\337q\230\013\2401\224 R\240\377x\250q\330\010\017\210y>\251@\014\020\220\001\330\000\002\000\007\376\013\006\360\006\000\t\r\210A\375\210\346@\360\n\000\005\014\210\376\272*\220!\320\000!\240\021\377\340\004\030\320\030*\250#}\250\330@\033\230<\240v\315\000\375aj\006\010\240\001\240\021\240\377\"\240H\250D\260\007\260\277q\3208L\310Ax\001w\377\220a\220t\2307\240$\377\240g\250T\260\025\260g\177\270Q\270a\340\010\014j\001\317\320\000\"\240\262\000M\007\013\210\376\202+\004\260G\2701\270A_\320\000#\2401\225\001\031x\006\374$\003\227\047\024\260W\270A\270\237Q\320\000%\240\367`\237\007\r\377\210\\\230\021\330\004\023\220\3671\220L\231\006A\250V\260\3778\2704\270w\300a\300=q\313b\320\000)\250$\000\327\007\267\n\210)0\000A\330\332 Q\377\330\004\020\220\017\230q\240\367\013\2501\302@R\250x\260\377t\2707\300!\320CW\377\320W\\\320\\_\320_\375`\351\204\0015\220\001\220\023\220_B\220a\320\000\352@\330\243(\356z\001N\240!\222@B\240h\377\250d\260\047\270\021\320:\353N\310&\000-\311!\007\200z\257\220\021\220\047\245\000\010\245\000\330\357\010\022\220!\000\002\330\010\024\321\220\301 \271\000\254!F\023\000\014\017\377\210s\220#\220Q\330\020\377\033\2301\330\021\024\220C\177\220q\330\020\032\230!\000\t\316\017\006\034\230A\033\006)\004D\230\367\005\230Q\340@\021\027\220j\377\240\001\320!2\260!\260\3771\340\010\033\230:\240Y\377\250i""\260q\340\010\013\210\2773\210d\320\0220\331a\330o\014\022\220*B\000\020\021\235a\377\014\2101\330\014\024\220K\377\230w\240b\250\013\2606\377\270\022\270;\300a\330\r\345\016\020\003q\001\006\032\0038\2702\357\270[\310\001\027\006x\240r\317\250\033\260A^\001E\000\025\220\377[\240\001\340\004\014\210C\357\210q\220\001\241)\t\210\027\364\r\001\256AM\317`!\2402\240\375X\263\205\004\004\270G\3001\320\337DX\320XY\257D.\250\367a\360\022\241\204\r(\260!\320\357\000/\250q\367)\007\200t\355\210\377\207\001f\230\221\204\002z\230\021\373\230!\351\0014\210z\230\023|\245 \344\003\320\035V\320V\\\000:\323@]\265\205\001t\2208\355\207\001\373`\372\275cK\203`\001\240\022\2408\377\2504\250w\260a\3207\377K\3105\320PS\320S\3644\000\212`Xr\002\360\014\000\005\376\217\204\027\027\270\007\270q\300\001\367\330(/>\001\260q\320\000\3630\260\363\n\315\205\013\021\220\037\240\367\001\240\034\347\205\001\250r\260\030\377\270\021\270\"\270H\300A\325\330\245@7\205b\014\256b\017\210\000\314\205\031";
-    PyObject *data = __Pyx_DecompressString_LZSS(cstring, 2818, 3914);
+    #elif (CYTHON_COMPRESS_STRINGS) > 0 && (CYTHON_COMPRESS_STRINGS) <= 90 /* compression: lzss (2848 bytes) */
+static const char cstring[] = "\377\047((tree \377fragment\377))+, .?L\377ittlefs \377File / D\377irectory\377 status.\272\030\006f\035\001mod@\000l\367ags\013\nsyst\373em+\005Minim\377al block\377 size is\377 128Not \377all data\267 wrx\000en\021\000e\377 that Cy\357thon\047\001del\377iberatel~\204\001ricter!\001\377n PEP-48\3774 and re\375j\251\000s subc\377lasses o\377f builti\377n types.\377 If you \377need to \371p%\000%\tthen \367set\200\000e \047a\367nno\364\000ion_~<\000ing\047 d\214\"\373iv\242\000o Fal\377se.Pickl\374\032\000j\001struct\317 mem\256\000\207\001ch\373 a\220\000elf._\377impl mus\377t be exp\337licit\320\000re\367que\257 d wi\377th @auto\373_pR\001e(Tru\347e)S\260!1\005>= \3370add_\230\000ea\377ttr_max=>\005\001ibute\307#`\002{ha\243\0001-by\023\000=i\215@s, g\357 \006\002\366\201A%d\215B_cou\367nt=\005\004ycle\371s\006\004\247A=cach\373e_\005\003ontex\377t=disabl\375e\004\000k_vers\216\235 =en\017\001\221a\213\002g\327cin\221 e\230\002in\277valid \252a:\357 \047is\047\003dlo\177okaheadY\003\217meta\207a\314\002\270\007ewxac\242!one\314A\333cr\363\000e/\003\000d/\376\260ae/appen\316X\003namn\002\335&<=\3371022.\020\005=n\377o defaul\377t __redu\177ce__ du\312B\377non-triv\347ial\033\000\277\000it___prog\371\003r\241\006\337src/l\243\205\004/l\377fs.pyxut\377f-8FILEN\377AME_ENCO\377DINGIntF\377lagLFSCo\267nfi\000\006g.v\006c\206\343\204\002__\033\006\030\000\377`\354\205\001e\001_\022\010\202\206\006J\000\216\206\0062\022\022\t6\021?FSStat\221\000\341\206\001\000\000\004{\022\201\207\001w\024\234\207\001\323\004\247\207\001\354\206\003\200L\004\371\206\0039\026\026\006\322\021\225\002\200\210\002F\177SErrorN\320@\377dTupleTY\277PE_DIR\003\002R\177EGUserC\215\204\003\377_Callbac\345k\325\001e\307\"\047\000SK_\377VERSION_\371_\016\003\004\010Pyx_P\377yDict_Ne\177xtRef__\351\206\004<\220`\003\006ions:\001\315\207\002\356C\001docJ\001fun\316\003\002get\244C`\000ma\343inf\001\305\204\001\047\006mod\373ulM\002mro_e\305n\336`eM\002\247\204\002\226\000prOeparo\002\304`_G\004\017qual""\032\005\240\204\005\242n\272\204\006{ex\336\001set_N\005\371s\215\010\275n__tes\345t\222 c\260$o\004is_\377coroutin\363ea\321\205\003\327\205\003inga\177syncio.\030\006\021s\365\207\005\200\210\002\323\212\001b\305\207\010\303\207\t\341\207\003\376\035\002ufbuffe\375r\314\207\007cfgchc|\247\207\002\273 trace\305A\377closecod\304\001\000\264\205\001c\365\207\003\370\206\002\375\206\002in\371g\263\213\001\034\001dedhd\047ir_.\002\005\001o\214\207\001\016\000\374\240\207\001\025\001rewind\336\037\001tell\253\210\ten\376_\001enumera\367see\355asexc\277eption\006\000l~\000\001usive_\350\214\001\007sfh\336\210\002\231\002\345\210\005\360\210\002p\001\336\000\006.<lo\330 s>\267.geC\000pr\032\006_\200\354\000\240\211\002\274\210\001\002\004\231\001\264\211\002~\000k\016\003\003ize\014\003\361 \317\211\002\265\001\032\003\003r\366`at\031\003\373\210\002\205\216\001\274\363\210\002\310\002ingf\214\216\001f\377ormatfsf\357s_gc\001\001row\366\t\000mk\307 sist\203en\032\000\322\212\002\037\000\330\216\001\243\004g\373et\321\213\001handl\337einfo\276\212\007in9t\266\213\003\310\213\001ize\372\210\005\202\211\005\271.\236D\007\006lfs\203\"l\277ogging\341\212\013m~\343\212\tmkdirm\204\214\001\374\276\212\001\276\212\005newpat\375h\205@toffol\345d\n\001p\000\002\257\217\001pop\374\231\212\001\230\212\006rrdonl\037yrdwr\232\213\001\246\212\006\247\213\001\377ingremov\331e\000\003\264\215\001re\252\213\001re\357turn\003\000val\375r\230\220\001selfsewnds\203#set\252\213\004\376\030\002tatstrs;um\212\205\001tthU\004\006\000\317owto\347\215\001\376\216\001ncgtyp\355\217\001\260\217\003un\326\002\377updating\337user_\312\204\004va\367lue\000\002svie\377wwwhence\276\210\221\001ingwr\314\001x\377\000xff\200\001\330\004w\n\210!\001\003+\220Q\014\001\377\013\2105\220\003\2203\220\377a\330\004\r\210Y\220b\375\230!\000\014\210O\2301\230\377M\250\021\250!\2502\250\377X\260Q\260b\270\010\300\377\010\310\010\320PQ\330\004\177\013\2106\220\022\22017\003\377:\220Q\220g\230W\240\177A\330\004\014""\210H\220\004\000\377\n\210/\230\021\230.\250\375\001<\000\"\250H\260A\260\377R\260x\270x\300v\310\375S<\000\320QR\330\004\007\377\200u\210C\210s\220!\377\2201\330\010\016\210l\230\247!\2301T\001M\004?\r\0009\377\240A\240Q\240b\250\001\374\236\003\017\001;\240a\240q\250\327\002\250!\t\007<\016\000\001\250\377\022\2508\2601\260B\260\325a\"\007=r\nq\001\025x\270\227u\300AX\007>\345\np\010?\376\206 1\250B\250h\260a\357\260r\270\021\213\006\320\033,\377\250A\250Q\250b\260\010\177\270\001\270\022\2708\300\224 \371\340\237 \267\t\010\260\001\260\023\351\260d\000\021\005:\327\000a\240r\177\250\030\260\021\260#\260\203@\376+\004\320\033.\250a\250q\367\260\002\260\240@\340\004\035\230\367^\2506 \000!\330\004\005\377\330\010\027\220q\230\013\240\3751\224 R\240x\250q\330\357\010\017\210y\251@\014\020\220\343\001\330\000\002\000\007\013\006\360\006\000\337\t\r\210A\210\346@\360\n\357\000\005\014\210\272*\220!\320\377\000!\240\021\340\004\030\320\337\030*\250#\250\330@\033\230\327<\240v\315\000aj\006\010\240\377\001\240\021\240\"\240H\250\377D\260\007\260q\3208L\373\310Ax\001w\220a\220t\377\2307\240$\240g\250T\377\260\025\260g\270Q\270a\367\340\010\014j\001\320\000\"\240\354\262\000M\007\013\210\202+\004\260G\377\2701\270A\320\000#\240\3051\225\001\031x\006$\003\227\047\024\260\377W\270A\270Q\320\000%\371\240\367`\237\007\r\210\\\230\021\177\330\004\023\2201\220L\231\006\377A\250V\2608\2704\270\337w\300a\300q\313b\320\000s)\250$\000\327\007\n\210)0\000\373A\330\332 Q\330\004\020\220\177\017\230q\240\013\2501\302@\377R\250x\260t\2707\300\377!\320CW\320W\\\320\337\\_\320_`\351\204\0015\220\377\001\220\023\220B\220a\320\345\000\352@\330\243(z\001N\240!\376\222@B\240h\250d\260\047\277\270\021\320:N\310&\000-\376\311!\007\200z\220\021\220\047\372\245\000\010\245\000\330\010\022\220!\036\000\002\330\010\024\220\301 \271\000\254!\375F\023\000\014\017\210s\220#\377\220Q\330\020\033\2301\330\377\021\024\220C\220q\330\020\347\032\230!\000\t\017\006\034\230A|\033\006)\004D\230\005\230Q""\340@\377\021\027\220j\240\001\320!\3772\260!\2601\340\010\033\377\230:\240Y\250i\260q\377\340\010\013\2103\210d\320\373\0220\331a\330\014\022\220*\366B\000\020\021\235a\014\2101\330\377\014\024\220K\230w\240b\377\250\013\2606\270\022\270;_\300a\330\r\016\020\003q\001\006\376\032\0038\2702\270[\310\001\376\027\006x\240r\250\033\260A\374^\001E\000\025\220[\240\001\340\377\004\014\210C\210q\220\001N\241)\t\210\027\r\001\256AM\317`\337!\2402\240X\263\205\004\004\270\377G\3001\320DX\320X}Y\257D.\250a\360\022\241\204\r\377(\260!\320\000/\250q\336\367)\007\200t\210\377\207\001f\230\276\221\204\002z\230\021\230!\351\0014\317\210z\230\023\245 \344\003\320\035\247V\320V\\\000\323@]\265\205\001t\243\2208\355\207\001\373`\275cK\203`\001\377\240\022\2408\2504\250w\377\260a\3207K\3105\320OPS\320S4\000\212`Xr\002\357\360\014\000\005\217\204\027\027\270\007\177\270q\300\001\330(/>\001?\260q\320\0000\260\363\n\315\205\013\177\021\220\037\240\001\240\034\347\205\001\377\250r\260\030\270\021\270\"_\270H\300A\330\245@7\205b\r\014\256b\017\210\314\205\031";
+    PyObject *data = __Pyx_DecompressString_LZSS(cstring, 2848, 3966);
     #define __Pyx_DecompressString_UNUSED
     if (unlikely(!data)) __PYX_ERR(0, 1, __pyx_L1_error)
     const char* const bytes = __Pyx_PyBytes_AsString(data);
     #if !CYTHON_ASSUME_SAFE_MACROS
     if (likely(bytes)); else { Py_DECREF(data); __PYX_ERR(0, 1, __pyx_L1_error) }
     #endif
-    #else /* compression: none (3914 bytes) */
-static const char bytes[] = "\047((tree fragment))+, .?Littlefs File / Directory status.Littlefs file mode flagsLittlefs filesystem status.Minimal block size is 128Not all data writtenNote that Cython is deliberately stricter than PEP-484 and rejects subclasses of builtin types. If you need to pass subclasses then set the \047annotation_typing\047 directive to False.Pickling of struct members such as self._impl must be explicitly requested with @auto_pickle(True)Size must be >= 0add_noteattr_max=attribute data must have 1-byte items, got itemsize %dblock_count=block_cycles=block_size=cache_size=context=disabledisk_version=enablefile_max=gcinline_max=invalid mode: \047isenabledlookahead_size=metadata_max=must have exactly one of create/read/write/append modename_max must be <=1022.name_max=no default __reduce__ due to non-trivial __cinit__prog_size=read_size=src/littlefs/lfs.pyxutf-8FILENAME_ENCODINGIntFlagLFSConfigLFSConfig.__reduce_cython__LFSConfig.__setstate_cython__LFSDirectoryLFSDirectory.__reduce_cython__LFSDirectory.__setstate_cython__LFSFSStatLFSFileLFSFile.__reduce_cython__LFSFile.__setstate_cython__LFSFileFlagLFSFilesystemLFSFilesystem.__reduce_cython__LFSFilesystem.__setstate_cython__LFSStatLittleFSErrorNamedTupleTYPE_DIRTYPE_REGUserContext__LFS_DISK_VERSION____LFS_VERSION____Pyx_PyDict_NextRef__annotate____annotations____class____doc____func____getstate____main____metaclass____module____mro_entries____name____prepare____pyx_state__qualname____reduce____reduce_cython____reduce_ex____set_name____setstate____setstate_cython____test___is_coroutineaappendappendingasyncio.coroutinesattr_maxattr_sizebblock_countblock_cyclesblock_sizebufbuffercache_sizecfgchcline_in_tracebackclosecodeconfigcontextcreatcreatingdatadecodedhdir_closedir_opendir_readdir_rewinddir_telldisk_versionencodeenumeraseerrorsexclexclusive_modesfhfile_closefile_maxfile_openfile_open.<locals>.genexprfile_open_cfgfile_readfile_rewindfile_seekfile_sizefile_syncfile_tellfile_truncatefile_writefilename_encodingflagsformatfsfs""_gcfs_growfs_mkconsistentfs_sizefs_statgenexprgetattrhandleinfoinline_maxintitemsitemsizelittlefslittlefs.contextlittlefs.lfslogginglookahead_sizemmetadata_maxmkdirmountnamename_maxnewpathnextoffoldpathppathpdatapopprogprog_sizerrdonlyrdwrreadread_sizereadingremoveremoveattrrenamereturnretvalrsizeselfsendsetattrsetdefaultsizestatstrsumsynctthrowtobytestrunctyptypetypingunmountupdatinguser_contextvaluevaluesviewwwhencewritingwronlyx\000xff\200\001\330\004\n\210!\200\001\330\004\n\210+\220Q\200\001\330\004\013\2105\220\003\2203\220a\330\004\r\210Y\220b\230\001\330\004\014\210O\2301\230M\250\021\250!\2502\250X\260Q\260b\270\010\300\010\310\010\320PQ\330\004\013\2106\220\022\2201\200\001\330\004\013\210:\220Q\220g\230W\240A\330\004\014\210H\220A\330\004\n\210/\230\021\230.\250\001\250\021\250\"\250H\260A\260R\260x\270x\300v\310S\320PQ\320QR\330\004\007\200u\210C\210s\220!\2201\330\010\016\210l\230!\2301\330\004\013\2101\200\001\330\004\013\210?\230!\2309\240A\240Q\240b\250\001\200\001\330\004\013\210?\230!\230;\240a\240q\250\002\250!\200\001\330\004\013\210?\230!\230<\240q\250\001\250\022\2508\2601\260B\260a\200\001\330\004\013\210?\230!\230=\250\001\250\021\250\"\250H\260A\260R\260q\200\001\330\004\013\210?\230!\230=\250\001\250\021\250\"\250H\260A\260R\260x\270u\300A\200\001\330\004\013\210?\230!\230>\250\021\250!\2502\250X\260Q\260b\270\001\200\001\330\004\013\210?\230!\230?\250!\2501\250B\250h\260a\260r\270\021\200\001\330\004\013\210?\230!\320\033,\250A\250Q\250b\260\010\270\001\270\022\2708\3001\200\001\340\004\013\210?\230!\2309\240A\240Q\240b\250\010\260\001\260\023\260A\200\001\340\004\013\210?\230!\230:\240Q\240a\240r\250\030\260\021\260#\260Q\200\001\340\004\013\210?\230!\320\033.\250a\250q\260\002\260!\200\001\340\004\035\230^\2506\260\021\260!\330\004\005\330\010\027\220q\230\013\2401\240A\240R\240x\250q\330\010\017\210y\230\001\330\014\020\220\001\330\014\020\220\001\330\014\020\220\001\330\014\020\220\001\330\014\020\220\001\330\014\020\220\001\360\006""\000\t\r\210A\210Q\200\001\360\n\000\005\014\210?\230!\230;\240a\240q\250\002\250!\220!\320\000!\240\021\340\004\030\320\030*\250#\250Q\330\004\033\230<\240v\250Q\250a\330\004\005\330\010\027\220q\230\010\240\001\240\021\240\"\240H\250D\260\007\260q\3208L\310A\330\010\017\210w\220a\220t\2307\240$\240g\250T\260\025\260g\270Q\270a\340\010\014\210A\210Q\320\000\"\240!\330\004\030\320\030*\250#\250Q\330\004\013\210?\230!\2309\240A\240Q\240b\250\010\260\004\260G\2701\270A\320\000#\2401\360\n\000\005\031\320\030*\250#\250Q\330\004\013\210?\230!\230:\240Q\240a\240r\250\030\260\024\260W\270A\270Q\320\000%\240Q\330\004\030\320\030*\250#\250Q\330\004\r\210\\\230\021\330\004\023\2201\220L\240\001\240\021\240\"\240H\250A\250V\2608\2704\270w\300a\300q\330\004\013\2101\320\000)\250\021\330\004\030\320\030*\250#\250Q\330\004\n\210)\2201\220A\330\004\035\230Q\330\004\020\220\017\230q\240\013\2501\250A\250R\250x\260t\2707\300!\320CW\320W\\\320\\_\320_`\330\004\013\2105\220\001\220\023\220B\220a\320\000,\250A\330\004\030\320\030*\250#\250Q\330\004\023\2201\220N\240!\2401\240B\240h\250d\260\047\270\021\320:N\310a\320\000-\250Q\330\004\007\200z\220\021\220\047\230\021\330\010\023\2201\330\010\022\220!\330\010\022\220!\330\010\024\220A\330\010\023\2201\340\010\014\210F\220!\330\014\017\210s\220#\220Q\330\020\033\2301\330\021\024\220C\220q\330\020\032\230!\330\021\024\220C\220q\330\020\032\230!\330\021\024\220C\220q\330\020\034\230A\330\021\024\220C\220q\330\020\033\2301\330\021\024\220D\230\005\230Q\360\n\000\021\027\220j\240\001\320!2\260!\2601\340\010\033\230:\240Y\250i\260q\340\010\013\2103\210d\320\0220\260\002\260!\330\014\022\220*\230A\330\020\021\360\006\000\t\014\2101\330\014\024\220K\230w\240b\250\013\2606\270\022\270;\300a\330\r\016\330\014\024\220K\230q\330\r\016\330\014\024\220K\230w\240b\250\013\2608\2702\270[\310\001\330\r\016\330\014\024\220K\230x\240r\250\033\260A\340\010\013\2101\330\014\025\220[\240\001\340\004\014\210C\210q\220\001\330\004\030\320\030*\250#\250Q\330""\004\t\210\027\220\001\330\004\023\2201\220M\240\021\240!\2402\240X\250Q\250b\260\010\270\004\270G\3001\320DX\320XY\330\004\013\2101\320\000.\250a\360\022\000\005\014\210?\230!\230;\240a\240q\250\002\250(\260!\320\000/\250q\330\004\030\320\030*\250#\250Q\330\004\007\200t\210:\220Q\220f\230A\330\010\017\210z\230\021\230!\340\010\013\2104\210z\230\023\230A\330\014\022\220*\230A\320\035V\320VX\320X\\\320\\]\330\010\017\210t\2208\2301\330\004#\2401\330\004\023\2201\220K\230q\240\001\240\022\2408\2504\250w\260a\3207K\3105\320PS\320SV\320VW\320WX\320\000/\250q\360\014\000\005\031\320\030*\250#\250Q\330\004\013\210?\230!\230:\240Q\240a\240r\250\030\260\027\270\007\270q\300\001\330(/\250w\260a\260q\320\0000\260\001\330\004\030\320\030*\250#\250Q\330\004\033\230<\240v\250Q\250a\330\004\005\330\010\021\220\037\240\001\240\034\250Q\250a\250r\260\030\270\021\270\"\270H\300A\330\010\013\2107\220#\220Q\330\014\023\2201\330\010\017\210w\220a\220t\2307\240$\240g\250T\260\025\260g\270Q\270a\340\010\014\210A\210Q";
+    #else /* compression: none (3966 bytes) */
+static const char bytes[] = "\047((tree fragment))+, .?Littlefs File / Directory status.Littlefs file mode flagsLittlefs filesystem status.Minimal block size is 128Not all data writtenNote that Cython is deliberately stricter than PEP-484 and rejects subclasses of builtin types. If you need to pass subclasses then set the \047annotation_typing\047 directive to False.Pickling of struct members such as self._impl must be explicitly requested with @auto_pickle(True)Size must be >= 0add_noteattr_max=attribute data must have 1-byte items, got itemsize %dblock_count=block_cycles=block_size=cache_size=context=disabledisk_version=enablefile_max=gcinline_max=invalid mode: \047isenabledlookahead_size=metadata_max=must have exactly one of create/read/write/append modename_max must be <=1022.name_max=no default __reduce__ due to non-trivial __cinit__prog_size=read_size=src/littlefs/lfs.pyxutf-8FILENAME_ENCODINGIntFlagLFSConfigLFSConfig.__reduce_cython__LFSConfig.__setstate_cython__LFSDirectoryLFSDirectory.__reduce_cython__LFSDirectory.__setstate_cython__LFSFSStatLFSFileLFSFile.__reduce_cython__LFSFile.__setstate_cython__LFSFileFlagLFSFilesystemLFSFilesystem.__reduce_cython__LFSFilesystem.__setstate_cython__LFSStatLittleFSErrorNamedTupleTYPE_DIRTYPE_REGUserContext_CallbackState__LFS_DISK_VERSION____LFS_VERSION____Pyx_PyDict_NextRef__annotate____annotations____class____doc____func____getstate____main____metaclass____module____mro_entries____name____prepare____pyx_state__qualname____reduce____reduce_cython____reduce_ex____set_name____setstate____setstate_cython____test___callback_state_is_coroutineaappendappendingasyncio.coroutinesattr_maxattr_sizebblock_countblock_cyclesblock_sizebufbuffercache_sizecfgchcline_in_tracebackclosecodeconfigcontextcreatcreatingdatadecodedhdir_closedir_opendir_readdir_rewinddir_telldisk_versionencodeenumeraseerrorsexceptionexclexclusive_modesfhfile_closefile_maxfile_openfile_open.<locals>.genexprfile_open_cfgfile_readfile_rewindfile_seekfile_sizefile_syncfile_tellfile_truncatefile""_writefilename_encodingflagsformatfsfs_gcfs_growfs_mkconsistentfs_sizefs_statgenexprgetattrhandleinfoinline_maxintitemsitemsizelittlefslittlefs.contextlittlefs.lfslocallogginglookahead_sizemmetadata_maxmkdirmountnamename_maxnewpathnextoffoldpathppathpdatapopprogprog_sizerrdonlyrdwrreadread_sizereadingremoveremoveattrrenamereturnretvalrsizeselfsendsetattrsetdefaultsizestatstrsumsynctthreadingthrowtobytestrunctyptypetypingunmountupdatinguser_contextvaluevaluesviewwwhencewritingwronlyx\000xff\200\001\330\004\n\210!\200\001\330\004\n\210+\220Q\200\001\330\004\013\2105\220\003\2203\220a\330\004\r\210Y\220b\230\001\330\004\014\210O\2301\230M\250\021\250!\2502\250X\260Q\260b\270\010\300\010\310\010\320PQ\330\004\013\2106\220\022\2201\200\001\330\004\013\210:\220Q\220g\230W\240A\330\004\014\210H\220A\330\004\n\210/\230\021\230.\250\001\250\021\250\"\250H\260A\260R\260x\270x\300v\310S\320PQ\320QR\330\004\007\200u\210C\210s\220!\2201\330\010\016\210l\230!\2301\330\004\013\2101\200\001\330\004\013\210?\230!\2309\240A\240Q\240b\250\001\200\001\330\004\013\210?\230!\230;\240a\240q\250\002\250!\200\001\330\004\013\210?\230!\230<\240q\250\001\250\022\2508\2601\260B\260a\200\001\330\004\013\210?\230!\230=\250\001\250\021\250\"\250H\260A\260R\260q\200\001\330\004\013\210?\230!\230=\250\001\250\021\250\"\250H\260A\260R\260x\270u\300A\200\001\330\004\013\210?\230!\230>\250\021\250!\2502\250X\260Q\260b\270\001\200\001\330\004\013\210?\230!\230?\250!\2501\250B\250h\260a\260r\270\021\200\001\330\004\013\210?\230!\320\033,\250A\250Q\250b\260\010\270\001\270\022\2708\3001\200\001\340\004\013\210?\230!\2309\240A\240Q\240b\250\010\260\001\260\023\260A\200\001\340\004\013\210?\230!\230:\240Q\240a\240r\250\030\260\021\260#\260Q\200\001\340\004\013\210?\230!\320\033.\250a\250q\260\002\260!\200\001\340\004\035\230^\2506\260\021\260!\330\004\005\330\010\027\220q\230\013\2401\240A\240R\240x\250q\330\010\017\210y\230\001\330\014\020\220\001\330\014\020\220\001\330\014\020\220\001\330\014\020\220""\001\330\014\020\220\001\330\014\020\220\001\360\006\000\t\r\210A\210Q\200\001\360\n\000\005\014\210?\230!\230;\240a\240q\250\002\250!\220!\320\000!\240\021\340\004\030\320\030*\250#\250Q\330\004\033\230<\240v\250Q\250a\330\004\005\330\010\027\220q\230\010\240\001\240\021\240\"\240H\250D\260\007\260q\3208L\310A\330\010\017\210w\220a\220t\2307\240$\240g\250T\260\025\260g\270Q\270a\340\010\014\210A\210Q\320\000\"\240!\330\004\030\320\030*\250#\250Q\330\004\013\210?\230!\2309\240A\240Q\240b\250\010\260\004\260G\2701\270A\320\000#\2401\360\n\000\005\031\320\030*\250#\250Q\330\004\013\210?\230!\230:\240Q\240a\240r\250\030\260\024\260W\270A\270Q\320\000%\240Q\330\004\030\320\030*\250#\250Q\330\004\r\210\\\230\021\330\004\023\2201\220L\240\001\240\021\240\"\240H\250A\250V\2608\2704\270w\300a\300q\330\004\013\2101\320\000)\250\021\330\004\030\320\030*\250#\250Q\330\004\n\210)\2201\220A\330\004\035\230Q\330\004\020\220\017\230q\240\013\2501\250A\250R\250x\260t\2707\300!\320CW\320W\\\320\\_\320_`\330\004\013\2105\220\001\220\023\220B\220a\320\000,\250A\330\004\030\320\030*\250#\250Q\330\004\023\2201\220N\240!\2401\240B\240h\250d\260\047\270\021\320:N\310a\320\000-\250Q\330\004\007\200z\220\021\220\047\230\021\330\010\023\2201\330\010\022\220!\330\010\022\220!\330\010\024\220A\330\010\023\2201\340\010\014\210F\220!\330\014\017\210s\220#\220Q\330\020\033\2301\330\021\024\220C\220q\330\020\032\230!\330\021\024\220C\220q\330\020\032\230!\330\021\024\220C\220q\330\020\034\230A\330\021\024\220C\220q\330\020\033\2301\330\021\024\220D\230\005\230Q\360\n\000\021\027\220j\240\001\320!2\260!\2601\340\010\033\230:\240Y\250i\260q\340\010\013\2103\210d\320\0220\260\002\260!\330\014\022\220*\230A\330\020\021\360\006\000\t\014\2101\330\014\024\220K\230w\240b\250\013\2606\270\022\270;\300a\330\r\016\330\014\024\220K\230q\330\r\016\330\014\024\220K\230w\240b\250\013\2608\2702\270[\310\001\330\r\016\330\014\024\220K\230x\240r\250\033\260A\340\010\013\2101\330\014\025\220[\240\001\340\004\014""\210C\210q\220\001\330\004\030\320\030*\250#\250Q\330\004\t\210\027\220\001\330\004\023\2201\220M\240\021\240!\2402\240X\250Q\250b\260\010\270\004\270G\3001\320DX\320XY\330\004\013\2101\320\000.\250a\360\022\000\005\014\210?\230!\230;\240a\240q\250\002\250(\260!\320\000/\250q\330\004\030\320\030*\250#\250Q\330\004\007\200t\210:\220Q\220f\230A\330\010\017\210z\230\021\230!\340\010\013\2104\210z\230\023\230A\330\014\022\220*\230A\320\035V\320VX\320X\\\320\\]\330\010\017\210t\2208\2301\330\004#\2401\330\004\023\2201\220K\230q\240\001\240\022\2408\2504\250w\260a\3207K\3105\320PS\320SV\320VW\320WX\320\000/\250q\360\014\000\005\031\320\030*\250#\250Q\330\004\013\210?\230!\230:\240Q\240a\240r\250\030\260\027\270\007\270q\300\001\330(/\250w\260a\260q\320\0000\260\001\330\004\030\320\030*\250#\250Q\330\004\033\230<\240v\250Q\250a\330\004\005\330\010\021\220\037\240\001\240\034\250Q\250a\250r\260\030\270\021\270\"\270H\300A\330\010\013\2107\220#\220Q\330\014\023\2201\330\010\017\210w\220a\220t\2307\240$\240g\250T\260\025\260g\270Q\270a\340\010\014\210A\210Q";
     PyObject *data = NULL;
     #define __Pyx_DecompressString_UNUSED
     #define __Pyx_DecompressString_LZSS_UNUSED
     #endif
     PyObject **stringtab = __pyx_mstate->__pyx_string_tab;
     Py_ssize_t pos = 0;
-    for (int i = 0; i < 217; i++) {
+    for (int i = 0; i < 222; i++) {
       Py_ssize_t bytes_length = str_length_index[i].length;
       PyObject *string = PyUnicode_DecodeUTF8(bytes + pos, bytes_length, NULL);
       if (likely(string) && i >= 42) PyUnicode_InternInPlace(&string);
@@ -17437,8 +18268,8 @@ static const char bytes[] = "\047((tree fragment))+, .?Littlefs File / Directory
       stringtab[i] = string;
       pos += bytes_length;
     }
-    for (int i = 217; i < 247; i++) {
-      Py_ssize_t bytes_length = bytes_length_index[i-217].length;
+    for (int i = 222; i < 252; i++) {
+      Py_ssize_t bytes_length = bytes_length_index[i-222].length;
       PyObject *string = PyBytes_FromStringAndSize(bytes + pos, bytes_length);
       stringtab[i] = string;
       pos += bytes_length;
@@ -17448,14 +18279,14 @@ static const char bytes[] = "\047((tree fragment))+, .?Littlefs File / Directory
       }
     }
     Py_XDECREF(data);
-    for (Py_ssize_t i = 0; i < 247; i++) {
+    for (Py_ssize_t i = 0; i < 252; i++) {
       if (unlikely(PyObject_Hash(stringtab[i]) == -1)) {
         __PYX_ERR(0, 1, __pyx_L1_error)
       }
     }
     #if CYTHON_IMMORTAL_CONSTANTS
     {
-      PyObject **table = stringtab + 217;
+      PyObject **table = stringtab + 222;
       for (Py_ssize_t i=0; i<30; ++i) {
         #if PY_VERSION_HEX >= 0x030F0000
         PyUnstable_SetImmortal(table[i]);
@@ -17543,7 +18374,7 @@ static int __Pyx_CreateCodeObjects(__pyx_mstatetype *__pyx_mstate) {
   PyObject* tuple_dedup_map = PyDict_New();
   if (unlikely(!tuple_dedup_map)) return -1;
   {
-    const __Pyx_PyCode_New_function_description descr = {0, 0, 0, 1, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS|CO_GENERATOR), 422};
+    const __Pyx_PyCode_New_function_description descr = {0, 0, 0, 1, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS|CO_GENERATOR), 465};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_m};
     __pyx_mstate_global->__pyx_codeobj_tab[0] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_src_littlefs_lfs_pyx, __pyx_mstate->__pyx_n_u_genexpr, __pyx_mstate->__pyx_kp_b_iso88591__8, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[0])) goto bad;
   }
@@ -17588,157 +18419,157 @@ static int __Pyx_CreateCodeObjects(__pyx_mstatetype *__pyx_mstate) {
     __pyx_mstate_global->__pyx_codeobj_tab[8] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_tree_fragment, __pyx_mstate->__pyx_n_u_setstate_cython, __pyx_mstate->__pyx_kp_b_iso88591_Q, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[8])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {1, 0, 0, 2, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 279};
+    const __Pyx_PyCode_New_function_description descr = {1, 0, 0, 2, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 322};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_fs, __pyx_mstate->__pyx_n_u_info};
     __pyx_mstate_global->__pyx_codeobj_tab[9] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_src_littlefs_lfs_pyx, __pyx_mstate->__pyx_n_u_fs_stat, __pyx_mstate->__pyx_kp_b_iso88591_6_q_1ARxq_y_AQ, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[9])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {1, 0, 0, 1, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 296};
+    const __Pyx_PyCode_New_function_description descr = {1, 0, 0, 1, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 339};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_fs};
     __pyx_mstate_global->__pyx_codeobj_tab[10] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_src_littlefs_lfs_pyx, __pyx_mstate->__pyx_n_u_fs_size, __pyx_mstate->__pyx_kp_b_iso88591_aq, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[10])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {1, 0, 0, 1, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 299};
+    const __Pyx_PyCode_New_function_description descr = {1, 0, 0, 1, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 342};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_fs};
     __pyx_mstate_global->__pyx_codeobj_tab[11] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_src_littlefs_lfs_pyx, __pyx_mstate->__pyx_n_u_fs_gc, __pyx_mstate->__pyx_kp_b_iso88591_9AQb, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[11])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {2, 0, 0, 2, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 302};
+    const __Pyx_PyCode_New_function_description descr = {2, 0, 0, 2, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 345};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_fs, __pyx_mstate->__pyx_n_u_cfg};
     __pyx_mstate_global->__pyx_codeobj_tab[12] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_src_littlefs_lfs_pyx, __pyx_mstate->__pyx_n_u_format, __pyx_mstate->__pyx_kp_b_iso88591_Qar_Q, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[12])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {2, 0, 0, 2, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 307};
+    const __Pyx_PyCode_New_function_description descr = {2, 0, 0, 2, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 350};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_fs, __pyx_mstate->__pyx_n_u_cfg};
     __pyx_mstate_global->__pyx_codeobj_tab[13] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_src_littlefs_lfs_pyx, __pyx_mstate->__pyx_n_u_mount, __pyx_mstate->__pyx_kp_b_iso88591_9AQb_A, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[13])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {1, 0, 0, 1, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 312};
+    const __Pyx_PyCode_New_function_description descr = {1, 0, 0, 1, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 355};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_fs};
     __pyx_mstate_global->__pyx_codeobj_tab[14] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_src_littlefs_lfs_pyx, __pyx_mstate->__pyx_n_u_unmount, __pyx_mstate->__pyx_kp_b_iso88591_aq_2, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[14])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {1, 0, 0, 1, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 320};
+    const __Pyx_PyCode_New_function_description descr = {1, 0, 0, 1, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 363};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_fs};
     __pyx_mstate_global->__pyx_codeobj_tab[15] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_src_littlefs_lfs_pyx, __pyx_mstate->__pyx_n_u_fs_mkconsistent, __pyx_mstate->__pyx_kp_b_iso88591_aq_3, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[15])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {2, 0, 0, 2, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 325};
+    const __Pyx_PyCode_New_function_description descr = {2, 0, 0, 2, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 368};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_fs, __pyx_mstate->__pyx_n_u_block_count};
     __pyx_mstate_global->__pyx_codeobj_tab[16] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_src_littlefs_lfs_pyx, __pyx_mstate->__pyx_n_u_fs_grow, __pyx_mstate->__pyx_kp_b_iso88591_a_aq, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[16])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {3, 0, 0, 3, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 337};
+    const __Pyx_PyCode_New_function_description descr = {3, 0, 0, 3, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 380};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_fs, __pyx_mstate->__pyx_n_u_path, __pyx_mstate->__pyx_n_u_filename_encoding};
     __pyx_mstate_global->__pyx_codeobj_tab[17] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_src_littlefs_lfs_pyx, __pyx_mstate->__pyx_n_u_remove, __pyx_mstate->__pyx_kp_b_iso88591_1_Q_Qar_WAQ, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[17])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {4, 0, 0, 4, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 345};
+    const __Pyx_PyCode_New_function_description descr = {4, 0, 0, 4, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 388};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_fs, __pyx_mstate->__pyx_n_u_oldpath, __pyx_mstate->__pyx_n_u_newpath, __pyx_mstate->__pyx_n_u_filename_encoding};
     __pyx_mstate_global->__pyx_codeobj_tab[18] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_src_littlefs_lfs_pyx, __pyx_mstate->__pyx_n_u_rename, __pyx_mstate->__pyx_kp_b_iso88591_q_Q_Qar_q_waq, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[18])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {3, 0, 0, 4, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 356};
+    const __Pyx_PyCode_New_function_description descr = {3, 0, 0, 4, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 399};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_fs, __pyx_mstate->__pyx_n_u_path, __pyx_mstate->__pyx_n_u_filename_encoding, __pyx_mstate->__pyx_n_u_info};
     __pyx_mstate_global->__pyx_codeobj_tab[19] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_src_littlefs_lfs_pyx, __pyx_mstate->__pyx_n_u_stat, __pyx_mstate->__pyx_kp_b_iso88591_Q_vQa_q_HD_q8LA_wat7_gT_gQa_AQ, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[19])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {4, 0, 0, 7, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 369};
+    const __Pyx_PyCode_New_function_description descr = {4, 0, 0, 7, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 412};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_fs, __pyx_mstate->__pyx_n_u_path, __pyx_mstate->__pyx_n_u_typ, __pyx_mstate->__pyx_n_u_filename_encoding, __pyx_mstate->__pyx_n_u_buf, __pyx_mstate->__pyx_n_u_p, __pyx_mstate->__pyx_n_u_attr_size};
     __pyx_mstate_global->__pyx_codeobj_tab[20] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_src_littlefs_lfs_pyx, __pyx_mstate->__pyx_n_u_getattr, __pyx_mstate->__pyx_kp_b_iso88591_Q_1A_Q_q_1ARxt7_CWW____5_Ba, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[20])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {5, 0, 0, 7, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 377};
+    const __Pyx_PyCode_New_function_description descr = {5, 0, 0, 7, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 420};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_fs, __pyx_mstate->__pyx_n_u_path, __pyx_mstate->__pyx_n_u_typ, __pyx_mstate->__pyx_n_u_data, __pyx_mstate->__pyx_n_u_filename_encoding, __pyx_mstate->__pyx_n_u_view, __pyx_mstate->__pyx_n_u_p};
     __pyx_mstate_global->__pyx_codeobj_tab[21] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_src_littlefs_lfs_pyx, __pyx_mstate->__pyx_n_u_setattr, __pyx_mstate->__pyx_kp_b_iso88591_q_Q_t_QfA_z_4z_A_A_VVXX_t81_1_1, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[21])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {4, 0, 0, 4, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 389};
+    const __Pyx_PyCode_New_function_description descr = {4, 0, 0, 4, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 432};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_fs, __pyx_mstate->__pyx_n_u_path, __pyx_mstate->__pyx_n_u_typ, __pyx_mstate->__pyx_n_u_filename_encoding};
     __pyx_mstate_global->__pyx_codeobj_tab[22] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_src_littlefs_lfs_pyx, __pyx_mstate->__pyx_n_u_removeattr, __pyx_mstate->__pyx_kp_b_iso88591_A_Q_1N_1Bhd_Na, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[22])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {4, 0, 0, 14, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 394};
+    const __Pyx_PyCode_New_function_description descr = {4, 0, 0, 14, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 437};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_fs, __pyx_mstate->__pyx_n_u_path, __pyx_mstate->__pyx_n_u_flags, __pyx_mstate->__pyx_n_u_filename_encoding, __pyx_mstate->__pyx_n_u_creating, __pyx_mstate->__pyx_n_u_reading, __pyx_mstate->__pyx_n_u_writing, __pyx_mstate->__pyx_n_u_appending, __pyx_mstate->__pyx_n_u_updating, __pyx_mstate->__pyx_n_u_ch, __pyx_mstate->__pyx_n_u_exclusive_modes, __pyx_mstate->__pyx_n_u_fh, __pyx_mstate->__pyx_n_u_genexpr, __pyx_mstate->__pyx_n_u_genexpr};
     __pyx_mstate_global->__pyx_codeobj_tab[23] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_src_littlefs_lfs_pyx, __pyx_mstate->__pyx_n_u_file_open, __pyx_mstate->__pyx_kp_b_iso88591_Q_z_1_A_1_F_s_Q_1_Cq_Cq_Cq_A_Cq, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[23])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {4, 0, 0, 4, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 446};
+    const __Pyx_PyCode_New_function_description descr = {4, 0, 0, 4, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 489};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_self, __pyx_mstate->__pyx_n_u_path, __pyx_mstate->__pyx_n_u_flags, __pyx_mstate->__pyx_n_u_config};
     __pyx_mstate_global->__pyx_codeobj_tab[24] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_src_littlefs_lfs_pyx, __pyx_mstate->__pyx_n_u_file_open_cfg, __pyx_mstate->__pyx_kp_b_iso88591__9, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[24])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {2, 0, 0, 2, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 450};
+    const __Pyx_PyCode_New_function_description descr = {2, 0, 0, 2, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 493};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_fs, __pyx_mstate->__pyx_n_u_fh};
     __pyx_mstate_global->__pyx_codeobj_tab[25] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_src_littlefs_lfs_pyx, __pyx_mstate->__pyx_n_u_file_close, __pyx_mstate->__pyx_kp_b_iso88591_2XQb, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[25])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {2, 0, 0, 2, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 454};
+    const __Pyx_PyCode_New_function_description descr = {2, 0, 0, 2, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 497};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_fs, __pyx_mstate->__pyx_n_u_fh};
     __pyx_mstate_global->__pyx_codeobj_tab[26] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_src_littlefs_lfs_pyx, __pyx_mstate->__pyx_n_u_file_sync, __pyx_mstate->__pyx_kp_b_iso88591_HARq, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[26])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {3, 0, 0, 5, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 458};
+    const __Pyx_PyCode_New_function_description descr = {3, 0, 0, 5, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 501};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_fs, __pyx_mstate->__pyx_n_u_fh, __pyx_mstate->__pyx_n_u_size, __pyx_mstate->__pyx_n_u_buffer, __pyx_mstate->__pyx_n_u_rsize};
     __pyx_mstate_global->__pyx_codeobj_tab[27] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_src_littlefs_lfs_pyx, __pyx_mstate->__pyx_n_u_file_read, __pyx_mstate->__pyx_kp_b_iso88591_5_3a_Yb_O1M_2XQb_PQ_6_1, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[27])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {3, 0, 0, 5, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 465};
+    const __Pyx_PyCode_New_function_description descr = {3, 0, 0, 5, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 508};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_fs, __pyx_mstate->__pyx_n_u_fh, __pyx_mstate->__pyx_n_u_data, __pyx_mstate->__pyx_n_u_pdata, __pyx_mstate->__pyx_n_u_code};
     __pyx_mstate_global->__pyx_codeobj_tab[28] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_src_littlefs_lfs_pyx, __pyx_mstate->__pyx_n_u_file_write, __pyx_mstate->__pyx_kp_b_iso88591_QgWA_HA_HARxxvSPQQR_uCs_1_l_1_1, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[28])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {4, 0, 0, 4, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 474};
+    const __Pyx_PyCode_New_function_description descr = {4, 0, 0, 4, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 517};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_fs, __pyx_mstate->__pyx_n_u_fh, __pyx_mstate->__pyx_n_u_off, __pyx_mstate->__pyx_n_u_whence};
     __pyx_mstate_global->__pyx_codeobj_tab[29] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_src_littlefs_lfs_pyx, __pyx_mstate->__pyx_n_u_file_seek, __pyx_mstate->__pyx_kp_b_iso88591_HARxuA, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[29])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {3, 0, 0, 3, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 478};
+    const __Pyx_PyCode_New_function_description descr = {3, 0, 0, 3, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 521};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_fs, __pyx_mstate->__pyx_n_u_fh, __pyx_mstate->__pyx_n_u_size};
     __pyx_mstate_global->__pyx_codeobj_tab[30] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_src_littlefs_lfs_pyx, __pyx_mstate->__pyx_n_u_file_truncate, __pyx_mstate->__pyx_kp_b_iso88591_AQb_81, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[30])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {2, 0, 0, 2, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 482};
+    const __Pyx_PyCode_New_function_description descr = {2, 0, 0, 2, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 525};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_fs, __pyx_mstate->__pyx_n_u_fh};
     __pyx_mstate_global->__pyx_codeobj_tab[31] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_src_littlefs_lfs_pyx, __pyx_mstate->__pyx_n_u_file_tell, __pyx_mstate->__pyx_kp_b_iso88591_HARq, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[31])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {2, 0, 0, 2, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 486};
+    const __Pyx_PyCode_New_function_description descr = {2, 0, 0, 2, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 529};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_fs, __pyx_mstate->__pyx_n_u_fh};
     __pyx_mstate_global->__pyx_codeobj_tab[32] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_src_littlefs_lfs_pyx, __pyx_mstate->__pyx_n_u_file_rewind, __pyx_mstate->__pyx_kp_b_iso88591_1Bhar, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[32])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {2, 0, 0, 2, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 490};
+    const __Pyx_PyCode_New_function_description descr = {2, 0, 0, 2, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 533};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_fs, __pyx_mstate->__pyx_n_u_fh};
     __pyx_mstate_global->__pyx_codeobj_tab[33] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_src_littlefs_lfs_pyx, __pyx_mstate->__pyx_n_u_file_size, __pyx_mstate->__pyx_kp_b_iso88591_HARq, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[33])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {3, 0, 0, 3, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 493};
+    const __Pyx_PyCode_New_function_description descr = {3, 0, 0, 3, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 536};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_fs, __pyx_mstate->__pyx_n_u_path, __pyx_mstate->__pyx_n_u_filename_encoding};
     __pyx_mstate_global->__pyx_codeobj_tab[34] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_src_littlefs_lfs_pyx, __pyx_mstate->__pyx_n_u_mkdir, __pyx_mstate->__pyx_kp_b_iso88591_Q_9AQb_G1A, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[34])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {3, 0, 0, 4, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 497};
+    const __Pyx_PyCode_New_function_description descr = {3, 0, 0, 4, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 540};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_fs, __pyx_mstate->__pyx_n_u_path, __pyx_mstate->__pyx_n_u_filename_encoding, __pyx_mstate->__pyx_n_u_handle};
     __pyx_mstate_global->__pyx_codeobj_tab[35] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_src_littlefs_lfs_pyx, __pyx_mstate->__pyx_n_u_dir_open, __pyx_mstate->__pyx_kp_b_iso88591_Q_Q_1L_HAV84waq_1, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[35])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {2, 0, 0, 2, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 503};
+    const __Pyx_PyCode_New_function_description descr = {2, 0, 0, 2, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 546};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_fs, __pyx_mstate->__pyx_n_u_dh};
     __pyx_mstate_global->__pyx_codeobj_tab[36] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_src_littlefs_lfs_pyx, __pyx_mstate->__pyx_n_u_dir_close, __pyx_mstate->__pyx_kp_b_iso88591_HARq, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[36])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {3, 0, 0, 5, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 506};
+    const __Pyx_PyCode_New_function_description descr = {3, 0, 0, 5, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 549};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_fs, __pyx_mstate->__pyx_n_u_dh, __pyx_mstate->__pyx_n_u_filename_encoding, __pyx_mstate->__pyx_n_u_info, __pyx_mstate->__pyx_n_u_retval};
     __pyx_mstate_global->__pyx_codeobj_tab[37] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_src_littlefs_lfs_pyx, __pyx_mstate->__pyx_n_u_dir_read, __pyx_mstate->__pyx_kp_b_iso88591_0_Q_vQa_Qar_HA_7_Q_1_wat7_gT_gQ, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[37])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {2, 0, 0, 2, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 517};
+    const __Pyx_PyCode_New_function_description descr = {2, 0, 0, 2, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 560};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_fs, __pyx_mstate->__pyx_n_u_dh};
     __pyx_mstate_global->__pyx_codeobj_tab[38] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_src_littlefs_lfs_pyx, __pyx_mstate->__pyx_n_u_dir_tell, __pyx_mstate->__pyx_kp_b_iso88591_q_81Ba, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[38])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {2, 0, 0, 2, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 520};
+    const __Pyx_PyCode_New_function_description descr = {2, 0, 0, 2, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 563};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_fs, __pyx_mstate->__pyx_n_u_dh};
     __pyx_mstate_global->__pyx_codeobj_tab[39] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_src_littlefs_lfs_pyx, __pyx_mstate->__pyx_n_u_dir_rewind, __pyx_mstate->__pyx_kp_b_iso88591_2XQb, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[39])) goto bad;
   }
@@ -18082,6 +18913,132 @@ static PyObject *__Pyx_GetBuiltinName(PyObject *name) {
     return result;
 }
 
+/* IgnoreException (used by GetModuleGlobalName) */
+static CYTHON_INLINE int __Pyx_IgnoreGivenException(PyObject *given_exception, PyObject *ignorable_exception) {
+    if (PyErr_GivenExceptionMatches(given_exception ? given_exception : PyErr_Occurred(), ignorable_exception)) {
+        PyErr_Clear();
+        return 1;
+    }
+    return 0;
+}
+
+/* PyDictVersioning (used by GetModuleGlobalName) */
+#if CYTHON_USE_DICT_VERSIONS && CYTHON_USE_TYPE_SLOTS
+static CYTHON_INLINE PY_UINT64_T __Pyx_get_tp_dict_version(PyObject *obj) {
+    PyObject *dict = Py_TYPE(obj)->tp_dict;
+    return likely(dict) ? __PYX_GET_DICT_VERSION(dict) : 0;
+}
+static CYTHON_INLINE PY_UINT64_T __Pyx_get_object_dict_version(PyObject *obj) {
+    PyObject **dictptr = NULL;
+    Py_ssize_t offset = Py_TYPE(obj)->tp_dictoffset;
+    if (offset) {
+#if CYTHON_COMPILING_IN_CPYTHON
+        dictptr = (likely(offset > 0)) ? (PyObject **) ((char *)obj + offset) : _PyObject_GetDictPtr(obj);
+#else
+        dictptr = _PyObject_GetDictPtr(obj);
+#endif
+    }
+    return (dictptr && *dictptr) ? __PYX_GET_DICT_VERSION(*dictptr) : 0;
+}
+static CYTHON_INLINE int __Pyx_object_dict_version_matches(PyObject* obj, PY_UINT64_T tp_dict_version, PY_UINT64_T obj_dict_version) {
+    PyObject *dict = Py_TYPE(obj)->tp_dict;
+    if (unlikely(!dict) || unlikely(tp_dict_version != __PYX_GET_DICT_VERSION(dict)))
+        return 0;
+    return obj_dict_version == __Pyx_get_object_dict_version(obj);
+}
+#endif
+
+/* GetModuleGlobalName */
+#if CYTHON_USE_DICT_VERSIONS
+static PyObject *__Pyx__GetModuleGlobalName(PyObject *name, PY_UINT64_T *dict_version, PyObject **dict_cached_value)
+#else
+static CYTHON_INLINE PyObject *__Pyx__GetModuleGlobalName(PyObject *name)
+#endif
+{
+    PyObject *result;
+#if CYTHON_COMPILING_IN_LIMITED_API
+    if (unlikely(!__pyx_m)) {
+        if (!PyErr_Occurred())
+            PyErr_SetNone(PyExc_NameError);
+        return NULL;
+    }
+    result = PyObject_GetAttr(__pyx_m, name);
+    if (likely(result)) {
+        return result;
+    }
+    if (!__Pyx_IgnoreException(PyExc_Exception)) {
+        return NULL; // BaseException
+    }
+#elif CYTHON_AVOID_BORROWED_REFS || CYTHON_AVOID_THREAD_UNSAFE_BORROWED_REFS
+    if (unlikely(__Pyx_PyDict_GetItemRef(__pyx_mstate_global->__pyx_d, name, &result) == -1)) {
+        if (!__Pyx_IgnoreException(PyExc_Exception)) {
+            return NULL; // BaseException
+        }
+    }
+    __PYX_UPDATE_DICT_CACHE(__pyx_mstate_global->__pyx_d, result, *dict_cached_value, *dict_version)
+    if (likely(result)) {
+        return result;
+    }
+#else
+    result = _PyDict_GetItem_KnownHash(__pyx_mstate_global->__pyx_d, name, ((PyASCIIObject *) name)->hash);
+    __PYX_UPDATE_DICT_CACHE(__pyx_mstate_global->__pyx_d, result, *dict_cached_value, *dict_version)
+    if (likely(result)) {
+        return __Pyx_NewRef(result);
+    }
+    PyObject *exc = PyErr_Occurred();
+    if (unlikely(exc) && !__Pyx_IgnoreGivenException(exc, PyExc_Exception)) {
+        return NULL; // BaseException
+    }
+#endif
+    return __Pyx_GetBuiltinName(name);
+}
+
+/* PyObjectSetAttrStr */
+#if CYTHON_USE_TYPE_SLOTS
+static CYTHON_INLINE int __Pyx_PyObject_SetAttrStr(PyObject* obj, PyObject* attr_name, PyObject* value) {
+    PyTypeObject* tp = Py_TYPE(obj);
+    if (likely(tp->tp_setattro))
+        return tp->tp_setattro(obj, attr_name, value);
+    return PyObject_SetAttr(obj, attr_name, value);
+}
+#endif
+
+/* WriteUnraisableException */
+static void __Pyx_WriteUnraisable(const char *name, int clineno,
+                                  int lineno, const char *filename,
+                                  int full_traceback, int nogil) {
+    PyObject *old_exc, *old_val, *old_tb;
+    PyObject *ctx;
+    __Pyx_PyThreadState_declare
+    PyGILState_STATE state;
+    if (nogil)
+        state = PyGILState_Ensure();
+    else state = (PyGILState_STATE)0;
+    CYTHON_UNUSED_VAR(clineno);
+    CYTHON_UNUSED_VAR(lineno);
+    CYTHON_UNUSED_VAR(filename);
+    CYTHON_MAYBE_UNUSED_VAR(nogil);
+    __Pyx_PyThreadState_assign
+    __Pyx_ErrFetch(&old_exc, &old_val, &old_tb);
+    if (full_traceback) {
+        Py_XINCREF(old_exc);
+        Py_XINCREF(old_val);
+        Py_XINCREF(old_tb);
+        __Pyx_ErrRestore(old_exc, old_val, old_tb);
+        PyErr_PrintEx(0);
+    }
+    ctx = PyUnicode_FromString(name);
+    __Pyx_ErrRestore(old_exc, old_val, old_tb);
+    if (!ctx) {
+        PyErr_WriteUnraisable(Py_None);
+    } else {
+        PyErr_WriteUnraisable(ctx);
+        Py_DECREF(ctx);
+    }
+    if (nogil)
+        PyGILState_Release(state);
+}
+
 /* PyObjectCall (used by PyObjectFastCall) */
 #if CYTHON_COMPILING_IN_CPYTHON
 static CYTHON_INLINE PyObject* __Pyx_PyObject_Call(PyObject *func, PyObject *arg, PyObject *kw) {
@@ -18224,120 +19181,189 @@ static PyObject *__Pyx_PyObject_FastCallMethod(PyObject *name, PyObject *const *
 }
 #endif
 
-/* WriteUnraisableException */
-static void __Pyx_WriteUnraisable(const char *name, int clineno,
-                                  int lineno, const char *filename,
-                                  int full_traceback, int nogil) {
-    PyObject *old_exc, *old_val, *old_tb;
-    PyObject *ctx;
-    __Pyx_PyThreadState_declare
-    PyGILState_STATE state;
-    if (nogil)
-        state = PyGILState_Ensure();
-    else state = (PyGILState_STATE)0;
-    CYTHON_UNUSED_VAR(clineno);
-    CYTHON_UNUSED_VAR(lineno);
-    CYTHON_UNUSED_VAR(filename);
-    CYTHON_MAYBE_UNUSED_VAR(nogil);
-    __Pyx_PyThreadState_assign
-    __Pyx_ErrFetch(&old_exc, &old_val, &old_tb);
-    if (full_traceback) {
-        Py_XINCREF(old_exc);
-        Py_XINCREF(old_val);
-        Py_XINCREF(old_tb);
-        __Pyx_ErrRestore(old_exc, old_val, old_tb);
-        PyErr_PrintEx(0);
+/* GetTopmostException (used by SaveResetException) */
+#if CYTHON_USE_EXC_INFO_STACK && CYTHON_FAST_THREAD_STATE
+static _PyErr_StackItem *
+__Pyx_PyErr_GetTopmostException(PyThreadState *tstate)
+{
+    _PyErr_StackItem *exc_info = tstate->exc_info;
+    while ((exc_info->exc_value == NULL || exc_info->exc_value == Py_None) &&
+           exc_info->previous_item != NULL)
+    {
+        exc_info = exc_info->previous_item;
     }
-    ctx = PyUnicode_FromString(name);
-    __Pyx_ErrRestore(old_exc, old_val, old_tb);
-    if (!ctx) {
-        PyErr_WriteUnraisable(Py_None);
+    return exc_info;
+}
+#endif
+
+/* SaveResetException */
+#if CYTHON_FAST_THREAD_STATE
+static CYTHON_INLINE void __Pyx__ExceptionSave(PyThreadState *tstate, PyObject **type, PyObject **value, PyObject **tb) {
+  #if CYTHON_USE_EXC_INFO_STACK && PY_VERSION_HEX >= 0x030B00a4
+    _PyErr_StackItem *exc_info = __Pyx_PyErr_GetTopmostException(tstate);
+    PyObject *exc_value = exc_info->exc_value;
+    if (exc_value == NULL || exc_value == Py_None) {
+        *value = NULL;
+        *type = NULL;
+        *tb = NULL;
     } else {
-        PyErr_WriteUnraisable(ctx);
-        Py_DECREF(ctx);
+        *value = exc_value;
+        Py_INCREF(*value);
+        *type = (PyObject*) Py_TYPE(exc_value);
+        Py_INCREF(*type);
+        *tb = PyException_GetTraceback(exc_value);
     }
-    if (nogil)
-        PyGILState_Release(state);
+  #elif CYTHON_USE_EXC_INFO_STACK
+    _PyErr_StackItem *exc_info = __Pyx_PyErr_GetTopmostException(tstate);
+    *type = exc_info->exc_type;
+    *value = exc_info->exc_value;
+    *tb = exc_info->exc_traceback;
+    Py_XINCREF(*type);
+    Py_XINCREF(*value);
+    Py_XINCREF(*tb);
+  #else
+    *type = tstate->exc_type;
+    *value = tstate->exc_value;
+    *tb = tstate->exc_traceback;
+    Py_XINCREF(*type);
+    Py_XINCREF(*value);
+    Py_XINCREF(*tb);
+  #endif
 }
-
-/* IgnoreException (used by GetModuleGlobalName) */
-static CYTHON_INLINE int __Pyx_IgnoreGivenException(PyObject *given_exception, PyObject *ignorable_exception) {
-    if (PyErr_GivenExceptionMatches(given_exception ? given_exception : PyErr_Occurred(), ignorable_exception)) {
-        PyErr_Clear();
-        return 1;
-    }
-    return 0;
+static CYTHON_INLINE void __Pyx__ExceptionReset(PyThreadState *tstate, PyObject *type, PyObject *value, PyObject *tb) {
+  #if CYTHON_USE_EXC_INFO_STACK && PY_VERSION_HEX >= 0x030B00a4
+    _PyErr_StackItem *exc_info = tstate->exc_info;
+    PyObject *tmp_value = exc_info->exc_value;
+    exc_info->exc_value = value;
+    Py_XDECREF(tmp_value);
+    Py_XDECREF(type);
+    Py_XDECREF(tb);
+  #else
+    PyObject *tmp_type, *tmp_value, *tmp_tb;
+    #if CYTHON_USE_EXC_INFO_STACK
+    _PyErr_StackItem *exc_info = tstate->exc_info;
+    tmp_type = exc_info->exc_type;
+    tmp_value = exc_info->exc_value;
+    tmp_tb = exc_info->exc_traceback;
+    exc_info->exc_type = type;
+    exc_info->exc_value = value;
+    exc_info->exc_traceback = tb;
+    #else
+    tmp_type = tstate->exc_type;
+    tmp_value = tstate->exc_value;
+    tmp_tb = tstate->exc_traceback;
+    tstate->exc_type = type;
+    tstate->exc_value = value;
+    tstate->exc_traceback = tb;
+    #endif
+    Py_XDECREF(tmp_type);
+    Py_XDECREF(tmp_value);
+    Py_XDECREF(tmp_tb);
+  #endif
 }
-
-/* PyDictVersioning (used by GetModuleGlobalName) */
-#if CYTHON_USE_DICT_VERSIONS && CYTHON_USE_TYPE_SLOTS
-static CYTHON_INLINE PY_UINT64_T __Pyx_get_tp_dict_version(PyObject *obj) {
-    PyObject *dict = Py_TYPE(obj)->tp_dict;
-    return likely(dict) ? __PYX_GET_DICT_VERSION(dict) : 0;
-}
-static CYTHON_INLINE PY_UINT64_T __Pyx_get_object_dict_version(PyObject *obj) {
-    PyObject **dictptr = NULL;
-    Py_ssize_t offset = Py_TYPE(obj)->tp_dictoffset;
-    if (offset) {
-#if CYTHON_COMPILING_IN_CPYTHON
-        dictptr = (likely(offset > 0)) ? (PyObject **) ((char *)obj + offset) : _PyObject_GetDictPtr(obj);
-#else
-        dictptr = _PyObject_GetDictPtr(obj);
 #endif
-    }
-    return (dictptr && *dictptr) ? __PYX_GET_DICT_VERSION(*dictptr) : 0;
-}
-static CYTHON_INLINE int __Pyx_object_dict_version_matches(PyObject* obj, PY_UINT64_T tp_dict_version, PY_UINT64_T obj_dict_version) {
-    PyObject *dict = Py_TYPE(obj)->tp_dict;
-    if (unlikely(!dict) || unlikely(tp_dict_version != __PYX_GET_DICT_VERSION(dict)))
-        return 0;
-    return obj_dict_version == __Pyx_get_object_dict_version(obj);
-}
-#endif
 
-/* GetModuleGlobalName */
-#if CYTHON_USE_DICT_VERSIONS
-static PyObject *__Pyx__GetModuleGlobalName(PyObject *name, PY_UINT64_T *dict_version, PyObject **dict_cached_value)
+/* GetException */
+#if CYTHON_FAST_THREAD_STATE
+static int __Pyx__GetException(PyThreadState *tstate, PyObject **type, PyObject **value, PyObject **tb)
 #else
-static CYTHON_INLINE PyObject *__Pyx__GetModuleGlobalName(PyObject *name)
+static int __Pyx_GetException(PyObject **type, PyObject **value, PyObject **tb)
 #endif
 {
-    PyObject *result;
-#if CYTHON_COMPILING_IN_LIMITED_API
-    if (unlikely(!__pyx_m)) {
-        if (!PyErr_Occurred())
-            PyErr_SetNone(PyExc_NameError);
-        return NULL;
-    }
-    result = PyObject_GetAttr(__pyx_m, name);
-    if (likely(result)) {
-        return result;
-    }
-    if (!__Pyx_IgnoreException(PyExc_Exception)) {
-        return NULL; // BaseException
-    }
-#elif CYTHON_AVOID_BORROWED_REFS || CYTHON_AVOID_THREAD_UNSAFE_BORROWED_REFS
-    if (unlikely(__Pyx_PyDict_GetItemRef(__pyx_mstate_global->__pyx_d, name, &result) == -1)) {
-        if (!__Pyx_IgnoreException(PyExc_Exception)) {
-            return NULL; // BaseException
-        }
-    }
-    __PYX_UPDATE_DICT_CACHE(__pyx_mstate_global->__pyx_d, result, *dict_cached_value, *dict_version)
-    if (likely(result)) {
-        return result;
+    PyObject *local_type = NULL, *local_value, *local_tb = NULL;
+#if CYTHON_FAST_THREAD_STATE
+    PyObject *tmp_type, *tmp_value, *tmp_tb;
+  #if PY_VERSION_HEX >= 0x030C0000
+    local_value = tstate->current_exception;
+    tstate->current_exception = 0;
+  #else
+    local_type = tstate->curexc_type;
+    local_value = tstate->curexc_value;
+    local_tb = tstate->curexc_traceback;
+    tstate->curexc_type = 0;
+    tstate->curexc_value = 0;
+    tstate->curexc_traceback = 0;
+  #endif
+#elif __PYX_LIMITED_VERSION_HEX >= 0x030C0000
+    local_value = PyErr_GetRaisedException();
+#else
+    PyErr_Fetch(&local_type, &local_value, &local_tb);
+#endif
+#if __PYX_LIMITED_VERSION_HEX >= 0x030C0000
+    if (likely(local_value)) {
+        local_type = (PyObject*) Py_TYPE(local_value);
+        Py_INCREF(local_type);
+        local_tb = PyException_GetTraceback(local_value);
     }
 #else
-    result = _PyDict_GetItem_KnownHash(__pyx_mstate_global->__pyx_d, name, ((PyASCIIObject *) name)->hash);
-    __PYX_UPDATE_DICT_CACHE(__pyx_mstate_global->__pyx_d, result, *dict_cached_value, *dict_version)
-    if (likely(result)) {
-        return __Pyx_NewRef(result);
-    }
-    PyObject *exc = PyErr_Occurred();
-    if (unlikely(exc) && !__Pyx_IgnoreGivenException(exc, PyExc_Exception)) {
-        return NULL; // BaseException
-    }
+    PyErr_NormalizeException(&local_type, &local_value, &local_tb);
+#if CYTHON_FAST_THREAD_STATE
+    if (unlikely(tstate->curexc_type))
+#else
+    if (unlikely(PyErr_Occurred()))
 #endif
-    return __Pyx_GetBuiltinName(name);
+        goto bad;
+    if (local_tb) {
+        if (unlikely(PyException_SetTraceback(local_value, local_tb) < 0))
+            goto bad;
+    }
+#endif // __PYX_LIMITED_VERSION_HEX >= 0x030C0000
+    Py_XINCREF(local_tb);
+    Py_XINCREF(local_type);
+    Py_XINCREF(local_value);
+    *type = local_type;
+    *value = local_value;
+    *tb = local_tb;
+#if CYTHON_FAST_THREAD_STATE
+    #if CYTHON_USE_EXC_INFO_STACK
+    {
+        _PyErr_StackItem *exc_info = tstate->exc_info;
+      #if PY_VERSION_HEX >= 0x030B00a4
+        tmp_value = exc_info->exc_value;
+        exc_info->exc_value = local_value;
+        tmp_type = NULL;
+        tmp_tb = NULL;
+        Py_XDECREF(local_type);
+        Py_XDECREF(local_tb);
+      #else
+        tmp_type = exc_info->exc_type;
+        tmp_value = exc_info->exc_value;
+        tmp_tb = exc_info->exc_traceback;
+        exc_info->exc_type = local_type;
+        exc_info->exc_value = local_value;
+        exc_info->exc_traceback = local_tb;
+      #endif
+    }
+    #else
+    tmp_type = tstate->exc_type;
+    tmp_value = tstate->exc_value;
+    tmp_tb = tstate->exc_traceback;
+    tstate->exc_type = local_type;
+    tstate->exc_value = local_value;
+    tstate->exc_traceback = local_tb;
+    #endif
+    Py_XDECREF(tmp_type);
+    Py_XDECREF(tmp_value);
+    Py_XDECREF(tmp_tb);
+#elif __PYX_LIMITED_VERSION_HEX >= 0x030b0000
+    PyErr_SetHandledException(local_value);
+    Py_XDECREF(local_value);
+    Py_XDECREF(local_type);
+    Py_XDECREF(local_tb);
+#else
+    PyErr_SetExcInfo(local_type, local_value, local_tb);
+#endif
+    return 0;
+#if __PYX_LIMITED_VERSION_HEX < 0x030C0000
+bad:
+    *type = 0;
+    *value = 0;
+    *tb = 0;
+    Py_XDECREF(local_type);
+    Py_XDECREF(local_value);
+    Py_XDECREF(local_tb);
+    return -1;
+#endif
 }
 
 /* RaiseException */
@@ -19600,16 +20626,6 @@ __pyx_return_false:
     return 0;
 }
 
-/* PyObjectSetAttrStr */
-#if CYTHON_USE_TYPE_SLOTS
-static CYTHON_INLINE int __Pyx_PyObject_SetAttrStr(PyObject* obj, PyObject* attr_name, PyObject* value) {
-    PyTypeObject* tp = Py_TYPE(obj);
-    if (likely(tp->tp_setattro))
-        return tp->tp_setattro(obj, attr_name, value);
-    return PyObject_SetAttr(obj, attr_name, value);
-}
-#endif
-
 /* PyObjectFormatAndDecref */
 static CYTHON_INLINE PyObject* __Pyx_PyObject_FormatSimpleAndDecref(PyObject* s, PyObject* f) {
     if (unlikely(!s)) return NULL;
@@ -20131,109 +21147,6 @@ bad:
 #endif
 }
 
-/* GetException */
-#if CYTHON_FAST_THREAD_STATE
-static int __Pyx__GetException(PyThreadState *tstate, PyObject **type, PyObject **value, PyObject **tb)
-#else
-static int __Pyx_GetException(PyObject **type, PyObject **value, PyObject **tb)
-#endif
-{
-    PyObject *local_type = NULL, *local_value, *local_tb = NULL;
-#if CYTHON_FAST_THREAD_STATE
-    PyObject *tmp_type, *tmp_value, *tmp_tb;
-  #if PY_VERSION_HEX >= 0x030C0000
-    local_value = tstate->current_exception;
-    tstate->current_exception = 0;
-  #else
-    local_type = tstate->curexc_type;
-    local_value = tstate->curexc_value;
-    local_tb = tstate->curexc_traceback;
-    tstate->curexc_type = 0;
-    tstate->curexc_value = 0;
-    tstate->curexc_traceback = 0;
-  #endif
-#elif __PYX_LIMITED_VERSION_HEX >= 0x030C0000
-    local_value = PyErr_GetRaisedException();
-#else
-    PyErr_Fetch(&local_type, &local_value, &local_tb);
-#endif
-#if __PYX_LIMITED_VERSION_HEX >= 0x030C0000
-    if (likely(local_value)) {
-        local_type = (PyObject*) Py_TYPE(local_value);
-        Py_INCREF(local_type);
-        local_tb = PyException_GetTraceback(local_value);
-    }
-#else
-    PyErr_NormalizeException(&local_type, &local_value, &local_tb);
-#if CYTHON_FAST_THREAD_STATE
-    if (unlikely(tstate->curexc_type))
-#else
-    if (unlikely(PyErr_Occurred()))
-#endif
-        goto bad;
-    if (local_tb) {
-        if (unlikely(PyException_SetTraceback(local_value, local_tb) < 0))
-            goto bad;
-    }
-#endif // __PYX_LIMITED_VERSION_HEX >= 0x030C0000
-    Py_XINCREF(local_tb);
-    Py_XINCREF(local_type);
-    Py_XINCREF(local_value);
-    *type = local_type;
-    *value = local_value;
-    *tb = local_tb;
-#if CYTHON_FAST_THREAD_STATE
-    #if CYTHON_USE_EXC_INFO_STACK
-    {
-        _PyErr_StackItem *exc_info = tstate->exc_info;
-      #if PY_VERSION_HEX >= 0x030B00a4
-        tmp_value = exc_info->exc_value;
-        exc_info->exc_value = local_value;
-        tmp_type = NULL;
-        tmp_tb = NULL;
-        Py_XDECREF(local_type);
-        Py_XDECREF(local_tb);
-      #else
-        tmp_type = exc_info->exc_type;
-        tmp_value = exc_info->exc_value;
-        tmp_tb = exc_info->exc_traceback;
-        exc_info->exc_type = local_type;
-        exc_info->exc_value = local_value;
-        exc_info->exc_traceback = local_tb;
-      #endif
-    }
-    #else
-    tmp_type = tstate->exc_type;
-    tmp_value = tstate->exc_value;
-    tmp_tb = tstate->exc_traceback;
-    tstate->exc_type = local_type;
-    tstate->exc_value = local_value;
-    tstate->exc_traceback = local_tb;
-    #endif
-    Py_XDECREF(tmp_type);
-    Py_XDECREF(tmp_value);
-    Py_XDECREF(tmp_tb);
-#elif __PYX_LIMITED_VERSION_HEX >= 0x030b0000
-    PyErr_SetHandledException(local_value);
-    Py_XDECREF(local_value);
-    Py_XDECREF(local_type);
-    Py_XDECREF(local_tb);
-#else
-    PyErr_SetExcInfo(local_type, local_value, local_tb);
-#endif
-    return 0;
-#if __PYX_LIMITED_VERSION_HEX < 0x030C0000
-bad:
-    *type = 0;
-    *value = 0;
-    *tb = 0;
-    Py_XDECREF(local_type);
-    Py_XDECREF(local_value);
-    Py_XDECREF(local_tb);
-    return -1;
-#endif
-}
-
 /* SwapException */
 #if CYTHON_FAST_THREAD_STATE
 static CYTHON_INLINE void __Pyx__ExceptionSwap(PyThreadState *tstate, PyObject **type, PyObject **value, PyObject **tb) {
@@ -20285,88 +21198,6 @@ static CYTHON_INLINE void __Pyx_ExceptionSwap(PyObject **type, PyObject **value,
     *type = tmp_type;
     *value = tmp_value;
     *tb = tmp_tb;
-}
-#endif
-
-/* GetTopmostException (used by SaveResetException) */
-#if CYTHON_USE_EXC_INFO_STACK && CYTHON_FAST_THREAD_STATE
-static _PyErr_StackItem *
-__Pyx_PyErr_GetTopmostException(PyThreadState *tstate)
-{
-    _PyErr_StackItem *exc_info = tstate->exc_info;
-    while ((exc_info->exc_value == NULL || exc_info->exc_value == Py_None) &&
-           exc_info->previous_item != NULL)
-    {
-        exc_info = exc_info->previous_item;
-    }
-    return exc_info;
-}
-#endif
-
-/* SaveResetException */
-#if CYTHON_FAST_THREAD_STATE
-static CYTHON_INLINE void __Pyx__ExceptionSave(PyThreadState *tstate, PyObject **type, PyObject **value, PyObject **tb) {
-  #if CYTHON_USE_EXC_INFO_STACK && PY_VERSION_HEX >= 0x030B00a4
-    _PyErr_StackItem *exc_info = __Pyx_PyErr_GetTopmostException(tstate);
-    PyObject *exc_value = exc_info->exc_value;
-    if (exc_value == NULL || exc_value == Py_None) {
-        *value = NULL;
-        *type = NULL;
-        *tb = NULL;
-    } else {
-        *value = exc_value;
-        Py_INCREF(*value);
-        *type = (PyObject*) Py_TYPE(exc_value);
-        Py_INCREF(*type);
-        *tb = PyException_GetTraceback(exc_value);
-    }
-  #elif CYTHON_USE_EXC_INFO_STACK
-    _PyErr_StackItem *exc_info = __Pyx_PyErr_GetTopmostException(tstate);
-    *type = exc_info->exc_type;
-    *value = exc_info->exc_value;
-    *tb = exc_info->exc_traceback;
-    Py_XINCREF(*type);
-    Py_XINCREF(*value);
-    Py_XINCREF(*tb);
-  #else
-    *type = tstate->exc_type;
-    *value = tstate->exc_value;
-    *tb = tstate->exc_traceback;
-    Py_XINCREF(*type);
-    Py_XINCREF(*value);
-    Py_XINCREF(*tb);
-  #endif
-}
-static CYTHON_INLINE void __Pyx__ExceptionReset(PyThreadState *tstate, PyObject *type, PyObject *value, PyObject *tb) {
-  #if CYTHON_USE_EXC_INFO_STACK && PY_VERSION_HEX >= 0x030B00a4
-    _PyErr_StackItem *exc_info = tstate->exc_info;
-    PyObject *tmp_value = exc_info->exc_value;
-    exc_info->exc_value = value;
-    Py_XDECREF(tmp_value);
-    Py_XDECREF(type);
-    Py_XDECREF(tb);
-  #else
-    PyObject *tmp_type, *tmp_value, *tmp_tb;
-    #if CYTHON_USE_EXC_INFO_STACK
-    _PyErr_StackItem *exc_info = tstate->exc_info;
-    tmp_type = exc_info->exc_type;
-    tmp_value = exc_info->exc_value;
-    tmp_tb = exc_info->exc_traceback;
-    exc_info->exc_type = type;
-    exc_info->exc_value = value;
-    exc_info->exc_traceback = tb;
-    #else
-    tmp_type = tstate->exc_type;
-    tmp_value = tstate->exc_value;
-    tmp_tb = tstate->exc_traceback;
-    tstate->exc_type = type;
-    tstate->exc_value = value;
-    tstate->exc_traceback = tb;
-    #endif
-    Py_XDECREF(tmp_type);
-    Py_XDECREF(tmp_value);
-    Py_XDECREF(tmp_tb);
-  #endif
 }
 #endif
 
@@ -24074,85 +24905,6 @@ static CYTHON_INLINE PyObject* __Pyx_PyLong_From_int(int value) {
     }
 }
 
-/* CIntToPy */
-static CYTHON_INLINE PyObject* __Pyx_PyLong_From_uint32_t(uint32_t value) {
-#ifdef __Pyx_HAS_GCC_DIAGNOSTIC
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wconversion"
-#endif
-    const uint32_t neg_one = (uint32_t) -1, const_zero = (uint32_t) 0;
-#ifdef __Pyx_HAS_GCC_DIAGNOSTIC
-#pragma GCC diagnostic pop
-#endif
-    const int is_unsigned = neg_one > const_zero;
-    if (is_unsigned) {
-        if (sizeof(uint32_t) < sizeof(long)) {
-            return PyLong_FromLong((long) value);
-        } else if (sizeof(uint32_t) <= sizeof(unsigned long)) {
-            return PyLong_FromUnsignedLong((unsigned long) value);
-#if !CYTHON_COMPILING_IN_PYPY
-        } else if (sizeof(uint32_t) <= sizeof(unsigned PY_LONG_LONG)) {
-            return PyLong_FromUnsignedLongLong((unsigned PY_LONG_LONG) value);
-#endif
-        }
-    } else {
-        if (sizeof(uint32_t) <= sizeof(long)) {
-            return PyLong_FromLong((long) value);
-        } else if (sizeof(uint32_t) <= sizeof(PY_LONG_LONG)) {
-            return PyLong_FromLongLong((PY_LONG_LONG) value);
-        }
-    }
-    {
-        unsigned char *bytes = (unsigned char *)&value;
-#if !CYTHON_COMPILING_IN_LIMITED_API && PY_VERSION_HEX >= 0x030d00A4
-        if (is_unsigned) {
-            return PyLong_FromUnsignedNativeBytes(bytes, sizeof(value), -1);
-        } else {
-            return PyLong_FromNativeBytes(bytes, sizeof(value), -1);
-        }
-#elif !CYTHON_COMPILING_IN_LIMITED_API && PY_VERSION_HEX < 0x030d0000
-        int one = 1; int little = (int)*(unsigned char *)&one;
-        return _PyLong_FromByteArray(bytes, sizeof(uint32_t),
-                                     little, !is_unsigned);
-#else
-        int one = 1; int little = (int)*(unsigned char *)&one;
-        PyObject *result = NULL, *kwds = NULL;
-        PyObject *py_bytes = NULL, *order_str = NULL, *from_bytes_str = NULL;;
-        py_bytes = PyBytes_FromStringAndSize((char*)bytes, sizeof(uint32_t));
-        if (!py_bytes) goto limited_bad;
-        from_bytes_str = PyUnicode_FromStringAndSize("from_bytes", 10);
-        if (!from_bytes_str) goto limited_bad;
-        order_str = PyUnicode_FromString(little ? "little" : "big");
-        if (!order_str) goto limited_bad;
-        {
-            PyObject *args[] = { (PyObject*)&PyLong_Type, py_bytes, order_str, Py_True };
-            if (!is_unsigned) {
-                PyObject *signed_str = PyUnicode_FromStringAndSize("signed", 6);
-                if (!signed_str) goto limited_bad;
-#if CYTHON_VECTORCALL
-                kwds = PyTuple_Pack(1, signed_str);
-#else
-                {
-                    PyObject *keys[] = {signed_str};
-                    PyObject *values[] = {Py_True};
-                    kwds = __Pyx_MakeKwargDict(keys, values, 1);
-                }
-#endif
-                Py_DECREF(signed_str);
-                if (unlikely(!kwds)) goto limited_bad;
-            }
-            result = __Pyx_Object_VectorcallMethodKwds(from_bytes_str, args, 3 | __Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET, kwds);
-        }
-        limited_bad:
-        Py_XDECREF(kwds);
-        Py_XDECREF(order_str);
-        Py_XDECREF(py_bytes);
-        Py_XDECREF(from_bytes_str);
-        return result;
-#endif
-    }
-}
-
 /* CIntFromPy */
 static int __Pyx_LargePyLong___Pyx_PyLong_As_int(PyObject *x);
 static int __Pyx_raise_neg_overflow___Pyx_PyLong_As_int(void) {
@@ -24451,6 +25203,85 @@ static CYTHON_INLINE int __Pyx_PyLong_As_int(PyObject *x) {
         return __Pyx_PyLong___Pyx_PyLong_As_int(x);
     } else {
         return __Pyx_NonPyLong___Pyx_PyLong_As_int(x);
+    }
+}
+
+/* CIntToPy */
+static CYTHON_INLINE PyObject* __Pyx_PyLong_From_uint32_t(uint32_t value) {
+#ifdef __Pyx_HAS_GCC_DIAGNOSTIC
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wconversion"
+#endif
+    const uint32_t neg_one = (uint32_t) -1, const_zero = (uint32_t) 0;
+#ifdef __Pyx_HAS_GCC_DIAGNOSTIC
+#pragma GCC diagnostic pop
+#endif
+    const int is_unsigned = neg_one > const_zero;
+    if (is_unsigned) {
+        if (sizeof(uint32_t) < sizeof(long)) {
+            return PyLong_FromLong((long) value);
+        } else if (sizeof(uint32_t) <= sizeof(unsigned long)) {
+            return PyLong_FromUnsignedLong((unsigned long) value);
+#if !CYTHON_COMPILING_IN_PYPY
+        } else if (sizeof(uint32_t) <= sizeof(unsigned PY_LONG_LONG)) {
+            return PyLong_FromUnsignedLongLong((unsigned PY_LONG_LONG) value);
+#endif
+        }
+    } else {
+        if (sizeof(uint32_t) <= sizeof(long)) {
+            return PyLong_FromLong((long) value);
+        } else if (sizeof(uint32_t) <= sizeof(PY_LONG_LONG)) {
+            return PyLong_FromLongLong((PY_LONG_LONG) value);
+        }
+    }
+    {
+        unsigned char *bytes = (unsigned char *)&value;
+#if !CYTHON_COMPILING_IN_LIMITED_API && PY_VERSION_HEX >= 0x030d00A4
+        if (is_unsigned) {
+            return PyLong_FromUnsignedNativeBytes(bytes, sizeof(value), -1);
+        } else {
+            return PyLong_FromNativeBytes(bytes, sizeof(value), -1);
+        }
+#elif !CYTHON_COMPILING_IN_LIMITED_API && PY_VERSION_HEX < 0x030d0000
+        int one = 1; int little = (int)*(unsigned char *)&one;
+        return _PyLong_FromByteArray(bytes, sizeof(uint32_t),
+                                     little, !is_unsigned);
+#else
+        int one = 1; int little = (int)*(unsigned char *)&one;
+        PyObject *result = NULL, *kwds = NULL;
+        PyObject *py_bytes = NULL, *order_str = NULL, *from_bytes_str = NULL;;
+        py_bytes = PyBytes_FromStringAndSize((char*)bytes, sizeof(uint32_t));
+        if (!py_bytes) goto limited_bad;
+        from_bytes_str = PyUnicode_FromStringAndSize("from_bytes", 10);
+        if (!from_bytes_str) goto limited_bad;
+        order_str = PyUnicode_FromString(little ? "little" : "big");
+        if (!order_str) goto limited_bad;
+        {
+            PyObject *args[] = { (PyObject*)&PyLong_Type, py_bytes, order_str, Py_True };
+            if (!is_unsigned) {
+                PyObject *signed_str = PyUnicode_FromStringAndSize("signed", 6);
+                if (!signed_str) goto limited_bad;
+#if CYTHON_VECTORCALL
+                kwds = PyTuple_Pack(1, signed_str);
+#else
+                {
+                    PyObject *keys[] = {signed_str};
+                    PyObject *values[] = {Py_True};
+                    kwds = __Pyx_MakeKwargDict(keys, values, 1);
+                }
+#endif
+                Py_DECREF(signed_str);
+                if (unlikely(!kwds)) goto limited_bad;
+            }
+            result = __Pyx_Object_VectorcallMethodKwds(from_bytes_str, args, 3 | __Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET, kwds);
+        }
+        limited_bad:
+        Py_XDECREF(kwds);
+        Py_XDECREF(order_str);
+        Py_XDECREF(py_bytes);
+        Py_XDECREF(from_bytes_str);
+        return result;
+#endif
     }
 }
 

@@ -17,7 +17,7 @@ import urllib.request
 import urllib.error
 from typing import Dict, Any, Optional, Tuple
 
-CURRENT_VERSION = "5.9.0"
+CURRENT_VERSION = "5.10.3"
 CACHE_TTL = 86400  # 24 hours
 # When the cloud is unreachable we must NOT cache the synthesized "up to date"
 # answer for a full day — otherwise an update released right after an outage
@@ -353,6 +353,7 @@ class VersionChecker:
         current_version: str = CURRENT_VERSION,
         license_key: str = "",
         cache_only: bool = False,
+        timeout: float = 1.5,
     ) -> Optional[str]:
         """
         Returns a styled ANSI banner string if an update is available or required,
@@ -365,7 +366,7 @@ class VersionChecker:
                 return None
             info = cached or {}
         else:
-            info = cls.check_version(current_version=current_version, license_key=license_key)
+            info = cls.check_version(current_version=current_version, license_key=license_key, timeout=timeout)
         force_update = info.get("force_update", False)
         update_available = info.get("update_available", False)
         latest = info.get("latest_version", current_version)

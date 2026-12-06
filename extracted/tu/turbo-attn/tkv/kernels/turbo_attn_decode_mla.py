@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from functools import cache
 
@@ -17,6 +18,19 @@ from tkv.kernels._jit_common import (
     ensure_cuda_home,
 )
 from tkv.kernels.page_metadata import prepare_mla_decode_pages as _page_metadata
+
+_log = logging.getLogger(__name__)
+_routes_seen: set = set()
+
+
+def _note_route(kind: str, body: str, **shape) -> None:
+    "Log each distinct (kind, body, shape) a process launches once: which body serves it."
+    key = (kind, body, tuple(sorted(shape.items())))
+    if key in _routes_seen:
+        return
+    _routes_seen.add(key)
+    _log.info("MLA %s: %s, %s", kind, body, " ".join(f"{k}={v}" for k, v in sorted(shape.items())))
+
 
 ensure_cuda_home()
 
@@ -44,6 +58,24 @@ def _num_sms_cached(device: torch.device) -> int:
     return n
 
 
+def device_sm_count(device: torch.device) -> int:
+    "The SM count of ``device``, read once per device index."
+    return _num_sms_cached(device)
+
+
+#: The MLA decode cells (:mod:`tkv.runtime.mla.decode_tune`), which the runtime
+#: installs on import (it sits above the kernels). A launch with nothing fixed asks
+#: them for its body, splits and tile; without them it takes the stream-K body where
+#: that serves, else the latent body at the split heuristic.
+_DECODE_CELLS = None
+
+
+def install_decode_cells(cells) -> None:
+    "Install the module that resolves an MLA launch's decode cell."
+    global _DECODE_CELLS
+    _DECODE_CELLS = cells
+
+
 _MLA_CPP_HEADER = r"""
 #include <torch/extension.h>
 torch::Tensor tq_decode_unified_splitk_mla(
@@ -57,7 +89,7 @@ torch::Tensor tq_decode_unified_splitk_mla(
     int sliding_window,
     c10::optional<torch::Tensor> lse_out_opt,
     c10::optional<torch::Tensor> attn_sink_opt,
-    int reduce_groups);
+    int reduce_groups, int fill_rows);
 """.strip()
 
 
@@ -178,6 +210,142 @@ def vec_size_r_for(rope_head_dim: int) -> int:
     return (int(rope_head_dim) + 31) // 32
 
 
+#: The wide body's tile axis (``_turbo_attn_decode_mma_wide.cuh``): 16 runs
+#: two token groups where SMEM fits them, 4 one group on a three-deep ring.
+MLA_WIDE_TILE_TOKENS = (4, 16)
+#: Latent width and tail-block ceiling the wide body takes: four 128-dim
+#: slices, each holding at most one 32-dim block of the tail.
+_WIDE_LATENT_DIM = 512
+_WIDE_MAX_GQA = 16
+
+
+def mla_wide_geometry(
+    *, gqa_ratio: int, nope_head_dim: int, rope_head_dim: int, block_m: int = 1
+) -> bool:
+    "Whether the wide tensor-core body builds for this shared-latent geometry."
+    return (
+        bool(_DECODE_MMA)
+        and int(block_m) == 1
+        and int(nope_head_dim) == _WIDE_LATENT_DIM
+        and 1 <= vec_size_r_for(rope_head_dim) <= _WIDE_LATENT_DIM // 128
+        and 1 <= int(gqa_ratio) <= _WIDE_MAX_GQA
+    )
+
+
+def mla_wide_ready(
+    *,
+    gqa_ratio: int,
+    nope_head_dim: int,
+    rope_head_dim: int,
+    kv_cache: torch.Tensor,
+    block_m: int = 1,
+) -> bool:
+    """Whether a launch's geometry and slab suit the wide body: pages that
+    start on 16 bytes (its windows are read relative to that). The body also
+    needs a table its one-term arm takes (``table_grid_fields``)."""
+    return (
+        mla_wide_geometry(
+            gqa_ratio=gqa_ratio,
+            nope_head_dim=nope_head_dim,
+            rope_head_dim=rope_head_dim,
+            block_m=block_m,
+        )
+        and kv_cache.is_cuda
+        and torch.cuda.get_device_capability(kv_cache.device) >= (8, 0)
+        and kv_cache.dtype == torch.uint8
+        and kv_cache.dim() == 3
+        and kv_cache.stride(2) == 1
+        and kv_cache.data_ptr() % 16 == 0
+        and kv_cache.stride(0) % 16 == 0
+    )
+
+
+#: A bench's override of the stream-K body's CTA, a leading part of the shape tuple
+#: (token groups, ring stages, resident CTAs per SM the registers are held to, fewest
+#: sub-tiles a CTA takes (0: the body's own), head dims per warp (128 or 64), the
+#: score exchange (-1: by its size; 0 a buffer per slice; 1 one buffer the slices add into),
+#: warp sets a slice's n-tiles split over); the rest is the default's.
+_STREAMK_SHAPE_OVERRIDE: tuple[int, ...] = ()
+_STREAMK_DEFAULT = (3, 2, 1, 0, 128, -1, 1)
+#: Verify rows: one token group, each 128-dim slice's n-tiles over two warp sets so
+#: a warp's O and Q stay in registers; an odd n-tile count takes 64-dim slices.
+_STREAMK_ROWS_DEFAULT = (1, 3, 1, 0, 128, -1, 2)
+_STREAMK_ROWS_ODD = (1, 3, 1, 0, 64, -1, 1)
+
+
+def streamk_shape(block_m: int = 1, gqa_ratio: int = 1) -> tuple[int, ...]:
+    "The stream-K CTA shape (groups, stages, min blocks per SM, min sub-tiles, slice, xadd, n-tile sets)."
+    n_tiles = (block_m * gqa_ratio + 7) // 8
+    if block_m == 1:
+        base = _STREAMK_DEFAULT
+    else:
+        base = _STREAMK_ROWS_DEFAULT if n_tiles % 2 == 0 else _STREAMK_ROWS_ODD
+    v = _STREAMK_SHAPE_OVERRIDE
+    return tuple(v) + tuple(base[len(v) :])
+
+
+def mla_streamk_verify_gqa_ratio(heads: int, rows: int) -> int:
+    """Largest divisor that fits one verify block in 32 columns, or zero if none fits."""
+    return max((g for g in range(1, heads + 1) if heads % g == 0 and rows * g <= 32), default=0)
+
+
+def mla_streamk_geometry(
+    *,
+    gqa_ratio: int,
+    nope_head_dim: int,
+    rope_head_dim: int,
+    k_bit_width: int,
+    page_size: int,
+    block_m: int = 1,
+) -> bool:
+    """Whether the stream-K body serves this geometry: 4-bit codes, a latent of
+    128-dim slices, an even tail of at most one 32-dim block per slice, at most
+    32 (row, head) columns a KV head, pages of whole 16-token sub-tiles."""
+    return (
+        int(k_bit_width) == 4
+        and int(nope_head_dim) % 128 == 0
+        and 128 <= int(nope_head_dim) <= 512
+        and int(rope_head_dim) % 2 == 0
+        and 1 <= vec_size_r_for(rope_head_dim) <= int(nope_head_dim) // 128
+        and 1 <= int(gqa_ratio) <= 16
+        and int(gqa_ratio) * int(block_m) <= 32
+        and int(page_size) % 16 == 0
+    )
+
+
+def mla_streamk_ready(
+    *,
+    gqa_ratio: int,
+    nope_head_dim: int,
+    rope_head_dim: int,
+    k_bit_width: int,
+    page_size: int,
+    kv_cache: torch.Tensor,
+    block_m: int = 1,
+) -> bool:
+    """Whether the stream-K body serves this geometry (:func:`mla_streamk_geometry`)
+    and slab: an sm_80+ device, dense 16-byte-aligned slots."""
+    slot = mla_slot_bytes(nope_head_dim, rope_head_dim, k_bit_width)
+    return (
+        mla_streamk_geometry(
+            gqa_ratio=gqa_ratio,
+            nope_head_dim=nope_head_dim,
+            rope_head_dim=rope_head_dim,
+            k_bit_width=k_bit_width,
+            page_size=page_size,
+            block_m=block_m,
+        )
+        and kv_cache.is_cuda
+        and torch.cuda.get_device_capability(kv_cache.device) >= (8, 0)
+        and kv_cache.dtype == torch.uint8
+        and kv_cache.dim() == 3
+        and kv_cache.stride(2) == 1
+        and kv_cache.stride(1) == slot
+        and kv_cache.stride(0) % 16 == 0
+        and kv_cache.data_ptr() % 16 == 0
+    )
+
+
 def _mla_defines(
     *,
     gqa_ratio: int,
@@ -189,7 +357,23 @@ def _mla_defines(
     range_policy: int,
     emit_lse: bool,
     single_stage: bool = False,
+    wide: bool = False,
+    streamk: bool = False,
 ) -> dict:
+    if streamk:
+        sg, ss, sb, sm, sw, sx, sn = streamk_shape(block_m, gqa_ratio)
+        sk = {
+            "TQ_SK_SLICE": sw,
+            "TQ_SK_XATOMIC": sx,
+            "TQ_SK_NSETS": sn,
+            "TQ_DECODE_STREAMK": 1,
+            "TQ_SK_GROUPS": sg,
+            "TQ_SK_STAGES": ss,
+            "TQ_SK_MINB": sb,
+            "TQ_SK_MIN_TILES": sm,
+        }
+    else:
+        sk = {}
     return {
         "TQ_GQA_RATIO": int(gqa_ratio),
         "TQ_VEC_SIZE": int(vec_size),
@@ -208,10 +392,20 @@ def _mla_defines(
         "TQ_RANGE_POLICY": int(range_policy),
         "TQ_TILE_TOKENS": int(tile_tokens),
         "TQ_SMEM_HALF": 0,
-        "TQ_REDUCE_NCHUNK": 1,
+        # The reduce's head-dim chunks fill the device when batch x heads
+        # does not (the host runs it unchunked once they cover every SM).
+        "TQ_REDUCE_NCHUNK": _reduce_nchunk(int(vec_size)),
         "TQ_PREFETCH": 0,
-        **latent_mma_defines(block_m, single_stage=single_stage),
+        **({} if streamk else latent_mma_defines(block_m, single_stage=single_stage and not wide)),
+        **({"TQ_MLA_WIDE": 1} if wide else {}),
+        **sk,
     }
+
+
+def _reduce_nchunk(vec_size: int) -> int:
+    from tkv.kernels.turbo_attn_decode import resolve_decode_variant_flags
+
+    return int(resolve_decode_variant_flags(vec_size)[1])
 
 
 def mla_cache_name(
@@ -225,14 +419,27 @@ def mla_cache_name(
     range_policy: int,
     emit_lse: bool,
     single_stage: bool = False,
+    wide: bool = False,
+    streamk: bool = False,
 ) -> str:
     "Return the on-disk module name for an MLA split-K variant."
     rng_tag = "swa" if range_policy == _RANGE_SWA else "full"
     lse_tag = "_lse1" if emit_lse else ""
+    if streamk:
+        sg, ss, sb, sm, sw, sx, sn = streamk_shape(block_m, gqa_ratio)
+        body = (
+            f"_sk{sg}s{ss}b{sb}"
+            + (f"t{sm}" if sm else "")
+            + (f"w{sw}" if sw != 128 else "")
+            + (f"x{sx}" if sx >= 0 else "")
+            + (f"n{sn}" if sn > 1 else "")
+        )
+    else:
+        body = "_wx1" if wide else latent_mma_tag(block_m, single_stage=single_stage)
     return (
         f"tkv_unified_splitk_mla_g{gqa_ratio}_v{vec_size}_r{int(rope_head_dim)}"
         f"_k{k_bit_width}_m{block_m}_rng{rng_tag}{lse_tag}"
-        f"_gms1_mw8_tt{int(tile_tokens)}{latent_mma_tag(block_m, single_stage=single_stage)}_v2"
+        f"_gms1_mw8_tt{int(tile_tokens)}{body}_v2"
     )
 
 
@@ -261,6 +468,8 @@ def _get_mla_module(
     device_only: bool = False,
     in_process: bool = False,
     single_stage: bool = False,
+    wide: bool = False,
+    streamk: bool = False,
 ):
     "Compile or retrieve an MLA split-K kernel module."
     # Not a build axis (meta ABI 5): the launch takes the LSE form its lse_out asks for.
@@ -281,6 +490,8 @@ def _get_mla_module(
         bool(emit_lse),
         block_m,
         latent_mma_tag(block_m, single_stage=single_stage),
+        bool(wide),
+        streamk_shape(block_m, gqa_ratio) if streamk else None,
     )
     return builder(
         **device,
@@ -299,6 +510,8 @@ def _get_mla_module(
             range_policy=range_policy,
             emit_lse=emit_lse,
             single_stage=single_stage,
+            wide=wide,
+            streamk=streamk,
         ),
         defines=_mla_defines(
             gqa_ratio=gqa_ratio,
@@ -310,6 +523,8 @@ def _get_mla_module(
             range_policy=range_policy,
             emit_lse=emit_lse,
             single_stage=single_stage,
+            wide=wide,
+            streamk=streamk,
         ),
         cache_dict=_mla_mtp_module_cache if mtp else _mla_module_cache,
         key=key,
@@ -369,6 +584,13 @@ def _auto_num_splits(
     return s
 
 
+def mla_auto_num_splits(
+    seq_len: int, num_seqs: int, num_heads: int, num_sms: int = 128, groups: int = 0
+) -> int:
+    "The heuristic split count for an MLA decode launch no cell decides."
+    return _auto_num_splits(seq_len, num_seqs, num_heads, num_sms, groups)
+
+
 def mla_slot_layout(
     nope_head_dim: int, rope_head_dim: int, k_bit_width: int
 ) -> tuple[int, int, int, int]:
@@ -411,8 +633,21 @@ def tq_mla_batch_decode(
     tile_tokens: int | None = None,
     max_seq_len: int | None = None,
     page_metadata: tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None = None,
+    pick_batch: int | None = None,
+    body: str | None = None,
 ) -> torch.Tensor:
-    "Run batched single-token MLA decode over the shared-KV cache."
+    """Run batched single-token MLA decode over the shared-KV cache.
+
+    ``num_splits`` and ``tile_tokens`` left unset come from the layer shape's
+    decode cells (:mod:`tkv.runtime.mla.decode_tune`), keyed on the batch
+    ``pick_batch`` (default ``N``) and the bucket of ``max_seq_len``. Rows
+    that must reproduce a one-sequence decode bit for bit (a verify scoring
+    its rows as sequences) pass ``pick_batch=1`` and that decode's bound;
+    the kernel then also sizes its live splits for ``pick_batch`` sequences.
+    A layer the wide body can serve runs whichever body its decode cell
+    names; ``body`` ("wide" or "latent") fixes it, as a sweep timing one does.
+    """
+    assert body in (None, "wide", "latent", "streamk"), f"unknown body {body!r}"
     _validate_mla_q(q_nope, q_rope, 3)
     N, H, d_nope = q_nope.shape
     d_rope = q_rope.shape[2]
@@ -422,13 +657,140 @@ def tq_mla_batch_decode(
 
     g = int(gqa_ratio) if gqa_ratio is not None else default_mla_gqa_ratio(H)
     assert H % g == 0, f"num_heads {H} not divisible by gqa_ratio {g}"
-    tt = int(tile_tokens) if tile_tokens is not None else g
+    if body == "streamk":
+        assert mla_streamk_ready(
+            gqa_ratio=g,
+            nope_head_dim=d_nope,
+            rope_head_dim=d_rope,
+            k_bit_width=k_bit_width,
+            page_size=page_size,
+            kv_cache=kv_cache,
+        ), "the stream-K body does not serve this geometry or slab"
+        return _mla_streamk_decode(
+            q_nope,
+            q_rope,
+            kv_cache,
+            k_centroids,
+            block_table,
+            seq_lens,
+            scale=scale,
+            page_size=page_size,
+            k_bit_width=k_bit_width,
+            out=out,
+            ctas=num_splits,
+            attn_sink=attn_sink,
+            sliding_window=sliding_window,
+            lse_out=lse_out,
+            gqa_ratio=g,
+            page_metadata=page_metadata,
+        )
+    cells = _DECODE_CELLS
+    ready = mla_wide_ready(
+        gqa_ratio=g, nope_head_dim=d_nope, rope_head_dim=d_rope, kv_cache=kv_cache
+    )
+    grid = (cells.table_grid_fields(k_centroids) or ()) if ready and cells is not None else ()
+    # The wide body runs the shared latent as one term only.
+    eligible = ready and bool(grid)
+    wide = (
+        eligible
+        and body != "latent"
+        and (tile_tokens is None or int(tile_tokens) in MLA_WIDE_TILE_TOKENS)
+    )
 
     msl = max_seq_len if max_seq_len is not None else _max_seq_len_bound(block_table, page_size)
     if num_splits is None:
         num_splits = tkv_flags().mla_decode_splits
-    if num_splits is None:
+    # A launch the cells decide may take the stream-K body.
+    sk_ok = (
+        body is None
+        and num_splits is None
+        and tile_tokens is None
+        and not pick_batch
+        and reduce_groups == 1
+        and mla_streamk_ready(
+            gqa_ratio=g,
+            nope_head_dim=d_nope,
+            rope_head_dim=d_rope,
+            k_bit_width=k_bit_width,
+            page_size=page_size,
+            kv_cache=kv_cache,
+        )
+    )
+
+    def static_tile_tokens(*, wide: bool, gqa_ratio: int) -> int:
+        # No cells, no grid: the wide body is never eligible, and the latent body's tile is g.
+        return cells.static_tile_tokens(wide=wide, gqa_ratio=gqa_ratio) if cells else gqa_ratio
+
+    if num_splits is not None and tile_tokens is None:
+        tile_tokens = static_tile_tokens(wide=bool(wide), gqa_ratio=g)
+    if num_splits is None and cells is None:
+        if sk_ok:
+            return _mla_streamk_decode(
+                q_nope,
+                q_rope,
+                kv_cache,
+                k_centroids,
+                block_table,
+                seq_lens,
+                scale=scale,
+                page_size=page_size,
+                k_bit_width=k_bit_width,
+                out=out,
+                ctas=None,
+                attn_sink=attn_sink,
+                sliding_window=sliding_window,
+                lse_out=lse_out,
+                gqa_ratio=g,
+                page_metadata=page_metadata,
+            )
         num_splits = _auto_num_splits(int(msl), N, H, _num_sms_cached(q_nope.device), groups=H // g)
+        if tile_tokens is None:
+            tile_tokens = g
+    if num_splits is None:
+        shape = cells.MlaDecodeShape(
+            num_heads=H,
+            gqa_ratio=g,
+            nope_head_dim=d_nope,
+            rope_head_dim=d_rope,
+            k_bit_width=k_bit_width,
+            page_size=int(page_size),
+            wide=eligible,
+            grid=grid,
+            streamk=sk_ok,
+        )
+        p_splits, p_tt, p_body = cells.mla_decode_pick(
+            shape, q_nope.device, batch=int(pick_batch or N), max_seq_len=int(msl)
+        )
+        if p_body == "streamk":
+            return _mla_streamk_decode(
+                q_nope,
+                q_rope,
+                kv_cache,
+                k_centroids,
+                block_table,
+                seq_lens,
+                scale=scale,
+                page_size=page_size,
+                k_bit_width=k_bit_width,
+                out=out,
+                ctas=None,
+                attn_sink=attn_sink,
+                sliding_window=sliding_window,
+                lse_out=lse_out,
+                gqa_ratio=g,
+                page_metadata=page_metadata,
+            )
+        p_wide = p_body == "wide"
+        num_splits = p_splits
+        if body is None:
+            wide = (
+                eligible
+                and p_wide
+                and (tile_tokens is None or int(tile_tokens) in MLA_WIDE_TILE_TOKENS)
+            )
+        if tile_tokens is None:
+            tile_tokens = p_tt if wide == p_wide else static_tile_tokens(wide=wide, gqa_ratio=g)
+    tt = int(tile_tokens)
     num_splits = max(1, int(num_splits))
 
     from tkv.kernels._turbo_attn_decode_common import prepare_attn_sink
@@ -441,6 +803,7 @@ def tq_mla_batch_decode(
     # lengths on replay. One staging buffer leaves the reduction order intact.
     single_stage = (
         _DECODE_MMA
+        and not wide
         and not tkv_flags().latent_mma_dev
         and _single_stage_geometry(H, d_nope, d_rope, k_bit_width)
         and (N, g, tt, page_size, num_splits, msl) == (1, 8, 8, 128, 128, 65536)
@@ -462,6 +825,16 @@ def tq_mla_batch_decode(
         tile_tokens=tt,
         range_policy=_RANGE_SWA if sliding_window > 0 else _RANGE_FULL,
         emit_lse=lse_out is not None,
+        wide=bool(wide),
+    )
+    _note_route(
+        "decode",
+        "wide" if wide else ("latent single-stage" if single_stage else "latent"),
+        heads=H,
+        gqa=g,
+        splits=num_splits,
+        tile=tt,
+        pick_batch=int(pick_batch or 0),
     )
     return mod.tq_decode_unified_splitk_mla(
         _pack_q(q_nope, q_rope),
@@ -483,7 +856,83 @@ def tq_mla_batch_decode(
         lse_out,
         sink_t,
         int(reduce_groups),
+        int(pick_batch) * (H // g) if pick_batch else 0,
     )
+
+
+def _mla_streamk_decode(
+    q_nope,
+    q_rope,
+    kv_cache,
+    k_centroids,
+    block_table,
+    seq_lens,
+    *,
+    scale,
+    page_size,
+    k_bit_width,
+    out,
+    ctas,
+    attn_sink,
+    sliding_window,
+    lse_out,
+    gqa_ratio,
+    page_metadata,
+):
+    """The stream-K body: one persistent launch, its combine fused (no reduce).
+    ``ctas`` caps the grid (None: every resident CTA of the device). Rank-4 Q
+    (N, M, H, D) is M verify rows a sequence."""
+    block_m = q_nope.shape[1] if q_nope.dim() == 4 else 1
+    H, d_nope = q_nope.shape[-2:]
+    d_rope = q_rope.shape[-1]
+    g = int(gqa_ratio)
+    _note_route(
+        "verify rows" if block_m > 1 else "decode",
+        "stream-K",
+        rows=block_m,
+        heads=H,
+        gqa=g,
+        shape=",".join(map(str, streamk_shape(block_m, g))),
+    )
+    from tkv.kernels._turbo_attn_decode_common import prepare_attn_sink
+
+    sink_t = prepare_attn_sink(attn_sink, H, q_nope)
+    k_packed_off, k_norm_off, rope_off, k_pd = mla_slot_layout(d_nope, d_rope, k_bit_width)
+    indices, indptr, lpl = page_metadata or _page_metadata(block_table, seq_lens, page_size)
+    mod = _get_mla_module(
+        gqa_ratio=g,
+        vec_size=d_nope // 32,
+        rope_head_dim=d_rope,
+        k_bit_width=k_bit_width,
+        tile_tokens=16,
+        range_policy=_RANGE_SWA if sliding_window > 0 else _RANGE_FULL,
+        emit_lse=lse_out is not None,
+        streamk=True,
+        **({"block_m": int(block_m)} if block_m > 1 else {}),
+    )
+    args = (
+        _pack_q(q_nope, q_rope),
+        kv_cache,
+        k_centroids.contiguous().float(),
+        indices,
+        indptr,
+        lpl,
+        H // g,
+        int(page_size),
+        int(k_packed_off),
+        int(k_norm_off),
+        int(rope_off),
+        int(k_pd),
+        float(scale),
+        int(ctas or 0),
+        out,
+        int(sliding_window),
+        lse_out,
+        sink_t,
+    )
+    if block_m > 1:
+        return mod.tq_decode_splitk_mtp_mla(*args)
+    return mod.tq_decode_unified_splitk_mla(*args, 1, 0)
 
 
 def tq_mla_batch_mtp_decode(
@@ -506,8 +955,29 @@ def tq_mla_batch_mtp_decode(
     tile_tokens: int | None = None,
     max_seq_len: int | None = None,
     page_metadata: tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None = None,
+    body: str | None = None,
 ) -> torch.Tensor:
-    "Run batched MLA multi-token prediction decode."
+    """Run batched MLA multi-token prediction decode. ``body="streamk"`` runs the
+    rows through the stream-K body as packed (row, head) columns; ``num_splits``
+    then caps its grid (None: every resident CTA)."""
+    assert body in (None, "streamk"), f"unknown body {body!r}"
+    if body is None and num_splits is None and tile_tokens is None and gqa_ratio is None:
+        # Unfixed rows take the stream-K body wherever it serves them.
+        d_nope_, d_rope_ = q_nope.shape[-1], q_rope.shape[-1]
+        H_, M_ = q_nope.shape[2], q_nope.shape[1]
+        # As many heads a KV unit as 32 columns hold: all of them reads the
+        # latent once a step; past that the units of a sequence share it in L2.
+        g_ = mla_streamk_verify_gqa_ratio(H_, M_)
+        if g_ and mla_streamk_ready(
+            gqa_ratio=g_,
+            nope_head_dim=d_nope_,
+            rope_head_dim=d_rope_,
+            k_bit_width=k_bit_width,
+            page_size=page_size,
+            kv_cache=kv_cache,
+            block_m=M_,
+        ):
+            body = "streamk"
     _validate_mla_q(q_nope, q_rope, 4)
     N, block_m, H, d_nope = q_nope.shape
     d_rope = q_rope.shape[3]
@@ -517,6 +987,36 @@ def tq_mla_batch_mtp_decode(
     assert d_rope > 0, f"MLA rope dim must be positive (got {d_rope})"
 
     vec_size = d_nope // 32
+    if body == "streamk":
+        # Every head a KV head serves, as far as 32 columns hold them.
+        g = int(gqa_ratio) if gqa_ratio is not None else mla_streamk_verify_gqa_ratio(H, block_m)
+        assert mla_streamk_ready(
+            gqa_ratio=g,
+            nope_head_dim=d_nope,
+            rope_head_dim=d_rope,
+            k_bit_width=k_bit_width,
+            page_size=page_size,
+            kv_cache=kv_cache,
+            block_m=block_m,
+        ), "the stream-K body does not serve this geometry or slab"
+        return _mla_streamk_decode(
+            q_nope,
+            q_rope,
+            kv_cache,
+            k_centroids,
+            block_table,
+            seq_lens,
+            scale=scale,
+            page_size=page_size,
+            k_bit_width=k_bit_width,
+            out=out,
+            ctas=num_splits,
+            attn_sink=attn_sink,
+            sliding_window=sliding_window,
+            lse_out=lse_out,
+            gqa_ratio=g,
+            page_metadata=page_metadata,
+        )
     g = int(gqa_ratio) if gqa_ratio is not None else default_mla_mtp_gqa_ratio(H, vec_size, block_m)
     assert H % g == 0, f"num_heads {H} not divisible by gqa_ratio {g}"
     tt = int(tile_tokens) if tile_tokens is not None else g
@@ -542,6 +1042,7 @@ def tq_mla_batch_mtp_decode(
         emit_lse=lse_out is not None,
         block_m=int(block_m),
     )
+    _note_route("verify rows", "split-K", rows=block_m, heads=H, gqa=g, splits=num_splits, tile=tt)
     return mod.tq_decode_splitk_mtp_mla(
         _pack_q(q_nope, q_rope),
         kv_cache.contiguous(),

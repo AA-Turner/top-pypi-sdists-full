@@ -13,7 +13,7 @@ which:
 - ``cloud:<spec>`` launches a runtime on Datalayer with that agentspec, keeps
   it, and says its address;
 - ``<spec>`` with no prefix is ``cloud:<spec>``; nothing at all is
-  ``cloud:`` with your default agentspec (``agent agentspecs get-default``).
+  ``cloud:`` with your default agentspec (``agent specs get-default``).
 
 `parse_place` reads the word, `serve_cloud` launches on Datalayer,
 `serve_server` runs the local server.
@@ -167,7 +167,7 @@ def serve_cloud(
     # runtime is kept, reached at its own address.
     launch.relay.stop()
     reserved = (
-        "not billed, it runs until stopped"
+        "not billed, it runs until paused"
         if launch.unmetered
         else f"reserved {launch.minutes} min, at most {launch.credits:.2f} credits"
     )
@@ -176,8 +176,12 @@ def serve_cloud(
         f"({launch.environment}, {reserved})."
     )
     say(f"Its address: {build_url(launch)}")
-    say(f"Chat with it: `agent --runtime {launch.runtime_name}`.")
-    say(f"Stop it: `agent runtimes terminate {launch.runtime_name}`.")
+    say(
+        f"Chat with it: `agent --resume {launch.agent_uid}`."
+        if launch.agent_uid
+        else f"Chat with it: `agent connect {build_url(launch)}`."
+    )
+    say(f"Pause it: `agent runtimes pause {launch.runtime_name}`.")
     return launch
 
 

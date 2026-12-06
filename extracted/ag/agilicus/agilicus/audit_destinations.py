@@ -6,8 +6,10 @@ from agilicus.agilicus_api import (
     AuditDestinationSpec,
     AuditDestinationFilter,
     AuditDestinationEventLevelFilter,
+    AuditDestinationDelivery,
     AuditDestinationAuthentication,
     AuditDestinationWebhookSettings,
+    AuditDestinationSplunkSettings,
     HTTPBasicAuth,
     HTTPBearerAuth,
     ObjectCredential,
@@ -33,6 +35,7 @@ from .output.table import (
     subtable,
 )
 
+# Mirrors the destination types audit-config accepts.
 DESTINATION_TYPES = [
     "file",
     "webhook",
@@ -40,6 +43,7 @@ DESTINATION_TYPES = [
     "connector",
     "syslog",
     "google_secops",
+    "splunk",
 ]
 FILTER_TYPES = ["subsystem", "audit_agent_type", "audit_agent_id", "hostname"]
 AUTH_TYPES = [
@@ -52,6 +56,7 @@ AUTH_TYPES = [
 ]
 WEBHOOK_FORMATS = ["agilicus", "unified"]
 EVENT_TYPES = model_enum_to_list(AuditDestinationEventLevelFilter)
+DELIVERIES = model_enum_to_list(AuditDestinationDelivery)
 
 # The CLI uses `--google-*` options; the API model uses these field names.
 GOOGLE_SECOPS_SETTINGS_FIELDS = {
@@ -60,8 +65,27 @@ GOOGLE_SECOPS_SETTINGS_FIELDS = {
     "google_instance_id": "instance_id",
 }
 GOOGLE_SECOPS_AUTH_TYPE = "google_service_account"
-GOOGLE_SECOPS_OBJECT_TYPE = "audit_destination"
-GOOGLE_SECOPS_CREDENTIAL_PURPOSE = "audit_destination_auth"
+
+# The CLI uses --splunk-* options; the API model uses these field names.
+SPLUNK_SETTINGS_FIELDS = {
+    "splunk_sourcetype": "sourcetype",
+    "splunk_index": "index",
+    "splunk_source": "source",
+    "splunk_host": "host",
+    "splunk_use_ack": "use_ack",
+    "splunk_event_format": "event_format",
+}
+SPLUNK_AUTH_TYPE = "http_basic"
+SPLUNK_USERNAME = "x"
+SPLUNK_EVENT_FORMATS = list(
+    AuditDestinationSplunkSettings.allowed_values[("event_format",)].values()
+)
+
+AUDIT_DESTINATION_OBJECT_TYPE = "audit_destination"
+AUDIT_DESTINATION_CREDENTIAL_PURPOSE = "audit_destination_auth"
+# Kept for callers that imported the Google-specific names.
+GOOGLE_SECOPS_OBJECT_TYPE = AUDIT_DESTINATION_OBJECT_TYPE
+GOOGLE_SECOPS_CREDENTIAL_PURPOSE = AUDIT_DESTINATION_CREDENTIAL_PURPOSE
 
 page_fields = ["id", "name", "org_id"]
 
@@ -77,7 +101,7 @@ def _get_properties(property_names, properties) -> dict:
 
 
 def _get_audit_destination_properties(properties) -> dict:
-    return _get_properties(
+    result = _get_properties(
         [
             "name",
             "org_id",
@@ -86,9 +110,19 @@ def _get_audit_destination_properties(properties) -> dict:
             "location",
             "enabled",
             "event_level_filter",
+            "delivery",
         ],
         properties,
     )
+    # The generated model rejects a plain string for these enum fields, both
+    # when the spec is created and when it is rebuilt for an update.
+    if result.get("delivery") is not None:
+        result["delivery"] = AuditDestinationDelivery(result["delivery"])
+    if result.get("event_level_filter") is not None:
+        result["event_level_filter"] = AuditDestinationEventLevelFilter(
+            result["event_level_filter"]
+        )
+    return result
 
 
 def _get_basic_auth(properties):
@@ -173,10 +207,7 @@ def _build_authentication(properties):
 def _update_authentication(
     auth: Union[AuditDestinationAuthentication, None], properties: dict
 ):
-    if auth is None:
-        return None
-
-    as_dict = auth.to_dict()
+    as_dict = {} if auth is None else auth.to_dict()
 
     as_dict.update(properties)
 
@@ -212,6 +243,23 @@ def _build_google_secops_settings(existing, properties):
     return agilicus_api.AuditDestinationSpecGoogleSecopsSettings(**existing)
 
 
+def _build_splunk_settings(existing, properties):
+    if existing is None:
+        existing = {}
+    elif not isinstance(existing, dict):
+        existing = existing.to_dict()
+
+    for key, field in SPLUNK_SETTINGS_FIELDS.items():
+        value = properties.get(key)
+        if value is not None:
+            existing[field] = value
+
+    if not existing:
+        return None
+
+    return AuditDestinationSplunkSettings(**existing)
+
+
 def _destination_id_from_result(result) -> str | None:
     if not isinstance(result, dict):
         return None
@@ -226,24 +274,23 @@ def _object_credential_id(credential) -> str | None:
     return metadata.id
 
 
-def _store_google_service_account_credential(
-    ctx, destination_id, service_account_json, org_id=None, apiclient=None
+def _store_audit_destination_credential(
+    ctx, destination_id, secrets, org_id=None, apiclient=None
 ):
-    """Store a Google service-account JSON as an object credential for a destination.
+    """Store an object credential the auditor reads for a destination.
 
     The credential is stored as ``object_type=audit_destination`` and
-    ``purpose=audit_destination_auth``, matching what the auditor expects for a
-    ``google_secops`` destination authenticated with ``google_service_account``.
+    ``purpose=audit_destination_auth``, matching what the auditor expects.
     """
     if apiclient is None:
         apiclient = context.get_apiclient_from_ctx(ctx)
 
     spec = ObjectCredentialSpec(
         object_id=destination_id,
-        object_type=ObjectType(GOOGLE_SECOPS_OBJECT_TYPE),
-        purpose=CredentialPurpose(GOOGLE_SECOPS_CREDENTIAL_PURPOSE),
+        object_type=ObjectType(AUDIT_DESTINATION_OBJECT_TYPE),
+        purpose=CredentialPurpose(AUDIT_DESTINATION_CREDENTIAL_PURPOSE),
         priority=0,
-        secrets=ObjectCredentialSecrets(service_account_json=service_account_json),
+        secrets=secrets,
     )
     if org_id is not None:
         spec.org_id = org_id
@@ -252,17 +299,17 @@ def _store_google_service_account_credential(
     return apiclient.credentials_api.create_object_credential(credential).to_dict()
 
 
-def _upsert_google_service_account_credential(
-    ctx, destination_id, service_account_json, org_id=None, apiclient=None
+def _upsert_audit_destination_credential(
+    ctx, destination_id, secrets, org_id=None, apiclient=None
 ):
-    """Create or replace the service-account credential for a destination."""
+    """Create or replace the auditor credential for a destination."""
     if apiclient is None:
         apiclient = context.get_apiclient_from_ctx(ctx)
 
     list_kwargs = {
-        "object_type": GOOGLE_SECOPS_OBJECT_TYPE,
+        "object_type": AUDIT_DESTINATION_OBJECT_TYPE,
         "object_id": destination_id,
-        "purpose": GOOGLE_SECOPS_CREDENTIAL_PURPOSE,
+        "purpose": AUDIT_DESTINATION_CREDENTIAL_PURPOSE,
     }
     if org_id is not None:
         list_kwargs["org_id"] = org_id
@@ -272,10 +319,10 @@ def _upsert_google_service_account_credential(
     ).object_credentials
 
     if not existing:
-        return _store_google_service_account_credential(
+        return _store_audit_destination_credential(
             ctx,
             destination_id,
-            service_account_json,
+            secrets,
             org_id=org_id,
             apiclient=apiclient,
         )
@@ -284,12 +331,70 @@ def _upsert_google_service_account_credential(
     credential = apiclient.credentials_api.get_object_credential(
         credential_id, org_id=org_id
     )
-    credential.spec.secrets = ObjectCredentialSecrets(
-        service_account_json=service_account_json
-    )
+    credential.spec.secrets = secrets
     return apiclient.credentials_api.replace_object_credential(
         credential_id, object_credential=credential
     ).to_dict()
+
+
+def _delete_audit_destination_credentials(
+    ctx, destination_id, org_id=None, apiclient=None
+):
+    """Delete the auditor credentials for a destination that no longer exists.
+
+    Deleting an audit destination does not delete its object credential, and a
+    stale HEC token or service-account key would stay usable in the credential
+    store. Remove every credential bound to the destination id.
+    """
+    if apiclient is None:
+        apiclient = context.get_apiclient_from_ctx(ctx)
+
+    list_kwargs = {
+        "object_type": AUDIT_DESTINATION_OBJECT_TYPE,
+        "object_id": destination_id,
+        "purpose": AUDIT_DESTINATION_CREDENTIAL_PURPOSE,
+    }
+    if org_id is not None:
+        list_kwargs["org_id"] = org_id
+
+    existing = apiclient.credentials_api.list_object_credentials(
+        **list_kwargs
+    ).object_credentials
+
+    delete_kwargs = {}
+    if org_id is not None:
+        delete_kwargs["org_id"] = org_id
+
+    for credential in existing:
+        apiclient.credentials_api.delete_object_credential(
+            _object_credential_id(credential), **delete_kwargs
+        )
+
+    return len(existing)
+
+
+def _store_google_service_account_credential(
+    ctx, destination_id, service_account_json, org_id=None, apiclient=None
+):
+    return _store_audit_destination_credential(
+        ctx,
+        destination_id,
+        ObjectCredentialSecrets(service_account_json=service_account_json),
+        org_id=org_id,
+        apiclient=apiclient,
+    )
+
+
+def _upsert_google_service_account_credential(
+    ctx, destination_id, service_account_json, org_id=None, apiclient=None
+):
+    return _upsert_audit_destination_credential(
+        ctx,
+        destination_id,
+        ObjectCredentialSecrets(service_account_json=service_account_json),
+        org_id=org_id,
+        apiclient=apiclient,
+    )
 
 
 def list_audit_destinations(ctx, get_all=False, limit=None, **kwargs):
@@ -315,6 +420,15 @@ def add_audit_destination(ctx, **kwargs):
     apiclient = context.get_apiclient_from_ctx(ctx)
     update_org_from_input_or_ctx(kwargs, ctx, **kwargs)
     kwargs = strip_none(kwargs)
+
+    splunk_token = None
+    if kwargs.get("destination_type") == "splunk":
+        # The API rejects a HEC token in the destination spec. Keep it out and
+        # store it as the object credential the auditor reads instead.
+        splunk_token = kwargs.pop("password", None)
+        kwargs.setdefault("authentication_type", SPLUNK_AUTH_TYPE)
+        kwargs.setdefault("username", SPLUNK_USERNAME)
+
     audit_properties = _get_audit_destination_properties(kwargs)
     spec = AuditDestinationSpec(filters=[], **audit_properties)
     spec.authentication = _build_authentication(kwargs)
@@ -325,6 +439,10 @@ def add_audit_destination(ctx, **kwargs):
     google_secops_settings = _build_google_secops_settings(None, kwargs)
     if google_secops_settings is not None:
         spec.google_secops_settings = google_secops_settings
+
+    splunk_settings = _build_splunk_settings(None, kwargs)
+    if splunk_settings is not None:
+        spec.splunk_settings = splunk_settings
 
     routing = _build_routing({}, kwargs)
     if routing is not None:
@@ -339,6 +457,19 @@ def add_audit_destination(ctx, **kwargs):
             ctx,
             _destination_id_from_result(result),
             service_account_json,
+            org_id=kwargs.get("org_id"),
+            apiclient=apiclient,
+        )
+
+    if splunk_token:
+        _store_audit_destination_credential(
+            ctx,
+            _destination_id_from_result(result),
+            ObjectCredentialSecrets(
+                username=kwargs.get("username", SPLUNK_USERNAME),
+                password=splunk_token,
+                encrypt=False,
+            ),
             org_id=kwargs.get("org_id"),
             apiclient=apiclient,
         )
@@ -359,7 +490,11 @@ def show_audit_destination(ctx, destination_id, **kwargs):
 def delete_audit_destination(ctx, destination_id, **kwargs):
     apiclient = context.get_apiclient_from_ctx(ctx)
     update_org_from_input_or_ctx(kwargs, ctx, **kwargs)
-    return apiclient.audits_api.delete_audit_destination(destination_id, **kwargs)
+    result = apiclient.audits_api.delete_audit_destination(destination_id, **kwargs)
+    _delete_audit_destination_credentials(
+        ctx, destination_id, org_id=kwargs.get("org_id"), apiclient=apiclient
+    )
+    return result
 
 
 def update_audit_destination(ctx, destination_id, clear_extra_locations=False, **kwargs):
@@ -369,35 +504,65 @@ def update_audit_destination(ctx, destination_id, clear_extra_locations=False, *
     mapping = _get_audit_destination(ctx, apiclient, destination_id, **get_args)
 
     kwargs = strip_none(kwargs)
+
+    previous_type = mapping.spec.destination_type
+    destination_type = kwargs.get("destination_type") or previous_type
+    splunk_token = None
+    if destination_type == "splunk":
+        # The API rejects a HEC token in the destination spec. Keep it out and
+        # upsert it as the object credential the auditor reads instead.
+        splunk_token = kwargs.pop("password", None)
+        kwargs.setdefault("authentication_type", SPLUNK_AUTH_TYPE)
+        kwargs.setdefault("username", SPLUNK_USERNAME)
+
     audit_properties = _get_audit_destination_properties(kwargs)
     auth = mapping.spec.authentication
     webhook_settings = mapping.spec.webhook_settings
     google_secops_settings = mapping.spec.google_secops_settings
+    splunk_settings = mapping.spec.splunk_settings
 
     # Clear out the old auth which failds with build_updated_model
     del mapping.spec["authentication"]
     del mapping.spec["webhook_settings"]
     if "google_secops_settings" in mapping.spec:
         del mapping.spec["google_secops_settings"]
+    if "splunk_settings" in mapping.spec:
+        del mapping.spec["splunk_settings"]
     mapping.spec = build_updated_model_from_dict(
         AuditDestinationSpec, mapping.spec, audit_properties
     )
-    auth = _update_authentication(auth, kwargs)
-    webhook_settings = _update_webhook_settings(webhook_settings, kwargs)
-    if webhook_settings is not None:
-        mapping.spec.webhook_settings = webhook_settings
+    # A splunk destination must not inherit the previous type's password or
+    # bearer configuration, and the HEC token is stored as a credential, not in
+    # the spec. Build its authentication from the options alone.
+    if destination_type == "splunk":
+        auth = _build_authentication(kwargs)
+    else:
+        auth = _update_authentication(auth, kwargs)
     if auth is not None:
         mapping.spec.authentication = auth
 
-    google_secops_settings = _build_google_secops_settings(
-        google_secops_settings, kwargs
-    )
-    if google_secops_settings is not None:
-        mapping.spec.google_secops_settings = google_secops_settings
+    # Only send settings for the type the destination will have. Sending the
+    # old type's settings with a replacement makes the API conflict with the
+    # row it is about to clear.
+    if destination_type == "webhook":
+        webhook_settings = _update_webhook_settings(webhook_settings, kwargs)
+        if webhook_settings is not None:
+            mapping.spec.webhook_settings = webhook_settings
+
+    if destination_type == "google_secops":
+        google_secops_settings = _build_google_secops_settings(
+            google_secops_settings, kwargs
+        )
+        if google_secops_settings is not None:
+            mapping.spec.google_secops_settings = google_secops_settings
+
+    if destination_type == "splunk":
+        splunk_settings = _build_splunk_settings(splunk_settings, kwargs)
+        if splunk_settings is not None:
+            mapping.spec.splunk_settings = splunk_settings
 
     if clear_extra_locations:
         kwargs["routing_extra_locations"] = []
-    print(kwargs)
     routing = _build_routing(mapping.spec.routing, kwargs)
     if routing is not None:
         mapping.spec.routing = routing
@@ -406,12 +571,39 @@ def update_audit_destination(ctx, destination_id, clear_extra_locations=False, *
         destination_id, audit_destination=mapping
     ).to_dict()
 
+    # Credentials are bound to the destination id, not to its type, and the
+    # auditor applies them whatever the type is. A HEC token left behind by a
+    # type change would become another destination's basic-auth password.
+    if destination_type != previous_type and previous_type in (
+        "splunk",
+        "google_secops",
+    ):
+        _delete_audit_destination_credentials(
+            ctx,
+            destination_id,
+            org_id=get_args.get("org_id"),
+            apiclient=apiclient,
+        )
+
     service_account_json = kwargs.get("service_account_json")
     if service_account_json:
         _upsert_google_service_account_credential(
             ctx,
             destination_id,
             service_account_json,
+            org_id=get_args.get("org_id"),
+            apiclient=apiclient,
+        )
+
+    if splunk_token:
+        _upsert_audit_destination_credential(
+            ctx,
+            destination_id,
+            ObjectCredentialSecrets(
+                username=kwargs.get("username", SPLUNK_USERNAME),
+                password=splunk_token,
+                encrypt=False,
+            ),
             org_id=get_args.get("org_id"),
             apiclient=apiclient,
         )
@@ -472,6 +664,9 @@ def format_audit_destinations_as_text(ctx, resources):
         spec_column("org_id"),
         spec_column("name"),
         spec_column("destination_type"),
+        spec_column("delivery"),
+        spec_column("splunk_settings.sourcetype", "splunk_sourcetype"),
+        spec_column("splunk_settings.index", "splunk_index"),
         spec_column("location"),
         spec_column("comment"),
         spec_column("enabled"),

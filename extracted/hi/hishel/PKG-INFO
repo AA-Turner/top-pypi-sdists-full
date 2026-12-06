@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: hishel
-Version: 2.0.0
+Version: 2.1.0
 Summary:  Elegant HTTP Caching for Python
 Project-URL: Homepage, https://hishel.com
 Project-URL: Source, https://github.com/karpetrosyan/hishel
@@ -22,23 +22,23 @@ Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Classifier: Topic :: Internet :: WWW/HTTP
 Requires-Python: >=3.10
-Requires-Dist: msgpack>=1.2.2
+Requires-Dist: msgpack>=1.2.4
 Requires-Dist: typing-extensions>=4.16.0
 Provides-Extra: async
-Requires-Dist: anyio>=4.14.2; extra == 'async'
+Requires-Dist: anyio>=4.16.0; extra == 'async'
 Requires-Dist: anysqlite>=0.0.5; extra == 'async'
 Provides-Extra: fastapi
-Requires-Dist: anyio>=4.14.2; extra == 'fastapi'
+Requires-Dist: anyio>=4.16.0; extra == 'fastapi'
 Requires-Dist: anysqlite>=0.0.5; extra == 'fastapi'
-Requires-Dist: fastapi>=0.141.1; extra == 'fastapi'
+Requires-Dist: fastapi>=0.162.5; extra == 'fastapi'
 Provides-Extra: httpx
-Requires-Dist: anyio>=4.14.2; extra == 'httpx'
+Requires-Dist: anyio>=4.16.0; extra == 'httpx'
 Requires-Dist: anysqlite>=0.0.5; extra == 'httpx'
-Requires-Dist: httpx>=0.28.1; extra == 'httpx'
+Requires-Dist: httpx>=0.29.0; extra == 'httpx'
 Provides-Extra: httpx2
-Requires-Dist: anyio>=4.9.0; extra == 'httpx2'
+Requires-Dist: anyio>=4.16.0; extra == 'httpx2'
 Requires-Dist: anysqlite>=0.0.5; extra == 'httpx2'
-Requires-Dist: httpx2>=2.9.1; extra == 'httpx2'
+Requires-Dist: httpx2>=2.14.0; extra == 'httpx2'
 Provides-Extra: redis
 Requires-Dist: redis>=8.1.0; extra == 'redis'
 Provides-Extra: requests

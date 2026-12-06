@@ -143,10 +143,14 @@ from bitfab.span_meta import build_input_meta, build_output_meta, restore_output
 from bitfab.span_origin import (
     FRAMEWORK_INSTRUMENTATIONS,
     SpanInstrumentation,
+    claim_replay_root,
     make_span_origin,
+    offer_replay_root,
 )
 from bitfab.span_tree import SPAN_SHAPE_FIELD, span_shape_of
 from bitfab.spans import SpansClient
+from bitfab.stable_ids import next_stable_span_id, stable_trace_id
+from bitfab.stream_finalization import StreamFinalizationError
 from bitfab.thread_propagation import install as install_thread_propagation
 from bitfab.timestamp import now_iso_timestamp
 from bitfab.trace_metadata import (
@@ -176,7 +180,9 @@ MAX_CAPTURED_SUBTREE_SPANS_ENV = "BITFAB_MAX_CAPTURED_SUBTREE_SPANS"
 DISABLED_INTEGRATIONS_ENV = "BITFAB_DISABLED_INTEGRATIONS"
 ENABLED_INTEGRATIONS_ENV = "BITFAB_ENABLED_INTEGRATIONS"
 CONTENT_WITHHELD_KEY = "content_withheld_while_integration_off"
-OFF_BY_DEFAULT_INTEGRATIONS = frozenset({"gmail", "github", "linear", "slack"})
+OFF_BY_DEFAULT_INTEGRATIONS = frozenset(
+    {"gmail", "github", "linear", "slack", "jira", "notion"}
+)
 KNOWN_INTEGRATIONS = provider_calls.INTEGRATION_NAMES | OFF_BY_DEFAULT_INTEGRATIONS
 RECORDING_MODES: dict[str, tuple[str, ...]] = {"github": (GITHUB_READ_WHOLE_OBJECT,)}
 _TRUE_ENV_VALUES = frozenset({"1", "true", "yes"})
@@ -1388,6 +1394,8 @@ def _run_finalize(
                 "use an async function"
             )
         return finalized, None
+    except StreamFinalizationError as e:
+        return e.output, str(e)
     except Exception as e:  # never crash the host app
         return None, f"finalize failed: {e}"
 
@@ -1401,6 +1409,8 @@ async def _run_finalize_async(
         if inspect.isawaitable(finalized):
             finalized = await finalized
         return finalized, None
+    except StreamFinalizationError as e:
+        return e.output, str(e)
     except Exception as e:  # never crash the host app
         return None, f"finalize failed: {e}"
 
@@ -3264,6 +3274,7 @@ class Bitfab:
         framework_parent_span_id: str | None = None,
         owns_llm_call: bool = False,
         owns_trace_function_key: bool = False,
+        offers_root_to_integration: bool = False,
     ) -> Callable[[Callable[P, T]], Callable[P, T]]:
         span_type = type
         explicit_name = name
@@ -3354,9 +3365,10 @@ class Bitfab:
                     trace_id = (
                         (replay_ctx.get("trace_id") if replay_ctx else None)
                         or (seed_ctx.get("trace_id") if seed_ctx else None)
+                        or stable_trace_id()
                         or str(uuid.uuid4())
                     )
-                span_id = str(uuid.uuid4())
+                span_id = next_stable_span_id(trace_id) or str(uuid.uuid4())
                 parent_span_id = (
                     (framework_parent_span_id or parent_context["spanId"])
                     if parent_context
@@ -3501,6 +3513,10 @@ class Bitfab:
                     and not inspect.isgeneratorfunction(fn),
                 }
 
+                if offers_root_to_integration and is_root_span:
+                    offer_replay_root(span_id, base_params)
+                elif parent_span_id is not None:
+                    claim_replay_root(parent_span_id, resolved_instrumentation)
                 self.http_client.trace_completion.start(trace_id, span_id)
                 return new_stack, base_params, is_root_span
 

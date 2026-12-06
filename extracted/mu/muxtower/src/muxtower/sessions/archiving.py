@@ -3,6 +3,7 @@ starts it again (`relaunch_of`, `recovery/`)."""
 
 import json
 
+from muxtower.agents.home import AgentHome
 from muxtower.sessions.archive import SessionArchive
 from muxtower.sessions.directory import SessionDirectory
 from muxtower.sessions.endable import ends_when_archived
@@ -20,6 +21,8 @@ def relaunch_of(record: SessionRecord | None, transcript: str | None) -> str | N
     return json.dumps({
         "launch_args": record.launch_args,
         "agent_id": record.agent_id or agent_id_of(transcript),
+        "account": record.account.model_dump(mode="json") if record.account else None,
+        "launch_home": record.launch_home,
         "named": record.named,
         "named_at": record.named_at.isoformat() if record.named_at else None,
         "auto_approve": record.auto_approve,
@@ -48,7 +51,12 @@ class Archiver:
             # Its agent is not running: its transcript found by the conversation's own id, if it is here.
             record = directory.local.repo.get(session.id)
             if isinstance(directory.processes, ConversationLookup) and record and record.agent_id:
-                transcript = directory.processes.transcript_for(record.agent_id)
+                if record.account is not None:
+                    readers = directory.local.account_readers
+                    home = AgentHome(record.account.runtime, record.account.root)
+                    transcript = readers.transcript(home, record.agent_id) if readers else None
+                else:
+                    transcript = directory.processes.transcript_for(record.agent_id)
         items = None
         if transcript is None and session.capabilities.conversation:
             items = directory.conversation(session.id, 0, ARCHIVED_ITEMS).items

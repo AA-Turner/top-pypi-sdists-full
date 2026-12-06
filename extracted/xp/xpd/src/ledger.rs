@@ -30,7 +30,7 @@ pub(crate) mod durable;
 mod durable_store;
 pub(crate) mod fact_cache;
 mod feature_evidence;
-mod gate_judge;
+pub(crate) mod gate_judge;
 pub(crate) mod gix_source;
 mod model_evidence;
 mod orchestration;
@@ -142,14 +142,6 @@ impl FindingPlace {
     pub(crate) fn line(path: &str, line: usize) -> Self {
         Self {
             line: Some(line),
-            ..Self::file(path)
-        }
-    }
-
-    pub(crate) fn lines(path: &str, (line, end_line): (usize, usize)) -> Self {
-        Self {
-            line: Some(line),
-            end_line: Some(end_line),
             ..Self::file(path)
         }
     }
@@ -321,34 +313,31 @@ pub(crate) struct AuditFinding {
 #[derive(Debug, Default)]
 pub(crate) struct AuditSurvey {
     pub(crate) findings: Vec<AuditFinding>,
-    /// The findings of kinds that do not block, which no run or audit counts.
-    pub(crate) advice: Vec<AuditFinding>,
     pub(crate) checklist_items: usize,
 }
 
 impl AuditSurvey {
     /// Extracts stable finding IDs, kind names, places, evidence, and checklist count.
     pub(crate) fn from_output<K: LedgerKind, R>(output: SurveyOutput<K, R>) -> Self {
-        let compact = |entries: Vec<LedgerEntry<K>>| -> Vec<AuditFinding> {
-            (entries.into_iter())
-                .map(|entry| {
-                    let place = entry
-                        .finding
-                        .places
-                        .first()
-                        .map_or_else(String::new, FindingPlace::text);
-                    AuditFinding {
-                        id: entry.id,
-                        kind: entry.finding.kind.name(),
-                        place,
-                        evidence: entry.finding.evidence,
-                    }
-                })
-                .collect()
-        };
+        let findings = output
+            .findings
+            .into_iter()
+            .map(|entry| {
+                let place = entry
+                    .finding
+                    .places
+                    .first()
+                    .map_or_else(String::new, FindingPlace::text);
+                AuditFinding {
+                    id: entry.id,
+                    kind: entry.finding.kind.name(),
+                    place,
+                    evidence: entry.finding.evidence,
+                }
+            })
+            .collect();
         Self {
-            findings: compact(output.findings),
-            advice: compact(output.advice),
+            findings,
             checklist_items: output.checklist.len(),
         }
     }
@@ -638,11 +627,6 @@ impl<K: LedgerKind> Select<K> {
         self.format
     }
 
-    /// Selected paths from the command line.
-    pub(crate) fn paths(&self) -> &[PathBuf] {
-        &self.paths
-    }
-
     /// Prints the ledger of the paths, or runs a stage of a ledger run, forwarding an optional
     /// runtime `adapter` and any per-figure checklist items returned by `survey`.
     pub(crate) fn print_with<R: Serialize>(
@@ -659,11 +643,29 @@ impl<K: LedgerKind> Select<K> {
         ) -> Result<SurveyOutput<K, R>>,
         header: impl FnOnce(&Ledger<K, R>) -> String,
     ) -> Result<ExitCode> {
-        self.print_with_package_probe(default, adapter, survey, header, |_| true)
+        self.print_ledger(default, adapter, survey, header, |_| true)
     }
 
     /// Prints a ledger with Python package suggestions only when the survey needs them.
     pub(crate) fn print_with_package_probe<R: Serialize>(
+        self,
+        default: Format,
+        adapter: Option<&str>,
+        survey: impl Fn(
+            &[PathBuf],
+            Tree<'_>,
+            Option<&Path>,
+            &str,
+            Option<&str>,
+            AdapterPolicy,
+        ) -> Result<SurveyOutput<K, R>>,
+        header: impl FnOnce(&Ledger<K, R>) -> String,
+        needs_python_packages: impl FnOnce(&R) -> bool,
+    ) -> Result<ExitCode> {
+        self.print_ledger(default, adapter, survey, header, needs_python_packages)
+    }
+
+    fn print_ledger<R: Serialize>(
         self,
         default: Format,
         adapter: Option<&str>,
@@ -684,7 +686,7 @@ impl<K: LedgerKind> Select<K> {
         let spec = K::WORKFLOW.spec();
         anyhow::ensure!(
             spec.checklist == ChecklistPolicy::ModuleQuestions || !self.all_modules,
-            "--all-modules is only available for module-question workflows (discover, dspy, harden, untangle, optimize)"
+            "--all-modules is only available for module-question workflows (dspy)"
         );
         let top = git_repository(&self.paths[0]);
         let recorded = if spec.feature_evidence == FeatureEvidencePolicy::FoldAblation {
@@ -930,11 +932,8 @@ fn print_ledger_output<K: LedgerKind, R: Serialize>(
         );
     }
     if view.group_by != packets::GroupBy::None {
-        ledger.clusters = Some(packets::build_clusters(
-            &selected_findings,
-            all_checklist,
-            view.group_by,
-        ));
+        let clusters = packets::build_clusters(&selected_findings, all_checklist, view.group_by);
+        ledger.clusters = Some(clusters);
     }
     match view.format {
         Format::Json => println!("{}", serde_json::to_string(ledger)?),
@@ -1355,22 +1354,6 @@ pub(crate) fn workflow_rules_workspace(
         needed,
     )
     .or_else(|_| Workspace::bundled_workflow(Style::Default, selection, needed))
-}
-
-/// Opens a track-narrowed rule workspace using the ledger language policy and active modules.
-pub(crate) fn track_rules_workspace(
-    paths: &[PathBuf],
-    tree: Tree<'_>,
-    track: crate::pack::TrackRuleSet,
-    needed: Option<&HashSet<&str>>,
-) -> Result<Workspace> {
-    Workspace::open_track_rules(
-        rules_workspace_root(paths, tree),
-        LocalRuleLanguages::Ledger,
-        track,
-        needed,
-    )
-    .or_else(|_| Workspace::bundled_track(Style::Default, track, needed))
 }
 
 pub(crate) fn analysis_pack_workspace(

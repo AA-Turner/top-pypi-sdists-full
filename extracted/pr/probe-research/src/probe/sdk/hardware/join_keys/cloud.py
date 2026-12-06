@@ -47,8 +47,12 @@ def request_metadata_with_headers(
     method: str, url: str, headers: dict, timeout: float, max_bytes: int = MAX_BODY_BYTES
 ) -> tuple[str, dict[str, str]] | None:
     """`request_metadata`, plus the answer's headers (names lowercased): GCP's long poll needs its ETag."""
+    from probe.foundation.credential_http.credential_http import build_opener
+
     try:
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        # Never a redirect: AWS's session token header would go wherever it points. Quiet: off a cloud,
+        # a captive portal answers 302 here, and a poller asks again and again.
+        opener = build_opener(None, urllib.request.ProxyHandler({}), is_quiet=True)
         metadata_request = urllib.request.Request(url, method=method, headers=headers)
         with opener.open(metadata_request, timeout=timeout) as response:  # noqa: S310 -- a fixed http URL
             if response.status != 200:

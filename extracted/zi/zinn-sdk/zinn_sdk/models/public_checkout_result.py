@@ -40,6 +40,11 @@ class PublicCheckoutResult:
         status_token (str | Unset): ORDERCONF-1121. The capability that reads THIS order's real payment state back
             through `POST /v1/public/checkout/order-status`, which the confirmation page does before it says anything about
             the order. Opaque, signed by the engine; it reaches one order and carries no personal data. Keep it out of URLs.
+        sign_in_url (str | Unset): P1-040. Only with `next: done`: a single-use sign-in link (valid 120 seconds) for the
+            buyer of a zero-total order that settled in this call, so a $0 plan lands signed in. Empty when any gate refused
+            it (an address already verified, a link already handed out for this person, an order that did not settle).
+            Verify-after: the "verified" the link makes the identity provider say is not believed until the confirm e-mail
+            is followed. A credential — never put it in a URL the page shows.
     """
 
     order_id: UUID
@@ -51,6 +56,7 @@ class PublicCheckoutResult:
     total_minor: int
     email_warning: EmailWarning | None | Unset = UNSET
     status_token: str | Unset = UNSET
+    sign_in_url: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -80,6 +86,8 @@ class PublicCheckoutResult:
 
         status_token = self.status_token
 
+        sign_in_url = self.sign_in_url
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -97,6 +105,8 @@ class PublicCheckoutResult:
             field_dict["email_warning"] = email_warning
         if status_token is not UNSET:
             field_dict["status_token"] = status_token
+        if sign_in_url is not UNSET:
+            field_dict["sign_in_url"] = sign_in_url
 
         return field_dict
 
@@ -138,6 +148,8 @@ class PublicCheckoutResult:
 
         status_token = d.pop("status_token", UNSET)
 
+        sign_in_url = d.pop("sign_in_url", UNSET)
+
         public_checkout_result = cls(
             order_id=order_id,
             org_id=org_id,
@@ -148,6 +160,7 @@ class PublicCheckoutResult:
             total_minor=total_minor,
             email_warning=email_warning,
             status_token=status_token,
+            sign_in_url=sign_in_url,
         )
 
         public_checkout_result.additional_properties = d

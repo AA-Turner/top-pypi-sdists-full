@@ -138,12 +138,96 @@ def _mask_anon_namespaces(code: bytes) -> bytes:
     return bytes(out)
 
 
+#: ``<len>_GLOBAL__N_<rest>`` inside a mangled name: the length covers the identifier.
+_ANON_NAME = re.compile(r"(\d+)_GLOBAL__N_")
+#: A fatbin entry's kind for an ELF cubin, and its flag for a compressed payload.
+_ENTRY_ELF = 2
+_ENTRY_COMPRESSED = 0x2000
+#: Sections whose bytes are names or point into names: compared through the canonical names.
+_NAME_SECTIONS = {".strtab", ".shstrtab", ".symtab"}
+
+
+def _canonical_name(name: str) -> str:
+    """``name`` with each length-prefixed anonymous-namespace identifier replaced by one token.
+    nvcc's identifier carries a per-build counter whose digit count varies (``_1883`` vs
+    ``_19703``), so its LENGTH differs between two builds of one key."""
+    out, pos = [], 0
+    for m in _ANON_NAME.finditer(name):
+        if m.start() < pos:
+            continue
+        end = m.start(0) + len(m.group(1)) + int(m.group(1))
+        out.append(name[pos : m.start()] + "12_GLOBAL__N_1")
+        pos = end
+    return "".join(out) + name[pos:]
+
+
+def _cubin_code(elf: bytes) -> bytes | None:
+    """A cubin's code and metadata with every name canonical: each section but the name tables,
+    keyed by canonical name, and each symbol with its name, not its string-table offset."""
+    try:
+        (shoff,) = struct.unpack_from("<Q", elf, 0x28)
+        shentsize, shnum, shstrndx = struct.unpack_from("<HHH", elf, 0x3A)
+        hdrs = [struct.unpack_from("<IIQQQQIIQQ", elf, shoff + i * shentsize) for i in range(shnum)]
+
+        def cstr(table: int, off: int) -> str:
+            start = hdrs[table][4] + off
+            return elf[start : elf.index(b"\0", start)].decode()
+
+        parts: list[bytes] = []
+        for nm, typ, _f, _a, off, size, link, _i, _al, entsize in hdrs:
+            name = _canonical_name(cstr(shstrndx, nm))
+            body = b"" if typ == 8 else elf[off : off + size]  # SHT_NOBITS holds no bytes
+            if name == ".symtab":
+                syms = []
+                for k in range(0, size, entsize or 24):
+                    st_name, rest = struct.unpack_from("<I", body, k)[0], body[k + 4 : k + 24]
+                    syms.append(_canonical_name(cstr(link, st_name)).encode() + b"\0" + rest)
+                body = b"\0".join(syms)
+            elif name in _NAME_SECTIONS:
+                continue
+            parts.append(name.encode() + b"\0" + struct.pack("<I", typ) + body)
+        return b"\0\0".join(sorted(parts))
+    except (struct.error, ValueError, IndexError, UnicodeDecodeError):
+        return None
+
+
+def _fatbin_code(fatbin: bytes) -> bytes | None:
+    """Every uncompressed ELF entry of the fatbin containers in ``fatbin``, canonical
+    (:func:`_cubin_code`); ``None`` when any entry is not one, so the caller falls back."""
+    parts, pos = [], 0
+    try:
+        while pos + 16 <= len(fatbin) and fatbin[pos : pos + 4] == _FATBIN_MAGIC:
+            _magic, _ver, header, fat_size = struct.unpack_from("<IHHQ", fatbin, pos)
+            entry, end = pos + header, pos + header + fat_size
+            while entry < end:
+                kind, _u, ehead, size = struct.unpack_from("<HHIQ", fatbin, entry)
+                (flags,) = struct.unpack_from("<Q", fatbin, entry + 40)
+                payload = fatbin[entry + ehead : entry + ehead + size]
+                if kind != _ENTRY_ELF or flags & _ENTRY_COMPRESSED or payload[:4] != b"\x7fELF":
+                    return None
+                code = _cubin_code(payload)
+                if code is None:
+                    return None
+                parts.append(code)
+                entry += ehead + size
+            pos = (end + 7) & ~7
+    except struct.error:
+        return None
+    return b"\0\0\0".join(parts) if parts and pos >= len(fatbin.rstrip(b"\0")) else None
+
+
 def _fatbin_digest(data: bytes) -> str | None:
-    """sha256 of the machine code: an ELF's ``.nv_fatbin`` section, or a bare fatbin whole,
-    with anonymous-namespace identifiers masked (:func:`_mask_anon_namespaces`); else ``None``."""
+    """sha256 of the machine code: an ELF's ``.nv_fatbin`` section, or a bare fatbin whole.
+    Uncompressed cubins compare section by section under canonical names (:func:`_fatbin_code`),
+    so a rebuild whose anonymous-namespace identifier changed length still matches; anything
+    else compares as bytes with those identifiers masked (:func:`_mask_anon_namespaces`).
+    ``None`` when there is no machine code."""
     section = data if data[:4] == _FATBIN_MAGIC else _elf_section(data, ".nv_fatbin")
     if not section:
         return None
+    code = _fatbin_code(section)
+    if code is not None:
+        return hashlib.sha256(b"cubins\0" + code).hexdigest()
     return hashlib.sha256(_mask_anon_namespaces(section)).hexdigest()
 
 

@@ -10,7 +10,13 @@ name: CI
 # whether anything besides the site and Markdown changed, and when nothing did
 # the heavy jobs are skipped, which reports them as passing. If `changes`
 # itself fails they run anyway, so a broken filter never lets code through
-# untested. Pushes to main keep the paths filter; nothing requires checks there.
+# untested. Pushes to main keep the paths filter; no ruleset requires checks
+# there, but release.yml tags a commit only once this workflow passed on it.
+#
+# The README is also the agent's `docs` tool (exuvia/docs.py), and
+# tests/test_docs.py and tests/test_doc_links.py read it, AGENTS.md, deploy/
+# and site/src. So when the heavy jobs are skipped, `docs` runs those two test
+# files instead, and the required `test` check counts its result.
 #
 # Both heavy jobs overlap their slow parts to keep a run short. The Python
 # tests run as three shards side by side (each on one pytest worker per core),
@@ -40,7 +46,7 @@ jobs:
     outputs:
       code: ${{ steps.diff.outputs.code }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         if: github.event_name == 'pull_request'
         with:
           fetch-depth: 0
@@ -60,7 +66,7 @@ jobs:
             printf 'Code changes:\n%s\n' "$code"
           else
             echo "code=false" >> "$GITHUB_OUTPUT"
-            echo "Only the site and Markdown changed: skipping tests and the image build."
+            echo "Only the site and Markdown changed: only the docs tests run, and no image build."
           fi
 
   # ruff with its default rules (the code's `# noqa` comments are written for
@@ -72,7 +78,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
 
@@ -105,7 +111,7 @@ jobs:
           --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
           --health-interval 1s --health-timeout 5s --health-retries 60
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
 
@@ -129,17 +135,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
 
       # The bun version matches mise.toml; the cache is bun's package cache,
       # keyed on the lockfile.
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: "1.4.5"
 
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
           key: bun-ui-${{ runner.os }}-${{ hashFiles('ui/bun.lock') }}
@@ -162,23 +168,43 @@ jobs:
       - name: CLI smoke (run example DAG headless)
         run: uv run exuvia run examples/markets && uv run exuvia status examples/markets
 
+  # The tests that read the README and the other docs, for a change to only
+  # the site or Markdown (otherwise the shards run them with the rest).
+  docs:
+    name: Docs tests (site and Markdown only)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.code != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+
+      - name: tests/test_docs.py, tests/test_doc_links.py
+        run: |
+          uv sync --extra dev --extra charts --python 3.12
+          uv run pytest -q tests/test_docs.py tests/test_doc_links.py
+
   # The check the `main` ruleset requires, by this name: it passes when every
   # shard and the UI job passed, or were skipped because only the site or
-  # Markdown changed; it fails when any of them failed or was cancelled.
+  # Markdown changed (and then the docs tests passed); it fails when any of
+  # them failed or was cancelled.
   test:
     name: Python tests + UI build
-    needs: [changes, pytest, ui]
+    needs: [changes, pytest, ui, docs]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Every shard and the UI job
+      - name: Every shard, the UI job and the docs tests
         env:
           PYTEST: ${{ needs.pytest.result }}
           UI: ${{ needs.ui.result }}
+          DOCS: ${{ needs.docs.result }}
         run: |
-          echo "Python tests: $PYTEST, UI build: $UI"
-          for r in "$PYTEST" "$UI"; do
+          echo "Python tests: $PYTEST, UI build: $UI, docs tests: $DOCS"
+          for r in "$PYTEST" "$UI" "$DOCS"; do
             case "$r" in success|skipped) ;; *) exit 1 ;; esac
           done
 
@@ -189,7 +215,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       # The cluster takes about 40 s to come up and needs nothing from the
       # image, so it starts now and comes up while the image builds.
@@ -199,9 +225,10 @@ jobs:
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
 
       # The layer cache lives in the Actions cache (scope `ci`, apart from
-      # image.yml's multi-arch one). Pushes to main write it; pull requests
-      # read main's, so a change that leaves ui/ and uv.lock alone skips the
-      # UI build and the dependency install. Pull requests don't write it:
+      # image.yml's pull request one). Pushes to main write it; pull requests
+      # and image.yml's release build read main's, so a change that leaves
+      # ui/ and uv.lock alone skips the UI build and the dependency install.
+      # Pull requests don't write it:
       # uploading the layers took about 80 s on a cold cache, more than a
       # later push to the pull request would save.
       # The runner's Docker uses the containerd image store, so its default

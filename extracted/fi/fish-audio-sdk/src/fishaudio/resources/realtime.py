@@ -15,9 +15,11 @@ import contextlib
 import inspect
 import logging
 import queue
+import re
 import threading
 import warnings
-from collections.abc import (  # noqa: TC003 - runtime, for typing.get_type_hints
+from collections.abc import (
+    AsyncGenerator,
     AsyncIterable,
     AsyncIterator,
     Generator,
@@ -66,6 +68,24 @@ _CALLER_WAIT_SECONDS = _SENDER_STOP_SECONDS + _CLOSE_FRAME_SECONDS
 _POLL_SECONDS = 0.25
 
 _CLOSE_MESSAGE = ormsgpack.packb(CloseEvent().model_dump())
+_FLUSH_MESSAGE = ormsgpack.packb(FlushEvent().model_dump())
+
+# Automatic flush. The server keeps the last sentence it has received until
+# more text, a flush or the end of the stream arrives, so a reply that pauses
+# after a sentence (a voice agent that says "One moment." and calls a tool)
+# would be silent for the whole pause. When the text sent since the last flush
+# ends a sentence and the text source then gives nothing for this long, the
+# SDK sends one flush. Not after a period that follows a digit ("3." may be
+# the start of "3.5"); an abbreviation such as "Dr." before a pause does count
+# as the end of a sentence. The rule is the same in the
+# three SDKs: docs/dev/realtime/tts-text-buffering.md.
+AUTO_FLUSH_DEFAULT = True
+_AUTO_FLUSH_SECONDS = 0.3
+_SENTENCE_END = re.compile(
+    r"(?:[!?\u2026\u3002\uff01\uff1f]|(?<!\d)[.\uff0e])"
+    r"[\"'\u201d\u2019)\]}\u300d\u300f\u300b]*\Z"
+)
+_SPACE = " \t\r\n"
 _FINISHED = object()  # what _decode returns for the server's finish
 _RUNNING_SESSION = object()  # a sync session's outcome until it has one
 _Built = TypeVar("_Built", bound=FishAudioError)
@@ -122,6 +142,31 @@ def _encode(item: TextItem) -> bytes:
     """Pack one item of the text source; raises for an item that cannot be sent."""
     event = item if isinstance(item, (TextEvent, FlushEvent)) else TextEvent(text=item)
     return ormsgpack.packb(event.model_dump())
+
+
+class _AutoFlush:
+    """Whether a pause now needs a flush: the text sent since the last flush ends a sentence."""
+
+    def __init__(self) -> None:
+        self._tail = ""
+
+    def sent(self, item: TextItem) -> bool:
+        """Note an item that was sent; True when a pause after it should flush."""
+        if isinstance(item, FlushEvent):
+            self._tail = ""
+            return False
+        text = item.text if isinstance(item, TextEvent) else item
+        # Trailing spaces and line breaks are left out of the check ("3.   "
+        # still ends in "3."), but one is kept so that text arriving later sees
+        # the same separator however the source split it.
+        text = self._tail + text
+        stripped = text.rstrip(_SPACE)
+        end = stripped[-32:]
+        self._tail = end + " " if len(stripped) < len(text) else end
+        return _SENTENCE_END.search(end) is not None
+
+    def flushed(self) -> None:
+        self._tail = ""
 
 
 def _receive_failure(error: Exception) -> Exception:
@@ -327,10 +372,18 @@ class AsyncTTSSession:
         connect: Callable[[], AbstractAsyncContextManager[AsyncWebSocketSession]],
         start: bytes,
         text_stream: AsyncIterable[TextItem],
+        auto_flush: bool = AUTO_FLUSH_DEFAULT,
     ) -> None:
         self._connect = connect
         self._start = start
         self._text_stream = text_stream
+        self._auto_flush = _AutoFlush() if auto_flush else None
+        # A flush the SDK sends after a pause is written by a task of its own
+        # while the sender waits for text: writes take turns.
+        self._write_lock = asyncio.Lock()
+        self._flush_timer: Optional[asyncio.TimerHandle] = None
+        self._flush_task: Optional[asyncio.Future[None]] = None
+        self._pause = 0  # counts the items pulled; a flush is for one pause only
         # At most one chunk waits here, as before. The receiver waits for room
         # *before* it reads, so a chunk it has read is never held anywhere else
         # and cannot be lost when the stream ends.
@@ -346,6 +399,7 @@ class AsyncTTSSession:
         self._connected = False
         self._tasks_stopped = False
         self._stopping_sender = False  # set before the SDK cancels the sender
+        self._stop_requested = False  # the caller closed the stream (stop())
         self._sender_closing = False  # the sender is closing the text source
         self._handshake: Optional[httpx.Response] = None  # once accepted
 
@@ -371,9 +425,17 @@ class AsyncTTSSession:
         self._outcome.set_result(error)
         self._wake.set()
 
+    def stop(self) -> None:
+        """The caller closed the stream: end now; nothing more is handed out."""
+        self._stop_requested = True
+        self.record(None)
+        self._wake.set()
+
     async def next_audio(self) -> Optional[bytes]:
         """The next audio chunk; None at the end; raises the recorded error."""
         while True:
+            if self._stop_requested:  # the caller's stop wins
+                return None
             # Audio read before the outcome is handed out first.
             if self._audio:
                 chunk = self._audio.popleft()
@@ -476,6 +538,9 @@ class AsyncTTSSession:
         if self._tasks_stopped:
             return
         self._tasks_stopped = True
+        self._cancel_flush()
+        if self._flush_task is not None:
+            self._flush_task.cancel()  # a flush waiting for its write
         if self._receiver is not None:
             self._receiver.cancel()
         if self._sender is not None and not self._sender_closing:
@@ -539,12 +604,15 @@ class AsyncTTSSession:
                 try:
                     item = await _special(iterator, "__anext__")()
                 except StopAsyncIteration:
+                    self._cancel_flush()
                     if not self._outcome.done():
                         await self._write(ws, _CLOSE_MESSAGE)
                     return
                 except Exception as e:  # noqa: BLE001 - the text source's own error
                     self.record(e)
                     return
+                finally:
+                    self._cancel_flush()
                 try:
                     message = _encode(item)
                 except Exception as e:  # noqa: BLE001 - recorded as the outcome
@@ -554,6 +622,10 @@ class AsyncTTSSession:
                     return
                 if not await self._write(ws, message):
                     return
+                if self._auto_flush is not None and self._auto_flush.sent(item):
+                    self._flush_timer = asyncio.get_running_loop().call_later(
+                        _AUTO_FLUSH_SECONDS, self._flush_after_pause, ws, self._pause
+                    )
         except asyncio.CancelledError as e:
             if self._stopping_sender:
                 raise  # the SDK stopped it
@@ -565,15 +637,46 @@ class AsyncTTSSession:
             error.__cause__ = e
             self.record(error)
         finally:
+            self._cancel_flush()
             self._sender_closing = True
             # Closed here, by the task that pulled from it.
+            # Only a native async generator: another iterable stays the caller's.
             if inspect.isasyncgen(iterator):
                 try:
                     await iterator.aclose()
                 except Exception:
                     logger.debug("Closing the text stream failed", exc_info=True)
 
+    def _cancel_flush(self) -> None:
+        """A new item, the end of the text or of the stream: no flush for the last pause."""
+        self._pause += 1
+        if self._flush_timer is not None:
+            self._flush_timer.cancel()
+            self._flush_timer = None
+
+    def _flush_after_pause(self, ws: AsyncWebSocketSession, pause: int) -> None:
+        self._flush_timer = None
+        self._flush_task = asyncio.ensure_future(self._flush(ws, pause))
+        _keep(self._flush_task)
+
+    async def _flush(self, ws: AsyncWebSocketSession, pause: int) -> None:
+        async with self._write_lock:
+            # Checked once it is this write's turn: text pulled meanwhile
+            # means the pause is over, and the flush would split it.
+            if pause != self._pause or self._outcome.done() or self._auto_flush is None:
+                return
+            self._auto_flush.flushed()  # once per pause
+            await self._write_now(ws, _FLUSH_MESSAGE)
+
     async def _write(self, ws: AsyncWebSocketSession, data: bytes) -> bool:
+        async with self._write_lock:
+            # Checked again once it is this write's turn: the stream may have
+            # ended while an automatic flush held the lock.
+            if self._outcome.done():
+                return False
+            return await self._write_now(ws, data)
+
+    async def _write_now(self, ws: AsyncWebSocketSession, data: bytes) -> bool:
         try:
             await ws.send_bytes(data)
         except LocalProtocolError:
@@ -598,13 +701,30 @@ class SyncTTSSession:
     Audio the caller's thread has read is always handed out before it.
     """
 
-    def __init__(self, start: bytes, text_stream: Iterable[TextItem]) -> None:
+    def __init__(
+        self,
+        start: bytes,
+        text_stream: Iterable[TextItem],
+        auto_flush: bool = AUTO_FLUSH_DEFAULT,
+    ) -> None:
         self._start = start
         self._text_stream = text_stream
-        self._lock = threading.Lock()
+        # Reentrant: close() from a signal handler on the reading thread can
+        # come while record() holds it.
+        self._lock = threading.RLock()
+        self._auto_flush = _AutoFlush() if auto_flush else None
+        # A flush the SDK sends after a pause is written from a timer thread
+        # while the sender thread waits for text: writes take turns.
+        self._write_lock = threading.Lock()
+        # Guards the two fields below. The sender takes only this one, so it
+        # never waits for a blocked flush write to note a new item or a failure.
+        self._flush_lock = threading.Lock()
+        self._flush_timer: Optional[threading.Timer] = None
+        self._pause = 0  # counts the items pulled; a flush is for one pause only
         # One value, so the reader can never see the end without its error.
         self._outcome: Any = _RUNNING_SESSION
         self._handshake: Optional[httpx.Response] = None  # once accepted
+        self._stop_requested = False  # the caller closed the stream (stop())
 
     def connected(self, ws: WebSocketSession) -> None:
         """Called once the handshake is accepted, before anything is sent."""
@@ -634,6 +754,15 @@ class SyncTTSSession:
         if error is not None:
             logger.debug("After the stream had ended", exc_info=_exc_info(error))
 
+    def stop(self) -> None:
+        """The caller closed the stream, possibly from another thread.
+
+        The reading loop ends at its next check (within ``_POLL_SECONDS``)
+        without an error, and hands out nothing more.
+        """
+        self._stop_requested = True
+        self.record(None)
+
     def receive(self, ws: WebSocketSession) -> Iterator[bytes]:
         while not self._ended:
             try:
@@ -655,8 +784,10 @@ class SyncTTSSession:
                 self.record(None)
                 break
             if audio is not None:
+                if self._stop_requested:
+                    return  # the caller's stop wins
                 yield audio  # read, so handed out even if the stream ended meanwhile
-        if isinstance(self._outcome, BaseException):
+        if isinstance(self._outcome, BaseException) and not self._stop_requested:
             raise self._outcome
 
     def send(self, ws: WebSocketSession) -> None:
@@ -675,9 +806,12 @@ class SyncTTSSession:
                 try:
                     item = next(iterator)
                 except StopIteration:
+                    self._cancel_flush()
                     if not self._ended:
                         self._write(ws, _CLOSE_MESSAGE)
                     return
+                finally:
+                    self._cancel_flush()
                 try:
                     message = _encode(item)
                 except Exception as e:  # noqa: BLE001 - recorded as the outcome
@@ -687,18 +821,54 @@ class SyncTTSSession:
                     return
                 if not self._write(ws, message):
                     return
+                if self._auto_flush is not None and self._auto_flush.sent(item):
+                    timer = threading.Timer(
+                        _AUTO_FLUSH_SECONDS,
+                        self._flush_after_pause,
+                        (ws, self._pause),
+                    )
+                    timer.daemon = True
+                    self._flush_timer = timer
+                    timer.start()
         except BaseException as e:  # noqa: BLE001 - the text source's own error
             self.record(e)  # iter() or next() raised: the caller gets this object
         finally:
+            self._cancel_flush()
             # Closed here: a generator cannot be closed from another thread
             # while it is running.
+            # Only a native generator: another iterable stays the caller's.
             if inspect.isgenerator(iterator):
                 try:
                     iterator.close()
                 except Exception:
                     logger.debug("Closing the text stream failed", exc_info=True)
 
+    def _cancel_flush(self) -> None:
+        """A new item, the end of the text or of the stream: no flush for the last pause."""
+        with self._flush_lock:
+            self._pause += 1
+            timer, self._flush_timer = self._flush_timer, None
+        if timer is not None:
+            timer.cancel()
+
+    def _flush_after_pause(self, ws: WebSocketSession, pause: int) -> None:
+        """The timer thread."""
+        with self._write_lock:
+            with self._flush_lock:
+                if pause != self._pause or self._ended or self._auto_flush is None:
+                    return
+                self._auto_flush.flushed()  # once per pause
+            self._write_now(ws, _FLUSH_MESSAGE)
+
     def _write(self, ws: WebSocketSession, data: bytes) -> bool:
+        with self._write_lock:
+            # Checked again once it is this write's turn: the stream may have
+            # ended while an automatic flush held the lock.
+            if self._ended:
+                return False
+            return self._write_now(ws, data)
+
+    def _write_now(self, ws: WebSocketSession, data: bytes) -> bool:
         try:
             ws.send_bytes(data)
         except LocalProtocolError:
@@ -707,6 +877,216 @@ class SyncTTSSession:
             self.record(self._own(_connection_lost(e)))
             return False
         return True
+
+
+class StopRequest:
+    """``close()`` of a stream, passed to the session it runs.
+
+    Set from any thread or task. A session made after the request ends at
+    once; one made before is stopped by the request.
+    """
+
+    def __init__(self) -> None:
+        self.requested = False
+        self._session: Optional[Union[SyncTTSSession, AsyncTTSSession]] = None
+
+    def attach(self, session: Union[SyncTTSSession, AsyncTTSSession]) -> None:
+        self._session = session
+        if self.requested:  # read after the write above: never both missed
+            session.stop()
+
+    def detach(self) -> None:
+        """The session is over: a stream kept afterwards keeps nothing of it."""
+        self._session = None
+
+    def request(self) -> None:
+        self.requested = True
+        session = self._session  # read after the write above
+        if session is not None:
+            session.stop()
+
+
+class TTSAudioStream(Generator[bytes, None, None]):
+    """The audio of a realtime TTS session (sync), as returned by ``stream_websocket``.
+
+    A generator, with one addition: ``close()`` can be called from any thread.
+    """
+
+    def __init__(self, run: Callable[[StopRequest], Generator[bytes, None, None]]):
+        self._stop = StopRequest()
+        # The generator must not reference this object: it is closed, and the
+        # connection with it, as soon as the stream is garbage collected.
+        self._audio = run(self._stop)
+        # Held while a read runs, so close() from another thread never runs
+        # the generator at the same time. Reentrant: a hook on the reading
+        # thread that closes and reads again gets the end, not a deadlock.
+        self._lock = threading.RLock()
+
+    def _read(self, step: Callable[[], bytes]) -> bytes:
+        if not self._lock.acquire(blocking=False):
+            if not self._stop.requested:
+                # Another thread is reading: refuse, as for any generator.
+                raise ValueError("generator already executing")
+            self._lock.acquire()  # close() is ending the session: wait for it
+        try:
+            if self._stop.requested:
+                self._close_audio()
+                raise StopIteration
+            chunk = step()
+        except Exception:
+            if not self._stop.requested:
+                raise
+            chunk = None  # stopped by the caller: whatever ended it is no error
+        finally:
+            self._lock.release()
+        if self._stop.requested:
+            # close() came while this read ran and left the session to this
+            # thread: close it here, and hand out nothing more.
+            self.close()
+            raise StopIteration
+        assert chunk is not None
+        return chunk
+
+    def __next__(self) -> bytes:
+        return self._read(lambda: next(self._audio))
+
+    def send(self, value: None) -> bytes:
+        return self._read(lambda: self._audio.send(value))
+
+    def throw(self, *args: Any) -> bytes:  # type: ignore[override]
+        if not self._lock.acquire(blocking=False):
+            raise ValueError("generator already executing")
+        try:
+            return self._audio.throw(*args)
+        finally:
+            self._lock.release()
+            if self._stop.requested:
+                # close() came while this ran and left the session to this
+                # thread (as for a read): close it, whatever throw() did.
+                self.close()
+
+    def _close_audio(self) -> None:
+        # ValueError: close() from inside a read on the same thread (a hook);
+        # that read sees the request at its next check.
+        with contextlib.suppress(ValueError):
+            self._audio.close()
+
+    def close(self) -> None:
+        """Stop the session and close the connection. Safe to call more than once,
+        and from any thread.
+
+        Called while another thread is waiting for audio, it returns at once;
+        that loop stops waiting within a quarter second (or once a handshake in
+        progress finishes), ends without an error and closes the connection
+        itself. Audio that arrives after the call is not handed out.
+        """
+        self._stop.request()
+        if not self._lock.acquire(blocking=False):
+            return  # a read is running: it sees the request and closes
+        try:
+            self._close_audio()
+        finally:
+            self._lock.release()
+
+
+class AsyncTTSAudioStream(AsyncGenerator[bytes, None]):
+    """The audio of a realtime TTS session (async), as returned by ``stream_websocket``.
+
+    An async generator, with one addition: ``aclose()`` can be awaited from
+    another task, also while a read is waiting.
+    """
+
+    def __init__(self, run: Callable[[StopRequest], AsyncGenerator[bytes, None]]):
+        self._stop = StopRequest()
+        self._audio = run(self._stop)
+        self._reading = False
+        # Made on first use, in the running loop: set when a read ends, and
+        # when the session's generator has been closed.
+        self._read_done: Optional[asyncio.Event] = None
+        self._closed: Optional[asyncio.Event] = None
+        self._closing = False
+
+    def _closed_event(self) -> asyncio.Event:
+        if self._closed is None:
+            self._closed = asyncio.Event()
+        return self._closed
+
+    def _enter(self, method: str) -> asyncio.Event:
+        """Mark a call into the session's generator; aclose() waits for it."""
+        if self._reading:
+            # Another task is in it: refuse, as for any async generator.
+            raise RuntimeError(f"{method}(): asynchronous generator is already running")
+        self._reading = True
+        if self._read_done is None:
+            self._read_done = asyncio.Event()
+        self._read_done.clear()
+        return self._read_done
+
+    def _leave(self, done: asyncio.Event) -> None:
+        self._reading = False
+        done.set()
+
+    async def _read(self, step: Callable[[], Any]) -> bytes:
+        if self._stop.requested:
+            await self.aclose()  # waits for a read still ending, then closes
+            raise StopAsyncIteration
+        done = self._enter("anext")
+        try:
+            chunk = await step()
+        except Exception:
+            if not self._stop.requested:
+                raise
+            chunk = None  # stopped by the caller: whatever ended it is no error
+        finally:
+            self._leave(done)
+        if self._stop.requested:
+            # aclose() came while this read waited: close here, hand out
+            # nothing more.
+            await self._close_audio()
+            raise StopAsyncIteration
+        assert chunk is not None
+        return chunk
+
+    def __anext__(self) -> Any:
+        return self._read(self._audio.__anext__)
+
+    def asend(self, value: None) -> Any:
+        return self._read(lambda: self._audio.asend(value))
+
+    async def athrow(self, *args: Any) -> Any:  # type: ignore[override]
+        done = self._enter("athrow")
+        try:
+            return await self._audio.athrow(*args)
+        finally:
+            self._leave(done)
+
+    async def _close_audio(self) -> None:
+        """Close the session's generator once; later callers wait for that close."""
+        closed = self._closed_event()
+        if self._closing:
+            await closed.wait()
+            return
+        self._closing = True
+        try:
+            await self._audio.aclose()
+        finally:
+            closed.set()
+
+    async def aclose(self) -> None:
+        """Stop the session and close the connection. Safe to call more than once.
+
+        Awaited from another task while a read is waiting, it ends that read
+        without an error. It returns once the session has stopped and its
+        connection has closed, or, when the server is not reading, after the
+        same bounded wait (about 1.5 s) as leaving the loop: the close then
+        finishes in the background.
+        """
+        self._stop.request()
+        # A waiting read wakes, ends without an error and closes; this call
+        # then finds the close done, or waits for it.
+        while self._reading and self._read_done is not None:
+            await self._read_done.wait()
+        await self._close_audio()
 
 
 @contextlib.contextmanager

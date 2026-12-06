@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: flyshell
-Version: 1.7.7
+Version: 1.7.11
 Summary: A modular, zero-dependency command-line environment in Python.
 License-Expression: MIT
 Requires-Python: >=3.10

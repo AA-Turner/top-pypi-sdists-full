@@ -19,7 +19,7 @@ from bitfab.constants import DEFAULT_SERVICE_URL
 from bitfab.http import HttpClient
 from bitfab.processor_payload import finalize_span_payload, finalize_trace_payload
 from bitfab.serialize import to_json_safe, to_json_safe_report
-from bitfab.span_origin import make_span_origin
+from bitfab.span_origin import claim_replay_root, make_span_origin
 from bitfab.timestamp import now_iso_timestamp
 from bitfab.trace_payload import RAW_TRACE_KEY
 
@@ -232,6 +232,7 @@ class BitfabClaudeAgentHandler:
 
         if self._active_context is not None:
             self._trace_id = self._active_context["trace_id"]
+            claim_replay_root(self._active_context["span_id"], "claude-agent-sdk")
         else:
             self._trace_id = str(uuid.uuid4())
 

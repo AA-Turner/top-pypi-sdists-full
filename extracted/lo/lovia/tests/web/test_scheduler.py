@@ -614,7 +614,7 @@ async def test_scheduler_advances_past_unavailable_agent() -> None:
 def _embedded_app(agent, *, scheduler_poll: float):
     from fastapi import FastAPI
 
-    from lovia.web import RouterDeps, build_api_router
+    from lovia.web.api import RouterDeps, build_api_router
 
     deps = RouterDeps(
         agents={agent.name: agent},
@@ -673,10 +673,11 @@ def test_scheduler_lifespan_fires_end_to_end(embedded: bool) -> None:
 # --------------------------------------------------------------------------- #
 
 
-def test_info_advertises_scheduling() -> None:
-    app = _app(_agent([text("hi")]), ChatStore.in_memory())
-    info = TestClient(app).get("/api/info").json()
-    assert info["features"]["scheduling"] is True
+def test_scheduling_has_no_feature_flag() -> None:
+    # Every server has schedules: /api/info has nothing to say about them.
+    c = TestClient(_app(_agent([text("hi")]), ChatStore.in_memory()))
+    assert "scheduling" not in c.get("/api/info").json()["features"]
+    assert c.get("/api/schedules").json() == []
 
 
 def test_api_schedule_crud() -> None:
@@ -794,6 +795,62 @@ def test_api_a_schedule_continuing_a_chat_defaults_to_its_agent() -> None:
     asked = {**base, "session_id": "c1", "agent": "alpha"}
     assert c.post("/api/schedules", json=asked).json()["agent"] == "alpha"
     assert c.post("/api/schedules", json=base).json()["agent"] == "alpha"
+
+
+def test_api_a_schedule_may_not_continue_a_task_chat() -> None:
+    store = ChatStore.in_memory()
+    asyncio.run(store.upsert("p1", agent="bot", title="chat"))
+    asyncio.run(store.upsert("t1", agent="bot", title="task", parent_id="p1"))
+    c = TestClient(create_app(_agent([]), store=store, titles=False))
+    base = {"input": "x", "trigger_kind": "every", "trigger_expr": "60"}
+    res = c.post("/api/schedules", json={**base, "session_id": "t1"})
+    assert (res.status_code, res.json()["detail"]["code"]) == (
+        409,
+        "task_chat_read_only",
+    )
+    made = c.post("/api/schedules", json={**base, "session_id": "p1"}).json()
+    res = c.patch(f"/api/schedules/{made['id']}", json={"session_id": "t1"})
+    assert res.json()["detail"]["code"] == "task_chat_read_only"
+    assert c.get(f"/api/schedules/{made['id']}").json()["session_id"] == "p1"
+
+
+async def test_scheduler_fires_nothing_into_a_task_chat() -> None:
+    # One saved before task chats were read-only, or whose chat became one.
+    release, entered = asyncio.Event(), asyncio.Event()
+    block = _blocking_tool(release, entered)
+    store = ChatStore.in_memory()
+    agent = _agent([call("block", {}, call_id="c1"), text("done")], tools=[block])
+    app = _app(agent, store)
+    deps = app.state.deps
+    now = time.time()
+    await store.upsert("p1", agent="bot", title="chat")
+    await store.upsert("t1", agent="bot", title="task", parent_id="p1")
+    try:
+        ctrl = await deps.supervisor.start(
+            session_id="t1",
+            agent=agent,
+            input="go",
+            is_new=False,
+            title_message=None,
+            autostart=True,
+        )
+        await asyncio.wait_for(entered.wait(), 5.0)
+        await store.add_schedule(
+            _row(id="s", session_id="t1", next_fire=now - 1, now=now)
+        )
+        await Scheduler(deps).run_due()
+        assert not ctrl.mailbox.drain()  # not into its live run
+        release.set()
+        await _drain_runs(deps)
+        after = await store.get_schedule("s")
+        assert after is not None and after.next_fire > now
+        await Scheduler(deps).run_due()  # nor as a run of its own, once idle
+        (last,) = await store.list_runs(source="schedule:s")
+        assert last.status == "failed" and "task" in (last.error or "")
+        assert [r.source for r in await store.list_runs(session_id="t1")] == ["user"]
+    finally:
+        release.set()
+        await _drain_runs(deps)
 
 
 # --------------------------------------------------------------------------- #

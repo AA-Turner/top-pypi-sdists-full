@@ -62,7 +62,9 @@ class PayOrderResponse200:
             will charge, if the order were paid now (P6c-025): the card payment step says it beside "Renew automatically".
             `amount_minor` is the GROSS renewal (the plan's per-period price, no first-period discount, plus tax at the
             buyer's stored profile), in integer minor units. Present only on an UNPAID order with one recurring hosting plan
-            date and currency; `null` otherwise (no plan, a renewal order, or lines that renew apart).
+            date and currency; `null` otherwise (no plan, a renewal order, or lines that renew apart). Computed on one order
+            (`GET /v1/orders/{orderId}` and the checkout responses); always `null` in the `GET /v1/orders` list, which pages
+            many orders.
         customer_action (PayOrderResponse200CustomerAction | Unset): Present only when the attempt needs the customer to
             finish it in a browser (PayPal approval, a crypto invoice, a 3-D Secure step). Short-lived and never stored —
             request it again rather than keeping it.

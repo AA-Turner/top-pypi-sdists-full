@@ -8,12 +8,17 @@ from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.email_marketing_campaign_page import EmailMarketingCampaignPage
 from ...models.error import Error
+from ...models.list_email_marketing_campaigns_archived import ListEmailMarketingCampaignsArchived
+from ...models.list_email_marketing_campaigns_sort import ListEmailMarketingCampaignsSort
 from ...types import UNSET, Response, Unset
 
 
 def _get_kwargs(
     *,
     org_id: UUID | Unset = UNSET,
+    q: str | Unset = UNSET,
+    sort: ListEmailMarketingCampaignsSort | Unset = ListEmailMarketingCampaignsSort.NEWEST,
+    archived: ListEmailMarketingCampaignsArchived | Unset = ListEmailMarketingCampaignsArchived.FALSE,
     after: UUID | Unset = UNSET,
     limit: int | Unset = 50,
 ) -> dict[str, Any]:
@@ -24,6 +29,20 @@ def _get_kwargs(
     if not isinstance(org_id, Unset):
         json_org_id = str(org_id)
     params["org_id"] = json_org_id
+
+    params["q"] = q
+
+    json_sort: str | Unset = UNSET
+    if not isinstance(sort, Unset):
+        json_sort = sort.value
+
+    params["sort"] = json_sort
+
+    json_archived: str | Unset = UNSET
+    if not isinstance(archived, Unset):
+        json_archived = archived.value
+
+    params["archived"] = json_archived
 
     json_after: str | Unset = UNSET
     if not isinstance(after, Unset):
@@ -82,16 +101,25 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
+    q: str | Unset = UNSET,
+    sort: ListEmailMarketingCampaignsSort | Unset = ListEmailMarketingCampaignsSort.NEWEST,
+    archived: ListEmailMarketingCampaignsArchived | Unset = ListEmailMarketingCampaignsArchived.FALSE,
     after: UUID | Unset = UNSET,
     limit: int | Unset = 50,
 ) -> Response[EmailMarketingCampaignPage | Error]:
     """E-mail campaigns, newest first, one keyset page.
 
-     Gated on `email_marketing.view`.
+     Gated on `email_marketing.view`. Each row carries `sent`, `open_rate_bps` and `click_rate_bps` (two
+    grouped queries for the page). `q` narrows to names containing it.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        q (str | Unset):
+        sort (ListEmailMarketingCampaignsSort | Unset):  Default:
+            ListEmailMarketingCampaignsSort.NEWEST.
+        archived (ListEmailMarketingCampaignsArchived | Unset):  Default:
+            ListEmailMarketingCampaignsArchived.FALSE.
         after (UUID | Unset):
         limit (int | Unset):  Default: 50.
 
@@ -105,6 +133,9 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         org_id=org_id,
+        q=q,
+        sort=sort,
+        archived=archived,
         after=after,
         limit=limit,
     )
@@ -120,16 +151,25 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
+    q: str | Unset = UNSET,
+    sort: ListEmailMarketingCampaignsSort | Unset = ListEmailMarketingCampaignsSort.NEWEST,
+    archived: ListEmailMarketingCampaignsArchived | Unset = ListEmailMarketingCampaignsArchived.FALSE,
     after: UUID | Unset = UNSET,
     limit: int | Unset = 50,
 ) -> EmailMarketingCampaignPage | Error | None:
     """E-mail campaigns, newest first, one keyset page.
 
-     Gated on `email_marketing.view`.
+     Gated on `email_marketing.view`. Each row carries `sent`, `open_rate_bps` and `click_rate_bps` (two
+    grouped queries for the page). `q` narrows to names containing it.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        q (str | Unset):
+        sort (ListEmailMarketingCampaignsSort | Unset):  Default:
+            ListEmailMarketingCampaignsSort.NEWEST.
+        archived (ListEmailMarketingCampaignsArchived | Unset):  Default:
+            ListEmailMarketingCampaignsArchived.FALSE.
         after (UUID | Unset):
         limit (int | Unset):  Default: 50.
 
@@ -144,6 +184,9 @@ def sync(
     return sync_detailed(
         client=client,
         org_id=org_id,
+        q=q,
+        sort=sort,
+        archived=archived,
         after=after,
         limit=limit,
     ).parsed
@@ -153,16 +196,25 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
+    q: str | Unset = UNSET,
+    sort: ListEmailMarketingCampaignsSort | Unset = ListEmailMarketingCampaignsSort.NEWEST,
+    archived: ListEmailMarketingCampaignsArchived | Unset = ListEmailMarketingCampaignsArchived.FALSE,
     after: UUID | Unset = UNSET,
     limit: int | Unset = 50,
 ) -> Response[EmailMarketingCampaignPage | Error]:
     """E-mail campaigns, newest first, one keyset page.
 
-     Gated on `email_marketing.view`.
+     Gated on `email_marketing.view`. Each row carries `sent`, `open_rate_bps` and `click_rate_bps` (two
+    grouped queries for the page). `q` narrows to names containing it.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        q (str | Unset):
+        sort (ListEmailMarketingCampaignsSort | Unset):  Default:
+            ListEmailMarketingCampaignsSort.NEWEST.
+        archived (ListEmailMarketingCampaignsArchived | Unset):  Default:
+            ListEmailMarketingCampaignsArchived.FALSE.
         after (UUID | Unset):
         limit (int | Unset):  Default: 50.
 
@@ -176,6 +228,9 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         org_id=org_id,
+        q=q,
+        sort=sort,
+        archived=archived,
         after=after,
         limit=limit,
     )
@@ -189,16 +244,25 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
+    q: str | Unset = UNSET,
+    sort: ListEmailMarketingCampaignsSort | Unset = ListEmailMarketingCampaignsSort.NEWEST,
+    archived: ListEmailMarketingCampaignsArchived | Unset = ListEmailMarketingCampaignsArchived.FALSE,
     after: UUID | Unset = UNSET,
     limit: int | Unset = 50,
 ) -> EmailMarketingCampaignPage | Error | None:
     """E-mail campaigns, newest first, one keyset page.
 
-     Gated on `email_marketing.view`.
+     Gated on `email_marketing.view`. Each row carries `sent`, `open_rate_bps` and `click_rate_bps` (two
+    grouped queries for the page). `q` narrows to names containing it.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        q (str | Unset):
+        sort (ListEmailMarketingCampaignsSort | Unset):  Default:
+            ListEmailMarketingCampaignsSort.NEWEST.
+        archived (ListEmailMarketingCampaignsArchived | Unset):  Default:
+            ListEmailMarketingCampaignsArchived.FALSE.
         after (UUID | Unset):
         limit (int | Unset):  Default: 50.
 
@@ -214,6 +278,9 @@ async def asyncio(
         await asyncio_detailed(
             client=client,
             org_id=org_id,
+            q=q,
+            sort=sort,
+            archived=archived,
             after=after,
             limit=limit,
         )

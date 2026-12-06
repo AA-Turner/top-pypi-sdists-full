@@ -41,6 +41,7 @@ import logging
 logger = logging.getLogger("ncclient.transport.ssh")
 
 PORT_NETCONF_DEFAULT = 830
+RSA_SHA2_HOST_KEY_ALGORITHMS = ("rsa-sha2-512", "rsa-sha2-256")
 
 BUF_SIZE = 4096
 
@@ -75,6 +76,19 @@ def _colonify(fp):
     for idx in range(2, len(fp), 2):
         finga += ":" + fp[idx:idx+2]
     return finga
+
+
+def _preferred_host_key_algorithms(key_types):
+    preferred_keys = list(key_types)
+    if "ssh-rsa" not in preferred_keys:
+        return preferred_keys
+
+    insert_at = preferred_keys.index("ssh-rsa")
+    for algorithm in RSA_SHA2_HOST_KEY_ALGORITHMS:
+        if algorithm not in preferred_keys:
+            preferred_keys.insert(insert_at, algorithm)
+            insert_at += 1
+    return preferred_keys
 
 
 class SSHSession(Session):
@@ -165,7 +179,10 @@ class SSHSession(Session):
             bind_addr           = None,
             sock                = None,
             keepalive           = None,
-            environment         = None):
+            environment         = None,
+            banner_timeout      = None,
+            auth_timeout        = None,
+            auth_handler        = None):
 
         """Connect via SSH and initialize the NETCONF session. First attempts the publickey authentication method and then password authentication.
 
@@ -203,7 +220,13 @@ class SSHSession(Session):
 
         *keepalive* Turn on/off keepalive packets (default is off). If this is set, after interval seconds without sending any data over the connection, a "keepalive" packet will be sent (and ignored by the remote host). This can be useful to keep connections alive over a NAT.
 
-        *environment* a dictionary containing the name and respective values to set
+        *environment* a dictionary containing the name and respective values to set.
+
+        *auth_handler* is a handler function to use for interactive authentication (e.g. two-factor challenge).
+
+        *banner_timeout* is an optional timeout (in seconds) for reading the remote SSH protocol banner. When unset, paramiko's default is used. Raise this for slow devices that intermittently fail with "Error reading SSH protocol banner".
+
+        *auth_timeout* is an optional timeout (in seconds) for the SSH authentication phase. When unset, paramiko's default is used. Raise this for devices with slow authentication backends.
         """
         if not (host or sock_fd or sock):
             raise SSHError("Missing host, socket or socket fd")
@@ -285,6 +308,10 @@ class SSHSession(Session):
             sock.settimeout(timeout)
 
         self._transport = paramiko.Transport(sock)
+        if banner_timeout is not None:
+            self._transport.banner_timeout = banner_timeout
+        if auth_timeout is not None:
+            self._transport.auth_timeout = auth_timeout
         self._transport.set_log_channel(logger.name)
         if config.get("compression") == 'yes':
             self._transport.use_compression()
@@ -301,7 +328,9 @@ class SSHSession(Session):
             if not hostkey_obj:
                 # We've tried all known host key types and haven't found a suitable one to use - bail
                 raise SSHError("Couldn't find suitable paramiko key class for host key %s" % hostkey_b64)
-            self._transport._preferred_keys = [hostkey_obj.get_name()]
+            self._transport._preferred_keys = _preferred_host_key_algorithms(
+                [hostkey_obj.get_name()]
+            )
         elif self._host_keys:
             # Else set preferred host keys to those we possess for the host
             # (avoids situation where known_hosts contains a valid key for the host, but that key type is not selected during negotiation)
@@ -309,7 +338,9 @@ class SSHSession(Session):
             host_port = '[%s]:%s' % (host, port)
             known_host_keys_for_this_host.update(self._host_keys.lookup(host_port) or {})
             if known_host_keys_for_this_host:
-                self._transport._preferred_keys = list(known_host_keys_for_this_host)
+                self._transport._preferred_keys = _preferred_host_key_algorithms(
+                    known_host_keys_for_this_host
+                )
 
         # Connect
         try:
@@ -346,7 +377,7 @@ class SSHSession(Session):
         else:
             key_filenames = key_filename
 
-        self._auth(username, password, key_filenames, allow_agent, look_for_keys)
+        self._auth(username, password, key_filenames, allow_agent, look_for_keys, auth_handler)
 
         self._connected = True      # there was no error authenticating
         self._closing.clear()
@@ -392,7 +423,7 @@ class SSHSession(Session):
                        " SSH subsystem name.")
 
     def _auth(self, username, password, key_filenames, allow_agent,
-              look_for_keys):
+              look_for_keys, auth_handler):
         saved_exception = None
         encoded_password = None if password is None else password.encode('utf-8')
         
@@ -476,6 +507,14 @@ class SSHSession(Session):
                 self.logger.debug("Trying discovered key %s in %s",
                                   hexlify(key.get_fingerprint()), filename)
                 self._transport.auth_publickey(username, key)
+                return
+            except Exception as e:
+                saved_exception = e
+                self.logger.debug(e)
+
+        if auth_handler is not None:
+            try:
+                self._transport.auth_interactive(username, auth_handler)
                 return
             except Exception as e:
                 saved_exception = e

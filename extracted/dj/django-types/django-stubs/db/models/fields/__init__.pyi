@@ -3,42 +3,59 @@ import ipaddress
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import date, datetime, time, timedelta
-from typing import Any, Generic, Literal, TypeAlias, TypeVar, overload
+from typing import Any, ClassVar, Generic, Literal, TypeAlias, overload
 
 from django.core.checks import CheckMessage
 from django.core.exceptions import FieldDoesNotExist as FieldDoesNotExist
-from django.db.models import IntegerChoices, Model, TextChoices
+from django.core.validators import _ValidatorCallable
+from django.db.models import Choices, IntegerChoices, Model, TextChoices
 from django.db.models.expressions import Col, Combinable, Func
-from django.db.models.query_utils import RegisterLookupMixin
+from django.db.models.fields.reverse_related import ForeignObjectRel
+from django.db.models.query_utils import Q, RegisterLookupMixin
 from django.forms import Widget
-from typing_extensions import Self
+from django.utils.choices import _Choice, _ChoiceNamedGroup, _ChoicesCallable
+from django.utils.functional import _StrOrPromise, cached_property
+from typing_extensions import Self, TypeVar
 
 BLANK_CHOICE_DASH: list[tuple[str, str]] = ...
 
-_Choice: TypeAlias = tuple[Any, str]
-_ChoiceNamedGroup: TypeAlias = tuple[str, Iterable[_Choice]]
-_ChoicesMapping: TypeAlias = Mapping[Any, str | Mapping[Any, str]]
+_ChoicesMapping: TypeAlias = Mapping[Any, _StrOrPromise | Mapping[Any, _StrOrPromise]]
 _LiteralFieldChoices: TypeAlias = Iterable[_Choice | _ChoiceNamedGroup] | _ChoicesMapping
 _FieldChoices: TypeAlias = _LiteralFieldChoices | Callable[[], _LiteralFieldChoices]
 
-_ValidatorCallable: TypeAlias = Callable[..., None]
-_ErrorMessagesToOverride: TypeAlias = dict[str, Any]
+_CV = TypeVar("_CV")
+_CC = TypeVar("_CC", bound=Choices)
+# What a field's ``choices=`` argument accepts: the pair / named-group iterable,
+# a mapping, a Choices class, or a zero-argument callable returning any of those.
+_ChoicesFor: TypeAlias = (
+    Iterable[tuple[_CV, _StrOrPromise] | tuple[str, Iterable[tuple[_CV, _StrOrPromise]]]]
+    | Mapping[_CV, _StrOrPromise | Mapping[_CV, _StrOrPromise]]
+    | type[_CC]
+    | Callable[[], _LiteralFieldChoices]
+)
+
+_LimitChoicesTo: TypeAlias = Q | dict[str, Any]
+_LimitChoicesToCallable: TypeAlias = Callable[[], _LimitChoicesTo]
+_AllLimitChoicesTo: TypeAlias = _LimitChoicesTo | _LimitChoicesToCallable | _ChoicesCallable  # noqa: PYI047
+_ErrorMessagesMapping: TypeAlias = Mapping[str, _StrOrPromise]
+_ErrorMessagesDict: TypeAlias = dict[str, _StrOrPromise]
 
 # __set__ value type
 _ST = TypeVar("_ST")
 # __get__ return type
 _GT = TypeVar("_GT")
 
+class Empty: ...
 class NOT_PROVIDED: ...
 
 class Field(RegisterLookupMixin, Generic[_ST, _GT]):
     widget: Widget
-    help_text: str
+    help_text: _StrOrPromise
     db_table: str
     attname: str
     auto_created: bool
     primary_key: bool
-    remote_field: Field[_ST, _GT]
+    remote_field: ForeignObjectRel | None
     is_relation: bool
     hidden: bool
     related_model: Any | None = ...
@@ -46,10 +63,10 @@ class Field(RegisterLookupMixin, Generic[_ST, _GT]):
     one_to_one: bool | None = ...
     many_to_many: bool | None = ...
     many_to_one: bool | None = ...
-    max_length: int
+    max_length: int | None
     model: type[Model]
     name: str
-    verbose_name: str
+    verbose_name: _StrOrPromise
     description: str
     blank: bool = ...
     null: bool = ...
@@ -61,7 +78,7 @@ class Field(RegisterLookupMixin, Generic[_ST, _GT]):
     column: str
     default: Any
     db_default: Any
-    error_messages: _ErrorMessagesToOverride
+    default_error_messages: ClassVar[_ErrorMessagesDict]
     def __set__(self, instance: Any, value: _ST) -> None: ...
     # class access
     @overload
@@ -84,9 +101,7 @@ class Field(RegisterLookupMixin, Generic[_ST, _GT]):
     # TODO: plugin support
     def formfield(self, **kwargs: Any) -> Any: ...
     def save_form_data(self, instance: Model, data: Any) -> None: ...
-    def contribute_to_class(
-        self, cls: type[Model], name: str, private_only: bool = ...
-    ) -> None: ...
+    def contribute_to_class(self, cls: type[Model], name: str, private_only: bool = ...) -> None: ...
     def to_python(self, value: Any) -> Any: ...
     def clean(self, value: Any, model_instance: Model | None) -> Any: ...
     def get_choices(
@@ -99,26 +114,29 @@ class Field(RegisterLookupMixin, Generic[_ST, _GT]):
     def has_default(self) -> bool: ...
     def get_default(self) -> Any: ...
     def check(self, **kwargs: Any) -> list[CheckMessage]: ...
-    @property
+    @cached_property
+    def error_messages(self) -> _ErrorMessagesDict: ...
+    @cached_property
     def validators(self) -> list[_ValidatorCallable]: ...
     def validate(self, value: Any, model_instance: Model) -> None: ...
     def run_validators(self, value: Any) -> None: ...
-    def get_col(
-        self, alias: str, output_field: Field[Any, Any] | None = ...
-    ) -> Col: ...
+    def get_col(self, alias: str, output_field: Field[Any, Any] | None = ...) -> Col: ...
     @property
     def cached_col(self) -> Col: ...
     def value_from_object(self, obj: Model) -> _GT: ...
     def get_attname(self) -> str: ...
     def __init__(self, *args: Any, **kwargs: Any) -> None: ...
 
-_I = TypeVar("_I", bound=int | None)
+# Defaults for _I and _C work around enum choices inference in ty.
+# https://github.com/astral-sh/ty/issues/4551
+# Include None so bare subclasses still accept nullable defaults.
+_I = TypeVar("_I", bound=int | None, default=int | None)
 
-class IntegerField(Generic[_I], Field[_I | Combinable, _I]):
+class IntegerField(Field[_I | Combinable, _I], Generic[_I]):
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         primary_key: bool = ...,
@@ -135,18 +153,18 @@ class IntegerField(Generic[_I], Field[_I | Combinable, _I]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[tuple[_I, str] | tuple[str, Iterable[tuple[_I, str]]]] | type[IntegerChoices] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_I, IntegerChoices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> IntegerField[int]: ...
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         primary_key: bool = ...,
@@ -163,13 +181,13 @@ class IntegerField(Generic[_I], Field[_I | Combinable, _I]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[tuple[_I, str] | tuple[str, Iterable[tuple[_I, str]]]] | type[IntegerChoices] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_I, IntegerChoices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> IntegerField[int | None]: ...
 
 class PositiveIntegerRelDbTypeMixin:
@@ -179,7 +197,7 @@ class PositiveIntegerField(PositiveIntegerRelDbTypeMixin, IntegerField[_I]):
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         primary_key: bool = ...,
@@ -196,18 +214,18 @@ class PositiveIntegerField(PositiveIntegerRelDbTypeMixin, IntegerField[_I]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[tuple[_I, str] | tuple[str, Iterable[tuple[_I, str]]]] | type[IntegerChoices] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_I, IntegerChoices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> PositiveIntegerField[int]: ...
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         primary_key: bool = ...,
@@ -224,20 +242,20 @@ class PositiveIntegerField(PositiveIntegerRelDbTypeMixin, IntegerField[_I]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[tuple[_I, str] | tuple[str, Iterable[tuple[_I, str]]]] | type[IntegerChoices] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_I, IntegerChoices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> PositiveIntegerField[int | None]: ...
 
 class PositiveSmallIntegerField(PositiveIntegerRelDbTypeMixin, IntegerField[_I]):
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         primary_key: bool = ...,
@@ -254,18 +272,18 @@ class PositiveSmallIntegerField(PositiveIntegerRelDbTypeMixin, IntegerField[_I])
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[tuple[_I, str] | tuple[str, Iterable[tuple[_I, str]]]] | type[IntegerChoices] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_I, IntegerChoices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> PositiveSmallIntegerField[int]: ...
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         primary_key: bool = ...,
@@ -282,20 +300,20 @@ class PositiveSmallIntegerField(PositiveIntegerRelDbTypeMixin, IntegerField[_I])
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[tuple[_I, str] | tuple[str, Iterable[tuple[_I, str]]]]  | type[IntegerChoices]= ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_I, IntegerChoices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> PositiveSmallIntegerField[int | None]: ...
 
 class SmallIntegerField(IntegerField[_I]):
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         primary_key: bool = ...,
@@ -312,18 +330,18 @@ class SmallIntegerField(IntegerField[_I]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[tuple[_I, str] | tuple[str, Iterable[tuple[_I, str]]]]  | type[IntegerChoices]= ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_I, IntegerChoices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> SmallIntegerField[int]: ...
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         primary_key: bool = ...,
@@ -340,20 +358,20 @@ class SmallIntegerField(IntegerField[_I]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[tuple[_I, str] | tuple[str, Iterable[tuple[_I, str]]]]  | type[IntegerChoices]= ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_I, IntegerChoices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> SmallIntegerField[int | None]: ...
 
 class BigIntegerField(IntegerField[_I]):
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         primary_key: bool = ...,
@@ -370,18 +388,18 @@ class BigIntegerField(IntegerField[_I]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[tuple[_I, str] | tuple[str, Iterable[tuple[_I, str]]]] | type[IntegerChoices] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_I, IntegerChoices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> BigIntegerField[int]: ...
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         primary_key: bool = ...,
@@ -398,20 +416,20 @@ class BigIntegerField(IntegerField[_I]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[tuple[_I, str] | tuple[str, Iterable[tuple[_I, str]]]] | type[IntegerChoices] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_I, IntegerChoices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> BigIntegerField[int | None]: ...
 
 class PositiveBigIntegerField(IntegerField[_I]):
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         primary_key: bool = ...,
@@ -428,18 +446,18 @@ class PositiveBigIntegerField(IntegerField[_I]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[tuple[_I, str] | tuple[str, Iterable[tuple[_I, str]]]] | type[IntegerChoices] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_I, IntegerChoices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> PositiveBigIntegerField[int]: ...
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         primary_key: bool = ...,
@@ -456,22 +474,22 @@ class PositiveBigIntegerField(IntegerField[_I]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[tuple[_I, str] | tuple[str, Iterable[tuple[_I, str]]]] | type[IntegerChoices] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_I, IntegerChoices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> PositiveBigIntegerField[int | None]: ...
 
 _F = TypeVar("_F", bound=float | None)
 
-class FloatField(Generic[_F], Field[_F | Combinable, _F]):
+class FloatField(Field[_F | Combinable, _F], Generic[_F]):
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         primary_key: bool = ...,
@@ -488,18 +506,18 @@ class FloatField(Generic[_F], Field[_F | Combinable, _F]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[tuple[_F, str] | tuple[str, Iterable[tuple[_F, str]]]] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_F, Choices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> FloatField[float]: ...
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         primary_key: bool = ...,
@@ -516,25 +534,25 @@ class FloatField(Generic[_F], Field[_F | Combinable, _F]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[tuple[_F, str] | tuple[str, Iterable[tuple[_F, str]]]] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_F, Choices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> FloatField[float | None]: ...
 
 _DEC = TypeVar("_DEC", bound=decimal.Decimal | None)
 
-class DecimalField(Generic[_DEC], Field[_DEC | Combinable, _DEC]):
+class DecimalField(Field[_DEC | Combinable, _DEC], Generic[_DEC]):
     # attributes
     max_digits: int = ...
     decimal_places: int = ...
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         max_digits: int = ...,
@@ -553,20 +571,18 @@ class DecimalField(Generic[_DEC], Field[_DEC | Combinable, _DEC]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[
-            tuple[_DEC, str] | tuple[str, Iterable[tuple[_DEC, str]]]
-        ] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_DEC, Choices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> DecimalField[decimal.Decimal]: ...
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         max_digits: int = ...,
@@ -585,15 +601,13 @@ class DecimalField(Generic[_DEC], Field[_DEC | Combinable, _DEC]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[
-            tuple[_DEC, str] | tuple[str, Iterable[tuple[_DEC, str]]]
-        ] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_DEC, Choices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> DecimalField[decimal.Decimal | None]: ...
 
 class AutoFieldMeta(type): ...
@@ -602,7 +616,7 @@ class AutoFieldMixin: ...
 class AutoField(AutoFieldMixin, IntegerField[int], metaclass=AutoFieldMeta):
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         name: str | None = ...,
         max_digits: int = ...,
         decimal_places: int = ...,
@@ -620,21 +634,19 @@ class AutoField(AutoFieldMixin, IntegerField[int], metaclass=AutoFieldMeta):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[
-            tuple[int, str] | tuple[str, Iterable[tuple[int, str]]]
-        ] | type[IntegerChoices] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[int, IntegerChoices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> Self: ...
 
 class BigAutoField(AutoFieldMixin, BigIntegerField[int]):
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         name: str | None = ...,
         max_digits: int = ...,
         decimal_places: int = ...,
@@ -652,21 +664,19 @@ class BigAutoField(AutoFieldMixin, BigIntegerField[int]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[
-            tuple[int, str] | tuple[str, Iterable[tuple[int, str]]]
-        ] | type[IntegerChoices] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[int, IntegerChoices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> Self: ...
 
 class SmallAutoField(AutoFieldMixin, SmallIntegerField[int]):
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         name: str | None = ...,
         max_digits: int = ...,
         decimal_places: int = ...,
@@ -684,24 +694,22 @@ class SmallAutoField(AutoFieldMixin, SmallIntegerField[int]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[
-            tuple[int, str] | tuple[str, Iterable[tuple[int, str]]]
-        ] | type[IntegerChoices] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[int, IntegerChoices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> Self: ...
 
-_C = TypeVar("_C", bound=str | None)
+_C = TypeVar("_C", bound=str | None, default=str | None)
 
-class CharField(Generic[_C], Field[_C | Combinable, _C]):
+class CharField(Field[_C | Combinable, _C], Generic[_C]):
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         primary_key: bool = ...,
@@ -719,19 +727,18 @@ class CharField(Generic[_C], Field[_C | Combinable, _C]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[tuple[_C, str] | tuple[str, Iterable[tuple[_C, str]]]]
-        | type[TextChoices] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_C, TextChoices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> CharField[str]: ...
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         primary_key: bool = ...,
@@ -749,21 +756,22 @@ class CharField(Generic[_C], Field[_C | Combinable, _C]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[tuple[_C, str] | tuple[str, Iterable[tuple[_C, str]]]]
-        | type[TextChoices] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_C, TextChoices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> CharField[str | None]: ...
+
+class CommaSeparatedIntegerField(CharField[_C]): ...
 
 class SlugField(CharField[_C]):
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         primary_key: bool = ...,
@@ -781,19 +789,19 @@ class SlugField(CharField[_C]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[tuple[_C, str] | tuple[str, Iterable[tuple[_C, str]]]] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_C, TextChoices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
         allow_unicode: bool = ...,
     ) -> SlugField[str]: ...
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         primary_key: bool = ...,
@@ -811,13 +819,13 @@ class SlugField(CharField[_C]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[tuple[_C, str] | tuple[str, Iterable[tuple[_C, str]]]] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_C, TextChoices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
         allow_unicode: bool = ...,
     ) -> SlugField[str | None]: ...
 
@@ -825,7 +833,7 @@ class EmailField(CharField[_C]):
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         primary_key: bool = ...,
@@ -843,18 +851,18 @@ class EmailField(CharField[_C]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[tuple[_C, str] | tuple[str, Iterable[tuple[_C, str]]]] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_C, TextChoices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> EmailField[str]: ...
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         primary_key: bool = ...,
@@ -872,20 +880,20 @@ class EmailField(CharField[_C]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[tuple[_C, str] | tuple[str, Iterable[tuple[_C, str]]]] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_C, TextChoices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> EmailField[str | None]: ...
 
 class URLField(CharField[_C]):
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         primary_key: bool = ...,
@@ -903,18 +911,18 @@ class URLField(CharField[_C]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[tuple[_C, str] | tuple[str, Iterable[tuple[_C, str]]]] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_C, TextChoices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> URLField[str]: ...
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         primary_key: bool = ...,
@@ -932,20 +940,20 @@ class URLField(CharField[_C]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[tuple[_C, str] | tuple[str, Iterable[tuple[_C, str]]]] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_C, TextChoices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> URLField[str | None]: ...
 
-class TextField(Generic[_C], Field[_C | Combinable, _C]):
+class TextField(Field[_C | Combinable, _C], Generic[_C]):
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         primary_key: bool = ...,
@@ -963,18 +971,18 @@ class TextField(Generic[_C], Field[_C | Combinable, _C]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[tuple[_C, str] | tuple[str, Iterable[tuple[_C, str]]]] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_C, TextChoices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> TextField[str]: ...
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         primary_key: bool = ...,
@@ -992,22 +1000,22 @@ class TextField(Generic[_C], Field[_C | Combinable, _C]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[tuple[_C, str] | tuple[str, Iterable[tuple[_C, str]]]] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_C, TextChoices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> TextField[str | None]: ...
 
 _B = TypeVar("_B", bound=bool | None)
 
-class BooleanField(Generic[_B], Field[_B | Combinable, _B]):
+class BooleanField(Field[_B | Combinable, _B], Generic[_B]):
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         primary_key: bool = ...,
@@ -1025,18 +1033,18 @@ class BooleanField(Generic[_B], Field[_B | Combinable, _B]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[tuple[_B, str] | tuple[str, Iterable[tuple[_B, str]]]] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_B, Choices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> BooleanField[bool]: ...
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         primary_key: bool = ...,
@@ -1054,20 +1062,22 @@ class BooleanField(Generic[_B], Field[_B | Combinable, _B]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[tuple[_B, str] | tuple[str, Iterable[tuple[_B, str]]]] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_B, Choices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> BooleanField[bool | None]: ...
 
-class IPAddressField(Generic[_C], Field[_C | Combinable, _C]):
+NullBooleanField: TypeAlias = BooleanField[bool | None]
+
+class IPAddressField(Field[_C | Combinable, _C], Generic[_C]):
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         primary_key: bool = ...,
@@ -1084,18 +1094,18 @@ class IPAddressField(Generic[_C], Field[_C | Combinable, _C]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[tuple[_C, str] | tuple[str, Iterable[tuple[_C, str]]]] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_C, TextChoices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> IPAddressField[str]: ...
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         primary_key: bool = ...,
@@ -1112,23 +1122,23 @@ class IPAddressField(Generic[_C], Field[_C | Combinable, _C]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[tuple[_C, str] | tuple[str, Iterable[tuple[_C, str]]]] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_C, TextChoices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> IPAddressField[str | None]: ...
 
 class GenericIPAddressField(
-    Generic[_C],
     Field[_C | ipaddress.IPv4Address | ipaddress.IPv6Address | Combinable, _C],
+    Generic[_C],
 ):
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         protocol: str = ...,
@@ -1147,18 +1157,18 @@ class GenericIPAddressField(
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[tuple[_C, str] | tuple[str, Iterable[tuple[_C, str]]]] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_C, TextChoices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> GenericIPAddressField[str]: ...
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         protocol: str = ...,
@@ -1177,13 +1187,13 @@ class GenericIPAddressField(
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[tuple[_C, str] | tuple[str, Iterable[tuple[_C, str]]]] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_C, TextChoices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> GenericIPAddressField[str | None]: ...
 
 _DD = TypeVar("_DD", bound=date | None)
@@ -1197,7 +1207,7 @@ class DateField(DateTimeCheckMixin, Field[_DD | Combinable, _DD]):
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         auto_now: bool = ...,
@@ -1216,20 +1226,18 @@ class DateField(DateTimeCheckMixin, Field[_DD | Combinable, _DD]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[
-            tuple[_DD, str] | tuple[str, Iterable[tuple[_DD, str]]]
-        ] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_DD, Choices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> DateField[date]: ...
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         auto_now: bool = ...,
@@ -1248,27 +1256,25 @@ class DateField(DateTimeCheckMixin, Field[_DD | Combinable, _DD]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[
-            tuple[_DD, str] | tuple[str, Iterable[tuple[_DD, str]]]
-        ] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_DD, Choices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> DateField[date | None]: ...
 
 _TM = TypeVar("_TM", bound=time | None)
 
-class TimeField(Generic[_TM], DateTimeCheckMixin, Field[_TM | Combinable, _TM]):
+class TimeField(DateTimeCheckMixin, Field[_TM | Combinable, _TM], Generic[_TM]):
     # attributes
     auto_now: bool = ...
     auto_now_add: bool = ...
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         auto_now: bool = ...,
@@ -1287,20 +1293,18 @@ class TimeField(Generic[_TM], DateTimeCheckMixin, Field[_TM | Combinable, _TM]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[
-            tuple[_TM, str] | tuple[str, Iterable[tuple[_TM, str]]]
-        ] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_TM, Choices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> TimeField[time]: ...
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         auto_now: bool = ...,
@@ -1319,15 +1323,13 @@ class TimeField(Generic[_TM], DateTimeCheckMixin, Field[_TM | Combinable, _TM]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[
-            tuple[_TM, str] | tuple[str, Iterable[tuple[_TM, str]]]
-        ] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_TM, Choices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> TimeField[time | None]: ...
 
 _DT = TypeVar("_DT", bound=datetime | None)
@@ -1339,7 +1341,7 @@ class DateTimeField(DateField[_DT]):
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         auto_now: bool = ...,
@@ -1358,20 +1360,18 @@ class DateTimeField(DateField[_DT]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[
-            tuple[_DT, str] | tuple[str, Iterable[tuple[_DT, str]]]
-        ] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_DT, Choices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> DateTimeField[datetime]: ...
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         auto_now: bool = ...,
@@ -1390,24 +1390,22 @@ class DateTimeField(DateField[_DT]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[
-            tuple[_DT, str] | tuple[str, Iterable[tuple[_DT, str]]]
-        ] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_DT, Choices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> DateTimeField[datetime | None]: ...
 
 _U = TypeVar("_U", bound=uuid.UUID | None)
 
-class UUIDField(Generic[_U], Field[str | _U, _U]):
+class UUIDField(Field[str | _U, _U], Generic[_U]):
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         primary_key: bool = ...,
@@ -1424,18 +1422,18 @@ class UUIDField(Generic[_U], Field[str | _U, _U]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[tuple[_U, str] | tuple[str, Iterable[tuple[_U, str]]]] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_U, Choices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> UUIDField[uuid.UUID]: ...
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         primary_key: bool = ...,
@@ -1452,16 +1450,16 @@ class UUIDField(Generic[_U], Field[str | _U, _U]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[tuple[_U, str] | tuple[str, Iterable[tuple[_U, str]]]] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_U, Choices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> UUIDField[uuid.UUID | None]: ...
 
-class FilePathField(Generic[_C], Field[_C, _C]):
+class FilePathField(Field[_C, _C], Generic[_C]):
     path: str | Callable[..., str] = ...
     match: str | None = ...
     recursive: bool = ...
@@ -1470,7 +1468,7 @@ class FilePathField(Generic[_C], Field[_C, _C]):
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         path: str | Callable[..., str] = ...,
@@ -1492,18 +1490,18 @@ class FilePathField(Generic[_C], Field[_C, _C]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[tuple[_C, str] | tuple[str, Iterable[tuple[_C, str]]]] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_C, TextChoices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> FilePathField[str]: ...
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         path: str | Callable[..., str] = ...,
@@ -1525,22 +1523,22 @@ class FilePathField(Generic[_C], Field[_C, _C]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[tuple[_C, str] | tuple[str, Iterable[tuple[_C, str]]]] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_C, TextChoices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> FilePathField[str | None]: ...
 
 _BIN = TypeVar("_BIN", bound=bytes | None)
 
-class BinaryField(Generic[_BIN], Field[_BIN | bytearray | memoryview, _BIN]):
+class BinaryField(Field[_BIN | bytearray | memoryview, _BIN], Generic[_BIN]):
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         primary_key: bool = ...,
@@ -1557,20 +1555,18 @@ class BinaryField(Generic[_BIN], Field[_BIN | bytearray | memoryview, _BIN]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[
-            tuple[_BIN, str] | tuple[str, Iterable[tuple[_BIN, str]]]
-        ] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_BIN, Choices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> BinaryField[bytes]: ...
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         primary_key: bool = ...,
@@ -1587,24 +1583,22 @@ class BinaryField(Generic[_BIN], Field[_BIN | bytearray | memoryview, _BIN]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[
-            tuple[_BIN, str] | tuple[str, Iterable[tuple[_BIN, str]]]
-        ] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_BIN, Choices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> BinaryField[bytes | None]: ...
 
 _TD = TypeVar("_TD", bound=timedelta | None)
 
-class DurationField(Generic[_TD], Field[_TD, _TD]):
+class DurationField(Field[_TD, _TD], Generic[_TD]):
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         primary_key: bool = ...,
@@ -1621,20 +1615,18 @@ class DurationField(Generic[_TD], Field[_TD, _TD]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[
-            tuple[_TD, str] | tuple[str, Iterable[tuple[_TD, str]]]
-        ] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_TD, Choices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> DurationField[timedelta]: ...
     @overload
     def __new__(
         cls,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         primary_key: bool = ...,
@@ -1651,13 +1643,11 @@ class DurationField(Generic[_TD], Field[_TD, _TD]):
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[
-            tuple[_TD, str] | tuple[str, Iterable[tuple[_TD, str]]]
-        ] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[_TD, Choices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_comment: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> DurationField[timedelta | None]: ...

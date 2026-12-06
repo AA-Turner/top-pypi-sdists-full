@@ -15,6 +15,8 @@ from ...types import UNSET, Response, Unset
 def _get_kwargs(
     *,
     provider: ConnectionProvider | Unset = UNSET,
+    limit: int | Unset = 500,
+    offset: int | Unset = 0,
     state: RegistrarDomainState | Unset = UNSET,
 ) -> dict[str, Any]:
 
@@ -25,6 +27,10 @@ def _get_kwargs(
         json_provider = provider.value
 
     params["provider"] = json_provider
+
+    params["limit"] = limit
+
+    params["offset"] = offset
 
     json_state: str | Unset = UNSET
     if not isinstance(state, Unset):
@@ -92,6 +98,8 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     provider: ConnectionProvider | Unset = UNSET,
+    limit: int | Unset = 500,
+    offset: int | Unset = 0,
     state: RegistrarDomainState | Unset = UNSET,
 ) -> Response[Error | RegistrarDomainList]:
     """The domains in the organization's linked registrar accounts.
@@ -126,6 +134,12 @@ def sync_detailed(
     domains") is exactly the wrong one. Requires `sites.view` — seeing which domains you hold is not
     managing a credential.
 
+    Every domain is listed: a page holds up to `limit` rows and `offset` pages through the rest, so a
+    client fetches until it has `total` rows (REGXFER r3, owner 2026-12-04). Each row carries
+    `available_actions` (derived from the registrar adapter) and `transfer_savings` (a published renewal
+    price where the registrar publishes one, never an invented figure); `free_transfer` is the live free
+    transfer-in offer as it stands for the caller's own organization.
+
     Args:
         provider (ConnectionProvider | Unset): A third-party account a customer can connect. Every
             value is the customer's OWN account at that provider: the account, its capacity and its
@@ -162,6 +176,8 @@ def sync_detailed(
             form from `/v1/connections/providers` rather than assuming a single token field.
 
             This enum types the `{provider}` path segment of every operation on this surface.
+        limit (int | Unset):  Default: 500.
+        offset (int | Unset):  Default: 0.
         state (RegistrarDomainState | Unset): **Our** verdict about a linked domain — deliberately
             not the registrar's status, which is carried separately and unmapped.
 
@@ -184,6 +200,8 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         provider=provider,
+        limit=limit,
+        offset=offset,
         state=state,
     )
 
@@ -198,6 +216,8 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     provider: ConnectionProvider | Unset = UNSET,
+    limit: int | Unset = 500,
+    offset: int | Unset = 0,
     state: RegistrarDomainState | Unset = UNSET,
 ) -> Error | RegistrarDomainList | None:
     """The domains in the organization's linked registrar accounts.
@@ -232,6 +252,12 @@ def sync(
     domains") is exactly the wrong one. Requires `sites.view` — seeing which domains you hold is not
     managing a credential.
 
+    Every domain is listed: a page holds up to `limit` rows and `offset` pages through the rest, so a
+    client fetches until it has `total` rows (REGXFER r3, owner 2026-12-04). Each row carries
+    `available_actions` (derived from the registrar adapter) and `transfer_savings` (a published renewal
+    price where the registrar publishes one, never an invented figure); `free_transfer` is the live free
+    transfer-in offer as it stands for the caller's own organization.
+
     Args:
         provider (ConnectionProvider | Unset): A third-party account a customer can connect. Every
             value is the customer's OWN account at that provider: the account, its capacity and its
@@ -268,6 +294,8 @@ def sync(
             form from `/v1/connections/providers` rather than assuming a single token field.
 
             This enum types the `{provider}` path segment of every operation on this surface.
+        limit (int | Unset):  Default: 500.
+        offset (int | Unset):  Default: 0.
         state (RegistrarDomainState | Unset): **Our** verdict about a linked domain — deliberately
             not the registrar's status, which is carried separately and unmapped.
 
@@ -291,6 +319,8 @@ def sync(
     return sync_detailed(
         client=client,
         provider=provider,
+        limit=limit,
+        offset=offset,
         state=state,
     ).parsed
 
@@ -299,6 +329,8 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     provider: ConnectionProvider | Unset = UNSET,
+    limit: int | Unset = 500,
+    offset: int | Unset = 0,
     state: RegistrarDomainState | Unset = UNSET,
 ) -> Response[Error | RegistrarDomainList]:
     """The domains in the organization's linked registrar accounts.
@@ -333,6 +365,12 @@ async def asyncio_detailed(
     domains") is exactly the wrong one. Requires `sites.view` — seeing which domains you hold is not
     managing a credential.
 
+    Every domain is listed: a page holds up to `limit` rows and `offset` pages through the rest, so a
+    client fetches until it has `total` rows (REGXFER r3, owner 2026-12-04). Each row carries
+    `available_actions` (derived from the registrar adapter) and `transfer_savings` (a published renewal
+    price where the registrar publishes one, never an invented figure); `free_transfer` is the live free
+    transfer-in offer as it stands for the caller's own organization.
+
     Args:
         provider (ConnectionProvider | Unset): A third-party account a customer can connect. Every
             value is the customer's OWN account at that provider: the account, its capacity and its
@@ -369,6 +407,8 @@ async def asyncio_detailed(
             form from `/v1/connections/providers` rather than assuming a single token field.
 
             This enum types the `{provider}` path segment of every operation on this surface.
+        limit (int | Unset):  Default: 500.
+        offset (int | Unset):  Default: 0.
         state (RegistrarDomainState | Unset): **Our** verdict about a linked domain — deliberately
             not the registrar's status, which is carried separately and unmapped.
 
@@ -391,6 +431,8 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         provider=provider,
+        limit=limit,
+        offset=offset,
         state=state,
     )
 
@@ -403,6 +445,8 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     provider: ConnectionProvider | Unset = UNSET,
+    limit: int | Unset = 500,
+    offset: int | Unset = 0,
     state: RegistrarDomainState | Unset = UNSET,
 ) -> Error | RegistrarDomainList | None:
     """The domains in the organization's linked registrar accounts.
@@ -437,6 +481,12 @@ async def asyncio(
     domains") is exactly the wrong one. Requires `sites.view` — seeing which domains you hold is not
     managing a credential.
 
+    Every domain is listed: a page holds up to `limit` rows and `offset` pages through the rest, so a
+    client fetches until it has `total` rows (REGXFER r3, owner 2026-12-04). Each row carries
+    `available_actions` (derived from the registrar adapter) and `transfer_savings` (a published renewal
+    price where the registrar publishes one, never an invented figure); `free_transfer` is the live free
+    transfer-in offer as it stands for the caller's own organization.
+
     Args:
         provider (ConnectionProvider | Unset): A third-party account a customer can connect. Every
             value is the customer's OWN account at that provider: the account, its capacity and its
@@ -473,6 +523,8 @@ async def asyncio(
             form from `/v1/connections/providers` rather than assuming a single token field.
 
             This enum types the `{provider}` path segment of every operation on this surface.
+        limit (int | Unset):  Default: 500.
+        offset (int | Unset):  Default: 0.
         state (RegistrarDomainState | Unset): **Our** verdict about a linked domain — deliberately
             not the registrar's status, which is carried separately and unmapped.
 
@@ -497,6 +549,8 @@ async def asyncio(
         await asyncio_detailed(
             client=client,
             provider=provider,
+            limit=limit,
+            offset=offset,
             state=state,
         )
     ).parsed

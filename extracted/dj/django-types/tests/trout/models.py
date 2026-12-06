@@ -40,7 +40,7 @@ from django.views.decorators.http import (
     require_GET,
     require_POST,
 )
-from psycopg2.extras import execute_values
+from psycopg2.extras import execute_values  # type: ignore[import-untyped] # ty: ignore[unresolved-import]
 
 from django.db.models.fields.generated import GeneratedField
 
@@ -278,7 +278,7 @@ class Comment(models.Model):
     )
     nullable_generated_field = GeneratedField(
         expression=models.F("integer_nullable") + 1,
-        output_field=models.IntegerField(null=True),
+        output_field=models.IntegerField(),
         db_persist=True,
         null=True,
     )
@@ -324,7 +324,7 @@ def main() -> None:
 
     post = Post()
 
-    print(post.id)  # type: ignore [attr-defined]
+    print(post.id)  # type: ignore [attr-defined]  # ty: ignore[unresolved-attribute]
 
     comment = Comment()
     comment.auth_token = User()
@@ -629,7 +629,7 @@ def main() -> None:
     if not comment.hstore and not isinstance(comment.hstore, dict):
         print()  # type: ignore [unreachable]
 
-    process_non_nullable(comment.array)
+    process_non_nullable(comment.array)  # ty: ignore [invalid-argument-type]
     if isinstance(comment.array_nullable, type(None)):
         print(comment.array_nullable)
     if comment.array_nullable is not None:
@@ -877,7 +877,7 @@ def namedtuplefetchall(cursor: CursorWrapper) -> List[Tuple[Any, ...]]:
     "Return all rows from a cursor as a namedtuple"
     desc = cursor.description
     assert desc is not None
-    nt_result = namedtuple("Result", [col[0] for col in desc])  # type: ignore [misc]
+    nt_result = namedtuple("Result", [col[0] for col in desc])  # type: ignore [misc]  # ty: ignore[mismatched-type-name]
     return [nt_result(*row) for row in cursor.fetchall()]
 
 
@@ -948,3 +948,11 @@ class IndexModel(models.Model):
                 name="author_not_null_idx",
             ),
         ]
+
+# Regression: save/asave stubs were missing *, causing false positives on **kwargs overrides
+class SaveOverrideModel(models.Model):
+    def save(self, **kwargs): # type: ignore[no-untyped-def]
+        super().save(**kwargs)
+
+    async def asave(self, **kwargs): # type: ignore[no-untyped-def]
+        await super().asave(**kwargs)

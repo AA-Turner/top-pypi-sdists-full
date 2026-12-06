@@ -22,6 +22,7 @@ from ..exceptions import LoviaError, ProviderError
 from ..messages import Usage
 from ..parts import ContentPart, ImagePart, TextPart, coerce_parts
 from ..plugins import TodoItem
+from ..plugins.subagents import leg_started
 from ..transcript import (
     AssistantTextEntry,
     ReasoningEntry,
@@ -29,6 +30,7 @@ from ..transcript import (
     TranscriptEntry,
 )
 from .errors import RunErrorCode, run_error_code
+from .schemas import RunErrorOut
 from .stop_check import without_stop_check
 
 # ---- chat stream payloads (POST /api/chat/stream, /api/chat/reconnect) ----
@@ -131,6 +133,8 @@ class ToolResultData(_ToolResultRequired, total=False):
     # With an error only: a call rejected before it started had no
     # ``tool_call`` frame, so this one carries all a client needs to show it.
     arguments: str
+    # The spawn id of the subagent task whose leg the call started.
+    task: str
 
 
 class TodoData(TypedDict):
@@ -158,6 +162,7 @@ class ContextCompactedData(TypedDict):
     tokens_before: int | None
     tokens_after: int | None
     detail: list[str]
+    position: int | None
 
 
 class _ErrorRequired(TypedDict):
@@ -312,11 +317,28 @@ class RunStartedData(TypedDict):
     source: str
 
 
+class RunErrorData(TypedDict):
+    # ``schemas.RunErrorOut``, as a frame carries it.
+    message: str
+    code: str
+
+
+def run_error_data(
+    message: str | None, code: str | None, status: str
+) -> RunErrorData | None:
+    """A finished run's error for its ``run_finished`` frame: what its record
+    will read as (:meth:`RunErrorOut.recorded`)."""
+    error = RunErrorOut.recorded(message, code, status)
+    if error is None:
+        return None
+    return RunErrorData(message=error.message, code=error.code)
+
+
 class RunFinishedData(TypedDict):
     session_id: str
     run_id: str
     status: str
-    error: str | None
+    error: RunErrorData | None
     source: str
 
 
@@ -605,6 +627,8 @@ def event_to_sse(ev: events.Event | LegFrame) -> dict[str, str] | None:
         )
         if ev.is_error:
             payload["arguments"] = ev.call.arguments
+        elif leg := leg_started(result):
+            payload["task"] = leg["spawn"]
         # Image parts ride as byte-free stubs; the client fetches the pixels
         # from the tool-images route (0-based over the result's image parts).
         parts = None if ev.is_error else coerce_parts(result)

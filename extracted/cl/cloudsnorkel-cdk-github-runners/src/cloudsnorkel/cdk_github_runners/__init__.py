@@ -66,8 +66,7 @@ If you use and love this project, please consider contributing.
    * When possible, describe the use-case behind feature requests.
 2. 🛠️ [Pull requests](https://github.com/CloudSnorkel/cdk-github-runners/pulls) are welcome.
 
-   * Run `npm run build` before submitting to make sure all tests pass.
-   * Allow edits from maintainers so small adjustments can be made easily.
+   * See [CONTRIBUTING.md](https://github.com/CloudSnorkel/cdk-github-runners/blob/main/CONTRIBUTING.md) for how to build and test, and what we look for.
 3. 💵 Consider [sponsoring](https://github.com/sponsors/CloudSnorkel) the project to show your support and optionally get your name listed below.
 
 ## Sponsors

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use crate::build::view::{AgentViews, DecidedBy, Row, Selected};
 use crate::compiler::agent_copy::is_native_route;
 use crate::compiler::native_agent_manifest::read_native_agent_manifest;
-use crate::config::EffectiveProjectConfig;
+use crate::config::{ConfigFile, EffectiveProjectConfig};
 use crate::content::ContentRoots;
 use crate::diagnostic::Diagnostic;
 use crate::error::MarsError;
@@ -43,6 +43,8 @@ struct ListedAgent<'a> {
     entry: &'a AgentEntry,
     /// The configured default as a launch would route it with no harness probe and no network.
     default: Selected,
+    /// The agent's list of models in `show`'s row shape, assessed with no harness probe.
+    models: Vec<Row>,
 }
 
 /// `show --json`: the list entry plus the launch-profile fields only `show` reports.
@@ -59,6 +61,9 @@ struct AgentDetail<'a> {
     selected: Selected,
     /// The agent's list of models with the config's `[agents.<name>]` applied, in order.
     models: Vec<Row>,
+    /// Effective `cross-family` categories (profile with `[agents.<name>]` overlays applied).
+    #[serde(rename = "cross-family")]
+    cross_family: Vec<String>,
     skills: Vec<String>,
     skills_structured: &'a SkillsSpec,
     approval: &'a str,
@@ -106,6 +111,23 @@ pub struct AgentsArgs {
     #[arg(long = "exclude-harness", value_parser = super::build::parse_harness, action = clap::ArgAction::Append, global = true)]
     pub excluded_harnesses: Vec<HarnessId>,
 
+    /// Spawning session's model ID, used when an agent sets `cross-family`.
+    #[arg(long, value_name = "MODEL", global = true)]
+    pub spawner_model: Option<String>,
+
+    /// Print each agent's model list as the `[agents.NAME]` lines to paste into a config file:
+    /// `project` (`mars.toml`, the default), `user` (`config.toml`, read by every project) or
+    /// `local` (`mars.local.toml`).
+    #[arg(
+        long,
+        value_name = "FILE",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "project",
+        global = true
+    )]
+    pub as_config: Option<ConfigFile>,
+
     #[command(subcommand)]
     pub command: Option<AgentsCommand>,
 }
@@ -136,6 +158,20 @@ pub enum AgentsCommand {
 
 /// Run `mars agents`.
 pub fn run(args: &AgentsArgs, ctx: &super::MarsContext, json: bool) -> Result<i32, MarsError> {
+    if args.as_config.is_some() {
+        let refused = if json {
+            Some("--as-config prints TOML; leave out --json")
+        } else if matches!(args.command, Some(AgentsCommand::Set { .. })) {
+            Some("--as-config prints a line for `list` or `show`; `set` writes one")
+        } else {
+            None
+        };
+        if let Some(message) = refused {
+            return Err(MarsError::InvalidRequest {
+                message: message.to_string(),
+            });
+        }
+    }
     match &args.command {
         Some(AgentsCommand::List) => run_list(args, ctx, json),
         Some(AgentsCommand::Show { name }) => run_show(name, ctx, json, args),
@@ -255,20 +291,48 @@ fn run_list(args: &AgentsArgs, ctx: &super::MarsContext, json: bool) -> Result<i
 
     // Cached data only: a cold catalog leaves an alias with no model ID instead of fetching.
     let cached = crate::models::resolve_models_refresh_control(false, true)?;
-    let mut views = AgentViews::new(ctx, &config, &args.excluded_harnesses, cached, false)?;
+    let mut views = AgentViews::new(
+        ctx,
+        &config,
+        &args.excluded_harnesses,
+        args.spawner_model.as_deref(),
+        cached,
+        false,
+    )?;
+    if let Some(file) = args.as_config {
+        output::print_diagnostics(&warnings, false);
+        let blocks = agents
+            .iter()
+            .map(|agent| {
+                super::agent_models::as_config(
+                    &mut views,
+                    &ctx.layout,
+                    &config,
+                    file,
+                    &agent.entry.name,
+                    &agent.profile,
+                    &agent.entry.source_path,
+                )
+            })
+            .collect::<Result<Vec<_>, MarsError>>()?;
+        print!("{}", blocks.join("\n"));
+        return Ok(0);
+    }
     let listed = agents
         .iter()
         .map(|agent| {
             let list = views.list(&agent.entry.name, &agent.profile);
-            let default = views.selected(
+            let (default, models) = views.assess(
                 &agent.entry.name,
                 &agent.profile,
                 &list,
                 &agent.entry.source_path,
+                false,
             )?;
             Ok(ListedAgent {
                 entry: &agent.entry,
                 default,
+                models,
             })
         })
         .collect::<Result<Vec<_>, MarsError>>()?;
@@ -323,14 +387,32 @@ fn run_show(
         ctx,
         &config,
         &args.excluded_harnesses,
+        args.spawner_model.as_deref(),
         crate::models::ModelsRefreshControl::background(),
         true,
     )?;
+    if let Some(file) = args.as_config {
+        output::print_diagnostics(&warnings, false);
+        print!(
+            "{}",
+            super::agent_models::as_config(
+                &mut views,
+                &ctx.layout,
+                &config,
+                file,
+                &entry.name,
+                &profile,
+                &entry.source_path,
+            )?
+        );
+        return Ok(0);
+    }
     let list = views.list(&entry.name, &profile);
     let model = list
         .default_entry()
         .map_or("", |entry| entry.token.as_str());
-    let (selected, models) = views.show(&entry.name, &profile, &list, &entry.source_path)?;
+    let (selected, models) =
+        views.assess(&entry.name, &profile, &list, &entry.source_path, true)?;
     // What a launch runs with: the profile with the config's `[agents.NAME]` applied. With no
     // route there is no launch to read, so each field falls back to the overlay, then the profile.
     let overlay = config.agents.get(&entry.name);
@@ -374,6 +456,8 @@ fn run_show(
         effort.unwrap_or("").to_owned(),
     );
 
+    let cross_family = crate::build::policy::effective_cross_family(&profile, overlay).to_vec();
+
     if json {
         output::print_json(&AgentDetail {
             entry: &entry,
@@ -382,6 +466,7 @@ fn run_show(
             model,
             selected,
             models,
+            cross_family,
             skills: profile.skills.all(),
             skills_structured: &profile.skills,
             approval: &approval,
@@ -404,6 +489,9 @@ fn run_show(
         println!("fanout:      {}", entry.fanout);
         println!("harness:     {harness}");
         println!("model:       {model}");
+        if !cross_family.is_empty() {
+            println!("cross-family: {}", cross_family.join(", "));
+        }
         print_selected(&selected);
         print_rows(&models);
         println!("approval:    {approval}");
@@ -447,7 +535,11 @@ fn print_selected(selected: &Selected) {
     }
     println!("{line}");
     if let Some(from) = &selected.fell_back_from {
-        println!("             the default `{from}` did not route; this backup replaces it");
+        if selected.fell_back_reason.as_deref() == Some("cross_family_lab") {
+            println!("             replaces default `{from}` (same lab as the spawner's model)");
+        } else {
+            println!("             the default `{from}` did not route; this backup replaces it");
+        }
     }
     if let Some(error) = &selected.error {
         println!("             {error}");
@@ -537,7 +629,7 @@ fn run_set(
         .expect("one name");
     refuse_unknown_models(ctx, &config, models)?;
     let overlay = file.agents().entry(agent.clone()).or_default();
-    super::agent_models::set_models(overlay, models);
+    let drops = super::agent_models::set_models(overlay, models);
     // A line with no `...` replaces the list below whole, so a `model` beside it applies to nothing.
     let inert_model = overlay
         .models
@@ -552,9 +644,16 @@ fn run_set(
             "agent": agent,
             "models": models,
             "removed_model": inert_model,
+            "kept_drops": drops,
         }));
     } else {
         println!("Set the models of `{agent}` to {}", models.join(", "));
+        if !drops.is_empty() {
+            println!(
+                "Kept the line's `drop` of {}: the new line keeps `...`, so the drop still applies",
+                drops.join(", ")
+            );
+        }
         if let Some(model) = inert_model {
             println!(
                 "Removed `model = \"{model}\"` from [agents.{agent}]: the new list replaces the list below, so `model` no longer applied"

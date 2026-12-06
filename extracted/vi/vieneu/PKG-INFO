@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: vieneu
-Version: 3.8.6
+Version: 3.8.7
 Summary: Advanced on-device Vietnamese TTS with instant voice cloning
 Author-email: Phạm Nguyễn Ngọc Bảo <pnnbao@gmail.com>
 License:                                  Apache License
@@ -226,6 +226,7 @@ Classifier: Operating System :: OS Independent
 Requires-Python: >=3.10
 Description-Content-Type: text/markdown
 License-File: LICENSE
+License-File: NOTICE
 Requires-Dist: sea-g2p>=0.9.1
 Requires-Dist: onnxruntime>=1.20.0
 Requires-Dist: numpy

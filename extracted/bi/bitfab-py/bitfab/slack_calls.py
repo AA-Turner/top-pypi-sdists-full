@@ -7,6 +7,7 @@ import http.client
 import json
 import sys
 import threading
+import time
 from email.parser import BytesParser
 from email.policy import HTTP
 from typing import Any
@@ -15,19 +16,25 @@ from urllib.parse import parse_qsl, urlsplit
 import requests
 from requests.structures import CaseInsensitiveDict
 
-from bitfab import service_calls
+from bitfab import service_calls, whole_objects
 from bitfab.client_patching import PatchingFinder
 from bitfab.sandbox import current_session, fail_replay_item
 from bitfab.slack_sandbox import (
+    DEFAULT_API_URL,
+    FROM_TRACE_MODES,
+    MAX_RATE_LIMIT_RETRIES,
+    MAX_RATE_LIMIT_WAIT_SECONDS,
     READ_REAL_WRITE_FAKE,
-    RECORDED,
     SLACK_INTEGRATION,
     SLACK_SANDBOX_NAME,
     SLACK_SPAN_PREFIX,
     WEBHOOK_METHOD,
     SlackCallAccess,
     SlackCallRefusedError,
+    read_whole,
     reading_slack,
+    touched_objects,
+    urllib_transport,
 )
 
 SYNC_CLIENT_MODULE = "slack_sdk.web.base_client"
@@ -95,10 +102,10 @@ def _download_passes(host: str | None, path: str, http_method: str) -> bool:
     if not _is_file_download(host, path, http_method):
         return False
     sandbox = _slack_sandbox()
-    if sandbox is not None and sandbox.mode == RECORDED:
+    if sandbox is not None and sandbox.mode in FROM_TRACE_MODES:
         refused = SlackCallRefusedError(
             f"A download of {host}{path} was held back during replay: the Slack "
-            f"sandbox runs in {RECORDED} mode, and the original trace recorded "
+            f"sandbox runs in {sandbox.mode} mode, and the original trace recorded "
             "no file contents to answer it with. Replay with "
             f'sandboxes={{"slack": "{READ_REAL_WRITE_FAKE}"}} to download '
             "the real file."
@@ -167,6 +174,56 @@ def _without_secrets(value: Any) -> Any:
     return kept
 
 
+def whole_read_transport(
+    url: str, token: str, params: dict[str, Any]
+) -> tuple[int, float | None, Any]:
+    return urllib_transport(url, token, params)
+
+
+def _whole_reader(token: str, api_url: str | None) -> Any:
+    base = api_url or DEFAULT_API_URL
+    base = base if base.endswith("/") else f"{base}/"
+
+    def read(method: str, params: dict[str, Any]) -> dict[str, Any]:
+        attempt = 0
+        while True:
+            status, retry_after, body = whole_read_transport(
+                f"{base}{method}", token, params
+            )
+            if status == 429 and attempt < MAX_RATE_LIMIT_RETRIES:
+                attempt += 1
+                time.sleep(min(retry_after or 1.0, MAX_RATE_LIMIT_WAIT_SECONDS))
+                continue
+            if isinstance(body, dict):
+                return body
+            return {"ok": False, "error": f"http_{status}"}
+
+    return read
+
+
+def _capture_whole(
+    method: str, params: dict[str, Any], access: SlackCallAccess, answer: Any
+) -> None:
+    token = access.token or params.get("token")
+    if not isinstance(token, str) or not token:
+        return
+    if not service_calls.records_part(
+        SLACK_INTEGRATION, service_calls.WHOLE_OBJECTS, False
+    ):
+        return
+    read = _whole_reader(token, access.api_url)
+    for kind, object_id in touched_objects(method, params, answer):
+        whole_objects.capture(
+            SLACK_INTEGRATION,
+            SLACK_SPAN_PREFIX,
+            kind,
+            object_id,
+            lambda kind=kind, object_id=object_id: _without_secrets(
+                read_whole(kind, object_id, read, time.time())
+            ),
+        )
+
+
 def record_slack_call(
     method: str,
     params: dict[str, Any],
@@ -192,6 +249,9 @@ def record_slack_call(
             request=access,
         )
     )
+    if answered:
+        with contextlib.suppress(Exception):
+            _capture_whole(method, params, access, answered[-1])
     return answered[-1] if answered else result
 
 

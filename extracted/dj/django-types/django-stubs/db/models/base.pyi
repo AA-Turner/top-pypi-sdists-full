@@ -1,15 +1,17 @@
 from collections.abc import Callable, Collection, Iterable
-from typing import Any, ClassVar
+from typing import Any, ClassVar, TypeVar, overload
 
 from django.core.checks.messages import CheckMessage
-from django.core.exceptions import (
-    MultipleObjectsReturned as BaseMultipleObjectsReturned,
-)
+from django.core.exceptions import MultipleObjectsReturned as BaseMultipleObjectsReturned
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
-from django.db.models.manager import BaseManager
+from django.db.models.manager import Manager
 from django.db.models.options import Options
 from django.db.models.query import QuerySet
 from typing_extensions import Self
+
+class Deferred: ...
+
+DEFERRED: Deferred
 
 class ModelStateFieldsCacheDescriptor: ...
 
@@ -18,14 +20,26 @@ class ModelState:
     adding: bool = ...
     fields_cache: ModelStateFieldsCacheDescriptor = ...
 
-class ModelBase(type): ...
+_M = TypeVar("_M", bound=Model)
+
+class _DefaultManager:
+    # Declared on the metaclass and without __set__, so a model's own `objects`
+    # (any manager type) shadows it with no override conflict; instance access
+    # stays an error, as Django's ManagerDescriptor raises there.
+    @overload
+    def __get__(self, instance: type[_M], owner: type[ModelBase]) -> Manager[_M]: ...
+    # mypy binds a metaclass descriptor as (None, cls).
+    @overload
+    def __get__(self, instance: None, owner: type[_M]) -> Manager[_M]: ...
+
+class ModelBase(type):
+    objects: ClassVar[_DefaultManager]
 
 class Model(metaclass=ModelBase):
     DoesNotExist: ClassVar[type[ObjectDoesNotExist]]
     MultipleObjectsReturned: ClassVar[type[BaseMultipleObjectsReturned]]
     _meta: ClassVar[Options[Self]]
-    _default_manager: ClassVar[BaseManager[Self]]
-    objects: ClassVar[BaseManager[Self]]
+    _default_manager: ClassVar[Manager[Self]]
 
     pk: Any = ...
     _state: ModelState
@@ -33,15 +47,9 @@ class Model(metaclass=ModelBase):
     @classmethod
     def add_to_class(cls, name: str, value: Any) -> Any: ...
     @classmethod
-    def from_db(
-        cls, db: str | None, field_names: Collection[str], values: Collection[Any]
-    ) -> Self: ...
-    def delete(
-        self, using: Any = ..., keep_parents: bool = ...
-    ) -> tuple[int, dict[str, int]]: ...
-    async def adelete(
-        self, using: Any = ..., keep_parents: bool = ...
-    ) -> tuple[int, dict[str, int]]: ...
+    def from_db(cls, db: str | None, field_names: Collection[str], values: Collection[Any]) -> Self: ...
+    def delete(self, using: Any = ..., keep_parents: bool = ...) -> tuple[int, dict[str, int]]: ...
+    async def adelete(self, using: Any = ..., keep_parents: bool = ...) -> tuple[int, dict[str, int]]: ...
     def full_clean(
         self,
         exclude: Collection[str] | None = ...,
@@ -59,6 +67,7 @@ class Model(metaclass=ModelBase):
     ) -> ValidationError: ...
     def save(
         self,
+        *,
         force_insert: bool = ...,
         force_update: bool = ...,
         using: str | None = ...,
@@ -66,6 +75,7 @@ class Model(metaclass=ModelBase):
     ) -> None: ...
     async def asave(
         self,
+        *,
         force_insert: bool = ...,
         force_update: bool = ...,
         using: str | None = ...,
@@ -82,13 +92,13 @@ class Model(metaclass=ModelBase):
     def refresh_from_db(
         self,
         using: str | None = ...,
-        fields: list[str] | None = ...,
+        fields: Iterable[str] | None = ...,
         from_queryset: QuerySet[Self] | None = ...,
     ) -> None: ...
     async def arefresh_from_db(
         self,
         using: str | None = ...,
-        fields: list[str] | None = ...,
+        fields: Iterable[str] | None = ...,
         from_queryset: QuerySet[Self] | None = ...,
     ) -> None: ...
     def get_deferred_fields(self) -> set[str]: ...

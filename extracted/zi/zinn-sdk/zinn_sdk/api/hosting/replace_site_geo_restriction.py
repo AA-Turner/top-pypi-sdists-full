@@ -8,7 +8,7 @@ import httpx
 from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.error import Error
-from ...models.site_geo_restriction import SiteGeoRestriction
+from ...models.site_geo_restriction_apply import SiteGeoRestrictionApply
 from ...models.site_geo_restriction_update import SiteGeoRestrictionUpdate
 from ...types import Response
 
@@ -37,11 +37,11 @@ def _get_kwargs(
 
 def _parse_response(
     *, client: AuthenticatedClient | Client, response: httpx.Response
-) -> Error | SiteGeoRestriction | None:
-    if response.status_code == 200:
-        response_200 = SiteGeoRestriction.from_dict(response.json())
+) -> Error | SiteGeoRestrictionApply | None:
+    if response.status_code == 202:
+        response_202 = SiteGeoRestrictionApply.from_dict(response.json())
 
-        return response_200
+        return response_202
 
     if response.status_code == 401:
         response_401 = Error.from_dict(response.json())
@@ -76,7 +76,7 @@ def _parse_response(
 
 def _build_response(
     *, client: AuthenticatedClient | Client, response: httpx.Response
-) -> Response[Error | SiteGeoRestriction]:
+) -> Response[Error | SiteGeoRestrictionApply]:
     return Response(
         status_code=HTTPStatus(response.status_code),
         content=response.content,
@@ -90,17 +90,22 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: SiteGeoRestrictionUpdate,
-) -> Response[Error | SiteGeoRestriction]:
+) -> Response[Error | SiteGeoRestrictionApply]:
     """Restrict this site to chosen countries, or refuse named ones.
 
      **Convergent, and `mode` plus `countries` must be sent together.** The same list means "only these
     may enter" under `allow` and "only these are refused" under `block`, so a partial update that
     changed one field would invert who can reach the site without naming a country.
 
-    **The rule is pushed to every layer that can carry it** — the CDN edge where the provider supports
-    it, and the origin. A provider that cannot express the requested direction is reported in
-    `edge.detail` and the rule is never quietly narrowed to fit it. When *no* layer can carry it the
-    call is refused with `422` rather than storing an intent nothing enforces.
+    **The save is applied by a job and answers `202` at once** (§2.9: the edge write, the origin write
+    and the read-back take seconds, and an answer lost on the way back read as a failed save). Poll
+    `getSiteGeoRestriction` until `apply.status` is `applied` or `failed`. The job pushes the rule to
+    every layer that can carry it — the CDN edge where the provider supports it, and the origin. A
+    provider that cannot express the requested direction is reported in `edge.detail` and the rule is
+    never quietly narrowed to fit it. When *no* layer can carry it the job reports `apply.status:
+    failed` with the reason and the rule already in force is kept, rather than storing an intent nothing
+    enforces. A request that is wrong in itself (an empty allow-list, a code that is not a country) is
+    still refused with `422`.
 
     **`exempt_search_engines` defaults to `true`, and you usually want it.** A single-country allow-list
     otherwise blocks Googlebot, which crawls from US addresses, and removes the site from search. It is
@@ -110,7 +115,9 @@ def sync_detailed(
 
     **This is a customer-visible, revenue-affecting switch** — a wrong country refuses every real
     visitor to a live site. Clients must confirm before sending, and every call is audit-logged with the
-    acting principal. Requires **both** `hosting.cdn.manage` and `sites.panel_access`.
+    acting principal. Requires `sites.panel_access` only (the same authority as the protection card's
+    country control it replaced, so a per-site Editor keeps it); the CDN-edge half of the save runs
+    under the platform's own authority, not the caller's `hosting.cdn.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -123,7 +130,7 @@ def sync_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Error | SiteGeoRestriction]
+        Response[Error | SiteGeoRestrictionApply]
     """
 
     kwargs = _get_kwargs(
@@ -143,17 +150,22 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     body: SiteGeoRestrictionUpdate,
-) -> Error | SiteGeoRestriction | None:
+) -> Error | SiteGeoRestrictionApply | None:
     """Restrict this site to chosen countries, or refuse named ones.
 
      **Convergent, and `mode` plus `countries` must be sent together.** The same list means "only these
     may enter" under `allow` and "only these are refused" under `block`, so a partial update that
     changed one field would invert who can reach the site without naming a country.
 
-    **The rule is pushed to every layer that can carry it** — the CDN edge where the provider supports
-    it, and the origin. A provider that cannot express the requested direction is reported in
-    `edge.detail` and the rule is never quietly narrowed to fit it. When *no* layer can carry it the
-    call is refused with `422` rather than storing an intent nothing enforces.
+    **The save is applied by a job and answers `202` at once** (§2.9: the edge write, the origin write
+    and the read-back take seconds, and an answer lost on the way back read as a failed save). Poll
+    `getSiteGeoRestriction` until `apply.status` is `applied` or `failed`. The job pushes the rule to
+    every layer that can carry it — the CDN edge where the provider supports it, and the origin. A
+    provider that cannot express the requested direction is reported in `edge.detail` and the rule is
+    never quietly narrowed to fit it. When *no* layer can carry it the job reports `apply.status:
+    failed` with the reason and the rule already in force is kept, rather than storing an intent nothing
+    enforces. A request that is wrong in itself (an empty allow-list, a code that is not a country) is
+    still refused with `422`.
 
     **`exempt_search_engines` defaults to `true`, and you usually want it.** A single-country allow-list
     otherwise blocks Googlebot, which crawls from US addresses, and removes the site from search. It is
@@ -163,7 +175,9 @@ def sync(
 
     **This is a customer-visible, revenue-affecting switch** — a wrong country refuses every real
     visitor to a live site. Clients must confirm before sending, and every call is audit-logged with the
-    acting principal. Requires **both** `hosting.cdn.manage` and `sites.panel_access`.
+    acting principal. Requires `sites.panel_access` only (the same authority as the protection card's
+    country control it replaced, so a per-site Editor keeps it); the CDN-edge half of the save runs
+    under the platform's own authority, not the caller's `hosting.cdn.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -176,7 +190,7 @@ def sync(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Error | SiteGeoRestriction
+        Error | SiteGeoRestrictionApply
     """
 
     return sync_detailed(
@@ -191,17 +205,22 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: SiteGeoRestrictionUpdate,
-) -> Response[Error | SiteGeoRestriction]:
+) -> Response[Error | SiteGeoRestrictionApply]:
     """Restrict this site to chosen countries, or refuse named ones.
 
      **Convergent, and `mode` plus `countries` must be sent together.** The same list means "only these
     may enter" under `allow` and "only these are refused" under `block`, so a partial update that
     changed one field would invert who can reach the site without naming a country.
 
-    **The rule is pushed to every layer that can carry it** — the CDN edge where the provider supports
-    it, and the origin. A provider that cannot express the requested direction is reported in
-    `edge.detail` and the rule is never quietly narrowed to fit it. When *no* layer can carry it the
-    call is refused with `422` rather than storing an intent nothing enforces.
+    **The save is applied by a job and answers `202` at once** (§2.9: the edge write, the origin write
+    and the read-back take seconds, and an answer lost on the way back read as a failed save). Poll
+    `getSiteGeoRestriction` until `apply.status` is `applied` or `failed`. The job pushes the rule to
+    every layer that can carry it — the CDN edge where the provider supports it, and the origin. A
+    provider that cannot express the requested direction is reported in `edge.detail` and the rule is
+    never quietly narrowed to fit it. When *no* layer can carry it the job reports `apply.status:
+    failed` with the reason and the rule already in force is kept, rather than storing an intent nothing
+    enforces. A request that is wrong in itself (an empty allow-list, a code that is not a country) is
+    still refused with `422`.
 
     **`exempt_search_engines` defaults to `true`, and you usually want it.** A single-country allow-list
     otherwise blocks Googlebot, which crawls from US addresses, and removes the site from search. It is
@@ -211,7 +230,9 @@ async def asyncio_detailed(
 
     **This is a customer-visible, revenue-affecting switch** — a wrong country refuses every real
     visitor to a live site. Clients must confirm before sending, and every call is audit-logged with the
-    acting principal. Requires **both** `hosting.cdn.manage` and `sites.panel_access`.
+    acting principal. Requires `sites.panel_access` only (the same authority as the protection card's
+    country control it replaced, so a per-site Editor keeps it); the CDN-edge half of the save runs
+    under the platform's own authority, not the caller's `hosting.cdn.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -224,7 +245,7 @@ async def asyncio_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Error | SiteGeoRestriction]
+        Response[Error | SiteGeoRestrictionApply]
     """
 
     kwargs = _get_kwargs(
@@ -242,17 +263,22 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     body: SiteGeoRestrictionUpdate,
-) -> Error | SiteGeoRestriction | None:
+) -> Error | SiteGeoRestrictionApply | None:
     """Restrict this site to chosen countries, or refuse named ones.
 
      **Convergent, and `mode` plus `countries` must be sent together.** The same list means "only these
     may enter" under `allow` and "only these are refused" under `block`, so a partial update that
     changed one field would invert who can reach the site without naming a country.
 
-    **The rule is pushed to every layer that can carry it** — the CDN edge where the provider supports
-    it, and the origin. A provider that cannot express the requested direction is reported in
-    `edge.detail` and the rule is never quietly narrowed to fit it. When *no* layer can carry it the
-    call is refused with `422` rather than storing an intent nothing enforces.
+    **The save is applied by a job and answers `202` at once** (§2.9: the edge write, the origin write
+    and the read-back take seconds, and an answer lost on the way back read as a failed save). Poll
+    `getSiteGeoRestriction` until `apply.status` is `applied` or `failed`. The job pushes the rule to
+    every layer that can carry it — the CDN edge where the provider supports it, and the origin. A
+    provider that cannot express the requested direction is reported in `edge.detail` and the rule is
+    never quietly narrowed to fit it. When *no* layer can carry it the job reports `apply.status:
+    failed` with the reason and the rule already in force is kept, rather than storing an intent nothing
+    enforces. A request that is wrong in itself (an empty allow-list, a code that is not a country) is
+    still refused with `422`.
 
     **`exempt_search_engines` defaults to `true`, and you usually want it.** A single-country allow-list
     otherwise blocks Googlebot, which crawls from US addresses, and removes the site from search. It is
@@ -262,7 +288,9 @@ async def asyncio(
 
     **This is a customer-visible, revenue-affecting switch** — a wrong country refuses every real
     visitor to a live site. Clients must confirm before sending, and every call is audit-logged with the
-    acting principal. Requires **both** `hosting.cdn.manage` and `sites.panel_access`.
+    acting principal. Requires `sites.panel_access` only (the same authority as the protection card's
+    country control it replaced, so a per-site Editor keeps it); the CDN-edge half of the save runs
+    under the platform's own authority, not the caller's `hosting.cdn.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -275,7 +303,7 @@ async def asyncio(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Error | SiteGeoRestriction
+        Error | SiteGeoRestrictionApply
     """
 
     return (

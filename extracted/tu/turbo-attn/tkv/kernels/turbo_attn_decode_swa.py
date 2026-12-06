@@ -25,6 +25,7 @@ from tkv.kernels._turbo_attn_decode_common import (
 )
 from tkv.kernels.loaders import DecodeLoader
 from tkv.kernels.loaders.registry import decode_format_for
+from tkv.kernels.reduce_epilogue import ReduceEpilogue, epilogue_operands, finish_epilogue
 from tkv.kernels.turbo_attn_decode import (
     _RANGE_SWA,
     _VEC_DEQUANT_ENABLED,
@@ -84,6 +85,9 @@ def tq_swa_splitk_batch_decode(
     alibi_slopes: torch.Tensor | None = None,
     # Additive low-rank relative bias (tkv.rel_bias.RelBias), exclusive with the other two.
     rel_bias: RelBias | None = None,
+    # The value rotation and gate to fold into the split reduce (tkv.kernels.reduce_epilogue); the call sets
+    # ``.fused``.
+    reduce_epilogue: ReduceEpilogue | None = None,
 ) -> torch.Tensor:
     "Decode a batch of single-token queries with sliding-window split-K attention."
     # A format without the ``swa`` role has no sliding-window wrapper; the
@@ -208,5 +212,8 @@ def tq_swa_splitk_batch_decode(
         reduce_groups=reduce_groups,
         alibi_t=alibi_t,
         rb_t=rb_t,
+        **epilogue_operands(reduce_epilogue),
     )
-    return mod.tq_decode_unified_splitk(*launch_args.call_args(q.contiguous()))
+    return finish_epilogue(
+        mod, reduce_epilogue, mod.tq_decode_unified_splitk(*launch_args.call_args(q.contiguous()))
+    )

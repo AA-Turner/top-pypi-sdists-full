@@ -11,6 +11,7 @@ import urllib.request
 import uuid
 from typing import Any
 
+from probe.foundation.credential_http.credential_http import open_request
 from probe.foundation.tls.tls import ssl_context
 
 from .settings import Settings
@@ -81,9 +82,8 @@ class ProbeApi:
             },
         )
         try:
-            with urllib.request.urlopen(  # noqa: S310 -- our own https URL
-                request, timeout=remaining, context=ssl_context()
-            ) as response:
+            # A 3xx is an HTTPError here, never followed: the key goes to our own URL only.
+            with open_request(request, timeout=remaining, context=ssl_context()) as response:
                 return json.loads(response.read() or b"{}")
         except urllib.error.HTTPError as exc:
             if exc.code in _ABSENT:

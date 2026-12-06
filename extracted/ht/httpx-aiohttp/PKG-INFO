@@ -1,6 +1,6 @@
-Metadata-Version: 2.4
+Metadata-Version: 2.5
 Name: httpx-aiohttp
-Version: 0.2.0
+Version: 0.3.0
 Summary: Aiohttp transport for HTTPX
 Project-URL: Homepage, https://karpetrosyan.github.io/httpx-aiohttp/
 Project-URL: Source, https://github.com/karpetrosyan/httpx-aiohttp
@@ -33,7 +33,7 @@ License: Copyright © 2025, Karen Petrosyan.
         OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
         OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 License-File: LICENSE
-Requires-Python: >=3.9
+Requires-Python: >=3.10
 Requires-Dist: aiohttp<4,>=3.10.0
 Requires-Dist: httpx>=0.27.0
 Provides-Extra: httpx2

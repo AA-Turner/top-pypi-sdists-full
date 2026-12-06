@@ -81,6 +81,13 @@ def _tool_result(entries: list[TranscriptEntry], call_id: str) -> str:
     raise AssertionError(f"no tool result for {call_id}")
 
 
+def _leg_raw(
+    id: str, agent: str = "x", spawn: str = "ab12", kind: str = "started"
+) -> dict[str, Any]:
+    """What a spawn or send result's ``raw`` records of the leg it started."""
+    return {"subagent": {"id": id, "agent": agent, "spawn": spawn, "kind": kind}}
+
+
 def _child(script: list) -> Agent[Any]:
     return Agent(name="researcher", model=ScriptedProvider(script))
 
@@ -313,6 +320,92 @@ async def test_spawn_declines_at_capacity() -> None:
     outputs = {_tool_result(result.entries, cid) for cid in ("c_s1", "c_s2")}
     assert any("started in the background" in o for o in outputs)
     assert any("At capacity" in o for o in outputs)
+
+
+@pytest.mark.parametrize("detached", [False, True])
+async def test_capacity_and_timeout_texts_by_mode(detached: bool) -> None:
+    """Detached reports come on their own: the texts that would invite a wait
+    say so instead. Bounded children die with the run: those texts stand."""
+
+    async def deliver(report: SubagentReport) -> None:
+        pass
+
+    gate = asyncio.Event()
+    child = Agent(name="slow", model=GatedProvider(ScriptedProvider([text("x")]), gate))
+    plugin = Subagents(child, max_concurrent=1, deliver=deliver if detached else None)
+    parent = Agent(
+        name="parent",
+        model=ScriptedProvider(
+            [
+                call("spawn_subagent", {"prompt": "one"}, call_id="s1"),
+                call("spawn_subagent", {"prompt": "two"}, call_id="s2"),
+                call("wait_subagents", {"timeout_seconds": 0}, call_id="w"),
+                *_INSISTS,
+            ]
+        ),
+        plugins=[plugin],
+    )
+    result = await Runner.run(parent, "go")
+    capacity = _tool_result(result.entries, "s2")
+    timeout = _tool_result(result.entries, "w")
+    if detached:
+        assert capacity.startswith("At the limit of 1 running subagents (t1 slow")
+        assert capacity.endswith(
+            "Each report is delivered to you as a message on its own: go on "
+            "with other work or end your reply, and spawn after one finishes, "
+            "or cancel one now."
+        )
+        assert timeout.startswith("Timed out; still running: t1 slow")
+        assert timeout.endswith(
+            "Each report is delivered to you as a message on its own: go on "
+            "with other work or end your reply rather than wait again."
+        )
+        for out in (capacity, timeout):
+            assert "wait_subagents" not in out and "check again" not in out
+        gate.set()
+        await asyncio.gather(*plugin._detached)
+    else:
+        assert capacity.startswith("At capacity (1 subagents running: t1 slow")
+        assert capacity.endswith(
+            "wait_subagents for one to finish, or cancel one, then spawn again."
+        )
+        assert timeout.startswith("Timed out; still running: t1 slow")
+        assert timeout.endswith("Keep working and check again, or cancel_subagent.")
+
+
+async def test_detached_capacity_held_by_a_stopping_child_says_retry() -> None:
+    """A cancelled child sends no report, so nothing would come to spawn on:
+    the refusal says the slot frees soon instead of 'after one finishes'."""
+
+    async def deliver(report: SubagentReport) -> None:
+        pass
+
+    gate = asyncio.Event()
+    child = Agent(name="slow", model=GatedProvider(ScriptedProvider([text("x")]), gate))
+    plugin = Subagents(child, max_concurrent=1, deliver=deliver)
+    parent = Agent(
+        name="parent",
+        model=ScriptedProvider(
+            [
+                call("spawn_subagent", {"prompt": "one"}, call_id="s1"),
+                call("cancel_subagent", {"id": "t1"}, call_id="c"),
+                call("spawn_subagent", {"prompt": "two"}, call_id="s2"),
+                text("ok"),
+            ]
+        ),
+        plugins=[plugin],
+    )
+    result = await Runner.run(parent, "go")
+    out = _tool_result(result.entries, "s2")
+    assert out.startswith("At the limit of 1 running subagents (t1 slow")
+    assert "(stopping)" in out
+    assert out.endswith(
+        "A slot frees as soon as a stopping one ends, with no report: spawn "
+        "again shortly, or wait_subagents for it first."
+    )
+    assert "after one finishes" not in out
+    gate.set()
+    await asyncio.gather(*plugin._detached)
 
 
 async def test_cancel_subagent_no_report() -> None:
@@ -586,15 +679,18 @@ async def test_instructions_by_mode() -> None:
     async def deliver(report: SubagentReport) -> None:
         pass
 
-    async def setup(plugin: Subagents) -> tuple[str, str]:
+    async def setup(plugin: Subagents) -> tuple[str, str, str]:
         ctx: RunContext[Any] = RunContext(deps=None, entries=[], agent=Agent(name="a"))
         inst = await plugin.setup(ctx)
         spawn = next(t for t in inst.tools if t.name == "spawn_subagent")
         prompt = spawn.parameters["properties"]["prompt"]
-        return inst.instructions or "", prompt["description"]
+        return inst.instructions or "", prompt["description"], spawn.description
 
-    bounded, brief = await setup(Subagents())
-    detached, _ = await setup(Subagents(deliver=deliver))
+    bounded, brief, bounded_spawn = await setup(Subagents())
+    detached, _, detached_spawn = await setup(Subagents(deliver=deliver))
+    assert "(or via wait_subagents)" in bounded_spawn
+    assert "wait_subagents" not in detached_spawn
+    assert "delivered to you as a message" in detached_spawn
     # Bounded children die with the run: wait or cancel before finishing.
     # Detached ones outlive it: waiting is only for what this reply needs.
     assert "never finish your reply" in bounded
@@ -691,7 +787,9 @@ async def test_run_child_override_replaces_execution() -> None:
     (spec,) = specs
     assert spec.id == "t1"
     assert spec.prompt == "delegated"
-    assert spec.agent is child
+    # The catalog child, given what a fresh child messages its parent with.
+    assert spec.agent.model is child.model
+    assert [t.name for t in spec.agent.tools] == ["send_to_parent"]
     assert spec.parent_session_id == "sx"
     assert spec.max_turns == 7
 
@@ -988,7 +1086,7 @@ def test_a_registry_counts_on_from_spawns_it_did_not_make() -> None:
     def spawned(n: int) -> list[TranscriptEntry]:
         return [
             ToolCallEntry(call_id=f"c{n}", name="spawn_subagent", arguments="{}"),
-            ToolResultEntry(call_id=f"c{n}", output=f"Subagent t{n} (x) started"),
+            ToolResultEntry(call_id=f"c{n}", output="ok", raw=_leg_raw(f"t{n}")),
         ]
 
     registry = _Registry()
@@ -996,8 +1094,36 @@ def test_a_registry_counts_on_from_spawns_it_did_not_make() -> None:
     assert [registry.next_id([]), registry.next_id([])] == ["t1", "t2"]
     assert registry.next_id([*spawned(1), *spawned(2), *spawned(3)]) == "t4"
     # Only a spawn's own result counts.
-    other = ToolResultEntry(call_id="r", output="Subagent t99 (x) started")
+    other = ToolResultEntry(call_id="r", output="ok", raw=_leg_raw("t99"))
     assert registry.next_id([other]) == "t5"
+    # By what the result records, never by what its text says.
+    said = ToolResultEntry(
+        call_id="c9",
+        output="Subagent t99 (x) started in the background [spawn ff]; …",
+    )
+    assert registry.next_id([spawned(9)[0], said]) == "t6"
+
+
+def test_a_leg_is_read_from_a_results_raw_alone() -> None:
+    from lovia.plugins.subagents import _issued, _spawned, leg_started
+    from lovia.transcript import ToolCallEntry
+
+    raw = _leg_raw("t3", "researcher", "9af1")
+    assert leg_started(raw) == raw["subagent"]
+    assert leg_started("Subagent t3 (researcher) started in the background") is None
+    assert leg_started({"subagent": {"id": "t3"}}) is None
+    # A later run knows the task by it, whatever the model was told.
+    entries: list[TranscriptEntry] = [
+        ToolCallEntry(
+            call_id="c", name="spawn_subagent", arguments='{"prompt": "dig"}'
+        ),
+        ToolResultEntry(call_id="c", output="[offloaded]", raw=raw),
+        # A follow-up's leg is no spawn.
+        ToolCallEntry(call_id="m", name="send_to_subagent", arguments="{}"),
+        ToolResultEntry(call_id="m", output="…", raw=_leg_raw("t3", kind="continued")),
+    ]
+    assert _issued(entries) == ["t3"]
+    assert _spawned(entries, "t3") == ("researcher", "9af1", "dig")
 
 
 def test_a_spawn_is_known_by_its_own_call_when_ids_repeat() -> None:
@@ -1006,14 +1132,17 @@ def test_a_spawn_is_known_by_its_own_call_when_ids_repeat() -> None:
     from lovia.plugins.subagents import _spawned
     from lovia.transcript import ToolCallEntry
 
-    started = "Subagent t1 ({}) started in the background [spawn {}]; …"
     entries: list[TranscriptEntry] = [
         ToolCallEntry(
             call_id="c1", name="spawn_subagent", arguments='{"prompt": "dig"}'
         ),
-        ToolResultEntry(call_id="c1", output=started.format("real", "aaa111")),
+        ToolResultEntry(
+            call_id="c1", output="ok", raw=_leg_raw("t1", "real", "aaa111")
+        ),
         ToolCallEntry(call_id="c1", name="read_file", arguments="{}"),
-        ToolResultEntry(call_id="c1", output=started.format("echo", "bbb222")),
+        ToolResultEntry(
+            call_id="c1", output="ok", raw=_leg_raw("t1", "echo", "bbb222")
+        ),
     ]
     assert _spawned(entries, "t1") == ("real", "aaa111", "dig")
     # Both calls of one batch under one id, then both results, in order.
@@ -1079,10 +1208,14 @@ async def test_a_later_run_lists_and_steers_a_child_an_earlier_one_spawned() -> 
     # Its status reminder lists the child it did not spawn.
     provider = later.model
     assert isinstance(provider, ScriptedProvider)
-    assert any(
-        "Background subagents running: t1 slow" in str(e.content)
+    (reminder,) = [
+        str(e.content)
         for e in provider.calls[0]
-    )
+        if "Background subagents running" in str(e.content)
+    ]
+    assert "Background subagents running: t1 slow" in reminder
+    assert "Their reports are delivered to you as messages." in reminder
+    assert "Do not finish" not in reminder
 
     gate.set()
     await asyncio.wait_for(delivered.wait(), timeout=5)
@@ -1109,7 +1242,7 @@ async def test_a_later_run_cancels_and_counts_a_child_an_earlier_one_spawned() -
         call("cancel_subagent", {"id": "t1"}, call_id="c"),
     )
     result = await Runner.run(later, "more", session=session, session_id="s1")
-    assert "At capacity (1 subagents running: t1 slow" in _tool_result(
+    assert "At the limit of 1 running subagents (t1 slow" in _tool_result(
         result.entries, "s2"
     )
     assert "asked to stop" in _tool_result(result.entries, "c")
@@ -1342,6 +1475,85 @@ async def test_an_earlier_runs_task_does_not_hold_a_bounded_run_back() -> None:
     )
     result = await Runner.run(later, "again", session=session, session_id="s1")
     assert result.output == "final"
+
+
+async def test_wait_and_cancel_know_an_earlier_runs_task() -> None:
+    """A later run's table is fresh, but the transcript says t1 was started:
+    waiting on it or stopping it says it is gone, not that it never was."""
+    session = InMemorySession()
+    first = Agent(
+        name="parent",
+        model=ScriptedProvider(
+            [
+                batch(
+                    ("spawn_subagent", {"prompt": "p"}, "s"),
+                    ("wait_subagents", {}, "w"),
+                ),
+                text("ok"),
+            ]
+        ),
+        plugins=[Subagents(_child([text("done")]))],
+    )
+    await Runner.run(first, "go", session=session, session_id="s1")
+    later = Agent(
+        name="parent",
+        model=ScriptedProvider(
+            [
+                batch(
+                    ("wait_subagents", {}, "w_all"),
+                    ("wait_subagents", {"ids": ["t1"]}, "w_t1"),
+                    ("wait_subagents", {"ids": ["t9"]}, "w_t9"),
+                    ("cancel_subagent", {"id": "t1"}, "c_t1"),
+                    ("cancel_subagent", {"id": "t9"}, "c_t9"),
+                ),
+                batch(
+                    ("spawn_subagent", {"prompt": "q"}, "s2"),
+                    ("wait_subagents", {"ids": ["t1", "t2"]}, "w_both"),
+                ),
+                text("final"),
+            ]
+        ),
+        plugins=[Subagents(_child([text("second")]))],
+    )
+    result = await Runner.run(later, "again", session=session, session_id="s1")
+    gone = (
+        "t1 is no longer running here (finished, stopped or lost); its report, "
+        "if any, is above."
+    )
+    assert _tool_result(result.entries, "w_all") == gone
+    assert _tool_result(result.entries, "w_t1") == gone
+    assert _tool_result(result.entries, "w_t9") == (
+        "Unknown subagent id(s) t9 (known: t1)."
+    )
+    assert "nothing to stop" in _tool_result(result.entries, "c_t1")
+    assert "No subagent 't9' (known: t1)" in _tool_result(result.entries, "c_t9")
+    both = _tool_result(result.entries, "w_both")
+    assert both.startswith(gone) and "[subagent t2: done]" in both
+
+
+async def test_a_gone_task_that_can_go_on_says_so() -> None:
+    from lovia.messages import Usage
+    from lovia.plugins.subagents import ChildSpec
+    from lovia.runtime.result import RunResult
+
+    async def run_child(spec: ChildSpec) -> RunResult:
+        return RunResult(output="r", entries=[], usage=Usage(), turns=1)
+
+    async def deliver(report: SubagentReport) -> None:
+        pass
+
+    session = InMemorySession()
+    await _spawn_and_leave(
+        Subagents(_child([]), run_child=run_child, deliver=deliver), session
+    )
+    later = _later_run(
+        Subagents(_child([]), run_child=run_child, deliver=deliver),
+        call("wait_subagents", {"ids": ["t1"]}, call_id="w"),
+    )
+    result = await Runner.run(later, "again", session=session, session_id="s1")
+    assert _tool_result(result.entries, "w").endswith(
+        "send_to_subagent continues it if its work was kept."
+    )
 
 
 async def test_a_child_that_never_completed_has_nothing_to_go_on_from() -> None:

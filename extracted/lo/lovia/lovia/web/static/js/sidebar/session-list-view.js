@@ -2,31 +2,30 @@
 // gathers what they show (session-list.js decides it) and calls
 // drawSessionList again on every change. The components keep no state but
 // the pager button a group's focus follows: a redraw is a diff, so a row,
-// the "⋯" a menu was opened from and focus stay put. The menus themselves are ui.js's openMenu; what they offer comes from
-// sessions.js (a chat's, the view's) and workspaces.js (a folder's).
+// the "⋯" a menu was opened from and focus stay put. The menus themselves
+// are ui/menu.js's openMenu; what they offer comes from
+// sessions.js (a chat's, the view's, and through it workspaces/folder-menu.js's
+// for a folder).
 import { render } from '../../vendor/preact.js';
 import { useLayoutEffect, useRef } from '../../vendor/preact-hooks.js';
 import { glyph } from '../ui/glyph.js';
+import { cls } from '../ui/form-view.js';
 import { t } from '../core/i18n.js';
 import { html } from '../ui/preact-html.js';
 import { rowTip } from './session-list.js';
-import { openMenu } from '../ui/ui.js';
+import { openMenu } from '../ui/menu.js';
 import { shortAge } from '../core/util.js';
-import {
-  groupMenu,
-  hostLabel,
-  linkChats,
-  newChatIn,
-  workspaceGlyph,
-  workspaceName,
-} from '../core/workspaces.js';
+import { hostLabel, workspaceGlyph, workspaceName } from '../core/workspaces.js';
+import { newChatIn } from '../workspaces/folder-menu.js';
+import { linkChats } from '../workspaces/dialogs.js';
 
 /**
  * @typedef {import('./session-list.js').RowView} RowView
  * @typedef {import('./session-list.js').GroupView} GroupView
  * @typedef {import('./session-list.js').ListBody} ListBody
  * @typedef {import('./session-list.js').LabelView} LabelView
- * @typedef {(import('../ui/ui.js').MenuItem | null)[]} Menu
+ * @typedef {(import('../ui/menu.js').MenuItem | null)[]} Menu
+ * @typedef {import('../core/workspaces.js').SidebarGroup} SidebarGroup
  */
 
 /**
@@ -34,6 +33,7 @@ import {
  * @typedef {object} ListActions
  * @property {(id: string) => void} open
  * @property {(chat: any) => Menu} chatMenu
+ * @property {(group: SidebarGroup) => Menu} groupMenu A folder group's.
  * @property {(grouped: boolean) => Menu} viewMenu
  * @property {(key: string, fold: boolean) => void} fold
  * @property {(key: string, rows: number) => void} showMore
@@ -41,9 +41,6 @@ import {
  * @property {() => void} loadMore
  * @property {() => void} addFolder
  */
-
-/** @param {...(string | false | null | undefined)} names */
-const cls = (...names) => names.filter(Boolean).join(' ');
 
 /**
  * Opens `menu` under the button pressed.
@@ -133,7 +130,7 @@ function Row({ row, on }) {
 function GroupHead({ view, on }) {
   const g = view.group;
   const folder = g.kind !== 'pinned' && g.kind !== 'unlinked';
-  const menu = () => groupMenu(g);
+  const menu = () => on.groupMenu(g);
   const where = hostLabel(g.root);
   const title =
     g.kind === 'unlinked'
@@ -229,7 +226,7 @@ function Group({ view, on }) {
     act();
   };
   return html`
-    <section class="lv-ws-group" data-kind=${g.kind}>
+    <section class="lv-ws-group" data-kind=${g.kind} data-key=${g.key}>
       <${GroupHead} view=${view} on=${on} />
       ${!g.collapsed &&
       html`

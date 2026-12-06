@@ -270,6 +270,8 @@ def _hand_over(argv: list[str], version: str) -> tuple[socket.socket, Connection
                 raise RetryError(exc.message, getattr(exc, "service_pid", None)) from None
             if reason == RefusedReason.UNINSTALLING:
                 raise ShimError(exc.message) from None
+            if exc.code == ErrorCode.BUSY:  # too many commands wait already: try again, as for an update
+                raise ShimError(exc.message, ShimExit.UPDATING) from None
             if reason == RefusedReason.SANDBOXED:  # D30: the same exit and line as through the drop folder
                 raise SandboxedError(exc.message, status=SANDBOXED_EXIT) from None
             raise ShimError(f"the Probe service refused this command: {exc.message}") from None

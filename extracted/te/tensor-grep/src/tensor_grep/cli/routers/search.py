@@ -560,6 +560,14 @@ def search_command(
             "Use --format rg --json for ripgrep JSON Lines or --ndjson for tensor-grep streaming output."
         ),
     ),
+    index: bool = typer.Option(
+        False,
+        "--index",
+        help=(
+            "Use the persistent trigram index when the native tg binary is available; "
+            "falls back to standard search with a disclosed note otherwise."
+        ),
+    ),
     rank: bool = typer.Option(
         False,
         "--rank",
@@ -738,8 +746,9 @@ def search_command(
     # either silently returned zero matches (-o against pattern="") or reranked/replaced against the
     # wrong text. The multi-pattern combine feature was scoped OUT (#441 closed); reject the combo up
     # front instead, mirroring the plain-`--json` render-flag guard above (audit #5/#20). Excludes
-    # `--files` mode (a distinct, unrelated file-listing path) and a single `-e` alongside an
-    # otherwise-dead `-f` (regexp_patterns already wins there, so `pattern` is real).
+    # `--files` mode (a distinct, unrelated file-listing path). A simultaneous `-e` and `-f` is
+    # handled after the rg-passthrough gate: rg can preserve their union, while aggregate/CPU
+    # routes must refuse instead of treating `-f` as a dead flag.
     multi_pattern_source = not files and (
         (not regexp_patterns and bool(file)) or len(regexp_patterns) > 1
     )
@@ -979,10 +988,9 @@ def search_command(
     )
     if not files:
         # audit #69 (re-do of #441, this time with a Windows golden from the start):
-        # `multi_pattern_source` already excludes -e-and-f-together (a single -e still makes
-        # -f a dead flag, pinned by
-        # test_search_single_regexp_with_unused_file_option_and_only_matching_still_works)
-        # and excludes -o/-r/--rank/--semantic (rejected with exit 2 above), so this is
+        # `multi_pattern_source` excludes -e-and-f-together (the non-rg route rejects that
+        # combination after the passthrough gate) and excludes -o/-r/--rank/--semantic
+        # (rejected with exit 2 above), so this is
         # exactly the plain-search shape that used to silently drop every pattern but the
         # first (multiple -e) or never read the file at all (-f alone). The multiple-`-e`
         # sub-case combines EAGERLY here -- no I/O, and the rg-routed passthrough path is
@@ -1159,6 +1167,7 @@ def search_command(
         native_tg_binary = None
     if (
         native_tg_binary is not None
+        and not index
         and not citations
         and not guarded_broad_root
         and not explicit_hidden_search_root
@@ -1253,6 +1262,12 @@ def search_command(
                 "to get the raw path list."
             ),
             json_mode=json,
+        )
+    if index:
+        typer.echo(
+            "tg: note: --index is only supported on the native tg search path; "
+            "falling back to unindexed search",
+            err=True,
         )
     _execute_search_command(
         allow_broad_generated_scan=allow_broad_generated_scan,

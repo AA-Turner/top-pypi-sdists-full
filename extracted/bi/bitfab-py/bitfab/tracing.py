@@ -16,7 +16,7 @@ from bitfab.openai_agents_usage import (
 )
 from bitfab.processor_payload import finalize_span_payload, finalize_trace_payload
 from bitfab.serialize import to_json_safe
-from bitfab.span_origin import make_span_origin
+from bitfab.span_origin import claim_replay_root, make_span_origin
 from bitfab.trace_payload import RAW_TRACE_KEY
 
 if TYPE_CHECKING:
@@ -117,6 +117,7 @@ class BitfabOpenAITracingProcessor(TracingProcessor):
             )
             if active_context is not None:
                 self._active_span_mappings[trace.trace_id] = active_context
+                claim_replay_root(active_context["span_id"], "openai-agents")
 
             canonical_trace_id = (
                 active_context["trace_id"]

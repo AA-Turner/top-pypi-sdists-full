@@ -1,34 +1,29 @@
 [project]
 name = "django-types"
-version = "0.24.0"
+version = "0.25.0"
 description = "Type stubs for Django"
 readme = "README.md"
 authors = [{ name = "django-types team & contributors" }]
 license = "MIT"
 keywords = ["django", "types", "mypy", "stubs"]
 requires-python = ">=3.10"
-dependencies = ["types-psycopg2>=2.9.21.13"]
 
 [project.urls]
 Repository = "https://github.com/sbdchd/django-types"
 
 [dependency-groups]
 dev = [
-    "pytest==7.1.1",
-    "wheel==0.35.1",
-    "mypy==1.13.0",
-    "Django==5.2.1",
-    "flake8==4.0.1",
-    "flake8-pyi>=20.10.0",
-    "ty>=0.0.1a22",
+    "pytest>=7.1.1",
+    "wheel>=0.35.1",
+    "mypy>=2.1.0",
+    "Django>=5.2,<6.0",
+    "ty>=0.0.35",
     "types-PyYAML>=6.0.1",
     "types-pytz>=2021.3.0",
-    "psycopg2-binary>=2.9.3",
     "pyright>=1.1.406",
     "ruff>=0.1.0",
     "tomlkit>=0.12.1",
-    "pre-commit>=4.3.0",
-    "ast-grep-cli>=0.40.5",
+    "redis>=7.4.0",
 ]
 
 
@@ -91,7 +86,6 @@ ignore = [
 split-on-trailing-comma = false
 
 [tool.ty.rules]
-unused-ignore-comment = "ignore"
 invalid-method-override = "ignore"
 
 [tool.pytest.ini_options]
@@ -103,6 +97,9 @@ filterwarnings = [
 
 [tool.hatch.build.targets.wheel]
 packages = ["django-stubs"]
+
+[tool.uv]
+exclude-newer = "7 days"
 
 [build-system]
 requires = ["hatchling"]

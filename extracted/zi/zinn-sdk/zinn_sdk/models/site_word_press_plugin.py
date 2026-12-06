@@ -14,6 +14,11 @@ class SiteWordPressPlugin:
 
     Attributes:
         name (str): The plugin's slug, as WordPress knows it. Example: woocommerce.
+        title (str): The plugin header's Plugin Name as plain one-line text (P3-092), or `""` when the platform does not
+            report it; a screen then shows the slug. Example: WooCommerce.
+        author (str): The plugin header's Author as plain text (tags stripped), or `""`. Example: Automattic.
+        description (str): The plugin header's Description folded to one line (tags stripped, clamped to 200
+            characters), or `""`. Example: An ecommerce toolkit that helps you sell anything..
         status (str): The plugin's activation status, in the vendor's own words. Example: active.
         version (str): The installed version, or `""` when the vendor did not state one. Example: 9.4.2.
         update_version (str): The version waiting, or `""` when the plugin is current. ⛔ A string and not a boolean,
@@ -24,6 +29,9 @@ class SiteWordPressPlugin:
     """
 
     name: str
+    title: str
+    author: str
+    description: str
     status: str
     version: str
     update_version: str
@@ -31,6 +39,12 @@ class SiteWordPressPlugin:
 
     def to_dict(self) -> dict[str, Any]:
         name = self.name
+
+        title = self.title
+
+        author = self.author
+
+        description = self.description
 
         status = self.status
 
@@ -45,6 +59,9 @@ class SiteWordPressPlugin:
         field_dict.update(
             {
                 "name": name,
+                "title": title,
+                "author": author,
+                "description": description,
                 "status": status,
                 "version": version,
                 "update_version": update_version,
@@ -59,6 +76,12 @@ class SiteWordPressPlugin:
         d = dict(src_dict)
         name = d.pop("name")
 
+        title = d.pop("title")
+
+        author = d.pop("author")
+
+        description = d.pop("description")
+
         status = d.pop("status")
 
         version = d.pop("version")
@@ -69,6 +92,9 @@ class SiteWordPressPlugin:
 
         site_word_press_plugin = cls(
             name=name,
+            title=title,
+            author=author,
+            description=description,
             status=status,
             version=version,
             update_version=update_version,

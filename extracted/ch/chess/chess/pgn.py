@@ -10,13 +10,18 @@ import typing
 
 import chess
 import chess.engine
-import chess.svg
 
-from typing import Any, Callable, Dict, Generic, Iterable, Iterator, List, Literal, Mapping, MutableMapping, Set, TextIO, Tuple, Type, TypeVar, Optional, Union
+from typing import Any, Generic, Literal, Self, TextIO, TypeVar
+from collections.abc import Callable, Iterable, Iterator, Mapping, MutableMapping
 from chess import Color, Square
 
 if typing.TYPE_CHECKING:
-    from typing_extensions import Self
+    from typing_extensions import override
+else:
+    F = typing.TypeVar("F", bound=Callable[..., Any])
+
+    def override(fn: F, /) -> F:
+        return fn
 
 
 LOGGER = logging.getLogger(__name__)
@@ -74,12 +79,17 @@ NAG_BLACK_SEVERE_TIME_PRESSURE = 139
 NAG_NOVELTY = 146
 
 
-TAG_REGEX = re.compile(r"^\[([A-Za-z0-9][A-Za-z0-9_+#=:-]*)\s+\"([^\r]*)\"\]\s*$")
+# Until a quote closes the value, but only if followed by ] or the end of the
+# line (ignoring whitespace).
+_TAG_REGEX = re.compile(r"""\s*\[([A-Za-z0-9][A-Za-z0-9_+#=:-]*)\s+"([^"\\\r\n]*(?:(?:\\[^\r\n]|"(?![ \t\r]*(?:\]|$)))[^"\\\r\n]*)*)"[ \t\r]*(?:\]|$)""")
 
-TAG_NAME_REGEX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_+#=:-]*\Z")
+_TAG_NAME_REGEX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_+#=:-]*\Z")
 
-MOVETEXT_REGEX = re.compile(r"""
-    (
+_TAG_UNESCAPE_REGEX = re.compile(r"\\([\"\\])")
+
+_MOVETEXT_REGEX = re.compile(
+    r"""
+    (?P<san>
         [NBKRQ]?[a-h]?[1-8]?[\-x]?[a-h][1-8](?:=?[nbrqkNBRQK])?
         |[PNBRQK]?@[a-h][1-8]
         |--
@@ -89,48 +99,163 @@ MOVETEXT_REGEX = re.compile(r"""
         |O-O(?:-O)?
         |0-0(?:-0)?
     )
-    |(\{.*)
-    |(;.*)
-    |(\$[0-9]+)
-    |(\()
-    |(\))
-    |(\*|1-0|0-1|1/2-1/2)
-    |([\?!]{1,2})
-    """, re.DOTALL | re.VERBOSE)
+    |(?P<comment>\{[^}]*\}?)
+    |(?P<rest_of_line_comment>;.*)
+    |(?P<nag>\$[0-9]+)
+    |(?P<begin_variation>\()
+    |(?P<end_variation>\))
+    |(?P<result>\*|1-0|0-1|1/2-1/2)
+    |(?P<suffix_annotation>[\?!]{1,2})
+    """,
+    re.DOTALL | re.VERBOSE,
+)
 
-SKIP_MOVETEXT_REGEX = re.compile(r""";|\{|\}""")
+_SUFFIX_ANNOTATION_NAGS = {
+    "?": NAG_MISTAKE,
+    "??": NAG_BLUNDER,
+    "!": NAG_GOOD_MOVE,
+    "!!": NAG_BRILLIANT_MOVE,
+    "!?": NAG_SPECULATIVE_MOVE,
+    "?!": NAG_DUBIOUS_MOVE,
+}
+
+_SKIP_MOVETEXT_REGEX = re.compile(r""";|\{|\}""")
 
 
-CLOCK_REGEX = re.compile(r"""(?P<prefix>\s?)\[%clk\s(?P<hours>\d+):(?P<minutes>\d+):(?P<seconds>\d+(?:\.\d*)?)\](?P<suffix>\s?)""")
-EMT_REGEX = re.compile(r"""(?P<prefix>\s?)\[%emt\s(?P<hours>\d+):(?P<minutes>\d+):(?P<seconds>\d+(?:\.\d*)?)\](?P<suffix>\s?)""")
-
-EVAL_REGEX = re.compile(r"""
-    (?P<prefix>\s?)
-    \[%eval\s(?:
-        \#(?P<mate>[+-]?\d+)
-        |(?P<cp>[+-]?(?:\d{0,10}\.\d{1,2}|\d{1,10}\.?))
-    )(?:
-        ,(?P<depth>\d+)
-    )?\]
-    (?P<suffix>\s?)
-    """, re.VERBOSE)
-
-ARROWS_REGEX = re.compile(r"""
-    (?P<prefix>\s?)
-    \[%(?:csl|cal)\s(?P<arrows>
-        [RGYB][a-h][1-8](?:[a-h][1-8])?
-        (?:,[RGYB][a-h][1-8](?:[a-h][1-8])?)*
+_ANNOTATION_PATTERN = r"""
+    \[%(?:
+        eval\s(?:
+            \#(?P<mate>[+-]?\d+)
+            |(?P<cp>[+-]?(?:\d{0,10}\.\d{1,2}|\d{1,10}\.?))
+        )(?:
+            ,(?P<depth>\d+)
+        )?
+        |(?P<clock>clk|emt)\s(?P<hours>\d+):(?P<minutes>\d+):(?P<seconds>\d+(?:\.\d*)?)
+        |(?:csl|cal)\s(?P<arrows>
+            [RGYB][a-h][1-8](?:[a-h][1-8])?
+            (?:,[RGYB][a-h][1-8](?:[a-h][1-8])?)*
+        )
     )\]
-    (?P<suffix>\s?)
-    """, re.VERBOSE)
+"""
 
-def _condense_affix(infix: str) -> Callable[[typing.Match[str]], str]:
-    def repl(match: typing.Match[str]) -> str:
+# A single annotation, with at most one surrounding whitespace character on
+# each side.
+_ANNOTATION_REGEX = re.compile(rf"(?P<prefix>\s?){_ANNOTATION_PATTERN}(?P<suffix>\s?)", re.VERBOSE)
+
+# A run of annotations, including all surrounding whitespace.
+_ANNOTATIONS_REGEX = re.compile(rf"\s*(?:{_ANNOTATION_PATTERN}\s*)+", re.VERBOSE)
+
+_AnnotationKind = Literal["eval", "clk", "emt", "arrows"]
+
+_TIME_CONTROL_PART_REGEX = re.compile(
+    r"""
+    (?:(?P<moves>[1-9][0-9]*)/)?
+    (?P<time>[0-9]+)
+    (?:\+(?P<bonus>[0-9]+(?:\.[0-9]+)?)(?P<delay>[dD])?)?
+    """,
+    re.VERBOSE,
+)
+
+
+def _condense_affix(infix: str) -> Callable[[re.Match[str]], str]:
+    def repl(match: re.Match[str]) -> str:
         if infix:
             return match.group("prefix") + infix + match.group("suffix")
         else:
             return match.group("prefix") and match.group("suffix")
+
     return repl
+
+
+def _annotation_kind(match: re.Match[str]) -> _AnnotationKind:
+    if match.group("clock"):
+        return typing.cast(_AnnotationKind, match.group("clock"))
+    elif match.group("arrows"):
+        return "arrows"
+    else:
+        return "eval"
+
+
+def _annotations(kind: _AnnotationKind, text: str) -> Iterator[re.Match[str]]:
+    return (match for match in _ANNOTATION_REGEX.finditer(text) if _annotation_kind(match) == kind)
+
+
+def _last_annotation(kind: _AnnotationKind, text: str) -> re.Match[str] | None:
+    match = None
+    for match in _annotations(kind, text):
+        pass
+    return match
+
+
+def _remove_annotations(comment: str) -> str:
+    # Remove all valid annotations. Whitespace around removed annotations is
+    # collapsed into a single space, or a line break if there was one.
+    return _ANNOTATIONS_REGEX.sub(lambda match: "\n" if "\n" in match.group(0) else " ", comment).strip()
+
+
+def _parse_eval(match: re.Match[str], turn: Color | None) -> chess.engine.PovScore | None:
+    # Returns the score from the point of view of White.
+    if match.group("mate"):
+        mate = int(match.group("mate"))
+        if mate == 0:
+            # Resolve this ambiguity in the specification in favor of
+            # standard chess: The player to move after mate is the player
+            # who has been mated.
+            if turn is None:
+                return None
+            score: chess.engine.Score = chess.engine.Mate(0) if turn == chess.WHITE else chess.engine.MateGiven
+        else:
+            score = chess.engine.Mate(mate)
+    else:
+        score = chess.engine.Cp(round(float(match.group("cp")) * 100))
+    return chess.engine.PovScore(score, chess.WHITE)
+
+
+def _parse_eval_depth(match: re.Match[str]) -> int | None:
+    return int(match.group("depth")) if match.group("depth") else None
+
+
+def _format_eval(score: chess.engine.PovScore, depth: int | None, turn: Color | None) -> str:
+    depth_suffix = "" if depth is None else f",{max(depth, 0):d}"
+    cp = score.white().score()
+    mate = score.white().mate()
+    if cp is not None:
+        return f"[%eval {float(cp) / 100:.2f}{depth_suffix}]"
+    elif mate is not None and (mate != 0 or turn is None or score.pov(turn) == chess.engine.Mate(0)):
+        return f"[%eval #{mate}{depth_suffix}]"
+    else:
+        return ""
+
+
+def _parse_clock(match: re.Match[str]) -> float:
+    return int(match.group("hours")) * 3600 + int(match.group("minutes")) * 60 + float(match.group("seconds"))
+
+
+def _format_clock(command: str, seconds: float) -> str:
+    # nearest ms, otherwise 59.9996 becomes an invalid :60
+    seconds = round(max(0, seconds), 3)
+    hours = int(seconds // 3600)
+    minutes = int(seconds % 3600 // 60)
+    seconds = seconds % 3600 % 60
+    seconds_part = f"{seconds:06.3f}".rstrip("0").rstrip(".")
+    return f"[%{command} {hours:d}:{minutes:02d}:{seconds_part}]"
+
+
+def _format_arrows(arrows: Iterable[Arrow]) -> list[str]:
+    csl: list[str] = []
+    cal: list[str] = []
+    for arrow in arrows:
+        (csl if arrow.tail == arrow.head else cal).append(arrow.pgn())
+    commands = []
+    if csl:
+        commands.append(f"[%csl {','.join(csl)}]")
+    if cal:
+        commands.append(f"[%cal {','.join(cal)}]")
+    return commands
+
+
+def _standardize_comments(comment: str | list[str]) -> list[str]:
+    return [] if not comment else [comment] if isinstance(comment, str) else comment
 
 
 TAG_ROSTER = ["Event", "Site", "Date", "Round", "White", "Black", "Result"]
@@ -139,43 +264,297 @@ TAG_ROSTER = ["Event", "Site", "Date", "Round", "White", "Black", "Result"]
 class SkipType(enum.Enum):
     SKIP = None
 
+
 SKIP = SkipType.SKIP
 
 
 ResultT = TypeVar("ResultT", covariant=True)
 
 
-class TimeControlType(enum.Enum):
-    UNKNOWN = 0
-    UNLIMITED = 1
-    STANDARD = 2
-    RAPID = 3
-    BLITZ = 4
-    BULLET = 5
-
-
 @dataclasses.dataclass
 class TimeControlPart:
-    moves: int = 0
+    """A period of a :class:`~chess.pgn.TimeControl`."""
+
+    moves: int | None = None
+    """
+    Number of moves to be played in this period, or ``None`` for the rest
+    of the game (sudden death).
+    """
+
     time: int = 0
+    """Time for the period in seconds."""
+
     increment: float = 0
+    """Seconds (possibly fractional) added after each move."""
+
     delay: float = 0
+    """
+    Seconds (possibly fractional) of delay before the clock starts running
+    on each move. Not part of the PGN standard, but commonly written as
+    ``+5d``.
+    """
 
 
 @dataclasses.dataclass
 class TimeControl:
     """
-    PGN TimeControl Parser
-    Spec: http://www.saremba.de/chessgml/standards/pgn/pgn-complete.htm#c9.6
+    A time control, as given in the ``TimeControl`` header of a PGN.
 
-    Not Yet Implemented:
-    - Hourglass/Sandclock ('*' prefix)
-    - Differentiating between Bronstein and Simple Delay (Not part of the PGN Spec)
-      - More Info: https://en.wikipedia.org/wiki/Chess_clock#Timing_methods
+    Use :func:`~chess.pgn.TimeControl.from_pgn()` and
+    :func:`~chess.pgn.TimeControl.pgn()` to convert from and to the
+    `PGN format <https://www.saremba.de/chessgml/standards/pgn/pgn-complete.htm#c9.6>`_,
+    e.g., ``40/7200:3600+30``.
+
+    Sandclock time controls (like ``*180``) are not supported.
     """
 
     parts: list[TimeControlPart] = dataclasses.field(default_factory=list)
-    type: TimeControlType = TimeControlType.UNKNOWN
+    """The periods of the time control. Empty for no time limit."""
+
+    @classmethod
+    def from_pgn(cls, pgn: str) -> Self:
+        """
+        Parses a PGN ``TimeControl`` header value.
+
+        ``-`` yields a time control without parts (no time limit).
+
+        :raises: :exc:`ValueError` if the time control is invalid. This
+            includes ``?`` (unknown), which is not a time control.
+        """
+        tc = cls()
+
+        if pgn == "-":
+            return tc
+
+        for text in pgn.split(":"):
+            match = _TIME_CONTROL_PART_REGEX.fullmatch(text)
+            if not match:
+                raise ValueError(f"invalid time control: {pgn!r}")
+
+            part = TimeControlPart(moves=int(match.group("moves")) if match.group("moves") else None, time=int(match.group("time")))
+            if match.group("bonus"):
+                if match.group("delay"):
+                    part.delay = float(match.group("bonus"))
+                else:
+                    part.increment = float(match.group("bonus"))
+            tc.parts.append(part)
+
+        for part in tc.parts[:-1]:
+            if part.moves is None:
+                raise ValueError(f"only last part of time control can be sudden death: {pgn!r}")
+
+        return tc
+
+    def pgn(self) -> str:
+        """
+        Formats the time control as a PGN ``TimeControl`` header value.
+
+        A time control without parts (no time limit) is formatted as ``-``.
+
+        :raises: :exc:`ValueError` if the time control cannot be represented
+            in PGN: only the last part can be sudden death, and a part
+            cannot have both an increment and a delay.
+        """
+        if not self.parts:
+            return "-"
+
+        for part in self.parts[:-1]:
+            if part.moves is None:
+                raise ValueError(f"only last part of time control can be sudden death: {self!r}")
+
+        def _format_seconds(seconds: float) -> str:
+            return f"{seconds:.3f}".rstrip("0").rstrip(".")
+
+        def _format_part(part: TimeControlPart) -> str:
+            if part.increment and part.delay:
+                raise ValueError(f"time control part cannot have both increment and delay: {part!r}")
+            text = f"{part.time}" if part.moves is None else f"{part.moves}/{part.time}"
+            if part.increment:
+                text += f"+{_format_seconds(part.increment)}"
+            elif part.delay:
+                text += f"+{_format_seconds(part.delay)}d"
+            return text
+
+        return ":".join(_format_part(part) for part in self.parts)
+
+    def __str__(self) -> str:
+        return self.pgn()
+
+
+class Arrow:
+    """Details of an arrow to be drawn."""
+
+    tail: Square
+    """Start square of the arrow."""
+
+    head: Square
+    """End square of the arrow."""
+
+    color: str
+    """Arrow color."""
+
+    def __init__(self, tail: Square, head: Square, *, color: str = "green") -> None:
+        self.tail = tail
+        self.head = head
+        self.color = color
+
+    def pgn(self) -> str:
+        """
+        Returns the arrow in the format used by ``[%csl ...]`` and
+        ``[%cal ...]`` PGN annotations, e.g., ``Ga1`` or ``Ya2h2``.
+
+        Colors other than ``red``, ``yellow``, and ``blue`` default to green.
+        """
+        if self.color == "red":
+            color = "R"
+        elif self.color == "yellow":
+            color = "Y"
+        elif self.color == "blue":
+            color = "B"
+        else:
+            color = "G"
+
+        if self.tail == self.head:
+            return f"{color}{chess.SQUARE_NAMES[self.tail]}"
+        else:
+            return f"{color}{chess.SQUARE_NAMES[self.tail]}{chess.SQUARE_NAMES[self.head]}"
+
+    def __str__(self) -> str:
+        return self.pgn()
+
+    def __repr__(self) -> str:
+        return f"Arrow({chess.SQUARE_NAMES[self.tail].upper()}, {chess.SQUARE_NAMES[self.head].upper()}, color={self.color!r})"
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, Arrow):
+            return NotImplemented
+        return (self.tail, self.head, self.color) == (other.tail, other.head, other.color)
+
+    def __hash__(self) -> int:
+        return hash((self.tail, self.head, self.color))
+
+    @classmethod
+    def from_pgn(cls, pgn: str) -> Arrow:
+        """
+        Parses an arrow from the format used by ``[%csl ...]`` and
+        ``[%cal ...]`` PGN annotations, e.g., ``Ga1`` or ``Ya2h2``.
+
+        Also allows skipping the color prefix, defaulting to green.
+
+        :raises: :exc:`ValueError` if the format is invalid.
+        """
+        if pgn.startswith("G"):
+            color = "green"
+            pgn = pgn[1:]
+        elif pgn.startswith("R"):
+            color = "red"
+            pgn = pgn[1:]
+        elif pgn.startswith("Y"):
+            color = "yellow"
+            pgn = pgn[1:]
+        elif pgn.startswith("B"):
+            color = "blue"
+            pgn = pgn[1:]
+        else:
+            color = "green"
+
+        tail = chess.parse_square(pgn[:2])
+        head = chess.parse_square(pgn[2:]) if len(pgn) > 2 else tail
+        return cls(tail, head, color=color)
+
+
+@dataclasses.dataclass
+class Comment:
+    """
+    A PGN comment, split into its text and the embedded annotations, like
+    ``[%eval ...]``, ``[%clk ...]``, ``[%emt ...]``, ``[%csl ...]``, and
+    ``[%cal ...]``.
+
+    >>> import chess.pgn
+    >>>
+    >>> comment = chess.pgn.Comment.from_pgn("[%eval -0.50] [%clk 0:01:23] Black is slightly worse [%cal Rd1d4]")
+    >>> comment.text
+    'Black is slightly worse'
+    >>> comment.clock
+    83.0
+    >>> comment.pgn()
+    'Black is slightly worse [%cal Rd1d4] [%eval -0.50] [%clk 0:01:23]'
+    """
+
+    text: str = ""
+    """
+    The text of the comment, with the annotations that are parsed into the
+    other fields removed. Unknown commands remain in the text.
+    """
+
+    _: dataclasses.KW_ONLY
+
+    arrows: list[Arrow] = dataclasses.field(default_factory=list)
+    """Arrows and highlighted squares from ``[%csl ...]`` and ``[%cal ...]``."""
+
+    eval: chess.engine.PovScore | None = None
+    """The evaluation from ``[%eval ...]``."""
+
+    eval_depth: int | None = None
+    """The depth of the evaluation from ``[%eval ...]``, if any."""
+
+    clock: float | None = None
+    """
+    The player's remaining time to the next time control after the move, in
+    seconds, from ``[%clk ...]``.
+    """
+
+    emt: float | None = None
+    """The player's elapsed move time in seconds, from ``[%emt ...]``."""
+
+    @classmethod
+    def from_pgn(cls, comment: str, *, turn: Color | None = None) -> Self:
+        """
+        Parses a comment (without the surrounding braces).
+
+        Valid annotations are removed from the text. Unknown and invalid
+        commands remain in the text. If an annotation that can only have a single
+        value occurs multiple times, the last one wins.
+
+        PGN represents mate with ``[%eval #0]``, from the point of view of the
+        side to move. Pass *turn* to resolve it. Otherwise ``[%eval #0]`` is
+        ignored.
+        """
+        eval_match = _last_annotation("eval", comment)
+        clock_match = _last_annotation("clk", comment)
+        emt_match = _last_annotation("emt", comment)
+        eval = _parse_eval(eval_match, turn) if eval_match else None
+
+        text = _remove_annotations(comment)
+
+        return cls(
+            text,
+            arrows=[Arrow.from_pgn(arrow) for match in _annotations("arrows", comment) for arrow in match.group("arrows").split(",")],
+            eval=eval,
+            eval_depth=_parse_eval_depth(eval_match) if eval_match and eval is not None else None,
+            clock=_parse_clock(clock_match) if clock_match else None,
+            emt=_parse_clock(emt_match) if emt_match else None,
+        )
+
+    def pgn(self) -> str:
+        """
+        Returns the comment in PGN format (without the surrounding braces):
+        The text followed by the annotations.
+        """
+        parts = [self.text.replace("{", "").replace("}", "")] if self.text else []
+        parts.extend(_format_arrows(self.arrows))
+        if self.eval is not None:
+            eval = _format_eval(self.eval, self.eval_depth, None)
+            if eval:
+                parts.append(eval)
+        if self.emt is not None:
+            parts.append(_format_clock("emt", self.emt))
+        if self.clock is not None:
+            parts.append(_format_clock("clk", self.clock))
+        return " ".join(parts)
+
+    def __str__(self) -> str:
+        return self.pgn()
 
 
 class _AcceptFrame:
@@ -188,37 +567,58 @@ class _AcceptFrame:
 
 
 class GameNode(abc.ABC):
-    parent: Optional[GameNode]
-    """The parent node or ``None`` if this is the root node of the game."""
-
-    move: Optional[chess.Move]
-    """
-    The move leading to this node or ``None`` if this is the root node of the
-    game.
-    """
-
-    variations: List[ChildNode]
+    variations: list[ChildNode]
     """A list of child nodes."""
 
-    comment: str
-    """
-    A comment that goes behind the move leading to this node. Comments
-    that occur before any moves are assigned to the root node.
-    """
-
-    starting_comment: str
-    nags: Set[int]
-
-    def __init__(self, *, comment: str = "") -> None:
-        self.parent = None
-        self.move = None
+    def __init__(self, *, comment: str | list[str] = "", nags: Iterable[int] = []) -> None:
         self.variations = []
-        self.comment = comment
 
-        # Deprecated: These should be properties of ChildNode, but need to
-        # remain here for backwards compatibility.
-        self.starting_comment = ""
-        self.nags = set()
+        # Most nodes have no comments and no NAGs. The containers are created
+        # when first needed.
+        self._comments: list[str] | None = _standardize_comments(comment) if comment else None
+        self._nags: set[int] | None = set(nags) if nags else None  # ty: ignore[truthiness-test-of-iterable]
+
+    @property
+    def comments(self) -> list[str]:
+        """
+        Comments that go behind the move leading to this node. Comments
+        that occur before any moves are assigned to the root node.
+        """
+        if self._comments is None:
+            self._comments = []
+        return self._comments
+
+    @comments.setter
+    def comments(self, comments: list[str]) -> None:
+        self._comments = comments
+
+    @property
+    def nags(self) -> set[int]:
+        """
+        A set of NAGs as integers, going behind the move leading to this node.
+        NAGs that occur before any moves are assigned to the root node, where
+        they annotate the starting position.
+        """
+        if self._nags is None:
+            self._nags = set()
+        return self._nags
+
+    @nags.setter
+    def nags(self, nags: set[int]) -> None:
+        self._nags = nags
+
+    @property
+    @abc.abstractmethod
+    def parent(self) -> GameNode | None:
+        """The parent node or ``None`` if this is the root node of the game."""
+
+    @property
+    @abc.abstractmethod
+    def move(self) -> chess.Move | None:
+        """
+        The move leading to this node or ``None`` if this is the root node of
+        the game.
+        """
 
     @abc.abstractmethod
     def board(self) -> chess.Board:
@@ -337,7 +737,7 @@ class GameNode(abc.ABC):
 
         return not self.parent.variations or self.parent.variations[0] == self
 
-    def __getitem__(self, move: Union[int, chess.Move, GameNode]) -> ChildNode:
+    def __getitem__(self, move: int | chess.Move | GameNode) -> ChildNode:
         try:
             return self.variations[move]  # type: ignore
         except TypeError:
@@ -347,7 +747,7 @@ class GameNode(abc.ABC):
 
         raise KeyError(move)
 
-    def __contains__(self, move: Union[int, chess.Move, GameNode]) -> bool:
+    def __contains__(self, move: int | chess.Move | GameNode) -> bool:
         try:
             self[move]
         except KeyError:
@@ -355,44 +755,52 @@ class GameNode(abc.ABC):
         else:
             return True
 
-    def variation(self, move: Union[int, chess.Move, GameNode]) -> ChildNode:
+    def variation(self, move: int | chess.Move | GameNode) -> ChildNode:
         """
         Gets a child node by either the move or the variation index.
         """
         return self[move]
 
-    def has_variation(self, move: Union[int, chess.Move, GameNode]) -> bool:
+    def has_variation(self, move: int | chess.Move | GameNode) -> bool:
         """Checks if this node has the given variation."""
         return move in self
 
-    def promote_to_main(self, move: Union[int, chess.Move, GameNode]) -> None:
+    def promote_to_main(self, move: int | chess.Move | GameNode) -> None:
         """Promotes the given *move* to the main variation."""
         variation = self[move]
         self.variations.remove(variation)
         self.variations.insert(0, variation)
 
-    def promote(self, move: Union[int, chess.Move, GameNode]) -> None:
+    def promote(self, move: int | chess.Move | GameNode) -> None:
         """Moves a variation one up in the list of variations."""
         variation = self[move]
         i = self.variations.index(variation)
         if i > 0:
             self.variations[i - 1], self.variations[i] = self.variations[i], self.variations[i - 1]
 
-    def demote(self, move: Union[int, chess.Move, GameNode]) -> None:
+    def demote(self, move: int | chess.Move | GameNode) -> None:
         """Moves a variation one down in the list of variations."""
         variation = self[move]
         i = self.variations.index(variation)
         if i < len(self.variations) - 1:
             self.variations[i + 1], self.variations[i] = self.variations[i], self.variations[i + 1]
 
-    def remove_variation(self, move: Union[int, chess.Move, GameNode]) -> None:
+    def remove_variation(self, move: int | chess.Move | GameNode) -> None:
         """Removes a variation."""
         self.variations.remove(self.variation(move))
 
-    def add_variation(self, move: chess.Move, *, comment: str = "", starting_comment: str = "", nags: Iterable[int] = []) -> ChildNode:
+    def add_variation(
+        self,
+        move: chess.Move,
+        *,
+        comment: str | list[str] = "",
+        starting_comment: str | list[str] = "",
+        nags: Iterable[int] = [],
+        starting_nags: Iterable[int] = [],
+    ) -> ChildNode:
         """Creates a child node with the given attributes."""
-        # Instanciate ChildNode only in this method.
-        return ChildNode(self, move, comment=comment, starting_comment=starting_comment, nags=nags)
+        # Instantiate ChildNode only in this method.
+        return ChildNode(self, move, comment=comment, starting_comment=starting_comment, nags=nags, starting_nags=starting_nags)
 
     def add_main_variation(self, move: chess.Move, *, comment: str = "", nags: Iterable[int] = []) -> ChildNode:
         """
@@ -403,7 +811,7 @@ class GameNode(abc.ABC):
         self.variations.insert(0, self.variations.pop())
         return node
 
-    def next(self) -> Optional[ChildNode]:
+    def next(self) -> ChildNode | None:
         """
         Returns the first node of the mainline after this node, or ``None`` if
         this node does not have any children.
@@ -420,195 +828,168 @@ class GameNode(abc.ABC):
         """Returns an iterable over the main moves after this node."""
         return Mainline(self, lambda node: node.move)
 
-    def add_line(self, moves: Iterable[chess.Move], *, comment: str = "", starting_comment: str = "", nags: Iterable[int] = []) -> GameNode:
+    def add_line(
+        self,
+        moves: Iterable[chess.Move],
+        *,
+        comment: str | list[str] = "",
+        starting_comment: str | list[str] = "",
+        nags: Iterable[int] = [],
+        starting_nags: Iterable[int] = [],
+    ) -> GameNode:
         """
         Creates a sequence of child nodes for the given list of moves.
-        Adds *comment* and *nags* to the last node of the line and returns it.
+        Adds *starting_comment* and *starting_nags* to the first node of the
+        line, *comment* and *nags* to the last node of the line, and returns
+        the last node.
         """
         node = self
 
         # Add line.
+        first = True
         for move in moves:
             node = node.add_variation(move, starting_comment=starting_comment)
             starting_comment = ""
+            if first:
+                assert isinstance(node, ChildNode)
+                node.starting_nags.update(starting_nags)
+                first = False
 
         # Merge comment and NAGs.
-        if node.comment:
-            node.comment += " " + comment
-        else:
-            node.comment = comment
-
+        comments = _standardize_comments(comment)
+        node.comments.extend(comments)
         node.nags.update(nags)
 
         return node
 
-    def eval(self) -> Optional[chess.engine.PovScore]:
+    def eval(self) -> chess.engine.PovScore | None:
         """
-        Parses the first valid ``[%eval ...]`` annotation in the comment of
+        Parses the last valid ``[%eval ...]`` annotation in the comment of
         this node, if any.
 
         Complexity is `O(n)`.
         """
-        match = EVAL_REGEX.search(self.comment)
+        match = _last_annotation("eval", " ".join(self.comments))
         if not match:
             return None
 
         turn = self.turn()
+        score = _parse_eval(match, turn)
+        assert score is not None
+        return chess.engine.PovScore(score.pov(turn), turn)
 
-        if match.group("mate"):
-            mate = int(match.group("mate"))
-            score: chess.engine.Score = chess.engine.Mate(mate)
-            if mate == 0:
-                # Resolve this ambiguity in the specification in favor of
-                # standard chess: The player to move after mate is the player
-                # who has been mated.
-                return chess.engine.PovScore(score, turn)
-        else:
-            score = chess.engine.Cp(round(float(match.group("cp")) * 100))
-
-        return chess.engine.PovScore(score if turn else -score, turn)
-
-    def eval_depth(self) -> Optional[int]:
+    def eval_depth(self) -> int | None:
         """
-        Parses the first valid ``[%eval ...]`` annotation in the comment of
+        Parses the last valid ``[%eval ...]`` annotation in the comment of
         this node and returns the corresponding depth, if any.
 
         Complexity is `O(1)`.
         """
-        match = EVAL_REGEX.search(self.comment)
-        return int(match.group("depth")) if match and match.group("depth") else None
+        match = _last_annotation("eval", " ".join(self.comments))
+        return _parse_eval_depth(match) if match else None
 
-    def set_eval(self, score: Optional[chess.engine.PovScore], depth: Optional[int] = None) -> None:
+    def set_eval(self, score: chess.engine.PovScore | None, depth: int | None = None) -> None:
         """
-        Replaces the first valid ``[%eval ...]`` annotation in the comment of
-        this node or adds a new one.
+        Replaces the last valid ``[%eval ...]`` annotation in the comment of
+        this node (removing any others) or adds a new one.
         """
-        eval = ""
-        if score is not None:
-            depth_suffix = "" if depth is None else f",{max(depth, 0):d}"
-            cp = score.white().score()
-            if cp is not None:
-                eval = f"[%eval {float(cp) / 100:.2f}{depth_suffix}]"
-            elif score.white().mate():
-                eval = f"[%eval #{score.white().mate()}{depth_suffix}]"
+        eval = "" if score is None else _format_eval(score, depth, self.turn())
+        self._replace_or_add_annotation(eval, "eval")
 
-        self.comment, found = EVAL_REGEX.subn(_condense_affix(eval), self.comment, count=1)
-
-        if not found and eval:
-            if self.comment and not self.comment.endswith(" "):
-                self.comment += " "
-            self.comment += eval
-
-    def arrows(self) -> List[chess.svg.Arrow]:
+    def arrows(self) -> list[Arrow]:
         """
         Parses all ``[%csl ...]`` and ``[%cal ...]`` annotations in the comment
         of this node.
 
-        Returns a list of :class:`arrows <chess.svg.Arrow>`.
+        Returns a list of :class:`arrows <chess.pgn.Arrow>`.
         """
         arrows = []
-        for match in ARROWS_REGEX.finditer(self.comment):
+        for match in _annotations("arrows", " ".join(self.comments)):
             for group in match.group("arrows").split(","):
-                arrows.append(chess.svg.Arrow.from_pgn(group))
+                arrows.append(Arrow.from_pgn(group))
 
         return arrows
 
-    def set_arrows(self, arrows: Iterable[Union[chess.svg.Arrow, Tuple[Square, Square]]]) -> None:
+    def set_arrows(self, arrows: Iterable[Arrow | tuple[Square, Square]]) -> None:
         """
         Replaces all valid ``[%csl ...]`` and ``[%cal ...]`` annotations in
         the comment of this node or adds new ones.
         """
-        csl: List[str] = []
-        cal: List[str] = []
-
+        standardized: list[Arrow] = []
         for arrow in arrows:
             try:
                 tail, head = arrow  # type: ignore
-                arrow = chess.svg.Arrow(tail, head)
+                arrow = Arrow(tail, head)
             except TypeError:
                 pass
-            (csl if arrow.tail == arrow.head else cal).append(arrow.pgn())  # type: ignore
+            standardized.append(arrow)  # type: ignore
 
-        self.comment = ARROWS_REGEX.sub(_condense_affix(""), self.comment)
+        self._replace_or_add_annotation("", "arrows")
 
-        prefix = ""
-        if csl:
-            prefix += f"[%csl {','.join(csl)}]"
-        if cal:
-            prefix += f"[%cal {','.join(cal)}]"
+        prefix = "".join(_format_arrows(standardized))
 
-        if prefix and self.comment and not self.comment.startswith(" ") and not self.comment.startswith("\n"):
-            self.comment = prefix + " " + self.comment
-        else:
-            self.comment = prefix + self.comment
+        if prefix:
+            self.comments.insert(0, prefix)
 
-    def clock(self) -> Optional[float]:
+    def clock(self) -> float | None:
         """
-        Parses the first valid ``[%clk ...]`` annotation in the comment of
+        Parses the last valid ``[%clk ...]`` annotation in the comment of
         this node, if any.
 
         Returns the player's remaining time to the next time control after this
         move, in seconds.
         """
-        match = CLOCK_REGEX.search(self.comment)
-        if match is None:
-            return None
-        return int(match.group("hours")) * 3600 + int(match.group("minutes")) * 60 + float(match.group("seconds"))
+        match = _last_annotation("clk", " ".join(self.comments))
+        return _parse_clock(match) if match else None
 
-    def set_clock(self, seconds: Optional[float]) -> None:
+    def set_clock(self, seconds: float | None) -> None:
         """
-        Replaces the first valid ``[%clk ...]`` annotation in the comment of
-        this node or adds a new one.
+        Replaces the last valid ``[%clk ...]`` annotation in the comment of
+        this node (removing any others) or adds a new one.
         """
-        clk = ""
-        if seconds is not None:
-            seconds = max(0, seconds)
-            hours = int(seconds // 3600)
-            minutes = int(seconds % 3600 // 60)
-            seconds = seconds % 3600 % 60
-            seconds_part = f"{seconds:06.3f}".rstrip("0").rstrip(".")
-            clk = f"[%clk {hours:d}:{minutes:02d}:{seconds_part}]"
+        clk = "" if seconds is None else _format_clock("clk", seconds)
+        self._replace_or_add_annotation(clk, "clk")
 
-        self.comment, found = CLOCK_REGEX.subn(_condense_affix(clk), self.comment, count=1)
-
-        if not found and clk:
-            if self.comment and not self.comment.endswith(" ") and not self.comment.endswith("\n"):
-                self.comment += " "
-            self.comment += clk
-
-    def emt(self) -> Optional[float]:
+    def emt(self) -> float | None:
         """
-        Parses the first valid ``[%emt ...]`` annotation in the comment of
+        Parses the last valid ``[%emt ...]`` annotation in the comment of
         this node, if any.
 
         Returns the player's elapsed move time use for the comment of this
         move, in seconds.
         """
-        match = EMT_REGEX.search(self.comment)
-        if match is None:
-            return None
-        return int(match.group("hours")) * 3600 + int(match.group("minutes")) * 60 + float(match.group("seconds"))
+        match = _last_annotation("emt", " ".join(self.comments))
+        return _parse_clock(match) if match else None
 
-    def set_emt(self, seconds: Optional[float]) -> None:
+    def set_emt(self, seconds: float | None) -> None:
         """
-        Replaces the first valid ``[%emt ...]`` annotation in the comment of
-        this node or adds a new one.
+        Replaces the last valid ``[%emt ...]`` annotation in the comment of
+        this node (removing any others) or adds a new one.
         """
-        emt = ""
-        if seconds is not None:
-            seconds = max(0, seconds)
-            hours = int(seconds // 3600)
-            minutes = int(seconds % 3600 // 60)
-            seconds = seconds % 3600 % 60
-            seconds_part = f"{seconds:06.3f}".rstrip("0").rstrip(".")
-            emt = f"[%emt {hours:d}:{minutes:02d}:{seconds_part}]"
+        emt = "" if seconds is None else _format_clock("emt", seconds)
+        self._replace_or_add_annotation(emt, "emt")
 
-        self.comment, found = EMT_REGEX.subn(_condense_affix(emt), self.comment, count=1)
+    def _replace_or_add_annotation(self, text: str, kind: _AnnotationKind) -> None:
+        # Replace the last occurrence, which is the one that counts, and
+        # remove all others.
+        total = sum(1 for comment in self.comments for _ in _annotations(kind, comment))
+        seen = 0
 
-        if not found and emt:
-            if self.comment and not self.comment.endswith(" ") and not self.comment.endswith("\n"):
-                self.comment += " "
-            self.comment += emt
+        def repl(match: re.Match[str]) -> str:
+            nonlocal seen
+            if _annotation_kind(match) != kind:
+                return match.group(0)
+            seen += 1
+            return _condense_affix(text if seen == total else "")(match)
+
+        for index, comment in enumerate(self.comments):
+            edited = _ANNOTATION_REGEX.sub(repl, comment)
+            # Removing adjacent annotations can leave behind whitespace.
+            self.comments[index] = edited.strip() if edited != comment else comment
+        self.comments = list(filter(None, self.comments))
+
+        if not total and text:
+            self.comments.append(text)
 
     @abc.abstractmethod
     def accept(self, visitor: BaseVisitor[ResultT]) -> ResultT:
@@ -658,37 +1039,77 @@ class ChildNode(GameNode):
     Extends :class:`~chess.pgn.GameNode`.
     """
 
-    parent: GameNode
-    """The parent node."""
-
-    move: chess.Move
-    """The move leading to this node."""
-
-    starting_comment: str
-    """
-    A comment for the start of a variation. Only nodes that
-    actually start a variation (:func:`~chess.pgn.GameNode.starts_variation()`
-    checks this) can have a starting comment. The root node can not have
-    a starting comment.
-    """
-
-    nags: Set[int]
-    """
-    A set of NAGs as integers. NAGs always go behind a move, so the root
-    node of the game will never have NAGs.
-    """
-
-    def __init__(self, parent: GameNode, move: chess.Move, *, comment: str = "", starting_comment: str = "", nags: Iterable[int] = []) -> None:
-        super().__init__(comment=comment)
-        self.parent = parent
-        self.move = move
+    def __init__(
+        self,
+        parent: GameNode,
+        move: chess.Move,
+        *,
+        comment: str | list[str] = "",
+        starting_comment: str | list[str] = "",
+        nags: Iterable[int] = [],
+        starting_nags: Iterable[int] = [],
+    ) -> None:
+        super().__init__(comment=comment, nags=nags)
+        self._parent = parent
+        self._move = move
         self.parent.variations.append(self)
 
-        self.nags.update(nags)
-        self.starting_comment = starting_comment
+        self._starting_comments: list[str] | None = _standardize_comments(starting_comment) if starting_comment else None
+        self._starting_nags: set[int] | None = set(starting_nags) if starting_nags else None  # ty: ignore[truthiness-test-of-iterable]
 
+    @property
+    def starting_comments(self) -> list[str]:
+        """
+        Comments that go before the move leading to this node.
+
+        Starting comments can be set on any node, but in PGN they can only be
+        told apart at the start of a variation (see
+        :func:`~chess.pgn.GameNode.starts_variation()`). Elsewhere they are
+        written before the move, but when the PGN is read again, they become
+        :data:`~chess.pgn.GameNode.comments` of the parent node.
+        """
+        if self._starting_comments is None:
+            self._starting_comments = []
+        return self._starting_comments
+
+    @starting_comments.setter
+    def starting_comments(self, starting_comments: list[str]) -> None:
+        self._starting_comments = starting_comments
+
+    @property
+    def starting_nags(self) -> set[int]:
+        """
+        A set of NAGs as integers, going before the move leading to this node,
+        like ``$142`` (better is) in ``( $142 1... c5 )``.
+
+        Round trips through PGN like
+        :data:`~chess.pgn.ChildNode.starting_comments`: Exactly at the start of
+        a variation, otherwise they become
+        :data:`~chess.pgn.GameNode.nags` of the parent node.
+        """
+        if self._starting_nags is None:
+            self._starting_nags = set()
+        return self._starting_nags
+
+    @starting_nags.setter
+    def starting_nags(self, starting_nags: set[int]) -> None:
+        self._starting_nags = starting_nags
+
+    @property
+    @override
+    def parent(self) -> GameNode:
+        """The parent node."""
+        return self._parent
+
+    @property
+    @override
+    def move(self) -> chess.Move:
+        """The move leading to this node."""
+        return self._move
+
+    @override
     def board(self) -> chess.Board:
-        stack: List[chess.Move] = []
+        stack: list[chess.Move] = []
         node: GameNode = self
 
         while node.move is not None and node.parent is not None:
@@ -702,6 +1123,7 @@ class ChildNode(GameNode):
 
         return board
 
+    @override
     def ply(self) -> int:
         ply = 0
         node: GameNode = self
@@ -721,7 +1143,7 @@ class ChildNode(GameNode):
         """
         return self.parent.board().san(self.move)
 
-    def uci(self, *, chess960: Optional[bool] = None) -> str:
+    def uci(self, *, chess960: bool | None = None) -> str:
         """
         Gets the UCI notation of the move leading to this node.
         See :func:`chess.Board.uci()`.
@@ -732,6 +1154,7 @@ class ChildNode(GameNode):
         """
         return self.parent.board().uci(self.move, chess960=chess960)
 
+    @override
     def end(self) -> ChildNode:
         """
         Follows the main variation to the end and returns the last node.
@@ -741,8 +1164,12 @@ class ChildNode(GameNode):
         return typing.cast(ChildNode, super().end())
 
     def _accept_node(self, parent_board: chess.Board, visitor: BaseVisitor[ResultT]) -> None:
-        if self.starting_comment:
-            visitor.visit_comment(self.starting_comment)
+        if self._starting_comments:
+            visitor.visit_comment(self._starting_comments)
+
+        if self._starting_nags:
+            for nag in sorted(self._starting_nags):
+                visitor.visit_nag(nag)
 
         visitor.visit_move(parent_board, self.move)
 
@@ -750,11 +1177,12 @@ class ChildNode(GameNode):
         visitor.visit_board(parent_board)
         parent_board.pop()
 
-        for nag in sorted(self.nags):
-            visitor.visit_nag(nag)
+        if self._nags:
+            for nag in sorted(self._nags):
+                visitor.visit_nag(nag)
 
-        if self.comment:
-            visitor.visit_comment(self.comment)
+        if self._comments:
+            visitor.visit_comment(self._comments)
 
     def _accept(self, parent_board: chess.Board, visitor: BaseVisitor[ResultT], *, sidelines: bool = True) -> None:
         stack = [_AcceptFrame(self, sidelines=sidelines)]
@@ -789,6 +1217,7 @@ class ChildNode(GameNode):
             else:
                 stack.pop()
 
+    @override
     def accept(self, visitor: BaseVisitor[ResultT]) -> ResultT:
         self._accept(self.parent.board(), visitor, sidelines=False)
         return visitor.result()
@@ -800,14 +1229,12 @@ class ChildNode(GameNode):
             return f"<{type(self).__name__} at {id(self):#x} (dangling: {self.move})>"
         else:
             return "<{} at {:#x} ({}{} {} ...)>".format(
-                type(self).__name__,
-                id(self),
-                parent_board.fullmove_number,
-                "." if parent_board.turn == chess.WHITE else "...",
-                parent_board.san(self.move))
+                type(self).__name__, id(self), parent_board.fullmove_number, "." if parent_board.turn == chess.WHITE else "...", parent_board.san(self.move)
+            )
 
 
 GameT = TypeVar("GameT", bound="Game")
+
 
 class Game(GameNode):
     """
@@ -827,25 +1254,37 @@ class Game(GameNode):
     Headers(Event='?', Site='?', Date='????.??.??', Round='?', White='?', Black='?', Result='*')
     """
 
-    errors: List[Exception]
+    errors: list[Exception]
     """
     A list of errors (such as illegal or ambiguous moves) encountered while
     parsing the game.
     """
 
-    def __init__(self, headers: Optional[Union[Mapping[str, str], Iterable[Tuple[str, str]]]] = None) -> None:
+    def __init__(self, headers: Mapping[str, str] | Iterable[tuple[str, str]] | None = None) -> None:
         super().__init__()
         self.headers = Headers(headers)
         self.errors = []
 
+    @property
+    @override
+    def parent(self) -> None:
+        return None
+
+    @property
+    @override
+    def move(self) -> None:
+        return None
+
+    @override
     def board(self) -> chess.Board:
         return self.headers.board()
 
+    @override
     def ply(self) -> int:
         # Optimization: Parse FEN only for custom starting positions.
         return self.board().ply() if "FEN" in self.headers else 0
 
-    def setup(self, board: Union[chess.Board, str]) -> None:
+    def setup(self, board: chess.Board | str) -> None:
         """
         Sets up a specific starting position. This sets (or resets) the
         ``FEN``, ``SetUp``, and ``Variant`` header tags.
@@ -873,6 +1312,7 @@ class Game(GameNode):
         else:
             self.headers.pop("Variant", None)
 
+    @override
     def accept(self, visitor: BaseVisitor[ResultT]) -> ResultT:
         """
         Traverses the game in PGN order using the given *visitor*. Returns
@@ -885,8 +1325,12 @@ class Game(GameNode):
                 board = self.board()
                 visitor.visit_board(board)
 
-                if self.comment:
-                    visitor.visit_comment(self.comment)
+                if self._nags:
+                    for nag in sorted(self._nags):
+                        visitor.visit_nag(nag)
+
+                if self._comments:
+                    visitor.visit_comment(self._comments)
 
                 if self.variations:
                     self.variations[0]._accept(board, visitor)
@@ -896,16 +1340,32 @@ class Game(GameNode):
         visitor.end_game()
         return visitor.result()
 
-    def time_control(self) -> TimeControl:
+    def time_control(self) -> TimeControl | None:
         """
-        Returns the time control of the game. If the game has no time control
-        information, the default time control ('UNKNOWN') is returned.
+        Parses the ``TimeControl`` header of the game.
+
+        Returns ``None`` if the time control is unknown, i.e., the header
+        is missing, empty, or ``?``.
+
+        :raises: :exc:`ValueError` if the header is invalid.
         """
         time_control_header = self.headers.get("TimeControl", "")
-        return parse_time_control(time_control_header)
+        if time_control_header in ["", "?"]:
+            return None
+        return TimeControl.from_pgn(time_control_header)
+
+    def set_time_control(self, time_control: TimeControl | None) -> None:
+        """
+        Sets the ``TimeControl`` header of the game, or ``?`` if the time
+        control is ``None`` (unknown).
+
+        :raises: :exc:`ValueError` if the time control cannot be represented
+            in PGN. See :func:`TimeControl.pgn() <chess.pgn.TimeControl.pgn>`.
+        """
+        self.headers["TimeControl"] = "?" if time_control is None else time_control.pgn()
 
     @classmethod
-    def from_board(cls: Type[GameT], board: chess.Board) -> GameT:
+    def from_board(cls, board: chess.Board) -> Self:
         """Creates a game from the move stack of a :class:`~chess.Board()`."""
         # Setup the initial position.
         game = cls()
@@ -920,12 +1380,12 @@ class Game(GameNode):
         return game
 
     @classmethod
-    def without_tag_roster(cls: Type[GameT]) -> GameT:
+    def without_tag_roster(cls) -> Self:
         """Creates an empty game without the default Seven Tag Roster."""
         return cls(headers={})
 
     @classmethod
-    def builder(cls: Type[GameT]) -> GameBuilder[GameT]:
+    def builder(cls) -> GameBuilder[Self]:
         return GameBuilder(Game=cls)
 
     def __repr__(self) -> str:
@@ -936,26 +1396,20 @@ class Game(GameNode):
             self.headers.get("Black", "?"),
             self.headers.get("Date", "????.??.??"),
             self.headers.get("Site", "?"),
-            f", {len(self.errors)} errors" if self.errors else "")
+            f", {len(self.errors)} errors" if self.errors else "",
+        )
 
 
 HeadersT = TypeVar("HeadersT", bound="Headers")
 
+
 class Headers(MutableMapping[str, str]):
-    def __init__(self, data: Optional[Union[Mapping[str, str], Iterable[Tuple[str, str]]]] = None, **kwargs: str) -> None:
-        self._tag_roster: Dict[str, str] = {}
-        self._others: Dict[str, str] = {}
+    def __init__(self, data: Mapping[str, str] | Iterable[tuple[str, str]] | None = None, **kwargs: str) -> None:
+        self._tag_roster: dict[str, str] = {}
+        self._others: dict[str, str] = {}
 
         if data is None:
-            data = {
-                "Event": "?",
-                "Site": "?",
-                "Date": "????.??.??",
-                "Round": "?",
-                "White": "?",
-                "Black": "?",
-                "Result": "*"
-            }
+            data = {"Event": "?", "Site": "?", "Date": "????.??.??", "Round": "?", "White": "?", "Black": "?", "Result": "*"}
 
         self.update(data, **kwargs)
 
@@ -970,15 +1424,14 @@ class Headers(MutableMapping[str, str]):
 
     def is_wild(self) -> bool:
         # http://www.freechess.org/Help/HelpFiles/wild.html
-        return self.get("Variant", "").lower() in [
-            "wild/0", "wild/1", "wild/2", "wild/3", "wild/4", "wild/5",
-            "wild/6", "wild/7", "wild/8", "wild/8a"]
+        return self.get("Variant", "").lower() in ["wild/0", "wild/1", "wild/2", "wild/3", "wild/4", "wild/5", "wild/6", "wild/7", "wild/8", "wild/8a"]
 
-    def variant(self) -> Type[chess.Board]:
+    def variant(self) -> type[chess.Board]:
         if "Variant" not in self or self.is_chess960() or self.is_wild():
             return chess.Board
         else:
             from chess.variant import find_variant
+
             return find_variant(self["Variant"])
 
     def board(self) -> chess.Board:
@@ -989,12 +1442,12 @@ class Headers(MutableMapping[str, str]):
         return board
 
     def __setitem__(self, key: str, value: str) -> None:
+        if key not in TAG_ROSTER and not _TAG_NAME_REGEX.match(key):
+            raise ValueError(f"invalid pgn header tag: {key!r}")
+        if "\n" in value or "\r" in value:
+            raise ValueError(f"line break in pgn header {key}: {value!r}")
         if key in TAG_ROSTER:
             self._tag_roster[key] = value
-        elif not TAG_NAME_REGEX.match(key):
-            raise ValueError(f"invalid pgn header tag: {key!r}")
-        elif "\n" in value or "\r" in value:
-            raise ValueError(f"line break in pgn header {key}: {value!r}")
         else:
             self._others[key] = value
 
@@ -1024,16 +1477,15 @@ class Headers(MutableMapping[str, str]):
         return self.copy()
 
     def __repr__(self) -> str:
-        return "{}({})".format(
-            type(self).__name__,
-            ", ".join("{}={!r}".format(key, value) for key, value in self.items()))
+        return "{}({})".format(type(self).__name__, ", ".join("{}={!r}".format(key, value) for key, value in self.items()))
 
     @classmethod
-    def builder(cls: Type[HeadersT]) -> HeadersBuilder[HeadersT]:
+    def builder(cls) -> HeadersBuilder[Self]:
         return HeadersBuilder(Headers=cls)
 
 
 MainlineMapT = TypeVar("MainlineMapT")
+
 
 class Mainline(Generic[MainlineMapT]):
     def __init__(self, start: GameNode, f: Callable[[ChildNode], MainlineMapT]) -> None:
@@ -1081,11 +1533,11 @@ class BaseVisitor(abc.ABC, Generic[ResultT]):
     The methods are called in PGN order.
     """
 
-    def begin_game(self) -> Optional[SkipType]:
+    def begin_game(self) -> SkipType | None:
         """Called at the start of a game."""
         pass
 
-    def begin_headers(self) -> Optional[Headers]:
+    def begin_headers(self) -> Headers | None:
         """Called before visiting game headers."""
         pass
 
@@ -1093,32 +1545,16 @@ class BaseVisitor(abc.ABC, Generic[ResultT]):
         """Called for each game header."""
         pass
 
-    def end_headers(self) -> Optional[SkipType]:
+    def end_headers(self) -> SkipType | None:
         """Called after visiting game headers."""
         pass
 
-    def begin_parse_san(self, board: chess.Board, san: str) -> Optional[SkipType]:
+    def begin_parse_san(self, board: chess.Board, san: str) -> SkipType | None:
         """
         When the visitor is used by a parser, this is called at the start of
         each standard algebraic notation detailing a move.
         """
         pass
-
-    def parse_san(self, board: chess.Board, san: str) -> chess.Move:
-        """
-        When the visitor is used by a parser, this is called to parse a move
-        in standard algebraic notation.
-
-        You can override the default implementation to work around specific
-        quirks of your input format.
-
-        .. deprecated:: 1.1
-            This method is very limited, because it is only called on moves
-            that the parser recognizes in the first place. Instead of adding
-            workarounds here, please report common quirks so that
-            they can be handled for everyone.
-        """
-        return board.parse_san(san)
 
     def visit_move(self, board: chess.Board, move: chess.Move) -> None:
         """
@@ -1137,7 +1573,7 @@ class BaseVisitor(abc.ABC, Generic[ResultT]):
         """
         pass
 
-    def visit_comment(self, comment: str) -> None:
+    def visit_comment(self, comment: list[str]) -> None:
         """Called for each comment."""
         pass
 
@@ -1145,7 +1581,7 @@ class BaseVisitor(abc.ABC, Generic[ResultT]):
         """Called for each NAG."""
         pass
 
-    def begin_variation(self) -> Optional[SkipType]:
+    def begin_variation(self) -> SkipType | None:
         """
         Called at the start of a new variation. It is not called for the
         mainline of the game.
@@ -1175,6 +1611,24 @@ class BaseVisitor(abc.ABC, Generic[ResultT]):
         raise error
 
 
+@dataclasses.dataclass
+class _GameBuilderFrame:
+    node: GameNode
+    starting_comments: list[str] = dataclasses.field(default_factory=list)
+    starting_nags: set[int] = dataclasses.field(default_factory=set)
+    in_variation: bool = False
+
+    def add_comments(self, comments: list[str]) -> None:
+        self.node.comments.extend(comments)
+        self.node.comments = list(filter(None, self.node.comments))
+
+    def at_variation_start(self) -> bool:
+        # Comments and NAGs at the start of a variation go before its first
+        # move. Otherwise, they go behind the current move, or to the root
+        # node if they occur before any move of the game.
+        return not self.in_variation and not (self.node.parent is None and self.node.is_end())
+
+
 class GameBuilder(BaseVisitor[GameT]):
     """
     Creates a game model. Default visitor for :func:`~chess.pgn.read_game()`.
@@ -1183,57 +1637,77 @@ class GameBuilder(BaseVisitor[GameT]):
     @typing.overload
     def __init__(self: GameBuilder[Game]) -> None: ...
     @typing.overload
-    def __init__(self: GameBuilder[GameT], *, Game: Type[GameT]) -> None: ...
+    def __init__(self, *, Game: type[GameT]) -> None: ...
     def __init__(self, *, Game: Any = Game) -> None:
         self.Game = Game
 
+    @override
     def begin_game(self) -> None:
         self.game: GameT = self.Game()
+        self.variation_stack: list[_GameBuilderFrame] = [_GameBuilderFrame(self.game)]
 
-        self.variation_stack: List[GameNode] = [self.game]
-        self.starting_comment = ""
-        self.in_variation = False
-
+    @override
     def begin_headers(self) -> Headers:
         return self.game.headers
 
+    @override
     def visit_header(self, tagname: str, tagvalue: str) -> None:
         self.game.headers[tagname] = tagvalue
 
+    @override
     def visit_nag(self, nag: int) -> None:
-        self.variation_stack[-1].nags.add(nag)
+        frame = self.variation_stack[-1]
+        if frame.at_variation_start():
+            frame.starting_nags.add(nag)
+        else:
+            frame.node.nags.add(nag)
 
+    @override
     def begin_variation(self) -> None:
-        parent = self.variation_stack[-1].parent
+        parent = self.variation_stack[-1].node.parent
         assert parent is not None, "begin_variation called, but root node on top of stack"
-        self.variation_stack.append(parent)
-        self.in_variation = False
+        self.variation_stack.append(_GameBuilderFrame(parent))
 
+    @override
     def end_variation(self) -> None:
-        self.variation_stack.pop()
+        frame = self.variation_stack.pop()
+        if frame.starting_comments:
+            # The variation contained no move that its starting comments
+            # could be attached to. Keep them as comments of the move
+            # that the variation is an alternative to.
+            self.variation_stack[-1].add_comments(frame.starting_comments)
+        if frame.starting_nags:
+            # Likewise for starting NAGs.
+            self.variation_stack[-1].node.nags.update(frame.starting_nags)
 
+    @override
     def visit_result(self, result: str) -> None:
         if self.game.headers.get("Result", "*") == "*":
             self.game.headers["Result"] = result
 
-    def visit_comment(self, comment: str) -> None:
-        if self.in_variation or (self.variation_stack[-1].parent is None and self.variation_stack[-1].is_end()):
-            # Add as a comment for the current node if in the middle of
-            # a variation. Add as a comment for the game if the comment
-            # starts before any move.
-            new_comment = [self.variation_stack[-1].comment, comment]
-            self.variation_stack[-1].comment = " ".join(filter(None, new_comment))
+    @override
+    def visit_comment(self, comment: str | list[str]) -> None:
+        comments = _standardize_comments(comment)
+        frame = self.variation_stack[-1]
+        if frame.at_variation_start():
+            frame.starting_comments.extend(comments)
+            frame.starting_comments = list(filter(None, frame.starting_comments))
         else:
-            # Otherwise, it is a starting comment.
-            new_comment = [self.starting_comment, comment]
-            self.starting_comment = " ".join(filter(None, new_comment))
+            frame.add_comments(comments)
 
+    @override
     def visit_move(self, board: chess.Board, move: chess.Move) -> None:
-        self.variation_stack[-1] = self.variation_stack[-1].add_variation(move)
-        self.variation_stack[-1].starting_comment = self.starting_comment
-        self.starting_comment = ""
-        self.in_variation = True
+        frame = self.variation_stack[-1]
+        frame.node = frame.node.add_variation(move)
+        if frame.starting_comments:
+            frame.node.starting_comments = frame.starting_comments
+            frame.starting_comments = []
+        if frame.starting_nags:
+            frame.node.starting_nags = frame.starting_nags
+            frame.starting_nags = set()
+        frame.in_variation = True
 
+    @override
     def handle_error(self, error: Exception) -> None:
         """
         Populates :data:`chess.pgn.Game.errors` with encountered errors and
@@ -1257,8 +1731,8 @@ class GameBuilder(BaseVisitor[GameT]):
         >>> import chess.pgn
         >>>
         >>> class MyGameBuilder(chess.pgn.GameBuilder):
-        >>>     def handle_error(self, error: Exception) -> None:
-        >>>         pass  # Ignore error
+        ...     def handle_error(self, error: Exception) -> None:
+        ...         pass  # Ignore error
         >>>
         >>> pgn = open("data/pgn/kasparov-deep-blue-1997.pgn")
         >>>
@@ -1267,6 +1741,7 @@ class GameBuilder(BaseVisitor[GameT]):
         LOGGER.error("%s while parsing %r", error, self.game)
         self.game.errors.append(error)
 
+    @override
     def result(self) -> GameT:
         """
         Returns the visited :class:`~chess.pgn.Game()`.
@@ -1280,20 +1755,24 @@ class HeadersBuilder(BaseVisitor[HeadersT]):
     @typing.overload
     def __init__(self: HeadersBuilder[Headers]) -> None: ...
     @typing.overload
-    def __init__(self: HeadersBuilder[HeadersT], *, Headers: Type[Headers]) -> None: ...
+    def __init__(self, *, Headers: type[HeadersT]) -> None: ...
     def __init__(self, *, Headers: Any = Headers) -> None:
         self.Headers = Headers
 
+    @override
     def begin_headers(self) -> HeadersT:
         self.headers: HeadersT = self.Headers({})
         return self.headers
 
+    @override
     def visit_header(self, tagname: str, tagvalue: str) -> None:
         self.headers[tagname] = tagvalue
 
+    @override
     def end_headers(self) -> SkipType:
         return SKIP
 
+    @override
     def result(self) -> HeadersT:
         return self.headers
 
@@ -1304,20 +1783,25 @@ class BoardBuilder(BaseVisitor[chess.Board]):
     on the move stack.
     """
 
+    @override
     def begin_game(self) -> None:
-        self.skip_variation_depth = 0
+        self.skip_variation_depth: int = 0
 
+    @override
     def begin_variation(self) -> SkipType:
         self.skip_variation_depth += 1
         return SKIP
 
+    @override
     def end_variation(self) -> None:
         self.skip_variation_depth = max(self.skip_variation_depth - 1, 0)
 
+    @override
     def visit_board(self, board: chess.Board) -> None:
         if not self.skip_variation_depth:
             self.board = board
 
+    @override
     def result(self) -> chess.Board:
         return self.board
 
@@ -1325,33 +1809,37 @@ class BoardBuilder(BaseVisitor[chess.Board]):
 class SkipVisitor(BaseVisitor[Literal[True]]):
     """Skips a game."""
 
+    @override
     def begin_game(self) -> SkipType:
         return SKIP
 
+    @override
     def end_headers(self) -> SkipType:
         return SKIP
 
+    @override
     def begin_variation(self) -> SkipType:
         return SKIP
 
+    @override
     def result(self) -> Literal[True]:
         return True
 
 
 class StringExporterMixin:
-    def __init__(self, *, columns: Optional[int] = 80, headers: bool = True, comments: bool = True, variations: bool = True):
+    def __init__(self, *, columns: int | None = 80, headers: bool = True, comments: bool = True, variations: bool = True):
         self.columns = columns
         self.headers = headers
         self.comments = comments
         self.variations = variations
 
-        self.found_headers = False
+        self.found_headers: bool = False
 
-        self.force_movenumber = True
+        self.force_movenumber: bool = True
 
-        self.lines: List[str] = []
-        self.current_line = ""
-        self.variation_depth = 0
+        self.lines: list[str] = []
+        self.current_line: str = ""
+        self.variation_depth: int = 0
 
     def flush_current_line(self) -> None:
         if self.current_line:
@@ -1376,13 +1864,14 @@ class StringExporterMixin:
     def visit_header(self, tagname: str, tagvalue: str) -> None:
         if self.headers:
             self.found_headers = True
-            self.write_line(f"[{tagname} \"{tagvalue}\"]")
+            escaped_tagvalue = tagvalue.replace("\\", "\\\\").replace('"', '\\"')
+            self.write_line(f'[{tagname} "{escaped_tagvalue}"]')
 
     def end_headers(self) -> None:
         if self.found_headers:
             self.write_line()
 
-    def begin_variation(self) -> Optional[SkipType]:
+    def begin_variation(self) -> SkipType | None:
         self.variation_depth += 1
 
         if self.variations:
@@ -1399,9 +1888,15 @@ class StringExporterMixin:
             self.write_token(") ")
             self.force_movenumber = True
 
-    def visit_comment(self, comment: str) -> None:
+    def visit_comment(self, comment: str | list[str]) -> None:
         if self.comments and (self.variations or not self.variation_depth):
-            self.write_token("{ " + comment.replace("}", "").strip() + " } ")
+
+            def pgn_format(comments: list[str]) -> str:
+                edit = map(lambda s: s.replace("{", "").replace("}", ""), comments)
+                return " ".join(f"{{ {comment} }}" for comment in edit if comment)
+
+            comments = _standardize_comments(comment)
+            self.write_token(pgn_format(comments) + " ")
             self.force_movenumber = True
 
     def visit_nag(self, nag: int) -> None:
@@ -1443,6 +1938,7 @@ class StringExporter(StringExporterMixin, BaseVisitor[str]):
     There will be no newline characters at the end of the string.
     """
 
+    @override
     def result(self) -> str:
         if self.current_line:
             return "\n".join(itertools.chain(self.lines, [self.current_line.rstrip()])).rstrip()
@@ -1467,13 +1963,15 @@ class FileExporter(StringExporterMixin, BaseVisitor[int]):
     >>>
     >>> new_pgn = open("/dev/null", "w", encoding="utf-8")
     >>> exporter = chess.pgn.FileExporter(new_pgn)
-    >>> game.accept(exporter)
+    >>> game.accept(exporter)  # Number of characters written
+    96
     """
 
-    def __init__(self, handle: TextIO, *, columns: Optional[int] = 80, headers: bool = True, comments: bool = True, variations: bool = True):
+    def __init__(self, handle: TextIO, *, columns: int | None = 80, headers: bool = True, comments: bool = True, variations: bool = True):
         super().__init__(columns=columns, headers=headers, comments=comments, variations=variations)
         self.handle = handle
 
+    @override
     def begin_game(self) -> None:
         self.written: int = 0
         super().begin_game()
@@ -1489,6 +1987,7 @@ class FileExporter(StringExporterMixin, BaseVisitor[int]):
         self.written += self.handle.write(line.rstrip())
         self.written += self.handle.write("\n")
 
+    @override
     def result(self) -> int:
         return self.written
 
@@ -1500,9 +1999,9 @@ class FileExporter(StringExporterMixin, BaseVisitor[int]):
 
 
 @typing.overload
-def read_game(handle: TextIO) -> Optional[Game]: ...
+def read_game(handle: TextIO) -> Game | None: ...
 @typing.overload
-def read_game(handle: TextIO, *, Visitor: Callable[[], BaseVisitor[ResultT]]) -> Optional[ResultT]: ...
+def read_game(handle: TextIO, *, Visitor: Callable[[], BaseVisitor[ResultT]]) -> ResultT | None: ...
 def read_game(handle: TextIO, *, Visitor: Any = GameBuilder) -> Any:
     """
     Reads a game from a file opened in text mode.
@@ -1558,8 +2057,9 @@ def read_game(handle: TextIO, *, Visitor: Any = GameBuilder) -> Any:
 
     found_game = False
     skipping_game = False
-    managed_headers: Optional[Headers] = None
-    unmanaged_headers: Optional[Headers] = None
+    managed_headers: Headers | None = None
+    unmanaged_headers: Headers | None = None
+    board_stack: list[chess.Board] = []
 
     # Ignore leading empty lines and comments.
     line = handle.readline().lstrip("\ufeff")
@@ -1589,21 +2089,23 @@ def read_game(handle: TextIO, *, Visitor: Any = GameBuilder) -> Any:
                 if not isinstance(managed_headers, Headers):
                     unmanaged_headers = Headers({})
 
-        if not line.startswith("["):
+        stripped = line.lstrip()
+        if not stripped.startswith("["):
             break
 
         consecutive_empty_lines = 0
 
         if not skipping_game:
-            tag_match = TAG_REGEX.match(line)
-            if tag_match:
-                visitor.visit_header(tag_match.group(1), tag_match.group(2))
+            # Stop at invalid or malformed headers, ignoring the rest of the line.
+            pos = 0
+            while tag_match := _TAG_REGEX.match(stripped, pos):
+                tagvalue = tag_match.group(2)
+                if "\\" in tagvalue:
+                    tagvalue = _TAG_UNESCAPE_REGEX.sub(r"\1", tagvalue)
+                visitor.visit_header(tag_match.group(1), tagvalue)
                 if unmanaged_headers is not None:
-                    unmanaged_headers[tag_match.group(1)] = tag_match.group(2)
-            else:
-                # Ignore invalid or malformed headers.
-                line = handle.readline()
-                continue
+                    unmanaged_headers[tag_match.group(1)] = tagvalue
+                pos = tag_match.end()
 
         line = handle.readline()
 
@@ -1647,7 +2149,7 @@ def read_game(handle: TextIO, *, Visitor: Any = GameBuilder) -> Any:
                     line = handle.readline()
                     continue
 
-            for match in SKIP_MOVETEXT_REGEX.finditer(line):
+            for match in _SKIP_MOVETEXT_REGEX.finditer(line):
                 token = match.group(0)
                 if token == "{":
                     in_comment = True
@@ -1663,6 +2165,7 @@ def read_game(handle: TextIO, *, Visitor: Any = GameBuilder) -> Any:
 
     # Parse movetext.
     skip_variation_depth = 0
+    skip_after_error = False
     fresh_line = True
     while line:
         if fresh_line:
@@ -1676,83 +2179,86 @@ def read_game(handle: TextIO, *, Visitor: Any = GameBuilder) -> Any:
                 return visitor.result()
         fresh_line = True
 
-        for match in MOVETEXT_REGEX.finditer(line):
+        for match in _MOVETEXT_REGEX.finditer(line):
             token = match.group(0)
+            token_type = match.lastgroup
 
-            if token.startswith("{"):
-                # Consume until the end of the comment.
-                start_index = 2 if token.startswith("{ ") else 1
-                line = token[start_index:]
-
-                comment_lines = []
-                while line and "}" not in line:
-                    comment_lines.append(line)
+            if token_type == "comment":
+                comment = token[2 if token.startswith("{ ") else 1 :]
+                if comment.endswith("}"):
+                    comment = comment[:-1].removesuffix(" ")
+                else:
+                    # The comment spans multiple lines. Consume until its end.
+                    comment_lines = [comment]
                     line = handle.readline()
+                    while line and "}" not in line:
+                        comment_lines.append(line)
+                        line = handle.readline()
 
-                if line:
-                    close_index = line.find("}")
-                    end_index = close_index - 1 if close_index > 0 and line[close_index - 1] == " " else close_index
-                    comment_lines.append(line[:end_index])
-                    line = line[close_index + 1:]
+                    if line:
+                        close_index = line.find("}")
+                        comment_lines.append(line[:close_index].removesuffix(" "))
+                        line = line[close_index + 1 :]
+
+                    comment = "".join(comment_lines)
+
+                    # Continue with the rest of the current line.
+                    fresh_line = False
 
                 if not skip_variation_depth:
-                    visitor.visit_comment("".join(comment_lines))
+                    visitor.visit_comment(comment)
 
-                # Continue with the current line.
-                fresh_line = False
-                break
-            elif token == "(":
+                if not fresh_line:
+                    break
+            elif token_type == "begin_variation":
                 if skip_variation_depth:
                     skip_variation_depth += 1
                 elif board_stack[-1].move_stack:
                     if visitor.begin_variation() is SKIP:
                         skip_variation_depth = 1
+                        skip_after_error = False
                     else:
                         board = board_stack[-1].copy()
                         board.pop()
                         board_stack.append(board)
-            elif token == ")":
+            elif token_type == "end_variation":
                 if skip_variation_depth == 1:
-                    skip_variation_depth = 0
-                    visitor.end_variation()
+                    # After an error in the mainline, ignore the unmatched
+                    # closing bracket and keep skipping.
+                    if not skip_after_error or len(board_stack) > 1:
+                        skip_variation_depth = 0
+                        visitor.end_variation()
+                        if skip_after_error:
+                            board_stack.pop()
                 elif skip_variation_depth:
                     skip_variation_depth -= 1
                 elif len(board_stack) > 1:
                     visitor.end_variation()
                     board_stack.pop()
+            elif token_type == "result" and len(board_stack) == 1 and (not skip_variation_depth or (skip_after_error and skip_variation_depth == 1)):
+                visitor.visit_result(token)
             elif skip_variation_depth:
                 continue
-            elif token.startswith(";"):
-                break
-            elif token.startswith("$"):
-                # Found a NAG.
-                visitor.visit_nag(int(token[1:]))
-            elif token == "?":
-                visitor.visit_nag(NAG_MISTAKE)
-            elif token == "??":
-                visitor.visit_nag(NAG_BLUNDER)
-            elif token == "!":
-                visitor.visit_nag(NAG_GOOD_MOVE)
-            elif token == "!!":
-                visitor.visit_nag(NAG_BRILLIANT_MOVE)
-            elif token == "!?":
-                visitor.visit_nag(NAG_SPECULATIVE_MOVE)
-            elif token == "?!":
-                visitor.visit_nag(NAG_DUBIOUS_MOVE)
-            elif token in ["1-0", "0-1", "1/2-1/2", "*"] and len(board_stack) == 1:
-                visitor.visit_result(token)
-            else:
-                # Parse SAN tokens.
+            elif token_type == "san" or token_type == "result":
+                # Parse SAN tokens. Result tokens are not valid in variations
+                # and will be reported as invalid SAN.
                 if visitor.begin_parse_san(board_stack[-1], token) is not SKIP:
                     try:
-                        move = visitor.parse_san(board_stack[-1], token)
+                        move = board_stack[-1].parse_san(token)
                     except ValueError as error:
                         visitor.handle_error(error)
                         skip_variation_depth = 1
+                        skip_after_error = True
                     else:
                         visitor.visit_move(board_stack[-1], move)
                         board_stack[-1].push(move)
                 visitor.visit_board(board_stack[-1])
+            elif token_type == "rest_of_line_comment":
+                break
+            elif token_type == "nag":
+                visitor.visit_nag(int(token[1:]))
+            else:
+                visitor.visit_nag(_SUFFIX_ANNOTATION_NAGS[token])
 
         if fresh_line:
             line = handle.readline()
@@ -1761,7 +2267,7 @@ def read_game(handle: TextIO, *, Visitor: Any = GameBuilder) -> Any:
     return visitor.result()
 
 
-def read_headers(handle: TextIO) -> Optional[Headers]:
+def read_headers(handle: TextIO) -> Headers | None:
     """
     Reads game headers from a PGN file opened in text mode. Skips the rest of
     the game.
@@ -1794,11 +2300,11 @@ def read_headers(handle: TextIO) -> Optional[Headers]:
     ...     pgn.seek(offset)
     ...     chess.pgn.read_game(pgn)  # doctest: +ELLIPSIS
     0
-    <Game at ... ('Garry Kasparov' vs. 'Deep Blue (Computer)', 1997.??.??)>
+    <Game at ... ('Garry Kasparov' vs. 'Deep Blue (Computer)', '1997.??.??' at '01')>
     1436
-    <Game at ... ('Garry Kasparov' vs. 'Deep Blue (Computer)', 1997.??.??)>
+    <Game at ... ('Garry Kasparov' vs. 'Deep Blue (Computer)', '1997.??.??' at '03')>
     3067
-    <Game at ... ('Garry Kasparov' vs. 'Deep Blue (Computer)', 1997.??.??)>
+    <Game at ... ('Garry Kasparov' vs. 'Deep Blue (Computer)', '1997.??.??' at '05')>
     """
     return read_game(handle, Visitor=HeadersBuilder)
 
@@ -1808,61 +2314,3 @@ def skip_game(handle: TextIO) -> bool:
     Skips a game. Returns ``True`` if a game was found and skipped.
     """
     return bool(read_game(handle, Visitor=SkipVisitor))
-
-
-def parse_time_control(time_control: str) -> TimeControl:
-    tc = TimeControl()
-
-    if not time_control:
-        return tc
-
-    if time_control.startswith("?"):
-        return tc
-
-    if time_control.startswith("-"):
-        tc.type = TimeControlType.UNLIMITED
-        return tc
-
-    def _parse_part(part: str) -> TimeControlPart:
-        tcp = TimeControlPart()
-
-        moves_time, *bonus = part.split("+")
-
-        if bonus:
-            _bonus = bonus[0]
-            if _bonus.lower().endswith("d"):
-                tcp.delay = float(_bonus[:-1])
-            else:
-                tcp.increment = float(_bonus)
-
-        moves, *time = moves_time.split("/")
-        if time:
-            tcp.moves = int(moves)
-            tcp.time = int(time[0])
-        else:
-            tcp.moves = 0
-            tcp.time = int(moves)
-
-        return tcp
-
-    tc.parts = [_parse_part(part) for part in time_control.split(":")]
-
-    if len(tc.parts) > 1:
-        for part in tc.parts[:-1]:
-            if part.moves == 0:
-                raise ValueError("Only last part can be 'sudden death'.")
-
-    # Classification according to https://www.fide.com/FIDE/handbook/LawsOfChess.pdf
-    # (Bullet added)
-    base_time = tc.parts[0].time
-    increment = tc.parts[0].increment
-    if (base_time + 60 * increment) < 3 * 60:
-        tc.type = TimeControlType.BULLET
-    elif (base_time + 60 * increment) < 15 * 60:
-        tc.type = TimeControlType.BLITZ
-    elif (base_time + 60 * increment) < 60 * 60:
-        tc.type = TimeControlType.RAPID
-    else:
-        tc.type = TimeControlType.STANDARD
-
-    return tc

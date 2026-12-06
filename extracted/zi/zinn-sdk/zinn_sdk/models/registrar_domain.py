@@ -2,15 +2,20 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 from uuid import UUID
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.connection_provider import ConnectionProvider
+from ..models.registrar_domain_action import RegistrarDomainAction
 from ..models.registrar_domain_state import RegistrarDomainState
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.registrar_transfer_savings import RegistrarTransferSavings
+
 
 T = TypeVar("T", bound="RegistrarDomain")
 
@@ -85,6 +90,12 @@ class RegistrarDomain:
             one.
         last_synced_at (datetime.datetime | None | Unset): When we last **successfully** read this domain. ⛔ `null` on a
             row that exists means it has been listed and never read in detail — not that it is new.
+        available_actions (list[RegistrarDomainAction] | Unset): The settings writes the registrar's API offers for this
+            row, derived from the adapter. Empty when it offers none, or when the registrar's writes are not yet available
+            (see `actions_note`).
+        actions_note (str | Unset): A machine key, `not_available_yet` when the registrar's writes are not yet switched
+            on, else empty. A client translates it.
+        transfer_savings (None | RegistrarTransferSavings | Unset):
     """
 
     id: UUID
@@ -104,9 +115,14 @@ class RegistrarDomain:
     state_reason: str | Unset = UNSET
     matched_domain_id: None | Unset | UUID = UNSET
     last_synced_at: datetime.datetime | None | Unset = UNSET
+    available_actions: list[RegistrarDomainAction] | Unset = UNSET
+    actions_note: str | Unset = UNSET
+    transfer_savings: None | RegistrarTransferSavings | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.registrar_transfer_savings import RegistrarTransferSavings  # noqa: PLC0415
+
         id = str(self.id)
 
         connection_id = str(self.connection_id)
@@ -185,6 +201,23 @@ class RegistrarDomain:
         else:
             last_synced_at = self.last_synced_at
 
+        available_actions: list[str] | Unset = UNSET
+        if not isinstance(self.available_actions, Unset):
+            available_actions = []
+            for available_actions_item_data in self.available_actions:
+                available_actions_item = available_actions_item_data.value
+                available_actions.append(available_actions_item)
+
+        actions_note = self.actions_note
+
+        transfer_savings: dict[str, Any] | None | Unset
+        if isinstance(self.transfer_savings, Unset):
+            transfer_savings = UNSET
+        elif isinstance(self.transfer_savings, RegistrarTransferSavings):
+            transfer_savings = self.transfer_savings.to_dict()
+        else:
+            transfer_savings = self.transfer_savings
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -219,11 +252,19 @@ class RegistrarDomain:
             field_dict["matched_domain_id"] = matched_domain_id
         if last_synced_at is not UNSET:
             field_dict["last_synced_at"] = last_synced_at
+        if available_actions is not UNSET:
+            field_dict["available_actions"] = available_actions
+        if actions_note is not UNSET:
+            field_dict["actions_note"] = actions_note
+        if transfer_savings is not UNSET:
+            field_dict["transfer_savings"] = transfer_savings
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.registrar_transfer_savings import RegistrarTransferSavings  # noqa: PLC0415
+
         d = dict(src_dict)
         id = UUID(d.pop("id"))
 
@@ -355,6 +396,34 @@ class RegistrarDomain:
 
         last_synced_at = _parse_last_synced_at(d.pop("last_synced_at", UNSET))
 
+        _available_actions = d.pop("available_actions", UNSET)
+        available_actions: list[RegistrarDomainAction] | Unset = UNSET
+        if _available_actions is not UNSET:
+            available_actions = []
+            for available_actions_item_data in _available_actions:
+                available_actions_item = RegistrarDomainAction(available_actions_item_data)
+
+                available_actions.append(available_actions_item)
+
+        actions_note = d.pop("actions_note", UNSET)
+
+        def _parse_transfer_savings(data: object) -> None | RegistrarTransferSavings | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                transfer_savings_type_1 = RegistrarTransferSavings.from_dict(data)
+
+                return transfer_savings_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | RegistrarTransferSavings | Unset, data)
+
+        transfer_savings = _parse_transfer_savings(d.pop("transfer_savings", UNSET))
+
         registrar_domain = cls(
             id=id,
             connection_id=connection_id,
@@ -373,6 +442,9 @@ class RegistrarDomain:
             state_reason=state_reason,
             matched_domain_id=matched_domain_id,
             last_synced_at=last_synced_at,
+            available_actions=available_actions,
+            actions_note=actions_note,
+            transfer_savings=transfer_savings,
         )
 
         registrar_domain.additional_properties = d

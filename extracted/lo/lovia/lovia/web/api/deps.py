@@ -164,6 +164,10 @@ class RouterDeps:
     _mode_lock: asyncio.Lock = field(
         default_factory=asyncio.Lock, init=False, repr=False
     )
+    # The spawns with a task leg under way (``run_child``), by spawn id, and
+    # whether a rewind has cut the spawn out of its chat since: that leg
+    # starts nothing more and reports nothing.
+    _task_legs: dict[str, bool] = field(default_factory=dict, init=False, repr=False)
 
     # Watches what runs in ``workspaces`` and keeps the records of what ended.
     processes: ProcessWatcher = field(init=False, repr=False)
@@ -264,16 +268,13 @@ class RouterDeps:
         workspaces with their background processes, and ends ``/api/events``
         streams.
 
-        :func:`~lovia.web.create_app` enters it for you. An app mounting
-        :func:`~lovia.web.build_api_router` passes it straight to FastAPI —
-        ``FastAPI(lifespan=deps.lifespan)`` — or enters it inside its own::
-
-            async with deps.lifespan():
-                yield
+        :func:`~lovia.web.create_app` enters it as part of the app's lifespan.
         """
         from ..scheduler import Scheduler
+        from ..waiting import settle_leftovers
 
         await self.store.sweep_stale_runs()
+        await settle_leftovers(self)
         await self._sweep_folders()
         sweeper = asyncio.create_task(self._sweep_hourly())
         watcher = asyncio.create_task(self.processes.run())

@@ -139,12 +139,28 @@ def words(model: str) -> str:
     return ' '.join(out) or str(model or '')
 
 
+def _model_id(m: str) -> str:
+    "A model id with its provider, its pinned version and its date stamp off: 'vertex_ai/claude-sonnet-5-5@2026' and 'claude-sonnet-5-5-20261001' are one."
+    return re.sub(r'[-_]?(\d{4}-?\d{2}-?\d{2}|latest)$', '', str(m or '').strip().lower().rsplit('/', 1)[-1].split('@')[0])
+
+
 def fell_back(asked: str, answered: str, headers=None) -> bool:
-    "Did another model answer than the one asked for? LiteLLM's own count where it sent one; else the two ids' families differ."
+    """Did another model answer than the one asked for? LiteLLM's own count where it sent one; else the answer's own `model` names another
+    model than a model asked by its name (the HIPAA walk, 2026-12-04: gemini-4-neon asked, gemini-4-hydrogen answered - one family, another
+    model). An alias the gateway resolves (no family in it) is answered by whichever model it names: only the count says that one fell back."""
     n = str((headers or {}).get('x-litellm-attempted-fallbacks') or '').strip()
     if n.isdigit(): return int(n) > 0
-    a, b = _FAMILY.search(str(asked or '')), _FAMILY.search(str(answered or ''))
-    return bool(a and b and a[0].lower() != b[0].lower())
+    a, b = _model_id(asked), _model_id(answered)
+    return bool(_FAMILY.search(a) and _FAMILY.search(b) and a != b and not a.startswith(b + '-') and not b.startswith(a + '-'))
+
+
+def took_line(usual: str, answered: str) -> str:
+    """The working line's words for a step another model took (aiusage.pace): "Neon did not answer - Hydrogen took this step" - the two models
+    by what tells them apart, the words they share left out."""
+    u, a = words(usual).split(), words(answered).split()
+    n = next((i for i, (x, y) in enumerate(zip(u, a)) if x != y), min(len(u), len(a)))
+    u, a = (u[n:], a[n:]) if u[n:] and a[n:] else (u, a)
+    return f"{' '.join(u)} did not answer - {' '.join(a)} took this step"
 
 
 def fallback_line(asked: str, answered: str) -> str:
@@ -473,6 +489,10 @@ def make_cli_llm(store, agent_name: str, model: str = None, cwd: str = None, tra
     # written a call against 865 without them, measured on the real CLI (2026-11-11). A classifier has no use for a coding style guide
     if no_hands and not keep: prof['user_settings'] = False
     raw_args = prof.get('args')          # the profile's own, before any road below restricts them
+    # AN AGENT'S CHAT, never a headless one-shot: it is told its card tool (general `carded`), so it is launched with it. Its look is passed as
+    # `research` too (general: research=not hands), which once read as "a report" and left the chat with no server of ours at all (his live
+    # app, 0.4.7.1: a stranger's task on Codex ended "Taskuary's controls were unavailable in this session")
+    chat = str(keep or '').startswith('general:') and str(task_id or '').isdigit()
     if not no_hands and cwd: prof['cwd'] = cwd
     elif not no_hands and cli_tools:
         # An owner-requested setup walkthrough needs the CLI's browser tool, but it still has no
@@ -497,7 +517,7 @@ def make_cli_llm(store, agent_name: str, model: str = None, cwd: str = None, tra
         prof['cwd'] = cwd or str(scratch)
         # ...and AN AGENT'S CHAT SET TO LOOK THINGS UP ONLY keeps its one card tool (agenttools.card_argv; the owner, 2026-12-03: "All cards
         # should work the same") on its task's own token - never the classifier, whose message is its prompt
-        if str(keep or '').startswith('general:') and str(task_id or '').isdigit() and not research:
+        if chat:
             from . import agenttools, terminal
             prof['args'] = agenttools.card_argv(hub_agents.cli_of(prof, agent_name), task_id, prof['args'])
             extra_env = terminal.stranger_env({**terminal.session_env(agent_name, task_id), **(extra_env or {})}, task_id)
@@ -527,7 +547,7 @@ def make_cli_llm(store, agent_name: str, model: str = None, cwd: str = None, tra
         elif stranger_mode == 'look':                                  # its floor is argv's too, and its card tool rides it (agenttools.card_argv)
             from . import agenttools                                   # ...an agent's chat only: a headless research run gets no tools at all
             floor = clis.readonly_args(c, args)
-            prof['args'], prof['acp_ok'] = (floor if research else agenttools.card_argv(hub_agents.cli_of(prof, agent_name), task_id, floor)), False
+            prof['args'], prof['acp_ok'] = (agenttools.card_argv(hub_agents.cli_of(prof, agent_name), task_id, floor) if chat else floor), False
         if stranger_mode in ('auto', 'look'):
             prof['strict_env'], prof['cwd'] = True, sd
             # ...and its token is bound to this task, never the shared one a caller's session env carried (R28)

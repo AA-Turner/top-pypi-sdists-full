@@ -30,6 +30,8 @@ from trilogy.core.processing.condition_utility import (
     decompose_condition,
     gather_non_null_proofs,
     gather_or_groups,
+    padding_disjuncts,
+    side_padding_proofs,
 )
 from trilogy.core.processing.grain_utility import (
     JoinProofs,
@@ -789,18 +791,15 @@ class MergeNode(StrategyNode):
             partial_addresses |= source_outputs & source_partial
         branch_proofs &= output_addresses
         branch_proofs -= complete_addresses & partial_addresses
-        # The same for this merge's own WHERE over a `~` key it pads for whose
-        # extension rows the plan returns: the extension row carries the
+        # The same for this merge's own WHERE over a `~` key whose extension
+        # rows the plan returns: the extension row carries the
         # dimension's key, so `customer_id in (2, 3)` keeps the customer with
         # no order and says nothing about the fact side. Proven non-null is
         # the coalesced key, not a side's column.
         coalesced = (
             complete_addresses
             & partial_addresses
-            & (
-                self.span_scope.keyspace.output_demanded_spans
-                - self.span_scope.extent_free
-            )
+            & self.span_scope.keyspace.output_demanded_spans
         )
         proofs -= coalesced
         side_proofs -= coalesced
@@ -810,6 +809,7 @@ class MergeNode(StrategyNode):
         # filters (a rowset's internal WHERE) are not request atoms and keep
         # their deliberate preservation.
         filtered_ids: set[str] = set()
+        padding_proofs: dict[str, list[list[set[str]]]] = {}
         if self.preexisting_conditions is not None:
             from trilogy.core.processing.v4_helper.condition_placement import (
                 holds_on_absent_group,
@@ -828,8 +828,13 @@ class MergeNode(StrategyNode):
             ] + [atom for atom in rendered if holds_on_absent_group(atom)]
             for source in final_datasets:
                 applied = row_applied_atoms(source)
-                if any(any(atom == a for a in applied) for atom in request_atoms):
+                own = [a for a in request_atoms if any(a == b for b in applied)]
+                if own:
                     filtered_ids.add(source.identifier)
+                    columns = {c.address for c in source.output_concepts}
+                    padding_proofs[source.identifier] = [
+                        side_padding_proofs(atom, columns) for atom in own
+                    ]
         # Authored coalescing (union/full) relations declare row intent: only
         # the provably-row-identical narrowing pass may tighten them, the same
         # registry veto `get_join_type` honors. A `merge` declares identity,
@@ -845,7 +850,14 @@ class MergeNode(StrategyNode):
             key_proofs=key_proofs,
             key_sources=key_sources,
             filtered_ids=filtered_ids,
+            padding_proofs=padding_proofs,
             coalescing_keys=coalescing,
+            relation_keys=set(self.environment.all_scoped_join_group_members()),
+            accepts_null=self.preexisting_conditions is not None
+            and not all(
+                padding_disjuncts(atom)
+                for atom in decompose_condition(self.preexisting_conditions)
+            ),
             domain_keys=domain_keys,
         )
 
@@ -1277,7 +1289,10 @@ class MergeNode(StrategyNode):
                 grain_basis, environment=self.environment, padded=padded
             )
         joined_partials = merge_partial_addresses(
-            final_datasets, joins, final_output_concepts
+            final_datasets,
+            joins,
+            final_output_concepts,
+            self.environment.domain_graph.subset_sources(),
         )
         extent_free = self._extent_free_partials(
             final_datasets, final_output_concepts, joins
@@ -1317,7 +1332,6 @@ class MergeNode(StrategyNode):
             hidden_concepts=self.hidden_concepts,
             ordering=self.ordering,
             extent_free_spans=self.span_scope.extent_free,
-            extent_free_carried=frozenset(self.span_scope.extent_free_carried),
             region_zero_filled=zero_filled,
         )
         return qds

@@ -1,0 +1,9 @@
+id: disabled-test
+language: python
+severity: warning
+message: This test or suite is skipped or marked exclusive, which silently stops tests from running.
+rule:
+  kind: module
+metadata:
+  fix: unsafe
+  rustAnalyzer: true

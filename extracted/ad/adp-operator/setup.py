@@ -9,7 +9,7 @@ ROOT = Path(__file__).parent
 
 setup(
     name="adp-operator",
-    version="1.3.5",
+    version="1.3.7",
     description="ADP operator management and C2C runtime tools",
     long_description=(ROOT / "README.md").read_text(encoding="utf-8"),
     long_description_content_type="text/markdown",
@@ -18,6 +18,7 @@ setup(
         "adp_operator.*",
     )),
     package_data={
+        "adp_operator.certs": ["*.pem"],
         "adp_operator.operators": [
             "dataflow_system_prompt_cache.bin",
             "*.frontend.zip",

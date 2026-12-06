@@ -86,6 +86,10 @@ def sync_detailed(
      Asks the registrar for the account's current domain list and reconciles it: new domains appear,
     changed ones are updated, and domains the account **no longer lists** are retired.
 
+    Then **re-reads every listed domain on its own** (expiry, lock, auto-renew, delegation) as a durable
+    job, bounded per key: the account reads `importing` until it is done (`checking: true`). A flag the
+    per-domain read states is never overwritten by the account listing afterwards.
+
     ⛔ `retired` is reported rather than swallowed. A refresh that retires forty domains is either a
     transfer the customer made or a key that has lost access, and both need saying out loud.
 
@@ -129,6 +133,10 @@ def sync(
      Asks the registrar for the account's current domain list and reconciles it: new domains appear,
     changed ones are updated, and domains the account **no longer lists** are retired.
 
+    Then **re-reads every listed domain on its own** (expiry, lock, auto-renew, delegation) as a durable
+    job, bounded per key: the account reads `importing` until it is done (`checking: true`). A flag the
+    per-domain read states is never overwritten by the account listing afterwards.
+
     ⛔ `retired` is reported rather than swallowed. A refresh that retires forty domains is either a
     transfer the customer made or a key that has lost access, and both need saying out loud.
 
@@ -166,6 +174,10 @@ async def asyncio_detailed(
 
      Asks the registrar for the account's current domain list and reconciles it: new domains appear,
     changed ones are updated, and domains the account **no longer lists** are retired.
+
+    Then **re-reads every listed domain on its own** (expiry, lock, auto-renew, delegation) as a durable
+    job, bounded per key: the account reads `importing` until it is done (`checking: true`). A flag the
+    per-domain read states is never overwritten by the account listing afterwards.
 
     ⛔ `retired` is reported rather than swallowed. A refresh that retires forty domains is either a
     transfer the customer made or a key that has lost access, and both need saying out loud.
@@ -207,6 +219,10 @@ async def asyncio(
 
      Asks the registrar for the account's current domain list and reconciles it: new domains appear,
     changed ones are updated, and domains the account **no longer lists** are retired.
+
+    Then **re-reads every listed domain on its own** (expiry, lock, auto-renew, delegation) as a durable
+    job, bounded per key: the account reads `importing` until it is done (`checking: true`). A flag the
+    per-domain read states is never overwritten by the account listing afterwards.
 
     ⛔ `retired` is reported rather than swallowed. A refresh that retires forty domains is either a
     transfer the customer made or a key that has lost access, and both need saying out loud.

@@ -834,7 +834,7 @@ class RipgrepBackend(ComputeBackend):
             #
             # `test_quiet_survives_rg_passthrough.py` guards the placement now, and its control arm
             # asserts the three parsing consumers do NOT receive `-q`.
-            cmd.append("-q")
+            cmd.insert(1, "-q")
         try:
             result = run_subprocess(
                 cmd,
@@ -1133,7 +1133,7 @@ class RipgrepBackend(ComputeBackend):
                 cmd.append("--no-search-zip")
             if config.no_json:
                 cmd.append("--no-json")
-            if config.max_filesize:
+            if config.max_filesize is not None:
                 cmd.extend(["--max-filesize", config.max_filesize])
             if config.threads > 0:
                 cmd.extend(["-j", str(config.threads)])

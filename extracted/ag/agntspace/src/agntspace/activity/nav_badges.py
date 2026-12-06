@@ -49,6 +49,11 @@ BADGE_KEYS: tuple[str, ...] = (  # arch:deterministic — decision queues, agree
     "proposals",
     "memory",
     "finance",
+    # A key may name a SUB-route: a starred page row (sidebar favorites) is
+    # looked up by its own path, so /finance/ledger carries the drafts the
+    # Ledger tab lists as `draft` (owner ask 2026-12-05). Quarantined files
+    # stay on the module badge only — the ledger does not list them.
+    "finance/ledger",
     "pipeline",
     "logs",
     "skills",
@@ -64,6 +69,7 @@ BADGE_LABELS: dict[str, str] = {
     "proposals": "Proposals awaiting your approval",
     "memory": "Memory beliefs awaiting review",
     "finance": "Receipt drafts awaiting approval",
+    "finance/ledger": "Ledger drafts awaiting approval (on a starred Ledger page)",
     "pipeline": "Files that failed to ingest",
     "logs": "Unresolved errors",
     "skills": "Shipped skill updates to accept",
@@ -194,6 +200,7 @@ async def build_nav_badges(state: Any, *, use_cache: bool = True) -> dict[str, A
             badges["finance"] = _badge(
                 (snap.get("drafts_pending") or 0) + _quarantined_count(state),
             )
+            badges["finance/ledger"] = _badge(snap.get("drafts_pending") or 0)
     except Exception:
         log.debug("nav-badges: pending-reviews snapshot failed", exc_info=True)
 

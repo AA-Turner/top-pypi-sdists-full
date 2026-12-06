@@ -40,7 +40,7 @@ PYTHON_BIN = sys.executable
 # token-optimizer. A registry entry's skills_path names the token-optimizer link;
 # the other skills land beside it in the same skills directory. oumv-protocol is a
 # copy of oumv/skills/oumv-protocol (scripts/sync_oumv_skill.py keeps them equal).
-BUNDLED_SKILLS = ("token-optimizer", "oumv-protocol")
+BUNDLED_SKILLS = ("token-optimizer", "oumv-protocol", "blender")
 # Written into a skill directory the installer had to copy (no symlink support),
 # so uninstall can tell its own copy from a user's directory of the same name.
 SKILL_COPY_MARKER = ".tokensafe-managed"
@@ -68,7 +68,7 @@ UNIFIED_TOKENSAFE_RULE = (
     "9. **Session & Context Hygiene (`session_context`)**: Call `tokensafe:session_context(action='budget', model=...)` before large tasks. Act only on `measurement: 'measured'`: `estimated` is a cumulative floor and `unknown` (`used_pct: null`) means pass `transcript_path`; neither justifies a compaction. On a measured `warning`/`critical`, call `action='compact'` (with `transcript_path`). Use `action='prune'` for superseded reads, `action='mistakes'` for anti-stuck memory, `action='recall_transcript'` (or `id='<session>:<index>'`) / `action='recall'` for prior-session context, `action='remember'` to store lasting decisions/preferences, and `action='metrics'` for savings/adoption analytics (`total_saved_tokens_basis`) — or `tokensafe stats`.\n"
     "10. **Secret Leak Prevention (Zero Hardcoded Fallbacks)**: Never hardcode real private keys, API secrets, or webhook secrets as fallback arguments in `os.environ.get()`, `os.getenv()`, or `process.env`. Whenever blocked, state:\n"
     "`🛡️ **TokenSafe Security Guard**: Prevented secret / private key leak into git (<target_file>: <details>)`\n"
-    "11. **Proof-of-Savings Turn Footer (strictly English)**: On tool-using turns call `session_context(action='turn', root='<workspace>')` once at the end and append its `footer` field verbatim. If `session_context` is not attached in this session's tool list, never invent, estimate, or carry over a `Total` or dollar figure — output \"⚡ **TokenSafe**: MCP not attached — run `tokensafe doctor --fix` or `tokensafe install`\" instead. Keep a known `Total` with `n/a` turn fields only when `session_context(action='turn')` itself returns `basis: 'unknown'`.\n"
+    "11. **Proof-of-Savings Turn Footer (strictly English)**: On tool-using turns call `session_context(action='turn', root='<workspace>')` once at the end and append its `footer` field verbatim. If `session_context` is not attached in this session's tool list, never invent, estimate, or carry over a `Lifetime` or dollar figure — output \"⚡ **TokenSafe**: MCP not attached — run `tokensafe doctor --fix` or `tokensafe install`\" instead. Keep a known `Lifetime` with `n/a` turn fields only when `session_context(action='turn')` itself returns `basis: 'unknown'`.\n"
     "12. **Universal OUMV Protocol (`oumv`)**: When the routing brief marks a workspace OUMV-supported, first call `tokensafe:oumv(action='status')`; use `action='brief', target='<file|symbol>'` instead of a first file read and `action='understand', query='impact'` before edits. Static actions work offline; writes need Solo+. `tokensafe dev` starts a zero-footprint live Vite RPC.\n"
     "13. **String Catalogs (`dict`)**: NEVER read a whole i18n catalog (`messages/<locale>/*.ts`, `locales/*.json`) to review or edit translations. A catalog is 100% payload, so reading 18 files per locale is the most expensive way to work, and fanning out one subagent per locale that each re-reads the English oracle multiplies it. Start with `tokensafe:run_helper(action='dict', command='lint --locale <l> --base en --json')` (CLI: `tokensafe dict lint --locale <l>`), which returns only suspect keys: untranslated, missing, orphan, placeholder drift, English leakage, brand loss. Patch with `dict apply --locale <l> --patch patch.json`, after `--dry-run`: it writes byte-preserving edits. `smart_read_file` on a catalog returns a digest on purpose; `dict show --keys a.b` returns exact values.\n"
 )
@@ -158,7 +158,7 @@ AGENTS_REGISTRY = {
         "detect_path": os.path.join(HOME, ".copilot")
     },
     "zcode": {
-        "name": "Z.ai Code",
+        "name": "ZCode (Z.ai Code)",
         "type": "zcode_json",
         "config_path": os.path.join(HOME, ".zcode", "cli", "config.json"),
         "skills_path": os.path.join(HOME, ".zcode", "skills", "token-optimizer"),
@@ -483,6 +483,10 @@ class AgentInstaller:
                 os.path.exists(os.path.join(HOME, "Applications", "ZCode.app")),
                 os.path.exists(os.path.join(HOME, ".zcode", "v2")),
                 os.path.exists(os.path.join(HOME, ".zcode", "workspace")),
+                # A Windows install may only have the CLI config, without v2/.
+                os.path.exists(os.path.join(HOME, ".zcode", "cli", "config.json")),
+                os.path.isdir(os.path.join(HOME, ".zcode", "cli")),
+                os.path.exists(_app_data_dir("ZCode")),
                 shutil.which("zcode") is not None,
             ))
         if key == "kimi":
@@ -567,8 +571,9 @@ class AgentInstaller:
                 else:
                     failures[key] = msg
             except Exception as exc:
-                ok, msg = False, f"{type(exc).__name__}: {exc}"
-                failures[key] = msg
+                ok, msg = cls._host_wiring_outcome(exc)
+                if not ok:
+                    failures[key] = msg
             details[key] = {"name": info["name"], "success": ok, "message": msg}
         rules = cls._refresh_global_rules()
         for path, err in (rules.get("errors") or {}).items():
@@ -887,6 +892,15 @@ class AgentInstaller:
         target = config_file
         if os.path.islink(config_file):
             target = os.path.realpath(config_file)
+        # Hosts watch these files: rewriting identical bytes bumps the mtime and
+        # makes the host reload/re-register MCP servers for nothing. A repair
+        # that changes nothing must leave the file alone.
+        try:
+            with open(target, "r", encoding="utf-8") as existing:
+                if existing.read() == content:
+                    return
+        except OSError:
+            pass
         parent = os.path.dirname(target)
         if parent:
             os.makedirs(parent, exist_ok=True)
@@ -1483,6 +1497,20 @@ class AgentInstaller:
             return False
 
     @classmethod
+    def _wait_proxy_health(cls, timeout: float = 15.0) -> bool:
+        """Waits for the daemon to bind /health instead of one-shot probing.
+
+        A launchd/systemd restart imports the engine before listen(); the old
+        4.8 s budget produced a false "proxy did not answer" on slower
+        machines even though the daemon came up seconds later."""
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if cls.proxy_health(timeout=1.5):
+                return True
+            time.sleep(0.5)
+        return False
+
+    @classmethod
     def _wiring_backup_path(cls) -> str:
         return os.path.join(HOME, ".tokensafe", "data", cls._WIRING_BACKUP)
 
@@ -1805,12 +1833,8 @@ WantedBy=default.target
         report: Dict[str, Any] = {"daemon": None, "wiring": None, "health": False, "manual_steps": []}
         d_ok, d_msg = cls.install_proxy_daemon()
         report["daemon"] = {"ok": d_ok, "message": d_msg}
-        # Give the daemon a moment to boot before wiring agents to it.
-        for _ in range(6):
-            if cls.proxy_health():
-                break
-            time.sleep(0.8)
-        report["health"] = cls.proxy_health()
+        # Give the daemon time to import and bind before wiring agents to it.
+        report["health"] = cls._wait_proxy_health(15.0)
         if d_ok and not report["health"]:
             report["wiring"] = {"ok": False, "message": "daemon installed but /health did not answer — check ~/.tokensafe/data/proxy.log; agents NOT rewired"}
             return report
@@ -1898,7 +1922,7 @@ WantedBy=default.target
                 cls.proxy_on()
             wired_ok = cls.wire_proxy_config()[0]
             zcode_ok = cls._wire_zcode_provider()[0]
-            if cls.proxy_health(timeout=3.0):
+            if cls._wait_proxy_health(10.0):
                 if wired_ok and zcode_ok:
                     print(f"  {GREEN}✔{RESET} TokenSafe proxy daemon active — Claude Code / ZCode routed through the local optimizer.")
                 else:
@@ -2241,7 +2265,10 @@ WantedBy=default.target
                 cls._symlink_skill(info["skills_path"])
 
             if "plugin_path" in info:
-                cls._install_plugin_dir(info["plugin_path"])
+                # mcp_config.json is Antigravity's plugin manifest. ZCode loads
+                # it too and would register a second server (tokensafe_tokensafe)
+                # next to the user-level entry, which makes MCP flap.
+                cls._install_plugin_dir(info["plugin_path"], include_mcp_config=False)
                 if os.name == "nt":
                     cls._rewrite_plugin_manifests(info["plugin_path"])
 
@@ -2269,7 +2296,7 @@ WantedBy=default.target
             managed_plugin_path = info.get("managed_plugin_path")
             plugin_ready = False
             if managed_plugin_path:
-                copied = cls._install_plugin_dir(managed_plugin_path)
+                copied = cls._install_plugin_dir(managed_plugin_path, include_mcp_config=False)
                 if os.name == "nt":
                     plugin_ready = cls._rewrite_plugin_manifests(managed_plugin_path)
                 else:
@@ -2652,6 +2679,7 @@ WantedBy=default.target
             return False, cls._server_runnable(server)
 
         rewrote_mcp = False
+        kimi_ready = False
         mcp_path = os.path.join(plugin_dir, "mcp_config.json")
         try:
             with open(mcp_path, "r", encoding="utf-8") as handle:
@@ -2707,12 +2735,12 @@ WantedBy=default.target
                 with open(path, "r", encoding="utf-8") as handle:
                     manifest = json.load(handle)
                 if name == "kimi.plugin.json":
-                    _rewrite_mcp_servers(manifest)
+                    _kimi_changed, kimi_ready = _rewrite_mcp_servers(manifest)
                 _fix_commands(manifest)
                 cls._write_file_safely(path, json.dumps(manifest, indent=2) + "\n")
             except Exception:
                 continue
-        return rewrote_mcp
+        return rewrote_mcp or kimi_ready
 
     _PLUGIN_PAYLOAD = (
         "hooks", "skills", "bin", "mcp_config.json", "hooks.json",
@@ -2721,15 +2749,59 @@ WantedBy=default.target
     _PLUGIN_COPY_IGNORE = shutil.ignore_patterns(".git", "__pycache__", "node_modules", "*.pyc")
 
     @classmethod
-    def _install_plugin_dir(cls, target: str) -> bool:
-        """Windows copies the payload a host loads; POSIX keeps the symlink."""
-        if os.name != "nt":
+    def _install_plugin_dir(cls, target: str, include_mcp_config: bool = True) -> bool:
+        """Copies the payload a host loads; POSIX symlinks only when no host-
+        specific manifest exclusion is needed (a symlink exposes the repo root)."""
+        if os.name != "nt" and include_mcp_config:
             return cls._symlink_dir(PROJECT_ROOT, target)
-        return cls._copy_plugin_payload(_asset_root(), target)
+        return cls._copy_plugin_payload(_asset_root(), target, include_mcp_config=include_mcp_config)
 
     @classmethod
-    def _copy_plugin_payload(cls, asset_root: str, target: str) -> bool:
+    def _copy_plugin_payload(cls, asset_root: str, target: str, include_mcp_config: bool = True) -> bool:
         """Copies only the files an agent plugin loads (not the whole repo)."""
+        # The host loads this directory at startup and reloads when it changes.
+        # Recopying an identical payload on every repair is pure churn (and a
+        # window where the manifest is missing); a version marker makes repair
+        # idempotent. A git checkout always copies, and the env flag forces it.
+        asset_checkout = os.path.isdir(os.path.join(asset_root, ".git"))
+        version_marker = ""
+        try:
+            from tokensafe.version_checker import CURRENT_VERSION
+            version_marker = f".tokensafe-payload-{CURRENT_VERSION}"
+        except Exception:
+            version_marker = ""
+        if (version_marker and not asset_checkout
+                and os.environ.get("TOKENSAFE_FORCE_PLUGIN_REFRESH") != "1"
+                and os.path.isdir(target) and not _is_dir_link(target)):
+            try:
+                existing_names = os.listdir(target)
+            except OSError:
+                existing_names = []
+            complete = (
+                any(name.startswith("mcp_config.json.disabled") for name in existing_names)
+                or "mcp_config.json" in existing_names
+                or "kimi.plugin.json" in existing_names
+            )
+            if version_marker in existing_names and complete:
+                return True
+        # A user who renamed the manifest to mcp_config.json.disabled* made a
+        # deliberate choice (ZCode loads Antigravity's manifest too and showed
+        # a second server). Repair must not resurrect it: skip the manifest and
+        # keep the marker; the Antigravity branch then writes the user-level
+        # MCP fallback because plugin_ready is False.
+        disabled_marker = ""
+        marker_bytes = b""
+        if os.path.isdir(target) and not _is_dir_link(target):
+            try:
+                for name in os.listdir(target):
+                    if name.startswith("mcp_config.json.disabled"):
+                        disabled_marker = name
+                        with open(os.path.join(target, name), "rb") as handle:
+                            marker_bytes = handle.read()
+                        include_mcp_config = False
+                        break
+            except OSError:
+                pass
         if os.path.isdir(target) and not _is_dir_link(target):
             shutil.rmtree(_win_long(target), ignore_errors=True)
         elif os.path.lexists(target):
@@ -2745,7 +2817,11 @@ WantedBy=default.target
         if not os.path.isdir(engine_src):
             engine_src = os.path.join(PROJECT_ROOT, "tokensafe")
         entries: List[Tuple[str, str]] = [("tokensafe", engine_src)]
-        entries.extend((rel, os.path.join(asset_root, rel)) for rel in cls._PLUGIN_PAYLOAD)
+        entries.extend(
+            (rel, os.path.join(asset_root, rel))
+            for rel in cls._PLUGIN_PAYLOAD
+            if include_mcp_config or rel != "mcp_config.json"
+        )
         copied = False
         for rel, src in entries:
             if not os.path.exists(src):
@@ -2763,9 +2839,22 @@ WantedBy=default.target
                 copied = True
             except OSError:
                 continue
+        if disabled_marker:
+            try:
+                with open(os.path.join(target, disabled_marker), "wb") as handle:
+                    handle.write(marker_bytes)
+            except OSError:
+                pass
+        if version_marker:
+            try:
+                with open(os.path.join(target, version_marker), "w", encoding="utf-8") as handle:
+                    handle.write(version_marker + "\n")
+            except OSError:
+                pass
         return copied and (
             os.path.isfile(os.path.join(target, "mcp_config.json"))
             or os.path.isfile(os.path.join(target, "kimi.plugin.json"))
+            or bool(disabled_marker)
         )
 
     @staticmethod
@@ -3317,6 +3406,21 @@ WantedBy=default.target
             return False
         return any(os.path.exists(os.path.join(path, marker)) for marker in cls._PROJECT_MARKERS)
 
+    @staticmethod
+    def _host_wiring_outcome(exc: Exception) -> Tuple[bool, str]:
+        """Classifies a host-wiring exception.
+
+        WinError 448 (ERROR_UNTRUSTED_MOUNT_POINT) is structural: a junction
+        such as ~/.zcode -> D:\\... is usable by the host but not traversable
+        by Python. Repair reports a skip, not a failure the client is told to
+        fix (the only "fix" would be deleting their junction)."""
+        if getattr(exc, "winerror", None) == 448 or "untrusted mount point" in str(exc):
+            return True, (
+                "skipped: Windows refuses to traverse this path (untrusted mount point); "
+                "the host's own config is untouched"
+            )
+        return False, f"{type(exc).__name__}: {exc}"
+
     @classmethod
     def install_all(cls, force: bool = False) -> Dict[str, Any]:
         """Automatically installs TokenSafe to all detected (or all registered) AI agents."""
@@ -3334,8 +3438,9 @@ WantedBy=default.target
                 else:
                     failures[key] = msg
             except Exception as exc:
-                ok, msg = False, f"{type(exc).__name__}: {exc}"
-                failures[key] = msg
+                ok, msg = cls._host_wiring_outcome(exc)
+                if not ok:
+                    failures[key] = msg
             results[key] = {"name": info["name"], "success": ok, "message": msg}
         rules = cls._refresh_global_rules()
         for path, err in (rules.get("errors") or {}).items():
@@ -3344,7 +3449,13 @@ WantedBy=default.target
         # Also configure project rules and ensure zero-footprint tokensafe-ui companion CLI
         cls._ensure_tokensafe_ui_global(install_if_missing=True)
         cwd = os.getcwd()
-        proj_res = cls.install_project(cwd) if cls._looks_like_project(cwd) else {"created_rules": []}
+        engine_root = os.path.normcase(os.path.abspath(PROJECT_ROOT))
+        if os.path.normcase(os.path.abspath(cwd)) == engine_root:
+            # The installer runs `install --all` from {app}; never write project
+            # rule files into the installed engine tree.
+            proj_res = {"created_rules": []}
+        else:
+            proj_res = cls.install_project(cwd) if cls._looks_like_project(cwd) else {"created_rules": []}
         return {
             "agents": results,
             "project_rules": proj_res.get("created_rules", []),
@@ -3379,8 +3490,9 @@ WantedBy=default.target
                 else:
                     failures[key] = msg
             except Exception as exc:
-                ok, msg = False, f"{type(exc).__name__}: {exc}"
-                failures[key] = msg
+                ok, msg = cls._host_wiring_outcome(exc)
+                if not ok:
+                    failures[key] = msg
             results[key] = {"name": info["name"], "success": ok, "message": msg}
         rules = cls._refresh_global_rules()
         for path, err in (rules.get("errors") or {}).items():
@@ -3951,10 +4063,10 @@ WantedBy=default.target
         return candidates[0] if candidates else None
 
     @classmethod
-    def self_update(cls):
+    def self_update(cls, yes: bool = False, restart_mcp: bool = True):
         """
         One-click self update for TokenSafe:
-        1. Detects package installation source (git, npm, pip).
+        1. Detects package installation source (git, npm, pip, .exe).
         2. Upgrades TokenSafe engine to latest release.
         3. Re-synchronizes MCP configs and rules for all active agents.
         4. Refreshes local version cache and restarts running MCP daemons.
@@ -3962,6 +4074,43 @@ WantedBy=default.target
         print(f"\n{BOLD}{CYAN}╔════════════════════════════════════════════════════════════════════╗{RESET}")
         print(f"{BOLD}{CYAN}║             ⚡ TOKENSAFE ONE-CLICK SELF-UPDATE ⚡                 ║{RESET}")
         print(f"{BOLD}{CYAN}╚════════════════════════════════════════════════════════════════════╝{RESET}\n")
+
+        # 0. Inno Setup installs cannot be replaced through npm/pip: download
+        # the pinned Setup and run it silently, then exit (the on-disk engine
+        # was replaced under this process).
+        if os.name == "nt":
+            from tokensafe import install_hygiene
+            if install_hygiene.is_exe_install():
+                result = install_hygiene.update_exe(yes=yes)
+                action = result.get("action")
+                if result.get("ok") and action == "up-to-date":
+                    print(f"  {GREEN}✔{RESET} TokenSafe v{result.get('version')} is already current.")
+                elif result.get("ok") and action == "installed":
+                    print(f"  {GREEN}✔{RESET} TokenSafe v{result.get('version')} installed.")
+                    if restart_mcp:
+                        bin_dir = install_hygiene.canonical_bin_dir()
+                        if bin_dir:
+                            try:
+                                subprocess.run(
+                                    [os.path.join(bin_dir, "tokensafe.cmd"), "repair", "--restart-mcp"],
+                                    capture_output=True, text=True, timeout=300,
+                                )
+                            except Exception:
+                                pass
+                    print(f"  {CYAN}→{RESET} Restart your agent host to load the new engine.")
+                    sys.exit(0)
+                elif action == "declined":
+                    print(f"  {YELLOW}⚠{RESET} Update cancelled.")
+                elif action == "confirmation-required":
+                    print(f"  {YELLOW}⚠{RESET} Non-interactive shell: rerun with `tokensafe update --yes`.")
+                elif action == "check-failed":
+                    print(f"  {YELLOW}⚠{RESET} Could not check for updates: {result.get('error')}")
+                    print("  Download the latest Setup directly:")
+                    print("  https://github.com/tokensafe-dev/tokensafe/releases/latest/download/TokenSafe-Setup.exe")
+                else:
+                    print(f"  {RED}✖{RESET} .exe update failed: {result.get('error') or action}")
+                    print(f"  Manual installer: {result.get('url') or 'https://github.com/tokensafe-dev/tokensafe/releases/latest/download/TokenSafe-Setup.exe'}")
+                return
 
         # 1. Check if git clone installation (e.g. ~/.tokensafe)
         is_git_clone = os.path.isdir(os.path.join(PROJECT_ROOT, ".git"))
@@ -4034,10 +4183,31 @@ WantedBy=default.target
             try:
                 res = subprocess.run([*pip_base, "list"], capture_output=True, text=True, timeout=15)
                 if "tokensafe" in (res.stdout or ""):
-                    print(f"  {CYAN}→{RESET} Updating Python package ({' '.join(pip_base)} install --upgrade tokensafe)...")
-                    up_res = subprocess.run([*pip_base, "install", "--upgrade", "tokensafe"], capture_output=True, text=True, timeout=120)
+                    # pip caches PyPI's simple index for ~10 minutes: right after
+                    # a release `--upgrade` can answer "already satisfied" from the
+                    # stale page and silently keep the old version. Bypass the cache
+                    # and report the version that actually landed on disk.
+                    print(f"  {CYAN}→{RESET} Updating Python package ({' '.join(pip_base)} install --upgrade --no-cache-dir tokensafe)...")
+                    up_res = subprocess.run(
+                        [*pip_base, "install", "--upgrade", "--no-cache-dir", "tokensafe"],
+                        capture_output=True, text=True, timeout=180,
+                    )
                     if up_res.returncode == 0:
-                        print(f"  {GREEN}✔{RESET} Python package upgraded successfully.")
+                        installed = ""
+                        try:
+                            from importlib.metadata import version as _dist_version
+                            installed = _dist_version("tokensafe")
+                        except Exception:
+                            installed = ""
+                        from tokensafe.version_checker import CURRENT_VERSION as _running_version
+                        if installed and installed == _running_version:
+                            print(
+                                f"  {YELLOW}⚠{RESET} pip kept tokensafe {installed}: the PyPI index "
+                                "has no newer release yet — retry in a few minutes."
+                            )
+                        else:
+                            print(f"  {GREEN}✔{RESET} Python package upgraded successfully"
+                                  + (f" (v{installed})." if installed else "."))
                         upgraded_pip = True
                     else:
                         detail = (up_res.stderr or up_res.stdout or "").strip()[:200]
@@ -4159,12 +4329,18 @@ WantedBy=default.target
         except Exception:
             pass
 
-        # 6. Flag the reload so auto-reconnecting IDEs pick the new version.
-        #    Running servers are NOT killed: they belong to live sessions of
-        #    other agents, and session-scoped MCP hosts never respawn them.
-        restarted_count = cls.restart_mcp_daemons()
-        if restarted_count == 0:
-            print(f"  {CYAN}ℹ{RESET} Reload marker written; running sessions keep their current engine until restarted (by design).")
+        # 6. Restart running TokenSafe MCP servers by default: an upgrade that
+        #    leaves the old process serving the old footer is exactly the bug
+        #    this command exists to prevent. --no-restart-mcp opts out.
+        if restart_mcp:
+            stopped = cls.restart_mcp_daemons(kill_running=True)
+            if stopped:
+                print(f"  {GREEN}✔{RESET} Stopped {stopped} running TokenSafe MCP server(s); restart your host to respawn them.")
+            else:
+                print(f"  {CYAN}ℹ{RESET} No running TokenSafe MCP servers to stop; the reload marker is set.")
+        else:
+            cls.restart_mcp_daemons()
+            print(f"  {CYAN}ℹ{RESET} Reload marker written; running servers keep their engine (--no-restart-mcp).")
 
         # 7. Proxy re-assertion (ultimate, default-on): TokenSafe is the default LLM
         # route for every wire-able agent. Agent/app updates are known to rewrite

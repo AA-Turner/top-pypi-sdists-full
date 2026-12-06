@@ -9,10 +9,12 @@
     exuvia mcp [dir | --url URL] the agent's tools for MCP clients (Claude Code, Cursor, ...)
     exuvia tool [name] [--url URL] the same tools from a terminal, one call per command (no MCP needed)
     exuvia mirror <dest>         the project's code history as git commits; --remote / --github push them
+    exuvia push NODE FILE [NODE FILE ...] --url URL  upload push nodes' outputs, then cascade once
     exuvia executor              run nodes for a remote control plane (HTTP service)
     exuvia runner --url URL --label L  run a hub's runs_on nodes on this machine (approve code with `runner approve`)
     exuvia env list|set|rm       a project's environment variables (a secret is asked for, never an argument)
     exuvia secrets-key           print a new key for EXUVIA_SECRETS_KEY
+    exuvia --version             print the installed version
 """
 
 from __future__ import annotations
@@ -35,6 +37,8 @@ SECRET_ENV = (
     "EXUVIA_DB",
     "EXUVIA_FAILURE_WEBHOOK",
     "EXUVIA_SMTP_URL",
+    "EXUVIA_SMTP_USERNAME",
+    "EXUVIA_SMTP_PASSWORD",
     "EXUVIA_SECRETS_KEY",
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
@@ -195,6 +199,11 @@ def cmd_run(args: argparse.Namespace) -> None:
             )
         finally:
             ws.executor.close()
+        from . import mail
+
+        # What the relay said about each email; pictures can take the browser
+        # longer than the relay's own timeout, so no limit of our own.
+        await asyncio.to_thread(mail.wait, None)
         failed = 0
         for name, run in finals.items():
             status = (run or {}).get("status")
@@ -203,11 +212,29 @@ def cmd_run(args: argparse.Namespace) -> None:
             if run and run.get("error"):
                 line += f"  — {run['error']}"
             print(line)
+            stored = ws.store.run(run["id"]) if run and run.get("id") else None
+            for e in (stored or {}).get("emails") or []:
+                print(email_line(e))
         if not finals:
             print("everything is fresh")
+        # An email that failed is reported, not a failed run: the node did its work.
         return 1 if failed else 0
 
     sys.exit(asyncio.run(go()))
+
+
+def email_line(e: dict) -> str:
+    """One email a run sent, under its node in ``exuvia run``'s output:
+    ``   email  accepted  "Daily report" to a@example.com``."""
+    to = ", ".join(e.get("to") or []) or "nobody"
+    line = f"   email  {e.get('status', '?').replace('_', ' ')}  \"{e.get('subject', '')}\" to {to}"
+    if e.get("refused"):
+        line += f" (refused: {', '.join(e['refused'])})"
+    if e.get("left_out"):
+        line += f" (EXUVIA_MAIL_DOMAINS left out: {', '.join(e['left_out'])})"
+    if e.get("error"):
+        line += f"  — {e['error']}"
+    return line
 
 
 def cmd_backfill(args: argparse.Namespace) -> None:
@@ -288,17 +315,49 @@ def cmd_mcp(args: argparse.Namespace) -> None:
 
 
 def cmd_push(args: argparse.Namespace) -> None:
-    from .pushing import PushError, push
+    from .pushing import PushError, push, push_many
 
+    pairs = [args.node, args.file, *(args.more or [])]
+    if len(pairs) % 2:
+        raise SystemExit("exuvia push: give each node with its file: NODE FILE [NODE FILE ...]")
+    files = dict(zip(pairs[::2], pairs[1::2], strict=True))
+    if len(files) * 2 != len(pairs):
+        raise SystemExit("exuvia push: a node is named twice")
+
+    def shape(run: dict) -> str:
+        return f"{run['rows']} rows" if run.get("rows") is not None else run.get("kind") or "output"
+
+    kw = {"params": _cli_params(args.param) or None, "note": args.note, "allow_http": args.allow_http}
+    fresh: list[str] = []
     try:
-        run = push(
-            args.url, args.node, args.file, params=_cli_params(args.param) or None, note=args.note,
-            allow_http=args.allow_http,
-        )
+        if len(files) == 1:
+            run = push(args.url, args.node, args.file, cascade=not args.no_cascade, **kw)
+            runs, started = {args.node: run}, run.get("cascade") or []
+        else:
+            if args.no_cascade:
+                runs = {}
+                for n, f in files.items():
+                    try:
+                        runs[n] = push(args.url, n, f, cascade=False, **kw)
+                    except PushError as e:
+                        # As push_many says: the ones before it have new output.
+                        done = f" ({', '.join(runs)} already pushed, nothing cascaded)" if runs else ""
+                        raise PushError(f"{n}: {e}{done}") from None
+                started = []
+            else:
+                done = push_many(args.url, files, **kw)
+                runs, started = done["runs"], done["cascade"]
+                fresh = done.get("up_to_date") or []
     except PushError as e:
         raise SystemExit(str(e)) from None
-    shape = f"{run['rows']} rows" if run.get("rows") is not None else run.get("kind") or "output"
-    print(f"pushed {args.node}: {shape}, output {run.get('artifact_id')} (run {run.get('id')})")
+    for node, run in runs.items():
+        print(f"pushed {node}: {shape(run)}, output {run.get('artifact_id')} (run {run.get('id')})")
+    if args.no_cascade:
+        print("nothing downstream was started (--no-cascade)")
+    elif started:
+        print(f"cascading to {', '.join(started)}")
+    elif fresh:
+        print(f"nothing downstream to run: {', '.join(fresh)} already up to date")
 
 
 def cmd_cancel(args: argparse.Namespace) -> None:
@@ -391,35 +450,40 @@ def cmd_executor(args: argparse.Namespace) -> None:
 
 
 def main() -> None:
+    from . import __version__
+
     ap = argparse.ArgumentParser(prog="exuvia", description="AI-first DAG workbench")
+    # Before any subcommand is required, and without reading settings or
+    # secrets, so a container's smoke check works whatever its setup.
+    ap.add_argument("--version", action="version", version=f"exuvia {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("init", help="scaffold a project")
-    p.add_argument("dir")
+    p.add_argument("dir", help="the folder to make the project in (made when missing)")
     p.set_defaults(fn=cmd_init)
 
     p = sub.add_parser("serve", help="run UI + API + scheduler")
-    p.add_argument("dir", nargs="?", default=".")
-    p.add_argument("--host", default="127.0.0.1")
-    p.add_argument("--port", type=int, default=7420)
+    p.add_argument("dir", nargs="?", default=".", help="the project folder (default: .)")
+    p.add_argument("--host", default="127.0.0.1", help="the address to listen on (default: 127.0.0.1, this machine only)")
+    p.add_argument("--port", type=int, default=7420, help="the port to listen on (default: 7420)")
     p.add_argument("--executor", metavar="URL", help="run nodes on a remote `exuvia executor` (env EXUVIA_EXECUTOR_URL)")
     p.add_argument("--scheduler", choices=["internal", "external"],
                    help="external: schedules only advance via POST /api/schedule/tick (env EXUVIA_SCHEDULER)")
     p.set_defaults(fn=cmd_serve)
 
     p = sub.add_parser("hub", help="serve many projects from one directory")
-    p.add_argument("dir")
-    p.add_argument("--host", default="127.0.0.1")
-    p.add_argument("--port", type=int, default=7420)
+    p.add_argument("dir", help="the folder whose subfolders are the projects")
+    p.add_argument("--host", default="127.0.0.1", help="the address to listen on (default: 127.0.0.1, this machine only)")
+    p.add_argument("--port", type=int, default=7420, help="the port to listen on (default: 7420)")
     p.add_argument("--templates", metavar="DIR", help="project templates (env EXUVIA_TEMPLATES_DIR)")
-    p.add_argument("--executor", metavar="URL", help="run nodes on a remote `exuvia executor`")
+    p.add_argument("--executor", metavar="URL", help="run nodes on a remote `exuvia executor` (env EXUVIA_EXECUTOR_URL)")
     p.add_argument("--scheduler", choices=["internal", "external"],
-                   help="external: schedules only advance via POST /api/schedule/tick")
+                   help="external: schedules only advance via POST /api/schedule/tick (env EXUVIA_SCHEDULER)")
     p.set_defaults(fn=cmd_hub)
 
     p = sub.add_parser("run", help="run nodes headlessly")
-    p.add_argument("dir", nargs="?", default=".")
-    p.add_argument("nodes", nargs="*")
+    p.add_argument("dir", nargs="?", default=".", help="the project folder (default: .)")
+    p.add_argument("nodes", nargs="*", help="these nodes and their stale upstream; default every stale node")
     p.add_argument("--force", action="store_true", help="re-run named nodes even if fresh")
     p.add_argument(
         "--full-refresh", action="store_true",
@@ -432,7 +496,7 @@ def main() -> None:
     p = sub.add_parser(
         "backfill", help="replay the graph once per value of a parameter (a date range of as_of, say), headlessly"
     )
-    p.add_argument("dir", nargs="?", default=".")
+    p.add_argument("dir", nargs="?", default=".", help="the project folder (default: .)")
     p.add_argument("nodes", nargs="*", help="only these nodes (and what they need); default every node")
     p.add_argument("--param", required=True, metavar="NAME", help="the parameter to replay, e.g. as_of")
     p.add_argument("--from", dest="start", metavar="YYYY-MM-DD", help="the first date (a date parameter)")
@@ -445,8 +509,8 @@ def main() -> None:
     p.set_defaults(fn=cmd_backfill)
 
     p = sub.add_parser("status", help="print node freshness")
-    p.add_argument("dir", nargs="?", default=".")
-    p.add_argument("--json", action="store_true")
+    p.add_argument("dir", nargs="?", default=".", help="the project folder (default: .)")
+    p.add_argument("--json", action="store_true", help="print it as JSON")
     p.add_argument("--param", action="append", metavar="NAME=VALUE", help="status for this parameter set")
     p.set_defaults(fn=cmd_status)
 
@@ -461,6 +525,10 @@ def main() -> None:
     p = sub.add_parser("push", help="upload a push node's output to a running exuvia (from the machine that has the data)")
     p.add_argument("node", help="the push node (@exuvia.node(push=True))")
     p.add_argument("file", help="a .parquet, .csv or .json file")
+    p.add_argument("more", nargs="*", metavar="NODE FILE",
+                   help="more push nodes and their files: all are pushed, then what is downstream runs once")
+    p.add_argument("--no-cascade", action="store_true",
+                   help="start nothing downstream (POST /api/cascade, or a later push, does it)")
     p.add_argument("--url", required=True, metavar="URL",
                    help="the project: <hub>/p/<project>, or an `exuvia serve` address; sends EXUVIA_API_TOKEN")
     p.add_argument("--param", action="append", metavar="NAME=VALUE",
@@ -503,8 +571,8 @@ def main() -> None:
     p.set_defaults(fn=cmd_mirror)
 
     p = sub.add_parser("executor", help="serve node execution over HTTP")
-    p.add_argument("--host", default="127.0.0.1")
-    p.add_argument("--port", type=int, default=8080)
+    p.add_argument("--host", default="127.0.0.1", help="the address to listen on (default: 127.0.0.1, this machine only)")
+    p.add_argument("--port", type=int, default=8080, help="the port to listen on (default: 8080)")
     p.set_defaults(fn=cmd_executor)
 
     from .toolcli import add_parser as add_tool_parser

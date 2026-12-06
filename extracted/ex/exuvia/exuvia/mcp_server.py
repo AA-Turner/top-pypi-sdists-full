@@ -95,7 +95,13 @@ HUB_TOOLS: list[dict[str, Any]] = [
         "input_schema": {
             "type": "object",
             "properties": {
-                "id": {"type": "string", "description": "1-64 letters, digits, `-` or `_`, starting with a letter or digit; it is in the project's URL."},
+                "id": {
+                    "type": "string",
+                    "description": (
+                        "1-64 letters, digits, `-` or `_`, starting with a letter or digit; it is in the project's URL. "
+                        "Leave it out for one made from the name (a hub that picks ids itself takes none)."
+                    ),
+                },
                 "name": {"type": "string", "description": "A display name (defaults to the id)."},
                 "template": {"type": "string", "description": "A template from list_projects to start from."},
                 "group": {"type": "string", "description": "A group id (list_groups) to start it in; needs editor on the group."},
@@ -104,7 +110,6 @@ HUB_TOOLS: list[dict[str, Any]] = [
                     "description": "On a hub with sharing: what everyone else signed in gets (default: the hub's).",
                 },
             },
-            "required": ["id"],
             "additionalProperties": False,
         },
     },
@@ -120,7 +125,7 @@ HUB_TOOLS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "project": {"type": "string", "description": "The project to copy, as list_projects shows it."},
-                "id": {"type": "string", "description": "The copy's id: 1-64 letters, digits, `-` or `_`."},
+                "id": {"type": "string", "description": "The copy's id: 1-64 letters, digits, `-` or `_` (default: one made from its name)."},
                 "name": {"type": "string", "description": "The copy's display name (default: \"Copy of <name>\")."},
                 "group": {"type": "string", "description": "A group id (list_groups) to start it in; needs editor on the group."},
                 "access": {
@@ -128,7 +133,7 @@ HUB_TOOLS: list[dict[str, Any]] = [
                     "description": "On a hub with sharing: what everyone else signed in gets (default: the hub's).",
                 },
             },
-            "required": ["project", "id"],
+            "required": ["project"],
             "additionalProperties": False,
         },
     },
@@ -272,6 +277,18 @@ ORGANIZE_TOOLS: list[dict[str, Any]] = [
 HUB_TOOLS += ORGANIZE_TOOLS
 # The hub tools answered through the hub's HTTP API (hub_api_call).
 HUB_API_TOOLS = {"create_project", "fork_project", *(t["name"] for t in ORGANIZE_TOOLS)}
+# The hub's own tools that change nothing (the project tools': agent.READ_TOOLS).
+HUB_READ_TOOLS = {"list_projects", "list_people", "list_groups", "get_group", "get_project_sharing"}
+
+
+def read_only(name: str) -> bool:
+    """Whether tool ``name`` only reads, for MCP's ``readOnlyHint``: clients
+    use it to call a tool without asking the person first. A name this
+    install does not know (a relayed server's newer tool) counts as one that
+    changes something."""
+    from .agent import READ_TOOLS
+
+    return name == "guide" or name in READ_TOOLS or name in HUB_READ_TOOLS
 HUB_GUIDE_TOOL = {
     "name": "guide",
     "description": (
@@ -405,10 +422,10 @@ async def hub_api_call(name: str, args: dict[str, Any], request: HubRequest, bas
         body: Any = None
         if name == "create_project":
             method, path = "POST", "/api/projects"
-            body = {k: arg(k, k == "id") for k in ("id", "name", "template", "group", "access") if args.get(k) is not None or k == "id"}
+            body = {k: arg(k) for k in ("id", "name", "template", "group", "access") if args.get(k) is not None}
         elif name == "fork_project":
             method, path = "POST", f"/api/projects/{project()}/fork"
-            body = {k: arg(k, k == "id") for k in ("id", "name", "group", "access") if args.get(k) is not None or k == "id"}
+            body = {k: arg(k) for k in ("id", "name", "group", "access") if args.get(k) is not None}
         elif name == "list_people":
             limit = args.get("limit", 20)
             if isinstance(limit, bool) or not isinstance(limit, int):
@@ -503,6 +520,7 @@ def hub_instructions(url: str, projects: list[dict[str, Any]] | str) -> str:
         "works in. When neither says which project and the hub has more than one, ask the user which one "
         "(list its projects for them) before you call any project tool: never pick one yourself, and "
         "never the first one listed just because it is first. With exactly one project, use it. "
+        "When the user asks, create_project makes a project and fork_project copies one's code into a new one. "
         "You can also organize the hub as the person you sign in as, when they ask: groups (list_groups, "
         "create_group, set_group_member, ...), which group a project is in (set_project_group) and who a project "
         "is shared with (get_project_sharing, set_project_member, set_project_access; list_people finds someone). "
@@ -563,9 +581,28 @@ class ToolResult:
     ok: bool
     text: str
     unreachable: bool = False
+    # Pictures the tool took (screenshot_view): [{"type": "image/png", "data": base64}].
+    images: tuple[dict[str, str], ...] = ()
 
     def __iter__(self) -> Iterator[Any]:
         return iter((self.ok, self.text))
+
+
+def tool_result(ok: bool, text: str, extra: Any) -> ToolResult:
+    """What ``Agent.call_tool`` answered, with its pictures, if any, kept."""
+    images = extra.get("images") if isinstance(extra, dict) else None
+    return ToolResult(ok, text, images=_images(images))
+
+
+def _images(raw: Any) -> tuple[dict[str, str], ...]:
+    """The pictures in a tool's answer (its ``images``), each a dict with a
+    string ``type`` and ``data``; anything else is left out."""
+    if not isinstance(raw, list):
+        return ()
+    return tuple(
+        {"type": i["type"], "data": i["data"]}
+        for i in raw if isinstance(i, dict) and isinstance(i.get("type"), str) and isinstance(i.get("data"), str)
+    )
 
 
 class Backend:
@@ -632,8 +669,10 @@ class LocalBackend(Backend):
 
         return TOOLS
 
-    async def call_tool(self, name: str, args: dict[str, Any]) -> tuple[bool, str]:
-        ok, text, _ = await self.agent.call_tool(name, args, ORIGIN)
+    async def call_tool(self, name: str, args: dict[str, Any]) -> tuple[bool, str] | ToolResult:
+        ok, text, extra = await self.agent.call_tool(name, args, ORIGIN)
+        if extra.get("images"):
+            return tool_result(ok, text, extra)
         if ok and name == "request_secret":
             import shlex
 
@@ -773,7 +812,7 @@ class RemoteBackend(_Relay):
         if name == "version":
             return await relay_version(await self._post(name, args), self.api.removesuffix("/api"), args)
         res = await self._post(name, args)
-        if not res.ok:
+        if not res.ok or res.images:
             return res
         ok, text = res
         if ok and name == "request_secret":
@@ -786,7 +825,7 @@ class RemoteBackend(_Relay):
         if isinstance(r, ToolResult):
             return r
         body = r.json()
-        return ToolResult(bool(body.get("ok")), str(body.get("text", "")))
+        return ToolResult(bool(body.get("ok")), str(body.get("text", "")), images=_images(body.get("images")))
 
 
 class HubBackend(_Relay):
@@ -906,6 +945,8 @@ class HubBackend(_Relay):
             return False, f"HTTP {r.status_code}: {r.text[:2000]}"
         body = r.json()
         ok, text = bool(body.get("ok")), str(body.get("text", ""))
+        if body.get("images"):
+            return ToolResult(ok, text, images=_images(body["images"]))
         if ok and name == "request_secret":
             base = f"{self.url}/p/{project}"
             text = secret_request_links(text, base, f"--url {base}")
@@ -1031,20 +1072,31 @@ def build_server(backend: Backend, instructions: str | Callable[[], str], *, eli
     async def list_tools(_ctx: Any, _params: Any) -> types.ListToolsResult:
         defs = await backend.list_tools()
         return types.ListToolsResult(
-            tools=[types.Tool(name=t["name"], description=t["description"], input_schema=t["input_schema"]) for t in defs]
+            tools=[
+                types.Tool(
+                    name=t["name"], description=t["description"], input_schema=t["input_schema"],
+                    annotations=types.ToolAnnotations(read_only_hint=read_only(t["name"])),
+                )
+                for t in defs
+            ]
         )
 
     async def call_tool(ctx: Any, params: types.CallToolRequestParams) -> Any:
+        images: tuple[dict[str, str], ...] = ()
         if params.name == backend.guide_tool["name"]:
             ok, text = await backend.call(params.name, params.arguments or {})
         else:
-            ok, text = await _with_heartbeat(ctx, backend.call(params.name, params.arguments or {}))
+            res = await _with_heartbeat(ctx, backend.call(params.name, params.arguments or {}))
+            ok, text = res
+            images = getattr(res, "images", ())
             if ok and params.name == "request_secret" and elicit:
                 asked = await _elicit_secret(ctx, params, text)
                 if not isinstance(asked, str):
                     return asked  # the client asks the user, then calls again
                 text = asked
-        return types.CallToolResult(content=[types.TextContent(text=text)], is_error=not ok)
+        content: list[Any] = [types.TextContent(text=text)]
+        content += [types.ImageContent(data=i["data"], mime_type=i["type"]) for i in images]
+        return types.CallToolResult(content=content, is_error=not ok)
 
     return server_cls(
         "exuvia",

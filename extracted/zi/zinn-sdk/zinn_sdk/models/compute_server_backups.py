@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from attrs import define as _attrs_define
 
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.compute_server_snapshot import ComputeServerSnapshot
+
 
 T = TypeVar("T", bound="ComputeServerBackups")
 
@@ -39,6 +43,10 @@ class ComputeServerBackups:
             price_currency (str): ISO-4217 code for `price_minor`, or `""` exactly when that is `null`.
             included (bool | Unset): Staff ticked free backups on this server (DAY-0157): they are included at no charge,
                 `price_minor` is `null`, and a client says "included" rather than a price. Default: False.
+            restore_points (list[ComputeServerSnapshot] | Unset): DAY-0170: the automatic backups that exist right now,
+                newest first. Each one is restored through `restoreComputeServerSnapshot` with its `id`, which overwrites the
+                live disk. Empty when backups are off or the provider cannot list them; a backup's storage is covered by the
+                backup charge, so `price_minor` is `null` on each.
     """
 
     enabled: bool
@@ -49,6 +57,7 @@ class ComputeServerBackups:
     price_minor: int | None
     price_currency: str
     included: bool | Unset = False
+    restore_points: list[ComputeServerSnapshot] | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         enabled = self.enabled
@@ -69,6 +78,13 @@ class ComputeServerBackups:
 
         included = self.included
 
+        restore_points: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.restore_points, Unset):
+            restore_points = []
+            for restore_points_item_data in self.restore_points:
+                restore_points_item = restore_points_item_data.to_dict()
+                restore_points.append(restore_points_item)
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -84,11 +100,15 @@ class ComputeServerBackups:
         )
         if included is not UNSET:
             field_dict["included"] = included
+        if restore_points is not UNSET:
+            field_dict["restore_points"] = restore_points
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.compute_server_snapshot import ComputeServerSnapshot  # noqa: PLC0415
+
         d = dict(src_dict)
         enabled = d.pop("enabled")
 
@@ -116,6 +136,15 @@ class ComputeServerBackups:
 
         included = d.pop("included", UNSET)
 
+        _restore_points = d.pop("restore_points", UNSET)
+        restore_points: list[ComputeServerSnapshot] | Unset = UNSET
+        if _restore_points is not UNSET:
+            restore_points = []
+            for restore_points_item_data in _restore_points:
+                restore_points_item = ComputeServerSnapshot.from_dict(restore_points_item_data)
+
+                restore_points.append(restore_points_item)
+
         compute_server_backups = cls(
             enabled=enabled,
             manageable=manageable,
@@ -125,6 +154,7 @@ class ComputeServerBackups:
             price_minor=price_minor,
             price_currency=price_currency,
             included=included,
+            restore_points=restore_points,
         )
 
         return compute_server_backups

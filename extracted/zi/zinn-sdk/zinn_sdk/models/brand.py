@@ -78,7 +78,8 @@ class Brand:
                 platform**, which means *"use the design system's own"* — expressed as absence rather than as our values, so a
                 restyle of the design system cannot leave a panel painting yesterday's colours with every test green.
             font_stack (str): A complete CSS `font-family` value, fallbacks included. Never a bare family name: a brand
-                whose webfont fails to load must land somewhere chosen, not on the browser's default serif.
+                whose webfont fails to load must land somewhere chosen, not on the browser's default serif. `""` for a white-
+                label brand that never chose a typeface: keep the house font.
             font_css_url (str): A stylesheet installing a self-hosted Google family, or `""` for a catalogue font that needs
                 no bytes.
 

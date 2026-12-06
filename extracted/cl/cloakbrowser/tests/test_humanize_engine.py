@@ -605,7 +605,9 @@ def test_mistypes_are_corrected_and_skip_masked_fields(browser, site):
 
 
 def test_scroll_overshoot_wheels_back(page):
-    page.set_viewport_size({"width": 800, "height": 300})
+    # A spacer, not a viewport override, puts #chk below the fold.
+    page.evaluate("""() => document.body.insertAdjacentHTML('afterbegin',
+        `<div style="height: ${2 * innerHeight}px"></div>`)""")
     reset(page)
     page.click("#chk", human_config={"scroll_overshoot_chance": 1.0, "scroll_overshoot_px": (120, 120)})
     dys = [e["dy"] for e in events(page, "wheel")]
@@ -613,7 +615,10 @@ def test_scroll_overshoot_wheels_back(page):
     assert [e["target"] for e in events(page, "click")] == ["chk"]
     reset(page)
     page.evaluate("scrollTo(0, 0)")
-    page.click("#chk", human_config={"scroll_overshoot_chance": 0.0})
+    # A zone narrower than #chk means "just bring it into view": with a random
+    # in-zone target, whole-notch rounding can land past the zone and the
+    # correction wheels back up even without overshoot.
+    page.click("#chk", human_config={"scroll_overshoot_chance": 0.0, "scroll_target_zone": (0.5, 0.5)})
     assert all(e["dy"] > 0 for e in events(page, "wheel"))
 
 
@@ -621,7 +626,11 @@ def test_wheel_events_are_whole_notches(page):
     """CDP reports every wheel event as one notch (wheelDeltaY = 120), so the
     page-visible deltaY must be a whole notch of the persona's platform too;
     a 20-40 px chunk with wheelDeltaY 120 is something no wheel produces."""
-    page.set_viewport_size({"width": 800, "height": 300})
+    # A spacer, not a smaller viewport, puts #chk below the fold: a viewport
+    # override changes the device scale factor, and Chromium then rescales
+    # the wheel deltas the page sees.
+    page.evaluate("""() => document.body.insertAdjacentHTML('afterbegin',
+        `<div style="height: ${2 * innerHeight}px"></div>`)""")
     page.evaluate("""() => { window.__wh = []; document.addEventListener('wheel',
         e => __wh.push([e.deltaY, e.wheelDeltaY]), { capture: true, passive: true }); }""")
     page.click("#chk", human_config={"scroll_notch_px": 0})
@@ -734,7 +743,6 @@ def test_scroller_follows_the_containing_block_chain(page, name):
     scroller; a fixed modal that is a DOM child of a scrolling panel is on
     screen and must be clicked, not retried as 'outside of the viewport'."""
     body, clipped = _CB_CASES[name]
-    page.set_viewport_size({"width": 390, "height": 844})
     page.goto("data:text/html," + urllib.parse.quote(_CB_CSS + body))
     page.evaluate("""() => { window.__clicks = 0;
         document.getElementById('t').addEventListener('click', () => __clicks++); }""")

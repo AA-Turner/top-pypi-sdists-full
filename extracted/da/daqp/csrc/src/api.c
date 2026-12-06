@@ -9,6 +9,7 @@
 void daqp_solve(DAQPResult *res, DAQPWorkspace *work){
     int reduced;
     work->outer_iter = 1;
+    work->state &= ~DAQP_STATE_SOLVED;
     // A policy that no longer eliminates takes effect before the solve
     if(DAQP_IS_REDUCED(work) &&
             work->settings->eq_reduction == DAQP_EQ_REDUCTION_OFF &&
@@ -75,12 +76,86 @@ void daqp_solve(DAQPResult *res, DAQPWorkspace *work){
         daqp_eq_expand(res,work);
         daqp_eq_restore(work);
     }
+    else if(res->exitflag > 0) work->state |= DAQP_STATE_SOLVED;
     // Add time to result
 #ifdef PROFILING
     res->solve_time = get_time(&timer);
 #else
     res->solve_time = 0;
 #endif
+}
+
+// Derivative of the working set's KKT system with the Hessian of the LDP (H, or H + E after proximal-point iterations)
+static void daqp_sensitivity_ws(DAQPWorkspace *work, const c_float *df, const c_float *dbu, const c_float *dbl,
+        c_float *dx, c_float *dlam){
+    int i, j;
+    const int n = work->n;
+    if(dlam != NULL) for(i = 0; i < work->m; i++) dlam[i] = 0;
+    if(work->state & DAQP_STATE_CHOLESKY_PENDING){ // (unconstrained, Rinv not formed) dx = -H\df
+        daqp_cholesky_solve(work,df,work->zldl,dx);
+        return;
+    }
+    // v = R'\df (in dx) and the right-hand side -d_W, d = S*db + M*v
+    if(df != NULL) daqp_form_v(work,df,dx);
+    else for(j = 0; j < n; j++) dx[j] = 0;
+    for(i = 0; i < work->n_active; i++){
+        const int id = work->WS[i];
+        const c_float *db = DAQP_IS_LOWER(id) ? dbl : dbu;
+        c_float d = db != NULL ? db[id] : 0;
+        if(work->scaling != NULL) d *= work->scaling[id];
+        work->xldl[i] = -(d + daqp_row_dot(work,id,dx));
+    }
+    // lam_W = (L D L')\(-d_W) (in xldl), u = -M_W'*lam_W (in zldl), dx = Rinv*(u-v)
+    daqp_solve_working_set(work);
+    for(j = 0; j < n; j++) work->zldl[j] = 0;
+    daqp_sub_working_set_rows(work,work->xldl,work->zldl);
+    work->reuse_ind = 0; // (xldl and zldl used as scratch)
+    for(j = 0; j < n; j++) dx[j] = work->zldl[j]-dx[j];
+    daqp_apply_Rinv(work,dx);
+    for(i = 0; dlam != NULL && i < work->n_active; i++){
+        const int id = work->WS[i];
+        dlam[id] = work->xldl[i]*(work->scaling != NULL ? work->scaling[id] : 1);
+    }
+}
+
+// Refinement after proximal-point iterations: iteration limit and relative tolerance
+#define DAQP_SENS_PROX_ITER 100
+#define DAQP_SENS_PROX_TOL 1e-10
+
+// Derivative (dx, dlam) of the latest solution for the perturbation (df, dbu, dbl) of (f, bupper, blower) (NULL: zero)
+int daqp_sensitivity(DAQPWorkspace *work, const c_float *df, const c_float *dbu, const c_float *dbl,
+        c_float *dx, c_float *dlam){
+    int i, k;
+    const int n = work->n;
+    c_float eps, *dfk = work->xold, diff, nrm;
+    if(!(work->state & DAQP_STATE_SOLVED) || work->sing_ind != DAQP_EMPTY_IND) return 0;
+    if(work->bnb != NULL || work->avi != NULL || DAQP_IS_HIERARCHICAL(work)) return 0;
+    if((work->state & DAQP_STATE_RINV_NORMALIZED) && work->scaling == NULL) return 0; // (generated workspace)
+    if(work->n_prox == 0){
+        daqp_sensitivity_ws(work,df,dbu,dbl,dx,dlam);
+        return 1;
+    }
+    // Solved with H + E (proximal-point iterations): the derivative for H is the fixed point of dx <-- sens(df - E dx)
+    if(dfk == NULL) return 0;
+    const int is_lp = work->Rinv == NULL && work->RinvD == NULL;
+    const int *mask = is_lp ? NULL : work->prox_mask;
+    // (an LP scales the weights of soft constraints by eps)
+    for(i = 0; is_lp && i < work->n_active; i++)
+        if(DAQP_IS_SOFT(work->WS[i]) && DAQP_IS_SLACK_FREE(work->WS[i])) return 0;
+    eps = is_lp ? 1 : daqp_get_proximal_regularization(work);
+    for(i = 0; i < n; i++) dfk[i] = df != NULL ? df[i] : 0;
+    for(k = 0; k < DAQP_SENS_PROX_ITER; k++){
+        daqp_sensitivity_ws(work,dfk,dbu,dbl,dx,dlam);
+        for(i = 0, diff = 0, nrm = 1; i < n; i++){
+            if(mask != NULL && !mask[i]) continue;
+            const c_float dxold = ((df != NULL ? df[i] : 0) - dfk[i])/eps;
+            if(fabs(dx[i]-dxold) > diff) diff = fabs(dx[i]-dxold);
+            if(fabs(dx[i]) > nrm) nrm = fabs(dx[i]);
+            dfk[i] = (df != NULL ? df[i] : 0) - eps*dx[i];
+        }
+        if(k > 0 && diff <= DAQP_SENS_PROX_TOL*nrm) return 1;
+    }
+    return 0;
 }
 
 // Setup and solve problem
@@ -161,7 +236,7 @@ int setup_daqp_main(DAQPProblem* qp, DAQPWorkspace *work, c_float* setup_time, i
         allocate_daqp_avi(work->avi,qp->n);
     }
 
-    errorflag = setup_daqp_bnb(work, qp->sense, nb, ns);
+    errorflag = setup_daqp_bnb(work, qp->sense, nb, ns, qp->m);
     if(errorflag >= 0) errorflag = setup_daqp_ldp(work,qp,init_mask);
     if(errorflag < 0){
         if(own_settings==0) work->settings = NULL;
@@ -228,11 +303,11 @@ int setup_daqp_ldp(DAQPWorkspace *work, DAQPProblem *qp, const int init_mask){
 }
 
 
-void setup_daqp_hiqp(DAQPWorkspace* work, int* break_points, int nh){
+void setup_daqp_hiqp(DAQPWorkspace* work, const int* break_points, int nh){
     if(nh > 1) daqp_set_hierarchy(work,break_points,nh);
 }
 
-int setup_daqp_bnb(DAQPWorkspace* work, int* sense, int nb, int ns){
+int setup_daqp_bnb(DAQPWorkspace* work, const int* sense, int nb, int ns, int m){
     int i, nadded;
     if(nb > work->n) return DAQP_EXIT_OVERDETERMINED_INITIAL;
     if((work->bnb == NULL) && (nb >0)){
@@ -258,6 +333,7 @@ int setup_daqp_bnb(DAQPWorkspace* work, int* sense, int nb, int ns){
         work->bnb->reg= malloc(work->n*sizeof(c_float));
         work->bnb->xtmp= malloc(work->n*sizeof(c_float));
         work->bnb->ps_qp = NULL; // Allocated by the first presolve
+        work->bnb->mark = calloc(m, sizeof(int));
     }
     return 1;
 }
@@ -307,6 +383,7 @@ void free_daqp_bnb(DAQPWorkspace* work){
         free(work->bnb->reg);
         free(work->bnb->xtmp);
         free(work->bnb->ps_qp);
+        free(work->bnb->mark);
         free(work->bnb);
         work->bnb = NULL;
     }
@@ -314,47 +391,49 @@ void free_daqp_bnb(DAQPWorkspace* work){
 
 // Allocate memory for iterates
 void allocate_daqp_workspace(DAQPWorkspace *work, int n, int ns){
-    work->n = n;
-    n = n + ns; //To account for soft_constraints
-    work->Rinv = NULL;
-    work->RinvD = NULL;
-    work->v = NULL;
-    work->scaling = NULL;
-    work->Mu = NULL;
+    const int nt = n + ns; //To account for soft_constraints
+    work->lam = malloc((nt+1)*sizeof(c_float));
+    work->lam_star = malloc((nt+1)*sizeof(c_float));
 
-    work->lam = malloc((n+1)*sizeof(c_float));
-    work->lam_star = malloc((n+1)*sizeof(c_float));
+    work->WS= malloc((nt+1)*sizeof(int));
 
-    work->WS= malloc((n+1)*sizeof(int));
+    work->D= malloc((nt+1)*sizeof(c_float));
+    work->xldl= malloc((nt+1)*sizeof(c_float));
+    work->zldl= malloc((nt+1)*sizeof(c_float));
+    work->L= malloc(((nt+1)*(nt+2)/2)*sizeof(c_float));
 
-    work->D= malloc((n+1)*sizeof(c_float));
-    work->xldl= malloc((n+1)*sizeof(c_float));
-    work->zldl= malloc((n+1)*sizeof(c_float));
-    work->L= malloc(((n+1)*(n+2)/2)*sizeof(c_float));
-
-
-
-    work->u= calloc(work->n,sizeof(c_float)); // calloc -> uninitialized itearte is 0
-    work->x = work->u;
-
-    work->xold= malloc(work->n*sizeof(c_float));
-
-    work->prox_mask = calloc(work->n, sizeof(int)); // all zeros initially
-    work->n_prox = 0;
-    work->state = 0;
-    work->soft_slack = 0;
+    work->u= calloc(n,sizeof(c_float)); // calloc -> uninitialized itearte is 0
+    work->xold= malloc(n*sizeof(c_float));
+    work->prox_mask = calloc(n, sizeof(int)); // all zeros initially
 
     work->rho_ls= NULL;
     work->rho_us= NULL;
     work->w_ls= NULL;
     work->w_us= NULL;
 
+    init_daqp_workspace(work, n);
+}
+
+// Initialize a workspace whose arrays are already set (the iterate x is u)
+void init_daqp_workspace(DAQPWorkspace *work, int n){
+    work->n = n;
+    work->Rinv = NULL;
+    work->RinvD = NULL;
+    work->v = NULL;
+    work->scaling = NULL;
+    work->Mu = NULL;
+    work->x = work->u;
+    work->n_prox = 0;
+    work->state = 0;
+    work->soft_slack = 0;
+    work->fval_offset = 0;
     work->bnb = NULL;
     work->outer_iter = 1;
     work->hierarchy = NULL;
     work->avi = NULL;
     work->eq = NULL;
     work->timer = NULL;
+    work->Mop = NULL;
 
     reset_daqp_workspace(work);
 }
@@ -418,8 +497,8 @@ void daqp_refresh_soft_weights(DAQPWorkspace *work){
 // Set the weights of the soft constraints, one entry per constraint of the
 // original problem (NULL leaves that weight untouched). Returns 0 if the
 // weights are unavailable, i.e. if the build has no support for them.
-int daqp_set_soft_weights(DAQPWorkspace *work, c_float *rho_l, c_float *rho_u,
-        c_float *w_l, c_float *w_u){
+int daqp_set_soft_weights(DAQPWorkspace *work, const c_float *rho_l, const c_float *rho_u,
+        const c_float *w_l, const c_float *w_u){
     int i;
     if(!daqp_allocate_soft_weights(work)) return 0;
     const int m = work->m;
@@ -651,7 +730,7 @@ void daqp_minrep(int* is_redundant, c_float* A, c_float* b, int n, int m, int ms
 
 
 // Find which constraints the point x first violates
-int daqp_first_violating(c_float* x, c_float* A, c_float* bu, c_float* bl, int n, int m, int ms, c_float tol){
+int daqp_first_violating(const c_float* x, const c_float* A, const c_float* bu, const c_float* bl, int n, int m, int ms, c_float tol){
     int i,j,disp;
     c_float Ax;
     for(i=0; i < ms; i++)

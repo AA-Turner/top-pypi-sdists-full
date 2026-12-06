@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tracebloc"
-version = "7.1.8"
+version = "7.1.9"
 description = "Build AI with anyone. On data that can't move. SDK for the tracebloc collaborative AI workspace."
 license = "MIT"
 license-files = ["license.txt"]
@@ -151,7 +151,7 @@ dev = [
     # holds these lines to them); coverage is pytest-cov's, pinned so it cannot float.
     "pytest==9.2.0",
     "pytest-cov==7.1.0",
-    "coverage==7.17.5",
+    "coverage==7.17.0",
     # tests/test_check_result_contract.py validates tracebloc.checks' payload
     # against the backend schema.
     "jsonschema>=4.18",
@@ -166,7 +166,7 @@ dev = [
     # the same floor as [build-system].
     "setuptools>=77.0.0",
     "mypy>=1.5",
-    "ruff==0.17.6",
+    "ruff==0.16.0",
     # `make typecheck` runs it under [tool.pyright] below.
     "pyright==1.1.414",
     # `make lint` checks the layers contract under [tool.importlinter] below.
@@ -218,7 +218,7 @@ tracebloc = ["contracts/*.json", "contracts/*.txt", "py.typed"]
 [tool.pytest.ini_options]
 markers = [
     "heavy: tests that need more than ~4 GB RAM (e.g. YOLO upload validation). Skipped in CI via ``pytest -m 'not heavy'``; run locally with bare ``pytest`` (default includes them).",
-    "real_producer: compares TaskCategory against data-ingestors' REAL published category enum over the network. DESELECTED unless ``-m`` names it (tests/conftest.py); the required ``tests (3.x)`` jobs select it with ``pytest -m real_producer`` and a minted read token, where an unreadable producer FAILS.",
+    "real_producer: compares TaskCategory against data-ingestors' REAL published category enum over the network. DESELECTED unless ``-m`` names it (tests/conftest.py); the ``unit-suite (3.x)`` jobs select it with ``pytest -m real_producer`` and a minted read token, where an unreadable producer FAILS.",
     "mutation: a mutation row, set by tests/conftest.py from .github/mutation-coverage.yml's rows: (tests/mutation_selection.py). DESELECTED unless ``-m`` names it; ``make mutation-nightly`` runs them weekly, never a pull request.",
 ]
 

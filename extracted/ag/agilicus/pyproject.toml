@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "agilicus"
-version = "1.456.6"
+version = "1.458.4"
 description = "Agilicus SDK"
 license = "MIT"
 homepage = "https://www.agilicus.com/"
@@ -41,7 +41,7 @@ httpx = ">=0.29.0"
 authlib = ">=1.9.11"
 
 [tool.poetry.group.dev.dependencies]
-black = "26.10.1"
+black = "26.12.0"
 flake8 = "7.5.0"
 markdown = "3.11.4"
 pre-commit = "4.7.0"

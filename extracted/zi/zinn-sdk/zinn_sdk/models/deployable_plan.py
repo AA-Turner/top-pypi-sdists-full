@@ -56,6 +56,11 @@ class DeployablePlan:
                 every client site. Derived from the plan's `client_orgs` grant, never from a list of line codes. Example: False.
             lines (list[DeployablePlanLinesItem]): The product lines a site may be created on against this plan. Never empty
                 — a grant that can take a site on no line at all is not a deploy target and is omitted from `data` entirely.
+            assign_plan_org_id (None | Unset | UUID): Set only by `GET /v1/sites/capacity` when `awaiting_provider_plan` is
+                true AND the caller is the provider acting as this client (it holds `reseller.provision` on the reseller that
+                owes the plan): that reseller's organization id. The client then says "Assign a plan to this client" and assigns
+                it through `POST /v1/reseller/clients/{orgId}/plan` from that organization, never "ask your provider". `null`
+                for everybody else, including the client's own staff.
             limit (int | None | Unset): How many sites the plan covers. Null when undisclosed or unlimited. Example: 25.
             used (int | None | Unset): Sites already consuming the allowance, counted across the entitling organization's
                 whole subtree. Null when undisclosed. Example: 7.
@@ -111,6 +116,7 @@ class DeployablePlan:
     product_line: str
     covers_all_lines: bool
     lines: list[DeployablePlanLinesItem]
+    assign_plan_org_id: None | Unset | UUID = UNSET
     limit: int | None | Unset = UNSET
     used: int | None | Unset = UNSET
     remaining: int | None | Unset = UNSET
@@ -151,6 +157,14 @@ class DeployablePlan:
         for lines_item_data in self.lines:
             lines_item = lines_item_data.to_dict()
             lines.append(lines_item)
+
+        assign_plan_org_id: None | str | Unset
+        if isinstance(self.assign_plan_org_id, Unset):
+            assign_plan_org_id = UNSET
+        elif isinstance(self.assign_plan_org_id, UUID):
+            assign_plan_org_id = str(self.assign_plan_org_id)
+        else:
+            assign_plan_org_id = self.assign_plan_org_id
 
         limit: int | None | Unset
         if isinstance(self.limit, Unset):
@@ -251,6 +265,8 @@ class DeployablePlan:
                 "lines": lines,
             }
         )
+        if assign_plan_org_id is not UNSET:
+            field_dict["assign_plan_org_id"] = assign_plan_org_id
         if limit is not UNSET:
             field_dict["limit"] = limit
         if used is not UNSET:
@@ -312,6 +328,23 @@ class DeployablePlan:
             lines_item = DeployablePlanLinesItem.from_dict(lines_item_data)
 
             lines.append(lines_item)
+
+        def _parse_assign_plan_org_id(data: object) -> None | Unset | UUID:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                assign_plan_org_id_type_0 = UUID(data)
+
+                return assign_plan_org_id_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | Unset | UUID, data)
+
+        assign_plan_org_id = _parse_assign_plan_org_id(d.pop("assign_plan_org_id", UNSET))
 
         def _parse_limit(data: object) -> int | None | Unset:
             if data is None:
@@ -464,6 +497,7 @@ class DeployablePlan:
             product_line=product_line,
             covers_all_lines=covers_all_lines,
             lines=lines,
+            assign_plan_org_id=assign_plan_org_id,
             limit=limit,
             used=used,
             remaining=remaining,

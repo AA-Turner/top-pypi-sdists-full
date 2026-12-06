@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: x-transformers
-Version: 2.33.2
+Version: 2.34.2
 Summary: X-Transformers
 Project-URL: Homepage, https://pypi.org/project/x-transformers/
 Project-URL: Repository, https://codeberg.org/lucidrains/x-transformers
@@ -40,7 +40,7 @@ Requires-Dist: einx>=0.3.0
 Requires-Dist: loguru
 Requires-Dist: packaging>=21.0
 Requires-Dist: torch-einops-utils>=0.2.6
-Requires-Dist: torch>=2.0
+Requires-Dist: torch>=2.5
 Provides-Extra: examples
 Requires-Dist: adam-atan2-pytorch>=0.2.2; extra == 'examples'
 Requires-Dist: lion-pytorch; extra == 'examples'
@@ -3006,6 +3006,18 @@ ids_out, num_out, is_number_mask = model.generate(start_ids, start_nums, 17)
     month   = {May},
     year    = {2026},
     url     = {https://djdumpling.github.io/2026/05/27/modded-nanoGPT-WR.html}
+}
+```
+
+```bibtex
+@misc{abdessaied2026flung,
+    title         = {Towards Training Your Language Flow Model from Scratch},
+    author        = {Adnen q and Ravichandra Addanki and Axel Sauer and Dustin Podell and Robin Rombach},
+    year          = {2026},
+    eprint        = {2612.06003},
+    archivePrefix = {arXiv},
+    primaryClass  = {cs.CL},
+    url           = {https://arxiv.org/abs/2612.06003}
 }
 ```
 

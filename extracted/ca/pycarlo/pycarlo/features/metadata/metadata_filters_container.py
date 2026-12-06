@@ -1,8 +1,7 @@
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, FrozenSet, Optional
 
-from dataclasses_json import DataClassJsonMixin, dataclass_json
-
+from pycarlo.common.dataclass_json import DataClassJsonMixin
 from pycarlo.features.metadata import (
     FilterEffectType,
     FilterType,
@@ -12,7 +11,6 @@ from pycarlo.features.metadata import (
 from pycarlo.features.metadata.metadata_allow_block_list import unevaluable_attributes
 
 
-@dataclass_json
 @dataclass
 class MetadataFiltersContainer(DataClassJsonMixin):
     """

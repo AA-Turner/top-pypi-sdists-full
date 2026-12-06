@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: tracebloc
-Version: 7.1.8
+Version: 7.1.9
 Summary: Build AI with anyone. On data that can't move. SDK for the tracebloc collaborative AI workspace.
 Author-email: tracebloc <lukas@tracebloc.io>
 License-Expression: MIT
@@ -78,12 +78,12 @@ Requires-Dist: scikit-survival==0.28.0; extra == "training"
 Provides-Extra: dev
 Requires-Dist: pytest==9.2.0; extra == "dev"
 Requires-Dist: pytest-cov==7.1.0; extra == "dev"
-Requires-Dist: coverage==7.17.5; extra == "dev"
+Requires-Dist: coverage==7.17.0; extra == "dev"
 Requires-Dist: jsonschema>=4.18; extra == "dev"
 Requires-Dist: pyyaml>=6.0; extra == "dev"
 Requires-Dist: setuptools>=77.0.0; extra == "dev"
 Requires-Dist: mypy>=1.5; extra == "dev"
-Requires-Dist: ruff==0.17.6; extra == "dev"
+Requires-Dist: ruff==0.16.0; extra == "dev"
 Requires-Dist: pyright==1.1.414; extra == "dev"
 Requires-Dist: import-linter==2.17; extra == "dev"
 Requires-Dist: sentencepiece>=0.2.0; extra == "dev"

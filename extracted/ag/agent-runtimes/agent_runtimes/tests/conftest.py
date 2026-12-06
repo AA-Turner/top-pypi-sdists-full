@@ -122,6 +122,59 @@ def _agent_preferences_of_the_test_s_own(tmp_path: Any, monkeypatch: Any) -> Non
 
 
 @pytest.fixture(autouse=True)
+def _terminal_settings_of_the_test_s_own(tmp_path: Any, monkeypatch: Any) -> None:
+    """Each test keeps the terminal's settings (the spinner) in a file of its
+    own: never the person's ``~/.datalayer/settings.json``, read or written.
+    """
+    from agent_runtimes.chat import spinners
+
+    monkeypatch.setattr(spinners, "SETTINGS", tmp_path / "settings.json")
+    monkeypatch.setattr(spinners, "_current", None)
+
+
+@pytest.fixture(autouse=True)
+def _no_session_s_agent_is_asked_of_datalayer(monkeypatch: Any) -> None:
+    """Ask the Operator for no session's agent: a test names it, or there is none.
+
+    The agent of a session left running is not asked of the Operator.
+    """
+    from agent_runtimes.agent import launch
+
+    monkeypatch.setattr(launch, "_agent_of_session", lambda token, uid: "")
+
+
+@pytest.fixture(autouse=True)
+def _no_runtime_is_asked_for_its_agent_or_listed(monkeypatch: Any) -> None:
+    """Ask no runtime for its agent's ULID, and list none of Datalayer's
+    runtimes for a session's: a test gives its own, or there are none.
+    """
+    from agent_runtimes.agent import launch
+
+    monkeypatch.setattr(launch, "runtime_agent_uid", lambda relay_url: "")
+    monkeypatch.setattr(launch, "running_runtimes", lambda client=None: [])
+    monkeypatch.setattr(launch, "listed_runtimes", lambda client=None: [])
+
+
+@pytest.fixture(autouse=True)
+def _no_start_lists_datalayer_s_sessions(monkeypatch: Any) -> None:
+    """List no session of Datalayer's at the start: a test gives its own, or none.
+
+    A test that stands an Operator in (`use_operator_transport`) is read
+    through it, as the listings it tests are.
+    """
+    from agent_runtimes.agent import cloud_sessions
+
+    real = cloud_sessions.live_sessions
+
+    async def none(token: str, state: str = "") -> list:
+        if cloud_sessions._TRANSPORT is not None:
+            return await real(token, state)
+        return []
+
+    monkeypatch.setattr(cloud_sessions, "live_sessions", none)
+
+
+@pytest.fixture(autouse=True)
 def _no_test_writes_a_scene_s_rehearsal() -> Iterator[None]:
     """No test writes a scene's kept rehearsal in the installed agentspecs.
 

@@ -2,7 +2,7 @@
 
 This replaces oauth2client's OAuth2WebServerFlow and tools.run_flow. The grant
 is authorization code with PKCE. The redirect is caught by a loopback listener
-on localhost:4200-4204 and answered with a small "you can close this tab" page;
+on localhost:4200-4201 and answered with a small "you can close this tab" page;
 on a machine without a browser the URL is printed and the redirect URL, or just
 the code, is pasted back.
 
@@ -31,8 +31,12 @@ from authlib.integrations.base_client.errors import OAuthError
 from authlib.integrations.requests_client import OAuth2Session
 
 CALLBACK_HOST = "localhost"
-CALLBACK_PORTS = (4200, 4201, 4202, 4203, 4204)
-DEFAULT_REDIRECT_URI = "http://{}:{}".format(CALLBACK_HOST, CALLBACK_PORTS[0])
+# The loopback ports and the redirect URI must match what the identity
+# provider registers for the client. Dex compares the URI exactly, so the
+# trailing slash is part of the registration: the builtin CLI clients register
+# http://localhost:4200/ and http://localhost:4201/ and nothing else.
+CALLBACK_PORTS = (4200, 4201)
+DEFAULT_REDIRECT_URI = "http://{}:{}/".format(CALLBACK_HOST, CALLBACK_PORTS[0])
 CALLBACK_TIMEOUT = 300
 DISCOVERY_TIMEOUT = 5
 TOKEN_TIMEOUT = 30
@@ -371,7 +375,7 @@ def sign_in(
     try:
         if local_webserver:
             server = _start_callback_server(CALLBACK_PORTS)
-            redirect_uri = "http://{}:{}".format(CALLBACK_HOST, server.server_port)
+            redirect_uri = "http://{}:{}/".format(CALLBACK_HOST, server.server_port)
         else:
             redirect_uri = DEFAULT_REDIRECT_URI
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextvars import ContextVar
 from typing import Any, Literal
 
 from bitfab.constants import __version__
@@ -36,6 +37,28 @@ FRAMEWORK_INSTRUMENTATIONS = frozenset(
         "retell",
     }
 )
+
+
+_unclaimed_replay_root: ContextVar[dict[str, Any] | None] = ContextVar(
+    "bitfab_unclaimed_replay_root", default=None
+)
+
+
+def offer_replay_root(span_id: str, span_params: dict[str, Any]) -> None:
+    _unclaimed_replay_root.set({"span_id": span_id, "span_params": span_params})
+
+
+def claim_replay_root(span_id: str | None, instrumentation: str) -> None:
+    offered = _unclaimed_replay_root.get()
+    if (
+        span_id is None
+        or offered is None
+        or offered["span_id"] != span_id
+        or instrumentation not in FRAMEWORK_INSTRUMENTATIONS
+    ):
+        return
+    offered["span_params"]["instrumentation"] = instrumentation
+    offered["span_id"] = None
 
 
 def make_span_origin(instrumentation: SpanInstrumentation) -> dict[str, Any]:

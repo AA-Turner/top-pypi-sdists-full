@@ -28,6 +28,15 @@ class TicketContextType0:
             server_id (str | Unset): The server the ticket is about, picked on the dashboard's "Which site or server"
                 (P2-145). Read by staff and the support AI; never a grant of access.
             server_name (str | Unset):
+            domain_id (str | Unset): The domain the ticket is about, picked on the New ticket form's per-topic picker for a
+                domain or aged-domain topic (P2b-040). Read by staff and the support AI; never a grant of access.
+            domain_name (str | Unset):
+            invoice_id (str | Unset): The invoice a billing ticket is about, as picked on the form (P2b-040).
+            invoice_number (str | Unset):
+            migration_id (str | Unset): The site migration a migration ticket is about, as picked (P2b-040).
+            migration_name (str | Unset):
+            ad_account_name (str | Unset): The Zinn® Ads account's name, picked on the form beside its `connection_id`
+                (P2b-040).
             request_topic (TicketContextType0RequestTopic | Unset): A `feature_request` ticket's topic: an integration, a
                 new feature, an add-on, a bigger size of something we already sell, or something else.
             user_agent (str | Unset): A `bug_report` ticket's browser, as the dashboard read it.
@@ -40,6 +49,13 @@ class TicketContextType0:
     finding_id: str | Unset = UNSET
     server_id: str | Unset = UNSET
     server_name: str | Unset = UNSET
+    domain_id: str | Unset = UNSET
+    domain_name: str | Unset = UNSET
+    invoice_id: str | Unset = UNSET
+    invoice_number: str | Unset = UNSET
+    migration_id: str | Unset = UNSET
+    migration_name: str | Unset = UNSET
+    ad_account_name: str | Unset = UNSET
     request_topic: TicketContextType0RequestTopic | Unset = UNSET
     user_agent: str | Unset = UNSET
 
@@ -59,6 +75,20 @@ class TicketContextType0:
         server_id = self.server_id
 
         server_name = self.server_name
+
+        domain_id = self.domain_id
+
+        domain_name = self.domain_name
+
+        invoice_id = self.invoice_id
+
+        invoice_number = self.invoice_number
+
+        migration_id = self.migration_id
+
+        migration_name = self.migration_name
+
+        ad_account_name = self.ad_account_name
 
         request_topic: str | Unset = UNSET
         if not isinstance(self.request_topic, Unset):
@@ -83,6 +113,20 @@ class TicketContextType0:
             field_dict["server_id"] = server_id
         if server_name is not UNSET:
             field_dict["server_name"] = server_name
+        if domain_id is not UNSET:
+            field_dict["domain_id"] = domain_id
+        if domain_name is not UNSET:
+            field_dict["domain_name"] = domain_name
+        if invoice_id is not UNSET:
+            field_dict["invoice_id"] = invoice_id
+        if invoice_number is not UNSET:
+            field_dict["invoice_number"] = invoice_number
+        if migration_id is not UNSET:
+            field_dict["migration_id"] = migration_id
+        if migration_name is not UNSET:
+            field_dict["migration_name"] = migration_name
+        if ad_account_name is not UNSET:
+            field_dict["ad_account_name"] = ad_account_name
         if request_topic is not UNSET:
             field_dict["request_topic"] = request_topic
         if user_agent is not UNSET:
@@ -112,6 +156,20 @@ class TicketContextType0:
 
         server_name = d.pop("server_name", UNSET)
 
+        domain_id = d.pop("domain_id", UNSET)
+
+        domain_name = d.pop("domain_name", UNSET)
+
+        invoice_id = d.pop("invoice_id", UNSET)
+
+        invoice_number = d.pop("invoice_number", UNSET)
+
+        migration_id = d.pop("migration_id", UNSET)
+
+        migration_name = d.pop("migration_name", UNSET)
+
+        ad_account_name = d.pop("ad_account_name", UNSET)
+
         _request_topic = d.pop("request_topic", UNSET)
         request_topic: TicketContextType0RequestTopic | Unset
         if isinstance(_request_topic, Unset):
@@ -129,6 +187,13 @@ class TicketContextType0:
             finding_id=finding_id,
             server_id=server_id,
             server_name=server_name,
+            domain_id=domain_id,
+            domain_name=domain_name,
+            invoice_id=invoice_id,
+            invoice_number=invoice_number,
+            migration_id=migration_id,
+            migration_name=migration_name,
+            ad_account_name=ad_account_name,
             request_topic=request_topic,
             user_agent=user_agent,
         )

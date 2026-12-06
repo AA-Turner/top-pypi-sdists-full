@@ -777,6 +777,8 @@ pub enum PlatformEventKind {
     LocationFailing,
     LaunchFailed,
     RunFailed,
+    /// A group member ended blocked; only `platform_event` sensors that list it receive it, never webhooks.
+    RunBlocked,
     TriggerSkipped,
     SensorRechecked,
     CalendarTimesDropped,
@@ -784,6 +786,7 @@ pub enum PlatformEventKind {
     ControlSessionCutOff,
     RecallRunLost,
     RecallPruneSoon,
+    VersionSkipped,
 }
 
 impl PlatformEventKind {
@@ -798,6 +801,7 @@ impl PlatformEventKind {
             Self::LocationFailing => "location_failing",
             Self::LaunchFailed => "launch_failed",
             Self::RunFailed => "run_failed",
+            Self::RunBlocked => "run_blocked",
             Self::TriggerSkipped => "trigger_skipped",
             Self::SensorRechecked => "sensor_rechecked",
             Self::CalendarTimesDropped => "calendar_times_dropped",
@@ -805,6 +809,7 @@ impl PlatformEventKind {
             Self::ControlSessionCutOff => "control_session_cut_off",
             Self::RecallRunLost => "recall_run_lost",
             Self::RecallPruneSoon => "recall_prune_soon",
+            Self::VersionSkipped => "version_skipped",
         }
     }
 }
@@ -857,6 +862,8 @@ pub enum PlatformEvent {
     },
     /// A job, group or ad-hoc run ended failed; only the webhook and platform sensors receive it, never person reads.
     RunFailed(Box<RunFailureEvent>),
+    /// A group member ended blocked: nothing of its own failed, and nodes were skipped because another member's failed; `root_failures` names those. Only `platform_event` sensors that list it receive it, never webhooks.
+    RunBlocked(Box<RunFailureEvent>),
     /// A trigger was skipped because its stored job or pinned snapshot can't be read, or a sensor because its check failed; `reason` says which.
     TriggerSkipped {
         trigger_id: Uuid,
@@ -911,6 +918,22 @@ pub enum PlatformEvent {
         oldest_missing_at: DateTime<Utc>,
         prunes_at: DateTime<Utc>,
     },
+    /// A member of a group run started on an older version than one published since, because that version can't serve it, so a fix it carries is not in this run. Recorded once per job and skipped version in a group run, as the member starts.
+    VersionSkipped {
+        location_id: Uuid,
+        target: String,
+        group_run_id: Uuid,
+        /// The member's run that first passed over the version.
+        run_id: Uuid,
+        job_key: String,
+        /// The version passed over, and the version the member started on.
+        skipped_generation: i64,
+        started_generation: i64,
+        /// Why: `group_removed`, `member_removed`, `selection_removed`, `writes_more`, `rewrites_history` or `unreadable`.
+        reason_code: String,
+        /// The reason as one plain sentence, such as `makes marts_job also write udf:order_bonus`.
+        message: String,
+    },
 }
 
 /// What a `run_failed` event says: the run, what started it, when, what failed and why, with UI links.
@@ -940,11 +963,17 @@ pub struct RunFailureEvent {
     /// The first skipped nodes by key.
     pub skipped_nodes: Vec<String>,
     pub skipped_node_count: i64,
-    /// A group run's first 20 root failures, by job and node, each with what it held back; empty for other runs.
+    /// Skipped nodes whose cause another member job built; zero outside a group run.
+    #[serde(default)]
+    pub upstream_skipped_node_count: i64,
+    /// A group run's first 20 root failures, by job and node, each with what it held back; for a blocked member, those that held it back; empty for other runs.
     #[serde(default)]
     pub root_failures: Vec<GroupRootFailure>,
     #[serde(default)]
     pub root_failure_count: i64,
+    /// A group run's versions its members passed over as they started, each with why; empty for other runs.
+    #[serde(default)]
+    pub skipped_versions: Vec<crate::runs::models::SkippedVersion>,
 }
 
 impl PlatformEvent {
@@ -959,6 +988,7 @@ impl PlatformEvent {
             Self::LocationFailing { .. } => PlatformEventKind::LocationFailing,
             Self::LaunchFailed { .. } => PlatformEventKind::LaunchFailed,
             Self::RunFailed(_) => PlatformEventKind::RunFailed,
+            Self::RunBlocked(_) => PlatformEventKind::RunBlocked,
             Self::TriggerSkipped { .. } => PlatformEventKind::TriggerSkipped,
             Self::SensorRechecked { .. } => PlatformEventKind::SensorRechecked,
             Self::CalendarTimesDropped { .. } => PlatformEventKind::CalendarTimesDropped,
@@ -966,6 +996,7 @@ impl PlatformEvent {
             Self::ControlSessionCutOff { .. } => PlatformEventKind::ControlSessionCutOff,
             Self::RecallRunLost { .. } => PlatformEventKind::RecallRunLost,
             Self::RecallPruneSoon { .. } => PlatformEventKind::RecallPruneSoon,
+            Self::VersionSkipped { .. } => PlatformEventKind::VersionSkipped,
         }
     }
 
@@ -980,6 +1011,7 @@ impl PlatformEvent {
             Self::LocationFailing { .. } => "platform_location_failing",
             Self::LaunchFailed { .. } => "platform_launch_failed",
             Self::RunFailed(_) => "platform_run_failed",
+            Self::RunBlocked(_) => "platform_run_blocked",
             Self::TriggerSkipped { .. } => "platform_trigger_skipped",
             Self::SensorRechecked { .. } => "platform_sensor_rechecked",
             Self::CalendarTimesDropped { .. } => "platform_calendar_times_dropped",
@@ -987,6 +1019,7 @@ impl PlatformEvent {
             Self::ControlSessionCutOff { .. } => "platform_control_session_cut_off",
             Self::RecallRunLost { .. } => "platform_recall_run_lost",
             Self::RecallPruneSoon { .. } => "platform_recall_prune_soon",
+            Self::VersionSkipped { .. } => "platform_version_skipped",
         }
     }
 }
@@ -1839,6 +1872,9 @@ pub struct PlanSummaryRead {
     /// While the plan waits: the step its location last reported and how long ago it was asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<WorkProgress>,
+    /// Seconds from asking for the plan to its answer, the whole of a job group's plan included; `None` until answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answered_seconds: Option<f64>,
 }
 
 /// How long one plan took: its steps in pipeline order with `Other` last, and what it read.

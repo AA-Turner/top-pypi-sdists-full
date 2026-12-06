@@ -102,7 +102,8 @@ def sync_detailed(
     nameservers; `no_zone_of_its_own` means there is no zone to upgrade; `registry_unavailable` means
     the public registry did not answer, so we cannot tell which case this is — and an unknown is not a
     yes; `not_registered` means the registry answered that it has no record of the name (RDAP 404), so
-    there is no registrar to change nameservers at yet.
+    there is no registrar to change nameservers at yet; `dns_served_by_us` means the domain is delegated
+    to a DNS zone we already run for it (one of our provider pools), so its DNS is already ours.
 
     `code` is the `Extra.code` to purchase, chosen by the domain's product line through the catalogue's
     own fence rather than by a second price table. `site_id` is the site the purchase must name: the
@@ -158,7 +159,8 @@ def sync(
     nameservers; `no_zone_of_its_own` means there is no zone to upgrade; `registry_unavailable` means
     the public registry did not answer, so we cannot tell which case this is — and an unknown is not a
     yes; `not_registered` means the registry answered that it has no record of the name (RDAP 404), so
-    there is no registrar to change nameservers at yet.
+    there is no registrar to change nameservers at yet; `dns_served_by_us` means the domain is delegated
+    to a DNS zone we already run for it (one of our provider pools), so its DNS is already ours.
 
     `code` is the `Extra.code` to purchase, chosen by the domain's product line through the catalogue's
     own fence rather than by a second price table. `site_id` is the site the purchase must name: the
@@ -209,7 +211,8 @@ async def asyncio_detailed(
     nameservers; `no_zone_of_its_own` means there is no zone to upgrade; `registry_unavailable` means
     the public registry did not answer, so we cannot tell which case this is — and an unknown is not a
     yes; `not_registered` means the registry answered that it has no record of the name (RDAP 404), so
-    there is no registrar to change nameservers at yet.
+    there is no registrar to change nameservers at yet; `dns_served_by_us` means the domain is delegated
+    to a DNS zone we already run for it (one of our provider pools), so its DNS is already ours.
 
     `code` is the `Extra.code` to purchase, chosen by the domain's product line through the catalogue's
     own fence rather than by a second price table. `site_id` is the site the purchase must name: the
@@ -263,7 +266,8 @@ async def asyncio(
     nameservers; `no_zone_of_its_own` means there is no zone to upgrade; `registry_unavailable` means
     the public registry did not answer, so we cannot tell which case this is — and an unknown is not a
     yes; `not_registered` means the registry answered that it has no record of the name (RDAP 404), so
-    there is no registrar to change nameservers at yet.
+    there is no registrar to change nameservers at yet; `dns_served_by_us` means the domain is delegated
+    to a DNS zone we already run for it (one of our provider pools), so its DNS is already ours.
 
     `code` is the `Extra.code` to purchase, chosen by the domain's product line through the catalogue's
     own fence rather than by a second price table. `site_id` is the site the purchase must name: the

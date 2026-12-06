@@ -224,6 +224,10 @@ def pressing(rid) -> bool:
     """Whether review `rid`'s own press is running now (_claim_act): no other road settles it under that press - it is the press's to mark,
     once it has run (walk 37: the page its click left greyed it mid-press, and the press that went read back "already replaced")."""
     return rid in _RUNNING
+def under_way(rid) -> bool:
+    """...and still under way: one whose failure is written (its agent's wake being decided, decide) or that a restart cut (cut_acts) has a
+    state of its own - its card says it, and its agent hears it (events.card)."""
+    return rid in _RUNNING and rid not in _TELLING
 
 
 # AN ACT A RESTART CUT IS SAID ON ITS CARD (the timeline stress round, 2026-11-18): the claim above lives in the process, so the next start drew
@@ -238,6 +242,7 @@ def cut_acts(store) -> list:
         last = store._one("SELECT Action, Actor FROM audit WHERE EntityType='review' AND EntityId=? AND Action IN (?,?) ORDER BY Id DESC LIMIT 1",
                           (r['ReviewId'], ACT_STARTED, ACT_ENDED))
         if not last or last['Action'] != ACT_STARTED: continue
+        with _RUNNING_LOCK: _RUNNING.discard(r['ReviewId'])        # ...its run is over, whatever process held it
         store.review_act_failed(r['ReviewId'], general.ACT_CUT, last['Actor'])
         store.audit('review', r['ReviewId'], ACT_ENDED, 'startup', 'system', {'cut': True})
         out.append(r['ReviewId'])
@@ -765,14 +770,12 @@ def _pressed(store, rv: dict, verb_in: str, *a, closes: bool = False, always: bo
     # ran (stale, a blank, already answered), and never a held turn's steps, whose card tells its agent once for all (shellgate.approve_steps)
     elif verb_in in ('approve', 'edit', 'merge_anyway', 'close_pr') and rv.get('TaskId') and (out.get('act_failed') or out.get('delivery') in ('failed', 'unknown')):
         from . import cardqueue, demo, general, shellgate
-        # ...and a tab of a set that failed moves on at once (cardqueue.move_on): the tabs still waiting leave its card, to come back as a new
-        # one once its agent's work on the failure is over
-        if not demo.enabled() and shellgate._batch.get() is None:
-            cardqueue.move_on(store, rv)
+        # ...a failed tab stays on its card, with the way past it, and the set is one action card for waking (locked rule 3): while another of
+        # its tabs waits nobody is woken - the press that settles the set owes the failure its one wake (_row_ended: unheard_failures)
+        if not demo.enabled() and shellgate._batch.get() is None and not cardqueue.tabs_wait(store, rv):
             try:
                 if general.failed(store, rv['TaskId'], rv['ReviewId'], a[2] if len(a) > 2 else kw.get('actor', 'owner'),
                                   also=cardqueue.unheard_failures(store, rv['TaskId'])): out['told'] = True
-                else: cardqueue.bring_back(store, rv['TaskId'])
             except Exception as e: logger.warning(f"rv{rv.get('ReviewId')}: the agent was not told it failed - {e}")
     # ...HIS NO NEVER WAKES THE AGENT (the owner, 2026-11-26: a click on a card wakes its agent only where it failed or the agent has something
     # to do next - Dismiss on two posts of three woke it twice, and it wrote under the one still waiting): it is on its card, and its card's
@@ -1049,7 +1052,11 @@ def _decide(store, rv: dict, verb_in: str, final_text: str = None, note: str = N
                     'send_error': f"{fix['says']} - press {fix['label']} on this card first. Nothing was sent."}
         if not _claim_act(store, rid): return _act_busy(store, rid)   # every verb: a No over a running Yes would mark a merged pull request rejected
         runs = verb in ('approve', 'edit', 'merge_anyway', 'close_pr')
-        if runs: store.audit('review', rid, ACT_STARTED, actor)      # ...and written down before it runs, so a restart under it is known (cut_acts)
+        if runs:
+            store.audit('review', rid, ACT_STARTED, actor)      # ...and written down before it runs, so a restart under it is known (cut_acts)
+            # ...AND SAID ON ITS CARD AS IT STARTS (eval round 2, both engines: a held Submit pressed after a restart opened its page again first,
+            # and its card stood lit 18 s until the act came back): the claim is the card's `pressed` (card.state_of), told to every surface now
+            store._review_changed(rid)
         try:
             if verb == 'close_pr':
                 try: out = proposals.close_pr(store, rv, actor)

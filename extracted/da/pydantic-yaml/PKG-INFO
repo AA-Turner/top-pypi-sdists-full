@@ -1,6 +1,6 @@
-Metadata-Version: 2.4
+Metadata-Version: 2.5
 Name: pydantic_yaml
-Version: 1.7.0
+Version: 1.8.1
 Summary: YAML reading/writing for Pydantic models
 Project-URL: github, https://github.com/NowanIlfideme/pydantic-yaml
 Project-URL: docs, https://pydantic-yaml.readthedocs.io/en/latest/
@@ -37,8 +37,9 @@ Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python :: 3 :: Only
 Classifier: Topic :: Software Development
 Classifier: Typing :: Typed
-Requires-Python: <3.15,>=3.10
-Requires-Dist: pydantic<3,>=1.10.0
+Requires-Python: >=3.10
+Requires-Dist: pydantic-core<3,>=2.35.0
+Requires-Dist: pydantic<3,>=2.8
 Requires-Dist: ruamel-yaml<0.20.0,>=0.17.0
 Requires-Dist: typing-extensions>=4.5.0
 Description-Content-Type: text/markdown

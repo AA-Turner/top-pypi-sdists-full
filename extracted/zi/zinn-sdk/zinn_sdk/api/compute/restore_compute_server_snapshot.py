@@ -98,6 +98,10 @@ def sync_detailed(
     disk, and the provider will happily start it. Requires `sites.view` and `sites.delete`, the same key
     as deleting a website, because the blast radius is the same: data the customer cannot get back.
 
+    DAY-0170: `snapshotId` may also be one of the machine's automatic backups (an `id` from
+    `restore_points` on `getComputeServerBackups`); a backup bound to another machine is refused like a
+    foreign snapshot.
+
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
@@ -140,6 +144,10 @@ def sync(
     disk, and the provider will happily start it. Requires `sites.view` and `sites.delete`, the same key
     as deleting a website, because the blast radius is the same: data the customer cannot get back.
 
+    DAY-0170: `snapshotId` may also be one of the machine's automatic backups (an `id` from
+    `restore_points` on `getComputeServerBackups`); a backup bound to another machine is refused like a
+    foreign snapshot.
+
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
@@ -176,6 +184,10 @@ async def asyncio_detailed(
     Refused on a snapshot that is not `ready` — an image still being written restores an incomplete
     disk, and the provider will happily start it. Requires `sites.view` and `sites.delete`, the same key
     as deleting a website, because the blast radius is the same: data the customer cannot get back.
+
+    DAY-0170: `snapshotId` may also be one of the machine's automatic backups (an `id` from
+    `restore_points` on `getComputeServerBackups`); a backup bound to another machine is refused like a
+    foreign snapshot.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -216,6 +228,10 @@ async def asyncio(
     Refused on a snapshot that is not `ready` — an image still being written restores an incomplete
     disk, and the provider will happily start it. Requires `sites.view` and `sites.delete`, the same key
     as deleting a website, because the blast radius is the same: data the customer cannot get back.
+
+    DAY-0170: `snapshotId` may also be one of the machine's automatic backups (an `id` from
+    `restore_points` on `getComputeServerBackups`); a backup bound to another machine is refused like a
+    foreign snapshot.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

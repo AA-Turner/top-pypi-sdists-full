@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pycarlo
-Version: 0.15.776
+Version: 0.16.1
 Summary: Monte Carlo's Python SDK
 Home-page: https://www.montecarlodata.com/
 Author: Monte Carlo Data, Inc
@@ -17,7 +17,6 @@ Classifier: Programming Language :: Python :: 3.12
 Requires-Python: >=3.10
 Description-Content-Type: text/markdown
 License-File: LICENSE
-Requires-Dist: dataclasses_json<6.0.0,>=0.5.7
 Requires-Dist: python-box>=5.0.0
 Requires-Dist: requests<3.0.0,>=2.0.0
 Requires-Dist: responses>=0.20.0

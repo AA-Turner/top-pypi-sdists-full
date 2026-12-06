@@ -5,7 +5,7 @@ import pathlib
 import re
 from collections.abc import Iterable, Sequence
 
-from . import utils, vtt
+from . import _utils, _vtt
 from .models import (
     Caption, Region, Style, Timestamp, _Position, _position_in_milliseconds
     )
@@ -27,8 +27,8 @@ _EARLIER_OUTPUT_PATTERN = re.compile(
 
 
 def segment(
-        webvtt_path: utils._Path | WebVTT,
-        output: utils._Path,
+        webvtt_path: _utils._Path | WebVTT,
+        output: _utils._Path,
         seconds: int = DEFAULT_SECONDS,
         mpegts: int = DEFAULT_MPEGTS,
         *,
@@ -87,11 +87,11 @@ def segment(
                 )
     os.makedirs(output_folder, exist_ok=True)
 
-    write_segments(output_folder, segments, mpegts,
-                   styles=captions_file.styles,
-                   regions=captions_file.regions
-                   )
-    write_manifest(output_folder, segments, seconds, duration=duration)
+    files = _segment_files(output_folder, segments, mpegts,
+                           captions_file.styles, captions_file.regions)
+    files.append((output_folder / _MANIFEST_NAME,
+                  _manifest_bytes(segments, seconds, duration)))
+    _utils._write_files(files)
     if overwrite:
         _remove_segments_from(output_folder, len(segments))
 
@@ -247,8 +247,8 @@ def write_segments(
     """
     Write the segments to the output folder.
 
-    Every segment is built before any is written, so a caption or style
-    that cannot be written leaves the files of the folder unchanged.
+    Every segment is built and encoded before any is written, so a caption
+    or style that cannot be written leaves the files of the folder unchanged.
 
     :param output_folder: folder where the segment files will be stored
     :param segments: the segments of `Caption` objects
@@ -261,23 +261,37 @@ def write_segments(
     :raises ValueError: if mpegts is out of range, or the text of a caption
         or style could not be read back
     """
+    _utils._write_files(_segment_files(output_folder, segments, mpegts,
+                                       styles, regions))
+
+
+def _segment_files(
+        output_folder: pathlib.Path,
+        segments: Iterable[Iterable[Caption]],
+        mpegts: int,
+        styles: Iterable[Style],
+        regions: Iterable[Region]
+        ) -> list[tuple[pathlib.Path, bytes]]:
+    """Build and encode every segment before writing any of them."""
     _check_mpegts(mpegts)
     styles = list(styles)
     regions = list(regions)
     metadata = [f'X-TIMESTAMP-MAP=MPEGTS:{mpegts},LOCAL:00:00:00.000']
 
     contents = [
-        vtt._to_str(segment, styles, [], [],
-                    metadata=metadata,
-                    regions=regions,
-                    item_comments=False
-                    )
+        _vtt._to_str(segment, styles, [], [],
+                     metadata=metadata,
+                     regions=regions,
+                     item_comments=False
+                     )
         for segment in segments
         ]
 
-    for index, content in enumerate(contents):
-        segment_file = output_folder / f'fileSequence{index}.webvtt'
-        utils._write_text_file(str(segment_file), content, 'utf-8')
+    return [
+        (output_folder / f'fileSequence{index}.webvtt',
+         content.replace('\n', os.linesep).encode('utf-8'))
+        for index, content in enumerate(contents)
+        ]
 
 
 def write_manifest(
@@ -303,6 +317,13 @@ def write_manifest(
     :raises ValueError: if seconds is not above zero, or duration is not
         above zero or does not end in the last segment
     """
+    content = _manifest_bytes(segments, seconds, duration)
+    _utils._write_files([(output_folder / _MANIFEST_NAME, content)])
+
+
+def _manifest_bytes(segments: Iterable[Iterable[Caption]], seconds: int,
+                    duration: _Position | None) -> bytes:
+    """Build the playlist using the line endings of the platform."""
     _check_seconds(seconds)
     segment_milliseconds = seconds * 1000
     durations = [segment_milliseconds for _ in segments]
@@ -318,15 +339,10 @@ def write_manifest(
                 )
         durations[-1] = duration_milliseconds - last_start
 
-    manifest_file = output_folder / _MANIFEST_NAME
-    with open(manifest_file, 'w', encoding='utf-8') as f:
-        f.write('#EXTM3U\n')
-        f.write(f'#EXT-X-TARGETDURATION:{seconds}\n')
-        f.write('#EXT-X-VERSION:3\n')
-        f.write('#EXT-X-PLAYLIST-TYPE:VOD\n')
-
-        for index, milliseconds in enumerate(durations):
-            f.write(f'#EXTINF:{milliseconds / 1000:.5f},\n')
-            f.write(f'fileSequence{index}.webvtt\n')
-
-        f.write('#EXT-X-ENDLIST\n')
+    lines = ['#EXTM3U', f'#EXT-X-TARGETDURATION:{seconds}', '#EXT-X-VERSION:3',
+             '#EXT-X-PLAYLIST-TYPE:VOD']
+    for index, milliseconds in enumerate(durations):
+        lines.extend([f'#EXTINF:{milliseconds / 1000:.5f},',
+                      f'fileSequence{index}.webvtt'])
+    lines.append('#EXT-X-ENDLIST')
+    return (os.linesep.join(lines) + os.linesep).encode('utf-8')

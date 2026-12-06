@@ -32,6 +32,10 @@ class SeoResearchInput:
             `keyword_difficulty`, `keyword_difficulty_type` (easy, medium or hard; null without a score), `cpc_minor`,
             `traffic` and `intent`. Not a domain, or the site itself, is refused `422` before anything is spent. The rival
             adds that one read to the run's measured cost.
+        related (bool | Unset): `keywords` only (P5-058): also list the searches shown as related to the phrase, two
+            steps out, tagged `related`. Its own add-on, charged once at `SeoAccount.related_keywords_price_micros` (the
+            same price `getVisibilityRunPrice` names as `related_keywords_micros` for the dashboard), from credit, only when
+            the results come back. Default: False.
     """
 
     seed: str | Unset = UNSET
@@ -39,6 +43,7 @@ class SeoResearchInput:
     location: str | Unset = UNSET
     language: str | Unset = UNSET
     competitor: str | Unset = UNSET
+    related: bool | Unset = False
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -51,6 +56,8 @@ class SeoResearchInput:
         language = self.language
 
         competitor = self.competitor
+
+        related = self.related
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -65,6 +72,8 @@ class SeoResearchInput:
             field_dict["language"] = language
         if competitor is not UNSET:
             field_dict["competitor"] = competitor
+        if related is not UNSET:
+            field_dict["related"] = related
 
         return field_dict
 
@@ -81,12 +90,15 @@ class SeoResearchInput:
 
         competitor = d.pop("competitor", UNSET)
 
+        related = d.pop("related", UNSET)
+
         seo_research_input = cls(
             seed=seed,
             page_url=page_url,
             location=location,
             language=language,
             competitor=competitor,
+            related=related,
         )
 
         seo_research_input.additional_properties = d

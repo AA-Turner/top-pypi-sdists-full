@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from . import kinds as task_kinds
-from . import buttons, config, failures, words
+from . import buttons, config, failures, spawn, words
 from . import store as store_mod
 from .store import SQLiteStore, by_sentence, is_goal, task_ref
 from .ingest import ingest_message, split_message, task_from_message
@@ -143,6 +143,9 @@ def _new_walk():
     try:
         from . import funnel as _f
         from .general import retire_dock
+        # ...A RELAUNCH PUTS THE TABLE DOWN: nothing is selected before he starts anything (the owner, 2026-12-05: "nothing should be selected
+        # before i start anything and if something is, it should be the first one") - kept up (633ee4cb9), the row he was last on stood
+        # ringed on the rail under the day's opener. A card that waits still waits on its task (locked rule 7); Walk starts at the top
         if retire_dock(store, ACTOR) is not None: _f.reset_walk(store)
     except Exception as e: logger.warning(f'assistant dock retire failed: {e}')
     finally: _WALK_READY.set()
@@ -188,6 +191,10 @@ async def _lifespan(_app):
     try:
         if (n := spawn.close_left()): logger.info(f'ended {n} agent process(es) the last run left running')
     except Exception as e: logger.warning(f'agent processes the last run left were not ended: {e}')
+    # ...and each AI card's harness looked at behind the start (harness.look_all_soon): a task open reads what the look found, never asks its CLI
+    try:
+        from . import harness as _harness; _harness.look_all_soon(store)
+    except Exception as e: logger.warning(f'AI cards were not looked at on start: {e}')
     is_demo = demo.enabled()
     if not is_demo:
         # Capture historical read results before startup catch-up, worker repair,
@@ -1206,6 +1213,7 @@ def quit_app():
     try: stopped = [task_ref(t['TaskId']) for t in welcome.working(store)]
     except Exception: stopped = []
     store.audit('app', 0, 'quit', ACTOR, detail={'stopped': stopped})
+    spawn.CLOSING.set()            # from the press on, nothing new starts - no agent, no poll - while the server stops what it has
     threading.Timer(0.5, lambda: setattr(srv, 'should_exit', True)).start()
     return {'quitting': True, 'stopped': stopped}
 
@@ -2588,7 +2596,9 @@ def _task_detail(task_id: int, rev: str = '', whole: bool = False):
         r['Connect'] = _review_connect(memo, r)
         r['Signature'] = signatures.for_review(store, r, here.get(r.get('MessageId')), memo=sigs)     # what goes under it: the reply box shows it
         r['From'], r['Moves'] = outbound.shown_from(store, r, many), hub_ws.press_moves(store, r)      # ...and where his press moves its task
-    d['reviews'] = sorted(d['reviews'] + settled, key=lambda r: r['ReviewId'])      # ...the settled ones beside them, each as it settled
+    # ...the settled ones beside them, each as it settled - with what it holds, not the forty columns it left empty (a long task's header was
+    # 312 KB, most of it nulls of cards long over: 2026-12-04)
+    d['reviews'] = sorted(d['reviews'] + [{k: v for k, v in r.items() if v is not None} for r in settled], key=lambda r: r['ReviewId'])
     # the owner's own mail has nobody behind it to answer (wrapup.from_owner): the page's Reply doors read this, never a guess
     from .ingest import own_addresses, row_recipients
     from .wrapup import from_owner, reads_reply_row
@@ -2793,7 +2803,7 @@ def _ran_on(task_id: int, tr=None):
         from .aidefaults import runs                 # ...the model as that brain runs it: a Claude name saved on Codex is Codex's own
         from .aiusage import ran_model               # ...and the one that answered, by its run's own record, before what was saved
         from .harness import road
-        return {'brain': name, 'model': ran_model(store, task_id, (pick, road(store, pick))) or runs(store, pick, saved.get('Model')), 'pick': pick}
+        return {'brain': name, 'model': ran_model(store, task_id, (pick, road(store, pick, install=False))) or runs(store, pick, saved.get('Model')), 'pick': pick}
     # ...with the pick it is in the AI pickers (`pick`), so the task's head marks the one at work (TaskPage's SwitchAi)
     if tr and tr['Brain']: return {'brain': tr['Brain'], 'model': '', 'pick': f"cli:{tr['Brain']}"}
     return None
@@ -2961,9 +2971,10 @@ def task_open(task_id: int):
 
 @app.get('/api/tasks/{task_id}/turns/{n}/outputs')
 def turn_outputs(task_id: int, n: int):
-    "The outputs a finished turn's shut rows left out of its chat (chatlog._cut), fetched when he opens one: {steps: {step id: output}}."
+    """The outputs a finished turn's shut rows left out of its chat (chatlog._cut), fetched when he opens one: {steps: {step id: output}} - and
+    its edits' diffs (chatlog._edit_cut): {edits: {step id: edit}}."""
     from . import chatlog
-    return {'steps': chatlog.turn_outputs(store, task_id, n)}
+    return {'steps': chatlog.turn_outputs(store, task_id, n), 'edits': chatlog.turn_edits(store, task_id, n)}
 
 
 @app.post('/api/tasks/{task_id}/assistant/session')
@@ -6950,7 +6961,7 @@ async def mcp_rpc(request: Request, task: int = 0):
     if guard.scope_of(cfg['server'], request.headers) == guard.STRANGER:
         skip = tuple(n for n in agenttools.TOOLS if n not in agenttools.STRANGER_TOOLS)
         def shut(*a, **k): raise HTTPException(403, guard.STRANGER_WHY)
-        doors = {k: v if k in guard.STRANGER_DOORS else shut for k, v in doors.items()}
+        doors = {**{k: v if k in guard.STRANGER_DOORS else shut for k, v in doors.items()}, 'own_roots': agenttools.own_roots}   # ...its show, this task's files alone
     told = []
     def one(m): return agenttools.rpc(m, run, skip, task, told, store) if isinstance(m, dict) else {'jsonrpc': '2.0', 'id': None, 'error': {'code': -32600, 'message': 'not a request'}}
     go = lambda: [r for r in map(one, msg if isinstance(msg, list) else [msg]) if r is not None]       # the doors are sync
@@ -11444,6 +11455,7 @@ def poll_forever():
     this loop sits inside a long sync, a branch here could never fire."""
     _walk_settled()
     while True:
+        if spawn.closing(): time.sleep(POLL_TICK); continue      # quit is final: no poll, no read once it is asked
         try:
             # the heartbeat sits OUTSIDE the sync switch on purpose: poll_minutes 0 means
             # "do not go and look", not "the app is closed", and a check that reads arrivals
@@ -11479,6 +11491,7 @@ def doorway_forever():
     both readers answer once. Nothing else about the poll changes: no reports, no CI."""
     _walk_settled()                 # the phone IS the walk: it must not answer from yesterday's
     while True:
+        if spawn.closing(): time.sleep(DOORWAY_TICK); continue      # quit is final: no poll, no read once it is asked
         try:
             from . import agentchannels, remote_assistant
             types = []
@@ -11501,6 +11514,7 @@ def quick_forever():
     The WhatsApp launch grace is the poll's own now (messengers.poll_whatsapp -> wabridge.ready)."""
     _walk_settled()                 # an alert put down in the old chat may speak once more - after the new chat exists
     while True:
+        if spawn.closing(): time.sleep(QUICK_TICK); continue      # quit is final: no poll, no read once it is asked
         try:
             from . import remote_assistant, welcome
             welcome.flush(store, wait=False)              # a press kept while the store was busy (welcome.pressed)
@@ -11879,6 +11893,7 @@ def reports_forever():
     mail), so this waits a tick before its first look."""
     while True:
         time.sleep(REPORT_TICK)
+        if spawn.closing(): continue
         try: report_pass()
         except Exception as e: logger.warning(f'scheduled report pass failed: {e}')   # a bad pass must not end the loop
         try: advisor_pass()

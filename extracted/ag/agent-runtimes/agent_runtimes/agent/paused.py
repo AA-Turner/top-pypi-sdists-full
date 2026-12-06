@@ -29,7 +29,7 @@ What `agent` resumes from a terminal:
 - **an agent's session**: its agent is started, here or on Datalayer;
 - **an agent's session that is a Preview** — the person trying an
   agent, a catalogue's or their own in the Studio, with no deployment:
-  the agent is started as `agent agentspecs run` starts it, from the
+  the agent is started as `agent specs run` starts it, from the
   catalogue's agent spec or the one the Studio keeps, and the session resumed.
 
 A **seat of a team run** is offered too: its session goes on with its run,
@@ -249,12 +249,8 @@ PLACE_TITLES = {ON_THIS_MACHINE: "On this machine", ON_DATALAYER: "On Datalayer"
 #: How the sessions of each place are kept, in a sentence: said under the
 #: place's title by the picker and by `agent sessions` printed.
 MANAGED_BY_PLACE = {
-    ON_THIS_MACHINE: "A session is kept in the files of its agent on this machine, under its "
-    "address <agent>:<session>, until you delete it, seen only here and resumed by a runtime "
-    "on this machine.",
-    ON_DATALAYER: "A session is kept by its runtime on Datalayer (paused, by the platform), seen "
-    "on the web, in the desktop app and from any machine signed in, and resumed on a runtime "
-    "Datalayer launches. Signed out, only the sessions on this machine are listed.",
+    ON_THIS_MACHINE: "Kept here until you delete it; only this machine resumes it.",
+    ON_DATALAYER: "Kept paused by Datalayer; resumed from the web, the desktop app or any signed-in machine.",
 }
 
 #: The same, each sentence naming its place: said by `/sessions` and by
@@ -668,6 +664,27 @@ def joined_runtime(row: Paused, running: Callable[[], Sequence[str]]) -> str:
     return ""
 
 
+def paused_runtime(row: Paused, listed: Callable[[], Sequence[str]]) -> str:
+    """The runtime a paused session paused with, to be resumed and the
+    session gone on with there: its uid, when the session ran on a runtime on
+    Datalayer that ``listed`` (the names and uids of the person's runtimes,
+    paused ones among them) still lists. ``""`` otherwise: the session is
+    then resumed on a new runtime.
+
+    Its agent is there, under the ULID the session's address names: a new
+    runtime's agent has another, and holds none of its sessions.
+    """
+    if (
+        row.state != "paused"
+        or row.where != ON_DATALAYER
+        or row.team_run
+        or row.runs_on != "runtime"
+        or row.runs_on_id in ("", "local")
+    ):
+        return ""
+    return row.runs_on_id if row.runs_on_id in set(listed()) else ""
+
+
 def fork_command(row: Paused) -> str:
     """The command that forks a session to go on from it: a team run's
     seat is forked with its run, any other session by its address.
@@ -746,6 +763,7 @@ __all__ = [
     "fork_command",
     "holder",
     "joined_runtime",
+    "paused_runtime",
     "process_gone",
     "RunsElsewhere",
     "is_listed",

@@ -20,6 +20,7 @@ import pandas as pd
 import pytest
 
 from exuvia import mail, render
+from tests.test_mail import relay  # noqa: F401 - the fixture
 
 CHART_JS = Path(__file__).parent.parent / "exuvia" / "static" / "chart" / "chart.js"
 
@@ -30,6 +31,38 @@ PAGE = """<!doctype html><meta charset="utf-8">
   <div data-view-tools style="position:fixed;right:0;bottom:0;width:80px;height:80px;background:red"></div>
 </div>
 <script>setTimeout(() => document.querySelector('[data-view-phase]').setAttribute('data-view-phase', PHASE), 300)</script>
+"""
+# A view of one line of text, in a frame as tall as the window.
+SHORT = """<!doctype html><meta charset="utf-8">
+<style>body{margin:0} iframe{border:0;width:100%;height:100vh;display:block}</style>
+<div data-view-phase="rendered">
+  <iframe sandbox="allow-scripts" srcdoc="<!doctype html><body style='margin:0'><p style='margin:16px'>hi</p></body>"></iframe>
+</div>
+"""
+# A view whose frame's body is BODY.
+FRAME = """<!doctype html><meta charset="utf-8">
+<style>body{margin:0} iframe{border:0;width:100%;height:100vh;display:block}</style>
+<div data-view-phase="rendered">
+  <iframe sandbox="allow-scripts" srcdoc="<!doctype html><body style='margin:0'>BODY</body>"></iframe>
+</div>
+"""
+LINE = "<p style='margin:16px'>hi</p>"
+# Out of the flow, which the root's box leaves out (#429): a box placed 300 px down.
+PLACED = {
+    "/empty": "",  # a view that drew nothing
+    "/absolute": LINE + "<div style='position:absolute;top:300px;left:0;width:50px;height:200px;background:red'></div>",
+    "/fixed": LINE + "<div style='position:fixed;top:300px;left:0;width:50px;height:200px;background:red'></div>",
+    # A bar at the window's foot stays one: the picture is as tall as the line.
+    "/bar": LINE + "<div style='position:fixed;bottom:0;left:0;right:0;height:30px;background:red'></div>",
+    # What a box around it clips, and what is hidden, take no room.
+    "/clipped": LINE + "<div style='position:relative;overflow:hidden;height:20px'>"
+                       "<div style='position:absolute;top:300px;width:50px;height:200px'></div></div>"
+                       "<div style='position:absolute;top:900px;width:50px;height:200px;visibility:hidden'></div>",
+}
+# A view whose colors follow the color mode, as the workbench's theme does.
+SCHEME = """<!doctype html><meta charset="utf-8">
+<style>body{margin:0;background:#ffffff} @media (prefers-color-scheme: dark){body{background:#000000}}</style>
+<div data-view-phase="rendered" style="height:2000px"></div>
 """
 
 
@@ -75,9 +108,16 @@ def site():
 
     class H(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
-            asked.append(dict(self.headers))
+            asked.append({**self.headers, "path": self.path})
             phase = "'rendered'" if self.path.startswith("/fine") else "'runtime'"
-            out = PAGE.replace("PHASE", phase).encode()
+            out = (SCHEME if self.path.startswith("/scheme") else SHORT if self.path.startswith("/short")
+                   else FRAME.replace("BODY", PLACED[self.path]) if self.path in PLACED
+                   else PAGE.replace("PHASE", phase)).encode()
+            if self.path.endswith("/chatty"):  # a page that never stops logging
+                out += b"<script>setInterval(() => console.log('tick'), 100)</script>"
+            if self.path.endswith("/elsewhere"):  # the same page, with a picture from another origin
+                port = self.server.server_address[1]
+                out += f'<img src="http://localhost:{port}/picture">'.encode()
             self.send_response(401 if self.path.startswith("/locked") else 200)
             self.send_header("Content-Type", "text/html")
             self.send_header("Content-Length", str(len(out)))
@@ -107,6 +147,20 @@ def test_a_chart_is_drawn_by_vega(browser):
     assert w == 2 * mail.CONTENT_WIDTH and 380 <= h <= 520  # twice over, the plot and its axes
 
 
+@pytest.mark.skipif(not CHART_JS.exists(), reason="the chart script is not built (cd ui && bun run build)")
+def test_a_chart_loads_nothing_its_spec_names(browser, site):
+    # The renderer runs beside the server: a spec's data.url is not fetched from there.
+    base, asked = site
+    desks = pd.DataFrame({"desk": ["Rates", "FX"], "pnl": [12.5, -3.0]})
+    spec = mail.chart_spec(desks, {"layer": [
+        {"mark": "bar", "encoding": {"x": {"field": "desk", "type": "nominal"}, "y": {"field": "pnl", "type": "quantitative"}}},
+        {"data": {"url": f"{base}/rows.json"}, "mark": "point", "encoding": {"x": {"field": "desk", "type": "nominal"}}},
+    ]}, height=200)
+    w, _ = size(render.render_chart(spec))
+    assert w == 2 * mail.CONTENT_WIDTH
+    assert not [a for a in asked if a["path"] == "/rows.json"]
+
+
 def test_a_view_is_drawn_whole_once_it_rendered(browser, site):
     base, asked = site
     png = render.render_view(f"{base}/fine", {"X-Exuvia-Link": "exs_x"}, 592)
@@ -115,15 +169,240 @@ def test_a_view_is_drawn_whole_once_it_rendered(browser, site):
     assert size(render.render_view(f"{base}/fine", {}, 400, max_height=600)) == (800, 1200)
 
 
+def test_a_short_view_is_drawn_as_tall_as_it_is(browser, site):
+    """Not the window's height: one line of text is a picture of one line
+    (its margins included)."""
+    base, _ = site
+    w, h = size(render.render_view(f"{base}/short", {}, 400, scale=1))
+    assert w == 400 and 40 <= h <= 60
+
+
+def test_what_is_out_of_the_flow_counts_toward_the_height(browser, site):
+    """An absolute or fixed box is in the picture (#429), not cut off below
+    the line of text; a bar fixed to the window's foot, a clipped box and a
+    hidden one don't make it taller."""
+    base, _ = site
+    for path in ("/absolute", "/fixed"):
+        assert size(render.render_view(f"{base}{path}", {}, 400, scale=1)) == (400, 500), path
+    w, h = size(render.render_view(f"{base}/bar", {}, 400, scale=1))
+    assert w == 400 and 40 <= h <= 60
+    w, h = size(render.render_view(f"{base}/clipped", {}, 400, scale=1))
+    assert w == 400 and 60 <= h <= 80  # the line and the 20 px box that clips
+
+
+def test_a_view_that_drew_nothing_has_no_picture(browser, site):
+    """Not a blank picture as tall as the window (#429): the email says why it has none."""
+    base, _ = site
+    with pytest.raises(RuntimeError, match="the view drew nothing"):
+        render.render_view(f"{base}/empty", {}, 592)
+    # One screen of a set height is still that screen.
+    assert size(render.render_view(f"{base}/empty", {}, 390, height=300, scale=1)) == (390, 300)
+
+
+def test_the_headers_go_to_this_server_only(browser, site):
+    """What lets the browser in (an API token, a share link) is sent with
+    requests to the page's own origin, not to anywhere its code points the
+    browser at (here a picture from another origin: localhost, not 127.0.0.1)."""
+    base, asked = site
+    render.render_view(f"{base}/fine/elsewhere", {"Authorization": "Bearer secret"}, 400, height=300, scale=1)
+    [page] = [a for a in asked if a["path"] == "/fine/elsewhere"]
+    assert page["Authorization"] == "Bearer secret"
+    [picture] = [a for a in asked if a["path"] == "/picture"]
+    assert "Authorization" not in picture
+
+
+def test_a_page_that_keeps_logging_still_settles(browser, site):
+    """Settled means no request in flight for a moment, whatever else the page
+    does meanwhile (here, a console line every 100 ms)."""
+    import time
+
+    base, _ = site
+    started = time.monotonic()
+    render.render_view(f"{base}/fine/chatty", {}, 400, scale=1)
+    assert time.monotonic() - started < 10
+
+
+def first_pixel(png: bytes) -> tuple[int, int, int]:
+    """The top-left pixel: on the first row every PNG filter leaves it as stored."""
+    import zlib
+
+    data, at = b"", 8
+    while at < len(png):
+        n = struct.unpack(">I", png[at:at + 4])[0]
+        if png[at + 4:at + 8] == b"IDAT":
+            data += png[at + 8:at + 8 + n]
+        at += 12 + n
+    row = zlib.decompress(data)
+    return row[1], row[2], row[3]
+
+
+def test_a_screen_of_a_view_in_either_color_mode(browser, site):
+    """screenshot_view's picture: one screen of a given height, light or dark."""
+    base, _ = site
+    light = render.render_view(f"{base}/scheme", {}, 390, height=700, scale=1)
+    assert size(light) == (390, 700)  # the first screen only, at one pixel per CSS pixel
+    assert first_pixel(light) == (255, 255, 255)
+    dark = render.render_view(f"{base}/scheme", {}, 390, height=700, dark=True, scale=1)
+    assert first_pixel(dark) == (0, 0, 0)
+
+
 def test_a_view_that_failed_or_was_turned_away_is_not_drawn(browser, site):
     base, _ = site
     with pytest.raises(RuntimeError, match=r"did not render \(runtime error\)"):
         render.render_view(f"{base}/fail", {}, 592)
-    with pytest.raises(RuntimeError, match="the page answered 401"):
+    with pytest.raises(RuntimeError, match="the page answered 401: the browser was not let in .*EXUVIA_API_TOKEN"):
         render.render_view(f"{base}/locked", {}, 592)
+
+
+UI = Path(__file__).parent.parent / "exuvia" / "static" / "index.html"
+SIGNED_IN = r'''
+import exuvia
+
+@exuvia.node(params=["as_of"])
+def report(level):
+    exuvia.email("desk@example.com", "With a picture", "# Today", view="board", picture=True)
+    return level
+'''
+
+
+@pytest.mark.skipif(not UI.exists(), reason="the UI is not built (python scripts/dev.py ui-build)")
+def test_a_picture_behind_a_sign_in_proxy_without_a_token(browser, tmp_path, monkeypatch, relay):  # noqa: F811
+    """#376: a single project behind a sign-in proxy (EXUVIA_AUTH=headers),
+    with no API token, lets the browser in with a pass of its own for the
+    picture, and the pass is nowhere in the run's log or the email."""
+    import socket
+    import time
+
+    import httpx
+    import uvicorn
+
+    from exuvia.server import create_app
+    from tests.test_node_email import parts, project
+
+    for name in ("EXUVIA_API_TOKEN", "EXUVIA_BROWSER_AUTH", "EXUVIA_AUTH_USER_HEADER", "EXUVIA_AUTH_EMAIL_HEADER",
+                 "EXUVIA_AUTH_TRUSTED_PROXIES", "EXUVIA_DB", "EXUVIA_MAIL_DOMAINS"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("EXUVIA_AUTH", "headers")
+    root = project(tmp_path / "p")
+    (root / "nodes" / "report.py").write_text(SIGNED_IN.lstrip(), encoding="utf-8")
+    (root / "views" / "board" / "App.tsx").write_text(
+        "export default function App() { return <p style={{margin: 16}}>Level board</p>; }\n", encoding="utf-8")
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    base = f"http://127.0.0.1:{port}"
+    monkeypatch.setenv("EXUVIA_RENDER_SOURCE_URL", base)
+    app = create_app(root)
+    passes: list[tuple] = []
+    access = mail.render_access
+    monkeypatch.setattr(mail, "render_access", lambda ws: passes.append(made := access(ws)) or made)
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        deadline = time.monotonic() + 30
+        while not server.started and time.monotonic() < deadline:
+            time.sleep(0.05)
+        alice = {"X-Forwarded-User": "alice", "X-Forwarded-Email": "alice@example.com"}
+        r = httpx.post(f"{base}/api/nodes/report/run", json={"wait": 120}, headers=alice, timeout=150)
+        assert r.status_code == 200, r.text
+        [m] = relay.take()
+        _, html, _ = parts(m["msg"])
+        [png] = [p.get_content() for p in m["msg"].walk() if p.get_content_type() == "image/png"]
+        w, h = size(png)
+        assert w == 2 * mail.CONTENT_WIDTH and 40 <= h <= 200  # one line of text, at twice the resolution
+        assert 'alt="Desk board"' in html
+        [(made, done)] = passes
+        token = made["X-Exuvia-Render"]
+        run = httpx.get(f"{base}/api/runs", headers=alice).json()[0]
+        log = httpx.get(f"{base}/api/runs/{run['id']}", headers=alice).json().get("log") or ""
+        assert "no picture" not in log and token not in log and token not in m["msg"].as_string()
+        # Revoked once the picture was taken.
+        assert httpx.get(f"{base}/api/project", headers=made).status_code == 401
+    finally:
+        server.should_exit = True
+        thread.join(10)
 
 
 def test_the_browser_address_forms():
     assert render._endpoint("ws://browserless:3000?token=t") == ("ws://browserless:3000?token=t", None)
-    with pytest.raises(ValueError, match="ws://, wss:// or http://"):
+    with pytest.raises(ValueError, match="ws://, wss://, http:// or https://"):
         render._endpoint("chrome:9222")
+
+
+@pytest.fixture
+def tls_proxy(chrome, tmp_path, monkeypatch):
+    """A TLS proxy in front of Chrome's DevTools port, with a certificate
+    this process trusts for its address only (not for localhost, as a
+    remote one's is for its own name): ``https://127.0.0.1:<port>``."""
+    import datetime
+    import ipaddress
+    import socket
+    import ssl
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "127.0.0.1")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cert = (
+        x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+        .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(hours=1))
+        .not_valid_after(now + datetime.timedelta(hours=1))
+        .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]), False)
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), True)
+        .sign(key, hashes.SHA256())
+    )
+    pem = tmp_path / "cert.pem"
+    pem.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    key_pem = tmp_path / "key.pem"
+    key_pem.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                          serialization.NoEncryption()))
+    monkeypatch.setenv("SSL_CERT_FILE", str(pem))  # httpx and the WebSocket's TLS trust it
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(pem, key_pem)
+    upstream = int(chrome.rsplit(":", 1)[1])
+    listener = socket.create_server(("127.0.0.1", 0))
+    stop = threading.Event()
+
+    def pipe(a, b):
+        try:
+            while data := a.recv(65536):
+                b.sendall(data)
+        except OSError:
+            pass
+        finally:
+            for s in (a, b):
+                try:
+                    s.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+    def serve():
+        while not stop.is_set():
+            try:
+                raw, _ = listener.accept()
+                client = tls.wrap_socket(raw, server_side=True)
+            except OSError:
+                continue
+            back = socket.create_connection(("127.0.0.1", upstream))
+            threading.Thread(target=pipe, args=(client, back), daemon=True).start()
+            threading.Thread(target=pipe, args=(back, client), daemon=True).start()
+
+    threading.Thread(target=serve, daemon=True).start()
+    yield f"https://127.0.0.1:{listener.getsockname()[1]}"
+    stop.set()
+    listener.close()
+
+
+def test_a_browser_behind_a_tls_proxy(tls_proxy, site, monkeypatch):
+    """An https:// address: the proxy is asked by its own name, the one its
+    certificate is for, and the WebSocket goes to it over TLS."""
+    endpoint, addr = render._endpoint(tls_proxy)
+    assert endpoint.startswith(f"wss://{tls_proxy.removeprefix('https://')}/devtools/browser/") and addr is None
+    monkeypatch.setenv("EXUVIA_RENDER_URL", tls_proxy)
+    base, _ = site
+    assert size(render.render_view(f"{base}/scheme", {}, 390, height=300, scale=1)) == (390, 300)

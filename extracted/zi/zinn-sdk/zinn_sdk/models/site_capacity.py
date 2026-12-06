@@ -46,6 +46,11 @@ class SiteCapacity:
                 the governing plan belongs to an organization outside their scope. Example: True.
             managed_elsewhere (bool): There IS a plan, and it is not this caller's to see — a client organization hosted
                 under its parent's plan. The sentence to render instead of a number. Example: False.
+            assign_plan_org_id (None | Unset | UUID): Set only by `GET /v1/sites/capacity` when `awaiting_provider_plan` is
+                true AND the caller is the provider acting as this client (it holds `reseller.provision` on the reseller that
+                owes the plan): that reseller's organization id. The client then says "Assign a plan to this client" and assigns
+                it through `POST /v1/reseller/clients/{orgId}/plan` from that organization, never "ask your provider". `null`
+                for everybody else, including the client's own staff.
             limit (int | None | Unset): How many sites the plan covers. Null when undisclosed or unlimited. Example: 25.
             used (int | None | Unset): Sites already consuming the allowance, counted across the entitling organization's
                 whole subtree. Null when undisclosed. Example: 7.
@@ -79,6 +84,7 @@ class SiteCapacity:
     awaiting_provider_plan: bool
     disclosed: bool
     managed_elsewhere: bool
+    assign_plan_org_id: None | Unset | UUID = UNSET
     limit: int | None | Unset = UNSET
     used: int | None | Unset = UNSET
     remaining: int | None | Unset = UNSET
@@ -103,6 +109,14 @@ class SiteCapacity:
         disclosed = self.disclosed
 
         managed_elsewhere = self.managed_elsewhere
+
+        assign_plan_org_id: None | str | Unset
+        if isinstance(self.assign_plan_org_id, Unset):
+            assign_plan_org_id = UNSET
+        elif isinstance(self.assign_plan_org_id, UUID):
+            assign_plan_org_id = str(self.assign_plan_org_id)
+        else:
+            assign_plan_org_id = self.assign_plan_org_id
 
         limit: int | None | Unset
         if isinstance(self.limit, Unset):
@@ -154,6 +168,8 @@ class SiteCapacity:
                 "managed_elsewhere": managed_elsewhere,
             }
         )
+        if assign_plan_org_id is not UNSET:
+            field_dict["assign_plan_org_id"] = assign_plan_org_id
         if limit is not UNSET:
             field_dict["limit"] = limit
         if used is not UNSET:
@@ -189,6 +205,23 @@ class SiteCapacity:
         disclosed = d.pop("disclosed")
 
         managed_elsewhere = d.pop("managed_elsewhere")
+
+        def _parse_assign_plan_org_id(data: object) -> None | Unset | UUID:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                assign_plan_org_id_type_0 = UUID(data)
+
+                return assign_plan_org_id_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | Unset | UUID, data)
+
+        assign_plan_org_id = _parse_assign_plan_org_id(d.pop("assign_plan_org_id", UNSET))
 
         def _parse_limit(data: object) -> int | None | Unset:
             if data is None:
@@ -259,6 +292,7 @@ class SiteCapacity:
             awaiting_provider_plan=awaiting_provider_plan,
             disclosed=disclosed,
             managed_elsewhere=managed_elsewhere,
+            assign_plan_org_id=assign_plan_org_id,
             limit=limit,
             used=used,
             remaining=remaining,

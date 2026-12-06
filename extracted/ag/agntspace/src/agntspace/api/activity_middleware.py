@@ -356,6 +356,7 @@ _CLASSIFICATION: list[tuple[str, str, str, str, str, str]] = [
     ("POST",   "/api/access/pairings",                 "user",          "device_pairing_created", "User created a device pairing code", "medium"),
     ("DELETE", "/api/access/pairings/{pairing_id}",    "user",          "device_pairing_cancelled", "User cancelled a device pairing code", "low"),
     ("POST",   "/api/access/pair",                     "user",          "device_paired",     "A device was paired to this AgntSpace with a pairing code", "high"),
+    ("POST",   "/api/access/desktop-account",          "user",          "desktop_account_event", "The desktop app reported an agntspace.com account sign-in or sign-out", "high"),
     ("POST",   "/api/node/listen",                     "user",          "node_listen_enabled", "User made this AgntSpace listen on the network from its next start (a node for other devices)", "high"),
     ("POST",   "/api/node/import",                     "user",          "vault_import_staged", "A vault from another machine was staged on this node (applied at the next start)", "high"),
     ("POST",   "/api/node/restart",                    "user",          "server_restart_requested", "User restarted AgntSpace from the app (every process; a staged vault import is applied between boots)", "high"),

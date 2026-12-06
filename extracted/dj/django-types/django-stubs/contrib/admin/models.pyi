@@ -1,10 +1,9 @@
 from collections.abc import Iterable
-from typing import Any, ClassVar, TypeAlias, TypeVar
+from typing import Any, ClassVar, TypeVar
 
 from django.contrib.auth.models import User
 from django.contrib.contenttypes.models import ContentType
 from django.db import models
-from django.utils import timezone as timezone
 from typing_extensions import Self
 
 ADDITION: int
@@ -38,14 +37,14 @@ class LogEntryManager(models.Manager[_LogEntryT]):
 
 class LogEntry(models.Model):
     action_time = models.DateTimeField()
-    user: TypeAlias = models.ForeignKey[User]
-    content_type: TypeAlias = models.ForeignKey[ContentType]
+    user = models.ForeignKey[User](User, on_delete=models.CASCADE)
+    content_type = models.ForeignKey[ContentType](ContentType, on_delete=models.SET_NULL, null=True, blank=True)
     object_id = models.TextField(blank=True, null=True)
     object_repr = models.CharField()
     action_flag = models.PositiveSmallIntegerField()
     change_message = models.TextField(blank=True)
 
-    objects: ClassVar[LogEntryManager[Self]]  # type: ignore[assignment]
+    objects: ClassVar[LogEntryManager[Self]]
 
     def is_addition(self) -> bool: ...
     def is_change(self) -> bool: ...

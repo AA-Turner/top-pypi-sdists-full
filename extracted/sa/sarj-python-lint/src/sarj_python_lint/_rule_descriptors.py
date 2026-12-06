@@ -8,6 +8,24 @@ from sarj_python_lint.rule_metadata import RuleDescriptor
 SCHEMA_VERSION = 1
 DESCRIPTORS: tuple[RuleDescriptor, ...] = (
     RuleDescriptor(
+        rule_id=RuleId("no-dict-literal-from-dict"),
+        module="sarj_python_lint.rules.no_dict_literal_from_dict",
+        class_name="NoDictLiteralFromDict",
+        code="SARJ633",
+        description="Construct typed objects directly instead of passing a dict literal through from_dict.",
+        aliases=(),
+        enabled_by_default=True,
+    ),
+    RuleDescriptor(
+        rule_id=RuleId("no-per-call-client"),
+        module="sarj_python_lint.rules.no_per_call_client",
+        class_name="NoPerCallClient",
+        code="SARJ634",
+        description="Inject a client instead of constructing and closing one inside a single method call.",
+        aliases=(),
+        enabled_by_default=True,
+    ),
+    RuleDescriptor(
         rule_id=RuleId("stable-retry-idempotency-key"),
         module="sarj_python_lint.rules.stable_retry_idempotency_key",
         class_name="StableRetryIdempotencyKey",
@@ -39,7 +57,7 @@ DESCRIPTORS: tuple[RuleDescriptor, ...] = (
         module="sarj_python_lint.rules.no_per_call_type_adapter",
         class_name="NoPerCallTypeAdapter",
         code="SARJ621",
-        description="Build a pydantic TypeAdapter once instead of on every call.",
+        description="Reuse pydantic TypeAdapters and named RootModel subclasses across calls.",
         aliases=(),
         enabled_by_default=True,
     ),

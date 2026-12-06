@@ -54,6 +54,19 @@
 //     scaled back exactly when it folds into O.
 // A bypass tile is the slab's own 16-bit values, exact in an mma of that
 // type (fp16 or bf16); nothing is factored out.
+//
+// Shared latent (MlaDecodeLoader): one latent per token, D = 512, is both K
+// and V for every query head, beside a RoPE tail that scores only. A slot is
+// only 2-byte aligned, so a slice copies 16-byte windows around its codes,
+// the norm and (the first ceil(tail / 32) slices) 32 tail dims, and reads
+// them at the slot's offset into the window. The codebook is a scalar side
+// with one table and one norm for K and V, and the host builds this body
+// only for a table exact_table_one_term takes (one_term_table): the hi tile
+// K staged is V's too, so nothing is staged twice and a slice holds one
+// tile. The tail is bf16 in the slot
+// and is scored by a bf16 mma against three bf16 terms of Q (24 bits: the
+// fp32 Q exactly); each tail slice's partial enters the exchange in a plane
+// of its own and is added after K's norm scales the latent's sum.
 // P is split into three terms of the tile's type (fp16: 33 bits, bf16: 24).
 // The hi term runs its own mma over the sub-tile's 16 tokens and the lower
 // terms a second accumulator: an mma truncates relative to its largest
@@ -69,6 +82,12 @@
 #define TKV_SMEM_OPTIN 101376
 #endif
 
+// The shared latent's body is a per-build choice (the decode cell names
+// it); off, the latent loader keeps its own body.
+#ifndef TQ_MLA_WIDE
+#define TQ_MLA_WIDE 0
+#endif
+
 namespace tq_mma {
 constexpr int kWideSlice = 128;   // head dims per slice
 constexpr int kWideXStride = 20;  // exchange row stride (floats): conflict-free
@@ -79,23 +98,45 @@ constexpr int kWideMaxWarps = 32;                  // 1024 threads
 template <typename Loader>
 __host__ __device__ constexpr bool tq_wide_bypass()
 {
-    return !std::is_same_v<Loader, TkvDecodeLoader>;
+    return std::is_same_v<Loader, BypassDecodeLoader>;
+}
+
+template <typename Loader>
+__host__ __device__ constexpr bool tq_wide_latent()
+{
+    return std::is_same_v<Loader, MlaDecodeLoader>;
+}
+
+// Tail slices of the shared latent: 32 tail dims each, one per head-dim
+// slice from the first.
+template <typename Loader>
+__host__ __device__ constexpr int tq_wide_tail_slices()
+{
+    return tq_wide_latent<Loader>() ? TQ_VEC_SIZE_R : 0;
 }
 
 // Whether a kernel runs the wide tensor-core body for `Loader`: the codec or
 // the raw 16-bit loader at head_dim 512 (VEC_SIZE 16), one to sixteen query
 // heads per KV head (in column groups of eight, the mma's N; a short group
-// rides zero columns), no score tail, no recent-ring build.
+// rides zero columns), no score tail, no recent-ring build. The shared
+// latent at D = 512 with a tail of at most one 32-dim block per slice, its
+// table checked exact in fp16, in the single-token kernel (a verify runs
+// its rows as sequences of that kernel).
 template <typename Loader>
 __host__ __device__ constexpr bool tq_decode_mma_wide_on()
 {
-    if constexpr (TQ_DECODE_MMA == 0
-                  || !(std::is_same_v<Loader, TkvDecodeLoader>
-                       || std::is_same_v<Loader, BypassDecodeLoader>)) {
+    if constexpr (TQ_DECODE_MMA == 0) {
         return false;
-    } else {
+    } else if constexpr (std::is_same_v<Loader, TkvDecodeLoader>
+                         || std::is_same_v<Loader, BypassDecodeLoader>) {
         return VEC_SIZE == 16 && !TQ_RING && TQ_VEC_SIZE_R == 0
             && BDY >= 1 && BDY <= 2 * tq_mma::kHeads;
+    } else if constexpr (tq_wide_latent<Loader>()) {
+        return VEC_SIZE == 16 && !TQ_RING && TQ_MLA_WIDE != 0 && TQ_BLOCK_M == 1
+            && TQ_VEC_SIZE_R >= 1 && TQ_VEC_SIZE_R <= HEAD_DIM_V / tq_mma::kWideSlice
+            && !EMIT_AGING_SCORES && !TQ_FUSE_Q_ROT && BDY >= 1 && BDY <= 2 * tq_mma::kHeads;
+    } else {
+        return false;
     }
 }
 
@@ -119,11 +160,26 @@ __host__ __device__ constexpr int tq_decode_mma_wide_slices()
 }
 
 // Q terms: a Q computed in fp32 in the prologue needs three; a 16-bit input
-// Q is exact in one.
+// Q is exact in one. The shared latent's latent dims take one: against its
+// 4-bit codebook the fp16 rounding of Q is far below the codec's own error,
+// and its decode, MTP rows and verify all run this one arithmetic. Its bf16
+// tail keeps three (one bf16 term would be the coarser rounding).
 template <typename Loader>
 __host__ __device__ constexpr int tq_wide_q_terms()
 {
+    if constexpr (tq_wide_latent<Loader>()) return 1;
     return (TQ_FUSE_Q_ROT || Loader::folds_q_scale) ? 3 : 1;
+}
+template <typename Loader>
+__host__ __device__ constexpr int tq_wide_tail_q_terms()
+{
+    return (TQ_FUSE_Q_ROT || Loader::folds_q_scale) ? 3 : 1;
+}
+// P terms against V: the shared latent takes one, for the reason above.
+template <typename Loader>
+__host__ __device__ constexpr int tq_wide_p_terms()
+{
+    return tq_wide_latent<Loader>() ? 1 : 3;
 }
 
 template <int BW>
@@ -133,13 +189,38 @@ __host__ __device__ constexpr int tq_wide_code_bytes()
 }
 
 constexpr int kWideTileBytes = tq_mma::kSub * (tq_mma::kWideSlice + tq_mma::kRowPad) * 2;
+// A tail slice's bf16 tile: 32 dims a row.
+constexpr int kWideTailDims = 32;
+constexpr int kWideTailStride = kWideTailDims + tq_mma::kRowPad;
+constexpr int kWideTailTileBytes = tq_mma::kSub * kWideTailStride * 2;
+
+// The 16-byte window that holds `bytes` bytes starting at any even offset.
+__host__ __device__ constexpr int tq_wide_window(int bytes)
+{
+    return (bytes + 14 + 15) / 16 * 16;
+}
+
+// Shared-latent ring row: windows around the slice's codes, the norm, and a
+// tail slice's 32 dims.
+template <typename Loader>
+__host__ __device__ constexpr int tq_wide_latent_code_win()
+{
+    return tq_wide_window(tq_wide_code_bytes<K_BIT_WIDTH>());
+}
+constexpr int kWideNormWin = 16;
+constexpr int kWideTailWin = tq_wide_window(kWideTailDims * 2);
 
 // Codec ring row: the slice's K codes, V codes, and the K and V norm words,
 // rounded to 16 bytes so the next row's chunks stay aligned.
+template <typename Loader = TkvDecodeLoader>
 __host__ __device__ constexpr int tq_decode_mma_wide_row_bytes()
 {
-    return (tq_wide_code_bytes<K_BIT_WIDTH>() + tq_wide_code_bytes<V_BIT_WIDTH>() + 8 + 15)
-           / 16 * 16;
+    if constexpr (tq_wide_latent<Loader>())
+        return tq_wide_latent_code_win<Loader>() + kWideNormWin
+             + (tq_wide_tail_slices<Loader>() > 0 ? kWideTailWin : 0);
+    else
+        return (tq_wide_code_bytes<K_BIT_WIDTH>() + tq_wide_code_bytes<V_BIT_WIDTH>() + 8 + 15)
+               / 16 * 16;
 }
 
 // The CTA shape of the wide body for `Loader` carrying `kRows` rows (1 for
@@ -147,6 +228,8 @@ __host__ __device__ constexpr int tq_decode_mma_wide_row_bytes()
 template <typename Loader, int kRows>
 struct TqWideShape {
     static constexpr bool kBypass = tq_wide_bypass<Loader>();
+    static constexpr bool kLatent = tq_wide_latent<Loader>();
+    static constexpr int kTail = tq_wide_tail_slices<Loader>();
     static constexpr int kDW = tq_decode_mma_wide_slices();
     // State units: a row's head groups, row-major (unit u is row u / kHG,
     // heads (u % kHG) * 8 ..). Every unit is one warp set of kDW.
@@ -155,23 +238,30 @@ struct TqWideShape {
     // One ring stage: a codec sub-tile's rows, or a bypass sub-tile's K and
     // V tiles themselves (the slab's values need no staging).
     static constexpr int kStageBytes =
-        kBypass ? 2 * kWideTileBytes : tq_mma::kSub * tq_decode_mma_wide_row_bytes();
+        kBypass ? 2 * kWideTileBytes : tq_mma::kSub * tq_decode_mma_wide_row_bytes<Loader>();
     // Staging tiles per slice beside the ring: a codec side stages into one
-    // (vq2) or two (scalar: hi, mid; lo into the first), shared by K and V.
-    static constexpr int kTiles = kBypass ? 0 : ((VQ_MODE_K != 0 && VQ_MODE_V != 0) ? 1 : 2);
+    // (vq2, or the shared latent's one-term table) or two (scalar: hi, mid;
+    // lo into the first), shared by K and V. The shared latent's tail slices
+    // add a tail tile each, past every slice's region.
+    static constexpr int kTiles =
+        kBypass ? 0 : ((kLatent || (VQ_MODE_K != 0 && VQ_MODE_V != 0)) ? 1 : 2);
+    static constexpr int kTailTileBytes = kTail > 0 ? kWideTailTileBytes : 0;
     static constexpr int kCodecBytes =
         Loader::template codec_smem_floats<K_BIT_WIDTH, V_BIT_WIDTH>() * 4;
 
-    __host__ __device__ static constexpr int region(int stages) { return kTiles * kWideTileBytes + stages * kStageBytes; }
+    __host__ __device__ static constexpr int region(int stages)
+    {
+        return kTiles * kWideTileBytes + stages * kStageBytes;
+    }
     __host__ __device__ static constexpr int xbufs(int groups) { return (groups == 1 && kU == 1) ? 2 : 1; }
     __host__ __device__ static constexpr int fixed(int groups, int xrows, int bufs)
     {
-        return groups * bufs * xrows * kDW * 2 * tq_mma::kHeads * tq_mma::kWideXStride * 4
+        return groups * bufs * xrows * (kDW * 2 + kTail) * tq_mma::kHeads * tq_mma::kWideXStride * 4
              + 2 * groups * kU * tq_mma::kHeads * 4 + 64 + kCodecBytes;
     }
     __host__ __device__ static constexpr bool fits(int groups, int stages, int xrows, int bufs = 0)
     {
-        return groups * kDW * region(stages)
+        return groups * (kDW * region(stages) + kTail * kTailTileBytes)
                    + fixed(groups, xrows, bufs > 0 ? bufs : xbufs(groups))
                <= tq_mma::kWideSmemBudget;
     }
@@ -205,7 +295,7 @@ struct TqWideShape {
     // without it (it sets which group folds which token); SMEM left over
     // buys it.
     static constexpr int kXBufs = (kU == 1 && fits(kG, kStages, kXRows, 2)) ? 2 : xbufs(kG);
-    static constexpr int kKvBytes = kG * kDW * region(kStages);
+    static constexpr int kKvBytes = kG * (kDW * region(kStages) + kTail * kTailTileBytes);
 };
 
 template <typename Loader>
@@ -265,7 +355,7 @@ __device__ __forceinline__ PFrag3 softmax_tile3(const float (&s)[4], unsigned li
 // against each tile term down to the 2^-22 (bf16: 2^-16) products; `first`
 // false adds a later term (a scalar side's lo, against P's hi) without
 // rescaling O again. `up` scales the partial back (a power of two).
-template <int D, typename T, bool kMid>
+template <int D, typename T, bool kMid, int kPTerms = 3>
 __device__ __forceinline__ void accumulate_pv3(const T* v_hi, const T* v_mid, int stride,
                                                const PFrag3& pf, float up, bool first,
                                                float (&o)[D / 16][4])
@@ -282,8 +372,8 @@ __device__ __forceinline__ void accumulate_pv3(const T* v_hi, const T* v_mid, in
         float b[4] = {0.0f, 0.0f, 0.0f, 0.0f};
         if (first) {
             mma_t<T>(a, r[0], r[1], r[2], r[3], pf.h0, pf.h1);
-            mma_t<T>(b, r[0], r[1], r[2], r[3], pf.m0, pf.m1);
-            mma_t<T>(b, r[0], r[1], r[2], r[3], pf.l0, pf.l1);
+            if constexpr (kPTerms > 1) mma_t<T>(b, r[0], r[1], r[2], r[3], pf.m0, pf.m1);
+            if constexpr (kPTerms > 2) mma_t<T>(b, r[0], r[1], r[2], r[3], pf.l0, pf.l1);
             if constexpr (kMid) {
                 uint32_t rm[4];
                 ldsm_x4_trans(rm, v_mid + off + mb * 16);
@@ -310,6 +400,16 @@ __device__ __forceinline__ void wide_sync(int id, int threads)
         __syncthreads();
     else
         asm volatile("bar.sync %0, %1;" :: "r"(id), "r"(threads) : "memory");
+}
+
+// The shared latent's tail planes of the exchange ([group][buffer][unit of
+// round][tail slice][head][token]), named only by the builds that have a
+// tail, so no other build's static SMEM moves.
+template <int kFloats>
+__device__ __forceinline__ float* wide_tail_x()
+{
+    __shared__ __align__(16) float buf[kFloats];
+    return buf;
 }
 
 // (2^e, 2^-e) with x * 2^-e in [0.5, 1) (x > 0 finite).
@@ -383,6 +483,9 @@ __device__ __forceinline__ void tq_mma_wide_cta(
     constexpr int kHG = Sh::kHG;
     constexpr int kU = Sh::kU;
     constexpr bool kBypass = Sh::kBypass;
+    constexpr bool kLatent = Sh::kLatent;
+    constexpr int kTail = Sh::kTail;
+    using TT = __nv_bfloat16;  // the tail tile's element
     constexpr int D = HEAD_DIM_V;
     constexpr int kS = kWideSlice;
     constexpr int kDW = Sh::kDW;
@@ -395,17 +498,22 @@ __device__ __forceinline__ void tq_mma_wide_cta(
     constexpr int kXBufs = Sh::kXBufs;
     constexpr int kStride = kS + kRowPad;
     constexpr int kTileElems = kSub * kStride;
-    constexpr int kRowB = tq_decode_mma_wide_row_bytes();
+    constexpr int kRowB = tq_decode_mma_wide_row_bytes<Loader>();
     constexpr int kStageBytes = Sh::kStageBytes;
     constexpr int kRegion = Sh::region(kStages);
     constexpr int kKB = tq_wide_code_bytes<K_BIT_WIDTH>();
     constexpr int kVB = tq_wide_code_bytes<V_BIT_WIDTH>();
-    // Scalar (Lloyd) sides carry three fp16 terms; vq2 and bypass sides one.
+    // Scalar (Lloyd) sides carry three fp16 terms; vq2, bypass and the shared
+    // latent's fp16-exact table one.
     constexpr bool kVqK = kBypass || VQ_MODE_K != 0;
     constexpr bool kVqV = kBypass || VQ_MODE_V != 0;
     constexpr int kQTerms = tq_wide_q_terms<Loader>();
     constexpr int kQWords = kQTerms * (kS / 8);
-    constexpr int kQStride = D + 8;
+    constexpr int kTQTerms = tq_wide_tail_q_terms<Loader>();
+    constexpr int kPTerms = tq_wide_p_terms<Loader>();
+    constexpr int kTWords = kTQTerms * (kWideTailDims / 8);
+    constexpr int kQStride = D + kTail * kWideTailDims + 8;
+    constexpr int kCW = tq_wide_latent_code_win<Loader>();
     constexpr int kOStride = D + 4;
     // Checked only where the body runs (the conditions are not dependent,
     // so they are evaluated in every build).
@@ -450,6 +558,12 @@ __device__ __forceinline__ void tq_mma_wide_cta(
     __shared__ float s_d[kG][kU][kHeads];
     __shared__ float s_tscale[2];
     __shared__ bool s_tone[2];
+    constexpr int kXPlane = kHeads * kWideXStride;
+    float* s_xt = nullptr;
+    if constexpr (kTail > 0) s_xt = wide_tail_x<kG * kXBufs * kXRows * kTail * kXPlane>();
+    auto xt_at = [&](int xb, int xr, int k) {
+        return s_xt + (((grp * kXBufs + xb) * kXRows + xr) * kTail + k) * kXPlane;
+    };
 
     auto o_at = [&](int r, int h) { return io.o_off + r * io.o_stride_row + h * io.o_stride_head; };
     auto lse_at = [&](int r, int h) {
@@ -468,6 +582,9 @@ __device__ __forceinline__ void tq_mma_wide_cta(
     // its slice, in registers.
     uint32_t qf[kRpw][kQWords];
     float qu_a[kRpw], qu_b[kRpw];
+    // A tail slice's Q fragments (bf16 terms) and unscales.
+    uint32_t qt[kRpw][kTail > 0 ? kTWords : 1];
+    float qt_a[kRpw], qt_b[kRpw];
     {
         float* s_q = reinterpret_cast<float*>(smem_raw);
         #pragma unroll 1
@@ -490,6 +607,15 @@ __device__ __forceinline__ void tq_mma_wide_cta(
                         }
                     }
                     Loader::template apply_q_scale<VEC_SIZE>(qv, lt);
+                    if constexpr (kTail > 0) {
+                        #pragma unroll
+                        for (int i = 0; i < kTail; ++i) {
+                            const int d = i * kWideTailDims + tx;
+                            float x[1] = {d < TAIL_DIM ? tq_elem2float(q_row[D + d]) : 0.0f};
+                            Loader::template apply_q_scale<1>(x, lt);
+                            s_q[(rr * kHeads + h) * kQStride + D + d] = x[0];
+                        }
+                    }
 #if TQ_FUSE_Q_ROT
                     #pragma unroll
                     for (int i = 0; i < VEC_SIZE; ++i) qv[i] *= q_prescale[tx * VEC_SIZE + i];
@@ -503,6 +629,11 @@ __device__ __forceinline__ void tq_mma_wide_cta(
                 } else {
                     #pragma unroll
                     for (int i = 0; i < VEC_SIZE; ++i) qv[i] = 0.0f;
+                    if constexpr (kTail > 0) {
+                        #pragma unroll
+                        for (int i = 0; i < kTail; ++i)
+                            s_q[(rr * kHeads + h) * kQStride + D + i * kWideTailDims + tx] = 0.0f;
+                    }
                 }
                 #pragma unroll
                 for (int i = 0; i < VEC_SIZE; ++i)
@@ -521,6 +652,15 @@ __device__ __forceinline__ void tq_mma_wide_cta(
                     // 8 qd and 8 qd + 4.
                     qu_a[j] = __shfl_sync(kFull, qu, 8 * qd);
                     qu_b[j] = __shfl_sync(kFull, qu, 8 * qd + 4);
+                    if constexpr (kTail > 0) {
+                        if (sl < kTail) {
+                            const float tu = build_q_frags_to<kWideTailDims, kTQTerms, TT>(
+                                s_q + ((r - r0) * kHeads + g) * kQStride + D + sl * kWideTailDims,
+                                [&](int i, uint32_t word) { qt[j][i] = word; });
+                            qt_a[j] = __shfl_sync(kFull, tu, 8 * qd);
+                            qt_b[j] = __shfl_sync(kFull, tu, 8 * qd + 4);
+                        }
+                    }
                 }
             }
             __syncthreads();
@@ -529,7 +669,8 @@ __device__ __forceinline__ void tq_mma_wide_cta(
         // [2^14, 2^15): its mid and lo terms then stay normal fp16.
         if constexpr (!kBypass) {
             if (w < 2 && ((w == 0 && !kVqK) || (w == 1 && !kVqV))) {
-                const bool is_v = w == 1;
+                // The shared latent's V is its K: one table.
+                const bool is_v = w == 1 && !kLatent;
                 const float* tab = codec_smem + (is_v ? N_K_CENT : 0);
                 const int n = is_v ? N_V_CENT : N_K_CENT;
                 float mx = 0.0f;
@@ -560,7 +701,18 @@ __device__ __forceinline__ void tq_mma_wide_cta(
     uint8_t* sbase = smem_raw + (grp * kDW + sl) * kRegion;
     T* tile = reinterpret_cast<T*>(sbase);
     T* tile2 = tile + kTileElems;  // a scalar side's mid
+    // Only a tail slice's is valid.
+    TT* tail_tile = reinterpret_cast<TT*>(smem_raw + kG * kDW * kRegion
+                                          + (grp * kTail + (sl < kTail ? sl : 0)) * Sh::kTailTileBytes);
     uint8_t* ring = sbase + Sh::kTiles * kWideTileBytes;
+    // Where a slot's byte `off` lands in its 16-byte window: the slot's
+    // offset in the page mod 16 (the host checks the slab and its pages are
+    // 16-byte aligned).
+    auto win_delta = [&](int t, int off) -> int {
+        const unsigned ps = static_cast<unsigned>(page_size);
+        const int entry = (ps & (ps - 1u)) == 0u ? (int)((unsigned)t & (ps - 1u)) : t % page_size;
+        return (int)(((int64_t)entry * token_stride + off) & 15);
+    };
 
     // Per-row state: O^T of this slice for heads 2qd, 2qd + 1 over dims
     // 16 mb + g (+ 8), scaled by kPScale; (m, d) of head g; the window.
@@ -643,6 +795,29 @@ __device__ __forceinline__ void tq_mma_wide_cta(
                     : cache;
                 cp_async16_zfill(dst, src, nb);
             }
+        } else if constexpr (kLatent) {
+            // The windows around this slice's codes, the norm and its tail
+            // dims, each bounded by the slab (a window can run past the
+            // last slot).
+            if (!in) return;
+            uint8_t* dst = st + r * kRowB;
+            const int64_t slot = base - cache;
+            constexpr int kNC = kCW / 16, kNT = (kTail > 0 ? kWideTailWin : 0) / 16;
+            const bool tail = sl < kTail;
+            const int n = kNC + 1 + (tail ? kNT : 0);
+            for (int i = lane; i < n; i += group) {
+                int64_t at;
+                if (i < kNC)
+                    at = ((slot + lt.k_packed_off + sl * kKB) & ~int64_t(15)) + i * 16;
+                else if (i == kNC)
+                    at = (slot + lt.k_norm_off) & ~int64_t(15);
+                else
+                    at = ((slot + lt.rope_off + sl * kWideTailDims * 2) & ~int64_t(15))
+                       + (i - kNC - 1) * 16;
+                const int64_t left = lt.cache_bytes - at;
+                const int nb = left >= 16 ? 16 : (left > 0 ? (int)left : 0);
+                cp_async16_zfill(dst + i * 16, nb > 0 ? cache + at : cache, nb);
+            }
         } else {
             if (!in) return;
             uint8_t* dst = st + r * kRowB;
@@ -675,6 +850,52 @@ __device__ __forceinline__ void tq_mma_wide_cta(
         const float* cent = codec_smem + (kIsV ? N_K_CENT : 0);
         const float tsc = kIsV ? v_tscale : k_tscale;
         static_assert(kSub % kRG == 0, "a slice's warps share a sub-tile's rows evenly");
+        if constexpr (kLatent) {
+            // The one latent (K's codes and table, one term: the host runs
+            // this body only on a table exact_table_one_term takes), at the
+            // slot's offset into the window, is K's and V's tile; the tail
+            // slices' 32 bf16 dims beside it, eight lanes a row.
+            static_assert(!kIsV && kTerm == 0, "the shared latent stages once");
+            #pragma unroll 4
+            for (int i = 0; i < kSub / kRG; ++i) {
+                const int r = rg + i * kRG;
+                const int t = t0 + r;
+                uint2 hi = make_uint2(0u, 0u), mid, lo;
+                if (t >= walk_lo && t < walk_hi) {
+                    const uint8_t* codes =
+                        st + r * kRowB + win_delta(t, lt.k_packed_off + sl * kKB);
+                    float c[4];
+                    tq_unpack_scalar_vec<K_BIT_WIDTH, 4>(c, codes, 4 * tx, codec_smem, k_tscale);
+                    split3_h(c[0], c[1], hi.x, mid.x, lo.x);
+                    split3_h(c[2], c[3], hi.y, mid.y, lo.y);
+                }
+                *reinterpret_cast<uint2*>(tile + r * kStride + 4 * tx) = hi;
+            }
+            if constexpr (kTail > 0) {
+                if (sl < kTail) {
+                    const int d0 = 4 * (tx & 7);
+                    static_assert(kSub % (4 * kRG) == 0, "a slice's warps share the tail rows evenly");
+                    #pragma unroll
+                    for (int k = 0; k < kSub / (4 * kRG); ++k) {
+                        const int r = rg * 4 + (tx >> 3) + k * 4 * kRG;
+                        const int t = t0 + r;
+                        uint16_t v[4] = {0, 0, 0, 0};
+                        if (t >= walk_lo && t < walk_hi) {
+                            const uint8_t* src = st + r * kRowB + kCW + kWideNormWin
+                                + win_delta(t, lt.rope_off + sl * kWideTailDims * 2) + 2 * d0;
+                            #pragma unroll
+                            for (int e = 0; e < 4; ++e)
+                                if (sl * kWideTailDims + d0 + e < TAIL_DIM)
+                                    v[e] = *reinterpret_cast<const uint16_t*>(src + 2 * e);
+                        }
+                        *reinterpret_cast<uint2*>(tail_tile + r * kWideTailStride + d0) =
+                            make_uint2((uint32_t)v[0] | ((uint32_t)v[1] << 16),
+                                       (uint32_t)v[2] | ((uint32_t)v[3] << 16));
+                    }
+                }
+            }
+            return;
+        }
         #pragma unroll 4
         for (int i = 0; i < kSub / kRG; ++i) {
             const int r = rg + i * kRG;
@@ -705,16 +926,23 @@ __device__ __forceinline__ void tq_mma_wide_cta(
     };
     // This lane's four tokens of s[]'s layout (2qd + (i & 1) + 8 (i >> 1)):
     // the side's per-token factor, norm / table scale; 0 off `live`.
-    auto factors = [&](const uint8_t* st, unsigned live, bool is_v, float (&f)[4]) {
+    // The shared latent's one norm is K's and V's.
+    auto factors = [&](const uint8_t* st, int t0, unsigned live, bool is_v, float (&f)[4]) {
         const float inv = is_v ? 1.0f / v_tscale : 1.0f / k_tscale;
         #pragma unroll
         for (int i = 0; i < 4; ++i) {
             const int r = 2 * qd + (i & 1) + 8 * (i >> 1);
             float x = 0.0f;
             if ((live >> r) & 1u) {
-                const uint32_t word = *reinterpret_cast<const uint32_t*>(
-                    st + r * kRowB + kKB + kVB + (is_v ? 4 : 0));
-                const uint16_t nb = (uint16_t)(word >> ((kv_head_idx & 1) * 16));
+                uint16_t nb;
+                if constexpr (kLatent) {
+                    nb = *reinterpret_cast<const uint16_t*>(
+                        st + r * kRowB + kCW + win_delta(t0 + r, lt.k_norm_off));
+                } else {
+                    const uint32_t word = *reinterpret_cast<const uint32_t*>(
+                        st + r * kRowB + kKB + kVB + (is_v ? 4 : 0));
+                    nb = (uint16_t)(word >> ((kv_head_idx & 1) * 16));
+                }
                 x = __bfloat162float(*reinterpret_cast<const __nv_bfloat16*>(&nb)) * inv;
             }
             f[i] = x;
@@ -760,7 +988,23 @@ __device__ __forceinline__ void tq_mma_wide_cta(
                     auto frag = [&](int i) { return qf[j][i]; };
                     if (live[j]) score_tree_q<kS, kQTerms, T>(k_tile, kStride, frag, sum[j], err[j]);
                 }
-                if constexpr (!kVqK) if (!k_one) {
+                // A tail slice's partial over its 32 tail dims, rounded once.
+                float tsum[kRpw][4];
+                if constexpr (kTail > 0) {
+                    if (sl < kTail) {
+                        #pragma unroll
+                        for (int j = 0; j < kRpw; ++j) {
+                            if (!live[j]) continue;
+                            auto frag = [&](int i) { return qt[j][i]; };
+                            float a[4], e[4];
+                            score_tree_q<kWideTailDims, kTQTerms, TT>(tail_tile, kWideTailStride,
+                                                                     frag, a, e);
+                            #pragma unroll
+                            for (int i = 0; i < 4; ++i) tsum[j][i] = __fadd_rn(a[i], e[i]);
+                        }
+                    }
+                }
+                if constexpr (!kVqK && !kLatent) if (!k_one) {
                     float s2[kRpw][4], e2[kRpw][4];
                     #pragma unroll
                     for (int j = 0; j < kRpw; ++j) {
@@ -810,6 +1054,16 @@ __device__ __forceinline__ void tq_mma_wide_cta(
                             xs[at] = sum[j][i] * qu;
                             xe[at] = err[j][i] * qu;
                         }
+                        if constexpr (kTail > 0) {
+                            if (sl < kTail) {
+                                float* xt = xt_at(xb, r - r0, sl);
+                                #pragma unroll
+                                for (int i = 0; i < 4; ++i) {
+                                    const int at = (2 * qd + (i & 1)) * kWideXStride + g + (i >> 1) * 8;
+                                    xt[at] = tsum[j][i] * ((i & 1) ? qt_b[j] : qt_a[j]);
+                                }
+                            }
+                        }
                     }
                     group_sync();
                     #pragma unroll
@@ -834,7 +1088,21 @@ __device__ __forceinline__ void tq_mma_wide_cta(
                         // K's per-token factors, read here rather than held
                         // across the exchange's barriers.
                         float fk[4] = {1.0f, 1.0f, 1.0f, 1.0f};
-                        if constexpr (!kBypass) factors(st, live[j], false, fk);
+                        if constexpr (!kBypass) factors(st, t0, live[j], false, fk);
+                        // The tail slices' partials, in slice order.
+                        float tl[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+                        if constexpr (kTail > 0) {
+                            #pragma unroll
+                            for (int k = 0; k < kTail; ++k) {
+                                const float* rt = xt_at(xb, r - r0, k) + g * kWideXStride;
+                                const float2 a0 = *reinterpret_cast<const float2*>(rt + 2 * qd);
+                                const float2 a1 = *reinterpret_cast<const float2*>(rt + 2 * qd + 8);
+                                tl[0] = __fadd_rn(tl[0], a0.x);
+                                tl[1] = __fadd_rn(tl[1], a0.y);
+                                tl[2] = __fadd_rn(tl[2], a1.x);
+                                tl[3] = __fadd_rn(tl[3], a1.y);
+                            }
+                        }
                         #pragma unroll
                         for (int span = 1; span < kDW; span *= 2) {
                             #pragma unroll
@@ -851,9 +1119,11 @@ __device__ __forceinline__ void tq_mma_wide_cta(
                         // Rounded on its own: a product the compiler folded
                         // into the softmax's subtract would round differently
                         // in builds that also store it (the aging emit).
-                        for (int i = 0; i < 4; ++i)
+                        for (int i = 0; i < 4; ++i) {
                             s[j][i] = kBypass ? __fadd_rn(ps[0][i], pe[i])
                                               : __fmul_rn(__fadd_rn(ps[0][i], pe[i]), fk[i]);
+                            if constexpr (kTail > 0) s[j][i] = __fadd_rn(s[j][i], tl[i]);
+                        }
                     }
                 }
                 #pragma unroll
@@ -891,7 +1161,7 @@ __device__ __forceinline__ void tq_mma_wide_cta(
                     if (!live[j]) continue;
                     float fv[4] = {1.0f, 1.0f, 1.0f, 1.0f};
                     if constexpr (!kBypass) {
-                        factors(st, live[j], true, fv);
+                        factors(st, t0, live[j], true, fv);
                         float mx = fmaxf(fmaxf(fv[0], fv[1]), fmaxf(fv[2], fv[3]));
                         mx = fmaxf(mx, __shfl_xor_sync(kFull, mx, 1));
                         mx = fmaxf(mx, __shfl_xor_sync(kFull, mx, 2));
@@ -902,7 +1172,8 @@ __device__ __forceinline__ void tq_mma_wide_cta(
                     }
                     pf[j] = softmax_tile3<T>(s[j], live[j], m_run[j], d_run[j], fv);
                 }
-                if constexpr (!kBypass) {
+                // The shared latent's V is the tile K staged.
+                if constexpr (!kBypass && !kLatent) {
                     slice_sync();
                     stage(VSide{}, Term0{}, t0, st);
                     slice_sync();
@@ -910,12 +1181,12 @@ __device__ __forceinline__ void tq_mma_wide_cta(
                 #pragma unroll
                 for (int j = 0; j < kRpw; ++j) {
                     if (!live[j]) continue;
-                    if (v_one)
-                        accumulate_pv3<kS, T, false>(v_tile, tile2, kStride, pf[j], up[j], true, o[j]);
+                    if (kLatent || v_one)
+                        accumulate_pv3<kS, T, false, kPTerms>(v_tile, tile2, kStride, pf[j], up[j], true, o[j]);
                     else
                         accumulate_pv3<kS, T, !kVqV>(v_tile, tile2, kStride, pf[j], up[j], true, o[j]);
                 }
-                if constexpr (!kVqV) if (!v_one) {
+                if constexpr (!kVqV && !kLatent) if (!v_one) {
                     slice_sync();
                     stage(VSide{}, Term2{}, t0, st);
                     slice_sync();

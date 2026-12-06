@@ -91,6 +91,8 @@ std::string role_prefix(const TqDecodeMeta& m, int role)
     case kTqReduceSplitChunked:
         return kernel("tq_splitk_reduce_kernel_split",
                       tint(hd) + tbool(lse) + tint(m.reduce_nchunk) + tbool(false));
+    case kTqReduceSplitRot:
+        return kernel("tq_splitk_reduce_rot_kernel", tint(hd) + tbool(lse));
     case kTqReduceMlaRoundedFloat:
         return kernel("tq_splitk_reduce_kernel_split",
                       tint(hd) + tbool(lse) + tint(m.reduce_nchunk) + tint(kTqRoundedFloatStore));
@@ -108,7 +110,9 @@ std::string role_prefix(const TqDecodeMeta& m, int role)
                   + (m.io_fp16 ? ident("__half") : ident("__nv_bfloat16")) + "E";
         const std::string policy =
             ident("OutputPolicy_MTP") + "I" + tint(m.block_m) + tint(m.mtp_row_tile) + "E";
-        return kernel("tq_decode_unified_splitk_mtp_kernel", loader + rp + policy);
+        return kernel(role == kTqMtpAttendCodec && m.c_streamk ? "tq_verify_streamk_gqa_kernel"
+                                                               : "tq_decode_unified_splitk_mtp_kernel",
+                      loader + rp + policy);
     }
     case kTqMtpAgingSum:
         return kernel("tq_verify_wide_aging_sum", rp + tint(m.block_m));
@@ -116,10 +120,13 @@ std::string role_prefix(const TqDecodeMeta& m, int role)
         return kernel("tq_splitk_reduce_kernel_split_mtp",
                       tint(hd) + tint(m.reduce_nwarps) + tbool(lse));
     case kTqAttendMla:
-        return kernel("tq_decode_unified_splitk_kernel", ident("MlaDecodeLoader") + rp);
+        return kernel(m.sl_streamk ? "tq_decode_streamk_kernel" : "tq_decode_unified_splitk_kernel",
+                      ident("MlaDecodeLoader") + rp);
     case kTqAttendLatentMqa:
         return kernel("tq_decode_unified_splitk_kernel", ident("BypassLatentMqaDecodeLoader") + rp);
     case kTqMtpAttendMla:
+        if (m.sl_streamk)
+            return kernel("tq_decode_streamk_kernel", ident("MlaDecodeLoader") + rp);
         return kernel("tq_decode_unified_splitk_mtp_kernel",
                       ident("MlaDecodeLoader") + rp + ident("OutputPolicy_MTP") + "I"
                           + tint(m.block_m) + tint(m.mtp_row_tile) + "E");
@@ -142,6 +149,9 @@ bool role_needed(const TqDecodeMeta& m, int role)
     case kTqMtpReduceLse: return m.abi >= 5 && role_needed(m, kTqMtpReduce);
     case kTqReduceWarp:
     case kTqReduceWarpChunked: return !mtp && (m.codec != 0 || m.bypass != 0);
+    case kTqReduceSplitRot:
+        return !mtp && m.relbias != 0 && m.head_dim == 128 && m.logical_head_dim == 128
+               && (m.codec != 0 || m.bypass != 0);
     case kTqReduceMlaRoundedFloat: return m.abi >= 4 && !mtp && m.mla != 0;
     case kTqAttendMla: return !mtp && m.mla != 0;
     case kTqAttendLatentMqa: return !mtp && m.latent_mqa != 0;
@@ -332,28 +342,32 @@ py::object bind(const std::string& path, bool alibi, const std::vector<std::stri
         // The factors [T, Hq, 16] and the table [16, E] last, as the in-process extension's do.
         attrs["tq_decode_unified_splitk"] = py::cpp_function(torch::wrap_pybind_function(
             [mod](TQ_CODEC_PARAMS, c10::optional<torch::Tensor> rel_bias_r_opt,
-                  c10::optional<torch::Tensor> rel_bias_p_opt) {
+                  c10::optional<torch::Tensor> rel_bias_p_opt,
+                  c10::optional<torch::Tensor> rot_opt, c10::optional<torch::Tensor> gate_opt) {
                 return tq_host::decode_codec(entry_ready(*mod, kCodec, false), TQ_CODEC_ARGS,
-                                             c10::nullopt, rel_bias_r_opt, rel_bias_p_opt);
+                                             c10::nullopt, rel_bias_r_opt, rel_bias_p_opt, rot_opt, gate_opt);
             }));
         attrs["tq_decode_unified_splitk_bypass"] = py::cpp_function(torch::wrap_pybind_function(
             [mod](TQ_BYPASS_PARAMS, c10::optional<torch::Tensor> rel_bias_r_opt,
-                  c10::optional<torch::Tensor> rel_bias_p_opt) {
+                  c10::optional<torch::Tensor> rel_bias_p_opt,
+                  c10::optional<torch::Tensor> rot_opt, c10::optional<torch::Tensor> gate_opt) {
                 return tq_host::decode_bypass(entry_ready(*mod, kBypass, false), TQ_BYPASS_ARGS,
-                                              c10::nullopt, rel_bias_r_opt, rel_bias_p_opt);
+                                              c10::nullopt, rel_bias_r_opt, rel_bias_p_opt, rot_opt, gate_opt);
             }));
         attrs["tq_decode_splitk_mtp"] = py::cpp_function(torch::wrap_pybind_function(
             [mod](TQ_MTP_CODEC_PARAMS, c10::optional<torch::Tensor> rel_bias_r_opt,
-                  c10::optional<torch::Tensor> rel_bias_p_opt) {
+                  c10::optional<torch::Tensor> rel_bias_p_opt,
+                  c10::optional<torch::Tensor> rot_opt, c10::optional<torch::Tensor> gate_opt) {
                 return tq_host::decode_mtp_codec(entry_ready(*mod, kCodec, true), TQ_MTP_CODEC_ARGS,
-                                                 c10::nullopt, rel_bias_r_opt, rel_bias_p_opt);
+                                                 c10::nullopt, rel_bias_r_opt, rel_bias_p_opt, rot_opt, gate_opt);
             }));
         attrs["tq_decode_splitk_mtp_bypass"] = py::cpp_function(torch::wrap_pybind_function(
             [mod](TQ_MTP_BYPASS_PARAMS, c10::optional<torch::Tensor> rel_bias_r_opt,
-                  c10::optional<torch::Tensor> rel_bias_p_opt) {
+                  c10::optional<torch::Tensor> rel_bias_p_opt,
+                  c10::optional<torch::Tensor> rot_opt, c10::optional<torch::Tensor> gate_opt) {
                 return tq_host::decode_mtp_bypass(entry_ready(*mod, kBypass, true),
                                                   TQ_MTP_BYPASS_ARGS, c10::nullopt, rel_bias_r_opt,
-                                                  rel_bias_p_opt);
+                                                  rel_bias_p_opt, rot_opt, gate_opt);
             }));
     } else if (alibi) {
         attrs["tq_decode_unified_splitk"] = py::cpp_function(torch::wrap_pybind_function(
@@ -403,8 +417,9 @@ py::object bind(const std::string& path, bool alibi, const std::vector<std::stri
     }
     // The shared-latent entries have no ALiBi form.
     attrs["tq_decode_unified_splitk_mla"] = py::cpp_function(torch::wrap_pybind_function(
-        [mod](TQ_MLA_PARAMS, int reduce_groups) {
-            return tq_host::decode_mla(entry_ready(*mod, kMla, false), TQ_MLA_ARGS, reduce_groups);
+        [mod](TQ_MLA_PARAMS, int reduce_groups, int fill_rows) {
+            return tq_host::decode_mla(entry_ready(*mod, kMla, false), TQ_MLA_ARGS, reduce_groups,
+                                       fill_rows);
         }));
     attrs["tq_decode_splitk_mtp_mla"] = py::cpp_function(torch::wrap_pybind_function(
         [mod](TQ_MLA_PARAMS) {
@@ -427,6 +442,8 @@ py::object bind(const std::string& path, bool alibi, const std::vector<std::stri
             if (!keep) attrs.attr("pop")(name);
         }
     }
+    // Whether the last decode entry called on this thread folded the value rotation and gate into its reduce.
+    attrs["tq_epilogue_fused"] = py::cpp_function([]() { return tq_host::g_epilogue_fused; });
     // The variant's constants, for tests and diagnostics (loads the module).
     attrs["preload"] = tkv_devmod::preload_entry(mod);
     attrs["meta"] = py::cpp_function([mod]() {

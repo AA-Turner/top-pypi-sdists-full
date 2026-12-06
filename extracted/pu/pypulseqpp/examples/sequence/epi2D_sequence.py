@@ -387,6 +387,11 @@ FLEET_DUMMY_SHOTS = 1
 #: calibration shot too short for a null at this flip waits until it allows one.
 CALIBRATION_FAT_NULL_FLIP_DEG = 120.0
 
+#: Time-bandwidth product of the fat saturation at
+#: ``sequences.FAT_SAT_BANDWIDTH_PPM``, ``sequences.FatSaturation``'s default;
+#: another band scales it, which keeps the pulse's length.
+FAT_SAT_TIME_BW_PRODUCT = 2.0
+
 #: Passes of the search for the wait after a fat inversion, whose null time
 #: depends on the shot duration the wait lengthens.
 INVERSION_WAIT_ITERATIONS = 20
@@ -426,6 +431,7 @@ def epi2d(
     n_shots: int = 1,
     multiband: int = 1,
     fat_saturation: bool = False,
+    fat_saturation_bandwidth_ppm: float = 2.0,
     fat_inversion: bool = False,
     fat_inversion_shots: int = 2,
     n_dummy: int | None = None,
@@ -537,6 +543,12 @@ def epi2d(
         Saturate fat before every shot, at the flip
         :func:`~pypulseqpp.sequences.fat_null_flip_deg` gives, which leaves it
         at zero when the shot's excitation comes.
+    fat_saturation_bandwidth_ppm : float, default=2.0
+        Passband of the fat saturation (ppm). The pulse keeps the length of
+        the default band, so a wider band raises the time-bandwidth product
+        with it and saturates fully over more of the band: 3 ppm saturates
+        fat moved 1 ppm either way by the head's field, and partly saturates
+        water more than about 1.5 ppm below its peak.
     fat_inversion : bool, default=False
         Invert fat before every shot with a spectrally selective adiabatic
         pulse, SPAIR, and wait until fat crosses zero: the suppression holds
@@ -603,9 +615,15 @@ def epi2d(
         ``n_shots * ry`` interleaved, echo-time-shifted shots read every
         line with the echo train of an imaging shot, so the volume is
         distorted as the imaging is and holds, pixel by pixel, the coil
-        sensitivities of the imaging signal at its echo time. Without a
-        prescribed ``te``, the scan takes the shortest echo time this volume
-        admits. A spin-echo scan, whose phase is smooth, plays none.
+        sensitivities of the imaging signal at its echo time. It is played
+        single-band, slice by slice, also under ``multiband`` (a single-band
+        reference, SBRef), so each band's sensitivities and phase are read
+        apart from the others. The volume plays at the scan's echo time, or
+        at its own shortest where that is later; it then states that echo
+        time to the reconstruction as ``ReferenceEchoTime`` beside the
+        scan's ``TrainEchoTime``, and the scan keeps its own. Without a
+        prescribed ``te`` the scan takes its own shortest. A
+        spin-echo scan, whose phase is smooth, plays none.
 
     Returns
     -------
@@ -624,7 +642,7 @@ def epi2d(
         ``n_slices``, the shots cannot
         share the lines, the TE is shorter than the train admits, or the TR
         cannot hold one slice, or every slice when ``n_frames`` is above
-        one, or the TE is shorter than the ``full_k_reference`` admits.
+        one.
 
     Examples
     --------
@@ -655,6 +673,7 @@ def epi2d(
         "n_shots": n_shots,
         "multiband": multiband,
         "fat_saturation": fat_saturation,
+        "fat_saturation_bandwidth_ppm": fat_saturation_bandwidth_ppm,
         "fat_inversion": fat_inversion,
         "fat_inversion_shots": fat_inversion_shots,
         "n_dummy": n_dummy,
@@ -673,31 +692,59 @@ def epi2d(
     }
     if not (full_k_reference and partial_fourier_y < 1.0 and not spin_echo):
         return _designed(system, **protocol, encode_sets=(0, 1))
+    if te is None:
+        # The scan's own shortest echo time, from one frame; the slice count
+        # stays, since it sets the band spacing and so the multiband pulse.
+        *_, alone = _designed(
+            system,
+            **{**protocol, "n_frames": 1, "n_dummy": 0, "field_pair": False},
+            encode_sets=(0, 1),
+        )
+        te = alone.definitions["TE"][0]
+        protocol["te"] = te
+    full_k_volume = {
+        **protocol,
+        "partial_fourier_y": 1.0,
+        "ry": 1,
+        "n_shots": n_shots * ry,
+        "n_frames": 1,
+        "volume_output": False,
+        "field_pair": False,
+        "multiband": 1,
+    }
     try:
         *_, reference = _designed(
+            system, **full_k_volume, encode_sets=FULL_K_REFERENCE_SETS
+        )
+    except ValueError:
+        *_, reference = _designed(
             system,
-            **{
-                **protocol,
-                "partial_fourier_y": 1.0,
-                "ry": 1,
-                "n_shots": n_shots * ry,
-                "n_frames": 1,
-                "volume_output": False,
-                "field_pair": False,
-            },
+            **{**full_k_volume, "te": None},
             encode_sets=FULL_K_REFERENCE_SETS,
         )
-    except ValueError as error:
-        raise ValueError(
-            f"the full-k phase reference cannot be designed: {error}"
-        ) from error
     reference.set_definition(key="Name", value=f"{NAME}_full_k_reference")
-    *prescans, seq = _designed(
-        system,
-        **{**protocol, "te": reference.definitions["TE"][0]},
-        encode_sets=(0, 1),
-    )
+    reference_te = reference.definitions["TE"][0]
+    *prescans, seq = _designed(system, **protocol, encode_sets=(0, 1))
+    if reference_te > te + 1e-9:
+        # The reconstruction scales the reference's phase by TrainEchoTime /
+        # ReferenceEchoTime, the phase a field offset gains by the echo time.
+        _state_for_recon(
+            seq,
+            TrainEchoTime=seq.definitions["TE"][0],
+            ReferenceEchoTime=reference_te,
+        )
     return [*prescans, reference, seq]
+
+
+def _state_for_recon(seq: pp.Sequence, **definitions) -> None:
+    """Set ``definitions`` on ``seq`` and list them in its ``ReconParameters``, which the reconstruction reads."""
+    names = seq.definitions.get("ReconParameters", [])
+    names = names.split() if isinstance(names, str) else [str(n) for n in names]
+    for key, value in definitions.items():
+        seq.set_definition(key=key, value=value)
+    seq.set_definition(
+        key="ReconParameters", value=" ".join(dict.fromkeys([*names, *definitions]))
+    )
 
 
 def _designed(
@@ -720,6 +767,7 @@ def _designed(
     n_shots: int = 1,
     multiband: int = 1,
     fat_saturation: bool = False,
+    fat_saturation_bandwidth_ppm: float = 2.0,
     fat_inversion: bool = False,
     fat_inversion_shots: int = 2,
     n_dummy: int | None = None,
@@ -925,10 +973,19 @@ def _designed(
     echo_extra = echo.excitation_half + echo.lobe_duration if spin_echo else 0.0
     excited = exc.rf if spin_echo else epi.rf
 
+    if fat_saturation_bandwidth_ppm <= 0:
+        raise ValueError("fat_saturation_bandwidth_ppm must be positive")
+    fat_band = {
+        "bandwidth_hz": 1e-6 * system.gamma * system.B0 * fat_saturation_bandwidth_ppm,
+        "time_bw_product": FAT_SAT_TIME_BW_PRODUCT
+        * fat_saturation_bandwidth_ppm
+        / sequences.FAT_SAT_BANDWIDTH_PPM,
+    }
     fatsat = (
         sequences.FatSaturation(
             pp.cap_system(system, max_slew=PREPARATION_MAX_SLEW),
             voxel_size_m=min(fov_x / n_x, fov_y / n_y, slice_thickness),
+            **fat_band,
         )
         if fat_saturation
         else None
@@ -1026,6 +1083,7 @@ def _designed(
             pp.cap_system(system, max_slew=PREPARATION_MAX_SLEW),
             flip_angle_deg=sequences.fat_null_flip_deg(to_excitation, shot_duration),
             voxel_size_m=min(fov_x / n_x, fov_y / n_y, slice_thickness),
+            **fat_band,
         )
         prep = [fatsat]
     pads = {
@@ -1172,6 +1230,7 @@ def _designed(
                 pp.cap_system(system, max_slew=PREPARATION_MAX_SLEW),
                 flip_angle_deg=flip,
                 voxel_size_m=min(fov_x / n_x, fov_y / n_y, slice_thickness),
+                **fat_band,
             )
         ]
         return prep, wait
@@ -1641,6 +1700,7 @@ def _designed(
             n_shots=n_shots,
             multiband=1,
             fat_saturation=fat_saturation,
+            fat_saturation_bandwidth_ppm=fat_saturation_bandwidth_ppm,
             fat_inversion=fat_inversion,
             fat_inversion_shots=fat_inversion_shots,
             n_dummy=pair_dummies,

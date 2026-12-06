@@ -7,6 +7,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.tracked_keyword_device import TrackedKeywordDevice
+from ..models.tracked_keyword_engine import TrackedKeywordEngine
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="TrackedKeyword")
@@ -28,12 +29,16 @@ class TrackedKeyword:
             device (TrackedKeywordDevice | Unset): Q321 (V1 "Google versions"): the device the search is made from. Empty is
                 desktop. The same phrase on desktop and on mobile is two keywords, each counted against the allowance and each
                 checked and billed, exactly as V1 counts a version.
+            engine (TrackedKeywordEngine | Unset): P5-058: the search engine the position is read on. Empty is Google. The
+                same phrase on Google and on Bing is two keywords, each with its own history, each counted against the allowance
+                and each checked and billed at the measured price.
     """
 
     phrase: str
     location: str | Unset = UNSET
     language: str | Unset = UNSET
     device: TrackedKeywordDevice | Unset = UNSET
+    engine: TrackedKeywordEngine | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -46,6 +51,10 @@ class TrackedKeyword:
         device: str | Unset = UNSET
         if not isinstance(self.device, Unset):
             device = self.device.value
+
+        engine: str | Unset = UNSET
+        if not isinstance(self.engine, Unset):
+            engine = self.engine.value
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -60,6 +69,8 @@ class TrackedKeyword:
             field_dict["language"] = language
         if device is not UNSET:
             field_dict["device"] = device
+        if engine is not UNSET:
+            field_dict["engine"] = engine
 
         return field_dict
 
@@ -79,11 +90,19 @@ class TrackedKeyword:
         else:
             device = TrackedKeywordDevice(_device)
 
+        _engine = d.pop("engine", UNSET)
+        engine: TrackedKeywordEngine | Unset
+        if isinstance(_engine, Unset):
+            engine = UNSET
+        else:
+            engine = TrackedKeywordEngine(_engine)
+
         tracked_keyword = cls(
             phrase=phrase,
             location=location,
             language=language,
             device=device,
+            engine=engine,
         )
 
         tracked_keyword.additional_properties = d

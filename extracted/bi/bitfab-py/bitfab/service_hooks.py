@@ -5,7 +5,9 @@ from collections.abc import Callable, Iterable
 from bitfab import github_calls, google_calls, linear_calls, slack_calls
 from bitfab.github_sandbox import GITHUB_SANDBOX_NAME
 from bitfab.gmail_sandbox import GMAIL_SANDBOX_NAME
+from bitfab.jira_sandbox import JIRA_SANDBOX_NAME, install_jira_interception
 from bitfab.linear_sandbox import LINEAR_SANDBOX_NAME
+from bitfab.notion_sandbox import NOTION_SANDBOX_NAME, install_notion_interception
 from bitfab.sandbox import Sandbox
 from bitfab.slack_sandbox import SLACK_SANDBOX_NAME
 
@@ -13,12 +15,16 @@ INSTALLERS: dict[str, Callable[[], None]] = {
     "gmail": google_calls.install,
     "github": github_calls.install,
     "linear": linear_calls.install,
+    "jira": install_jira_interception,
+    "notion": install_notion_interception,
     "slack": slack_calls.install,
 }
 INTEGRATION_FOR_SANDBOX = {
     GMAIL_SANDBOX_NAME: "gmail",
     GITHUB_SANDBOX_NAME: "github",
     LINEAR_SANDBOX_NAME: "linear",
+    JIRA_SANDBOX_NAME: "jira",
+    NOTION_SANDBOX_NAME: "notion",
     SLACK_SANDBOX_NAME: "slack",
 }
 

@@ -51,10 +51,10 @@ async def test_a_reopened_chat_says_why_its_last_run_failed() -> None:
         assert "check the key" in detail["last_error"]["message"]
         assert [e["role"] for e in detail["entries"]] == ["user"]
         history = (await ac.get("/api/runs/history?session_id=s1")).json()
-        assert (history[0]["status"], history[0]["error_code"]) == (
-            "failed",
-            "provider_auth",
-        )
+        # The run record tells it in the same shape.
+        assert history[0]["status"] == "failed"
+        assert history[0]["error"] == detail["last_error"]
+        assert "error_code" not in history[0]
 
         # A run since then: the failure is no longer the chat's last word.
         evs = await _stream(
@@ -67,13 +67,13 @@ async def test_a_reopened_chat_says_why_its_last_run_failed() -> None:
 
 
 async def test_a_refused_image_is_known_again_from_the_stored_error() -> None:
-    """The page tells lovia's image hint by its first sentence (chat.js
+    """The page tells lovia's image hint by its first sentence (run-errors.js
     IMAGES_REFUSED) to say it in the reader's language: live in the frame's
     ``hint``, and afterwards in the record's text, where the hint is folded
     into the message."""
-    source = (Path(lovia.web.__file__).parent / "static/js/chat/chat.js").read_text(
-        "utf-8"
-    )
+    source = (
+        Path(lovia.web.__file__).parent / "static/js/chat/run-errors.js"
+    ).read_text("utf-8")
     found = re.search(r"const IMAGES_REFUSED = /(.+)/;", source)
     assert found is not None
     images_refused = re.compile(found.group(1))

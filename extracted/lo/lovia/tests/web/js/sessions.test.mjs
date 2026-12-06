@@ -8,7 +8,9 @@ import { runInNewContext } from 'node:vm';
 import { createRunNotices } from '../../../lovia/web/static/js/sidebar/run-notices.js';
 import { createAttention } from '../../../lovia/web/static/js/sidebar/attention.js';
 
-const source = readFileSync(new URL('../../../lovia/web/static/js/sidebar/sessions.js', import.meta.url), 'utf8')
+const source = ['navigate.js', 'run-watch.js', 'sessions.js']
+  .map((name) => readFileSync(new URL(`../../../lovia/web/static/js/sidebar/${name}`, import.meta.url), 'utf8'))
+  .join('\n')
   .replace(/^import .*;$/gm, '')
   .replace(/^export /gm, '');
 const live = (run_id, session_id = run_id) => ({ run_id, session_id });
@@ -211,7 +213,7 @@ function opener(detail) {
   const context = {
     document: { title: 'Lovia', hidden: false, getElementById: (id) => elements[id] ?? null },
     localStorage: { getItem: () => null, setItem: () => {} },
-    store, createRunNotices, createAttention, console, setTimeout, clearTimeout,
+    store, createRunNotices, createAttention, console, setTimeout, clearTimeout, performance,
     icon: () => '',
     t: (key) => key,
     toast: () => {},

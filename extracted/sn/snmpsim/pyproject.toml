@@ -4,10 +4,10 @@ build-backend = "hatchling.build"
 
 [project]
 name = "snmpsim"
-version = "1.2.2"
+version = "1.3.0"
 description = "SNMP Simulator is a tool that acts as multitude of SNMP Agents built into real physical devices, from SNMP Manager's point of view. Simulator builds and uses a database of physical devices' SNMP footprints to respond like their original counterparts do."
 readme = "README.md"
-requires-python = ">=3.10,<4.0"
+requires-python = ">=3.11.5,<4.0"
 license = { text = "BSD-2-Clause" }
 license-files = ["LICENSE.txt"]
 authors = [
@@ -30,7 +30,7 @@ classifiers = [
     "Topic :: System :: Networking :: Monitoring",
 ]
 dependencies = [
-    "pysnmp>=7.1.26,<8.0.0"
+    "pysnmp>=7.1.35,<8.0.0"
 ]
 
 [project.urls]
@@ -43,6 +43,7 @@ snmpsim-record-traffic = "snmpsim.commands.pcap2rec:main"
 snmpsim-record-commands = "snmpsim.commands.cmd2rec:main"
 snmpsim-command-responder = "snmpsim.commands.responder:main"
 snmpsim-command-responder-lite = "snmpsim.commands.responder_lite:main"
+snmpsim-lint-records = "snmpsim.commands.lint:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["snmpsim"]
@@ -68,7 +69,6 @@ dev = [
     "pytest-asyncio>=0.21.1,<0.22.0",
     "pytest-codecov>=0.4.0,<1.0.0",
     "pytest-rerunfailures>=12.0,<13.0",
-    "tomli>=2.0.1,<3.0.0; python_version<'3.11'",
     "Sphinx>=7.0.0,<8.0.0",
     "sphinx-copybutton>=0.5.2,<0.6.0",
     "sphinx-sitemap-lextudio>=2.5.2,<3.0.0",
@@ -79,3 +79,12 @@ dev = [
     "sphinx-notfound-page>=1.0.0,<2.0.0",
     "bump2version>=1.0.1",
 ]
+
+[tool.ruff.lint.per-file-ignores]
+# Variation modules run with names injected by the simulator at load time.
+"snmpsim/variation/*.py" = ["F403", "F405", "F821"]
+# The tests import the pysnmp API with a star import.
+"tests/*.py" = ["F403", "F405"]
+
+[tool.publish]
+remote = "origin"

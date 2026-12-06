@@ -1,0 +1,1 @@
+import{n as e}from"./createLucideIcon-b6phBjXf.js";import{A as t,g as n}from"./label-CCNhbyfL.js";var r=e();function i({className:e,...i}){return(0,r.jsx)(`div`,{className:t(n.card,`p-4`,e),...i})}export{i as t};

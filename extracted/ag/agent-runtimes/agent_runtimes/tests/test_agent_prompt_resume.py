@@ -41,7 +41,7 @@ def _row(session_uid: str, **fields: Any) -> Paused:
 
 
 ROWS = [
-    _row(CLOUD),
+    _row(CLOUD, runs_on="runtime", runs_on_id="01m945rxt0ar1atr527d99fjdy"),
     _row(
         LOCAL,
         agent_uid=LOCAL_AGENT,
@@ -112,12 +112,12 @@ def test_what_prompt_cannot_go_on_with_is_refused_in_a_sentence(
     runner = CliRunner()
     alone = runner.invoke(cli.app, ["--resume", "", "--prompt", "Hi"])
     assert alone.exit_code == 2
-    assert "needs the session's uid" in alone.output
+    assert "needs the session: <agent-ulid>:<session-ulid>" in alone.output
 
-    app = runner.invoke(cli.app, ["--resume", APP, "--prompt", "Hi"])
+    app = runner.invoke(cli.app, ["--resume", f"{CLOUD_AGENT}:{APP}", "--prompt", "Hi"])
     assert app.exit_code == 2
     assert "an agent's session" in app.output
-    assert f"`agent --resume {APP}` without --prompt" in app.output
+    assert f"`agent --resume {CLOUD_AGENT}:{APP}` without --prompt" in app.output
 
     nowhere = f"{CLOUD_AGENT}:{uid('no-such')}"
     missing = runner.invoke(cli.app, ["--resume", nowhere, "--prompt", "Hi"])
@@ -132,7 +132,9 @@ def test_what_prompt_cannot_go_on_with_is_refused_in_a_sentence(
     assert "lives on this machine" in elsewhere.output
 
     # A message as an argument is a new conversation: said, not run fresh.
-    query = runner.invoke(cli.app, ["--resume", CLOUD, "Which word?"])
+    query = runner.invoke(
+        cli.app, ["--resume", f"{CLOUD_AGENT}:{CLOUD}", "Which word?"]
+    )
     assert query.exit_code == 2
     assert "give it with --prompt" in query.output
     assert called == []
@@ -191,3 +193,162 @@ def test_the_session_is_resumed_before_the_lines_and_a_refusal_stops_them(
         == 0
     )
     assert ran == [f"/resume {LOCAL}", "Which word?"]
+
+
+def test_resume_takes_an_agent_s_ulid_for_a_new_session_on_it(
+    called: List[tuple], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`agent --resume <agent-ulid>`: a new session on that agent, where it runs;
+    `<agent-ulid>:<session-ulid>` goes on with that session."""
+    from agent_runtimes.sessions import agents as local_agents
+
+    runner = CliRunner()
+    # Running on Datalayer: reached on the runtime one of its open sessions runs on.
+    monkeypatch.setattr(
+        sessions_command,
+        "every_session",
+        lambda token: [_row(CLOUD, state="open", runs_on="runtime", runs_on_id="rt-1")],
+    )
+    monkeypatch.setattr(cli, "_joined_runtime", lambda row: "rt-1")
+    result = runner.invoke(cli.app, ["--resume", CLOUD_AGENT, "--prompt", "Go on"])
+    assert result.exit_code == 0, result.output
+    options = called[-1][1]
+    assert options["runtime"] == "rt-1" and options["resume"] is None
+    assert options["cloud"] and not options["local"]
+
+    # Paused: resumed with one of its sessions, which the refusal names.
+    monkeypatch.setattr(sessions_command, "every_session", lambda token: list(ROWS))
+    paused = runner.invoke(cli.app, ["--resume", CLOUD_AGENT, "--prompt", "x"])
+    assert paused.exit_code == 1
+    assert f"`agent --resume {CLOUD_AGENT}:{CLOUD}` resumes it" in paused.output
+
+    # Of this machine: started here, a new session on it.
+    monkeypatch.setattr(
+        local_agents, "local_agent_uids", lambda: {"marketer": LOCAL_AGENT}
+    )
+    here = runner.invoke(cli.app, ["--resume", LOCAL_AGENT, "--prompt", "Hi"])
+    assert here.exit_code == 0, here.output
+    options = called[-1][1]
+    assert options["agent_id"] == "marketer" and options["local"]
+    assert options["resume"] is None
+
+    missing = runner.invoke(cli.app, ["--resume", "01nonexistent", "--prompt", "x"])
+    assert missing.exit_code == 1
+    assert "There is no agent 01NONEXISTENT" in missing.output
+    # A session's ULID alone names no agent: the address is asked for.
+    assert "<agent-ulid>:<session-ulid>" in missing.output
+
+
+def test_resume_with_prompt_reattaches_to_the_runtime_the_session_is_open_on(
+    called: List[tuple], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the runtime running and the session open, ``agent --resume <a>:<s>
+    -q …`` launched a new runtime and agent, whose answer was "No session …
+    is kept here": the lines now go on there, its agent left as it is."""
+    from agent_runtimes.agent import launch
+
+    open_row = _row(CLOUD, state="open", runs_on="runtime", runs_on_id="rt-1")
+    monkeypatch.setattr(
+        sessions_command, "sessions_named", lambda token, named: [open_row]
+    )
+    monkeypatch.setattr(launch, "running_runtimes", lambda client=None: ["rt-1"])
+    result = CliRunner().invoke(
+        cli.app, ["--resume", f"{CLOUD_AGENT}:{CLOUD}", "-q", "Which word?"]
+    )
+    assert result.exit_code == 0, result.output
+    _, options = called[-1]
+    assert options["runtime"] == "rt-1" and options["resume"] == CLOUD
+    assert options["agent_id"] is None
+    assert options["cloud"] and not options["local"]
+
+
+def test_resume_with_prompt_resumes_the_runtime_a_session_paused_with(
+    called: List[tuple], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Paused with its runtime, which Datalayer still lists: that runtime is
+    named (`launch_cloud` resumes it first); gone, a new runtime is launched."""
+    from agent_runtimes.agent import launch
+
+    monkeypatch.setattr(
+        launch, "running_runtimes", lambda client=None: ["01m945rxt0ar1atr527d99fjdy"]
+    )
+    runner = CliRunner()
+    result = runner.invoke(
+        cli.app, ["--resume", f"{CLOUD_AGENT}:{CLOUD}", "-q", "Which word?"]
+    )
+    assert result.exit_code == 0, result.output
+    options = called[-1][1]
+    assert options["runtime"] == "01m945rxt0ar1atr527d99fjdy"
+    assert options["agent_id"] is None and options["resume"] == CLOUD
+
+    monkeypatch.setattr(launch, "running_runtimes", lambda client=None: [])
+    result = runner.invoke(
+        cli.app, ["--resume", f"{CLOUD_AGENT}:{CLOUD}", "-q", "Which word?"]
+    )
+    assert result.exit_code == 0, result.output
+    options = called[-1][1]
+    assert options["runtime"] is None and options["agent_id"] == "assistant"
+
+
+def test_the_runtime_a_paused_session_paused_with() -> None:
+    from agent_runtimes.agent.paused import paused_runtime
+
+    listed = lambda: ["rt-1"]  # noqa: E731
+    on_rt = {"runs_on": "runtime", "runs_on_id": "rt-1"}
+    assert paused_runtime(_row(CLOUD, **on_rt), listed) == "rt-1"
+    # Not listed any more: resumed on a new runtime.
+    assert paused_runtime(_row(CLOUD, **on_rt), lambda: []) == ""
+    # Open (joined instead), of this machine, a team run's seat, AgentCore's.
+    assert paused_runtime(_row(CLOUD, state="open", **on_rt), listed) == ""
+    assert paused_runtime(_row(CLOUD, where=ON_THIS_MACHINE, **on_rt), listed) == ""
+    assert paused_runtime(_row(CLOUD, team_run="run-1", **on_rt), listed) == ""
+    assert (
+        paused_runtime(_row(CLOUD, runs_on="agentcore", runs_on_id="rt-1"), listed)
+        == ""
+    )
+    assert (
+        paused_runtime(_row(CLOUD, runs_on="runtime", runs_on_id="local"), listed) == ""
+    )
+
+
+def test_resume_finds_an_agent_with_no_session_on_its_runtime(
+    called: List[tuple], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The exit of a runtime left before its first message says `agent --resume
+    <agent-ulid>`: with no session to find it by, the agent is found on the
+    runtime the Operator records it on."""
+    from agent_runtimes.agent import launch
+
+    monkeypatch.setattr(sessions_command, "every_session", lambda token: [])
+    monkeypatch.setattr(launch, "runtime_of_agent", lambda agent_uid: "rt-1")
+    result = CliRunner().invoke(cli.app, ["--resume", CLOUD_AGENT, "-q", "Hi"])
+    assert result.exit_code == 0, result.output
+    options = called[-1][1]
+    assert options["runtime"] == "rt-1" and options["cloud"]
+
+    def down(agent_uid: str) -> str:
+        raise launch.CloudRefused("Datalayer did not list your runtimes: timed out")
+
+    monkeypatch.setattr(launch, "runtime_of_agent", down)
+    refused = CliRunner().invoke(cli.app, ["--resume", CLOUD_AGENT, "-q", "Hi"])
+    assert refused.exit_code == 1
+    assert "could not be listed to find agent" in refused.output
+
+
+def test_a_listing_that_fails_launches_no_runtime_for_a_paused_session(
+    called: List[tuple], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A timeout listing the runtimes is not their absence: said, and nothing
+    launched, where it launched another billable runtime."""
+    from agent_runtimes.agent import launch
+
+    def down(client: Any = None) -> list:
+        raise launch.CloudRefused("Datalayer did not list your runtimes: timed out")
+
+    monkeypatch.setattr(launch, "running_runtimes", down)
+    result = CliRunner().invoke(
+        cli.app, ["--resume", f"{CLOUD_AGENT}:{CLOUD}", "-q", "Which word?"]
+    )
+    assert result.exit_code == 1
+    assert "could not be listed to resume it" in result.output
+    assert called == []

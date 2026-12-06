@@ -113,10 +113,10 @@ from dataclasses import dataclass, replace
 
 from text2spoken.core.currencies import currency_name, currency_table
 from text2spoken.core.language import LanguageSpec, Request, Variety, plural_category
-from text2spoken.core.numbers import written_amount
-from text2spoken.core.recognizers import (SHARED, Money, SpaceGroups, numbers_in, check_sign, signed,
-                                          speak_abbreviation, speak_cardinal as core_speak_cardinal, speak_cldr_date,
-                                          speak_decimal as core_speak_decimal, speak_lexicon,
+from text2spoken.core.numbers import Number, written_amount
+from text2spoken.core.recognizers import (SHARED, Money, OrdinalMark, SpaceGroups, numbers_in, check_sign,
+                                          signed, speak_abbreviation, speak_cardinal as core_speak_cardinal,
+                                          speak_cldr_date, speak_decimal as core_speak_decimal, speak_lexicon,
                                           speak_percent as core_speak_percent, written_shapes)
 from text2spoken.core.spans import Features, Span, SpanContext
 from text2spoken.core.spellers import NumtagSpeller, bounded_integer, scale_words
@@ -433,8 +433,12 @@ class KeptGrouped:
                 continue
             if gendered(words):
                 yield Span(number.start, number.end, Form.CARDINAL,
-                           FrozenMap({"digits": number.integer, "sign": number.sign, "lead": "", "prefix": "",
-                                      "suffix": "", "script": number.script}), recognizer=self.name, keep=True)
+                           FrozenMap({"digits": number.integer, "sign": number.sign, "lead": "",
+                                      "script": number.script}), recognizer=self.name, keep=True)
+
+
+def ordinal_reads(text: str, number: Number, mark: str, request: Request) -> bool:
+    return mark != "º" and text[number.start:number.end].isdigit()
 
 
 def ordinal_marks(text: str, request: Request) -> Iterator[tuple[object, str, bool]]:
@@ -445,22 +449,7 @@ def ordinal_marks(text: str, request: Request) -> Iterator[tuple[object, str, bo
         mark = next((mark for mark in marks if text.startswith(mark, number.end)), None)
         if mark is None or number.fraction is not None:
             continue
-        reads = mark != "º" and not number.sign and text[number.start:number.end].isdigit()
-        yield number, mark, reads
-
-
-@dataclass(frozen=True)
-class Ordinal:
-    """An ordinal in figures that reads, as `1.º` or `11ª`. The mark gives the gender."""
-    name: str = "ordinal"
-    form: Form = Form.ORDINAL
-
-    def find(self, text: str, tokens: Sequence[Token], request: Request) -> Iterator[Span]:
-        for number, mark, reads in ordinal_marks(text, request):
-            if reads:
-                yield Span(number.start, number.end + len(mark), Form.ORDINAL,
-                           FrozenMap({"digits": number.integer, "marker": mark, "prefix": "", "suffix": "",
-                                      "script": number.script}), recognizer=self.name)
+        yield number, mark, not number.sign and ordinal_reads(text, number, mark, request)
 
 
 @dataclass(frozen=True)
@@ -473,8 +462,8 @@ class KeptOrdinal:
         for number, mark, reads in ordinal_marks(text, request):
             if not reads:
                 yield Span(number.start, number.end + len(mark), Form.CARDINAL,
-                           FrozenMap({"digits": number.integer, "sign": number.sign, "lead": "", "prefix": "",
-                                      "suffix": "", "script": number.script}), recognizer=self.name, keep=True)
+                           FrozenMap({"digits": number.integer, "sign": number.sign, "lead": "",
+                                      "script": number.script}), recognizer=self.name, keep=True)
 
 
 def speak_ordinal(span: Span, context: SpanContext) -> str:
@@ -494,7 +483,7 @@ class KeptDate:
             written = text[span.start:span.end]
             yield Span(span.start, span.end, Form.CARDINAL,
                        FrozenMap({"digits": re.sub("[^0-9]", "", fold_digits(written)), "sign": "", "lead": "",
-                                  "prefix": "", "suffix": "", "script": digit_script(written)}),
+                                  "script": digit_script(written)}),
                        recognizer=self.name, keep=True)
 
 
@@ -502,7 +491,8 @@ LANGUAGE = LanguageSpec(
     code="gl",
     varieties=VARIETIES,
     data=DATA,
-    recognizers=(SHARED["lexicon"], KEPT_SPACE_GROUPS, KeptDate(), Ordinal(), KeptOrdinal(), Money(scale_before_symbol=True),
+    recognizers=(SHARED["lexicon"], KEPT_SPACE_GROUPS, KeptDate(),
+                 OrdinalMark(accept=ordinal_reads), KeptOrdinal(), Money(scale_before_symbol=True),
                  SHARED["kept_money"], SHARED["percent"], SHARED["measure"], KeptMeasure(), SHARED["fraction"],
                  SHARED["abbreviation"], SHARED["decimal"], KeptGrouped(), SHARED["cardinal"],
                  SHARED["emoji"], SHARED["symbol"]),

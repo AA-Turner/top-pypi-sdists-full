@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Any, AsyncIterator
 
 import pytest
@@ -12,8 +13,9 @@ pytest.importorskip("fastapi")
 from lovia import Agent, RunContext, Subagents, tool  # noqa: E402
 from lovia.plugins.subagents import SubagentReport  # noqa: E402
 from lovia.transcript import InputEntry, ModelDelta, TranscriptEntry  # noqa: E402
-from lovia.web import create_app, subagent_deliver, wire_subagents  # noqa: E402
+from lovia.web import create_app  # noqa: E402
 from lovia.web.store import ChatStore  # noqa: E402
+from lovia.web.subagents import subagent_deliver, wire_subagents  # noqa: E402
 
 from ..scripted_provider import ScriptedProvider, call, text  # noqa: E402
 
@@ -73,7 +75,8 @@ async def test_a_chats_later_run_numbers_its_tasks_on() -> None:
 
 
 class GatedProvider:
-    """Blocks every model call until ``gate`` is set, then delegates."""
+    """Blocks every model call until ``gate`` is set, then delegates;
+    ``called`` is set once a call has begun."""
 
     name = "gated"
     model = None
@@ -82,10 +85,12 @@ class GatedProvider:
     def __init__(self, inner: ScriptedProvider, gate: asyncio.Event) -> None:
         self.inner = inner
         self.gate = gate
+        self.called = asyncio.Event()
 
     async def stream(
         self, entries: list[TranscriptEntry], **kwargs: Any
     ) -> AsyncIterator[ModelDelta]:
+        self.called.set()
         await self.gate.wait()
         async for delta in self.inner.stream(entries, **kwargs):
             yield delta
@@ -121,6 +126,16 @@ async def _none(value: Any) -> bool:
     return value is None
 
 
+async def _card_tasks(app: Any, session_id: str) -> list[str]:
+    """The ``task`` of each tool card a reopened chat draws, in order."""
+    import httpx
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as ac:
+        detail = (await ac.get(f"/api/sessions/{session_id}")).json()
+    return [m["task"] for m in detail["entries"] if m["role"] == "tool" and m["task"]]
+
+
 async def _task_of(deps: Any, parent: str, *, live: bool = False) -> Any:
     """``parent``'s one task session once registered (and with ``live``, its
     run started): a detached spawn registers it in the background, possibly
@@ -135,6 +150,209 @@ async def _task_of(deps: Any, parent: str, *, live: bool = False) -> Any:
     await _poll(ready)
     (task,) = await deps.store.list_children(parent)
     return task
+
+
+async def _shut_down_mid_task(
+    deps: Any,
+    agent: Any,
+    sid: str,
+    *,
+    parent_idle: bool,
+    started: asyncio.Event | None = None,
+) -> Any:
+    """Run ``agent`` in chat ``sid`` and shut the server down while its task
+    runs (and, with ``parent_idle``, its own run is over; with ``started``,
+    once that is set); the task's chat."""
+    await deps.store.upsert(sid, agent="bot", title="chat")
+    await deps.supervisor.start(
+        session_id=sid,
+        agent=agent,
+        input="go",
+        is_new=False,
+        title_message=None,
+        autostart=True,
+        source="user",
+    )
+    task = await _task_of(deps, sid, live=True)
+    if parent_idle:
+        await _poll(lambda: _none(deps.supervisor.get(sid)))
+    if started is not None:
+        await asyncio.wait_for(started.wait(), 5.0)
+    await deps.supervisor.shutdown(grace=1.0)
+    return task
+
+
+async def _reports(deps: Any, sid: str) -> list[str]:
+    return [
+        str(e.content)
+        for e in await deps.session.load(sid)
+        if isinstance(e, InputEntry) and e.origin == "subagent"
+    ]
+
+
+async def _runs(deps: Any, sid: str) -> list[tuple[str, str]]:
+    return [(r.source, r.status) for r in await deps.store.list_runs(session_id=sid)]
+
+
+def _never_answers() -> Agent[Any]:
+    return Agent(
+        name="researcher",
+        model=GatedProvider(ScriptedProvider([text("a")]), asyncio.Event()),
+    )
+
+
+async def test_a_shutdown_keeps_a_running_tasks_report_and_starts_nothing() -> None:
+    """The parent is idle, its task still runs: the shutdown's cut is told as
+    one (not as an error of the task's), kept in the parent's chat for after
+    the restart, and wakes nothing now."""
+    from lovia.web.errors import WebError
+
+    provider = ScriptedProvider(
+        [call("spawn_subagent", {"prompt": "first"}), text("bye"), text("noted")]
+    )
+    child = _never_answers()
+    agent = Agent(name="bot", model=provider, plugins=[Subagents(child)])
+    deps = _app(agent).state.deps
+    # Once the task has begun its turn: a shutdown before that leaves it
+    # nothing to go on from, and its report says so instead.
+    task = await _shut_down_mid_task(
+        deps, agent, "s1", parent_idle=True, started=child.model.called
+    )
+
+    # Written by the time shutdown returns: the store closes right after.
+    (report,) = await _reports(deps, "s1")
+    head, why, kept = report.split("\n")
+    assert head.startswith("[subagent t1: failed] agent=researcher ")
+    assert why == (
+        "RuntimeError: stopped by a server shutdown, not by an error of its own"
+    )
+    assert "send_to_subagent continues it" in kept
+    assert await _runs(deps, "s1") == [("user", "completed")]
+    assert len(provider.calls) == 2  # no run read the report
+    assert list(deps.supervisor) == []
+    # The task's work is in its chat, with no checkpoint left to resume.
+    assert any(
+        isinstance(e, InputEntry) and "first" in str(e.content)
+        for e in await deps.session.load(task.id)
+    )
+    assert await deps.store.get_active_run_id(task.id) is None
+
+    with pytest.raises(WebError) as refused:
+        await deps.supervisor.start(
+            session_id="s1",
+            agent=agent,
+            input="more",
+            is_new=False,
+            title_message=None,
+            autostart=True,
+            source="user",
+        )
+    assert refused.value.code == "shutting_down"
+
+
+async def test_a_start_that_shutdown_overtakes_is_rolled_back() -> None:
+    """Shutdown begins while a start writes its checkpoint pointer: the
+    controller has no task yet for shutdown to stop, so the start gives up."""
+    from lovia.web.errors import WebError
+
+    provider = ScriptedProvider([text("hi")])
+    agent = Agent(name="bot", model=provider)
+    deps = _app(agent).state.deps
+    await deps.store.upsert("s3", agent="bot", title="chat")
+    point, writing, release = (
+        deps.store.set_active_run_id,
+        asyncio.Event(),
+        asyncio.Event(),
+    )
+
+    async def gated(*a: Any, **kw: Any) -> Any:
+        writing.set()
+        await release.wait()
+        return await point(*a, **kw)
+
+    deps.store.set_active_run_id = gated  # type: ignore[method-assign]
+    starting = asyncio.create_task(
+        deps.supervisor.start(
+            session_id="s3",
+            agent=agent,
+            input="go",
+            is_new=False,
+            title_message=None,
+            autostart=True,
+            source="user",
+        )
+    )
+    await writing.wait()
+    await deps.supervisor.shutdown(grace=0.2)
+    release.set()
+    with pytest.raises(WebError) as refused:
+        await starting
+    assert refused.value.code == "shutting_down"
+    assert deps.supervisor.get("s3") is None
+    assert await deps.store.get_active_run_id("s3") is None
+    await asyncio.sleep(0.05)
+    assert provider.calls == [] and await _runs(deps, "s3") == []
+
+
+async def test_a_shutdown_ends_a_deliverys_wait_for_a_run_slot() -> None:
+    """A report backing off at the run cap would sleep past the shutdown's
+    grace: the shutdown wakes it, and it is kept in the chat."""
+    from lovia.web.errors import WebError
+    from lovia.web.notify import notify_chat
+
+    agent = Agent(name="bot", model=ScriptedProvider([]))
+    deps = _app(agent).state.deps
+    await deps.store.upsert("s5", agent="bot", title="chat")
+    refusals = 0
+
+    async def full(**kw: Any) -> Any:
+        nonlocal refusals
+        refusals += 1
+        raise WebError(429, "too_many_runs", "too many concurrent runs")
+
+    deps.supervisor.start = full  # type: ignore[method-assign]
+    delivery = asyncio.create_task(
+        notify_chat(deps, "s5", "news", origin="subagent", source="subagent-report:t1")
+    )
+
+    async def refused() -> bool:
+        return refusals == 1
+
+    await _poll(refused)  # into its 2 s backoff
+    await deps.supervisor.shutdown(grace=0.2)
+    assert await asyncio.wait_for(delivery, timeout=1.0)
+    assert refusals == 1
+    assert await _reports(deps, "s5") == ["news"]
+
+
+class _SecondCallHangs(ScriptedProvider):
+    """Answers its first call, then blocks until cancelled."""
+
+    async def stream(self, entries: Any, **kw: Any) -> Any:
+        if self.calls:
+            await asyncio.Event().wait()
+        async for delta in super().stream(entries, **kw):
+            yield delta
+
+
+async def test_a_shutdown_does_not_resume_the_parent_it_cut_off() -> None:
+    """Parent and task are both cut: the task's report neither continues the
+    parent's run mid-shutdown nor goes into the mailbox the cut run drops."""
+    provider = _SecondCallHangs([call("spawn_subagent", {"prompt": "first"})])
+    agent = Agent(name="bot", model=provider, plugins=[Subagents(_never_answers())])
+    deps = _app(agent).state.deps
+    await _shut_down_mid_task(deps, agent, "s2", parent_idle=False)
+
+    assert await _runs(deps, "s2") == [("user", "interrupted")]
+    assert list(deps.supervisor) == []
+    assert await deps.store.get_active_run_id("s2") is not None  # still resumable
+    # The report waits with the cut run, which reads it once resumed: in the
+    # chat it would sit above the spawn call still in the run's checkpoint.
+    assert await _reports(deps, "s2") == []
+    (record,) = await deps.store.list_runs(session_id="s2")
+    (report,) = record.waiting_for["queued"]
+    assert "stopped by a server shutdown" in report["content"]
+    assert report["origin"] == "subagent"
 
 
 def test_create_app_auto_wires_and_manual_wire_is_idempotent() -> None:
@@ -158,7 +376,7 @@ def test_create_app_auto_wires_and_manual_wire_is_idempotent() -> None:
 
 def test_wire_subagents_for_embedding_apps() -> None:
     # An app mounting build_api_router wires through the RouterDeps it built.
-    from lovia.web import RouterDeps
+    from lovia.web.api import RouterDeps
 
     plugin = Subagents()
     deps = RouterDeps(
@@ -322,9 +540,6 @@ async def test_wired_plugin_delivers_end_to_end(caplog) -> None:
 async def test_a_follow_up_continues_the_task_in_its_own_chat() -> None:
     """Report → the parent asks more → the child goes on in its task chat,
     with all it had there → a second report."""
-    import re
-    from pathlib import Path
-
     from lovia.transcript import ToolResultEntry
 
     child_provider = ScriptedProvider([text("Paris."), text("About 2.1 million.")])
@@ -340,7 +555,8 @@ async def test_a_follow_up_continues_the_task_in_its_own_chat() -> None:
         ]
     )
     agent = Agent(name="bot", model=provider, plugins=[Subagents(child)])
-    deps = _app(agent).state.deps
+    app = _app(agent)
+    deps = app.state.deps
     await deps.store.upsert("s9", agent="bot", title="chat")
 
     async def say(message: str) -> None:
@@ -381,15 +597,13 @@ async def test_a_follow_up_continues_the_task_in_its_own_chat() -> None:
     ][-1]
     assert "[subagent t1: done]" in str(last) and "2.1 million" in str(last)
     # The chat leads from the follow-up's card to the task, as from a spawn's.
-    js = (Path(__file__).parents[2] / "lovia/web/static/js/render/tools.js").read_text()
-    literal = re.search(r"const CONTINUED_TASK = /(.+)/;", js).group(1)  # type: ignore[union-attr]
+    assert await _card_tasks(app, "s9") == [task.origin_ref, task.origin_ref]
     (sent,) = [
         e.output
         for e in await deps.session.load("s9")
         if isinstance(e, ToolResultEntry) and "continues with your message" in e.output
     ]
-    found = re.match(literal, sent)
-    assert found is not None and found.group(1) == task.origin_ref
+    assert task.origin_ref not in sent  # the model reads no spawn id
 
 
 @pytest.mark.parametrize(
@@ -397,7 +611,7 @@ async def test_a_follow_up_continues_the_task_in_its_own_chat() -> None:
     [
         ("run_active", None, True, "unfinished work"),  # a run got there first
         ("too_many_runs", None, True, "limit"),
-        (None, "r-cut", True, "unfinished work"),  # a cut-off run is not replaced
+        ("run_waiting", None, True, "unfinished work"),  # suspended on a card
         # A pointer a crash left after its checkpoint went holds nothing back.
         ("too_many_runs", "r-stale", True, "limit"),
         # Its task never got in (a guardrail): nothing to go on from.
@@ -448,16 +662,8 @@ async def test_a_refused_follow_up_leaves_the_task_chat_as_it_was(
             "t", [InputEntry(role="user", content="dig", origin="agent")]
         )
 
-    async def load(run_id: str) -> Any:
-        from types import SimpleNamespace
-
-        # Only r-cut is a resumable checkpoint; r-stale's went (or finished).
-        return SimpleNamespace(status="interrupted") if run_id == "r-cut" else None
-
-    monkeypatch.setattr(deps.store.checkpointer, "load", load)
-
     async def busy(**_kw: Any) -> Any:
-        assert code is not None, "a cut-off task chat starts nothing"
+        assert code is not None, "a chat that kept nothing starts nothing"
         raise WebError(409, code, "refused")
 
     monkeypatch.setattr(deps.supervisor, "start", busy)
@@ -911,12 +1117,8 @@ def test_the_chat_recognises_what_the_core_renders() -> None:
 async def test_each_spawns_card_leads_to_its_own_task() -> None:
     """Two turns of one run spawn under the same provider call id, both as
     ``t1``/``t2`` of that run — and a later run starts at ``t1`` again: the
-    text a card holds (as static/js/render/tools.js reads it) still names one task."""
-    import re
-    from pathlib import Path
-
-    from lovia.transcript import ToolResultEntry
-
+    ``task`` a reopened chat's card gets (static/js/render/tools.js) still
+    names one task."""
     never = asyncio.Event()  # no report comes to start runs of its own
     child = Agent(
         name="re (search)er", model=GatedProvider(ScriptedProvider([]), never)
@@ -947,15 +1149,8 @@ async def test_each_spawns_card_leads_to_its_own_task() -> None:
         )
         await _poll(lambda: _none(deps.supervisor.get("s7")))
 
-    js = (Path(__file__).parents[2] / "lovia/web/static/js/render/tools.js").read_text()
-    literal = re.search(r"const STARTED_TASK = /(.+)/;", js).group(1)  # type: ignore[union-attr]
-
     async def cards() -> list[str]:
-        return [
-            m.group(1)
-            for e in await deps.session.load("s7")
-            if isinstance(e, ToolResultEntry) and (m := re.match(literal, e.output))
-        ]
+        return await _card_tasks(app, "s7")
 
     async def spawned(n: int) -> bool:
         return len(await cards()) == n and (
@@ -1031,6 +1226,7 @@ async def test_a_tasks_step_and_summary() -> None:
         step = runs[task]["step"]
         # What a line is made of, short: never what the call writes.
         assert step == {"name": "dig", "args": {"path": "x" * 300}}
+        assert row["last_run_ended_at"] is None  # not over yet
 
         live = (await c.get(f"/api/sessions/{task}/summary")).json()
         assert live["prompt"] == "dig in"
@@ -1045,6 +1241,9 @@ async def test_a_tasks_step_and_summary() -> None:
             return rows[0]["last_run_seconds"] is not None
 
         await _poll(over)
+        (row,) = (await c.get("/api/sessions", params={"parent": "s8"})).json()
+        # When it ended, on the server's clock: what Clear finished compares.
+        assert row["last_run_ended_at"] == pytest.approx(time.time(), abs=60)
         done = (await c.get(f"/api/sessions/{task}/summary")).json()
         assert done == {
             "prompt": "dig in",
@@ -1072,7 +1271,11 @@ def test_a_summary_reports_only_a_run_that_completed() -> None:
 
     assert summary("completed")["report"] == "I'll check the file"
     assert summary("cancelled")["report"] is None  # its last words, not a report
-    assert (summary("failed")["report"], summary("failed")["error"]) == (None, "boom")
+    # A record with no code (from before codes were kept) reads "internal".
+    assert (summary("failed")["report"], summary("failed")["error"]) == (
+        None,
+        {"message": "boom", "code": "internal"},
+    )
     assert summary("completed", live=True)["report"] is None
     # A run suspended on a card has a finish time, and resumes.
     assert LatestRun("waiting", 1.0, 5.0, None).seconds is None
@@ -1194,6 +1397,152 @@ async def test_failed_child_delivers_failure_report() -> None:
         if isinstance(e, InputEntry) and isinstance(e.content, str)
     ]
     assert any("[subagent t1: failed]" in t for t in texts)
+
+
+async def test_a_settings_save_keeps_the_running_children_the_parents(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    """A save rebuilds the agents: the new assistant's Subagents still lists,
+    steers and counts a child the old one started, and its end clears it."""
+    from lovia.web.config import (
+        AssistantConfig,
+        ConfigRuntime,
+        LoadedConfig,
+        ModelProfile,
+        WebConfig,
+        storage,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    gate = asyncio.Event()
+    scripts = iter(
+        [
+            [call("spawn_subagent", {"prompt": "dig"}), text("started")],
+            [
+                call("send_to_subagent", {"id": "t1", "message": "be brief"}),
+                text("ok"),
+                text("noted"),  # the report's run
+            ],
+        ]
+    )
+    built: list[Agent[Any]] = []
+
+    def build(config: WebConfig) -> tuple[dict[str, Agent[Any]], None]:
+        child = Agent(
+            name="researcher",
+            model=GatedProvider(ScriptedProvider([text("found")]), gate),
+        )
+        model = ScriptedProvider(next(scripts))
+        built.append(Agent(name="lovia", model=model, plugins=[Subagents(child)]))
+        return {"lovia": built[-1]}, None
+
+    config = WebConfig(
+        assistant=AssistantConfig(memory=False, subagents=False),
+        models=[ModelProfile(id="chat", model="openai:m", api_key="sk-test-1234")],
+    )
+    path = storage.config_path(tmp_path / "home")
+    loaded = LoadedConfig(config, path, storage.display_path(path), exists=False)
+    runtime = ConfigRuntime(loaded=loaded, store=ChatStore.in_memory())
+    monkeypatch.setattr(runtime, "build", build)
+    deps = create_app(
+        {}, store=runtime.store, config_runtime=runtime, titles=False
+    ).state.deps
+    await runtime.apply(config, persist=False)
+    await deps.store.upsert("s1", agent="lovia", title="chat")
+
+    async def run(message: str) -> None:
+        await deps.supervisor.start(
+            session_id="s1",
+            agent=deps.agents["lovia"],
+            input=message,
+            is_new=False,
+            title_message=None,
+            autostart=True,
+            source="user",
+        )
+        await _poll(lambda: _none(deps.supervisor.get("s1")))
+
+    await run("go")
+    await _task_of(deps, "s1", live=True)
+    await runtime.apply(config, persist=False)  # a Settings save
+    old, new = ([p for p in a.plugins if isinstance(p, Subagents)][0] for a in built)
+    assert new is not old and new._running is old._running
+    assert list(new._running["s1"]) == ["t1"]
+
+    await run("status?")
+    provider = built[1].model
+    assert isinstance(provider, ScriptedProvider)
+    assert any(
+        "Background subagents running: t1 researcher" in str(e.content)
+        for e in provider.calls[0]
+    )
+    (rec,) = new._running["s1"].values()
+    assert [item.content for item in rec.mailbox.pending()] == ["be brief"]
+
+    gate.set()
+
+    async def reported() -> bool:
+        run = await deps.store.latest_run_for("subagent-report:t1")
+        return run is not None and run.status == "completed"
+
+    await _poll(reported)
+    assert new._running == {} and not new._detached
+
+
+async def test_a_follow_up_after_a_rebuild_runs_on_the_new_child() -> None:
+    """A run that saw t1 running across a rebuild continues it once it ends:
+    on the child the current configuration has, not the one it was spawned
+    on (old tools, a provider retired with the old agents)."""
+    from lovia import InMemorySession, Runner
+    from lovia.messages import Usage
+    from lovia.plugins.subagents import ChildSpec
+    from lovia.runtime.result import RunResult
+    from lovia.web.subagents import _carry_over
+
+    gate = asyncio.Event()
+    specs: list[ChildSpec] = []
+
+    async def run_child(spec: ChildSpec) -> RunResult:
+        specs.append(spec)
+        if len(specs) == 1:
+            await gate.wait()
+        return RunResult(output="r", entries=[], usage=Usage(), turns=1)
+
+    async def deliver(report: SubagentReport) -> None:
+        pass
+
+    @tool
+    async def release(ctx: RunContext[Any]) -> str:
+        """Let the first leg finish."""
+        gate.set()
+        return "released"
+
+    def parent(child: Agent[Any], *steps: Any) -> Agent[Any]:
+        plugin = Subagents(child, run_child=run_child, deliver=deliver)
+        model = ScriptedProvider([*steps, text("ok")])
+        return Agent(name="bot", model=model, tools=[release], plugins=[plugin])
+
+    old_child = Agent(name="researcher", model=ScriptedProvider([]))
+    new_child = Agent(name="researcher", model=ScriptedProvider([]))
+    old = parent(old_child, call("spawn_subagent", {"prompt": "dig"}))
+    new = parent(
+        new_child,
+        call("release", {}),
+        call("wait_subagents", {"ids": ["t1"]}),
+        call("send_to_subagent", {"id": "t1", "message": "more"}),
+    )
+    session = InMemorySession()
+    await Runner.run(old, "go", session=session, session_id="s1")
+    _carry_over({"bot": old}, {"bot": new})
+    await Runner.run(new, "again", session=session, session_id="s1")
+
+    async def followed() -> bool:
+        return len(specs) == 2
+
+    await _poll(followed)
+    first, follow = specs
+    assert first.agent.model is old_child.model
+    assert follow.continues and follow.agent.model is new_child.model
 
 
 class _FailingCall:

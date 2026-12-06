@@ -18,10 +18,10 @@ import asyncio
 import base64
 import json
 import re
-import shutil
 from typing import Any
 
 from agntspace.infra.process_flags import no_window_kwargs
+from agntspace.integrations.gh_cli import find_gh
 
 CREDENTIAL_SERVICE = "github"
 _API = "https://api.github.com/"
@@ -124,7 +124,7 @@ class GitHubClient:
             return "test"
         if self._token():
             return "token"
-        return "gh" if shutil.which("gh") else "none"
+        return "gh" if find_gh() else "none"
 
     async def request(
         self, method: str, endpoint: str, body: dict[str, Any] | None = None, *, allow_404: bool = False,
@@ -152,7 +152,7 @@ class GitHubClient:
                 except ValueError:
                     data = {"message": resp.text[:300]}
             return self._check(resp.status_code, data, endpoint, allow_404, rights)
-        gh = shutil.which("gh")
+        gh = find_gh()
         if gh is None:
             raise GitHubError("github_not_connected", "No GitHub token is saved and the GitHub CLI is not installed")
         argv = [gh, "api", "-X", method, endpoint, "-H", "Accept: application/vnd.github+json"]

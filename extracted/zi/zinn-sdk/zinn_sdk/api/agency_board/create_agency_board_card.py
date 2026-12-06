@@ -86,7 +86,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: AgencyBoardCardCreate,
 ) -> Response[AgencyBoardCard | Error]:
-    """Add a payment method.
+    """Add a card to a board.
 
      `visibility` defaults to `internal`. A card is shown to the client only when it is `client` **and
     its column is too** — the accident is a card the client did not see rather than one they did.
@@ -122,7 +122,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: AgencyBoardCardCreate,
 ) -> AgencyBoardCard | Error | None:
-    """Add a payment method.
+    """Add a card to a board.
 
      `visibility` defaults to `internal`. A card is shown to the client only when it is `client` **and
     its column is too** — the accident is a card the client did not see rather than one they did.
@@ -153,7 +153,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: AgencyBoardCardCreate,
 ) -> Response[AgencyBoardCard | Error]:
-    """Add a payment method.
+    """Add a card to a board.
 
      `visibility` defaults to `internal`. A card is shown to the client only when it is `client` **and
     its column is too** — the accident is a card the client did not see rather than one they did.
@@ -187,7 +187,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: AgencyBoardCardCreate,
 ) -> AgencyBoardCard | Error | None:
-    """Add a payment method.
+    """Add a card to a board.
 
      `visibility` defaults to `internal`. A card is shown to the client only when it is `client` **and
     its column is too** — the accident is a card the client did not see rather than one they did.

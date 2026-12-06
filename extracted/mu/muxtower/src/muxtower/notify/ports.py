@@ -1,4 +1,4 @@
-from typing import Protocol
+from typing import Literal, Protocol
 
 from muxtower.notify.models import Subscribe, Subscription
 
@@ -16,14 +16,20 @@ class SubscriptionRepository(Protocol):
     def delete(self, sub_id: str) -> bool: ...
 
 
+SendResult = Literal["sent", "gone", "refused"]
+
+
 class PushSender(Protocol):
-    def send(self, sub: StoredSubscription, payload: str) -> bool:
-        """False when the push service says the subscription is gone."""
+    def send(self, sub: StoredSubscription, payload: str) -> SendResult:
+        """Report push-service acceptance, an expired subscription, or a failed attempt."""
         ...
+
+
+NotificationHistory = dict[str, dict[str, float]]
 
 
 class ShownStore(Protocol):
     """Where the notifications out there are kept over a restart (`PushService`)."""
 
-    def load(self) -> tuple[dict[str, float], dict[str, dict[str, float]]]: ...
-    def save(self, notified: dict[str, float], shown: dict[str, dict[str, float]]) -> None: ...
+    def load(self) -> tuple[NotificationHistory, NotificationHistory]: ...
+    def save(self, shown: NotificationHistory, retry: NotificationHistory) -> None: ...

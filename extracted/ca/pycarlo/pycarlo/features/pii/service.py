@@ -53,4 +53,4 @@ class PiiService:
                 for f in pii_filters
                 if f.enabled
             ],
-        ).to_dict()  # type: ignore
+        ).to_dict()

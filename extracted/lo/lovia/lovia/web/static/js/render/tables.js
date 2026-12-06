@@ -12,14 +12,15 @@
 
 import { registerRenderer } from './components.js';
 import { csvBlob, figure, save, staticFigure } from './figure.js';
+import { copyToClipboard } from '../ui/copy.js';
 import { icon } from '../ui/icons.js';
 import { toast } from '../ui/toast.js';
 import { escapeHtml } from '../core/util.js';
 
 // About a screenful inside a chat card; no nested scroll area.
-export const PAGE_SIZE = 20;
+const PAGE_SIZE = 20;
 // Small tables read at a glance; the filter box is clutter below this.
-export const FILTER_MIN_ROWS = 10;
+const FILTER_MIN_ROWS = 10;
 
 /** @typedef {string | number | boolean | null} Cell */
 /** @typedef {{ title: string, columns: string[], rows: unknown[][] }} Table */
@@ -155,7 +156,7 @@ const LABELS = {
   },
 };
 
-/** @type {import('./components.js').Render} */
+/** @type {LoviaRenderer['render']} */
 function renderTable(el, props, ctx) {
   const { title, columns, rows } = normalizeTable(props); // throws → the failure notice
   const L = LABELS[ctx.lang] || LABELS.en;
@@ -176,8 +177,6 @@ function renderTable(el, props, ctx) {
   let view = rows;
 
   const copy = tool(L.copy, '', async () => {
-    // Loaded on use: ui.js reads `window` at import, which the node tests lack.
-    const { copyToClipboard } = await import('../ui/ui.js');
     await copyToClipboard(toTsv([columns, ...view]));
     toast(L.copied);
   });
@@ -316,7 +315,7 @@ function renderTable(el, props, ctx) {
 /**
  * Every row, as a plain table: an export is an archive, so nothing is paged
  * away.
- * @type {import('./components.js').Snapshot}
+ * @type {NonNullable<LoviaRenderer['snapshot']>}
  */
 export function tableSnapshot(props) {
   const { title, columns, rows } = normalizeTable(props);

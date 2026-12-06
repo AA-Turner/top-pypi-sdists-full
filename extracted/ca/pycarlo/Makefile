@@ -1,4 +1,4 @@
-.PHONY: default clean install install-dev pip-install generate generate-local retrieve-schema transform-schema format-schema update-test-schema customize-schema env-check-venv test sanity-check
+.PHONY: default clean install install-dev pip-install generate generate-local retrieve-schema transform-schema format-schema update-test-schema customize-schema env-check-venv test sanity-check install-smoke
 .SILENT: generate generate-local # Prevent echoing of any tokens
 
 PACKAGE_NAME=pycarlo
@@ -107,6 +107,15 @@ generate-local: env-check-venv transform-schema format-schema update-test-schema
 
 # Requires .env or profile credentials setup before usage.
 generate: env-check-venv retrieve-schema generate-local
+
+# Installs pycarlo next to marshmallow 4 (pinned by Airflow 3.3+ constraints) in the current
+# environment and smoke-tests it. Meant for a clean environment without the dev
+# requirements, e.g. the install-check-marshmallow-4 CI job.
+install-smoke:
+	@echo "\nInstalling pycarlo with marshmallow 4..."; \
+	set -e; \
+	pip install . "marshmallow==4.3.0"; \
+	python -I utils/install_smoke.py
 
 test: env-check-venv
 	@echo "\nRunning tests..."; \

@@ -42,6 +42,7 @@ from trilogy.core.models.keyspace import Keyspace
 from trilogy.core.processing.condition_utility import (
     decompose_condition,
     gather_non_null_proofs,
+    padding_disjuncts,
 )
 from trilogy.core.processing.discovery_utility import (
     _output_is_rootless,
@@ -1676,8 +1677,9 @@ def _grouping_barrier_host(
     row_inputs: set[str],
     group_graph: nx.DiGraph,
     buckets: dict[str, GroupBucket],
-) -> str | None:
-    """The last group at which the atom's inputs still exist as raw columns.
+    row_windows: frozenset[str] = frozenset(),
+) -> tuple[str, ...]:
+    """The last groups at which the atom's inputs still exist as raw columns.
 
     A GROUP BY candidate downstream of EVERY dropped boundary host has the
     completion merge as its own input, so the coalesced axis is a real column
@@ -1695,17 +1697,101 @@ def _grouping_barrier_host(
     nothing gets dropped and the only candidate left is the GROUP BY where both
     probes reconverge as raw columns. That group is still the right host: the
     `all(...)` below is vacuously true, and the GROUP BY / grain checks carry
-    the decision on their own."""
-    for gid in candidates:
-        bucket = buckets.get(gid)
-        if bucket is None or bucket.derivation not in _EMITS_GROUP_BY:
-            continue
-        if row_inputs <= set(bucket.grain_components):
-            continue
-        ancestors = nx.ancestors(group_graph, gid)
-        if all(host in ancestors for host in dropped_hosts):
-            return gid
-    return None
+    the decision on their own.
+
+    A window over the joined rows (`row_windows`) is such a barrier too: it
+    ranks the rows the WHERE kept, so the atom is its pre-window input filter
+    (`Rowsets.window_ranks_kept_joined_rows`).
+
+    Of several barriers, each one no other feeds: a coarser aggregate rolled
+    up from a finer one's groups (`sum(t.w0) by r.v0` off `sum(t.w0)` at
+    `r.v0, t.w0`) reads them filtered, and FINAL shows the finer one too
+    (`Rollup.reaggregated_sum_is_partial`); two sibling aggregates over the
+    joined rows each filter their own input."""
+    barriers = [
+        gid
+        for gid in candidates
+        if _is_barrier(
+            gid, dropped_hosts, row_inputs, group_graph, buckets, row_windows
+        )
+    ]
+    return tuple(
+        gid for gid in barriers if not nx.ancestors(group_graph, gid) & set(barriers)
+    )
+
+
+def _is_barrier(
+    gid: str,
+    dropped_hosts: list[str],
+    row_inputs: set[str],
+    group_graph: nx.DiGraph,
+    buckets: dict[str, GroupBucket],
+    row_windows: frozenset[str],
+) -> bool:
+    ancestors = nx.ancestors(group_graph, gid)
+    if gid in row_windows:
+        return bool(dropped_hosts) and all(h in ancestors for h in dropped_hosts)
+    bucket = buckets.get(gid)
+    return (
+        bucket is not None
+        and bucket.derivation in _EMITS_GROUP_BY
+        # a WHERE aggregate's input reads every row, whatever the WHERE keeps
+        and bucket.depth_label not in NESTED_DEPTHS
+        and not row_inputs <= set(bucket.grain_components)
+        and all(host in ancestors for host in dropped_hosts)
+    )
+
+
+def _final_reads_unfiltered_aggregate(
+    barriers: tuple[str, ...], group_graph: nx.DiGraph, buckets: dict[str, GroupBucket]
+) -> bool:
+    """An aggregate besides the barrier feeds FINAL: it read the joined
+    rows the barrier never filtered, so a FINAL reapply filters its output,
+    not its input (`count(r.city)` beside a `by *` total, under a WHERE on
+    `r.v0`). A WHERE on the join key reaches it through either side."""
+    return any(
+        node not in barriers
+        and node in buckets
+        and buckets[node].derivation == Derivation.AGGREGATE
+        for node in group_graph.predecessors(FINAL_NODE_ID)
+    )
+
+
+def _siblings_keyed_by_rows(
+    barriers: tuple[str, ...],
+    shown: set[str],
+    group_graph: nx.DiGraph,
+    buckets: dict[str, GroupBucket],
+) -> bool:
+    """Every aggregate beside the barrier groups by each column the select
+    shows, so its rows are the select's and the key WHERE reaches its input
+    through either side; one grouped coarser (`max(r.v0) by t.w0` beside
+    `r.v0`) read rows FINAL never filtered."""
+    aggregates = [
+        buckets[node]
+        for node in group_graph.predecessors(FINAL_NODE_ID)
+        if node not in barriers
+        and node in buckets
+        and buckets[node].derivation == Derivation.AGGREGATE
+    ]
+    computed = {a for bucket in aggregates for a in bucket.primary_members}
+    computed |= {a for b in barriers for a in buckets[b].primary_members}
+    return all(shown - computed <= bucket.grain_components for bucket in aggregates)
+
+
+def _reaches_final_past(
+    barriers: tuple[str, ...], hosts: list[str], group_graph: nx.DiGraph
+) -> bool:
+    """Some of `hosts` no barrier feeds reaches FINAL by a path that avoids
+    them all: a host a barrier feeds reads its filtered rows."""
+    if FINAL_NODE_ID not in group_graph:
+        return False
+    rest = group_graph.subgraph(n for n in group_graph if n not in barriers)
+    return any(
+        not any(nx.has_path(group_graph, b, host) for b in barriers)
+        and nx.has_path(rest, host, FINAL_NODE_ID)
+        for host in hosts
+    )
 
 
 def _movable_row_inputs(
@@ -2158,8 +2244,18 @@ def _group_in_active_relation(
         if reads_pin
         else scope.group_relatable | scope.pin_sealed_relatable
     )
+    # nor does a sibling aggregate over those same joined rows: FINAL pairs two
+    # completed relations, padding neither side's rows
     return any(
-        other_gid != gid and other_gid not in below and (mates & other_relatable)
+        other_gid != gid
+        and other_gid not in below
+        and (mates & other_relatable)
+        and not (
+            below
+            and scope.buckets.get(other_gid) is not None
+            and scope.buckets[other_gid].derivation in _EMITS_GROUP_BY
+            and below & nx.ancestors(scope.lineage_ancestors_graph, other_gid)
+        )
         for other_gid, other_relatable in group_relatable.items()
     )
 
@@ -2259,8 +2355,13 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
         # multi-key `subset join`: the axis columns come out ungrouped
         # and the binder rejects them). Host it there instead, a
         # pre-aggregation WHERE above the completion merge.
-        barrier = _grouping_barrier_host(
-            relation_candidates, dropped_hosts, row_inputs, group_graph, buckets
+        barriers = _grouping_barrier_host(
+            relation_candidates,
+            dropped_hosts,
+            row_inputs,
+            group_graph,
+            buckets,
+            frozenset(g for g in relation_candidates if _window_over_rows(g, scope)),
         )
         # An atom spanning two boundaries (`w.wk is not null or c.ck is
         # not null`) is hostable at neither one, so every candidate can
@@ -2273,11 +2374,41 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
         # -> `CASE WHEN x IS NOT NULL THEN 1 ELSE 0`) and silently
         # under-counting. The barrier group is where both probes
         # still exist as raw columns, pre-aggregation: host there.
-        if (dropped_rowset_host or not candidates) and barrier is not None:
+        if (dropped_rowset_host or not candidates) and barriers:
+            # a boundary showing an output that reaches FINAL past the barrier
+            # (two joined rowsets beside a `by *` total over them) brings FINAL
+            # rows the barrier never filtered. FINAL reads NULL where the plan
+            # padded, so only an atom rejecting NULL reapplies there.
+            shown = {c.address for c in mandatory_list}
+            # decided past the first barrier alone, as before its siblings were
+            # hosted: reapplied at FINAL a relation key reads one side's
+            # padding (767), and elsewhere it costs FINAL a join
+            past = (
+                (
+                    _is_global(buckets[barriers[0]])
+                    and row_inputs <= scope.scoped_join_member_addresses
+                    and _siblings_keyed_by_rows(
+                        barriers[:1], shown, group_graph, buckets
+                    )
+                    or not _final_reads_unfiltered_aggregate(
+                        barriers[:1], group_graph, buckets
+                    )
+                )
+                and bool(padding_disjuncts(atom))
+                and _reaches_final_past(
+                    barriers,
+                    [
+                        h
+                        for h in dropped_hosts
+                        if h in buckets and shown & set(buckets[h].primary_members)
+                    ],
+                    group_graph,
+                )
+            )
             return [
                 ConditionPlacement(
                     atom=atom,
-                    group_ids=(barrier,),
+                    group_ids=(*barriers, FINAL_NODE_ID) if past else barriers,
                     reason=PlacementReason.UPSTREAM_MOST,
                 )
             ]

@@ -161,6 +161,27 @@ class _SafeFormat(dict):
         return "{" + key + "}"
 
 
+# A stable error code the page puts in front of the server's sentence
+# (ui/src/lib/requestFailure.ts: `${code}: ${message}`).
+_LEADING_CODE = re.compile(r"^[a-z][a-z0-9_]*: ")  # arch:deterministic — the page's own signal format
+_SERVER_SAID_MAX = 300
+
+
+def server_sentence(error_text: str) -> str:
+    """The server's own reason for refusing a request, ready to quote.
+
+    Drops the error code the page put in front, joins the lines, and cuts
+    a long answer. An empty answer says so rather than quoting nothing.
+    """
+    text = " ".join(str(error_text or "").split())
+    text = _LEADING_CODE.sub("", text, count=1)
+    if not text:
+        return "no reason was given"
+    if len(text) > _SERVER_SAID_MAX:
+        text = text[: _SERVER_SAID_MAX - 1].rstrip() + "\u2026"
+    return text
+
+
 class RemediationCatalog:
     """Loads the catalog once and answers ``explain()`` from memory.
 
@@ -345,24 +366,32 @@ class RemediationCatalog:
             if rule.rule_id == _CATCH_ALL_ID:
                 continue
             if rule.matches(reason, error_text):
-                return self._render(rule, reason, matched=True)
+                return self._render(rule, reason, error_text, matched=True)
 
         catch_all = next(
             (r for r in self._rules if r.rule_id == _CATCH_ALL_ID), None
         )
         if catch_all is None:  # pragma: no cover — _parse guarantees one
             return _CATALOG_UNAVAILABLE
-        return self._render(catch_all, reason, matched=False)
+        return self._render(catch_all, reason, error_text, matched=False)
 
-    def _render(self, rule: _Rule, reason: str, *, matched: bool) -> Remediation:
+    def _render(
+        self, rule: _Rule, reason: str, error_text: str = "", *, matched: bool
+    ) -> Remediation:
         cause = localize_text(rule.cause_key, rule.cause)
         if rule.placeholders or "{" in cause:
-            cause = cause.format_map(_SafeFormat(self._context(rule, reason)))
+            cause = cause.format_map(
+                _SafeFormat(self._context(rule, reason, error_text))
+            )
         remedies = tuple(
             Remedy(
                 kind=r.kind,
-                label=self._fill(localize_text(r.label_key, r.label), rule, reason),
-                detail=self._fill(localize_text(r.detail_key, r.detail), rule, reason),
+                label=self._fill(
+                    localize_text(r.label_key, r.label), rule, reason, error_text
+                ),
+                detail=self._fill(
+                    localize_text(r.detail_key, r.detail), rule, reason, error_text
+                ),
                 action=r.action,
             )
             for r in rule.remedies
@@ -371,12 +400,18 @@ class RemediationCatalog:
             rule_id=rule.rule_id, cause=cause, remedies=remedies, matched=matched
         )
 
-    def _fill(self, text: str, rule: _Rule, reason: str) -> str:
+    def _fill(
+        self, text: str, rule: _Rule, reason: str, error_text: str = ""
+    ) -> str:
         if not text or "{" not in text:
             return text
-        return text.format_map(_SafeFormat(self._context(rule, reason)))
+        return text.format_map(
+            _SafeFormat(self._context(rule, reason, error_text))
+        )
 
-    def _context(self, rule: _Rule, reason: str) -> dict[str, str]:
+    def _context(
+        self, rule: _Rule, reason: str, error_text: str = ""
+    ) -> dict[str, str]:
         """Extract the values a cause/label can interpolate.
 
         Derived from the reason code itself, so the numbers shown are the real
@@ -409,6 +444,11 @@ class RemediationCatalog:
             elif rule.reason_prefix == "not_connected:":
                 # bots A2 — the integration name rides in the reason code.
                 ctx["integration"] = (tail or "this").replace("_", " ")
+            elif rule.reason_prefix == "request:http:4":
+                # 2026-12-05 — a 4xx refusal: the server's own sentence IS
+                # the cause ("A project named Boat already exists"), so it
+                # is shown, not hidden in the technical detail.
+                ctx["server_said"] = server_sentence(error_text)
         return ctx
 
     def _cap_mb(self) -> int:

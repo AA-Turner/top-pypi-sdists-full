@@ -1,12 +1,9 @@
 from collections.abc import Iterable
 from typing import Any, NamedTuple, TypeVar
 
-from django.db.models.fields import (
-    Field,
-    _ErrorMessagesToOverride,
-    _FieldChoices,
-    _ValidatorCallable,
-)
+from django.core.validators import _ValidatorCallable
+from django.db.models.fields import Field, _ErrorMessagesMapping, _FieldChoices
+from django.utils.functional import _StrOrPromise
 
 # __set__ value type
 _ST = TypeVar("_ST")
@@ -24,7 +21,7 @@ def get_srid_info(srid: int, connection: Any) -> SRIDCacheEntry: ...
 class BaseSpatialField(Field[_ST, _GT]):
     def __init__(
         self,
-        verbose_name: str | bytes | None = ...,
+        verbose_name: _StrOrPromise | bytes | None = ...,
         srid: int = ...,
         spatial_index: bool = ...,
         name: str | None = ...,
@@ -42,11 +39,11 @@ class BaseSpatialField(Field[_ST, _GT]):
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
         choices: _FieldChoices | None = ...,
-        help_text: str = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> None: ...
     def deconstruct(self) -> Any: ...
     def db_type(self, connection: Any) -> Any: ...
@@ -56,9 +53,7 @@ class BaseSpatialField(Field[_ST, _GT]):
     def geodetic(self, connection: Any) -> Any: ...
     def get_placeholder(self, value: Any, compiler: Any, connection: Any) -> Any: ...
     def get_srid(self, obj: Any) -> Any: ...
-    def get_db_prep_value(
-        self, value: Any, connection: Any, *args: Any, **kwargs: Any
-    ) -> Any: ...
+    def get_db_prep_value(self, value: Any, connection: Any, *args: Any, **kwargs: Any) -> Any: ...
     def get_raster_prep_value(self, value: Any, is_candidate: Any) -> Any: ...
     def get_prep_value(self, value: Any) -> Any: ...
 
@@ -71,7 +66,7 @@ class GeometryField(BaseSpatialField[Any, Any]):
     geography: Any = ...
     def __init__(
         self,
-        verbose_name: str | bytes | None = ...,
+        verbose_name: _StrOrPromise | bytes | None = ...,
         dim: int = ...,
         geography: bool = ...,
         extent: tuple[float, float, float, float] = ...,
@@ -93,11 +88,11 @@ class GeometryField(BaseSpatialField[Any, Any]):
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
         choices: _FieldChoices | None = ...,
-        help_text: str = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> None: ...
     def deconstruct(self) -> Any: ...
     def formfield(self, **kwargs: Any) -> Any: ...

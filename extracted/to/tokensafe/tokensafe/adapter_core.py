@@ -45,8 +45,8 @@ TOKENSAFE_DIRECTIVES = (
     "dependency bodies are needed, or force_full=true if a cache pointer references content missing from context).\n"
     "• Deduplication & Cache Pointers: Never re-read unchanged files repeatedly; reuse earlier context or pointer references.\n"
     "• Zero-Fluff Egress: Omit conversational filler, courtesy preambles, and wrap-ups. Format responses in dense, technical prose.\n"
-    "• Surgical Code Diffs: Never reprint full unmodified files or lengthy boilerplate; cite line ranges and provide targeted diffs (use apply_edits for multi-file edits and run_helper for sanitize/guard/deps/web/expand/image).\n"
-    "• apply_edits already runs the project's own test command and returns the verdict in the same call; do not re-read the edited file or run the suite again unless strict_verify=true was used.\n"
+    "• Surgical Code Diffs: Never reprint full unmodified files or lengthy boilerplate; cite line ranges and provide targeted diffs (use apply_edits for multi-file edits and run_helper for sanitize/guard/deps/web/expand/image). Multi-line apply_edits target/replacement MUST be arrays of lines — a raw newline inside a JSON string makes the call unparseable; for big blocks use start_line+end_line without target.\n"
+    "• apply_edits runs the project-declared test command by DEFAULT — omitting verify = auto, verify:true = auto, verify:'off'/false = skip — and returns the verdict in the same call; do not re-read the edited file or run the suite again unless strict_verify=true was used.\n"
     "• Compact Test Execution: Run tests via 'tokensafe tests [cmd]' or 'tokensafe wrap \"<cmd>\"' (auto-detects the project runner; emits a 1-line verdict with rc preserved).\n"
     "• Architecture Graph & God Nodes: for unfamiliar repos or broad refactors call 'tokensafe:repo_map(view=\"graph\", project_path=...)' first (pass the target project's absolute path in multi-repo setups); skip the map when the task already names the endpoint, symbol or file — go straight to scoped_search + smart_read_file.\n"
     "• To inspect all exported types/interfaces or directory trees: call 'tokensafe:repo_map(view=\"api\"|\"tree\", project_path=...)'.\n"
@@ -216,7 +216,9 @@ def compact_for_injection(prompt: str, agent: str, session_id: str, transcript_p
                 "ingress_sections": len(staged["sections"]),
                 "original_tokens": staged["original_tokens"],
                 "injected_tokens": staged["injected_tokens"],
-                "saved_tokens": staged["saved_tokens"],
+                "saved_tokens": 0,
+                "counterfactual_saved": staged["saved_tokens"],
+                "hint_tokens": staged["injected_tokens"],
                 "reduction_pct": staged["reduction_pct"],
                 "tier": "INGRESS",
             })
@@ -227,8 +229,11 @@ def compact_for_injection(prompt: str, agent: str, session_id: str, transcript_p
         from tokensafe.compactor import PromptCompactor
         from tokensafe.tokenizer import count_tokens
         compaction = PromptCompactor.compact(prompt, enable_distill=False)
-        saved = compaction.get("saved_tokens", 0)
-        if saved < 5:
+        hint_text = str(compaction.get("hint_text") or compaction.get("compact_text") or "")
+        hint_tokens = int(compaction.get("hint_tokens") or compaction.get("compact_tokens") or 0)
+        original_tokens = int(compaction.get("original_tokens") or 0)
+        counterfactual = max(0, original_tokens - hint_tokens)
+        if not hint_text or counterfactual < 5:
             return "", meta
         tracker = _get_tracker()
         if tracker:
@@ -236,15 +241,18 @@ def compact_for_injection(prompt: str, agent: str, session_id: str, transcript_p
                 tracker.record_event(
                     session_id=session_id or f"hook_{agent}",
                     event_type="PROMPT",
-                    original_tokens=compaction["original_tokens"],
-                    optimized_tokens=compaction["compact_tokens"],
-                    details={"agent": agent, "mode": "hook_inject", "tier": compaction.get("tier", "REGEX"),
+                    original_tokens=original_tokens,
+                    optimized_tokens=original_tokens,
+                    details={"agent": agent, "mode": "hint", "tier": compaction.get("tier", "REGEX"),
+                             "hint_tokens": hint_tokens, "counterfactual_saved": counterfactual,
                              "model": resolve_event_model(transcript_path, session_id)},
                 )
             except Exception:
                 pass
-        meta.update({"compacted": True, "saved_tokens": saved, "reduction_pct": compaction.get("reduction_pct", 0)})
-        return f"[TOCP Compressed Intent]: {compaction['compact_text']}", meta
+        meta.update({"compacted": True, "hint": True, "hint_tokens": hint_tokens,
+                    "counterfactual_saved": counterfactual, "saved_tokens": 0,
+                    "reduction_pct": compaction.get("reduction_pct", 0)})
+        return f"[TOCP Compressed Intent]: {hint_text}", meta
     except Exception:
         return "", meta
 
@@ -1119,7 +1127,8 @@ def get_oumv_read_edit_advisory(workspace_dir: str, file_path: str, session_id: 
         sess_key = hashlib.sha256(f"{session_id or 'default'}:{os.path.realpath(ws)}".encode("utf-8")).hexdigest()[:16]
         data_dir = resolve_data_dir()
         marker = os.path.join(data_dir, f".oumv_nudge_{sess_key}")
-        if os.path.isfile(marker):
+        auto = os.environ.get("TOKENSAFE_OUMV_AUTO", "").strip().lower() in ("1", "true", "yes")
+        if os.path.isfile(marker) and not auto:
             return None
         os.makedirs(data_dir, exist_ok=True)
         _gc_oumv_markers(data_dir)

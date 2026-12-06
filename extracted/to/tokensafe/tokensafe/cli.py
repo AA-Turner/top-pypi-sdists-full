@@ -28,6 +28,9 @@ from tokensafe.compactor import PromptCompactor
 from tokensafe.tokenizer import count_tokens
 from tokensafe import oumv_policy
 from tokensafe import command_registry
+# Warm the process-wide SSL context on the main thread before any lazily
+# imported module can build one inside a worker (OpenSSL teardown race).
+from tokensafe import ssl_context as _ssl_context  # noqa: F401
 
 def summarize_unittest_output(raw: str, full_traceback: bool = False) -> str:
     """Compacts `python3 -m unittest discover` output to what a developer
@@ -126,7 +129,7 @@ def _parse_test_verdict(raw: str, returncode: int, duration_s: float) -> Tuple[O
     verdict = f"Ran {count_str} · {status_word} · {dur_s:.1f}s · rc={returncode}"
     return ran_n, dur_s, verdict
 
-def _run_wrapped_command(sub_cmd: str, emit_json: bool = False) -> int:
+def _run_wrapped_command(sub_cmd: str, emit_json: bool = False, profile: str = "") -> int:
     """Runs a shell command and prints its compacted output.
 
     Shared by `tokensafe wrap` and the installed-package path of `tokensafe
@@ -161,6 +164,33 @@ def _run_wrapped_command(sub_cmd: str, emit_json: bool = False) -> int:
     from tokensafe.stash import stash_block
 
     raw = strip_ansi(raw)
+    try:
+        from tokensafe.secret_redactor import SecretRedactor
+        _redacted = SecretRedactor.redact_text(raw)
+        raw = _redacted[0] if isinstance(_redacted, tuple) else _redacted
+    except Exception:
+        pass
+
+    # Blender profile: fold Fra:/Time: progress, keep Traceback, and flag a
+    # Python exception even when Blender exits 0 (its CLI does that often).
+    try:
+        from tokensafe.format_parsers.blender import BlenderLogReducer
+        if profile == "blender" or BlenderLogReducer.detect(sub_cmd, raw):
+            compacted_blender, was_blender = BlenderLogReducer.reduce(raw, proc.returncode)
+            if was_blender:
+                print(compacted_blender)
+                rc = proc.returncode
+                if (
+                    profile == "blender"
+                    and rc == 0
+                    and "Traceback (most recent call last)" in raw
+                    and os.environ.get("TOKENSAFE_BLENDER_STRICT_RC", "1") != "0"
+                ):
+                    rc = 1
+                return rc
+    except Exception:
+        pass
+
     compacted, was_test = TestOutputParser.compact(raw)
     if was_test:
         print(compacted)
@@ -194,11 +224,9 @@ def _run_wrapped_command(sub_cmd: str, emit_json: bool = False) -> int:
 
     lines = raw.splitlines()
     if len(lines) > 40:
-        head = lines[:15]
-        tail = lines[-15:]
-        omitted = len(lines) - 30
+        from tokensafe.output_fold import fold_lines
         _, marker = stash_block(raw, source="wrap")
-        folded = "\n".join(head + [f"... [{omitted} lines omitted by TokenSafe] ..."] + tail + [marker])
+        folded = "\n".join(fold_lines(lines) + [marker])
         print(folded)
     else:
         print(raw)
@@ -217,12 +245,11 @@ def _print_help():
 
 
 def _booster_consent_prompt() -> None:
-    """One-time Cloud Prompt Booster consent after a PAID license activation.
+    """One-time Cloud Prompt Booster disclosure after a PAID license activation.
 
-    Asks [Y/n] with an honest data-flow disclosure (default Y). Non-TTY runs
-    keep the legacy default (on) and print a disable hint instead of blocking.
-    Users who already chose (config/env) are never re-asked. Fail-open: a
-    broken TTY never blocks activation.
+    Cloud distillation is OFF by default (local-first). This never writes
+    `cloud_distill` unless an interactive user answers yes: a non-TTY run
+    must not opt anyone into egress silently.
     """
     try:
         from tokensafe.distiller import UniversalDistiller
@@ -233,25 +260,23 @@ def _booster_consent_prompt() -> None:
             return
         interactive = sys.stdin.isatty() and sys.stdout.isatty()
         if interactive:
-            print("\n  \033[1m⚡ Cloud Prompt Booster\033[0m — distills long prompts (100+ tokens) cloud-side,")
-            print("  ~5x deeper compression than the local engine (measured median 71% vs 14%).")
-            print("  \033[2mWhat leaves this machine:\033[0m the prompt text (may include code snippets or stack")
-            print("  \033[2mtraces) with secrets automatically scrubbed. Processed transiently via TokenSafe")
-            print("  \033[2mCloud (Google Gemini Flash-Lite); raw text is never stored and not used for training.\033[0m")
+            print("\n  \033[1m⚡ Cloud Prompt Booster\033[0m (optional) — sends long prompts to TokenSafe")
+            print("  Cloud (Google Gemini Flash-Lite). The local compiler already handles them for free;")
+            print("  measured gain is ~75 tokens per prompt.")
+            print("  \033[2mWhat leaves this machine when on:\033[0m the prompt text (may include code")
+            print("  \033[2msnippets or stack traces) with secrets scrubbed. Not stored, not used for training.\033[0m")
             try:
-                answer = input("  Enable Cloud Prompt Booster? [Y/n]: ").strip().lower()
+                answer = input("  Enable Cloud Prompt Booster? [y/N]: ").strip().lower()
             except (EOFError, KeyboardInterrupt):
                 answer = ""
                 print()
-            chosen = answer in ("", "y", "yes")
+            if answer in ("y", "yes"):
+                UniversalDistiller.write_config_value("cloud_distill", True)
+                print("  \033[32m✔ Cloud Prompt Booster enabled.\033[0m")
+            else:
+                print("  \033[33m○ Cloud Prompt Booster stays off — all prompt processing is local.\033[0m")
         else:
-            chosen = True  # non-interactive: keep the legacy default + hint
-        UniversalDistiller.write_config_value("cloud_distill", chosen)
-        if chosen:
-            suffix = "" if interactive else "  \033[2m(default — run \033[36mtokensafe booster off\033[0m \033[2mto disable)\033[0m"
-            print(f"  \033[32m✔ Cloud Prompt Booster enabled.\033[0m{suffix}")
-        else:
-            print("  \033[33m○ Cloud Prompt Booster off — all prompt processing stays 100% local.\033[0m")
+            print("  \033[2mCloud Prompt Booster is off by default. Enable: tokensafe booster on\033[0m")
     except Exception:
         pass
 
@@ -276,9 +301,38 @@ def _command_help(name: str) -> bool:
     return True
 
 
+def _make_stdio_tolerant() -> None:
+    """Never abort a command because a redirected Windows console is cp1252.
+
+    PEP 528 gives a real console UTF-8, but a pipe/file (`tokensafe update >
+    log`, CI, an agent shell) uses the ANSI code page. Printing the banner's
+    box glyphs then raised UnicodeEncodeError before the update started."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")
+        except Exception:
+            pass
+
+
 def main(argv: Optional[List[str]] = None):
+    _make_stdio_tolerant()
     args = sys.argv[1:] if argv is None else list(argv)
-    command = args[0] if args else "stats"
+    if not args:
+        # Bare `tokensafe` from a pip console script (no JS launcher): wire
+        # agents on a fresh install, otherwise show stats. A non-TTY shell
+        # configures detected agents instead of hanging on input().
+        from tokensafe.installer import AgentInstaller
+        if not AgentInstaller.any_agent_configured():
+            print("TokenSafe is installed but not wired into an agent yet.")
+            if sys.stdin.isatty():
+                AgentInstaller.run_interactive()
+            else:
+                res = AgentInstaller.install_all(force=False)
+                print(f"  Configured {len(res.get('agents', {}))} detected agent(s) non-interactively.")
+            return
+        command = "stats"
+    else:
+        command = args[0]
 
     if command in ("--help", "-h", "help"):
         if len(args) > 1 and _command_help(args[1]):
@@ -301,9 +355,16 @@ def main(argv: Optional[List[str]] = None):
         from tokensafe.version_checker import CURRENT_VERSION, VersionChecker
         print(f"TokenSafe v{CURRENT_VERSION}")
         if "--check" in args or "-c" in args:
-            banner = VersionChecker.get_banner()
+            # A manual check may wait: the hot-path 1.5 s budget turned every
+            # slow link into a false "up to date" (a client on a VPN was told
+            # 5.9.6 was current while the API advertised 5.9.11).
+            info = VersionChecker.check_version(force_fetch=True, timeout=10.0)
+            banner = VersionChecker.get_banner(cache_only=True) if info.get("update_available") else None
             if banner:
                 print(banner)
+            elif info.get("state") == "offline":
+                latest = info.get("latest_version") or "unknown"
+                print(f"\033[33m⚠ Could not reach api.tokensafe.dev — update status unconfirmed (last known latest: {latest}).\033[0m")
             else:
                 print("\033[32m✔ TokenSafe is up to date.\033[0m")
             if "--notify" in args or "--prompt" in args:
@@ -370,7 +431,7 @@ def main(argv: Optional[List[str]] = None):
                 enabled, explicitly_set = UniversalDistiller.cloud_booster_enabled(tier)
                 state = "\033[32mon\033[0m" if enabled else "\033[33moff\033[0m"
                 if not explicitly_set:
-                    state += " \033[2m(active by default — choose: \033[36mtokensafe booster on|off\033[0m\033[2m)\033[0m"
+                    state += " \033[2m(off by default — enable: \033[36mtokensafe booster on\033[0m\033[2m)\033[0m"
                 print(f"  Booster:   Cloud Prompt Booster {state}")
             except Exception:
                 pass
@@ -755,6 +816,10 @@ def main(argv: Optional[List[str]] = None):
             print(f"\n\033[32m✔ Universal project rules injected into: {', '.join(res['project_rules'])}\033[0m\n")
             # Proxy default-on is asserted INSIDE install_all (_ensure_proxy_default);
             # the retired interactive prompt must never be referenced here again.
+        elif "--all-detected" in args:
+            res = AgentInstaller.install_all(force=False)
+            configured = sum(1 for item in res["agents"].values() if item["success"])
+            print(f"\n\033[32m✔ Configured {configured} detected agent(s) (--all-detected).\033[0m\n")
         elif "--project" in args:
             agents_plugin = None
             if "--agents-plugin" in args:
@@ -768,6 +833,10 @@ def main(argv: Optional[List[str]] = None):
         elif "--refresh" in args or "--sync-installed" in args:
             res = AgentInstaller.refresh_installed_agents()
             print(f"\n\033[32m✔ Synchronized {res['synced_count']} installed/configured agent environment(s).\033[0m\n")
+        elif not sys.stdin.isatty():
+            res = AgentInstaller.install_all(force=False)
+            configured = sum(1 for item in res["agents"].values() if item["success"])
+            print(f"\n\033[32m✔ No terminal: configured {configured} detected agent(s).\033[0m\n")
         else:
             AgentInstaller.run_interactive()
         if "--open-panel" in args:
@@ -807,10 +876,21 @@ def main(argv: Optional[List[str]] = None):
     elif command in ("repair", "fix-wiring"):
         from tokensafe.installer import AgentInstaller
         import json as _json
+        hygiene = {}
+        if os.name == "nt":
+            from tokensafe import install_hygiene
+            canonical = install_hygiene.canonical_bin_dir()
+            if canonical:
+                hygiene["path"] = install_hygiene.prepend_user_path(canonical)
+            if "--dedupe" in args:
+                keep = "exe" if canonical else "other"
+                hygiene["dedupe"] = install_hygiene.dedupe(keep, yes="--yes" in args)
+            hygiene["installs"] = install_hygiene.find_installs()
         res = AgentInstaller.repair_all(
             restart_mcp="--restart-mcp" in args,
             include_project="--project" in args or "--all" in args,
         )
+        res["hygiene"] = hygiene
         if "--json" in args:
             print(_json.dumps(res, indent=2))
         else:
@@ -826,6 +906,22 @@ def main(argv: Optional[List[str]] = None):
                 print(f"  \033[31m✖\033[0m {path}: {err}")
             if res.get("restarted_mcp"):
                 print(f"  \033[32m✔\033[0m stopped {res['restarted_mcp']} stale MCP server(s)")
+            path_result = hygiene.get("path") or {}
+            if path_result.get("changed"):
+                print("  \033[32m✔\033[0m PATH: the running install was moved to the front (new terminals only)")
+            installs = hygiene.get("installs") or []
+            if installs:
+                print("  \033[2mDetected launchers:\033[0m")
+                for item in installs:
+                    print(f"    {item['version'] or '?':<8} {item['channel']:<6} {item['path']}")
+            if hygiene.get("dedupe"):
+                dedupe = hygiene["dedupe"]
+                for item in dedupe.get("removed", []):
+                    where = item.get("root") or item.get("path")
+                    print(f"  \033[32m✔\033[0m removed {item['channel']} copy: {where}")
+                for item in dedupe.get("skipped", []):
+                    where = item.get("root") or item.get("path")
+                    print(f"  \033[33m–\033[0m kept (pass --yes to remove): {item['channel']} {where}")
             if res.get("failures"):
                 print("\n\033[33m⚠ Repair finished with failures — fix them and rerun `tokensafe repair`.\033[0m\n")
             else:
@@ -833,7 +929,10 @@ def main(argv: Optional[List[str]] = None):
 
     elif command in ("update", "upgrade"):
         from tokensafe.installer import AgentInstaller
-        AgentInstaller.self_update()
+        AgentInstaller.self_update(
+            yes="--yes" in args or "--force" in args,
+            restart_mcp="--no-restart-mcp" not in args,
+        )
 
     elif command in ("check-update", "check_update"):
         from tokensafe.version_checker import CURRENT_VERSION, VersionChecker
@@ -2004,6 +2103,18 @@ def main(argv: Optional[List[str]] = None):
 
         if "--fix" in args:
             print("\n\033[1m\033[36m🔧 TOKENSAFE ENVIRONMENT AUTO-FIX 🔧\033[0m\n")
+            if os.name == "nt":
+                # `doctor --fix` is explicit: collapse duplicate installs (an old
+                # npm/pip shim or a second, older .exe tree) onto the canonical
+                # .exe copy. Without this the old one kept winning new shells.
+                try:
+                    from tokensafe import install_hygiene
+                    dedupe_res = install_hygiene.dedupe("exe", yes=True)
+                    for item in dedupe_res.get("removed", []):
+                        where = item.get("root") or item.get("path")
+                        print(f"  \033[32m✔\033[0m removed duplicate {item['channel']} copy: {where}")
+                except Exception as exc:
+                    print(f"  \033[33m⚠\033[0m duplicate cleanup failed: {exc}")
             fix_res = EnvironmentAuditor.auto_fix()
             for item in fix_res.get("fixed", []):
                 print(f"  \033[32m✔\033[0m {item}")
@@ -2011,11 +2122,16 @@ def main(argv: Optional[List[str]] = None):
                 print(f"  \033[33m⚠\033[0m {item}")
             if not fix_res.get("fixed") and not fix_res.get("skipped"):
                 print("  \033[32m✔\033[0m No auto-fixable config or ghost-token issues found.")
-            # --fix also reconciles wiring and rules: the old auto_fix only
-            # cleaned configs and never rewrote a stale instruction block.
+            # --fix also reconciles global wiring and rules: the old auto_fix
+            # only cleaned configs and never rewrote a stale instruction block.
+            # Project rules stay opt-in, exactly like `repair`: writing them
+            # into whatever directory the host started in re-created the five
+            # ghost rule files on every `doctor --fix`.
             try:
                 from tokensafe.installer import AgentInstaller
-                repair_res = AgentInstaller.repair_all(include_project=True)
+                repair_res = AgentInstaller.repair_all(
+                    include_project="--project" in args or "--all" in args,
+                )
                 for key, item in repair_res["agents"].items():
                     status = "\033[32m✔\033[0m" if item["success"] else "\033[31m✖\033[0m"
                     print(f"  {status} {item['name']}: {item['message']}")
@@ -2330,7 +2446,8 @@ def main(argv: Optional[List[str]] = None):
 
         print("  To authorize this device and connect your account:")
         print(f"    1. Confirm code:  \033[1m\033[33m{user_code}\033[0m")
-        print(f"    2. In browser at: {verif_url}\n")
+        print(f"    2. In browser at: {verif_url}")
+        print("    3. Sign in and click Confirm to authorize this device.\n")
 
         # Attempt to open browser automatically
         try:
@@ -2527,12 +2644,43 @@ def main(argv: Optional[List[str]] = None):
         from tokensafe.telemetry_sync import TelemetrySync
         print("\n\033[1m\033[36m⚡ SYNCHRONIZING TOKEN METRICS WITH DASHBOARD ⚡\033[0m\n")
         force_sync = "--force" in args or "-f" in args
+        timeout = 30.0
+        batch_size = 100
+        if "--timeout" in args:
+            idx = args.index("--timeout")
+            if idx + 1 < len(args):
+                try:
+                    timeout = float(args[idx + 1])
+                except ValueError:
+                    pass
+        if "--batch-size" in args:
+            idx = args.index("--batch-size")
+            if idx + 1 < len(args):
+                try:
+                    batch_size = int(args[idx + 1])
+                except ValueError:
+                    pass
         status_before = TelemetrySync.get_sync_status()
         print(f"  Local recorded events: {status_before['total_local_events']:,}")
         print(f"  Pending sync:          {status_before['pending_events']:,}\n")
-        res = TelemetrySync.sync(force=force_sync, verbose=True)
+        # A single stalled request used to end the run with a backlog already
+        # partially sent (a client needed a dozen manual retries). Every batch
+        # commits its cursor, so resume from it: retries make real progress
+        # instead of re-sending the queue or giving up.
+        res = TelemetrySync.sync(force=force_sync, timeout=timeout, batch_size=batch_size, verbose=True)
+        for _attempt in range(5):
+            if res.get("success"):
+                break
+            error = str(res.get("error") or "")
+            if "Cloud API error" in error or not res.get("synced_events"):
+                break  # auth/quota/HTTP failures do not heal on retry
+            print(f"  \033[33m⚠ {error}\033[0m")
+            print("  \033[36m↻ kept the acknowledged events, resuming from the last synced one…\033[0m")
+            res = TelemetrySync.sync(force=False, timeout=timeout, batch_size=batch_size, verbose=True)
         if res.get("success"):
             print(f"  \033[32m✔ {res.get('message', 'Synchronized successfully.')}\033[0m")
+            if "records_saved" in res:
+                print(f"  New rows accepted:     {res.get('records_saved', 0):,} (duplicates: {res.get('duplicates', 0):,})")
             status_after = TelemetrySync.get_sync_status()
             print(f"  Total synced events:   {status_after['total_synced_events']:,}\n")
         else:
@@ -2586,8 +2734,8 @@ def main(argv: Optional[List[str]] = None):
         tier, _ = LicenseManager.get_active_license()
         print("\n\033[1m\033[36m⚡ CLOUD PROMPT BOOSTER ⚡\033[0m\n")
         if tier not in UniversalDistiller.PAID_TIERS:
-            print("  Cloud Prompt Booster distills long prompts (100+ tokens) cloud-side with")
-            print("  ~5x deeper compression than the local engine. Available on Solo, Team, and Enterprise.")
+            print("  Cloud Prompt Booster (opt-in) distills long prompts (100+ tokens) cloud-side.")
+            print("  Available on Solo, Team, and Enterprise.")
             print("  Guest and Community tiers keep all prompt processing 100% local by design.\n")
         elif sub in ("on", "enable", "off", "disable"):
             value = sub in ("on", "enable")
@@ -2605,7 +2753,7 @@ def main(argv: Optional[List[str]] = None):
             eg = today_counts()
             state = "\033[32mon\033[0m" if enabled else "\033[33moff\033[0m"
             if not explicitly_set:
-                state += " \033[2m(active by default — make an explicit choice below)\033[0m"
+                state += " \033[2m(off by default — enable below)\033[0m"
             print(f"  Status:    {state}")
             print(f"  Egress:    today — {eg['booster']} booster · {eg['telemetry']} telemetry outbound requests")
             print("  What it sends when on: prompt text (code snippets/stack traces possible) with secrets")
@@ -2633,7 +2781,7 @@ def main(argv: Optional[List[str]] = None):
                 print("    Long prompts (100+ tokens) are distilled cloud-side. Secrets are scrubbed before")
                 print("    egress; raw text is never stored and is not used for training. Zero API keys required.")
                 if not explicitly_set:
-                    print("    \033[2mActive by default for your plan — make an explicit choice: tokensafe booster on|off\033[0m")
+                    print("    \033[2mOff by default — enable: tokensafe booster on\033[0m")
             else:
                 print("  \033[33m○ Cloud Prompt Booster: off\033[0m — long prompts stay on the local regex compactor.")
                 print("    Enable anytime: \033[36mtokensafe booster on\033[0m")
@@ -2674,10 +2822,15 @@ def main(argv: Optional[List[str]] = None):
         print(f"\033[1mTokens Saved:\033[0m     \033[32m\033[1m+{res['saved_tokens']} tokens\033[0m ({render_bar(res['reduction_pct'])})\n")
 
     elif command == "wrap":
-        if len(args) < 2:
-            print("Usage: tokensafe wrap <command>")
+        words = list(args[1:])
+        profile = ""
+        if len(words) >= 2 and words[0] == "--profile":
+            profile = words[1]
+            words = words[2:]
+        if not words:
+            print("Usage: tokensafe wrap [--profile blender] <command>")
             sys.exit(1)
-        sys.exit(_run_wrapped_command(" ".join(args[1:])))
+        sys.exit(_run_wrapped_command(" ".join(words), profile=profile))
 
     elif command in ("tests", "testsuite", "unittest"):
         want_json = "--json" in args
@@ -2770,6 +2923,58 @@ def main(argv: Optional[List[str]] = None):
             print(summarize_unittest_output(raw, full_traceback=full_tb))
             print(verdict_line)
         sys.exit(proc.returncode)
+
+    elif command == "redact":
+        from tokensafe.secret_redactor import SecretRedactor
+        result = SecretRedactor.redact_text(sys.stdin.read())
+        sys.stdout.write(result[0] if isinstance(result, tuple) else result)
+
+    elif command == "metrics":
+        if len(args) < 2 or args[1] not in ("audit", "invalidate"):
+            print("Usage: tokensafe metrics audit | invalidate --reason <r> [--apply] [--ext .png,.jpg] [--event-type TOOL_READ] [--purge]")
+            sys.exit(1)
+        tracker = MetricsTracker()
+        if args[1] == "audit":
+            summary = tracker.get_summary()
+            print(json.dumps({
+                "measured": summary.get("total_saved_tokens_measured"),
+                "estimated": summary.get("total_saved_tokens_estimated"),
+                "legacy": summary.get("total_saved_tokens_legacy"),
+                "invalid_saved_tokens": summary.get("invalid_saved_tokens"),
+                "invalid_events": summary.get("invalid_events"),
+                "breakdown": summary.get("breakdown"),
+            }, indent=2, ensure_ascii=False))
+            sys.exit(0)
+        reason = "image-text-slice"
+        event_type = "TOOL_READ"
+        exts: List[str] = []
+        apply = False
+        purge = False
+        i = 2
+        while i < len(args):
+            if args[i] == "--reason" and i + 1 < len(args):
+                reason = args[i + 1]; i += 2
+            elif args[i] == "--ext" and i + 1 < len(args):
+                exts = [e.strip() for e in args[i + 1].split(",") if e.strip()]; i += 2
+            elif args[i] == "--event-type" and i + 1 < len(args):
+                event_type = args[i + 1]; i += 2
+            elif args[i] == "--apply":
+                apply = True; i += 1
+            elif args[i] == "--dry-run":
+                apply = False; i += 1
+            elif args[i] == "--purge":
+                purge = True; i += 1
+            else:
+                i += 1
+        if not exts:
+            exts = [".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".blend", ".blend1", ".glb", ".fbx", ".exr", ".hdr"]
+        res = tracker.invalidate_events(
+            event_type=event_type, extensions=exts, reason=reason,
+            dry_run=not apply, purge=purge,
+        )
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+        if not apply:
+            print("\nDry run. Re-run with --apply to write.")
 
     elif command in ("prune", "cleanup"):
         days = None

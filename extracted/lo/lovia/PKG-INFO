@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: lovia
-Version: 0.9.361
+Version: 0.9.367
 Summary: A lightweight and elegant Agent framework
 Project-URL: Homepage, https://github.com/cymoo/lovia
 Project-URL: Repository, https://github.com/cymoo/lovia
@@ -121,8 +121,8 @@ What the loop gives you, each a few lines away:
   concurrently, and [**structured output**](https://cymoo.github.io/lovia/structured-output/)
   validated into Pydantic models.
 - [**Multi-agent**](https://cymoo.github.io/lovia/multi-agent/) by
-  agent-as-tool, or background subagents that report back and take
-  follow-ups — fresh, or forked from the conversation so far, on a model
+  agent-as-tool, or background subagents that report back, message their
+  parent mid-run when it must know, and take follow-ups — fresh, or forked from the conversation so far, on a model
   picked per task.
 - [**Approvals**](https://cymoo.github.io/lovia/tools/#tool-approval) for
   sensitive tools: answer from any UI, or suspend the run until someone does.
@@ -139,8 +139,7 @@ What the loop gives you, each a few lines away:
 - [**Guardrails**](https://cymoo.github.io/lovia/guardrails/),
   [**retries and budgets**](https://cymoo.github.io/lovia/budgets/),
   [**cancellation and steering**](https://cymoo.github.io/lovia/cancellation/),
-  and [**offline testing**](https://cymoo.github.io/lovia/testing/) with
-  [**evals**](https://cymoo.github.io/lovia/eval/).
+  and [**offline testing**](https://cymoo.github.io/lovia/testing/).
 
 **→ [Cheatsheet](https://cymoo.github.io/lovia/cheatsheet/)**, every feature in
 one snippet · [Quickstart](https://cymoo.github.io/lovia/quickstart/) ·
@@ -164,9 +163,15 @@ still running in the background: two tasks and two commands.*
 
 - **It works in your folders.** It reads and edits files, runs commands,
   searches the web, keeps a plan, and hands independent work to background
-  subagents. When a subagent reports or a background command exits, the chat
-  picks the work up again on its own. `/goal` holds it to a goal until that
-  is met.
+  subagents. When a subagent reports or messages mid-run, or a background
+  command exits, the chat
+  picks the work up again on its own (one stopped at its turn or budget limit
+  waits for your message, and reads them with it). A subagent's own chat is
+  view-only, and its commands stop when its run ends. Editing or regenerating
+  an earlier message stops the subagents and background commands the removed
+  turns started. `/goal` holds it to a goal until that
+  is met. The Files panel shows the folder beside the chat; ⌘P (Ctrl+P) goes
+  to any file in it.
 - **Many projects at once.** Chats are grouped by workspace. Each has its own
   folder, model and permission mode — on this machine, an SSH host, or in a
   container.
@@ -194,7 +199,7 @@ credentials are needed; binding any other address requires a token.
 | --- | --- | --- |
 | The same assistant, plus your tools | `default_app(customize=...)` | All of `lovia web`: Settings, memory, workspaces, schedules |
 | Your own agent in a branded, extended chat page | `create_app(agent, ui=ChatUI(...))` | The chat page: streaming, approvals, history, files |
-| Your own front end | `create_app(agent, ui=False)` or `build_api_router()` | The JSON + SSE API behind the page (`/api/docs`) |
+| Your own front end | `create_app(agent, ui=False)` | The JSON + SSE API behind the page (`/api/docs`) |
 
 **The same assistant, plus your tools.** `default_app()` builds exactly what
 `lovia web` serves, and `customize` hands you each agent it builds:
@@ -233,7 +238,7 @@ serve(app)
 - **Tool results that draw UI.** A tool returns `ui_result(kind, props)`.
   Tables, ECharts charts and sandboxed HTML pages are built in.
 - **A scriptable page.** Through `window.lovia`, your scripts add renderers,
-  tool views, slash commands, and whole views beside the chat. Template blocks,
+  tool cards, slash commands, and whole views beside the chat. Template blocks,
   design tokens and `data-i18n` keys change the page's markup, look and wording.
   `lovia web init-ui ui` scaffolds the directory.
 - **Worked examples.** Examples `26`–`27` and `31`–`35` cover serving,
@@ -241,8 +246,8 @@ serve(app)
   [lovia-react](https://github.com/cymoo/lovia-react) extends the bundled chat
   with React views.
 
-**Your own front end.** `create_app(agent, ui=False)` serves only the API.
-`build_api_router()` mounts it in your own FastAPI app, behind your own auth.
+**Your own front end.** `create_app(agent, ui=False)` serves only the API —
+on its own, or mounted into your own FastAPI app with `app.mount(...)`.
 
 **→ [Web server guide](https://cymoo.github.io/lovia/web-server/)** ·
 [HTTP API](https://cymoo.github.io/lovia/http-api/) ·

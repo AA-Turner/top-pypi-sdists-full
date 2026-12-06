@@ -8,6 +8,7 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.word_press_fleet_site_quarantine import WordPressFleetSiteQuarantine
 from ..models.word_press_fleet_site_ssl import WordPressFleetSiteSsl
 from ..models.word_press_probe_error_code import WordPressProbeErrorCode
 from ..models.word_press_reachability import WordPressReachability
@@ -39,6 +40,11 @@ class WordPressFleetSiteDetail:
         deploy_target (str):
         status (str):
         php_version (str):
+        quarantine (WordPressFleetSiteQuarantine): P3-077: why the manager has this site QUARANTINED, or `""` when it
+            does not. `malware` = a completed scan still holds live findings (a clean did not finish); `wordpress_config` /
+            `wordpress_database` = WordPress is there and cannot start (its wp-config.php, or its database). Derived on
+            read, so it clears on the fix. A quarantined site is skipped by WordPress-changing bulk jobs (`quarantined`). It
+            never blocks visitors by itself.
         ssl (WordPressFleetSiteSsl): P3-082: the site's HTTPS state, as `GET /v1/sites/{siteId}/certificate` reads it.
             `active` = an issued certificate covers the site's name (its own or the shared one); `pending` / `failed` = the
             latest attempt when nothing covers it; `none` = nothing has been attempted.
@@ -114,6 +120,7 @@ class WordPressFleetSiteDetail:
     deploy_target: str
     status: str
     php_version: str
+    quarantine: WordPressFleetSiteQuarantine
     ssl: WordPressFleetSiteSsl
     plan_name: str
     site_url: str
@@ -154,6 +161,8 @@ class WordPressFleetSiteDetail:
         status = self.status
 
         php_version = self.php_version
+
+        quarantine = self.quarantine.value
 
         ssl = self.ssl.value
 
@@ -233,6 +242,7 @@ class WordPressFleetSiteDetail:
                 "deploy_target": deploy_target,
                 "status": status,
                 "php_version": php_version,
+                "quarantine": quarantine,
                 "ssl": ssl,
                 "plan_name": plan_name,
                 "site_url": site_url,
@@ -285,6 +295,8 @@ class WordPressFleetSiteDetail:
         status = d.pop("status")
 
         php_version = d.pop("php_version")
+
+        quarantine = WordPressFleetSiteQuarantine(d.pop("quarantine"))
 
         ssl = WordPressFleetSiteSsl(d.pop("ssl"))
 
@@ -393,6 +405,7 @@ class WordPressFleetSiteDetail:
             deploy_target=deploy_target,
             status=status,
             php_version=php_version,
+            quarantine=quarantine,
             ssl=ssl,
             plan_name=plan_name,
             site_url=site_url,

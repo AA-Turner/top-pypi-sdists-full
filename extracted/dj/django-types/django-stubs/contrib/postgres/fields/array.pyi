@@ -1,16 +1,18 @@
 from collections.abc import Callable, Iterable
 from typing import Any, Generic, Literal, TypeVar, overload
 
+from django.core.validators import _ValidatorCallable
+from django.db.models import Choices
 from django.db.models.expressions import Combinable
-from django.db.models.fields import Field, _ErrorMessagesToOverride, _ValidatorCallable
+from django.db.models.fields import Field, _ChoicesFor, _ErrorMessagesMapping
+from django.utils.functional import _StrOrPromise
 
 from .mixins import CheckFieldDefaultMixin
 
 _V = TypeVar("_V", bound=Any | None)
 
-class ArrayField(CheckFieldDefaultMixin, Generic[_V], Field[_V | Combinable, _V]):
+class ArrayField(CheckFieldDefaultMixin, Field[_V | Combinable, _V], Generic[_V]):
     empty_strings_allowed: bool = ...
-    default_error_messages: Any = ...
     size: int | None = ...
     default_validators: Any = ...
     from_db_value: Any = ...
@@ -20,7 +22,7 @@ class ArrayField(CheckFieldDefaultMixin, Generic[_V], Field[_V | Combinable, _V]
         cls,
         base_field: Field[Any, _V],
         size: int | None = ...,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         primary_key: bool = ...,
@@ -36,21 +38,19 @@ class ArrayField(CheckFieldDefaultMixin, Generic[_V], Field[_V | Combinable, _V]
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[
-            tuple[list[_V], str] | tuple[str, Iterable[tuple[list[_V], str]]]
-        ] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[list[_V], Choices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> ArrayField[list[_V]]: ...
     @overload
     def __new__(
         cls,
         base_field: Field[Any, _V],
         size: int | None = ...,
-        verbose_name: str | None = ...,
+        verbose_name: _StrOrPromise | None = ...,
         *,
         name: str | None = ...,
         primary_key: bool = ...,
@@ -66,14 +66,12 @@ class ArrayField(CheckFieldDefaultMixin, Generic[_V], Field[_V | Combinable, _V]
         unique_for_date: str | None = ...,
         unique_for_month: str | None = ...,
         unique_for_year: str | None = ...,
-        choices: Iterable[
-            tuple[list[_V], str] | tuple[str, Iterable[tuple[list[_V], str]]]
-        ] = ...,
-        help_text: str = ...,
+        choices: _ChoicesFor[list[_V], Choices] = ...,
+        help_text: _StrOrPromise = ...,
         db_column: str | None = ...,
         db_tablespace: str | None = ...,
         validators: Iterable[_ValidatorCallable] = ...,
-        error_messages: _ErrorMessagesToOverride | None = ...,
+        error_messages: _ErrorMessagesMapping | None = ...,
     ) -> ArrayField[list[_V] | None]: ...
     @property
     def description(self) -> str: ...  # type: ignore [override]

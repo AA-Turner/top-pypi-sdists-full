@@ -2,9 +2,8 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from typing import FrozenSet, Iterable, List, Optional
 
-from dataclasses_json import config, dataclass_json
-
 from pycarlo.common import get_logger
+from pycarlo.common.dataclass_json import config
 from pycarlo.features.metadata.base_allow_block_list import (
     BaseAllowBlockList,
     ComparisonType,
@@ -22,13 +21,11 @@ logger = get_logger(__name__)
 METADATA_ATTRIBUTE_LEVELS = {"project": 0, "dataset": 1, "table_name": 2, "table_type": 2}
 
 
-@dataclass_json
 @dataclass
 class MetadataFilter(FilterRule):
     type: FilterType = FilterType.EXACT_MATCH
 
-    # we're using exclude=_exclude_none_values to prevent these properties to be serialized to json
-    # when None, to keep the json doc simpler
+    # Omitted from JSON when None, to keep the doc simpler.
     project: Optional[str] = field(metadata=config(exclude=lambda x: x is None), default=None)
     dataset: Optional[str] = field(metadata=config(exclude=lambda x: x is None), default=None)
     table_type: Optional[str] = field(metadata=config(exclude=lambda x: x is None), default=None)
@@ -119,7 +116,6 @@ def unevaluable_attributes(available: Iterable[str]) -> FrozenSet[str]:
     )
 
 
-@dataclass_json
 @dataclass
 class MetadataAllowBlockList(BaseAllowBlockList[MetadataFilter]):
     filters: List[MetadataFilter] = field(default_factory=list)

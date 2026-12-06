@@ -7,7 +7,7 @@ from collections.abc import Callable
 from typing import Any, Literal
 
 from muxtower.infra.bus import EventBus
-from muxtower.notify.models import PushPayload, Subscribe, Subscription
+from muxtower.notify.models import MAX_PUSH_BYTES, PushPayload, Subscribe, Subscription
 from muxtower.notify.ports import PushSender, ShownStore, StoredSubscription, SubscriptionRepository
 from muxtower.notify.text import attention_text, done_text, interrupted_text, login_expired_text
 from muxtower.runtimes.models import AgentState
@@ -35,15 +35,16 @@ class PushService:
         self.sessions = sessions
         self.daemon_name = daemon_name
         self.paired = paired  # whether a device is still paired: a revoked one's subscriptions stop
-        self._notified: dict[str, float] = {}  # session id -> when it was last notified about
         # Per subscription: the sessions its device was last shown a notification of, not said settled since.
         self._shown: dict[str, dict[str, float]] = {}
+        # Per subscription: previously named in a clear, eligible for retry on visible pushes.
+        self._retry: dict[str, dict[str, float]] = {}
         self._lock = threading.Lock()  # pushes go out from worker threads
         # Kept over a restart (a daemon updated between a notification and its session being read would
         # otherwise never take it away): epoch seconds.
         self.store = store
         if store is not None:
-            self._notified, self._shown = store.load()
+            self._shown, self._retry = store.load()
         self._clear_logged: dict[str, tuple[str, float]] = {}  # per subscription: what was last logged, when
 
     def subscribe(self, body: Subscribe, device: str) -> Subscription:
@@ -102,22 +103,27 @@ class PushService:
         self, kind: Literal["login", "recovery", "trigger", "inbox", "plan_usage"], title: str, body: str,
         trigger: str | None = None, inbox_item: int | None = None,
     ) -> int:  # fmt: skip
-        sent = 0
+        checked_at = time.time()
+        told: dict[str, list[str]] = {}
         for sub in self._paired():
             payload = PushPayload(
                 client_ref=sub.client_ref,
                 daemon_name=self.daemon_name,
+                sent_at=checked_at,
                 kind=kind,
                 title=title,
                 body=body,
                 trigger=trigger,
                 inbox_item=inbox_item,
             )
-            if self.sender.send(sub, payload.model_dump_json()):
-                sent += 1
-            else:
-                self.repo.delete(sub.id)
-        return sent
+            if self._deliver(sub, payload, self._settled(sub.id, checked_at)):
+                told[sub.id] = payload.settled
+        if any(told.values()):
+            with self._lock:
+                for sub_id, named in told.items():
+                    self._mark_clear_sent(sub_id, named, checked_at)
+                self._save()
+        return len(told)
 
     def notify_login_expired(self) -> int:
         """The Claude login this daemon reads Remote Control with stopped working: to every device, once
@@ -136,63 +142,87 @@ class PushService:
                 paired.append(sub)
         return paired
 
-    def _settled(self, sending: str) -> list[str]:
-        """Sessions notified about that the owner has seen (read) or answered since. A push cannot be sent
-        just to take a notification away (iOS revokes a subscription whose pushes show nothing; Chrome
-        shows one of its own), so the next push that is sent anyway says which ones can go."""
-        now = time.time()
+    def _settled(self, sub_id: str, checked_at: float, sending: str | None = None) -> list[str]:
+        """Clear only notifications this subscription received. A prior push may have held them."""
         with self._lock:
-            recent = [sid for sid, at in self._notified.items() if now - at <= NOTIFIED_SECONDS and sid != sending]
-        return [session_id for session_id in recent if self._is_settled(session_id)]
+            history = self._retry.get(sub_id, {}) | self._shown.get(sub_id, {})
+        newest = sorted(history, key=history.__getitem__, reverse=True)
+        return [
+            sid
+            for sid in newest
+            if sid != sending and 0 < checked_at - history[sid] <= NOTIFIED_SECONDS and self._is_settled(sid)
+        ]
 
     def _send(
         self, view: Session, kind: Literal["attention", "done"], title: str, body: str,
         wants: Callable[[StoredSubscription], bool],
     ) -> int:  # fmt: skip
-        settled = self._settled(view.id)
-        told: list[str] = []  # the subscriptions this push went to
+        checked_at = time.time()
+        told: dict[str, list[str]] = {}  # what each subscription was told to clear
         for sub in self._paired():
             if not wants(sub) or view.id in sub.muted:
                 continue
             payload = PushPayload(
-                client_ref=sub.client_ref, daemon_name=self.daemon_name, session_id=view.id,
+                client_ref=sub.client_ref, daemon_name=self.daemon_name, sent_at=checked_at, session_id=view.id,
                 session_name=view.name, state=view.state, kind=kind, title=title[:80], body=body[:300],
-                settled=settled,
             )  # fmt: skip
-            if self.sender.send(sub, payload.model_dump_json()):
-                told.append(sub.id)
+            if self._deliver(sub, payload, self._settled(sub.id, checked_at, view.id)):
+                told[sub.id] = payload.settled
                 logger.info(
                     "pushed %s of %s to %s (%s); settled named: %s", kind, view.id, sub.device or "?", sub.id[:8],
-                    ", ".join(settled) or "none",
+                    ", ".join(payload.settled) or "none",
                 )  # fmt: skip
-            else:
-                self.repo.delete(sub.id)
         if told:
             with self._lock:
-                now = time.time()
                 # Only where it went: a device this push skipped (it takes no finished turns, or mutes this
                 # session) still shows the settled ones, and its clearing push (`clear_settled`) takes them.
-                for sub_id in told:
+                for sub_id, named in told.items():
+                    self._mark_clear_sent(sub_id, named, checked_at)
                     shown = self._shown.setdefault(sub_id, {})
-                    for session_id in settled:
-                        shown.pop(session_id, None)
-                    shown[view.id] = now
-                for session_id in [*settled, view.id]:
-                    self._notified.pop(session_id, None)
-                self._notified[view.id] = now  # newest last: the oldest is the first to go
-                while len(self._notified) > NOTIFIED_KEPT:
-                    del self._notified[next(iter(self._notified))]
+                    retry = self._retry.get(sub_id, {})
+                    if checked_at >= max(shown.get(view.id, 0), retry.get(view.id, 0)):
+                        shown[view.id] = checked_at
+                        retry.pop(view.id, None)
                 self._save()
         return len(told)
 
+    def _deliver(self, sub: StoredSubscription, payload: PushPayload, settled: list[str]) -> bool:
+        wire = payload.fit_settled(settled)
+        if len(wire.encode()) > MAX_PUSH_BYTES:
+            logger.warning("push to subscription %s exceeds the payload budget", sub.id)
+            return False
+        if payload.kind == "clear" and not payload.settled:
+            return False
+        result = self.sender.send(sub, wire)
+        if result == "gone":
+            self.repo.delete(sub.id)
+        return result == "sent"
+
+    def _mark_clear_sent(self, sub_id: str, settled: list[str], checked_at: float) -> None:
+        """Under the lock: keep notifications recorded while this clear was in flight."""
+        shown = self._shown.get(sub_id, {})
+        for session_id in settled:
+            notified_at = shown.get(session_id)
+            if notified_at is not None and notified_at < checked_at:
+                self._retry.setdefault(sub_id, {})[session_id] = shown.pop(session_id)
+
     def _save(self) -> None:
         """Under the lock: what is remembered, written down (a subscription gone is forgotten with it)."""
-        if self.store is None:
-            return
         live = {sub.id for sub in self.repo.list()}
         self._shown = {sub: shown for sub, shown in self._shown.items() if sub in live and shown}
+        cutoff = time.time() - NOTIFIED_SECONDS
+        retry = {}
+        for sub_id, entries in self._retry.items():
+            if sub_id in live and entries:
+                newest = sorted(entries, key=entries.__getitem__, reverse=True)[:NOTIFIED_KEPT]
+                recent = {sid: entries[sid] for sid in newest if entries[sid] >= cutoff}
+                if recent:
+                    retry[sub_id] = recent
+        self._retry = retry
+        if self.store is None:
+            return
         try:
-            self.store.save(self._notified, self._shown)
+            self.store.save(self._shown, self._retry)
         except Exception:  # noqa: BLE001 - kept in memory all the same
             logger.exception("could not keep the notifications shown")
 
@@ -215,12 +245,14 @@ class PushService:
         for sub in self._paired():
             if APPLE_PUSH in sub.endpoint:
                 continue
+            checked_at = time.time()
             with self._lock:
-                shown = dict(self._shown.get(sub.id, {}))
+                shown = {sid: at for sid, at in self._shown.get(sub.id, {}).items() if at < checked_at}
             if not shown:
                 self._log_clear(sub, "none shown")
                 continue
-            settled = [sid for sid in shown if self._is_settled(sid)]
+            newest = sorted(shown, key=shown.__getitem__, reverse=True)
+            settled = [sid for sid in newest if self._is_settled(sid)]
             names = ", ".join(settled)
             # Which ones this daemon believes the device shows, to set against what the device logged
             # (`push-clear` diagnostics): ids only.
@@ -232,18 +264,16 @@ class PushService:
                 self._log_clear(sub, f"all {len(shown)} shown are settled ({names}): kept until a push or the app")
                 continue
             payload = PushPayload(
-                client_ref=sub.client_ref, daemon_name=self.daemon_name, kind="clear", title="", body="",
-                settled=settled,
+                client_ref=sub.client_ref, daemon_name=self.daemon_name, sent_at=checked_at,
+                kind="clear", title="", body="",
             )  # fmt: skip
-            if not self.sender.send(sub, payload.model_dump_json()):
-                self._log_clear(sub, f"the clear push for {names} was refused: subscription dropped")
-                self.repo.delete(sub.id)
+            if not self._deliver(sub, payload, settled):
                 continue
             told += 1
-            self._log_clear(sub, f"sent: {len(settled)} of {len(shown)} shown settled ({names}){believed}")
+            names = ", ".join(payload.settled)
+            self._log_clear(sub, f"sent: {len(payload.settled)} of {len(shown)} shown settled ({names}){believed}")
             with self._lock:
-                for session_id in settled:
-                    self._shown.get(sub.id, {}).pop(session_id, None)
+                self._mark_clear_sent(sub.id, payload.settled, checked_at)
                 self._save()
         return told
 

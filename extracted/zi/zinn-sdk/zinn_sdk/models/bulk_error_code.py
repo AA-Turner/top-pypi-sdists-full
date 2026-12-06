@@ -25,6 +25,7 @@ class BulkErrorCode(StrEnum):
     NO_CDN = "no_cdn"
     PAUSED = "paused"
     PHP_NOT_OFFERED = "php_not_offered"
+    QUARANTINED = "quarantined"
     REFUSED = "refused"
     SITE_BUSY = "site_busy"
     SITE_MISSING = "site_missing"

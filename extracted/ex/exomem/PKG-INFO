@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: exomem
-Version: 0.227.0
+Version: 0.228.0
 Summary: Local knowledge substrate for owned markdown/Obsidian vaults, exposed through MCP, REST, and CLI with multimodal OCR/ASR/CLIP search
 Project-URL: Homepage, https://evermatter.ai
 Project-URL: Documentation, https://github.com/substrate-systems/evermatter/blob/main/QUICKSTART.md
@@ -115,6 +115,10 @@ Requires-Dist: mlx-whisper>=0.4; (sys_platform == 'darwin' and platform_machine 
 Provides-Extra: nli
 Requires-Dist: sentence-transformers>=3.0; extra == 'nli'
 Requires-Dist: torch>=2.12; extra == 'nli'
+Provides-Extra: ocr-second-reader
+Requires-Dist: onnxruntime>=1.20; extra == 'ocr-second-reader'
+Requires-Dist: opencv-python-headless==4.13.0.92; extra == 'ocr-second-reader'
+Requires-Dist: rapidocr==3.10.0; extra == 'ocr-second-reader'
 Provides-Extra: reranker-onnx
 Requires-Dist: sentence-transformers[onnx]>=5.5.1; extra == 'reranker-onnx'
 Provides-Extra: tui
@@ -252,7 +256,7 @@ evermatter setup --migrate
 
 1. Setup renames the `exomem` server key to `evermatter` in Claude Code and Codex, for stdio and URL servers.
 2. For each URL server it renames, setup prints the sign-in step to use if the server shows as not connected. Both clients store a sign-in under the server name, so you sign in once.
-   A URL server that points at Evermatter Cloud keeps its `exomem` key. It moves with the Cloud plugin's address change, so you sign in once.
+   A URL server at the old Evermatter Cloud address also moves to the new address `https://mcp.evermatter.ai/mcp` in the same step, so you sign in once.
 3. It rewrites the managed instruction block in `CLAUDE.md` and `AGENTS.md`.
 4. It adds the `mcp__evermatter__` prefix beside the old one in explicit checkpoint bindings.
 5. It backs up each file it changes beside the original, once per run, as `<file>.exomem-bak`.

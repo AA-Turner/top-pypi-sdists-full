@@ -15,6 +15,7 @@ possible and re-used by the CLI so that there is one source of truth.
 """
 
 import logging
+import math
 import os
 import os.path
 import typing as ty
@@ -34,6 +35,10 @@ from scenedetect.platform import DEBUG_MODE
 from scenedetect.scene_manager import Interpolation
 
 PYAV_THREADING_MODES = ["NONE", "SLICE", "FRAME", "AUTO"]
+
+# Config files are read as UTF-8 on all platforms. The `-sig` form also skips a byte order mark at
+# the start of the file, if there is one (e.g. from older versions of Windows Notepad).
+_CONFIG_FILE_ENCODING = "utf-8-sig"
 
 LogMessage = tuple[int, str]
 
@@ -221,6 +226,10 @@ class ScoreWeightsValue(ValidatedValue):
             if not len(values) == 4:
                 raise ValueError("Score weights must be specified as four numbers!")
             self._value = ContentDetector.Components(*(float(val) for val in values))
+        if not all(math.isfinite(weight) and weight >= 0.0 for weight in self._value):
+            raise ValueError("Weights must be finite and non-negative.")
+        if not any(self._value):
+            raise ValueError("At least one weight must be non-zero.")
 
     @property
     def value(self) -> ContentDetector.Components:
@@ -237,20 +246,22 @@ class ScoreWeightsValue(ValidatedValue):
         except ValueError as ex:
             raise OptionParseFailure(
                 "Score weights must be specified as four numbers in the form (H,S,L,E),"
-                " e.g. (0.9, 0.2, 2.0, 0.5). Commas/brackets/slashes are ignored."
+                " e.g. (0.9, 0.2, 2.0, 0.5). Weights must be non-negative, with at least one"
+                " non-zero."
+                " Commas/brackets/slashes are ignored."
             ) from ex
 
 
 class KernelSizeValue(ValidatedValue):
-    """Validator for kernel sizes (odd integer > 1, or -1 for auto size)."""
+    """Validator for kernel sizes (odd integer >= 3, or -1 for auto size)."""
 
     def __init__(self, value: int):
         self._value: int | None
         if value == -1:
             # Kernel size of -1 maps to None internally for auto-sized kernel.
             self._value = None
-        elif value < 0:
-            # Disallow other negative values.
+        elif value < 3:
+            # Disallow other negative values, 0 and 1 (detectors require an odd integer >= 3).
             raise ValueError()
         elif value % 2 == 0:
             # Disallow even values.
@@ -273,7 +284,7 @@ class KernelSizeValue(ValidatedValue):
             return KernelSizeValue(int(config_value))
         except ValueError as ex:
             raise OptionParseFailure(
-                "Value must be an odd integer greater than 1, or set to -1 for auto kernel size."
+                "Value must be an odd integer >= 3, or set to -1 for auto kernel size."
             ) from ex
 
 
@@ -383,7 +394,7 @@ CONFIG_MAP: ConfigDict = {
         "threading-mode": "auto",
     },
     "detect-adaptive": {
-        "frame-window": 2,
+        "frame-window": RangeValue(2, min_val=1, max_val=None),
         "kernel-size": KernelSizeValue(-1),
         "luma-only": False,
         "min-content-val": RangeValue(15.0, min_val=0.0, max_val=255.0),
@@ -445,6 +456,11 @@ CONFIG_MAP: ConfigDict = {
         "output": None,
         "verbosity": "info",
     },
+    "save-chapters": {
+        "filename": "$VIDEO_NAME-Chapters.txt",
+        "output": None,
+        "title": "Scene $SCENE_NUMBER",
+    },
     "save-edl": {
         "filename": "$VIDEO_NAME.edl",
         "output": None,
@@ -464,17 +480,17 @@ CONFIG_MAP: ConfigDict = {
         "filename": "$VIDEO_NAME-Scene-$SCENE_NUMBER-$IMAGE_NUMBER",
         "format": "jpeg",
         "frame-margin": TimecodeValue(1),
-        "height": 0,
+        "height": RangeValue(0, min_val=0, max_val=None),
         "interval": TimecodeValue(0),  # Placeholder, as there is no interval by default
         "max-images": RangeValue(0, min_val=0, max_val=None),
         "min-images": RangeValue(1, min_val=1, max_val=None),
-        "num-images": 3,
+        "num-images": RangeValue(3, min_val=1, max_val=None),
         "output": None,
         "quality": RangeValue(_PLACEHOLDER, min_val=0, max_val=100),
-        "scale": 1.0,
+        "scale": RangeValue(1.0, min_val=0.0, max_val=None),
         "scale-method": Interpolation.LINEAR,
         "threading": True,
-        "width": 0,
+        "width": RangeValue(0, min_val=0, max_val=None),
     },
     "save-otio": {
         "audio": True,
@@ -792,10 +808,10 @@ class ConfigRegistry:
         # Try to load and parse the config file at `path`.
         config = ConfigParser()
         try:
-            with open(path) as config_file:
+            with open(path, encoding=_CONFIG_FILE_ENCODING) as config_file:
                 config_file_contents = config_file.read()
             config.read_string(config_file_contents, source=path)
-        except (ConfigParserError, OSError) as ex:
+        except (ConfigParserError, OSError, UnicodeDecodeError) as ex:
             if DEBUG_MODE:
                 raise
             raise ConfigLoadFailure(self._init_log, reason=ex) from None

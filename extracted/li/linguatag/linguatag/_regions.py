@@ -1,22 +1,14 @@
-"""The default region of a language tag that names none.
+"""The default region of a language tag that names none: its motherland.
 
-A bare tag defaults to its motherland: the region where the language first
-appeared and is still spoken. `en` is `en-GB` and `pt` is `pt-PT`.
-
-CLDR 49 likely-subtags is the base (UTS #35 section 4.3, in
-:mod:`linguatag._bcp47`). It picks the most-populous region, which is the
-motherland for most languages. `OVERRIDES` replaces it where the two
-differ, and every override cites its source. When several countries share
-the area where a language first appeared, the CLDR pick is one of them and
-stays. A language that names a standard of no country defaults to the world
-region, `001`, as CLDR spells it.
-"""
+CLDR 49 likely subtags give the most-populous region; ``OVERRIDES`` replaces
+it where the two differ, each with its source. A language that is the standard
+of no country defaults to the world region, ``001`` (``docs/likely-subtags.md``)."""
 from __future__ import annotations
 
 from functools import lru_cache
 from typing import Dict, FrozenSet, Optional, Tuple
 
-from linguatag._bcp47 import LanguageTagError, _raw_data, is_region, is_script, maximize, parse
+from linguatag._bcp47 import LanguageTagError, _raw_data, is_region, is_script, maximize, parse, require_str
 from linguatag._distance import _contents
 from linguatag._standardize import standardize_lang
 
@@ -76,6 +68,7 @@ def default_region(tag: str) -> Optional[str]:
     standardized first. `None` when no region applies: an unknown language,
     `und` or a string that is not a language tag.
     """
+    require_str(tag)
     tag = tag.strip()
     try:
         parse(tag)
@@ -124,6 +117,7 @@ def likely_script(tag: str) -> Optional[str]:
     `Hans`, `pa-PK` is `Arab`). `None` for a string that is not a language tag,
     for `und` and for an unknown language.
     """
+    require_str(tag)
     tag = tag.strip()
     try:
         parse(tag)
@@ -155,6 +149,7 @@ def _with_likely_script(tag: str) -> str:
 def region_members(group: str) -> FrozenSet[str]:
     """The two-letter region codes inside the CLDR territory group, or an empty
     set. CLDR lists a few codes that ISO 3166-1 does not assign, such as ``XK``."""
+    require_str(group)
     group = group.upper()
     if not (group.isascii() and is_region(group)):
         return frozenset()

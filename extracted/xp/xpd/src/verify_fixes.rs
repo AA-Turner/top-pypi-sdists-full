@@ -69,6 +69,7 @@ fn verify_file(
     file: File<'_>,
     original: &str,
     cache: &ScanCache<'_>,
+    settings: &crate::settings::Settings,
     allowed: Applicability,
     loaded: &mut dyn FnMut(&str) -> bool,
 ) -> Result<Option<FileResult>> {
@@ -77,7 +78,7 @@ fn verify_file(
         file,
         original.to_owned(),
         allowed,
-        None,
+        Some(settings),
         &mut *loaded,
         |id| {
             *result.by_rule.entry(id.to_string()).or_default() += 1;
@@ -109,7 +110,14 @@ fn verify_file(
             "rewritten source failed syntax validation".to_owned(),
         );
     }
-    let Some((second, _)) = cache.fix(file, source.clone(), allowed, None, loaded, |_| {}) else {
+    let Some((second, _)) = cache.fix(
+        file,
+        source.clone(),
+        allowed,
+        Some(settings),
+        loaded,
+        |_| {},
+    ) else {
         return Ok(None);
     };
     let (Fixed::Converged {
@@ -137,6 +145,38 @@ fn verify_file(
         );
     }
     Ok(Some(result))
+}
+
+fn verify_rename_module_plan(
+    root: &std::path::Path,
+    file: File<'_>,
+    item: &crate::rewrite::plan::PlanItem,
+    candidate: &serde_json::Map<String, serde_json::Value>,
+    result: &mut FileResult,
+) {
+    let Some(new_path) = candidate
+        .get("new_path")
+        .and_then(serde_json::Value::as_str)
+    else {
+        return;
+    };
+    let from = file
+        .disk
+        .map_or_else(|| root.join(file.path), std::path::Path::to_path_buf);
+    let to = root.join(new_path);
+    match crate::rewrite::move_module::plan_move_module(
+        root,
+        &from,
+        &to,
+        crate::rewrite::move_module::SyntaxCheck::Validate,
+    ) {
+        Ok(_) => result.plans_verified += 1,
+        Err(error) => result.failures.push(Failure {
+            file: file.path.to_owned(),
+            kind: Kind::PlanApply,
+            detail: format!("plan {} ({}) failed: {error:#}", item.plan_id, item.rule),
+        }),
+    }
 }
 
 fn verify_file_plans(
@@ -174,8 +214,7 @@ fn verify_file_plans(
         };
         if matches!(
             spec,
-            crate::rewrite::plan::FixPlanSpec::RenameModule
-                | crate::rewrite::plan::FixPlanSpec::RefactorBrief { .. }
+            crate::rewrite::plan::FixPlanSpec::RefactorBrief { .. }
         ) {
             continue;
         }
@@ -186,6 +225,10 @@ fn verify_file_plans(
         else {
             continue;
         };
+        if matches!(spec, crate::rewrite::plan::FixPlanSpec::RenameModule) {
+            verify_rename_module_plan(root, file, &item, candidate, result);
+            continue;
+        }
         let params: BTreeMap<String, serde_json::Value> = candidate
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
@@ -288,6 +331,238 @@ impl Report {
     }
 }
 
+fn workflow_pack_for_path(path: &std::path::Path) -> Option<&'static str> {
+    for component in path.components() {
+        let Some(name) = component.as_os_str().to_str() else {
+            continue;
+        };
+        if name == "feature-engineering" {
+            return Some("feature-engineering");
+        }
+        if name == "time-series" {
+            return Some("time-series");
+        }
+    }
+    None
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PlanCheckMode {
+    Skip,
+    Verify,
+}
+
+struct WorkflowVerifyCtx<'a> {
+    root: &'a std::path::Path,
+    catalog: &'a crate::catalog::Catalog,
+    settings: &'a crate::settings::Settings,
+    allowed: Applicability,
+    plans: PlanCheckMode,
+}
+
+fn verify_workflow_pack(
+    ctx: &WorkflowVerifyCtx<'_>,
+    file: File<'_>,
+    original: &str,
+    loaded: &mut dyn FnMut(&str) -> bool,
+    result: &mut FileResult,
+) -> Result<()> {
+    let Some(pack_name) = workflow_pack_for_path(file.path) else {
+        return Ok(());
+    };
+    let mut wf_catalog = ctx.catalog.with_rules_filter(vec![pack_name.to_owned()]);
+    if !wf_catalog.packs.iter().any(|p| p.module == pack_name) {
+        let mut selected = std::collections::HashSet::new();
+        selected.insert(pack_name);
+        let needed = std::collections::HashSet::new();
+        wf_catalog.add_check_packs_for_corpus(&[], &needed, Some(&selected), None, None)?;
+    }
+    let wf_cache = ScanCache::new(&wf_catalog);
+    if let Some(wf_res) = verify_file(file, original, &wf_cache, ctx.settings, ctx.allowed, loaded)?
+    {
+        result.modified |= wf_res.modified;
+        for (rule, count) in wf_res.by_rule {
+            *result.by_rule.entry(rule).or_default() += count;
+        }
+        result.failures.extend(wf_res.failures);
+    }
+    if ctx.plans == PlanCheckMode::Verify {
+        verify_file_plans(ctx.root, file, original, &wf_cache, ctx.settings, result);
+    }
+    Ok(())
+}
+
+fn merge_workspace_verify(
+    report: &mut Report,
+    ws_report: crate::rewrite::workspace::WorkspaceVerifyReport,
+) {
+    for (rule, count) in ws_report.by_rule {
+        *report.by_rule.entry(rule).or_default() += count;
+        report.total_fixes += count;
+    }
+    for (file, detail) in ws_report.parse_failures {
+        report.parse_failures += 1;
+        report.failures.push(Failure {
+            file,
+            kind: Kind::Parse,
+            detail,
+        });
+    }
+    for (file, detail) in ws_report.idempotence_failures {
+        report.idempotence_failures += 1;
+        report.failures.push(Failure {
+            file,
+            kind: Kind::Idempotence,
+            detail,
+        });
+    }
+}
+
+fn verify_workspace_targets(
+    workspace: &Workspace,
+    root: &std::path::Path,
+    paths: &[PathBuf],
+    report: &mut Report,
+) -> Result<()> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for path in paths {
+        let abs = root.join(path);
+        if abs.is_dir() {
+            dirs.push(abs.clone());
+            let untangle_sub = abs.join("untangle");
+            if untangle_sub.is_dir() {
+                dirs.push(untangle_sub);
+            }
+        }
+    }
+    for dir in dirs {
+        let Ok(canon_dir) = std::fs::canonicalize(&dir) else {
+            continue;
+        };
+        let selected: Vec<PathBuf> = walk_python_relative(&canon_dir)?;
+        if selected.is_empty() {
+            continue;
+        }
+        let ws_report =
+            crate::rewrite::workspace::verify_in_memory(workspace, &canon_dir, &selected)?;
+        merge_workspace_verify(report, ws_report);
+    }
+    Ok(())
+}
+
+fn verify_package_check_plans(workspace: &Workspace, report: &mut Report) {
+    let baseline = "[project]\nname = \"sample\"\nversion = \"0.1.0\"\ndependencies = []\n";
+    for pack in &workspace.catalog.packs {
+        for check in workspace.catalog.active_package_checks(pack) {
+            let group = check.target_dep_group();
+            let mut params = BTreeMap::new();
+            params.insert("package".to_owned(), serde_json::json!(check.package));
+            params.insert("group".to_owned(), serde_json::json!(group));
+            let answer = crate::rewrite::plan::PlanAnswer {
+                plan_id: format!("pyproject.toml:0:0:{}/{}", pack.module, check.id),
+                file_sha256: None,
+                params,
+            };
+            let first =
+                match crate::rewrite::plan_apply::apply_add_project_dependency(baseline, &answer) {
+                    Ok(out) => out,
+                    Err(error) => {
+                        report.plan_failures += 1;
+                        report.failures.push(Failure {
+                            file: PathBuf::from("pyproject.toml"),
+                            kind: Kind::PlanApply,
+                            detail: format!(
+                                "package-check plan {}/{} failed: {error:#}",
+                                pack.module, check.id
+                            ),
+                        });
+                        continue;
+                    }
+                };
+            match crate::rewrite::plan_apply::apply_add_project_dependency(&first, &answer) {
+                Ok(second) if second == first => report.plans_verified += 1,
+                Ok(_) => {
+                    report.plan_failures += 1;
+                    report.failures.push(Failure {
+                        file: PathBuf::from("pyproject.toml"),
+                        kind: Kind::PlanApply,
+                        detail: format!(
+                            "package-check plan {}/{} was not idempotent",
+                            pack.module, check.id
+                        ),
+                    });
+                }
+                Err(error) => {
+                    report.plan_failures += 1;
+                    report.failures.push(Failure {
+                        file: PathBuf::from("pyproject.toml"),
+                        kind: Kind::PlanApply,
+                        detail: format!(
+                            "package-check plan {}/{} second pass failed: {error:#}",
+                            pack.module, check.id
+                        ),
+                    });
+                }
+            }
+        }
+    }
+}
+
+fn verify_harden_non_python(
+    workspace: &Workspace,
+    root: &std::path::Path,
+    paths: &[PathBuf],
+    allowed: Applicability,
+    report: &mut Report,
+) -> Result<()> {
+    let cache = ScanCache::new(&workspace.catalog);
+    for path in paths {
+        let harden_dir = root.join(path).join("harden");
+        let Ok(entries) = std::fs::read_dir(&harden_dir) else {
+            continue;
+        };
+        for entry in entries.filter_map(Result::ok) {
+            let file_path = entry.path();
+            if !file_path.is_file() {
+                continue;
+            }
+            let Some(ext) = file_path.extension().and_then(|e| e.to_str()) else {
+                continue;
+            };
+            if !matches!(ext, "js" | "ts" | "tsx" | "go" | "rs") {
+                continue;
+            }
+            let rel = file_path.strip_prefix(root).unwrap_or(&file_path);
+            let source = std::fs::read_to_string(&file_path)?;
+            let mut loaded = |_: &str| true;
+            let default_settings = crate::settings::Settings::default();
+            if let Some(res) = verify_file(
+                File {
+                    path: rel,
+                    disk: Some(&file_path),
+                },
+                &source,
+                &cache,
+                &default_settings,
+                allowed,
+                &mut loaded,
+            )? {
+                report.add(res);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn walk_python_relative(root: &std::path::Path) -> Result<Vec<PathBuf>> {
+    let mut out: Vec<PathBuf> = crate::rewrite::files::collect_python_files(root)?
+        .into_iter()
+        .filter_map(|p| p.strip_prefix(root).ok().map(PathBuf::from))
+        .collect();
+    out.sort();
+    Ok(out)
+}
+
 impl Args {
     pub(crate) fn run(self, default_format: Format) -> Result<ExitCode> {
         let start = Instant::now();
@@ -302,7 +577,8 @@ impl Args {
         };
         let root = std::env::current_dir()?;
         let verify_plans = self.verify_plans;
-        let (_, _, results) = Workspace::map_check_sources(
+        let run_workflow_checks = filters.rules.is_empty();
+        let (workspace, _, results) = Workspace::map_check_sources(
             root.clone(),
             self.config.as_deref(),
             &filters,
@@ -310,9 +586,25 @@ impl Args {
             |file, source, cache, settings, loaded| {
                 let source =
                     source.with_context(|| format!("cannot verify {}", file.path.display()))?;
-                let mut res = verify_file(file, source, cache, allowed, loaded)?;
-                if verify_plans && let Some(file_res) = res.as_mut() {
-                    verify_file_plans(&root, file, source, cache, settings, file_res);
+                let mut res = verify_file(file, source, cache, settings, allowed, loaded)?;
+                if let Some(file_res) = res.as_mut() {
+                    if verify_plans {
+                        verify_file_plans(&root, file, source, cache, settings, file_res);
+                    }
+                    if run_workflow_checks {
+                        let wf_ctx = WorkflowVerifyCtx {
+                            root: &root,
+                            catalog: cache.catalog(),
+                            settings,
+                            allowed,
+                            plans: if verify_plans {
+                                PlanCheckMode::Verify
+                            } else {
+                                PlanCheckMode::Skip
+                            },
+                        };
+                        verify_workflow_pack(&wf_ctx, file, source, loaded, file_res)?;
+                    }
                 }
                 Ok(res)
             },
@@ -320,6 +612,13 @@ impl Args {
         let mut report = Report::default();
         for file in results.into_iter().flatten() {
             report.add(file);
+        }
+        if verify_plans {
+            verify_package_check_plans(&workspace, &mut report);
+        }
+        if self.unsafe_fixes && run_workflow_checks {
+            verify_workspace_targets(&workspace, &root, &self.paths, &mut report)?;
+            verify_harden_non_python(&workspace, &root, &self.paths, allowed, &mut report)?;
         }
         report
             .failures

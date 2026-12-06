@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: webvtt-py
-Version: 0.8.0
+Version: 0.9.0
 Summary: WebVTT reader, writer and segmenter
 Author-email: Alejandro Mendez <amendez23@gmail.com>
 License-Expression: MIT

@@ -5,6 +5,7 @@ import pathlib
 import textwrap
 import datetime
 import math
+from unittest import mock
 
 import webvtt
 from webvtt import segmenter
@@ -24,6 +25,54 @@ class TestSegmenter(unittest.TestCase):
     def read_folder(self, folder):
         return {path.name: path.read_text()
                 for path in pathlib.Path(folder).iterdir()}
+
+    def test_overwrite_keeps_file_if_replace_fails(self):
+        folder = pathlib.Path(self.temp_dir.name)
+        source = PATH_TO_SAMPLES / 'sample.vtt'
+        real_replace = os.replace
+        for name in ('fileSequence0.webvtt', 'prog_index.m3u8'):
+            with self.subTest(name=name):
+                path = folder / name
+                path.write_bytes(b'previous file')
+
+                def fail_for_target(src, dst):
+                    if pathlib.Path(dst) == path.resolve():
+                        raise PermissionError('replacement denied')
+                    real_replace(src, dst)
+
+                with mock.patch('os.replace', side_effect=fail_for_target):
+                    with self.assertRaisesRegex(PermissionError,
+                                                'replacement denied'):
+                        segmenter.segment(source, folder, overwrite=True)
+                self.assertEqual(path.read_bytes(), b'previous file')
+
+    def test_segment_shares_staging_directory_for_sibling_outputs(self):
+        folder = pathlib.Path(self.temp_dir.name)
+        with mock.patch('os.replace', wraps=os.replace) as replace:
+            segmenter.segment(PATH_TO_SAMPLES / 'sample.vtt', folder)
+        staging_dirs = {call.args[0].parent for call in replace.call_args_list}
+        self.assertEqual(len(replace.call_args_list), 8)
+        self.assertEqual(len(staging_dirs), 1)
+        staging_dir = staging_dirs.pop()
+        self.assertEqual(staging_dir.parent, folder.resolve())
+        self.assertFalse(staging_dir.exists())
+
+    def test_segment_stages_a_symlink_beside_its_target(self):
+        folder = pathlib.Path(self.temp_dir.name)
+        link = folder / 'fileSequence0.webvtt'
+        with tempfile.TemporaryDirectory() as other:
+            target = pathlib.Path(other) / 'captions.vtt'
+            try:
+                link.symlink_to(target)
+            except OSError as exc:
+                self.skipTest(f'cannot create symbolic link: {exc}')
+            with mock.patch('os.replace', wraps=os.replace) as replace:
+                segmenter.segment(PATH_TO_SAMPLES / 'sample.vtt', folder,
+                                  overwrite=True)
+            for (src, dst), _ in replace.call_args_list:
+                self.assertEqual(src.parent.parent, dst.parent)
+            self.assertTrue(link.is_symlink())
+            self.assertIn('WEBVTT', target.read_text())
 
     def test_segmentation_with_defaults(self):
         segmenter.segment(PATH_TO_SAMPLES / 'sample.vtt', self.temp_dir.name)
@@ -897,3 +946,39 @@ class TestSegmenter(unittest.TestCase):
                 )
 
         self.assertEqual(segment_file.read_text(), 'old')
+
+    def test_write_segments_later_encoding_error_creates_no_files(self):
+        output_folder = pathlib.Path(self.temp_dir.name)
+        captions = [Caption(0, 1, 'valid'), Caption(20, 21, '\ud800')]
+
+        with self.assertRaises(UnicodeEncodeError):
+            segmenter.write_segments(
+                output_folder, segmenter.slice_segments(captions, 10),
+                segmenter.DEFAULT_MPEGTS
+                )
+
+        self.assertEqual(list(output_folder.iterdir()), [])
+
+    def test_segment_later_encoding_error_preserves_all_output(self):
+        output_folder = pathlib.Path(self.temp_dir.name)
+        original = {
+            'fileSequence0.webvtt': b'old first',
+            'fileSequence1.webvtt': b'old second',
+            'fileSequence2.webvtt': b'old third',
+            'fileSequence3.webvtt': b'old stale segment',
+            'prog_index.m3u8': b'old playlist',
+            'unrelated.txt': b'leave me alone',
+            }
+        for name, content in original.items():
+            (output_folder / name).write_bytes(content)
+        captions = webvtt.WebVTT(captions=[
+            Caption(0, 1, 'valid'), Caption(20, 21, '\ud800')
+            ])
+
+        with self.assertRaises(UnicodeEncodeError):
+            segmenter.segment(captions, output_folder, overwrite=True)
+
+        self.assertEqual(
+            {path.name: path.read_bytes() for path in output_folder.iterdir()},
+            original
+            )

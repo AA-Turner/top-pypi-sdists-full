@@ -12,7 +12,9 @@ late tool result (which would break call/result pairing):
 * ``wait_subagents`` lets the model block for pending results — a report whose
   mailbox push has not been drained yet is *withdrawn* (:meth:`Mailbox.remove`)
   and returned as the tool result instead, so nothing is delivered twice;
-* ``cancel_subagent`` stops one child cooperatively.
+* ``cancel_subagent`` stops one child cooperatively;
+* a running child's ``send_to_parent`` reaches the parent the way its
+  report will, as a message, before it: the task is not over for it.
 
 Two lifecycle modes, keyed on :attr:`Subagents.deliver`:
 
@@ -67,6 +69,7 @@ from ..run_context import ForkSeed, RunContext
 from ..session import STATE_META_KEY
 from ..steering import Mailbox
 from ..tools import Tool, tool
+from ..tools.fence import disarm
 from ..transcript import (
     InputEntry,
     ToolCallEntry,
@@ -116,7 +119,31 @@ class SubagentReport:
     """The rendered report message (the same form the mailbox path pushes)."""
 
 
-DeliverFn = Callable[[SubagentReport], Awaitable[None]]
+@dataclass
+class SubagentMessage:
+    """What a running subagent sent with ``send_to_parent``, as delivered to
+    a :data:`DeliverFn`. Not its report: the task is still running."""
+
+    id: str
+    """Task id (``t1``, ``t2``, …), as in :class:`SubagentReport`."""
+
+    agent: str
+    """The child's ``Agent.name``."""
+
+    session_id: str | None
+    """The parent run's session, captured at spawn — where the message belongs."""
+
+    text: str
+    """The rendered message (the same form the mailbox path pushes): a
+    ``[subagent t1: message]`` head, then what the child wrote."""
+
+
+DeliverFn = Callable[[SubagentReport | SubagentMessage], Awaitable[None]]
+"""Detached delivery: called with each finished subagent's
+:class:`SubagentReport`, and with each :class:`SubagentMessage` a running one
+sends its parent. Route both to the parent's conversation; ``.text`` is the
+message to put there. Raise when a message cannot be delivered: the child
+is told so, and can say it in its report instead."""
 
 
 @dataclass
@@ -253,37 +280,96 @@ class _Record:
 # Below an agent's default ``output_continue_limit``, which it shares.
 _SEND_BACKS = 2
 _SPAWN = "spawn_subagent"
-# How every spawn result opens (the spawn tool below writes it): where a
-# later run reads back the last id this conversation issued, and what a task
-# it can no longer see was.
-_SPAWNED = re.compile(r"Subagent t(\d+) \(")
-_STARTED = re.compile(
-    r"Subagent (t\d+) \((.*?)\) started in the background \[spawn ([0-9a-f]+)\]"
-)
+
+
+def leg_started(raw: object) -> dict[str, str] | None:
+    """What a tool result's ``raw`` says of the task leg its call started:
+    ``{"id", "agent", "spawn", "kind"}``, ``kind`` being ``"started"``
+    (spawn_subagent) or ``"continued"`` (send_to_subagent to a finished
+    task). ``None`` for any other result.
+
+    A task's identity lives here, in :attr:`ToolResultEntry.raw`, never in
+    the sentence the model reads: a later run finds the ids this conversation
+    issued by it, and ``lovia.web`` the task behind a card. A session trim
+    that cuts the result itself (``keep_chars`` below its ~130 characters)
+    drops ``raw`` and the task's identity with it.
+    """
+    leg = raw.get("subagent") if isinstance(raw, dict) else None
+    if not isinstance(leg, dict):
+        return None
+    if not all(isinstance(leg.get(k), str) for k in ("id", "agent", "spawn", "kind")):
+        return None
+    return leg
+
+
+def _leg(rec: "_Record", kind: Literal["started", "continued"]) -> JsonObject:
+    """The structured result of a call that started a leg of ``rec``."""
+    return {
+        "subagent": {
+            "id": rec.id,
+            "agent": rec.agent_name,
+            "spawn": rec.spawn_id,
+            "kind": kind,
+        }
+    }
+
+
+def _render_leg(value: object, ctx: RunContext[Any]) -> str:
+    """What the model reads for a spawn or send result: the sentence for a
+    leg that started, the text itself for everything else."""
+    leg = leg_started(value)
+    if leg is None:
+        return str(value)
+    if leg["kind"] == "continued":
+        return (
+            f"Subagent {leg['id']} continues with your message, in the "
+            "context of its earlier work; its new report will arrive as a "
+            "message when it finishes."
+        )
+    return (
+        f"Subagent {leg['id']} ({leg['agent']}) started in the background; "
+        "its report will arrive as a message when it finishes."
+    )
 
 
 def _spawn_results(
     entries: Sequence[TranscriptEntry],
-) -> list[tuple[ToolCallEntry, str]]:
-    """Each spawn_subagent call with what it answered. Results pair with calls
-    of their id in order: some providers reuse call ids, across turns and
-    even within one."""
+) -> list[tuple[ToolCallEntry, dict[str, str]]]:
+    """Each spawn_subagent call that started a task, with what its result
+    records of it. Results pair with calls of their id in order: some
+    providers reuse call ids, across turns and even within one."""
     called: dict[str, list[ToolCallEntry]] = {}
-    results: list[tuple[ToolCallEntry, str]] = []
+    results: list[tuple[ToolCallEntry, dict[str, str]]] = []
     for e in entries:
         if isinstance(e, ToolCallEntry):
             called.setdefault(e.call_id, []).append(e)
         elif isinstance(e, ToolResultEntry) and called.get(e.call_id):
             call = called[e.call_id].pop(0)
-            if call.name == _SPAWN:
-                results.append((call, e.output))
+            leg = leg_started(e.raw)
+            if call.name == _SPAWN and leg is not None and leg["kind"] == "started":
+                results.append((call, leg))
     return results
+
+
+def _number(id: str) -> int:
+    return int(id[1:]) if id[1:].isdigit() else 0
 
 
 def _last_issued(entries: Sequence[TranscriptEntry]) -> int:
     """The highest task number a spawn in ``entries`` was given; 0 for none."""
-    found = (_SPAWNED.match(out) for _, out in _spawn_results(entries))
-    return max((int(m[1]) for m in found if m), default=0)
+    return max((_number(leg["id"]) for _, leg in _spawn_results(entries)), default=0)
+
+
+def _issued(entries: Sequence[TranscriptEntry]) -> list[str]:
+    """The ids of the tasks spawns in ``entries`` started, in order."""
+    return [leg["id"] for _, leg in _spawn_results(entries)]
+
+
+def _known(seen: Sequence[_Record], entries: Sequence[TranscriptEntry]) -> str:
+    """Every task id a run can name: those it holds and those the
+    conversation spawned."""
+    ids = {r.id for r in seen} | set(_issued(entries))
+    return ", ".join(sorted(ids, key=_number)) or "none"
 
 
 def _spawned(
@@ -291,21 +377,21 @@ def _spawned(
 ) -> tuple[str, str, str] | None:
     """The agent name, spawn id and prompt task ``id`` was started with,
     going by its spawn call and result in ``entries``."""
-    for call, out in _spawn_results(entries):
-        if (m := _STARTED.match(out)) and m[1] == id:
+    for call, leg in _spawn_results(entries):
+        if leg["id"] == id:
             try:
                 prompt = str(json.loads(call.arguments or "{}").get("prompt") or "")
             except (ValueError, AttributeError):
                 prompt = ""
-            return m[2], m[3], prompt
+            return leg["agent"], leg["spawn"], prompt
     return None
 
 
 def _spawn_args(entries: Sequence[TranscriptEntry], spawn_id: str) -> dict[str, Any]:
     """What spawn ``spawn_id`` in ``entries`` was called with: the only
     record of what a task an earlier run spawned was (a fork, its model)."""
-    for call, out in _spawn_results(entries):
-        if (m := _STARTED.match(out)) and m[3] == spawn_id:
+    for call, leg in _spawn_results(entries):
+        if leg["spawn"] == spawn_id:
             try:
                 args = json.loads(call.arguments or "{}")
             except ValueError:
@@ -318,11 +404,16 @@ _OWN_TOOLS = frozenset(
     {_SPAWN, "wait_subagents", "send_to_subagent", "cancel_subagent"}
 )
 
-# What a fork is told it is, above its task: facts only.
+# What a fork is told it is, above its task: facts, and when to message.
 _FORK_HEAD = (
     "The conversation above is context you share with the agent that started "
     "you. It carries on separately: it sees none of your work, only your "
-    "final message. You cannot start or manage subagents.\n\nYour task:\n"
+    "final message, which is your report, and what you send it with "
+    "send_to_parent. Send rarely: only when it must know before your report "
+    "(you are stuck and need its decision, the plan changes, or it needs a "
+    "finding now), or once to answer its progress check; if you are about to "
+    "finish, say it in your report instead. You cannot start or "
+    "manage subagents.\n\nYour task:\n"
 )
 
 
@@ -346,6 +437,65 @@ def _forked(agent: "Agent[Any]") -> "Agent[Any]":
         return None
 
     return agent.clone(tool_guardrails=[*agent.tool_guardrails, fork_limits])
+
+
+# Where each running child's send_to_parent goes, by the id of its mailbox:
+# the one thing a task leg's run carries wherever it runs (in-process, or a
+# serving layer's run, the agent swapped and resumed after a suspension), and
+# only that leg's. Set while the leg runs (``_drive``), which keeps the
+# mailbox, and so its id, alive.
+_PARENTS: dict[int, Callable[[str], Awaitable[str]]] = {}
+_TO_PARENT = "send_to_parent"
+# How a message opens (``_sender``): wait_subagents finds one queued by it,
+# and the web chat draws it as a card (web/static/js/chat/subagent-report.js).
+_MESSAGE = re.compile(r"\[subagent (t\d+): message\] ")
+
+
+@tool(
+    name=_TO_PARENT,
+    description=(
+        "Send a message to your parent agent, the one that started you, while "
+        "you keep working; it is delivered to it as a message. Use it rarely: "
+        "only when your parent must know before your report — you are stuck "
+        "and need its decision, the plan changes, or it needs a finding now — "
+        "and once to answer a progress check from your parent. Do not send "
+        "routine progress, and don't send what you are about to finish with: "
+        "put it in your final message, which is still your report. A run no "
+        "agent started has no parent to send to."
+    ),
+)
+async def _send_to_parent(
+    ctx: RunContext[Any],
+    message: Annotated[str, "The message, standalone: what your parent needs."],
+) -> str:
+    body = message.strip()
+    if not body:
+        return "Nothing sent: the message was empty."
+    send = _PARENTS.get(id(ctx.mailbox))
+    if send is None:
+        return "This run has no parent agent: nothing sent."
+    return await send(body)
+
+
+def _with_parent_tool(agent: "Agent[Any]") -> "Agent[Any]":
+    """``agent`` as a fresh child runs: with ``send_to_parent``, unless it
+    has one already (its own, or from a Subagents plugin that forks)."""
+    if any(t.name == _TO_PARENT for t in agent.tools) or any(
+        isinstance(p, Subagents) and p.allow_fork for p in agent.plugins
+    ):
+        return agent
+    return agent.clone(tools=[*agent.tools, _send_to_parent])
+
+
+def _messages_from(mailbox: Mailbox) -> list[str]:
+    """The tasks whose messages are queued unread in ``mailbox``, in order."""
+    ids: list[str] = []
+    for item in mailbox.pending():
+        if item.origin != "subagent" or not isinstance(item.content, str):
+            continue
+        if (m := _MESSAGE.match(item.content)) and m[1] not in ids:
+            ids.append(m[1])
+    return ids
 
 
 class _Registry:
@@ -465,16 +615,18 @@ _UNREAD_CHARS = 300  # each unread message, as the report quotes it
 def _render(rec: _Record, *, max_chars: int | None) -> str:
     # The web chat recognises this exact head to draw the report as a card
     # (web/static/js/chat/subagent-report.js); tests/web pins the two together.
+    # The body is the child's words, arriving as a message of their own:
+    # disarmed of what could pass for the framework's framing.
     tag = f"agent={rec.agent_name} elapsed={rec.elapsed()}s"
     if rec.error is None:
         body = _truncate(
             _stringify(rec.result.output if rec.result is not None else None),
             max_chars,
         )
-        text = f"[subagent {rec.id}: done] {tag}\n{body}"
+        text = f"[subagent {rec.id}: done] {tag}\n{disarm(body)}"
     else:
         reason = f"{rec.error.__class__.__name__}: {rec.error}"
-        text = f"[subagent {rec.id}: failed] {tag}\n{reason}"
+        text = f"[subagent {rec.id}: failed] {tag}\n{disarm(reason)}"
     if rec.unread:
         quoted = "\n".join(
             f"- {json.dumps(_truncate(m, _UNREAD_CHARS), ensure_ascii=False)}"
@@ -523,11 +675,44 @@ _INSTRUCTIONS_BOUNDED = (
 
 _INSTRUCTIONS_DETACHED = (
     _INSTRUCTIONS_COMMON
-    + "\nYou may end your reply while subagents run. With nothing else to "
-    "do, end it, say what you started, and take each report up when it "
-    "arrives. Call `wait_subagents` only when a later step of this reply "
-    "needs a result."
+    + "\nEach report is delivered to you as a message on its own, so you may "
+    "end your reply while subagents run. With nothing else to do, end it, "
+    "say what you started, and take each report up when it arrives. Call "
+    "`wait_subagents` only when a later step of this reply needs a result. "
+    "To check on a running subagent, `send_to_subagent` it and end your "
+    "reply; its answer arrives as a message. Answer a subagent's message only "
+    "when it asks for something."
 )
+
+# Detached mode: the report comes without a wait, so the tool results that
+# would otherwise invite one say so instead.
+_COMES_ON_ITS_OWN = (
+    "Each report is delivered to you as a message on its own: go on with "
+    "other work or end your reply"
+)
+
+
+def _at_capacity(live: list[_Record], then: str, *, detached: bool) -> str:
+    """The refusal at ``max_concurrent``; ``then`` is what to do again."""
+    if detached and all(r.token.is_cancelled for r in live):
+        # A cancelled child sends no report, so none would come to retry on.
+        return (
+            f"At the limit of {len(live)} running subagents "
+            f"({_running_summary(live)}). A slot frees as soon as a stopping "
+            f"one ends, with no report: {then} again shortly, or "
+            "wait_subagents for it first."
+        )
+    if detached:
+        return (
+            f"At the limit of {len(live)} running subagents "
+            f"({_running_summary(live)}). {_COMES_ON_ITS_OWN}, and {then} "
+            "after one finishes, or cancel one now."
+        )
+    return (
+        f"At capacity ({len(live)} subagents running: "
+        f"{_running_summary(live)}). wait_subagents for one to "
+        f"finish, or cancel one, then {then} again."
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -552,19 +737,19 @@ class Subagents:
     """Spawnable children, keyed by ``Agent.name``. Empty = self-clone mode."""
 
     deliver: DeliverFn | None = None
-    """``None`` (bounded): reports push into ``ctx.mailbox`` and leftover
-    children are cancelled when the run ends. A callback (detached): every
-    report goes through it and children may outlive the run."""
+    """``None`` (bounded): reports and children's messages push into
+    ``ctx.mailbox`` and leftover children are cancelled when the run ends. A
+    callback (detached): every report and message goes through it and
+    children may outlive the run."""
 
     run_child: RunChildFn | None = None
     """Replaces *how* a child executes. ``None`` runs it in-process
     (``Runner.run`` inheriting the parent's deps, tracer, and usage
     accumulator). An override receives a :class:`ChildSpec` and returns the
     child's :class:`~lovia.RunResult` — ``lovia.web`` uses this to route
-    children through its run supervisor so they stream in the UI. Advanced:
-    set it via :func:`lovia.web.wire_subagents` (which pairs it with
-    ``deliver``) rather than by hand — an override with bounded-mode teardown
-    would orphan, not cancel, its children."""
+    children through its run supervisor so they stream in the UI, setting it
+    together with ``deliver``. Advanced: an override with bounded-mode
+    teardown would orphan, not cancel, its children."""
 
     max_concurrent: int = 4
     """Spawn cap; at capacity ``spawn_subagent`` declines (no queueing)."""
@@ -723,13 +908,20 @@ class Subagents:
                 required=False,
             )
 
+        tools = [
+            self._spawn_tool(registry, self._yours(ctx)),
+            self._wait_tool(registry),
+            self._send_tool(registry),
+            self._cancel_tool(registry),
+        ]
+        if self.allow_fork and all(t.name != _TO_PARENT for t in ctx.agent.tools):
+            # A fork's tool list is this run's (prompt cache), and a fork may
+            # message its parent: so this run lists the tool too, unless its
+            # agent has it already. Here it sends only when this run is
+            # itself some agent's subagent.
+            tools.append(_send_to_parent)
         return PluginInstance(
-            tools=[
-                self._spawn_tool(registry, self._yours(ctx)),
-                self._wait_tool(registry),
-                self._send_tool(registry),
-                self._cancel_tool(registry),
-            ],
+            tools=tools,
             view_injectors=[self._injector(registry, bounded=bounded)],
             instructions=instructions,
             hooks=hooks,
@@ -763,9 +955,14 @@ class Subagents:
         *,
         continues: bool = False,
     ) -> None:
+        # This leg's send_to_parent, for as long as it runs: set here, not at
+        # spawn, so a task cancelled before it starts leaves none behind.
+        parent_key = id(rec.mailbox)
+        _PARENTS[parent_key] = self._sender(rec, ctx)
         try:
             await self._execute(rec, child, ctx, continues=continues)
         finally:
+            _PARENTS.pop(parent_key, None)
             # Done executing: from here on it neither takes a slot nor reads
             # a message, though delivering its report may take a while. What
             # the parent sent and it never read is taken in the same step, as
@@ -877,6 +1074,47 @@ class Subagents:
         else:
             rec.mailbox_token = ctx.mailbox.push(rec.text, origin="subagent")
 
+    def _sender(
+        self, rec: _Record, ctx: RunContext[Any]
+    ) -> Callable[[str], Awaitable[str]]:
+        """Where ``rec``'s send_to_parent goes: the way its report will, but
+        it marks nothing (``ended``, ``collected``, ``mailbox_token``) — the
+        task is still running."""
+
+        async def send(body: str) -> str:
+            if rec.token.is_cancelled:
+                return "You are being stopped: nothing sent."
+            # The web chat recognises this head to draw the message as a card
+            # (web/static/js/chat/subagent-report.js); tests/web pins the two.
+            text = (
+                f"[subagent {rec.id}: message] agent={rec.agent_name} "
+                f"spawn={rec.spawn_id}\n"
+                + disarm(_truncate(body, self.max_result_chars))
+            )
+            if self.deliver is None:
+                ctx.mailbox.push(text, origin="subagent")
+            else:
+                message = SubagentMessage(
+                    id=rec.id,
+                    agent=rec.agent_name,
+                    session_id=ctx.session_id,
+                    text=text,
+                )
+                try:
+                    await self.deliver(message)
+                except Exception as exc:
+                    log.warning("subagent %s: message not delivered: %s", rec.id, exc)
+                    return (
+                        "Not delivered: your parent could not be reached. Say "
+                        "it in your report."
+                    )
+            return (
+                "Delivered to your parent as a message. Keep working: your "
+                "final message is still your report."
+            )
+
+        return send
+
     def _yours(self, ctx: RunContext[Any]) -> str | None:
         """The model on offer this run is on, by :attr:`current_model`."""
         if self.current_model is None or not self.models:
@@ -962,7 +1200,9 @@ class Subagents:
                 "description": model_help,
             }
 
-        async def invoke(args: dict[str, Any], ctx: RunContext[Any]) -> str:
+        async def invoke(
+            args: dict[str, Any], ctx: RunContext[Any]
+        ) -> str | JsonObject:
             prompt = str(args.get("prompt") or "").strip()
             if not prompt:
                 return "Nothing spawned: the prompt was empty."
@@ -985,11 +1225,7 @@ class Subagents:
                 )
             live = registry.live()
             if len(live) >= self.max_concurrent:
-                return (
-                    f"At capacity ({len(live)} subagents running: "
-                    f"{_running_summary(live)}). wait_subagents for one to "
-                    "finish, or cancel one, then spawn again."
-                )
+                return _at_capacity(live, "spawn", detached=self.deliver is not None)
             seed: ForkSeed | None = None
             if kind == "fork":
                 seed = ctx._fork_seed() if ctx._fork_seed is not None else None
@@ -1020,20 +1256,20 @@ class Subagents:
                 model=model,
             )
             self._start(rec, ctx, registry)
-            # The web chat finds the task of a card by the spawn id in this
-            # text (web/static/js/render/tools.js); tests/web pins the two together.
-            return (
-                f"Subagent {rec.id} ({rec.agent_name}) started in the "
-                f"background [spawn {rec.spawn_id}]; its report will arrive "
-                "as a message when it finishes."
-            )
+            return _leg(rec, "started")
 
         return Tool(
             name=_SPAWN,
             description=(
                 "Start a background subagent on a task and return immediately "
-                "with its id. It runs on its own; its report arrives as a "
-                "later message (or via wait_subagents)."
+                "with its id. It runs on its own; "
+                + (
+                    "its report is delivered to you as a message when it "
+                    "finishes, with no wait needed."
+                    if self.deliver is not None
+                    else "its report arrives as a later message (or via "
+                    "wait_subagents)."
+                )
             ),
             parameters={
                 "type": "object",
@@ -1042,6 +1278,7 @@ class Subagents:
                 "additionalProperties": False,
             },
             invoke=invoke,
+            result_renderer=_render_leg,
         )
 
     def _start(
@@ -1055,10 +1292,10 @@ class Subagents:
         """Run ``rec``'s child: a spawn, or a follow-up to a finished one."""
         assert rec.child is not None
         registry.add(rec)
+        # A fork has send_to_parent from this plugin; a fresh child gets it.
+        child = _with_parent_tool(rec.child)
         rec.task = asyncio.create_task(
-            self._drive(
-                rec, rec.child, ctx, registry.remover(rec.id), continues=continues
-            )
+            self._drive(rec, child, ctx, registry.remover(rec.id), continues=continues)
         )
         if self.deliver is not None:
             self._detached.add(rec.task)
@@ -1066,7 +1303,7 @@ class Subagents:
 
     def _follow_up(
         self, rec: _Record, message: str, ctx: RunContext[Any], registry: _Registry
-    ) -> str:
+    ) -> str | JsonObject:
         """Continue finished ``rec`` with ``message``, in the context it has."""
         if self.run_child is None and rec.session is None:
             # In-process, a conversation is kept by the run that holds the
@@ -1078,38 +1315,37 @@ class Subagents:
             )
         live = registry.live()
         if len(live) >= self.max_concurrent:
-            return (
-                f"At capacity ({len(live)} subagents running: "
-                f"{_running_summary(live)}). wait_subagents for one to "
-                f"finish, or cancel one, then send to {rec.id} again."
+            return _at_capacity(
+                live, f"send to {rec.id}", detached=self.deliver is not None
             )
-        recalled = rec.child is None
-        if rec.child is None and rec.fork:
-            # Its kind came back from the spawn call: a fork of whoever is
-            # asking, if that is the agent it forked.
+        # Resolved anew, never ``rec.child``: a record can outlive a rebuild
+        # of the agents (lovia.web's Settings save), and its old child's
+        # tools and provider with it.
+        if rec.fork:
+            # A fork of whoever is asking, if that is the agent it forked.
             if rec.agent_name != ctx.agent.name:
                 return (
                     f"Subagent {rec.id} was a fork of {rec.agent_name}, which "
                     "this agent cannot run again. Spawn a new subagent instead."
                 )
-            rec.child = _forked(ctx.agent)
-        if rec.child is None and not self._catalog:
+            child = _forked(ctx.agent)
+        elif not self._catalog and rec.agent_name != f"{ctx.agent.name}-sub":
             # A clone of whoever is asking: only the same agent's clone is the
             # child that task had.
-            if rec.agent_name != f"{ctx.agent.name}-sub":
-                return (
-                    f"Subagent {rec.id} was {rec.agent_name}, which this agent "
-                    "cannot run again. Spawn a new subagent instead."
-                )
-        if rec.child is None:
+            return (
+                f"Subagent {rec.id} was {rec.agent_name}, which this agent "
+                "cannot run again. Spawn a new subagent instead."
+            )
+        else:
             try:
-                rec.child = self._resolve_child(
+                child = self._resolve_child(
                     rec.agent_name if self._catalog else None, ctx
                 )
             except UserError as exc:
                 return str(exc)
-        if recalled and rec.model is not None:
-            rec.child = rec.child.clone(model=rec.model)
+        if rec.model not in self.models:  # only while it is still on offer
+            rec.model = None
+        rec.child = child if rec.model is None else child.clone(model=rec.model)
         # A new leg of the same task: same id, same spawn, fresh outcome.
         rec.follow_up = message  # the spawn's prompt stays the task's
         rec.token = CancelToken()
@@ -1121,13 +1357,7 @@ class Subagents:
         rec.unread = []
         rec.ended = rec.collected = rec.refused = False
         self._start(rec, ctx, registry, continues=True)
-        # The web chat leads from this card to the task by the spawn id
-        # (web/static/js/render/tools.js); tests/web pins the two together.
-        return (
-            f"Subagent {rec.id} continues with your message [spawn "
-            f"{rec.spawn_id}], in the context of its earlier work; its new "
-            "report will arrive as a message when it finishes."
-        )
+        return _leg(rec, "continued")
 
     def _recall(self, id: str, ctx: RunContext[Any]) -> _Record | None:
         """A finished task an earlier run spawned, as its spawn result in the
@@ -1164,7 +1394,8 @@ class Subagents:
             description=(
                 "Wait for background subagents and collect their reports. "
                 "Returns as soon as one of the targeted subagents has a "
-                "result you have not seen, or when the timeout passes."
+                "result you have not seen, a subagent's message arrives, or "
+                "the timeout passes."
             ),
         )
         async def wait_subagents(
@@ -1179,48 +1410,86 @@ class Subagents:
             ] = 60,
         ) -> str:
             seen = registry.seen()
-            if not seen:
-                return "No subagents have been spawned."
+            earlier = _issued(ctx.entries)
+            gone: list[str] = []
             if ids:
                 found = {i: registry.find(i) for i in ids}
-                unknown = [i for i, rec in found.items() if rec is None]
-                if unknown:
-                    known = ", ".join(r.id for r in seen)
+                missing = [i for i, rec in found.items() if rec is None]
+                if unknown := [i for i in missing if i not in earlier]:
                     return (
-                        f"Unknown subagent id(s) {', '.join(unknown)} (known: {known})."
+                        f"Unknown subagent id(s) {', '.join(unknown)} "
+                        f"(known: {_known(seen, ctx.entries)})."
                     )
+                gone = missing
                 targets = [rec for rec in found.values() if rec is not None]
             else:
                 targets = seen
-
-            deadline = time.monotonic() + min(
-                max(timeout_seconds, 0), _MAX_WAIT_SECONDS
-            )
-            while True:
-                fresh = [r for r in targets if r.ended and not r.collected]
-                if fresh:
-                    return self._collect(fresh, targets, ctx)
-                if all(r.ended for r in targets):
-                    return "All targeted subagents already finished and were reported."
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    running = [r for r in targets if not r.ended]
-                    return (
-                        f"Timed out; still running: {_running_summary(running)}. "
-                        "Keep working and check again, or cancel_subagent."
-                    )
-                if ctx.cancel_token.is_cancelled:
-                    return "The run is being cancelled; stopped waiting."
-                pending = [
-                    r.task for r in targets if r.task is not None and not r.task.done()
-                ]
-                await asyncio.wait(
-                    pending,
-                    timeout=min(_POLL_SECONDS, remaining),
-                    return_when=asyncio.FIRST_COMPLETED,
-                )
+            if not targets:
+                if not (gone or earlier):
+                    return "No subagents have been spawned."
+                return self._gone(gone or earlier)
+            outcome = await self._await(targets, timeout_seconds, ctx)
+            return f"{self._gone(gone)}\n\n{outcome}" if gone else outcome
 
         return wait_subagents
+
+    def _gone(self, ids: Sequence[str]) -> str:
+        """What tasks this conversation spawned are, to a run that does not
+        hold them: they ended out of its sight, a report delivered or not."""
+        one = len(ids) == 1
+        text = (
+            f"{', '.join(ids)} {'is' if one else 'are'} no longer running here "
+            f"(finished, stopped or lost); {'its report' if one else 'their reports'}"
+            f", if any, {'is' if one else 'are'} above."
+        )
+        if self.run_child is not None:  # in-process, its conversation is gone
+            text += (
+                f" send_to_subagent continues {'it' if one else 'one'} if its "
+                "work was kept."
+            )
+        return text
+
+    async def _await(
+        self, targets: list[_Record], timeout_seconds: int, ctx: RunContext[Any]
+    ) -> str:
+        """wait_subagents on ``targets``, records this run holds."""
+        deadline = time.monotonic() + min(max(timeout_seconds, 0), _MAX_WAIT_SECONDS)
+        while True:
+            fresh = [r for r in targets if r.ended and not r.collected]
+            if fresh:
+                return self._collect(fresh, targets, ctx)
+            if all(r.ended for r in targets):
+                return "All targeted subagents already finished and were reported."
+            if sent := _messages_from(ctx.mailbox):
+                # Left queued: it is read as it would be without a wait.
+                running = [r for r in targets if not r.ended]
+                return (
+                    f"{', '.join(sent)} sent you a message (it follows). "
+                    f"Still running: {_running_summary(running)}."
+                )
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                running = [r for r in targets if not r.ended]
+                summary = _running_summary(running)
+                if self.deliver is not None:
+                    return (
+                        f"Timed out; still running: {summary}. "
+                        f"{_COMES_ON_ITS_OWN} rather than wait again."
+                    )
+                return (
+                    f"Timed out; still running: {summary}. "
+                    "Keep working and check again, or cancel_subagent."
+                )
+            if ctx.cancel_token.is_cancelled:
+                return "The run is being cancelled; stopped waiting."
+            pending = [
+                r.task for r in targets if r.task is not None and not r.task.done()
+            ]
+            await asyncio.wait(
+                pending,
+                timeout=min(_POLL_SECONDS, remaining),
+                return_when=asyncio.FIRST_COMPLETED,
+            )
 
     def _collect(
         self, fresh: list[_Record], targets: list[_Record], ctx: RunContext[Any]
@@ -1272,12 +1541,15 @@ class Subagents:
                 "Write it standalone: the subagent sees nothing of this "
                 "conversation but its own task."
             ),
+            result_renderer=_render_leg,
         )
         async def send_to_subagent(
             ctx: RunContext[Any],
             id: Annotated[str, "The subagent id, as returned by spawn_subagent."],
             message: Annotated[str, "The message to deliver."],
-        ) -> str:
+            # Not JsonObject: @tool resolves these hints in this module, which
+            # does not have the JsonValue that alias refers to by name.
+        ) -> str | dict[str, Any]:
             body = message.strip()
             if not body:
                 return "Nothing sent: the message was empty."
@@ -1285,7 +1557,7 @@ class Subagents:
             # follow-up starts it (``_start``).
             rec = registry.find(id.strip()) or self._recall(id.strip(), ctx)
             if rec is None:
-                known = ", ".join(r.id for r in registry.seen()) or "none"
+                known = _known(registry.seen(), ctx.entries)
                 return f"No subagent {id!r} (known: {known})."
             if rec.ended:
                 return self._follow_up(rec, body, ctx, registry)
@@ -1313,8 +1585,13 @@ class Subagents:
             id: Annotated[str, "The subagent id, as returned by spawn_subagent."],
         ) -> str:
             rec = registry.find(id.strip())
+            if rec is None and id.strip() in _issued(ctx.entries):
+                return (
+                    f"{id.strip()} is no longer running here (finished, stopped "
+                    "or lost): nothing to stop."
+                )
             if rec is None:
-                known = ", ".join(r.id for r in registry.seen()) or "none"
+                known = _known(registry.seen(), ctx.entries)
                 return f"No subagent {id!r} (known: {known})."
             if rec.ended:
                 return f"Subagent {rec.id} already finished."
@@ -1339,6 +1616,8 @@ class Subagents:
                     "Do not finish your reply while they run — wait_subagents "
                     "or cancel_subagent first."
                 )
+            else:
+                lines.append("Their reports are delivered to you as messages.")
             text = "<system-reminder>\n" + "\n".join(lines) + "\n</system-reminder>"
             return [InputEntry(role="user", content=text)]
 
@@ -1350,6 +1629,7 @@ __all__ = [
     "DeliverFn",
     "ForkSeed",
     "RunChildFn",
+    "SubagentMessage",
     "SubagentReport",
     "Subagents",
 ]

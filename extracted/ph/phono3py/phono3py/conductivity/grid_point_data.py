@@ -5,8 +5,10 @@ HeatCapacityResult, ScatteringResult) and GridPointAggregates used in
 the conductivity calculation.
 
 Protocol interfaces (VelocitySolver, HeatCapacitySolver,
-ScatteringSolver) are defined in ``phono3py.conductivity.protocols``
-and re-exported here for backward compatibility.
+ScatteringSolver) are defined in ``phono3py.conductivity.protocols`` and
+exported by ``phono3py.conductivity``.  Importing them from this module is
+deprecated.
+
 """
 
 from __future__ import annotations
@@ -85,6 +87,9 @@ class VelocityResult:
     vm_by_vm : ndarray of cdouble, shape (num_gp, num_band0, num_band, 6), optional
         Off-diagonal velocity operator/matrix outer product.
         Only set by off-diagonal velocity solvers (e.g. NJC23, IBDB19).
+    vm_by_vm_intra : ndarray of double, shape (num_gp, num_band, 6), optional
+        Intra-band products at sets of degenerate bands with the choice
+        ``"direction-mean"`` or ``"intra-set"``, see ``VelocityMatrixSolver``.
     extra : dict
         Plugin-specific data.  Deprecated and will be removed in v5.0.
 
@@ -93,6 +98,7 @@ class VelocityResult:
     group_velocities: NDArray[np.double]
     gv_by_gv: NDArray[np.double] | None = None
     vm_by_vm: NDArray[np.cdouble] | None = None
+    vm_by_vm_intra: NDArray[np.double] | None = None
     # REMOVE-AT-V5
     extra: InitVar[dict[str, Any] | None] = None
     _extra: dict[str, Any] = field(init=False, repr=False, default_factory=dict)
@@ -204,6 +210,9 @@ class GridPointAggregates:
     ~~~~~~~~~~~~~~~
     vm_by_vm : (num_gp, num_band0, num_band, 6), complex
         Off-diagonal velocity operator outer product (NJC23/IBDB19).
+    vm_by_vm_intra : (num_gp, num_band, 6), real
+        Intra-band products at sets of degenerate bands with the choice
+        ``"direction-mean"`` or ``"intra-set"`` (NJC23/IBDB19 RTA).
     heat_capacity_matrix : (num_temp, num_gp, num_band0, num_band), real
         Heat-capacity matrix (Kubo).
     extra : dict
@@ -219,6 +228,7 @@ class GridPointAggregates:
     gamma_boundary: NDArray[np.double] | None = None
     gamma_elph: NDArray[np.double] | None = None
     vm_by_vm: NDArray[np.cdouble] | None = None
+    vm_by_vm_intra: NDArray[np.double] | None = None
     heat_capacity_matrix: NDArray[np.double] | None = None
     # REMOVE-AT-V5
     extra: InitVar[dict[str, Any] | None] = None
@@ -268,15 +278,34 @@ def compute_effective_gamma(
 
 
 # ---------------------------------------------------------------------------
-# Re-export Protocol interfaces for backward compatibility.
-# Canonical definitions live in phono3py.conductivity.protocols.
+# Deprecated import of the Protocol interfaces
 # ---------------------------------------------------------------------------
 
-from phono3py.conductivity.protocols import (  # noqa: E402
-    HeatCapacitySolver,
-    ScatteringSolver,
-    VelocitySolver,
-)
+# REMOVE-AT-V5
+_DEPRECATED_PROTOCOLS = ("VelocitySolver", "HeatCapacitySolver", "ScatteringSolver")
+
+
+# REMOVE-AT-V5
+def __getattr__(name: str) -> object:
+    """Return a Protocol formerly re-exported here, with a deprecation warning.
+
+    The Protocols are imported from ``phono3py.conductivity.protocols`` only
+    when they are requested, because that module imports this one.
+
+    """
+    if name in _DEPRECATED_PROTOCOLS:
+        warnings.warn(
+            f"Importing {name} from phono3py.conductivity.grid_point_data is "
+            "deprecated and will be removed in v5.0. Import it from "
+            "phono3py.conductivity instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        from phono3py.conductivity import protocols
+
+        return getattr(protocols, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 __all__ = [
     "GridPointAggregates",
@@ -284,7 +313,4 @@ __all__ = [
     "ScatteringResult",
     "VelocityResult",
     "compute_effective_gamma",
-    "VelocitySolver",
-    "HeatCapacitySolver",
-    "ScatteringSolver",
 ]

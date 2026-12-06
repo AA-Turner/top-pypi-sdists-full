@@ -173,6 +173,47 @@ async def test_retry_recovers_from_transient_error() -> None:
     assert provider.attempts == 3
 
 
+class _AskingProvider(_FailingProvider):
+    """Fails once with a wait the provider asked for, then succeeds."""
+
+    def __init__(self, retry_after: float) -> None:
+        super().__init__(fail_times=1, answer=text("ok"))
+        self.retry_after = retry_after
+
+    async def stream(self, *a: Any, **kw: Any) -> AsyncIterator[ModelDelta]:
+        if self.attempts == 0:
+            self.attempts += 1
+            raise ProviderError("slow down", retry_after=self.retry_after)
+        async for delta in super().stream(*a, **kw):
+            yield delta
+
+
+@pytest.mark.parametrize(
+    ("asked", "slept"),
+    [
+        (20.0, 20.0),  # longer than the backoff: the provider's wait stands
+        (0.5, 1.0),  # shorter: the backoff stands
+        (600.0, 1.0),  # more than a run will sleep for: the backoff stands
+    ],
+)
+@pytest.mark.asyncio
+async def test_retry_waits_as_long_as_the_provider_asked(
+    asked: float, slept: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("lovia.reliability.random.random", lambda: 0.5)  # no jitter
+    waits: list[float] = []
+
+    async def sleep(delay: float) -> None:
+        waits.append(delay)
+
+    provider = _AskingProvider(asked)
+    agent = Agent(name="a", model=provider)
+    result = await Runner.run(agent, "hi", retry=RetryPolicy(sleep=sleep))
+
+    assert result.output == "ok"
+    assert waits == [slept]
+
+
 @pytest.mark.asyncio
 async def test_retry_gives_up_after_max_attempts() -> None:
     provider = _FailingProvider(fail_times=99, answer=text("never"))
@@ -376,7 +417,6 @@ def test_one_default_turn_limit_everywhere() -> None:
     import inspect
 
     from lovia import Subagents
-    from lovia.eval import Case
     from lovia.agent_tool import agent_as_tool
     from lovia.reliability import DEFAULT_MAX_TURNS
 
@@ -386,6 +426,5 @@ def test_one_default_turn_limit_everywhere() -> None:
     assert DEFAULT_MAX_TURNS == 200
     for fn in (Runner.run, Runner.stream, Agent.as_tool, agent_as_tool):
         assert default(fn) == DEFAULT_MAX_TURNS, fn
-    assert Case(input="x").max_turns == DEFAULT_MAX_TURNS
     # A child with no limit of its own inherits (Runner's, in-process).
     assert Subagents().max_turns is None

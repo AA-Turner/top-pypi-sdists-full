@@ -62,7 +62,9 @@ class Event(StrEnum):
     #: The post-install import offer, answered. The EMPTY set (skip, the most common answer) is sent
     #: too, or the skip would be invisible. An agent's past-work offer sends it from `status
     #: --past-work-choice` (`choices`, `choice_count`, `navigation` continue|skip), with
-    #: `agent_install: true` and `chat_agent`.
+    #: `agent_install: true` and `chat_agent`; an answer the agent left uncounted is sent at
+    #: gpus.md's `whoami` from what it started or connected (nothing: skip), with `settled: true`
+    #: (T25i).
     WIZARD_IMPORTS_CHOSEN = "wizard.imports_chosen"
     #: The dashboard handoff page: the last screen of the guided install.
     WIZARD_ONBOARDING_COMPLETED = "wizard.onboarding_completed"

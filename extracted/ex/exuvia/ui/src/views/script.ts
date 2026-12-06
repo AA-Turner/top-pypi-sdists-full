@@ -22,14 +22,6 @@ export const WAIT_FOR_MS = 5000;
 export const VALUE_MAX = 4000;
 
 export const STEP_ACTIONS = ["click", "hover", "fill", "press", "drag", "wait_for", "wait_ms", "eval", "read"] as const;
-export type StepAction = (typeof STEP_ACTIONS)[number];
-
-/** What a step does: the one action it names, or null when it names none or several. */
-export function actionOf(step: unknown): StepAction | null {
-  if (typeof step !== "object" || step === null) return null;
-  const named = STEP_ACTIONS.filter((a) => a in step);
-  return named.length === 1 ? named[0] : null;
-}
 
 /** Pixels along `size` for a coordinate: a number as it is, `"25%"` as a share, nothing as the middle. */
 export function along(c: Coord | undefined, size: number): number {
@@ -311,6 +303,8 @@ export async function evaluate(code: string, scope: EvalScope): Promise<unknown>
 }
 
 async function run(step: ViewStep, scope: () => EvalScope): Promise<Partial<StepResult>> {
+  const named = STEP_ACTIONS.filter((a) => a in step);
+  if (named.length > 1) throw new Error(`a step does one thing, and this one names ${named.join(" and ")}: make each its own step`);
   if ("click" in step) return click(step.click, step.at);
   if ("hover" in step) return hover(step.hover, step.at);
   if ("fill" in step) return fill(step.fill, step.value);

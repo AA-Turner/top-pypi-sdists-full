@@ -1,0 +1,10 @@
+id: default-argument
+language: python
+severity: info
+message: This keyword argument repeats the library's own default value.
+rule:
+  kind: module
+metadata:
+  fix: safe
+  workspaceFix: true
+  rustAnalyzer: true

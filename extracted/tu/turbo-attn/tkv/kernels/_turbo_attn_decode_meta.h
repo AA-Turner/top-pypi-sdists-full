@@ -22,7 +22,7 @@
 
 // Moves whenever a field, a mirror or a kernel role below changes meaning;
 // the adapter refuses a module that carries another.
-#define TQ_DECODE_META_ABI 5
+#define TQ_DECODE_META_ABI 7
 // Also used as the split-reduction store template argument; bool false/true retain their ABI.
 constexpr int kTqRoundedFloatStore = 2;
 
@@ -69,7 +69,11 @@ constexpr int kTqRoundedFloatStore = 2;
     X(sl1_codec) X(sl1_fixed) X(sl1_ring_rows) X(sl1_merge)                       \
     /* The MLA MTP attend kernel (TQ_BLOCK_M > 1), and its body at block_m rows. */ \
     X(slm_block) X(slm_smem)                                                       \
-    X(slm_codec) X(slm_fixed) X(slm_ring_rows) X(slm_merge)
+    X(slm_codec) X(slm_fixed) X(slm_ring_rows) X(slm_merge)                       \
+    /* The stream-K body (_turbo_attn_decode_streamk.cuh) is the MLA attend. */   \
+    X(sl_streamk)                                                                  \
+    /* The codec verify attend is the stream-K GQA kernel. */                     \
+    X(c_streamk)
 
 struct TqDecodeMeta {
 #define TQ_DECODE_META_DECLARE(name) int name;
@@ -98,6 +102,7 @@ enum TqDecodeRole : int {
     kTqAttendMla,           // tq_decode_unified_splitk_kernel, MlaDecodeLoader
     kTqAttendLatentMqa,     // ... BypassLatentMqaDecodeLoader
     kTqMtpAttendMla,        // tq_decode_unified_splitk_mtp_kernel, MlaDecodeLoader
+    kTqReduceSplitRot,      // tq_splitk_reduce_rot_kernel: the split reduce with the value rotation and gate
     kTqReduceMlaRoundedFloat,
     // From meta ABI 5 every reduce is built in both forms, so whether a launch writes the
     // softmax LSE is the caller's lse pointer, not a build: the roles above are the forms
@@ -186,6 +191,15 @@ struct TqHostSink {  // TqSink: the attention sink as the reduce and finalize ke
     int row_stride;
 };
 
+struct TqHostRotGate {  // TqRotGate: the reduce epilogue's rotation matrix and gate
+    const void* rot;
+    const void* gate;
+    int gate_stride;
+    int rot_fp32;
+    long long rot_head_stride;  // elements between KV heads' matrices; 0 = one matrix for every head
+    int rot_gqa;                // query heads per KV head, read only when rot_head_stride != 0
+};
+
 struct TqHostFinal {  // TqFinal: a single-token attend's one-split finish, sink and work list
     void* o;
     int o_stride_n;
@@ -196,6 +210,7 @@ struct TqHostFinal {  // TqFinal: a single-token attend's one-split finish, sink
     const void* plan;
     int plan_rows;
     int* plan_counter;
+    int o_float;
 };
 
 struct TqHostOscarProblems {  // TqOscarProblems

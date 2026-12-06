@@ -26,8 +26,7 @@ from lovia import (  # noqa: E402
 )
 from lovia.plugins.subagents import ChildSpec  # noqa: E402
 from lovia.tools import HumanChannel, ask_human  # noqa: E402
-from lovia.web import subagent_deliver  # noqa: E402
-from lovia.web.subagents import subagent_runner  # noqa: E402
+from lovia.web.subagents import subagent_deliver, subagent_runner  # noqa: E402
 from lovia.web.scheduler import Scheduler  # noqa: E402
 from lovia.web.store import ChatStore  # noqa: E402
 
@@ -243,7 +242,7 @@ async def test_a_report_waits_with_the_run() -> None:
         await _wait_run(ac, "s1", gone=True)
         shown = (await ac.get("/api/sessions/s1")).json()["entries"]
     assert runs == ["push"]
-    assert "[subagent t1: done] news" in _texts(provider)
+    assert _texts(provider).count("[subagent t1: done] news") == 1  # read once
     # It kept its origin through the wait and the resume, and the page is told.
     origins = [m["origin"] for m in shown if m["role"] == "user"]
     assert origins == ["user", "subagent"]
@@ -700,3 +699,28 @@ async def test_another_tools_wait_resumes_on_a_message_not_an_answer() -> None:
         await asyncio.wait_for(task, timeout=5)
         await _wait_run(ac, "s1", gone=True)
         assert (await _record(ac, "s1"))["status"] == "completed"
+
+
+@pytest.mark.asyncio
+async def test_another_tools_wait_ends_a_task() -> None:
+    # No message reaches a task's chat to resume it: the run ends there, its
+    # chat keeps what it did, and its parent's follow-up goes on from that.
+    @tool
+    async def wait_for_ci() -> str:
+        """Wait for the CI."""
+        raise RunSuspended("the CI is still running")
+
+    provider = ScriptedProvider([call("wait_for_ci", {}, call_id="c1")])
+    agent = Agent(name="bot", model=provider, tools=[wait_for_ci])
+    store = ChatStore.in_memory()
+    app = _app(agent, store=store)
+    async with app.router.lifespan_context(app), _client(app) as ac:
+        ctrl = await _start_task(app, agent.clone(name="bot-sub"))
+        await asyncio.wait_for(ctrl.task, timeout=5)
+        assert ctrl.final_status == "failed"
+        assert "the CI is still running" in (ctrl.final_error or "")
+        assert await store.waiting_run("t1") is None
+        assert await store.get_active_run_id("t1") is None
+        assert (await ac.get("/api/sessions/t1")).json()["waiting"] is None
+        entries = await store.session.load("t1")
+        assert any(getattr(e, "call_id", None) == "c1" for e in entries)

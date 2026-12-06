@@ -1,6 +1,6 @@
 Metadata-Version: 2.1
 Name: raindrop-ai
-Version: 2.0.6
+Version: 2.0.7
 Summary: Raindrop AI (Python SDK)
 License: MIT
 Author: Raindrop AI
@@ -14,7 +14,7 @@ Classifier: Programming Language :: Python :: 3.12
 Provides-Extra: portable
 Provides-Extra: pytest
 Requires-Dist: httpx (>=0.24,<1)
-Requires-Dist: opentelemetry-sdk (>=1.36.0)
+Requires-Dist: opentelemetry-sdk (>=1.36.0,<1.46)
 Requires-Dist: protobuf (>=5.29.6,<7)
 Requires-Dist: pydantic (>=2.09,<3)
 Requires-Dist: pytest (>=7.4,<10) ; extra == "pytest"
@@ -578,8 +578,10 @@ def write_key() -> str:
             raise
         return key
 
-raindrop.init(api_key=write_key)
+raindrop.init(api_key=write_key, project_id=os.environ.get("RAINDROP_PROJECT_ID"))
 ```
+
+Pass `project_id` too: a token already names the resource's project, but the write key doesn't, so without it those events go to your organization's default project.
 
 ## Environment Variables
 

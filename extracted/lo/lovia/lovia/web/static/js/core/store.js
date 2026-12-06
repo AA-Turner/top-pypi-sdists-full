@@ -2,8 +2,21 @@
 const _listeners = new Map();
 /** @type {string | null} */
 let _sessionId = null;
+/** @type {string | null} */
+let _parentId = null;
 
 export const store = {
+  // The chat that spawned the one on screen, when that is a subagent's task
+  // chat (null: any other chat, or not known yet). Every change emits
+  // 'parent-id'.
+  get currentParentId() {
+    return _parentId;
+  },
+  set currentParentId(id) {
+    if (id === _parentId) return;
+    _parentId = id;
+    this.emit('parent-id', id);
+  },
   // The chat on screen (null: a new, unsaved one). Set from several places
   // (switching, a new chat, a run's `session` event); every change emits
   // 'session-id' so listeners don't have to track them all.
@@ -60,7 +73,7 @@ export const store = {
   // generated server-side, so the chat view knows to poll for it.
   titlePending: false,
   // The RESOLVED theme on screen (light/dark). 'system' (or nothing) stored
-  // means "follow the OS"; ui.js owns preference handling after boot.
+  // means "follow the OS"; ui/theme.js owns preference handling after boot.
   theme: (() => {
     const saved = localStorage.getItem("lovia-theme");
     if (saved === "light" || saved === "dark") return saved;

@@ -29,6 +29,9 @@ from .upstream import (  # noqa: F401 -- _get_proxy_mounts: read here by its tes
 #: Requests sent at once per lane, at most (never the hooks' or commands' threads).
 SMALL_THREADS = 8
 BULK_THREADS = 8
+#: Calls a lane takes in at once (running, or queued for a thread), at most: past it a call is refused at once
+#: (never sent, safe to resend), so a slow upstream never queues bodies without limit (memory-leak audit B4).
+MAX_PENDING_PER_LANE = 2 * max(SMALL_THREADS, BULK_THREADS)
 #: A body is read and written this much at a time.
 CHUNK_BYTES = 1 << 20
 #: While a body streams into the caller's file, a progress event at least this often.
@@ -48,6 +51,8 @@ class Relay:
             "small": concurrent.futures.ThreadPoolExecutor(SMALL_THREADS, thread_name_prefix="probe-relay"),
             "bulk": concurrent.futures.ThreadPoolExecutor(BULK_THREADS, thread_name_prefix="probe-relay-bulk"),
         }
+        #: Each lane's slots: taken before a call is queued, given back by the thread that ran it.
+        self._slots = {lane: threading.BoundedSemaphore(MAX_PENDING_PER_LANE) for lane in self._lanes}
         self._lock = threading.Lock()
         #: key -> [client, users]; a client in use is never closed by an eviction (L5).
         self._clients: dict[tuple, list] = {}
@@ -67,13 +72,42 @@ class Relay:
             if call.is_stream:
                 future = self.streams.open(call)  # answered at its headers; the body goes on after
             else:
-                future = self._lanes[call.lane].submit(self._send, call, progress)
+                future = self._submit_to_lane(call, progress)
         except BaseException:
             call.close()
             self._settle()
             raise
         future.add_done_callback(lambda _: self._settle())
         return future
+
+    def _submit_to_lane(self, call: ApiCall, progress: Callable[[int], bool]) -> concurrent.futures.Future:
+        """`_send` on the call's lane once a slot admits it; a full lane answers at once (never sent)."""
+        slots = self._slots[call.lane]
+        if not slots.acquire(blocking=False):
+            call.close()
+            self._count("refused")
+            busy: concurrent.futures.Future = concurrent.futures.Future()
+            busy.set_result({"failed": RelayFailure.CONNECT,
+                             "message": "busy: the Probe service's relay has too many calls waiting"})
+            return busy
+
+        once = threading.Lock()  # a thread that would not start leaves its item queued: one give-back
+
+        def release_slot() -> None:
+            if once.acquire(blocking=False):
+                slots.release()
+
+        def run_held() -> dict:
+            try:
+                return self._send(call, progress)
+            finally:
+                release_slot()
+
+        try:
+            return self._lanes[call.lane].submit(run_held)
+        except BaseException:
+            release_slot()
+            raise
 
     def count_in_flight(self) -> int:
         """Calls taken and not yet answered."""

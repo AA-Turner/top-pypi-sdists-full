@@ -164,10 +164,12 @@ class TestEftParser(NoSocketsTestCase):
         # given
         fitting_text = create_fitting_text("fitting_unknown_ship_type.txt")
         # when
-        with self.assertRaises(UnknownShipTypeError):
-            with patch(MODULE_PATH + "._load_eve_types") as m:
-                m.return_value = _EveTypes(), {"Unknown"}
-                create_fitting_from_eft(fitting_text)
+        with (
+            self.assertRaises(UnknownShipTypeError),
+            patch(MODULE_PATH + "._load_eve_types") as m,
+        ):
+            m.return_value = _EveTypes(), {"Unknown"}
+            create_fitting_from_eft(fitting_text)
 
     def test_should_report_unknown_types(self):
         # given
@@ -354,9 +356,7 @@ class TestEveTypes(NoSocketsTestCase):
         with patch(
             MODULE_PATH + ".EveEntity.objects.fetch_by_names_esi"
         ) as mock_fetch_by_names_esi:
-            mock_fetch_by_names_esi.return_value.filter.return_value.values_list.return_value = (
-                []
-            )
+            mock_fetch_by_names_esi.return_value.filter.return_value.values_list.return_value = []
             eve_types, unknown_types = _EveTypes.create_from_names(
                 ["Drones", "Unknown-Type"]
             )

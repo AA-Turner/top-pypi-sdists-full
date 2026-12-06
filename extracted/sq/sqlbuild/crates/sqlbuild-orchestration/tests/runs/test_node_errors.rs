@@ -1,4 +1,4 @@
-//! A failed node's error text is redacted and bounded once a worker reports it, and only evidence on that node reads it.
+//! A failed node's error text and its warnings are redacted and bounded once a worker reports them, and only evidence on that node reads them; the run's nodes give only how many warnings each has.
 
 use std::collections::BTreeMap;
 
@@ -8,7 +8,8 @@ use uuid::Uuid;
 use crate::credentials::tests::role_helpers::{credentials, orders_grant, role_fixture};
 use crate::runs::main::execution::change_run::change_run;
 use crate::runs::main::execution::claim_next_run::claim_next_run;
-use crate::runs::models::{RunAuthority, RunChangeRequest};
+use crate::runs::main::listings::list_run_nodes::list_run_nodes;
+use crate::runs::models::{RunAuthority, RunChangeRequest, RunNodeErrorKey, RunNodeErrorRead};
 use crate::runs::tests::helpers::{queue, request, rows, snapshot};
 use crate::runs::tests::test_types::RunNodeErrorTestCase;
 use crate::scheduler::tests::contracts::helpers::acquire_lease;
@@ -18,7 +19,7 @@ use crate::store::main::migrate_store::migrate_store;
 use crate::store::models::Parameter;
 use crate::store::tests::store_helpers::{close_test_store, open_test_store, run};
 use crate::store::tests::store_test_types::Backend;
-use crate::warehouse_history::main::runs::read_person_run_node_error::read_person_run_node_error;
+use crate::warehouse_history::main::runs::read_person_run_node_errors::read_person_run_node_errors;
 
 const EXPECTED_MESSAGE: &str = "Conversion Error: could not convert 'n/a' to INT32 \
      (password=[REDACTED], url=postgres://orders:[REDACTED]@warehouse.example.test/orders, \
@@ -90,7 +91,10 @@ fn given_a_failed_node_when_people_read_its_error_then_only_evidence_on_that_nod
                 json!({"kind": "started"}),
                 json!({"kind": "node_finished", "node_key": "orders", "outcome": "failed",
                     "rows_affected": null, "error_code": "T002", "skipped_because_of": null,
-                    "error_message": raw}),
+                    "error_message": raw, "warnings": [
+                        "AUTOMATIC START CAPPED: password=orders-db-pass",
+                        "no batches to process",
+                        "AUTOMATIC START CAPPED: password=orders-db-pass"]}),
                 json!({"kind": "node_finished", "node_key": "customers", "outcome": "skipped",
                     "rows_affected": null, "error_code": null, "skipped_because_of": "orders"}),
             ] {
@@ -112,13 +116,60 @@ fn given_a_failed_node_when_people_read_its_error_then_only_evidence_on_that_nod
             }
             let member = (&roles.context, roles.member_id);
             let location = roles.location_id;
-            let read = |who, run_id, node: &'static str| {
-                read_person_run_node_error(store, who, (location, "development"), (run_id, node))
+            let unknown_run = Uuid::from_u128(9);
+            let keys: Vec<RunNodeErrorKey> = [
+                (run_id, "orders"),
+                (run_id, "customers"),
+                (run_id, "products"),
+                (unknown_run, "orders"),
+            ]
+            .into_iter()
+            .map(|(run_id, node)| RunNodeErrorKey {
+                run_id,
+                node_key: node.into(),
+            })
+            .collect();
+            let read = |who, keys| {
+                read_person_run_node_errors(store, who, (location, "development"), keys)
             };
-            let error = read(member, run_id, "orders")
-                .await
-                .expect("evidence on orders")
-                .expect("orders ran");
+            let administrator = (&roles.context, credentials(&roles.administrator));
+            let outcomes = |reads: Vec<RunNodeErrorRead>| {
+                reads
+                    .into_iter()
+                    .map(|read| {
+                        (
+                            read.run_id,
+                            read.node_key,
+                            read.error.is_some(),
+                            read.refusal.is_some(),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let reads = read(member, &keys[..2]).await.expect("one read for both");
+            let error = reads[0].error.clone().expect("orders ran");
+            assert_eq!(
+                outcomes(reads),
+                vec![
+                    (run_id, "orders".into(), true, false),
+                    (run_id, "customers".into(), false, true),
+                ],
+                "{}: in the order asked, evidence on orders reads it and customers is refused on its own entry",
+                test_case.description
+            );
+            assert_eq!(
+                outcomes(
+                    read(administrator, &keys[2..])
+                        .await
+                        .expect("administrator")
+                ),
+                vec![
+                    (run_id, "products".into(), false, false),
+                    (unknown_run, "orders".into(), false, false),
+                ],
+                "{}: a node outside the run and an unknown run are neither read nor refused",
+                test_case.description
+            );
             let message = error.message.expect("reported message");
             assert_eq!(
                 (
@@ -135,35 +186,51 @@ fn given_a_failed_node_when_people_read_its_error_then_only_evidence_on_that_nod
                 "{}: secrets are redacted before the cut: {message}",
                 test_case.description
             );
-            assert!(
-                matches!(
-                    read(member, run_id, "customers").await,
-                    Err(ControlError::Denied { .. })
-                ),
-                "{}: evidence on another node does not reach this one",
+            assert_eq!(
+                error.warnings,
+                [
+                    "AUTOMATIC START CAPPED: password=[REDACTED]",
+                    "no batches to process"
+                ],
+                "{}: warnings are redacted and a repeat is kept once",
                 test_case.description
             );
-            let administrator = (&roles.context, credentials(&roles.administrator));
-            let skipped = read(administrator, run_id, "customers")
+            let counts: Vec<(String, i64)> = list_run_nodes(store, run_id)
+                .await
+                .expect("run nodes")
+                .into_iter()
+                .map(|node| (node.node_key, node.warning_count))
+                .collect();
+            assert_eq!(
+                counts,
+                [("customers".to_owned(), 0), ("orders".to_owned(), 2)],
+                "{}: the run's nodes count warnings without their text",
+                test_case.description
+            );
+            let skipped = read(administrator, &keys[1..2])
                 .await
                 .expect("administrator")
+                .remove(0)
+                .error
                 .expect("customers was selected");
             assert_eq!(
-                (skipped.message, skipped.path),
-                (None, None),
+                (skipped.message, skipped.path, skipped.warnings.len()),
+                (None, None, 0),
                 "{}: no reported text and no published path",
                 test_case.description
             );
-            for (run_id, node) in [(run_id, "products"), (Uuid::from_u128(9), "orders")] {
-                assert!(
-                    read(administrator, run_id, node)
-                        .await
-                        .expect("administrator")
-                        .is_none(),
-                    "{}: a node outside the run and an unknown run are not found",
-                    test_case.description
-                );
-            }
+            let too_many = vec![keys[0].clone(); 101];
+            assert!(
+                matches!(
+                    read(administrator, &too_many).await,
+                    Err(ControlError::Invalid(_))
+                ) && matches!(
+                    read(administrator, &[]).await,
+                    Err(ControlError::Invalid(_))
+                ),
+                "{}: one read asks for 1 to 100 nodes",
+                test_case.description
+            );
             let stored = rows(
                 store,
                 "SELECT payload FROM recall_events WHERE invocation_id=$1 AND event_type='run_node_finished'",
@@ -180,14 +247,21 @@ fn given_a_failed_node_when_people_read_its_error_then_only_evidence_on_that_nod
             );
             let audited = rows(
                 store,
-                "SELECT count(*) AS reads FROM sqb_security_audit WHERE action='error.read'",
+                "SELECT action, count(*) AS reads FROM sqb_security_audit \
+                 WHERE action IN ('error.read','authorization.denied') GROUP BY action ORDER BY action",
                 vec![],
             )
             .await;
             assert_eq!(
-                audited[0]["reads"].as_i64(),
-                Some(4),
-                "{}: every allowed read is audited",
+                audited
+                    .iter()
+                    .map(|row| (
+                        row["action"].as_str().unwrap_or_default(),
+                        row["reads"].as_i64()
+                    ))
+                    .collect::<Vec<_>>(),
+                vec![("authorization.denied", Some(1)), ("error.read", Some(4))],
+                "{}: every node is audited on its own, allowed or refused; an over-long read audits nothing",
                 test_case.description
             );
             close_test_store(fixture).await;
@@ -266,14 +340,19 @@ fn given_a_nul_in_a_failed_nodes_error_when_reported_then_its_failure_and_messag
                 vec![Parameter::Id(run_id)],
             )
             .await;
-            let error = read_person_run_node_error(
+            let error = read_person_run_node_errors(
                 store,
                 (&roles.context, credentials(&roles.administrator)),
                 (roles.location_id, "development"),
-                (run_id, "orders"),
+                &[RunNodeErrorKey {
+                    run_id,
+                    node_key: "orders".into(),
+                }],
             )
             .await
             .expect("administrator")
+            .remove(0)
+            .error
             .expect("orders ran");
             assert_eq!(
                 (nodes[0]["status"].as_str(), error.message.as_deref()),

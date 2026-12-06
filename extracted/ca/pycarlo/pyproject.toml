@@ -4,6 +4,7 @@ enableTypeIgnoreComments = true
 exclude = [
   "**/__pycache__",
   "**/.*",
+  "build/",
   "examples/",
   "pycarlo/lib/schema.py",
   "tests/data/schema_original.py",

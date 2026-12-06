@@ -89,13 +89,14 @@ def sync_detailed(
     """Cancel a domain change that is still waiting.
 
      Cancels the site's rename saga while it is still WAITING — for the new name to be pointed at the
-    site (`waiting_for`) or for its certificate (`waiting_for_certificate`). The saga undoes the zones
-    it prepared for the new name and ends; the site stays on its current address, which never stopped
-    working. Returns `202 Accepted` with `status: cancelling` — the undo runs in the saga, so read
-    `getSiteRenameStatus` until nothing is waiting. `409` with `refusal.rename.nothingToCancel` when no
-    change is waiting (none running, or one already past its wait and finishing — it cannot be stopped
-    half-way). Writes the `site.domain.rename_cancelled` audit row. Requires `sites.create` (the same
-    authority that starts a change).
+    site (`waiting_for`) or for its certificate (`waiting_for_certificate`), or paused after a failure
+    on our side before it tries again (`retrying`). The saga undoes the zones it prepared for the new
+    name and ends; the site stays on its current address, which never stopped working. Returns `202
+    Accepted` with `status: cancelling` — the undo runs in the saga, so read `getSiteRenameStatus` until
+    nothing is waiting. `409` with `refusal.rename.nothingToCancel` when no change is waiting (none
+    running, or one already past its wait and finishing — it cannot be stopped half-way). Writes the
+    `site.domain.rename_cancelled` audit row. Requires `sites.create` (the same authority that starts a
+    change).
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -128,13 +129,14 @@ def sync(
     """Cancel a domain change that is still waiting.
 
      Cancels the site's rename saga while it is still WAITING — for the new name to be pointed at the
-    site (`waiting_for`) or for its certificate (`waiting_for_certificate`). The saga undoes the zones
-    it prepared for the new name and ends; the site stays on its current address, which never stopped
-    working. Returns `202 Accepted` with `status: cancelling` — the undo runs in the saga, so read
-    `getSiteRenameStatus` until nothing is waiting. `409` with `refusal.rename.nothingToCancel` when no
-    change is waiting (none running, or one already past its wait and finishing — it cannot be stopped
-    half-way). Writes the `site.domain.rename_cancelled` audit row. Requires `sites.create` (the same
-    authority that starts a change).
+    site (`waiting_for`) or for its certificate (`waiting_for_certificate`), or paused after a failure
+    on our side before it tries again (`retrying`). The saga undoes the zones it prepared for the new
+    name and ends; the site stays on its current address, which never stopped working. Returns `202
+    Accepted` with `status: cancelling` — the undo runs in the saga, so read `getSiteRenameStatus` until
+    nothing is waiting. `409` with `refusal.rename.nothingToCancel` when no change is waiting (none
+    running, or one already past its wait and finishing — it cannot be stopped half-way). Writes the
+    `site.domain.rename_cancelled` audit row. Requires `sites.create` (the same authority that starts a
+    change).
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -162,13 +164,14 @@ async def asyncio_detailed(
     """Cancel a domain change that is still waiting.
 
      Cancels the site's rename saga while it is still WAITING — for the new name to be pointed at the
-    site (`waiting_for`) or for its certificate (`waiting_for_certificate`). The saga undoes the zones
-    it prepared for the new name and ends; the site stays on its current address, which never stopped
-    working. Returns `202 Accepted` with `status: cancelling` — the undo runs in the saga, so read
-    `getSiteRenameStatus` until nothing is waiting. `409` with `refusal.rename.nothingToCancel` when no
-    change is waiting (none running, or one already past its wait and finishing — it cannot be stopped
-    half-way). Writes the `site.domain.rename_cancelled` audit row. Requires `sites.create` (the same
-    authority that starts a change).
+    site (`waiting_for`) or for its certificate (`waiting_for_certificate`), or paused after a failure
+    on our side before it tries again (`retrying`). The saga undoes the zones it prepared for the new
+    name and ends; the site stays on its current address, which never stopped working. Returns `202
+    Accepted` with `status: cancelling` — the undo runs in the saga, so read `getSiteRenameStatus` until
+    nothing is waiting. `409` with `refusal.rename.nothingToCancel` when no change is waiting (none
+    running, or one already past its wait and finishing — it cannot be stopped half-way). Writes the
+    `site.domain.rename_cancelled` audit row. Requires `sites.create` (the same authority that starts a
+    change).
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -199,13 +202,14 @@ async def asyncio(
     """Cancel a domain change that is still waiting.
 
      Cancels the site's rename saga while it is still WAITING — for the new name to be pointed at the
-    site (`waiting_for`) or for its certificate (`waiting_for_certificate`). The saga undoes the zones
-    it prepared for the new name and ends; the site stays on its current address, which never stopped
-    working. Returns `202 Accepted` with `status: cancelling` — the undo runs in the saga, so read
-    `getSiteRenameStatus` until nothing is waiting. `409` with `refusal.rename.nothingToCancel` when no
-    change is waiting (none running, or one already past its wait and finishing — it cannot be stopped
-    half-way). Writes the `site.domain.rename_cancelled` audit row. Requires `sites.create` (the same
-    authority that starts a change).
+    site (`waiting_for`) or for its certificate (`waiting_for_certificate`), or paused after a failure
+    on our side before it tries again (`retrying`). The saga undoes the zones it prepared for the new
+    name and ends; the site stays on its current address, which never stopped working. Returns `202
+    Accepted` with `status: cancelling` — the undo runs in the saga, so read `getSiteRenameStatus` until
+    nothing is waiting. `409` with `refusal.rename.nothingToCancel` when no change is waiting (none
+    running, or one already past its wait and finishing — it cannot be stopped half-way). Writes the
+    `site.domain.rename_cancelled` audit row. Requires `sites.create` (the same authority that starts a
+    change).
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

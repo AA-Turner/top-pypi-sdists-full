@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: rasterstats
-Version: 0.22.0
+Version: 0.23.0
 Summary: Summarize geospatial raster datasets based on vector geometries
 Project-URL: Documentation, https://pythonhosted.org/rasterstats/
 Project-URL: Source Code, https://github.com/perrygeo/python-rasterstats

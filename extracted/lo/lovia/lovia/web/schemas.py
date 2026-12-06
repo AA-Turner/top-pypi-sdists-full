@@ -209,11 +209,15 @@ class ProcessInfo(BaseModel):
     # Unix seconds by this server's clock.
     started_at: float = 0.0
     ended_at: float | None = None
-    # What ended it: itself, the user (the kill route), the model, the server
+    # What ended it: itself, the user (the kill route), the model, the end of
+    # its subagent task, a rewind past the call that started it, the server
     # going down, its workspace session closing, or a lost connection.
-    ended_by: Literal["exit", "user", "model", "shutdown", "closed", "lost"] | None = (
-        None
-    )
+    ended_by: (
+        Literal[
+            "exit", "user", "model", "task_end", "rewind", "shutdown", "closed", "lost"
+        ]
+        | None
+    ) = None
     output_chars: int = 0
     last_line: str = ""
 
@@ -322,6 +326,41 @@ class DesktopInfo(BaseModel):
     edit: bool
 
 
+class Features(BaseModel):
+    """What this server can do (``ServerInfo.features``). Every key is always
+    present; what every server has (schedules, ``/api/events``) has no key."""
+
+    # The store has a checkpointer: an interrupted run can be resumed.
+    checkpointing: bool
+    # New chats get a generated title.
+    titles: bool
+    # Truthy for both ``followups=True`` and a custom FollowupFn, so the UI
+    # only asks for chips on servers that can produce them.
+    followups: bool
+    # Voice input, as configured at this moment (Settings can turn it on and
+    # off while the server runs).
+    transcription: bool
+    # Some agent has a workspace / the Memory plugin.
+    workspace: bool
+    memory: bool
+    # Edit-and-resend / regenerate need the store's off-protocol rewind (both
+    # bundled stores have it; custom ones may not).
+    rewind: bool
+    # /api/config exists: the server is configured from the UI
+    # (``default_app`` only — never an app from ``create_app``).
+    settings: bool
+    # A chat may pick its own model (a request's ``model``, a session PATCH):
+    # where there are models to pick from.
+    chat_model: bool
+    # create_app(workspaces=): chats pick a mode, and a directory from
+    # GET /api/workspaces (whose can_add says if any beyond the agent's own
+    # may be added).
+    workspace_switch: bool
+    # /api/originals: the earlier versions of the files a chat's file tools
+    # wrote, with a diff and a restore.
+    originals: bool
+
+
 class ServerInfo(BaseModel):
     """Server-level capabilities, for a custom UI to introspect on load."""
 
@@ -332,7 +371,7 @@ class ServerInfo(BaseModel):
     # False only when the CLI serves its not-yet-configured state (no agents
     # to chat with until /api/config receives a model).
     configured: bool = True
-    features: dict[str, bool] = Field(default_factory=dict)
+    features: Features
     # The longest take voice input's service accepts, in seconds, where it
     # is known: the page stops recording just short of it. None: the page's
     # own cap.
@@ -398,7 +437,7 @@ class ChatRequest(BaseModel):
     # A new chat's directory (an absolute path; ``~`` expands), on a server
     # with create_app(workspaces=); None: the agent's own. Fixed for the
     # chat's life — an existing chat ignores it.
-    workspace: str | None = Field(default=None, max_length=4096)
+    workspace_root: str | None = Field(default=None, max_length=4096)
     # The run's model, on a server whose chats pick one
     # (``features.chat_model``); an explicit null: the server's default. A new
     # chat keeps it as its own; for an existing one it is this message's run's
@@ -517,6 +556,9 @@ class MessageOut(BaseModel):
     is_error: bool = False
     # Image stubs for a ``tool`` message whose result carried image parts.
     images: list[ToolImageOut] = Field(default_factory=list)
+    # For a ``tool`` message whose call started a leg of a subagent task: the
+    # task's spawn id, as the live ``tool_result`` frame carried it.
+    task: str | None = None
     # Populated only for a synthetic ``role="context_compacted"`` entry: the
     # persisted compaction notice ({reason, reactive, summary, tokens_before,
     # tokens_after, detail}) that ``renderHistory`` replays. ``None`` for every
@@ -542,6 +584,34 @@ class SessionOrigin(BaseModel):
     exists: bool = True
 
 
+class RunErrorOut(BaseModel):
+    """Why a run did not complete — the one shape of it, on a chat, a chat's
+    summary, a run record, a schedule and the ``run_finished`` event."""
+
+    message: str
+    # A RunErrorCode (lovia/web/errors.py), always.
+    code: str
+
+    @classmethod
+    def recorded(
+        cls, message: str | None, code: str | None, status: str
+    ) -> RunErrorOut | None:
+        """A run record's ``error`` / ``error_code`` / ``status`` as the API
+        tells them; None when it holds no error.
+
+        A record keeps a code only when an exception ended the run. A stop
+        keeps none — the user's and a shutdown's both read ``cancelled`` —
+        nor does a schedule's fire that started no run, nor a record from
+        before codes were kept: those read ``internal``, "anything else".
+        """
+        if not message:
+            return None
+        if not code:
+            stopped = status == "cancelled" or message == "cancelled"
+            code = "cancelled" if stopped else "internal"
+        return cls(message=message, code=code)
+
+
 class SessionDetail(BaseModel):
     id: str
     title: str | None = None
@@ -560,9 +630,9 @@ class SessionDetail(BaseModel):
     # "max_turns", "budget" or "error") — the next message continues it.
     waiting: dict[str, Any] | None = None
     # The chat's last run, when it failed for good and nothing ran since: its
-    # error as ``{message, code}`` (``code`` a RunErrorCode, or null) — what
-    # the run's ``error`` frame said, for a page opened afterwards.
-    last_error: dict[str, Any] | None = None
+    # error — what the run's ``error`` frame said, for a page opened
+    # afterwards.
+    last_error: RunErrorOut | None = None
     pinned: bool = False
     # Put away by the user: left out of GET /api/sessions unless asked for.
     archived: bool = False
@@ -584,6 +654,9 @@ class SessionDetail(BaseModel):
     # The model the chat picked, where the server lets chats pick one
     # (``ServerInfo.features.chat_model``); None: the server's default.
     model: str | None = None
+    # Clear finished: the marks of the chat's ended tasks and commands the
+    # Background tab hides; see SessionPatch.background_cleared.
+    background_cleared: list[str] = Field(default_factory=list)
     # False: the store has no such chat (an id from another database, or one
     # deleted) — the rest is a placeholder; a first message starts it anew.
     exists: bool = True
@@ -602,10 +675,12 @@ class ChatSessionInfo(BaseModel):
     parent_id: str | None = None
     # Task sessions only: the spawn the ``spawn_subagent`` result names (None
     # for one from before 0.9.285), and how the latest run stands — its status
-    # ("completed", "failed", "cancelled", …) and, once over, how long it took.
+    # ("completed", "failed", "cancelled", …) and, once over, how long it took
+    # and when it ended.
     spawn_id: str | None = None
     last_run_status: str | None = None
     last_run_seconds: float | None = None
+    last_run_ended_at: float | None = None
     # Where the chat came from (see SessionDetail.origin). The sidebar marks
     # a "fork", since a branch starts with its source's title, and a
     # "schedule"'s chat.
@@ -644,7 +719,7 @@ class SessionSummary(BaseModel):
     # The last answer, once no run is live or waiting.
     report: str | None = None
     # Why the latest run failed.
-    error: str | None = None
+    error: RunErrorOut | None = None
 
 
 class RunInfo(BaseModel):
@@ -662,7 +737,7 @@ class RunInfo(BaseModel):
     turns: int
     # What started the run: "user" | "schedule:<id>" | "subagent:<session>"
     # (":fork" after it for a fork's) | "subagent-report:<task>" |
-    # "spawn:<session>" — lets a UI tie a live
+    # "subagent-message:<task>" | "spawn:<session>" — lets a UI tie a live
     # run back to what fired it.
     source: str = "user"
     # Epoch seconds when the run began — the sidebar's elapsed ticker.
@@ -700,9 +775,8 @@ class RunRecordInfo(BaseModel):
         "skipped",
         "waiting",
     ]
-    error: str | None = None
-    # ``error``'s RunErrorCode, when an exception ended the run.
-    error_code: str | None = None
+    # Why it did not complete; None for one that did, or still runs or waits.
+    error: RunErrorOut | None = None
     started_at: float
     finished_at: float | None = None
     # Token spend, when known: {input_tokens, output_tokens, total_tokens}.
@@ -723,7 +797,7 @@ class ScheduleSpec(BaseModel):
     agent: str | None = None
     session_id: str | None = None
     # Where a fire's fresh chat works, as for a new chat (ChatRequest's
-    # ``workspace`` / ``workspace_mode``); a continued chat keeps its own.
+    # ``workspace_root`` / ``workspace_mode``); a continued chat keeps its own.
     workspace_root: str | None = Field(default=None, max_length=4096)
     workspace_mode: Literal["readonly", "coding", "trusted"] | None = None
     trigger_kind: Literal["cron", "every", "at"]
@@ -787,9 +861,9 @@ class ScheduleInfo(BaseModel):
     last_session_id: str | None = None
     # Outcome of the schedule's most recent run, derived from its run records:
     # "ok" | "error" | None (never fired or still running); ``last_error``
-    # carries the message behind an "error".
+    # is what is behind an "error".
     last_status: str | None = None
-    last_error: str | None = None
+    last_error: RunErrorOut | None = None
     created_at: float
     updated_at: float
     # Stop condition + safety nets (see ScheduleSpec). ``fire_count`` counts
@@ -854,8 +928,8 @@ class RewindResponse(BaseModel):
 
 class SessionPatch(BaseModel):
     """Partial update for a session — rename, (un)pin, (un)archive, switch its
-    permission mode or model; applies whichever fields are set. ``model``
-    alone tells an explicit ``null`` (back on the server's default) from a
+    permission mode or model, clear its finished background work; applies
+    whichever fields are set. ``model`` tells an explicit ``null`` from a
     field left out."""
 
     # "" (or only spaces) clears the title; no generated title replaces it.
@@ -871,6 +945,17 @@ class SessionPatch(BaseModel):
     workspace_root: str | None = Field(default=None, min_length=1, max_length=4096)
     # Applies from the chat's next run; a live run keeps the model it began on.
     model: str | None = Field(default=None, max_length=64)
+    # Clear finished: the whole list of what the Background tab hides — the
+    # web UI's marks of ended items (`cmd:<process id>`, `task:<id>@<end>`);
+    # [] hides nothing. Opaque to the server; repeats are dropped.
+    background_cleared: (
+        list[Annotated[str, Field(min_length=1, max_length=200)]] | None
+    ) = Field(default=None, max_length=1000)
+
+    @field_validator("background_cleared")
+    @classmethod
+    def _once_each(cls, marks: list[str] | None) -> list[str] | None:
+        return None if marks is None else list(dict.fromkeys(marks))
 
 
 class TodoItemOut(BaseModel):

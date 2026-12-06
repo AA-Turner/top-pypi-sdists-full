@@ -12,7 +12,7 @@ import { api } from '../core/api.js';
 import {
   mountComponent,
   parseEnvelope,
-  registerRenderer,
+  registerBuiltinRenderer,
   unmountComponent,
 } from './components.js';
 import { renderLineDiff } from './diff.js';
@@ -20,15 +20,16 @@ import { t } from '../core/i18n.js';
 import { icon } from '../ui/icons.js';
 import { store } from '../core/store.js';
 import {
-  TOOL_VIEW_KIND,
+  TOOL_CARD_KIND,
   argEchoed,
+  toolCardChain,
+  toolCardField,
   toolInfo,
-  toolViewChain,
-  toolViewField,
   valueEchoed,
-  watchToolViews,
-} from './tool-views.js';
-import { copyToClipboard, openImageLightbox } from '../ui/ui.js';
+  watchToolCards,
+} from './tool-cards.js';
+import { copyToClipboard } from '../ui/copy.js';
+import { openImageLightbox } from '../ui/dialog.js';
 import { cloneTemplate, escapeHtml, highlightIn } from '../core/util.js';
 
 /** @typedef {'running' | 'awaiting' | 'done' | 'error'} ToolStatus */
@@ -89,16 +90,16 @@ export function findPendingToolNode(bubble, id) {
   return null;
 }
 
-// A tool view's `render` draws through the component machinery (errors
+// A tool card's `render` draws through the component machinery (errors
 // contained, async cleanup, theme re-renders), under a kind of lovia's own.
-registerRenderer(TOOL_VIEW_KIND, {
+registerBuiltinRenderer(TOOL_CARD_KIND, {
   render: (el, props, ctx) => {
-    const tool = /** @type {import('./tool-views.js').ToolInfo} */ (props);
-    return toolViewField(tool.name, 'render')?.(el, tool, ctx);
+    const tool = /** @type {LoviaToolInfo} */ (props);
+    return toolCardField(tool.name, 'render')?.(el, tool, ctx);
   },
   snapshot: (props, ctx) => {
-    const tool = /** @type {import('./tool-views.js').ToolInfo} */ (props);
-    return toolViewField(tool.name, 'snapshot')?.(tool, ctx) ?? '';
+    const tool = /** @type {LoviaToolInfo} */ (props);
+    return toolCardField(tool.name, 'snapshot')?.(tool, ctx) ?? '';
   },
 });
 
@@ -225,7 +226,7 @@ export function fillParams(container, args) {
  * @param {string | undefined} args
  * @returns {string | null}
  */
-export function toolPath(args) {
+function toolPath(args) {
   try {
     const p = JSON.parse(args || '{}').path;
     return typeof p === 'string' && p ? p : null;
@@ -325,8 +326,8 @@ export function setToolStatus(node, status) {
 }
 
 /**
- * Bring a card's view-driven parts up to date: its summary line and, until
- * its result is a UI envelope, the body a tool view draws. Call once a fresh
+ * Bring a card's registered parts up to date: its summary line and, until
+ * its result is a UI envelope, the body a registered tool card draws. Call once a fresh
  * card is in the document; setToolResult and setToolStatus call it too.
  * @param {HTMLElement} node
  * @param {boolean} [live]
@@ -337,19 +338,19 @@ export function refreshTool(node, live = false) {
   syncToolUi(node, live);
 }
 
-// The one-line summary a tool view gives in place of `name(args)`; the
+// The one-line summary a tool card gives in place of `name(args)`; the
 // default comes back when it gives none (or throws).
 function applySummary(node) {
   const state = states.get(node);
   const summary = node.querySelector('summary');
   if (!state || !summary) return;
   let text = null;
-  for (const fn of toolViewChain(state.name, 'summary')) {
+  for (const fn of toolCardChain(state.name, 'summary')) {
     try {
       const out = fn(toolInfo(state));
       if (typeof out === 'string' && out.trim()) text = out.trim();
     } catch (err) {
-      console.error(`lovia tool view "${state.name}" summary failed:`, err);
+      console.error(`lovia tool card "${state.name}" summary failed:`, err);
     }
     if (text !== null) break;
   }
@@ -374,10 +375,10 @@ function applySummary(node) {
   node.classList.toggle('lv-tool--path-echoed', path !== null && valueEchoed(path, text));
 }
 
-// Re-apply a view registered late (a slow extension) to the cards on screen
-// it covers. A card showing a result's own UI envelope keeps it as is:
+// Re-apply a tool card registered late (a slow extension) to the cards on
+// screen it covers. A card showing a result's own UI envelope keeps it as is:
 // redrawing would replay it (an html page would come back paused).
-watchToolViews((name) => {
+watchToolCards((name) => {
   for (const node of document.querySelectorAll('#transcript [data-part="tool"]')) {
     const card = /** @type {HTMLElement} */ (node);
     if (name !== '*' && card.dataset.tool !== name) continue;
@@ -508,8 +509,8 @@ function syncToolUi(node, live) {
   let comp = state.isError || state.result === undefined
     ? null
     : parseEnvelope(state.result, state.arguments);
-  if (!comp && toolViewField(state.name, 'render')) {
-    comp = { kind: TOOL_VIEW_KIND, props: toolInfo(state) };
+  if (!comp && toolCardField(state.name, 'render')) {
+    comp = { kind: TOOL_CARD_KIND, props: toolInfo(state) };
   }
   let el = /** @type {HTMLElement | null} */ (node.querySelector(':scope > .lv-tool-ui'));
   if (!comp) {
@@ -522,7 +523,7 @@ function syncToolUi(node, live) {
     delete node.dataset.ui;
     return;
   }
-  node.dataset.ui = comp.kind === TOOL_VIEW_KIND ? 'view' : 'envelope';
+  node.dataset.ui = comp.kind === TOOL_CARD_KIND ? 'card' : 'envelope';
   liftStep(node); // the component is the payload: out of a folded group, before it mounts
   if (!el) {
     el = document.createElement('div');
@@ -556,24 +557,21 @@ function isPlainEdit(node, text) {
   );
 }
 
-// What shell(background=true) answers (workspace/tools.py _render_command_result),
-// and spawn_subagent / send_to_subagent to a finished task
-// (plugins/subagents.py): tests/web pins them.
+// What shell(background=true) answers (workspace/tools.py
+// _render_command_result): tests/web pins it.
 const STARTED_PROCESS = /^started background process (\S+) \(pid /;
-const STARTED_TASK = /^Subagent \S+ \(.*\) started in the background \[spawn ([0-9a-f]+)\]/;
-const CONTINUED_TASK = /^Subagent \S+ continues with your message \[spawn ([0-9a-f]+)\]/;
 
-/** A card that started something in the background opens it in the panel. */
-function offerBackground(node, result) {
+/**
+ * A card that started something in the background opens it in the panel: a
+ * command by its result's text, a subagent task by the spawn id the server
+ * sent with the result (`task`).
+ * @param {HTMLElement} node
+ * @param {string} result
+ * @param {string | null | undefined} spawnId
+ */
+function offerBackground(node, result, spawnId) {
   if (node.querySelector('.lv-tool-open-background')) return;
-  const { tool } = node.dataset;
-  const id = tool === 'shell' ? STARTED_PROCESS.exec(result)?.[1] : null;
-  const spawnId =
-    tool === 'spawn_subagent'
-      ? STARTED_TASK.exec(result)?.[1]
-      : tool === 'send_to_subagent'
-        ? CONTINUED_TASK.exec(result)?.[1]
-        : null;
+  const id = node.dataset.tool === 'shell' ? STARTED_PROCESS.exec(result)?.[1] : null;
   if (!id && !spawnId) return;
   const open = toolActionBtn(id ? 'terminal' : 'bot', t(id ? 'bg.viewOutput' : 'bg.viewTask'));
   open.classList.add('lv-tool-open-file', 'lv-tool-open-background');
@@ -598,8 +596,10 @@ function offerBackground(node, result) {
  * @param {any[] | undefined} images
  * @param {boolean} [live] The result just arrived on the stream (components
  *   see it as ctx.live), rather than a reopened chat replaying it.
+ * @param {string | null} [task] The spawn id of the subagent task the call
+ *   started a leg of, as the server names it with the result.
  */
-export function setToolResult(node, result, isError, images, live = false) {
+export function setToolResult(node, result, isError, images, live = false, task) {
   const state = states.get(node);
   if (state) {
     state.result = String(result ?? '');
@@ -610,7 +610,7 @@ export function setToolResult(node, result, isError, images, live = false) {
   node.dataset.status = isError ? 'error' : 'done';
   renderToolImages(node, images);
   refreshTool(node, live);
-  if (!isError) offerBackground(node, String(result ?? ''));
+  if (!isError) offerBackground(node, String(result ?? ''), task);
   const pre = /** @type {HTMLElement | null} */ (node.querySelector('.lv-tool-result'));
   if (!pre) return;
   const { text, meta } = splitReadFileHeader(node, String(result ?? ''), isError);

@@ -912,7 +912,9 @@ def write_kappa_to_hdf5(
     frequency: NDArray[np.double] | None = None,
     group_velocity: NDArray[np.double] | None = None,
     gv_by_gv: NDArray[np.double] | None = None,
-    mean_free_path: NDArray[np.double] | None = None,
+    vm_by_vm_intra: NDArray[np.double] | None = None,
+    degenerate_intraband: str | None = None,
+    mean_free_path: NDArray[np.double] | None = None,  # REMOVE-AT-V5
     heat_capacity: NDArray[np.double] | None = None,
     kappa: NDArray[np.double] | None = None,
     mode_kappa: NDArray[np.double] | None = None,
@@ -942,7 +944,23 @@ def write_kappa_to_hdf5(
     ``extra_datasets`` is a plugin extension point: each key becomes an HDF5
     dataset name and the corresponding array is written with compression.
 
+    ``vm_by_vm_intra`` is the intra-band velocity products of the inter-band
+    RTA methods, and ``degenerate_intraband`` is the choice of the intra-band
+    part at sets of degenerate bands with which they were computed.
+
+    ``mean_free_path`` is deprecated and will be removed in v5.0.  It is not
+    written to the file.
+
     """
+    # REMOVE-AT-V5
+    if mean_free_path is not None:
+        warnings.warn(
+            "mean_free_path parameter of write_kappa_to_hdf5 is deprecated and "
+            "will be removed in v5.0. It is not written to the file.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+
     if band_index is None:
         band_indices = None
     else:
@@ -975,9 +993,14 @@ def write_kappa_to_hdf5(
             )
         if gv_by_gv is not None:
             w.create_dataset("gv_by_gv", data=gv_by_gv)
-        # if mean_free_path is not None:
-        #     w.create_dataset('mean_free_path', data=mean_free_path,
-        #                      compression=compression)
+        if vm_by_vm_intra is not None:
+            w.create_dataset(
+                "vm_by_vm_intra", data=vm_by_vm_intra, compression=compression
+            )
+        if degenerate_intraband is not None:
+            w.create_dataset(
+                "degenerate_intraband", data=np.bytes_(degenerate_intraband)
+            )
         if heat_capacity is not None:
             w.create_dataset(
                 "heat_capacity", data=heat_capacity, compression=compression

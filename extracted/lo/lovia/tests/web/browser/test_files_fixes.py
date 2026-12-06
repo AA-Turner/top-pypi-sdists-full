@@ -18,6 +18,7 @@ import pytest
 from ._files_panel_site import (
     ALT,
     BROWSE,
+    CHANGES,
     CHAT,
     LIST,
     OTHER,
@@ -63,13 +64,13 @@ def test_a_late_change_list_is_not_drawn_over_the_next_chat_in_its_folder(
     page: Any, site: Site
 ) -> None:
     load(page, f"{site.url}?session={CHAT}")
-    release = held(page, f"**/api/workspace/changes?*session={CHAT}*")
+    release = held(page, f"**/api/workspace/changes?*session_id={CHAT}*")
     with page.expect_request("**/api/workspace/changes*"):
         page.click("#files-btn")
     switch_chat(page, OTHER)  # the same folder: no new listing of its own
     # Its own list, asked without waiting for the last chat's.
     expect(names(page)).to_have_text(["guide.md"])
-    with nothing_newer(page, f"**/api/workspace/changes?*session={OTHER}*"):
+    with nothing_newer(page, f"**/api/workspace/changes?*session_id={OTHER}*"):
         release()  # CHAT's, asked with CHAT's files
         expect(names(page)).to_have_text(["guide.md"])
         expect(page.locator(STAT)).to_have_text("+2")
@@ -79,7 +80,7 @@ def test_the_next_chats_list_says_loading_not_that_it_changed_nothing(
     page: Any, site: Site
 ) -> None:
     open_panel(page, site, CHAT)
-    pattern = f"**/api/workspace/changes?*session={OTHER}*"
+    pattern = f"**/api/workspace/changes?*session_id={OTHER}*"
     release = held(page, pattern)
     with page.expect_request(pattern):
         switch_chat(page, OTHER)  # it changed docs/guide.md
@@ -161,6 +162,29 @@ def test_the_panels_tab_is_kept_across_a_reload(page: Any, site: Site) -> None:
     expect(page.locator(BROWSE)).to_have_attribute("aria-selected", "true")
 
 
+def test_the_last_tabs_rows_open_nothing_until_the_new_tabs_list_is_in(
+    page: Any, site: Site
+) -> None:
+    # #697: after a reload Changes is cold, and the tree stayed on screen,
+    # live, under the Changes tab: a click there opened the whole file.
+    open_panel(page, site, CHAT, BROWSE)
+    load(page, f"{site.url}?session={CHAT}")
+    expect(names(page)).to_have_text(ROOT)
+    release = held(page, f"**/api/workspace/changes?*session_id={CHAT}*")
+    with page.expect_request("**/api/workspace/changes*"):
+        page.click(CHANGES)
+    stale = row(page, "report.md")
+    expect(stale).to_be_visible()  # the tree's rows wait, rather than blank
+    box = stale.bounding_box()
+    assert box is not None
+    page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    release()
+    expect(names(page)).to_have_text(["summary.md", "report.md"])
+    expect(page.locator("#files-viewer-name")).to_be_hidden()
+    row(page, "report.md").click()  # the change list's own row works
+    expect(page.locator("#files-viewer-name")).to_have_text("report.md")
+
+
 # ---- Focus ------------------------------------------------------------------------
 
 
@@ -237,6 +261,38 @@ def test_back_before_a_files_versions_are_known_returns_to_its_row(
     expect(row(page, "report.md")).to_be_focused()
 
 
+def test_escape_before_a_files_versions_are_known_closes_it(
+    page: Any, site: Site
+) -> None:
+    open_panel(page, site, CHAT)
+    with page.expect_request("**/api/originals?*"):
+        held(page, "**/api/originals?*")  # never answered here
+        page.click("#files-refresh")  # asks for the chat's versions anew
+    row(page, "report.md").click()  # opens while they are on their way
+    expect(page.locator("#files-viewer-name")).to_have_text("report.md")
+    page.keyboard.press("Escape")
+    expect(page.locator("#files-viewer")).to_be_hidden()
+    expect(row(page, "report.md")).to_be_focused()
+
+
+def test_a_file_still_looking_up_its_versions_stays_with_its_tab(
+    page: Any, site: Site
+) -> None:
+    open_panel(page, site, CHAT)
+    with page.expect_request("**/api/originals?*"):
+        release = held(page, "**/api/originals?*")
+        page.click("#files-refresh")  # asks for the chat's versions anew
+    row(page, "report.md").click()  # opens while they are on their way
+    expect(page.locator("#files-viewer-name")).to_have_text("report.md")
+    page.click(BROWSE)
+    expect(page.locator("#files-viewer")).to_be_hidden()
+    expect(row(page, "README.md")).to_be_visible()
+    release()  # the versions arrive: report.md waits on its own tab
+    expect(page.locator("#files-viewer")).to_be_hidden()
+    page.click(CHANGES)
+    expect(page.locator("#files-viewer-name")).to_have_text("report.md")
+
+
 def test_a_chat_switch_leaves_the_keyboard_on_the_lists_tab_stop(
     page: Any, site: Site
 ) -> None:
@@ -254,7 +310,7 @@ def test_a_click_while_the_next_list_loads_keeps_focus_out_of_it(
 ) -> None:
     open_panel(page, site, CHAT)
     row(page, "report.md").focus()
-    pattern = f"**/api/workspace/changes?*session={OTHER}*"
+    pattern = f"**/api/workspace/changes?*session_id={OTHER}*"
     release = held(page, pattern)
     with page.expect_request(pattern):
         switch_chat(page, OTHER)  # CHAT's rows go; OTHER's are on their way

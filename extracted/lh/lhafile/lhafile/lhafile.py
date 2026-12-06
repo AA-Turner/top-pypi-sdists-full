@@ -37,14 +37,31 @@ try:
 except ImportError:
     from io import BytesIO as BytesOrStringIO
 import datetime
-import os
-import os.path
 import struct
 import sys
 import lzhlib
 
 
 crc16 = lzhlib.crc16
+
+# The OS ID of headers written on an Amiga.
+OS_ID_AMIGA = 0x41
+
+# The OS IDs of systems where a backslash in a name is a character, not a separator: Amiga, UNIX
+# and Mac OS. In names from other systems (and in level 0 headers, which have no OS ID), backslashes
+# separate directories, and become "/" as in LHa for UNIX.
+OS_IDS_WITH_BACKSLASH_NAMES = (OS_ID_AMIGA, 0x55, 0x6D)
+
+
+def amiga_protection(attribute):
+    """Amiga protection bits as AmigaDOS lists them ("----rwed") from an attribute byte.
+
+    Amiga LhA stores the low byte of the protection bits there, with r, w, e and d set when they
+    are denied, as AmigaDOS does.
+    """
+    bits = attribute ^ 0x0F
+    return "".join(
+        flag if bits & (0x80 >> i) else "-" for i, flag in enumerate("hsparwed"))
 
 
 if sys.version_info[0] == 3:
@@ -95,6 +112,9 @@ class LhaInfo(object):
         'CRC',
         'compress_size',
         'file_size',
+        'attribute',
+        'os_id',
+        'amiga_protection',
         )
 
     def __init__(self):
@@ -118,6 +138,13 @@ class LhaInfo(object):
         self.CRC = None
         self.compress_size = None
         self.file_size = None
+        self.attribute = None
+        self.os_id = None
+        self.amiga_protection = None
+
+    def is_dir(self):
+        """Return True if this member is a directory (as zipfile.ZipInfo.is_dir)."""
+        return self.compress_type == b'-lhd-'
 
     def __str__(self):
         return '%s %s %08X %d %04X' % (self.filename, self.file_size,
@@ -129,7 +156,7 @@ class LhaInfo(object):
                 self.create_version, self.extract_version, self.reserved,
                 self.flag_bits, self.volume, self.internal_attr, self.external_attr,
                 self.header_offset, self.file_offset, self.CRC, self.compress_size,
-                self.file_size)
+                self.file_size, self.attribute, self.os_id, self.amiga_protection)
 
     def __setstate__(self, state):
         (self.orig_filename, self.filename, self.directory, self.date_time,
@@ -137,7 +164,7 @@ class LhaInfo(object):
          self.create_version, self.extract_version, self.reserved,
          self.flag_bits, self.volume, self.internal_attr, self.external_attr,
          self.header_offset, self.file_offset, self.CRC, self.compress_size,
-         self.file_size) = state
+         self.file_size, self.attribute, self.os_id, self.amiga_protection) = state
 
 
 class LhaFile(object):
@@ -215,11 +242,12 @@ class LhaFile(object):
                 filename, crc = unpack('<%dsH' % filename_length, fp.read(filename_length + 2))
             if os_level == 0:
                 ext_header_size = 0
+                os_identifier = None
                 pass
             elif os_level == 1:
                 extra_data_size = header_size - (5+4+4+2+2+1+1+1+filename_length+2+1+2)
                 os_identifier, extra_data, ext_header_size \
-                = unpack('<c%dsH' % extra_data_size, fp.read(1 + extra_data_size + 2))
+                = unpack('<B%dsH' % extra_data_size, fp.read(1 + extra_data_size + 2))
             sum_ext_header_size = 0
             directory = None
             comment = None
@@ -232,6 +260,7 @@ class LhaFile(object):
             sum_ext_header_size = 0
             directory = None
             comment = None
+        attribute = reserved
         while ext_header_size != 0:
             sum_ext_header_size += ext_header_size
             if not is_read(ext_header_size):
@@ -259,6 +288,10 @@ class LhaFile(object):
                     raise BadLhafile("file is broken")
                 attr, ext_header_size \
                     = unpack('<HH', fp.read(4))
+                # As LHa for UNIX: in generic, Amiga, Human68K and MS-DOS archives, the attribute
+                # here replaces the one in the header (where it writes 0x20 in level 2 headers).
+                if os_identifier in (0x00, OS_ID_AMIGA, 0x48, 0x4D):
+                    attribute = attr & 0xFF
             else:
                 # Skip the other
                 dummy, ext_header_size \
@@ -303,9 +336,17 @@ class LhaFile(object):
         else:
             #print(repr(directory))
             # FIXME: hardcoding ISO-8859-1 is not very nice
-            directory = directory.decode("ISO-8859-1")
-            directory = os.sep.join(directory.split('\xff'))
-            filename = os.path.join(directory, filename)
+            directory = directory.decode("ISO-8859-1").replace("\xff", "/")
+            if directory and not directory.endswith("/"):
+                filename = directory + "/" + filename
+            else:
+                filename = directory + filename
+
+        if os_identifier == OS_ID_AMIGA:
+            protection = amiga_protection(attribute)
+        else:
+            protection = None
+
         info.directory = directory
         info.filename = filename
         info.compress_size = compress_size
@@ -319,9 +360,16 @@ class LhaFile(object):
         info.comment = comment
         info.compress_type = signature
         info.date_time = date_time
+        info.attribute = attribute
+        info.os_id = os_identifier
+        info.amiga_protection = protection
 
         if "\x00" in info.filename:
             info.filename, info.comment = info.filename.split("\x00")
+        if os_identifier not in OS_IDS_WITH_BACKSLASH_NAMES:
+            info.filename = info.filename.replace("\\", "/")
+            if info.directory is not None:
+                info.directory = info.directory.replace("\\", "/")
 
         return info
 
@@ -342,6 +390,8 @@ class LhaFile(object):
         if not self.fp:
             raise RuntimeError("Attempt to read LZH archive that was already closed")
         info = self.NameToInfo[name]
+        if info.compress_type == b'-lhd-':
+            raise RuntimeError("name is directory")
         if info.compress_type in Lhafile.SUPPORTED_COMPRESS_TYPE:
             self.fp.seek(info.file_offset)
             fin = BytesOrStringIO(self.fp.read(info.compress_size))
@@ -362,8 +412,6 @@ class LhaFile(object):
 
             fout.seek(0)
             bytes = fout.read()
-        elif info.commpress_type == '-lhd-':
-            raise RuntimeError("name is directory")
         else:
             raise RuntimeError("Unsupport format")
         return bytes

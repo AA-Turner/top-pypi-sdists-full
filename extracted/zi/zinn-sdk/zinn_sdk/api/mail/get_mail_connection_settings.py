@@ -85,7 +85,9 @@ def sync_detailed(
 
      The hostnames and ports a customer types into Apple Mail, Outlook or a phone. For Zinn®'s own email
     these are **our** hostnames — an environment that has not been given them returns `503` rather than
-    inventing names or naming the backend. For a `custom` provider they are the declared ones, and a
+    inventing names or naming the backend. When the domain's mail runs on the customer's OWN managed
+    server, both hosts are that server's `mail.<domain>` (IMAP 993 SSL/TLS, SMTP 587 STARTTLS), the host
+    its MX, A and SRV records publish. For a `custom` provider they are the declared ones, and a
     declaration with no client hostnames is a `422` that says to ask the provider rather than an
     invented name. A `zinn` service under a white-label account is also `422`: our hostnames must not
     reach a reseller's client (W40-MAIL). Requires `mail.view`.
@@ -122,7 +124,9 @@ def sync(
 
      The hostnames and ports a customer types into Apple Mail, Outlook or a phone. For Zinn®'s own email
     these are **our** hostnames — an environment that has not been given them returns `503` rather than
-    inventing names or naming the backend. For a `custom` provider they are the declared ones, and a
+    inventing names or naming the backend. When the domain's mail runs on the customer's OWN managed
+    server, both hosts are that server's `mail.<domain>` (IMAP 993 SSL/TLS, SMTP 587 STARTTLS), the host
+    its MX, A and SRV records publish. For a `custom` provider they are the declared ones, and a
     declaration with no client hostnames is a `422` that says to ask the provider rather than an
     invented name. A `zinn` service under a white-label account is also `422`: our hostnames must not
     reach a reseller's client (W40-MAIL). Requires `mail.view`.
@@ -154,7 +158,9 @@ async def asyncio_detailed(
 
      The hostnames and ports a customer types into Apple Mail, Outlook or a phone. For Zinn®'s own email
     these are **our** hostnames — an environment that has not been given them returns `503` rather than
-    inventing names or naming the backend. For a `custom` provider they are the declared ones, and a
+    inventing names or naming the backend. When the domain's mail runs on the customer's OWN managed
+    server, both hosts are that server's `mail.<domain>` (IMAP 993 SSL/TLS, SMTP 587 STARTTLS), the host
+    its MX, A and SRV records publish. For a `custom` provider they are the declared ones, and a
     declaration with no client hostnames is a `422` that says to ask the provider rather than an
     invented name. A `zinn` service under a white-label account is also `422`: our hostnames must not
     reach a reseller's client (W40-MAIL). Requires `mail.view`.
@@ -189,7 +195,9 @@ async def asyncio(
 
      The hostnames and ports a customer types into Apple Mail, Outlook or a phone. For Zinn®'s own email
     these are **our** hostnames — an environment that has not been given them returns `503` rather than
-    inventing names or naming the backend. For a `custom` provider they are the declared ones, and a
+    inventing names or naming the backend. When the domain's mail runs on the customer's OWN managed
+    server, both hosts are that server's `mail.<domain>` (IMAP 993 SSL/TLS, SMTP 587 STARTTLS), the host
+    its MX, A and SRV records publish. For a `custom` provider they are the declared ones, and a
     declaration with no client hostnames is a `422` that says to ask the provider rather than an
     invented name. A `zinn` service under a white-label account is also `422`: our hostnames must not
     reach a reseller's client (W40-MAIL). Requires `mail.view`.

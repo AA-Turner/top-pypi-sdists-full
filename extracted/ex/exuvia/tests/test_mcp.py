@@ -11,7 +11,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from exuvia.agent import TOOLS
+from exuvia.agent import READ_TOOLS, TOOLS
 from exuvia.project import Project
 from exuvia.server import create_app
 
@@ -74,6 +74,10 @@ async def drive(backend) -> dict:
 
 def check(seen: dict) -> None:
     assert set(seen["tools"]) == TOOL_NAMES
+    # readOnlyHint: what a client may call without asking the person first.
+    read = {n for n, t in seen["tools"].items() if t.annotations and t.annotations.read_only_hint}
+    assert read == {"guide", *READ_TOOLS}
+    assert seen["tools"]["write_node"].annotations.read_only_hint is False
     schema = seen["tools"]["run_node"].input_schema
     assert schema["required"] == ["name"] and "params" in schema["properties"]
     assert "How exuvia works" in seen["guide"] and seen["guide"] == seen["instructions"]
@@ -275,6 +279,7 @@ def test_a_hub_url_relays_to_every_project(hub_served):
                 book_guide = await client.call_tool("guide", {"project": "books"})
                 listing = json.loads(text(await client.call_tool("list_projects", {})))
                 docs = await client.call_tool("docs", {"topic": "Kerberos"})
+                no_id = json.loads(text(await client.call_tool("create_project", {"name": "Named only"})))
             return locals() | {"instructions": server.instructions}
         finally:
             await backend.stop()
@@ -285,6 +290,9 @@ def test_a_hub_url_relays_to_every_project(hub_served):
     run_schema = tools["run_node"].input_schema
     assert run_schema["required"] == ["project", "name"] and "project" in run_schema["properties"]
     assert "project" not in tools["guide"].input_schema.get("required", [])
+    hint = {n: t.annotations.read_only_hint for n, t in tools.items()}
+    assert hint["list_projects"] and hint["get_group"] and hint["read_node"] and hint["guide"]
+    assert not hint["create_project"] and not hint["delete_group"] and not hint["write_node"]
     assert "project" not in tools["docs"].input_schema["properties"]  # about exuvia, not a project
     assert not seen["docs"].is_error and text(seen["docs"]).startswith("### Kerberos")
     assert "no projects yet" in seen["instructions"]
@@ -296,6 +304,7 @@ def test_a_hub_url_relays_to_every_project(hub_served):
     forked = json.loads(text(seen["forked"]))
     assert forked["name"] == "Copy of Books" and forked["forked_from"]["project"] == "books"
     assert forked["workbench"] == f"{hub_served}/p/books2/"
+    assert seen["no_id"]["id"].startswith("named-only-")  # no id: the hub makes one from the name
     assert not seen["wrote"].is_error
     assert not seen["ran"].is_error and json.loads(text(seen["ran"]))["rows"] == 3
     assert json.loads(text(seen["other"])) == []  # each project is its own

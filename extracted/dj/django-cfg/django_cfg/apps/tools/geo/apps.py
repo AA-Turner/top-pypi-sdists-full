@@ -9,6 +9,7 @@ import sys
 import threading
 
 from django.apps import AppConfig
+from django.db import router
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +34,7 @@ class GeoAppConfig(AppConfig):
         """Initialize app on Django startup."""
         # Skip during migrations and other management commands
         skip_commands = ["migrate", "makemigrations", "collectstatic", "createsuperuser"]
-        if any(cmd in sys.argv for cmd in skip_commands):
+        if sys.argv[1:2] == ["geo_populate"] or any(cmd in sys.argv for cmd in skip_commands):
             return
 
         # Check if auto_populate is enabled via DjangoConfig.
@@ -49,6 +50,7 @@ class GeoAppConfig(AppConfig):
                 # Run population in background thread to not block startup
                 thread = threading.Thread(
                     target=self._populate_if_empty,
+                    args=(list(config.geo.countries),),
                     daemon=True,
                     name="geo-populate"
                 )
@@ -56,21 +58,21 @@ class GeoAppConfig(AppConfig):
         except Exception as e:
             logger.debug(f"Could not check geo config: {e}")
 
-    def _populate_if_empty(self) -> None:
+    def _populate_if_empty(self, countries: list[str]) -> None:
         """Populate database if empty (runs in background)."""
         try:
             from .models import Country
             from .services.loader import GeoDataLoader
 
             # Check if data already exists
-            if Country.objects.exists():
+            if Country.objects.db_manager(router.db_for_write(Country)).exists():
                 logger.debug("Geo data already populated")
                 return
 
             logger.info("Populating geo database on startup...")
             try:
                 loader = GeoDataLoader()
-                stats = loader.populate_database()
+                stats = loader.populate_database(countries=countries)
                 logger.info(
                     f"Geo database populated: "
                     f"{stats['countries']} countries, "

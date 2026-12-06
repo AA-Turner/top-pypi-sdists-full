@@ -17,7 +17,7 @@ from .exceptions import BudgetExceeded, ProviderError, RunCancelled
 from .messages import Usage
 
 # Every run's turn cap unless its caller sets one: Runner, as_tool, Subagents,
-# eval cases and the web server all default to this one number.
+# and the web server all default to this one number.
 DEFAULT_MAX_TURNS = 200
 
 
@@ -201,10 +201,6 @@ class RetryPolicy:
     capped at 30s per wait. Interactive callers that prefer failing fast can
     tighten per agent (``Agent(retry=RetryPolicy(max_attempts=2))``) or per
     run.
-
-    If you supply :class:`Agent.model` as a list, the policy is applied
-    *per-provider*; the runner moves to the next provider once retries on the
-    current one are exhausted.
     """
 
     max_attempts: int = 5

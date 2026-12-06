@@ -16,6 +16,7 @@ def _get_kwargs(
     cursor: str | Unset = UNSET,
     limit: int | Unset = 50,
     type_: OrgType | Unset = UNSET,
+    q: str | Unset = UNSET,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
@@ -29,6 +30,8 @@ def _get_kwargs(
         json_type_ = type_.value
 
     params["type"] = json_type_
+
+    params["q"] = q
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -82,6 +85,7 @@ def sync_detailed(
     cursor: str | Unset = UNSET,
     limit: int | Unset = 50,
     type_: OrgType | Unset = UNSET,
+    q: str | Unset = UNSET,
 ) -> Response[Error | OrganizationPage]:
     """List organizations in scope.
 
@@ -94,6 +98,7 @@ def sync_detailed(
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
         type_ (OrgType | Unset): Organization type in the tenancy tree.
+        q (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -107,6 +112,7 @@ def sync_detailed(
         cursor=cursor,
         limit=limit,
         type_=type_,
+        q=q,
     )
 
     response = client.get_httpx_client().request(
@@ -122,6 +128,7 @@ def sync(
     cursor: str | Unset = UNSET,
     limit: int | Unset = 50,
     type_: OrgType | Unset = UNSET,
+    q: str | Unset = UNSET,
 ) -> Error | OrganizationPage | None:
     """List organizations in scope.
 
@@ -134,6 +141,7 @@ def sync(
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
         type_ (OrgType | Unset): Organization type in the tenancy tree.
+        q (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -148,6 +156,7 @@ def sync(
         cursor=cursor,
         limit=limit,
         type_=type_,
+        q=q,
     ).parsed
 
 
@@ -157,6 +166,7 @@ async def asyncio_detailed(
     cursor: str | Unset = UNSET,
     limit: int | Unset = 50,
     type_: OrgType | Unset = UNSET,
+    q: str | Unset = UNSET,
 ) -> Response[Error | OrganizationPage]:
     """List organizations in scope.
 
@@ -169,6 +179,7 @@ async def asyncio_detailed(
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
         type_ (OrgType | Unset): Organization type in the tenancy tree.
+        q (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -182,6 +193,7 @@ async def asyncio_detailed(
         cursor=cursor,
         limit=limit,
         type_=type_,
+        q=q,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -195,6 +207,7 @@ async def asyncio(
     cursor: str | Unset = UNSET,
     limit: int | Unset = 50,
     type_: OrgType | Unset = UNSET,
+    q: str | Unset = UNSET,
 ) -> Error | OrganizationPage | None:
     """List organizations in scope.
 
@@ -207,6 +220,7 @@ async def asyncio(
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
         type_ (OrgType | Unset): Organization type in the tenancy tree.
+        q (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -222,5 +236,6 @@ async def asyncio(
             cursor=cursor,
             limit=limit,
             type_=type_,
+            q=q,
         )
     ).parsed

@@ -23,6 +23,13 @@ from bitfab.gmail_sandbox import (
     is_gmail_call,
     mailbox_from_recorded_calls,
 )
+from bitfab.jira_sandbox import (
+    JIRA_MODES,
+    JIRA_SANDBOX_NAME,
+    build_jira_sandbox,
+    install_jira_interception,
+)
+from bitfab.jira_sandbox import READ_WHOLE_OBJECT as JIRA_READ_WHOLE_OBJECT
 from bitfab.linear_calls import install as install_linear_interception
 from bitfab.linear_sandbox import (
     LINEAR_MODES,
@@ -31,6 +38,13 @@ from bitfab.linear_sandbox import (
 )
 from bitfab.linear_sandbox import READ_WHOLE_OBJECT as LINEAR_READ_WHOLE_OBJECT
 from bitfab.mock_override import MockOverrideCtx
+from bitfab.notion_sandbox import (
+    NOTION_MODES,
+    NOTION_SANDBOX_NAME,
+    build_notion_sandbox,
+    install_notion_interception,
+)
+from bitfab.notion_sandbox import READ_WHOLE_OBJECT as NOTION_READ_WHOLE_OBJECT
 from bitfab.postgres_calls import NEON_BRANCH
 from bitfab.sandbox import (
     POSTGRES_SANDBOX_NAME,
@@ -42,6 +56,7 @@ from bitfab.sandbox import (
 )
 from bitfab.service_calls import ACCOUNTS, REPLIES, WHOLE_OBJECTS
 from bitfab.slack_calls import install as install_slack_interception
+from bitfab.slack_sandbox import READ_WHOLE_OBJECT as SLACK_READ_WHOLE_OBJECT
 from bitfab.slack_sandbox import (
     SLACK_SANDBOX_NAME,
     build_slack_sandbox,
@@ -255,8 +270,16 @@ def slack_sandbox(
             messages the original run read, so a replay that reads them in a
             new way is still answered; any other read gets the recorded reply
             to the same call. A read the trace has nothing for fails the
-            replay item. Writes stay in the sandbox in both modes.
-        start: ``"recorded"`` mode only. Builds the workspace for one replay
+            replay item. ``"test-read-whole-object"`` answers the same way,
+            and also from each thread the original run touched, read whole
+            (every reply), and each channel it read history from, read for
+            the 7 days before the read; a read the trace has nothing for gets
+            Slack's own not-found error (``thread_not_found``,
+            ``channel_not_found``) and the replay goes on. It needs the
+            original run recorded with
+            ``Bitfab(sandboxes={"slack": "test-read-whole-object"})``. Writes
+            stay in the sandbox in every mode.
+        start: ``"recorded"`` and ``"test-read-whole-object"`` modes only. Builds the workspace for one replay
             item from a ``SandboxStartCtx``. Return
             ``{"recordedChannels": {channel_id: [message, ...]},
             "recordedReads": [{"method": ..., "params": {...},
@@ -264,12 +287,12 @@ def slack_sandbox(
             ``recorded_start_state``. A sandbox store's Slack entry takes the
             same shape.
     """
-    if mode == RECORDED and (token is not None or api_url is not None):
+    if mode != READ_REAL_WRITE_FAKE and (token is not None or api_url is not None):
         raise ValueError(
             f'slack_sandbox(token=..., api_url=...) are for mode="{READ_REAL_WRITE_FAKE}"; '
-            f'mode="{RECORDED}" never reads the real workspace.'
+            f'mode="{mode}" never reads the real workspace.'
         )
-    if mode != RECORDED and start is not None:
+    if mode == READ_REAL_WRITE_FAKE and start is not None:
         raise ValueError(
             f'slack_sandbox(start=...) builds a recorded workspace; mode="'
             f'{READ_REAL_WRITE_FAKE}" reads the real one instead. Pass one or the other.'
@@ -333,6 +356,86 @@ def linear_sandbox(
     return build_linear_sandbox(start, mode)
 
 
+def jira_sandbox(
+    mode: str = JIRA_READ_WHOLE_OBJECT,
+    start: Callable[[SandboxStartCtx], Any] | None = None,
+) -> Sandbox:
+    """The Jira sandbox: answers Jira REST calls during replay, never reaching Jira.
+
+    It answers REST requests to Jira Cloud (``<site>.atlassian.net/rest/api/2`` or ``3``, or ``api.atlassian.com/ex/jira/<cloud id>/rest/api/...``) made with ``requests`` (and clients built on it, such as the ``jira`` and ``atlassian-python-api`` packages) or
+    ``httpx``, sync or async. Any other request to Jira's API while it is on is
+    refused and fails the replay item.
+
+    With ``Bitfab(sandboxes={"jira": "test-read-whole-object"})``, the original run records each issue
+    it reads any part of, or changes, whole, once per trace: every field (``fields=*all``) and every comment, read with the same API version the run used. It saves
+    them, with every other Jira read the run made, in the sandbox store for the
+    trace, and the replay starts from a copy of that, so a later read of a part
+    of a recorded issue the original run never touched is still answered.
+    Issue edits and comments added or edited stay in the sandbox and show on later reads. It is on by default;
+    turn it off with ``sandboxes={"jira": False}`` on the client or the replay.
+
+    Args:
+        mode: ``"test-read-whole-object"`` (default) answers a read the saved
+            state has nothing for, such as an issue the original run never read or a search it never made, with Jira's 404, and a
+            write to such an object the same way, so the replay goes on without
+            reaching Jira. Each read is listed in ``readsFromTrace`` on the
+            replay trace, with ``found`` false for those. ``"recorded"`` fails
+            the replay item on such a read or write instead. Neither mode ever
+            reaches Jira.
+        start: Builds the state for one replay item from a
+            ``SandboxStartCtx``, in place of the recording. Return ``{"issues": [...]}``, each an issue shaped as Jira returns it, with its comments in ``"comments"``.
+            Each one counts as whole. State seeded for Jira in a sandbox
+            store takes the same shape.
+    """
+    if mode not in JIRA_MODES:
+        raise ValueError(
+            f"The Jira sandbox has no mode {mode!r}. Its modes are "
+            f"{', '.join(repr(m) for m in JIRA_MODES)}."
+        )
+    install_jira_interception()
+    return build_jira_sandbox(start, mode)
+
+
+def notion_sandbox(
+    mode: str = NOTION_READ_WHOLE_OBJECT,
+    start: Callable[[SandboxStartCtx], Any] | None = None,
+) -> Sandbox:
+    """The Notion sandbox: answers Notion REST calls during replay, never reaching Notion.
+
+    It answers requests to ``api.notion.com/v1`` made with ``requests`` (and clients built on it) or
+    ``httpx``, sync or async. Any other request to Notion's API while it is on is
+    refused and fails the replay item.
+
+    With ``Bitfab(sandboxes={"notion": "test-read-whole-object"})``, the original run records each page
+    it reads any part of, or changes, whole, once per trace: its properties, every block on it (nested blocks included, child pages and databases left out) and its page-level comments. It saves
+    them, with every other Notion read the run made, in the sandbox store for the
+    trace, and the replay starts from a copy of that, so a later read of a part
+    of a recorded page the original run never touched is still answered.
+    Page property updates, appended blocks and new comments stay in the sandbox and show on later reads. It is on by default;
+    turn it off with ``sandboxes={"notion": False}`` on the client or the replay.
+
+    Args:
+        mode: ``"test-read-whole-object"`` (default) answers a read the saved
+            state has nothing for, such as a page the original run never read or a query it never made, with Notion's ``object_not_found``, and a
+            write to such an object the same way, so the replay goes on without
+            reaching Notion. Each read is listed in ``readsFromTrace`` on the
+            replay trace, with ``found`` false for those. ``"recorded"`` fails
+            the replay item on such a read or write instead. Neither mode ever
+            reaches Notion.
+        start: Builds the state for one replay item from a
+            ``SandboxStartCtx``, in place of the recording. Return ``{"pages": [...]}``, each a page shaped as Notion returns it, with its blocks in ``"blocks"`` (each block's own in ``"children"``) and its comments in ``"comments"``.
+            Each one counts as whole. State seeded for Notion in a sandbox
+            store takes the same shape.
+    """
+    if mode not in NOTION_MODES:
+        raise ValueError(
+            f"The Notion sandbox has no mode {mode!r}. Its modes are "
+            f"{', '.join(repr(m) for m in NOTION_MODES)}."
+        )
+    install_notion_interception()
+    return build_notion_sandbox(start, mode)
+
+
 @dataclass(frozen=True)
 class ServiceModes:
     sandbox_name: str
@@ -367,12 +470,31 @@ SERVICE_MODES: dict[str, ServiceModes] = {
             RECORDED: lambda: linear_sandbox(mode=RECORDED),
         },
     ),
+    "jira": ServiceModes(
+        sandbox_name=JIRA_SANDBOX_NAME,
+        default_mode=JIRA_READ_WHOLE_OBJECT,
+        modes={
+            JIRA_READ_WHOLE_OBJECT: jira_sandbox,
+            RECORDED: lambda: jira_sandbox(mode=RECORDED),
+        },
+    ),
+    "notion": ServiceModes(
+        sandbox_name=NOTION_SANDBOX_NAME,
+        default_mode=NOTION_READ_WHOLE_OBJECT,
+        modes={
+            NOTION_READ_WHOLE_OBJECT: notion_sandbox,
+            RECORDED: lambda: notion_sandbox(mode=RECORDED),
+        },
+    ),
     "slack": ServiceModes(
         sandbox_name=SLACK_SANDBOX_NAME,
         default_mode=READ_REAL_WRITE_FAKE,
         modes={
             READ_REAL_WRITE_FAKE: slack_sandbox,
             RECORDED: lambda: slack_sandbox(mode=RECORDED),
+            SLACK_READ_WHOLE_OBJECT: lambda: slack_sandbox(
+                mode=SLACK_READ_WHOLE_OBJECT
+            ),
         },
     ),
 }
@@ -491,7 +613,13 @@ def postgres_sandbox_setting(
 
 
 def default_sandboxes() -> list[Sandbox]:
-    return [gmail_sandbox(), github_sandbox(), linear_sandbox()]
+    return [
+        gmail_sandbox(),
+        github_sandbox(),
+        linear_sandbox(),
+        jira_sandbox(),
+        notion_sandbox(),
+    ]
 
 
 def _configured(service: str, setting: Any, where: str = "sandboxes") -> Sandbox:
@@ -574,8 +702,13 @@ SERVICE_RECORDINGS: dict[str, ServiceRecording] = {
         },
     ),
     "slack": ServiceRecording(
-        widest=RECORDED,
+        widest=SLACK_READ_WHOLE_OBJECT,
         modes={
+            SLACK_READ_WHOLE_OBJECT: ModeRecording(
+                frozenset({REPLIES, WHOLE_OBJECTS}),
+                (SLACK_READ_WHOLE_OBJECT, RECORDED, READ_REAL_WRITE_FAKE),
+                "whole Slack threads",
+            ),
             RECORDED: ModeRecording(
                 frozenset({REPLIES}),
                 (RECORDED, READ_REAL_WRITE_FAKE),
@@ -596,6 +729,30 @@ SERVICE_RECORDINGS: dict[str, ServiceRecording] = {
             ),
             RECORDED: ModeRecording(
                 frozenset({REPLIES}), (RECORDED,), "Linear replies"
+            ),
+        },
+    ),
+    "jira": ServiceRecording(
+        widest=JIRA_READ_WHOLE_OBJECT,
+        modes={
+            JIRA_READ_WHOLE_OBJECT: ModeRecording(
+                frozenset({REPLIES, WHOLE_OBJECTS}),
+                (JIRA_READ_WHOLE_OBJECT, RECORDED),
+                "whole Jira issues",
+            ),
+            RECORDED: ModeRecording(frozenset({REPLIES}), (RECORDED,), "Jira replies"),
+        },
+    ),
+    "notion": ServiceRecording(
+        widest=NOTION_READ_WHOLE_OBJECT,
+        modes={
+            NOTION_READ_WHOLE_OBJECT: ModeRecording(
+                frozenset({REPLIES, WHOLE_OBJECTS}),
+                (NOTION_READ_WHOLE_OBJECT, RECORDED),
+                "whole Notion pages",
+            ),
+            RECORDED: ModeRecording(
+                frozenset({REPLIES}), (RECORDED,), "Notion replies"
             ),
         },
     ),

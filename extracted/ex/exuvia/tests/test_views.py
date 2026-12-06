@@ -700,7 +700,8 @@ def test_a_script_is_checked_before_it_is_sent_anywhere():
         ([{"click": ".a"}] * 41, "at most 40"),
         (["click"], "step 1: a step is an object"),
         ([{"read": ".a"}, {"tap": ".a"}], "step 2: a step names one of click, hover"),
-        ([{"click": ".a", "read": ".b"}], "step 1: a step names one of"),
+        ([{"click": ".a", "read": ".b"}], "step 1: a step does one thing, and this one names click and read: make each"),
+        ([{"wait_ms": 1}, {"eval": "1", "read": ".b", "hover": ".c"}], "step 2: a step does one thing, and this one names hover and eval and read"),
         ([{"click": ""}], "step 1: click takes a selector"),
         ([{"click": ".a", "value": "x"}], "step 1: click does not take value"),
         ([{"click": ".a", "at": [1]}], "step 1: at is [x, y]"),
@@ -720,7 +721,7 @@ def test_a_script_is_checked_before_it_is_sent_anywhere():
 def test_a_script_is_replayed_by_an_open_workbench_and_the_agent_reads_what_it_did(tmp_path, monkeypatch):
     """interact_view: the server asks the open pages (a view_task event), the
     first to claim the script runs it in the view and posts what happened."""
-    import exuvia.workspace as ws_mod
+    import exuvia.views as ws_mod
 
     monkeypatch.setattr(ws_mod, "VIEW_TASK_CLAIM_S", 0.6)
     monkeypatch.setattr(ws_mod, "VIEW_TASK_RUN_S", 1.0)
@@ -1072,7 +1073,9 @@ def test_a_view_reads_only_its_declared_nodes(tmp_path):
 
         q = lambda sql, **kw: client.post("/api/views/board/query", json={"sql": sql, "params": jan2}, **kw)  # noqa: E731
         r = q("select day, px from prices")
-        assert r.status_code == 200 and r.json()["rows"] == [["2026-01-02", 1.0]]
+        assert r.status_code == 200 and r.json()["rows"] == [["2026-01-02", 1.0]] and r.json()["truncated"] is False
+        cut = client.post("/api/views/board/query", json={"sql": "select * from prices__runs", "params": jan2, "limit": 1}).json()
+        assert cut["truncated"] is True and "POST /api/views/board/query/export" in cut["note"]
         r = q("select _as_of, day from prices__runs order by 1")
         assert r.json()["rows"] == [["2026-01-02", "2026-01-02"], ["2026-01-05", "2026-01-05"]]
         r = q("select * from prices", headers={"Accept": MEDIA_TYPE})

@@ -2,13 +2,11 @@ from collections.abc import Iterable, Iterator, Mapping
 from typing import Any, Literal
 
 from django.contrib.contenttypes.fields import GenericForeignKey
+from django.core.validators import _ValidatorCallable
 from django.db.models.base import Model
-from django.db.models.fields import NOT_PROVIDED, Field
+from django.db.models.fields import NOT_PROVIDED, Field, _LiteralFieldChoices
 from django.db.models.fields.reverse_related import ForeignObjectRel
-from django.utils.functional import cached_property
-
-StrOrPromise = str
-from django.db.models.fields import _LiteralFieldChoices, _ValidatorCallable
+from django.utils.functional import _StrOrPromise, cached_property
 
 class AttributeSetter:
     def __init__(self, name: str, value: Any) -> None: ...
@@ -18,12 +16,8 @@ class CompositeAttribute:
     def __init__(self, field: CompositePrimaryKey) -> None: ...
     @property
     def attnames(self) -> list[str]: ...
-    def __get__(
-        self, instance: Model, cls: type[Model] | None = None
-    ) -> tuple[Any, ...]: ...
-    def __set__(
-        self, instance: Model, values: list[Any] | tuple[Any] | None
-    ) -> None: ...
+    def __get__(self, instance: Model, cls: type[Model] | None = None) -> tuple[Any, ...]: ...
+    def __set__(self, instance: Model, values: list[Any] | tuple[Any] | None) -> None: ...
 
 class CompositePrimaryKey(Field[tuple[Any, ...] | None, tuple[Any, ...] | None]):
     field_names: tuple[str]
@@ -31,7 +25,7 @@ class CompositePrimaryKey(Field[tuple[Any, ...] | None, tuple[Any, ...] | None])
     def __init__(
         self,
         *args: str,
-        verbose_name: StrOrPromise | None = None,
+        verbose_name: _StrOrPromise | None = None,
         name: str | None = None,
         primary_key: Literal[True] = True,
         max_length: int | None = None,
@@ -47,12 +41,12 @@ class CompositePrimaryKey(Field[tuple[Any, ...] | None, tuple[Any, ...] | None])
         unique_for_month: str | None = None,
         unique_for_year: str | None = None,
         choices: _LiteralFieldChoices | None = None,
-        help_text: StrOrPromise = "",
+        help_text: _StrOrPromise = "",
         db_column: None = None,
         db_tablespace: str | None = None,
         auto_created: bool = False,
         validators: Iterable[_ValidatorCallable] = (),
-        error_messages: Mapping[str, StrOrPromise] | None = None,
+        error_messages: Mapping[str, _StrOrPromise] | None = None,
         db_comment: str | None = None,
         db_default: type[NOT_PROVIDED] = ...,
     ) -> None: ...

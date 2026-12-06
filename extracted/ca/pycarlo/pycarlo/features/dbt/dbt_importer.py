@@ -1,11 +1,10 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, Optional, Union, cast
 from uuid import UUID
 
-from dataclasses_json import LetterCase, dataclass_json
-
 from pycarlo.common import get_logger, http
+from pycarlo.common.dataclass_json import DataClassJsonMixin, config
 from pycarlo.common.files import BytesFileReader, JsonFileReader, to_path
 from pycarlo.common.settings import (
     HEADER_MCD_TELEMETRY_REASON,
@@ -31,11 +30,11 @@ class InvalidFileFormatException(Exception):
     pass
 
 
-@dataclass_json(letter_case=LetterCase.CAMEL)  # type: ignore
 @dataclass
-class DbtArtifacts:
+class DbtArtifacts(DataClassJsonMixin):
+    # Sent as GraphQL variables, so the keys are camelCase.
     manifest: str
-    run_results: str
+    run_results: str = field(metadata=config(field_name="runResults"))
     logs: Optional[str]
 
 
@@ -130,7 +129,7 @@ class DbtImporter:
                 projectName=project_name,
                 jobName=job_name,
                 invocationId=invocation_id,
-                artifacts=artifacts.to_dict(),  # type: ignore
+                artifacts=artifacts.to_dict(),
                 resourceId=str(resource.id),
             ),
             additional_headers={

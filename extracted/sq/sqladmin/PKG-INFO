@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: sqladmin
-Version: 0.32.0
+Version: 0.33.0
 Summary: SQLAlchemy admin for FastAPI and Starlette
 Keywords: sqlalchemy,fastapi,starlette,admin
 Author: Amin Alaee
@@ -22,7 +22,7 @@ Requires-Dist: starlette>=0.50,<2.0.0
 Requires-Dist: wtforms>=3.1,<3.3
 Requires-Dist: jinja2
 Requires-Dist: python-multipart
-Requires-Dist: sqlalchemy>=2.0
+Requires-Dist: sqlalchemy[asyncio]>=2.0
 Requires-Dist: itsdangerous ; extra == 'auth'
 Requires-Dist: itsdangerous ; extra == 'full'
 Requires-Dist: babel ; extra == 'full'

@@ -2,33 +2,34 @@
 import { applyStaticI18n, currentLang, t } from './core/i18n.js';
 import { store } from './core/store.js';
 import { api, configureApi } from './core/api.js';
-import { closeSidebar, initTheme, initSidebarToggle, promptDialog, showDialog, toggleSidebar } from './ui/ui.js';
+import { promptDialog, showDialog } from './ui/dialog.js';
+import { closeSidebar, initSidebarToggle, toggleSidebar } from './ui/layout.js';
+import { initTheme } from './ui/theme.js';
+import { html } from './ui/preact-html.js';
 import {
   detachStream,
-  initComposer,
-  renderEmptyState,
+  followRun,
+  initChat,
   renderHistory,
   resetChatForNewSession,
-  runReconnect,
   sendText,
-  setDraft,
 } from './chat/chat.js';
-import {
-  initSessions,
-  initEventStream,
-  loadFirstSessions,
-  startNewChat,
-  switchSession,
-} from './sidebar/sessions.js';
+import { setDraft } from './chat/composer/composer.js';
+import { renderEmptyState } from './chat/chat-welcome.js';
+import { initSessions, loadFirstSessions } from './sidebar/sessions.js';
+import { initEventStream } from './sidebar/run-watch.js';
+import { startNewChat, switchSession } from './sidebar/navigate.js';
 import { enableSchedules } from './schedules/schedules.js';
 import { initFiles } from './files/files.js';
-import { initBackground } from './files/background.js';
-import { initModelConfig } from './settings/model-config.js';
-import { initWorkspaceMode } from './chat/workspace-mode.js';
+import { initBackground } from './background/background.js';
+import { initConfig } from './settings/config.js';
+import { initModelChip } from './chat/composer/model-chip.js';
+import { initWorkspaceMode } from './chat/composer/workspace-mode.js';
 import { initWorkspaces } from './core/workspaces.js';
-import { initAgentChip } from './chat/agent-chip.js';
+import { initWorkspaceChip } from './workspaces/chip.js';
+import { initAgentChip } from './chat/composer/agent-chip.js';
 import { initProjectMcp } from './settings/project-mcp.js';
-import { initBuiltinCommands } from './chat/builtin-commands.js';
+import { initBuiltinCommands } from './chat/composer/builtin-commands.js';
 import { initSettings } from './settings/settings.js';
 import { toast } from './ui/toast.js';
 import { createBuildCheck } from './core/build-check.js';
@@ -124,9 +125,7 @@ store.on('render-history', (entries, tail) => renderHistory(entries, tail));
 
 store.on('reset-chat-view', resetChatForNewSession);
 
-store.on('reconnect', (sessionId) => {
-  if (!store.streaming) runReconnect(sessionId);
-});
+store.on('reconnect', (sessionId) => void followRun(sessionId));
 
 // A server restart drops the event stream, so its reconnect is the moment to
 // ask whether the server came back on another build; a return to the tab
@@ -156,32 +155,32 @@ function openShortcutHelp() {
     [`${mod} + K`, t('keys.filter')],
     [`${mod} + Shift + O`, t('keys.newChat')],
     [`${mod} + B`, t('keys.sidebar')],
+    [`${mod} + P`, t('keys.goToFile')],
     ['Esc', t('keys.esc')],
     ['?', t('keys.help')],
   ];
-  const body = document.createElement('div');
-  body.className = 'lv-shortcuts-panel';
-  const h = document.createElement('h3');
-  h.textContent = t('keys.title');
-  body.appendChild(h);
-  const list = document.createElement('dl');
-  list.className = 'lv-shortcuts-list';
-  for (const [keys, what] of rows) {
-    const dt = document.createElement('dt');
-    const kbd = document.createElement('kbd');
-    kbd.textContent = keys;
-    dt.appendChild(kbd);
-    const dd = document.createElement('dd');
-    dd.textContent = what;
-    list.append(dt, dd);
-  }
-  body.appendChild(list);
-  const close = document.createElement('button');
-  close.type = 'button';
-  close.className = 'lv-btn lv-btn-ghost';
-  close.textContent = t('dialog.close');
-  const dialog = showDialog({ body, actions: close });
-  close.addEventListener('click', () => dialog.close());
+  /** @type {HTMLDialogElement | null} */
+  let dialog = null;
+  dialog = showDialog({
+    body: html`
+      <div class="lv-shortcuts-panel">
+        <h3>${t('keys.title')}</h3>
+        <dl class="lv-shortcuts-list">
+          ${rows.map(
+            ([keys, what]) => html`
+              <dt><kbd>${keys}</kbd></dt>
+              <dd>${what}</dd>
+            `,
+          )}
+        </dl>
+      </div>
+    `,
+    actions: html`
+      <button type="button" class="lv-btn lv-btn-ghost" onClick=${() => dialog?.close()}>
+        ${t('dialog.close')}
+      </button>
+    `,
+  });
 }
 
 function isTyping(target) {
@@ -198,7 +197,7 @@ async function syncVoice(info) {
   const on = !!info?.features?.transcription;
   if (!on && !_voiceOn) return;
   _voiceOn = on;
-  const voice = await import('./chat/voice.js');
+  const voice = await import('./chat/voice/voice.js');
   // Asked again: two answers may have raced, and the last one stands.
   if (_voiceOn) voice.enable(info.take_seconds);
   else voice.disable();
@@ -250,7 +249,7 @@ configureLovia({
   send: (text) => void sendText(text),
   setDraft,
   newChat: startNewChat,
-  openSession: (id) => switchSession(id),
+  openChat: (id) => switchSession(id),
   toast: (text, opts) => toast(text, opts),
 });
 // Before the extension scripts load: one may replace a built-in command.
@@ -261,7 +260,7 @@ configureViews({
   shown: closeSidebar, // on a phone, the drawer would cover it
 });
 store.on('tool-awaiting', noteAwaiting);
-store.on('session-id', (sessionId) => emitLovia('session', { sessionId }));
+store.on('session-id', (sessionId) => emitLovia('chat', { sessionId }));
 store.on('agent-changed', (agent) => emitLovia('agent', { agent }));
 store.on('theme-changed', (theme) => emitLovia('theme', { theme }));
 store.on('run-start', (payload) => emitLovia('run-start', payload));
@@ -283,7 +282,7 @@ window.lovia = lovia;
   });
   initTheme();
   initSidebarToggle();
-  initComposer();
+  initChat();
   initSessions();
   initFiles();
   initBackground();
@@ -298,7 +297,7 @@ window.lovia = lovia;
   document.getElementById('prompt')?.focus();
 
   const info = await infoPromise;
-  if (info?.features?.scheduling) enableSchedules();
+  if (info) enableSchedules(); // every server has schedules
   if (info) store.canRewind = !!info.features?.rewind;
   if (info) store.canSuggest = !!info.features?.followups;
   if (info) {
@@ -306,13 +305,15 @@ window.lovia = lovia;
     store.canConfigure = !!info.features?.settings;
     store.configured = info.configured !== false;
     // The model chip + first-run setup; a no-op on embedder servers.
-    initModelConfig();
+    initModelChip();
+    initConfig();
     // The permission-mode chip, where chats may pick one, then the agent's.
     initWorkspaceMode();
     initAgentChip();
     // Directories: the composer's workspace chip and the sidebar's groups,
     // before the first session list so it draws grouped from the start.
     await initWorkspaces();
+    initWorkspaceChip();
     // After the directories: it asks about the one a draft opens in.
     initProjectMcp();
     // The welcome view rendered before /api/info resolved; an unconfigured
@@ -321,9 +322,9 @@ window.lovia = lovia;
   } else {
     initAgentChip(); // an opened chat still syncs to its own agent
   }
-  // Push instead of poll: the lifecycle stream replaces the sidebar's run
-  // polling wherever the server (and browser) support it.
-  if (info?.features?.events) initEventStream();
+  // Push instead of poll: the lifecycle stream (every server has one)
+  // replaces the sidebar's run polling wherever the browser supports it.
+  if (info) initEventStream();
   // Voice input, where the server can transcribe. Settings turns that on and
   // off while the page is open, so the answer is asked again on every change.
   void syncVoice(info);

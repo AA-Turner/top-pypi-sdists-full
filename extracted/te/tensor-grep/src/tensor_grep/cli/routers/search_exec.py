@@ -253,6 +253,22 @@ def _execute_search_command(
                 exit_code = rg_backend.search_passthrough(passthrough_paths, pattern, config=config)
             sys.exit(exit_code)
 
+    if regexp_patterns and file:
+        # rg owns the union semantics for simultaneous `-e` and `-f`. Every route that reaches
+        # this point is executing through tg's single-pattern aggregate pipeline, where selecting
+        # regexp_patterns[0] would silently discard the pattern file. Refuse rather than answer a
+        # different query. A plain rg passthrough already exited above and remains compatible.
+        _exit_search_error(
+            "unsupported_flag",
+            (
+                "combining -e/--regexp with -f/--file requires ripgrep passthrough; this "
+                "search route cannot preserve their union semantics. Drop one pattern source "
+                "or remove the flags that force tg's aggregate/CPU route."
+            ),
+            json_mode=json,
+            exit_code=2,
+        )
+
     if multi_pattern_source and not regexp_patterns:
         # The `-f`-alone sub-case (see the comment above the earlier `combined_multi_patterns`
         # assignment) is deferred until HERE, now that a real search is confirmed to not be
@@ -652,14 +668,21 @@ def _execute_search_command(
                 apply_semantic_zero_match_bm25_fallback,
             )
 
-            apply_semantic_zero_match_bm25_fallback(
-                all_results,
-                pattern,
-                candidate_files_ordered,
-                max_count=max_count,
-                corpus_chunk_cap=_self._SEMANTIC_CORPUS_CHUNK_CAP,
-                set_fallback_reason_fn=_set_semantic_rank_fallback_reason,
-            )
+            try:
+                apply_semantic_zero_match_bm25_fallback(
+                    all_results,
+                    pattern,
+                    candidate_files_ordered,
+                    max_count=max_count,
+                    corpus_chunk_cap=_self._SEMANTIC_CORPUS_CHUNK_CAP,
+                    set_fallback_reason_fn=_set_semantic_rank_fallback_reason,
+                )
+            except BackendExecutionError as exc:
+                if json:
+                    _emit_search_error_json("semantic_backend_error", str(exc))
+                else:
+                    typer.echo(f"tg: {exc}", err=True)
+                sys.exit(2)
     elif config.rank_bm25 and all_results.matches:
         from tensor_grep.core.reranker import rerank_by_bm25
 

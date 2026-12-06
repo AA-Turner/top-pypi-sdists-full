@@ -220,6 +220,100 @@ def _prune_verdict(rep_means: list[float], prune_ms: float) -> bool:
     return statistics.median(rep_means) > prune_ms
 
 
+def _time_rotated(
+    _call_one,
+    items: list,
+    n_iter: int,
+    *,
+    repeats: int = _AUTOTUNE_TIMING_REPEATS,
+    prune_ms: float | None = None,
+    window_ms: float = _AUTOTUNE_SHORTLIST_WINDOW_MS,
+    spread_out: list[float] | None = None,
+) -> float:
+    """Times ``_call_one(item)`` cycled over ``items`` (one per L2-cold page
+    range) and returns the median window duration in milliseconds: graph-
+    replayed when a call is short, a one-window prune against ``prune_ms``,
+    windows sized by duration. Shared by every decode family's sweep."""
+    rotation = len(items)
+    # Warm (and JIT) on one range, then touch every range once.
+    for it in (items[0], *items):
+        _call_one(it)
+    torch.cuda.synchronize()
+    e_start = torch.cuda.Event(enable_timing=True)
+    e_end = torch.cuda.Event(enable_timing=True)
+    e_start.record()
+    for it in items:
+        _call_one(it)
+    e_end.record()
+    torch.cuda.synchronize()
+    calls = _graph_calls(e_start.elapsed_time(e_end) / rotation, rotation)
+    graph = None
+    if calls:
+        try:
+            graph = torch.cuda.CUDAGraph()
+            with torch.cuda.graph(graph):
+                for i in range(calls):
+                    _call_one(items[i % rotation])
+            graph.replay()
+            torch.cuda.synchronize()
+        except Exception as e:
+            logger.debug("autotune: graph timing unavailable, timing eagerly: %s", e)
+            graph = None
+    if graph is not None:
+        scale = calls
+
+        def _call():
+            graph.replay()
+    else:
+        scale = 1
+        nxt = [0]
+
+        def _call():
+            _call_one(items[nxt[0] % rotation])
+            nxt[0] += 1
+
+    if prune_ms is not None:
+        # One timed iteration ranks out a clear loser, only where setup cost
+        # cannot flip the verdict.
+        p_start = torch.cuda.Event(enable_timing=True)
+        p_end = torch.cuda.Event(enable_timing=True)
+        p_start.record()
+        _call()
+        p_end.record()
+        torch.cuda.synchronize()
+        probe_ms = p_start.elapsed_time(p_end)
+        if probe_ms / scale > prune_ms and probe_ms >= _AUTOTUNE_PROBE_MIN_MS:
+            return probe_ms / scale
+    # Size by DURATION, not count; the floor-count calibration biases t_call
+    # high, so n_eff stays conservative.
+    cal_start = torch.cuda.Event(enable_timing=True)
+    cal_end = torch.cuda.Event(enable_timing=True)
+    cal_start.record()
+    for _ in range(n_iter):
+        _call()
+    cal_end.record()
+    torch.cuda.synchronize()
+    cal_mean = cal_start.elapsed_time(cal_end) / n_iter
+    n_eff = n_iter
+    if cal_mean > 0.0:
+        n_eff = min(_AUTOTUNE_TIMING_ITERS_MAX, max(n_iter, math.ceil(window_ms / cal_mean)))
+    rep_means: list[float] = [cal_mean / scale] if n_eff == n_iter else []
+    while len(rep_means) < max(1, repeats):
+        start = torch.cuda.Event(enable_timing=True)
+        end = torch.cuda.Event(enable_timing=True)
+        start.record()
+        for _ in range(n_eff):
+            _call()
+        end.record()
+        torch.cuda.synchronize()
+        rep_means.append(start.elapsed_time(end) / n_eff / scale)
+        if prune_ms is not None and _prune_verdict(rep_means, prune_ms):
+            break
+    if spread_out is not None:
+        spread_out.extend(rep_means)
+    return statistics.median(rep_means)
+
+
 def _time_decode_call(
     wrapper,
     kv_cache,
@@ -404,83 +498,15 @@ def _time_decode_call(
                 ),
             )
 
-    # Warm (and JIT) on one range, then touch every range once.
-    for ld in (loaders[0], *loaders):
-        _call_one(ld)
-    torch.cuda.synchronize()
-    e_start = torch.cuda.Event(enable_timing=True)
-    e_end = torch.cuda.Event(enable_timing=True)
-    e_start.record()
-    for ld in loaders:
-        _call_one(ld)
-    e_end.record()
-    torch.cuda.synchronize()
-    calls = _graph_calls(e_start.elapsed_time(e_end) / rotation, rotation)
-    graph = None
-    if calls:
-        try:
-            graph = torch.cuda.CUDAGraph()
-            with torch.cuda.graph(graph):
-                for i in range(calls):
-                    _call_one(loaders[i % rotation])
-            graph.replay()
-            torch.cuda.synchronize()
-        except Exception as e:
-            logger.debug("autotune: graph timing unavailable, timing eagerly: %s", e)
-            graph = None
-    if graph is not None:
-        scale = calls
-
-        def _call():
-            graph.replay()
-    else:
-        scale = 1
-        nxt = [0]
-
-        def _call():
-            _call_one(loaders[nxt[0] % rotation])
-            nxt[0] += 1
-
-    if prune_ms is not None:
-        # One timed iteration ranks out a clear loser, only where setup cost
-        # cannot flip the verdict.
-        p_start = torch.cuda.Event(enable_timing=True)
-        p_end = torch.cuda.Event(enable_timing=True)
-        p_start.record()
-        _call()
-        p_end.record()
-        torch.cuda.synchronize()
-        probe_ms = p_start.elapsed_time(p_end)
-        if probe_ms / scale > prune_ms and probe_ms >= _AUTOTUNE_PROBE_MIN_MS:
-            return probe_ms / scale
-    # Size by DURATION, not count; the floor-count calibration biases t_call
-    # high, so n_eff stays conservative.
-    cal_start = torch.cuda.Event(enable_timing=True)
-    cal_end = torch.cuda.Event(enable_timing=True)
-    cal_start.record()
-    for _ in range(n_iter):
-        _call()
-    cal_end.record()
-    torch.cuda.synchronize()
-    cal_mean = cal_start.elapsed_time(cal_end) / n_iter
-    n_eff = n_iter
-    if cal_mean > 0.0:
-        n_eff = min(_AUTOTUNE_TIMING_ITERS_MAX, max(n_iter, math.ceil(window_ms / cal_mean)))
-    rep_means: list[float] = [cal_mean / scale] if n_eff == n_iter else []
-    while len(rep_means) < max(1, repeats):
-        start = torch.cuda.Event(enable_timing=True)
-        end = torch.cuda.Event(enable_timing=True)
-        start.record()
-        for _ in range(n_eff):
-            _call()
-        end.record()
-        torch.cuda.synchronize()
-        rep_means.append(start.elapsed_time(end) / n_eff / scale)
-        if prune_ms is not None and _prune_verdict(rep_means, prune_ms):
-            break
-    if spread_out is not None:
-        spread_out.extend(rep_means)
-    return statistics.median(rep_means)
+    return _time_rotated(
+        _call_one,
+        loaders,
+        n_iter,
+        repeats=repeats,
+        prune_ms=prune_ms,
+        window_ms=window_ms,
+        spread_out=spread_out,
+    )
 
 
 def _time_mtp_call(

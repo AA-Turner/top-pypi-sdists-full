@@ -18,8 +18,11 @@ import typing as ty
 from fractions import Fraction
 from io import StringIO
 from pathlib import Path
+from unittest.mock import Mock
 from xml.etree import ElementTree
 
+import cv2
+import numpy as np
 import pytest
 
 from scenedetect import (
@@ -33,6 +36,7 @@ from scenedetect import (
 from scenedetect.output import (
     SceneMetadata,
     VideoMetadata,
+    _escape_ffmetadata,
     _open_output_file,
     is_ffmpeg_available,
     split_video_ffmpeg,
@@ -40,8 +44,10 @@ from scenedetect.output import (
     write_scene_list_edl,
     write_scene_list_fcp7,
     write_scene_list_fcpx,
+    write_scene_list_ffmetadata,
     write_scene_list_otio,
 )
+from scenedetect.video_stream import VideoStream
 
 FFMPEG_ARGS = (
     "-vf crop=128:128:0:0 -map 0:v:0 -c:v libx264 -preset ultrafast -qp 0 -tune zerolatency"
@@ -98,6 +104,36 @@ def test_split_video_ffmpeg_formatter(tmp_path, test_movie_clip):
     video_name = Path(test_movie_clip).stem
     entries = sorted(tmp_path.glob(f"abc{video_name}-123-*"))
     assert len(entries) == len(scenes)
+
+
+@pytest.mark.parametrize(
+    ("arg_override", "expected"),
+    [
+        ("", []),
+        (" ", []),
+        ("    ", []),
+        ("-c:v libx264  -crf 30", ["-c:v", "libx264", "-crf", "30"]),
+        (" -c:v libx264 -crf 30", ["-c:v", "libx264", "-crf", "30"]),
+        ("-c:v libx264 -crf 30 ", ["-c:v", "libx264", "-crf", "30"]),
+        ("   -c:v libx264   -crf 30   ", ["-c:v", "libx264", "-crf", "30"]),
+        ("-metadata title=a\u3000b", ["-metadata", "title=a\u3000b"]),
+    ],
+)
+def test_split_video_ffmpeg_arg_override_whitespace(tmp_path, monkeypatch, arg_override, expected):
+    calls = []
+    monkeypatch.setattr(
+        "scenedetect.output.video.invoke_command", lambda call: calls.append(call) or 0
+    )
+    scenes = [(FrameTimecode(0, 30.0), FrameTimecode(30, 30.0))]
+
+    assert (
+        split_video_ffmpeg("video.mp4", scenes, output_dir=tmp_path, arg_override=arg_override) == 0
+    )
+
+    assert len(calls) == 1
+    duration_index = calls[0].index("-t")
+    assert calls[0][duration_index + 2 : -2] == expected
+    assert calls[0][-2:] == ["-sn", str(tmp_path / "video-Scene-001.mp4")]
 
 
 # TODO: Add tests for `split_video_mkvmerge`.
@@ -177,6 +213,43 @@ def test_save_images_singlethreaded(test_video_file, tmp_path: Path):
     assert total_images == len([path for path in tmp_path.glob(image_name_glob)])
 
 
+@pytest.mark.parametrize("threading", [False, True])
+@pytest.mark.parametrize(
+    "resize, expected_shapes",
+    [
+        ({"width": 80}, [(40, 80), (60, 80)]),
+        ({"height": 60}, [(60, 120), (60, 80)]),
+    ],
+)
+def test_save_images_resizes_each_frame(tmp_path: Path, threading, resize, expected_shapes):
+    video = Mock(spec=VideoStream)
+    video.name = "variable-resolution"
+    video.aspect_ratio = 1.0
+    video.read.side_effect = [
+        np.zeros((80, 160, 3), dtype=np.uint8),
+        np.zeros((120, 160, 3), dtype=np.uint8),
+    ]
+    scenes = [(FrameTimecode(0, 10.0), FrameTimecode(2, 10.0))]
+
+    filenames = save_images(
+        scenes,
+        video,
+        num_images=2,
+        image_extension="png",
+        output_dir=tmp_path,
+        threading=threading,
+        **resize,
+    )
+
+    shapes = []
+    for filename in filenames[0]:
+        data = np.fromfile(tmp_path / filename, dtype=np.uint8)
+        image = cv2.imdecode(data, cv2.IMREAD_UNCHANGED)
+        assert image is not None, f"Could not decode {filename}"
+        shapes.append(image.shape[:2])
+    assert shapes == expected_shapes
+
+
 @pytest.mark.parametrize("frame_margin", [1, 0.1, "0.1s", "00:00:00.100"])
 def test_save_images_frame_margin_accepts_time_values(
     test_video_file, tmp_path: Path, frame_margin
@@ -200,6 +273,60 @@ def test_save_images_frame_margin_accepts_time_values(
     for paths in image_filenames.values():
         for path in paths:
             assert tmp_path.joinpath(path).exists()
+
+
+@pytest.mark.parametrize(("frame_margin", "expected"), [(0, [0, 50, 99]), (1, [1, 50, 98])])
+def test_save_images_frame_margin_stays_in_scene(
+    test_video_file, tmp_path: Path, frame_margin, expected
+):
+    """Scene end times are exclusive, so `frame_margin` must be applied from the last frame of the
+    scene rather than from the first frame of the next one."""
+    video = VideoStreamCv2(test_video_file)
+    video_fps = video.frame_rate
+    scene_list = [
+        (FrameTimecode(start, video_fps), FrameTimecode(end, video_fps))
+        for start, end in [(0, 100), (100, 200)]
+    ]
+    image_filenames = save_images(
+        scene_list=scene_list,
+        output_dir=tmp_path,
+        video=video,
+        num_images=3,
+        image_name_template="$SCENE_NUMBER.$IMAGE_NUMBER.$FRAME_NUMBER",
+        frame_margin=frame_margin,
+    )
+    frames = [[int(Path(path).stem.split(".")[-1]) for path in image_filenames[i]] for i in (0, 1)]
+    assert frames == [expected, [frame + 100 for frame in expected]]
+
+
+def test_save_images_single_frame_scene_stays_in_scene(test_video_file, tmp_path: Path):
+    """The image for a one-frame scene must be that frame, not the first frame of the next scene."""
+    video = VideoStreamCv2(test_video_file)
+    scene_list = [(FrameTimecode(11, video.frame_rate), FrameTimecode(12, video.frame_rate))]
+    image_filenames = save_images(
+        scene_list=scene_list,
+        output_dir=tmp_path,
+        video=video,
+        num_images=1,
+        image_name_template="$SCENE_NUMBER.$FRAME_NUMBER",
+    )
+    assert image_filenames == {0: ["001.11.jpg"]}
+
+
+def test_save_images_sub_frame_scene_stays_in_scene(test_video_file, tmp_path: Path):
+    """A scene shorter than one frame (e.g. with VFR timestamps) must not yield an image from
+    before the scene starts."""
+    video = VideoStreamCv2(test_video_file)
+    start = FrameTimecode(0.5, video.frame_rate)
+    end = FrameTimecode(0.51, video.frame_rate)
+    image_filenames = save_images(
+        scene_list=[(start, end)],
+        output_dir=tmp_path,
+        video=video,
+        num_images=1,
+        image_name_template="$SCENE_NUMBER.$FRAME_NUMBER",
+    )
+    assert image_filenames == {0: [f"001.{start.frame_num}.jpg"]}
 
 
 def test_save_images_rejects_negative_margin(test_video_file, tmp_path: Path):
@@ -565,6 +692,177 @@ def test_write_scene_list_edl_non_standard_rate_uses_wall_clock(tmp_path: Path):
     assert "001  AX V     C        00:00:00:12 00:00:01:11 00:00:00:12 00:00:01:11" in content
     assert "002  AX V     C        00:00:01:11 00:00:02:00 00:00:01:11 00:00:02:00" in content
     assert "003  AX V     C        00:00:02:00 00:00:02:12 00:00:02:00 00:00:02:12" in content
+
+
+def test_write_scene_list_ffmetadata(tmp_path: Path):
+    """FFmetadata output has the header and one chapter block per scene, in milliseconds."""
+    scenes = _fake_scenes(_FPS_CFR, [(0, 30), (30, 90)])
+    output_path = tmp_path / "chapters.txt"
+    write_scene_list_ffmetadata(output_path, scenes)
+
+    assert output_path.read_text() == (
+        ";FFMETADATA1\n"
+        "[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=1000\ntitle=Scene 1\n"
+        "[CHAPTER]\nTIMEBASE=1/1000\nSTART=1000\nEND=3000\ntitle=Scene 2\n"
+    )
+
+
+def test_write_scene_list_ffmetadata_empty_scene_list(tmp_path: Path):
+    """An empty scene list still writes a valid FFmetadata header with no chapters."""
+    output_path = tmp_path / "chapters.txt"
+    write_scene_list_ffmetadata(output_path, [])
+    assert output_path.read_text() == ";FFMETADATA1\n"
+
+
+@pytest.mark.parametrize("target_kind", _OUTPUT_TARGET_KINDS)
+def test_write_scene_list_ffmetadata_output_target(tmp_path: Path, target_kind: str):
+    """FFmetadata output accepts a file handle, string, Path, or bytes path."""
+    scenes = _fake_scenes(_FPS_CFR, [(0, 30)])
+    output_target, read_output = _make_output_target(tmp_path, target_kind, "chapters.txt")
+    write_scene_list_ffmetadata(output_target, scenes, title_format_template="Tést $SCENE_NUMBER")
+    text = read_output()
+    assert text.startswith(";FFMETADATA1\n")
+    assert "title=Tést 1" in text
+    assert "\r\n" not in text
+
+
+@pytest.mark.parametrize(
+    "fps,end_frame,expected_end_ms",
+    [
+        (Fraction(24, 1), 7200, 300000),
+        (Fraction(25, 1), 7200, 288000),
+        (Fraction(30, 1), 7200, 240000),
+        (Fraction(24000, 1001), 7200, 300300),
+        (Fraction(30000, 1001), 7200, 240240),
+        (Fraction(60000, 1001), 7200, 120120),
+    ],
+)
+def test_write_scene_list_ffmetadata_frame_rates(
+    tmp_path: Path, fps: Fraction, end_frame: int, expected_end_ms: int
+):
+    """Chapter times match the exact frame time at both whole and fractional frame rates."""
+    scenes = _fake_scenes(fps, [(0, end_frame)])
+    output_path = tmp_path / "chapters.txt"
+    write_scene_list_ffmetadata(output_path, scenes)
+    assert f"END={expected_end_ms}\n" in output_path.read_text()
+
+
+def test_write_scene_list_ffmetadata_rounds_up(tmp_path: Path):
+    """Chapter times round up to the next millisecond, so a chapter never starts before its scene.
+    Frame 12 at 23.976 fps is at 500.5 ms, which should be written as 501."""
+    scenes = _fake_scenes(Fraction(24000, 1001), [(0, 12), (12, 24)])
+    output_path = tmp_path / "chapters.txt"
+    write_scene_list_ffmetadata(output_path, scenes)
+    content = output_path.read_text()
+    assert "START=0\nEND=501\n" in content
+    assert "START=501\nEND=1001\n" in content
+
+
+def test_write_scene_list_ffmetadata_title_format(tmp_path: Path):
+    """title_format_template replaces $SCENE_NUMBER with the 1-based scene number."""
+    scenes = _fake_scenes(_FPS_CFR, [(0, 30), (30, 60), (60, 90)])
+    output_path = tmp_path / "chapters.txt"
+    write_scene_list_ffmetadata(output_path, scenes, title_format_template="Shot $SCENE_NUMBER")
+    titles = [line for line in output_path.read_text().splitlines() if line.startswith("title=")]
+    assert titles == ["title=Shot 1", "title=Shot 2", "title=Shot 3"]
+
+
+def test_write_scene_list_ffmetadata_video_name(tmp_path: Path):
+    """$VIDEO_NAME is replaced with video_name, and left as-is when no video_name is given."""
+    scenes = _fake_scenes(_FPS_CFR, [(0, 30)])
+    output_path = tmp_path / "chapters.txt"
+    write_scene_list_ffmetadata(
+        output_path, scenes, title_format_template="$VIDEO_NAME $SCENE_NUMBER", video_name="clip"
+    )
+    assert "title=clip 1\n" in output_path.read_text()
+    write_scene_list_ffmetadata(
+        output_path, scenes, title_format_template="$VIDEO_NAME $SCENE_NUMBER"
+    )
+    assert "title=$VIDEO_NAME 1\n" in output_path.read_text()
+
+
+@pytest.mark.parametrize(
+    "template,video_name,expected_title",
+    [
+        # A video name containing a placeholder is inserted literally.
+        ("$VIDEO_NAME - $SCENE_NUMBER", "clip $SCENE_NUMBER", "clip $SCENE_NUMBER - 1"),
+        # An escaped "$$" in the template produces a literal "$" and is not substituted again.
+        ("$$SCENE_NUMBER $VIDEO_NAME", "clip", "$SCENE_NUMBER clip"),
+        ("$$VIDEO_NAME $SCENE_NUMBER", "clip", "$VIDEO_NAME 1"),
+    ],
+)
+def test_write_scene_list_ffmetadata_single_pass_substitution(
+    tmp_path: Path, template: str, video_name: str, expected_title: str
+):
+    """Placeholders are substituted in one pass, so substituted values are never re-expanded."""
+    scenes = _fake_scenes(_FPS_CFR, [(0, 30)])
+    output_path = tmp_path / "chapters.txt"
+    write_scene_list_ffmetadata(
+        output_path, scenes, title_format_template=template, video_name=video_name
+    )
+    assert f"title={expected_title}\n" in output_path.read_text()
+
+
+def test_write_scene_list_ffmetadata_escapes_title(tmp_path: Path):
+    """Special characters in chapter titles are escaped so ffmpeg reads them literally."""
+    scenes = _fake_scenes(_FPS_CFR, [(0, 30)])
+    output_path = tmp_path / "chapters.txt"
+    write_scene_list_ffmetadata(output_path, scenes, title_format_template="A=B; #$SCENE_NUMBER")
+    assert "title=A\\=B\\; \\#1\n" in output_path.read_text()
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        ("Scene 1", "Scene 1"),
+        ("a=b", "a\\=b"),
+        ("a;b", "a\\;b"),
+        ("#1", "\\#1"),
+        ("back\\slash", "back\\\\slash"),
+        ("two\nlines", "two\\\nlines"),
+        ("two\r\nlines", "two\\\r\\\nlines"),
+        ("ends in \\", "ends in \\\\ "),
+        ("=;#\\", "\\=\\;\\#\\\\ "),
+    ],
+)
+def test_escape_ffmetadata(value: str, expected: str):
+    """Each FFmetadata special character is escaped with a single backslash."""
+    assert _escape_ffmetadata(value) == expected
+
+
+@pytest.mark.skipif(not is_ffmpeg_available(), reason="ffmpeg is not available")
+def test_write_scene_list_ffmetadata_ffmpeg_roundtrip(test_video_file, tmp_path: Path):
+    """ffmpeg can mux the generated chapters into a video and reads them back."""
+    import subprocess
+
+    scenes = _fake_scenes(_FPS_CFR, [(0, 30), (30, 60)])
+    chapters_path = tmp_path / "chapters.txt"
+    output_path = tmp_path / "output.mp4"
+    write_scene_list_ffmetadata(chapters_path, scenes)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-i",
+            test_video_file,
+            "-i",
+            str(chapters_path),
+            "-map_chapters",
+            "1",
+            "-codec",
+            "copy",
+            str(output_path),
+        ],
+        check=True,
+    )
+    probe = subprocess.run(
+        ["ffmpeg", "-i", str(output_path)], capture_output=True, text=True, check=False
+    )
+    assert "Chapter #0:0: start 0.000000, end 1.000000" in probe.stderr
+    assert "Chapter #0:1: start 1.000000, end 2.000000" in probe.stderr
+    assert "title           : Scene 2" in probe.stderr
 
 
 def test_write_scene_list_fcpx(tmp_path: Path):

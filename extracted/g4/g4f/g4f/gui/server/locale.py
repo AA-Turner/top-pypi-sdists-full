@@ -97,8 +97,10 @@ COMMON_COPY = {
 }
 
 _LOCALE_PREFIX = re.compile(r"^/([A-Za-z]{2})(?=/|$)")
-_PROTECTED_BLOCKS = re.compile(r"(<script\b.*?</script\s*>|<style\b.*?</style\s*>|<!--.*?-->)", re.I | re.S)
-_TEXT_NODE = re.compile(r">([^<]+)<", re.S)
+_PROTECTED_TOKENS = re.compile(
+    r"(?=(<!--|--!?>|<script\b|<style\b|</script(?=[\s>])|</style(?=[\s>])|>))",
+    re.I,
+)
 _TAG = re.compile(r"<[a-zA-Z][^>]*>", re.S)
 _URL_ATTR = re.compile(r'(\s(?:href|src|action|poster)\s*=\s*)(["\'])(.*?)\2', re.I | re.S)
 _SCHEME = re.compile(r"^(?:[A-Za-z][A-Za-z0-9+.-]*:|//)")
@@ -157,15 +159,71 @@ def translations_for(locale, page=None):
     return translations
 
 
+def _protected_blocks(html):
+    """Find complete protected blocks without rescanning unterminated openings."""
+    tokens = list(_PROTECTED_TOKENS.finditer(html))
+    next_end = {"script": None, "style": None}
+    next_comment = following_comment = None
+    next_gt = None
+    blocks = []
+    for token in reversed(tokens):
+        value = token.group(1).lower()
+        if value == ">":
+            next_gt = token.end(1)
+        if value in ("-->", "--!>"):
+            following_comment, next_comment = next_comment, (token.start(), token.end(1))
+        elif value in ("</script", "</style"):
+            if next_gt is not None:
+                next_end[value[2:]] = next_gt
+        elif value in ("<script", "<style", "<!--"):
+            if value == "<!--":
+                comment = next_comment
+                if comment is not None and comment[0] < token.end(1):
+                    comment = following_comment
+                stop = comment[1] if comment is not None else None
+            else:
+                stop = next_end[value[1:]]
+            if stop is not None:
+                blocks.append((token.start(), stop))
+    end = 0
+    for start, stop in reversed(blocks):
+        if start >= end:
+            yield start, stop
+            end = stop
+
+
+def _translate_text_nodes(html, translations):
+    parts = []
+    end = 0
+    while True:
+        start = html.find(">", end)
+        if start < 0:
+            break
+        stop = html.find("<", start + 1)
+        if stop < 0:
+            break
+        if stop == start + 1:
+            parts.append(html[end:stop])
+            end = stop
+            continue
+        parts.append(html[end:start + 1])
+        parts.append(translate_text(html[start + 1:stop], translations))
+        parts.append("<")
+        end = stop + 1
+    parts.append(html[end:])
+    return "".join(parts)
+
+
 def _translate_nodes(html, translations):
     if not translations:
         return html
-    parts = _PROTECTED_BLOCKS.split(html)
-    for index in range(0, len(parts), 2):
-        parts[index] = _TEXT_NODE.sub(
-            lambda match: ">" + translate_text(match.group(1), translations) + "<",
-            parts[index],
-        )
+    parts = []
+    end = 0
+    for start, stop in _protected_blocks(html):
+        parts.append(_translate_text_nodes(html[end:start], translations))
+        parts.append(html[start:stop])
+        end = stop
+    parts.append(_translate_text_nodes(html[end:], translations))
     return "".join(parts)
 
 
@@ -188,6 +246,15 @@ def _set_lang(html, locale):
     return html[: match.start()] + tag + html[match.end() :]
 
 
+_SEO_META_RE = re.compile(
+    r"""name=["']description["']"""
+    r"""|property=["']og:(?:url|title|description|locale)["']"""
+    r"""|name=["']twitter:(?:title|description)["']""",
+    re.I,
+)
+_SEO_LINK_RE = re.compile(r"""rel=["']canonical["']|hreflang=""", re.I)
+
+
 def _seo_document(html, page, locale):
     """Replace upstream SEO tags with canonical, locale-specific metadata."""
     if page not in COPY.get(locale, {}):
@@ -201,12 +268,17 @@ def _seo_document(html, page, locale):
         count=1,
         flags=re.I | re.S,
     )
-    html = re.sub(
-        r'<(?:meta\s+(?=[^>]*(?:name=["\']description["\']|property=["\']og:(?:url|title|description|locale)["\']|name=["\']twitter:(?:title|description)["\']))[^>]*|link\s+(?=[^>]*(?:rel=["\']canonical["\']|hreflang=))[^>]*)>',
-        "",
-        html,
-        flags=re.I,
-    )
+
+    def _strip_seo_tag(match):
+        tag = match.group(0)
+        lower = tag[:5].lower()
+        if lower.startswith("<meta"):
+            return "" if _SEO_META_RE.search(tag) else tag
+        if lower.startswith("<link"):
+            return "" if _SEO_LINK_RE.search(tag) else tag
+        return tag
+
+    html = re.sub(r"<(?:meta|link)\b[^>]*>", _strip_seo_tag, html, flags=re.I)
     tags = [
         f'<meta name="description" content="{escape(description, quote=True)}">',
         f'<meta property="og:title" content="{escape(title, quote=True)}">',

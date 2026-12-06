@@ -48,6 +48,13 @@ def test_a_long_section_lists_its_subsections():
     assert "### " not in text and "- Kerberos (" in text and "- Schedules, auth and settings (" in text
 
 
+def test_every_section_is_sent_whole():
+    # A `###` section longer than MAX_SECTION reaches the agent cut short, and
+    # so does a `##` section's own text: split it at a `####` instead.
+    long = [f"{s.path}: {len(s.text):,}" for s in docs.sections() if len(s.text) > docs.MAX_SECTION]
+    assert not long, f"sections longer than {docs.MAX_SECTION:,} characters: {long}"
+
+
 def test_unknown_and_ambiguous_topics_say_what_to_do():
     ok, text = docs.tool({"topic": "nope"})
     assert not ok and "table of contents" in text
@@ -72,6 +79,40 @@ def test_a_query_returns_the_best_passages_first():
     assert ok and "Nothing in the documentation matches" in text
 
 
+def test_questions_about_recent_features_find_their_section():
+    # A rare word outweighs a common one ("fork" over "project"), a plural or
+    # -ing form finds its word ("renaming" for "rename"), and a whole API
+    # table does not outrank the section about the thing.
+    for query, best in (
+        ("fork a project", "Copying a project"),
+        ("rename project", "Renaming a project"),
+        ("polars lazyframe output", "Nodes"),
+        ("emails on a run status", "Email: reports"),
+        ("how do I email a chart", "Email: reports"),
+        ("attach postgres", "Attach:"),
+        ("push several nodes", "Push nodes"),
+        ("app hostname", "Apps at addresses of their own"),
+        ("who gets the test email", "Email: reports"),
+    ):
+        ok, text = docs.tool({"query": query})
+        first = re.findall(r"^## (.+)$", text, flags=re.MULTILINE)[0]
+        assert ok and best in first, (query, first)
+
+
+def test_a_plural_in_ies_finds_its_word_in_y():
+    # site/src/lib/search.ts stems and matches the same way, to rank the same.
+    stems = {w: docs._stem(w) for w in ("copies", "copied", "copying", "copy", "entries", "series", "dies", "ties")}
+    assert stems == {
+        "copies": "copy", "copied": "copy", "copying": "copy", "copy": "copy", "entries": "entry",
+        "series": "sery", "dies": "dies", "ties": "ties",  # too short to stem: a 4-letter word is kept as typed
+    }
+    copy = docs._pattern("copy")
+    assert all(copy.search(w) for w in ("copy", "copies", "copied")) and not copy.search("scope")
+    assert docs._pattern("sery").search("a time series") and docs._pattern("dies").search("it dies")
+    ok, text = docs.tool({"query": "copies of a project"})
+    assert ok and re.findall(r"^## (.+)$", text, flags=re.MULTILINE)[0].endswith("> Copying a project")
+
+
 def test_bad_input_comes_back_to_the_model():
     assert docs.tool({"query": "the of"}) == (False, "INVALID_INPUT: `query` needs words to search for")
     ok, text = docs.tool({"topic": "Views", "query": "react"})
@@ -87,6 +128,18 @@ def test_headings_inside_code_blocks_are_not_sections():
     secs = docs._split(text)
     assert [(s.title, s.level, s.parent) for s in secs] == [("One", 2, None), ("Two", 3, "One")]
     assert "## not a heading" in secs[0].text
+
+
+def test_a_subheading_titles_the_paragraph_after_it():
+    """`####` headings stay inside their `###` section, and search and the
+    summary read each as the bold title of the paragraph it heads."""
+    text = "### Settings\n\n#### Email\n\nSMTP relay.\n\n#### Auth.\n\nA token.\n\n#### Table\n\n| a | b |\n"
+    assert docs._paragraphs(text)[1:] == ["**Email.** SMTP relay.", "**Auth.** A token.", "| a | b |"]
+    [section] = docs._split("## Top\n\n" + text)[1:]
+    assert section.title == "Settings" and "#### Email" in section.text
+    assert docs.summary(section) == "Covers: Email; Auth."
+    found = [s for s in docs.sections() if s.title == "Schedules, auth and settings"]
+    assert docs.summary(found[0]).startswith("Covers: Hosts that sleep or scale to zero; Failure notifications; Email;")
 
 
 def test_an_installed_copy_reads_the_readme_from_the_package_metadata(monkeypatch):

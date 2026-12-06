@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from ..models.public_billing import PublicBilling
     from ..models.public_checkout_request_attribution import PublicCheckoutRequestAttribution
     from ..models.public_checkout_request_registry_data import PublicCheckoutRequestRegistryData
+    from ..models.public_checkout_request_sign_in_landing import PublicCheckoutRequestSignInLanding
     from ..models.registrant import Registrant
 
 
@@ -82,6 +83,10 @@ class PublicCheckoutRequest:
             `order_id` and its `status_token`) instead of `409 ACCOUNT_EXISTS`. Nothing is created or charged twice. Without
             a key there is no resume (never the client address: a stranger on a shared IP must never reach another buyer's
             order). Optional; a value shorter than 16 characters is ignored. Example: 00000000-0000-4000-8000-000000000001.
+        sign_in_landing (PublicCheckoutRequestSignInLanding | Unset): P1-040. Where a FREE order's one-use sign-in link
+            (`sign_in_url`) lands: the app trial landing's own query. Only `trial`, `plan`, `stack`, `promo` and `pw` with
+            short code values (`[A-Za-z0-9._:-]{1,64}`) are kept, appended to the fixed `/order/complete?order=…` path;
+            anything else is dropped. Ignored on a paid order.
         accept_refund_terms (bool | Unset): The customer's EXPRESS agreement that **refunds are issued as Zinn® credit**
             on their account, not to the original payment method (owner ruling 2026-10-26; Consumer Contracts Regulations
             2013 reg 34(6)). A tick box on every sign-up form, unticked by default. Without `true` the checkout is refused
@@ -107,6 +112,7 @@ class PublicCheckoutRequest:
     expected_total_minor: int | None | Unset = UNSET
     email_warning_accepted: bool | Unset = UNSET
     idempotency_key: str | Unset = UNSET
+    sign_in_landing: PublicCheckoutRequestSignInLanding | Unset = UNSET
     accept_refund_terms: bool | Unset = UNSET
     attribution: PublicCheckoutRequestAttribution | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -156,6 +162,10 @@ class PublicCheckoutRequest:
 
         idempotency_key = self.idempotency_key
 
+        sign_in_landing: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.sign_in_landing, Unset):
+            sign_in_landing = self.sign_in_landing.to_dict()
+
         accept_refund_terms = self.accept_refund_terms
 
         attribution: dict[str, Any] | Unset = UNSET
@@ -199,6 +209,8 @@ class PublicCheckoutRequest:
             field_dict["email_warning_accepted"] = email_warning_accepted
         if idempotency_key is not UNSET:
             field_dict["idempotency_key"] = idempotency_key
+        if sign_in_landing is not UNSET:
+            field_dict["sign_in_landing"] = sign_in_landing
         if accept_refund_terms is not UNSET:
             field_dict["accept_refund_terms"] = accept_refund_terms
         if attribution is not UNSET:
@@ -211,6 +223,7 @@ class PublicCheckoutRequest:
         from ..models.public_billing import PublicBilling  # noqa: PLC0415
         from ..models.public_checkout_request_attribution import PublicCheckoutRequestAttribution  # noqa: PLC0415
         from ..models.public_checkout_request_registry_data import PublicCheckoutRequestRegistryData  # noqa: PLC0415
+        from ..models.public_checkout_request_sign_in_landing import PublicCheckoutRequestSignInLanding  # noqa: PLC0415
         from ..models.registrant import Registrant  # noqa: PLC0415
 
         d = dict(src_dict)
@@ -270,6 +283,13 @@ class PublicCheckoutRequest:
 
         idempotency_key = d.pop("idempotency_key", UNSET)
 
+        _sign_in_landing = d.pop("sign_in_landing", UNSET)
+        sign_in_landing: PublicCheckoutRequestSignInLanding | Unset
+        if isinstance(_sign_in_landing, Unset):
+            sign_in_landing = UNSET
+        else:
+            sign_in_landing = PublicCheckoutRequestSignInLanding.from_dict(_sign_in_landing)
+
         accept_refund_terms = d.pop("accept_refund_terms", UNSET)
 
         _attribution = d.pop("attribution", UNSET)
@@ -297,6 +317,7 @@ class PublicCheckoutRequest:
             expected_total_minor=expected_total_minor,
             email_warning_accepted=email_warning_accepted,
             idempotency_key=idempotency_key,
+            sign_in_landing=sign_in_landing,
             accept_refund_terms=accept_refund_terms,
             attribution=attribution,
         )

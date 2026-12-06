@@ -8,6 +8,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.seo_account_currency import SeoAccountCurrency
+from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.seo_account_forecast import SeoAccountForecast
@@ -38,6 +39,8 @@ class SeoAccount:
         packs (list[SeoAccountPacksItem]): The Zinn® credit packs on sale (as `getAiCredits` returns them).
         buy_url (str): Where "Buy credits" opens — in a new tab. It names the organisation the site spends from
             (`?org=<org_id>`), so the app opens on that account even when the person last used another one.
+        related_keywords_price_micros (int | Unset): P5-058 / A101: what the related-searches add-on on keyword research
+            costs, USD micros, from the one price table the dashboard's quote reads.
     """
 
     org_id: UUID
@@ -52,6 +55,7 @@ class SeoAccount:
     settings: SeoAccountSettings
     packs: list[SeoAccountPacksItem]
     buy_url: str
+    related_keywords_price_micros: int | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -85,6 +89,8 @@ class SeoAccount:
 
         buy_url = self.buy_url
 
+        related_keywords_price_micros = self.related_keywords_price_micros
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -103,6 +109,8 @@ class SeoAccount:
                 "buy_url": buy_url,
             }
         )
+        if related_keywords_price_micros is not UNSET:
+            field_dict["related_keywords_price_micros"] = related_keywords_price_micros
 
         return field_dict
 
@@ -150,6 +158,8 @@ class SeoAccount:
 
         buy_url = d.pop("buy_url")
 
+        related_keywords_price_micros = d.pop("related_keywords_price_micros", UNSET)
+
         seo_account = cls(
             org_id=org_id,
             currency=currency,
@@ -163,6 +173,7 @@ class SeoAccount:
             settings=settings,
             packs=packs,
             buy_url=buy_url,
+            related_keywords_price_micros=related_keywords_price_micros,
         )
 
         seo_account.additional_properties = d

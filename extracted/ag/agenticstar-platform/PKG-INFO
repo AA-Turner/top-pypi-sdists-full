@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: agenticstar-platform
-Version: 3.4.1
+Version: 3.5.1
 Summary: AGENTICSTAR Platform SDK - Enterprise AI Agent Infrastructure
 Project-URL: Homepage, https://developers.fd.agenticstar.tm.softbank.jp/
 Project-URL: Documentation, https://developers.fd.agenticstar.tm.softbank.jp/
@@ -343,7 +343,11 @@ file, and runs a synthetic document through
 `ingest → retrieve → artifact/result persist → terminal outcome` in a single command. No cloud
 account, production credentials or `.env` editing is needed (just Docker and Python 3.11+).
 
-The lab ships inside the package, so installing from PyPI is all you need:
+The lab ships inside the package, so installing from PyPI is all you need. If you have already run
+the lab with an SDK earlier than 3.5.1, upgrade first (`pip install -U 'agenticstar-platform[lab]'`)
+and run `python -m agenticstar_platform.lab --reset` once before the next run. The reset deletes the
+lab's data and its `answer-lab-*.md` files, so copy anything you want to keep first (see the 3.5.1
+changelog):
 
 ```bash
 pip install 'agenticstar-platform[lab]'
@@ -662,9 +666,10 @@ view — the authority remains the action-audit ledger. Same delivery contract a
   takes no correlation-id arguments at all (structural unlinking).
 - **SelfHarm never appears on rows**: normalized detection (case / space / `_` / `-` variants,
   str-Enum `.value`) raises `ValueError` synchronously; SelfHarm-only detections are recorded as
-  aggregates only. Row `policy_outcome` is always `blocked`.
+  aggregates only. Row `policy_outcome` is `blocked`, or `detected` (recorded without blocking) when `decision_point` is `tool` (SDK >= 3.5.0).
 - **Idempotent rows**: `event_key` (`v2:{surface}:{correlation_kind}:{correlation}:{decision_point}:{outcome}`)
   + `ON CONFLICT (event_key) DO NOTHING` — replays never clobber Admin lifecycle state.
+  `decision_point` is `input`, `output` or `tool` (a check before a tool call).
 - **Grants differ per table**: rows = producer INSERT-only; aggregates = INSERT + UPDATE(count) +
   SELECT(count) (the UPSERT references the existing counter). Severities are **measured** Azure
   category severities (2/4/6) — do not substitute thresholds; aggregate counts are approximate
@@ -1171,6 +1176,19 @@ See the [developer portal](https://developers.fd.agenticstar.tm.softbank.jp/) fo
 
 ## Changelog
 
+### 3.5.1 (2026-12-06) — lab: the Local Integration Lab's MinIO image
+
+- **The lab's S3-compatible storage now runs `cgr.dev/chainguard/minio`, pinned by digest.** As of December 2026 the previous image `minio/minio:RELEASE.2024-01-16T16-07-38Z` could not be pulled from Docker Hub, so the lab did not start on a machine that did not already have that image.
+- **If you have run the lab with an earlier version**, upgrade (`pip install -U 'agenticstar-platform[lab]'`) and run `python -m agenticstar_platform.lab --reset` once before the next run. The new image runs as a non-root user and cannot write to the MinIO volume that the previous image created. The reset lists what it deletes and asks for confirmation: the lab's containers, its PostgreSQL, Qdrant and MinIO volumes, and the `answer-lab-*.md` files in the artifacts directory. Copy anything you want to keep first; the next run creates the sample data again.
+- **Unchanged**: the public SDK API, and the lab's commands, ports and credentials.
+
+### 3.5.0 (2026-12-06) — audit: guardrail alert rows recorded without blocking (`policy_outcome="detected"`) at the new decision point `tool`
+
+- **`GuardrailAlertWriter` accepts `policy_outcome="detected"` and `decision_point="tool"`.** `detected` marks a detection that was recorded without blocking, and is accepted only on rows with `decision_point="tool"` (a check before a tool call); `detected` with `input` or `output` raises `ValueError`. `blocked` is accepted at all three decision points. When `decision_point` and `policy_outcome` are passed as plain strings, the `event_key` of such a row ends with `:tool:detected`.
+- **Unchanged**: existing callers that pass plain strings write the same rows, and the `INSERT` statement is the same. Unknown decision points and outcomes still raise `ValueError`.
+- **Fix**: SelfHarm given as a `str` enum member (for example an Azure SDK category enum) is now rejected on rows like the plain string, so such a call now raises `ValueError`; before 3.5.0 a member whose `str()` is `ClassName.MEMBER` was not recognized.
+- **Existing tables**: the `ensure_schema` DDL allows `('blocked', 'detected')` only when it creates the table. On an existing `guardrail_alerts` table, replace the `policy_outcome` CHECK constraint with `('blocked', 'detected')` before writing `detected` rows; until then the database rejects `detected` rows (`record()` and `record_nowait()` move them to the writer's spill, `record_sync()` raises `ActionAuditWriteError`).
+
 ### 3.4.1 (2026-11-25) — runner: wait for the execution on a standby pod (`wait_for_marketplace_assignment()`)
 
 - **`run_marketplace_agent` / `arun_marketplace_agent` wait for the execution on a standby pod.** When called without `env` and `EXECUTION_ID` is not set, they first call `wait_for_marketplace_assignment()`: if `/etc/podinfo/annotations` exists, it reads the file every second until the `env.agenticstar.io/EXECUTION_ID` annotation has a value, then sets the execution values listed in the runner section whose annotations are present as environment variables with the same names. Other annotations are ignored, and values that cannot be decoded or cannot be environment variables are skipped. While waiting it does nothing else (no database connection) and has no time limit. The file contents and the values are not logged (only that it started waiting and the execution id it received).
@@ -1648,4 +1666,4 @@ Marketplace SDK reliability fixes (surfaced while building agents from the guide
 
 ## Version
 
-3.4.1
+3.5.1

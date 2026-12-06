@@ -2,7 +2,6 @@
 import json
 import random
 import re
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -19,12 +18,11 @@ from numtag import lexicon as lexicon_module
 from numtag import tagger as tagger_module
 from numtag import writer as writer_module
 import golden_writers
-from helpers import expected_version
 
 PACKAGE = Path(numtag.__file__).parent
 LEXICONS = PACKAGE / "lexicon"
-VERSION_TWO = sorted(path.stem for path in LEXICONS.glob("*.json") if "writer" in json.loads(path.read_text("utf-8")))
-WRITERS = sorted(name for name in VERSION_TWO if json.loads((LEXICONS / f"{name}.json").read_text("utf-8"))["writer"])
+WRITER_KEY = sorted(path.stem for path in LEXICONS.glob("*.json") if "writer" in json.loads(path.read_text("utf-8")))
+WRITERS = sorted(name for name in WRITER_KEY if json.loads((LEXICONS / f"{name}.json").read_text("utf-8"))["writer"])
 FRACTION_WRITERS = [name for name in WRITERS
                     if json.loads((LEXICONS / f"{name}.json").read_text("utf-8"))["writer"].get("fraction") is not None]
 ORDINAL_WRITERS = [name for name in WRITERS if "ordinal" in json.loads((LEXICONS / f"{name}.json").read_text("utf-8"))["writer"]["forms"]]
@@ -408,6 +406,18 @@ class TestHindi(unittest.TestCase):
         self.assertEqual([self.say(n, form=SpokenForm.ORDINAL, gender="feminine") for n in ("1", "5", "21")],
                          ["पहली", "पाँचवीं", "इक्कीसवीं"])
 
+    def test_the_cldr_spellings_follow_the_khn_words(self):
+        """KHN 2016 §5.1 p. 52 writes चवालीस, तिरपन, सतासी; CLDR hi writes चौवालीस, तिरेपन, सत्तासी."""
+        rows = {"17387825": "एक करोड़ तिहत्तर लाख सत्तासी हज़ार आठ सौ पच्चीस",
+                "16125044": "एक करोड़ इकसठ लाख पच्चीस हज़ार चौवालीस",
+                "853": "आठ सौ तिरेपन",
+                "6687532": "छियासठ लाख सत्तासी हज़ार पाँच सौ बत्तीस"}
+        for value, gold in rows.items():
+            self.assertIn(gold, [s.text for s in spell(value, "hi")], value)
+            self.assertEqual([(m.text, m.value) for m in tag_numbers(gold, "hi")], [(gold, value)], value)
+        self.assertEqual([[s.text for s in spell(n, "hi")] for n in ("44", "53", "87")],
+                         [["चवालीस", "चौवालीस"], ["तिरपन", "तिरेपन"], ["सतासी", "सत्तासी"]])
+
     def test_a_fraction_reads_over(self):
         self.assertEqual([self.say(f) for f in ("1/5", "13/47")], ["एक बटा पाँच", "तेरह बटा सैंतालीस"])
 
@@ -785,21 +795,15 @@ class TestRevisions(unittest.TestCase):
     def test_every_lexicon_with_no_writer_has_a_stored_revision_and_keeps_it(self):
         stored = {path.stem: path.read_text(encoding="utf-8").strip()
                   for path in (Path(__file__).parent / "golden" / "revisions").glob("*.txt")}
-        names = sorted(path.stem for path in LEXICONS.glob("*.json") if path.stem not in VERSION_TWO)
+        names = sorted(path.stem for path in LEXICONS.glob("*.json") if path.stem not in WRITER_KEY)
         self.assertEqual(sorted(stored), names)
         for name, revision in stored.items():
             with self.subTest(lexicon=name):
                 self.assertEqual(numtag.revision(name), revision)
 
-    def test_only_the_writer_lexicons_are_version_two(self):
-        names = sorted(path.stem for path in LEXICONS.glob("*.json"))
-        for name in names:
-            with self.subTest(lexicon=name):
-                data = _file(name)
-                self.assertEqual(data["format_version"], expected_version(data))
-                self.assertEqual(data["format_version"] > 1, name in VERSION_TWO)
+    def test_the_writer_lexicons_hold_a_writer_block(self):
         self.assertTrue({"id", "ms", "pt-PT", "pt-BR", "es", "nb"} <= set(WRITERS))
-        self.assertTrue(set(WRITERS) <= set(VERSION_TWO))
+        self.assertTrue(set(WRITERS) <= set(WRITER_KEY))
 
     def test_a_change_of_a_writer_rule_changes_the_revision(self):
         before = numtag.revision("id")
@@ -894,6 +898,18 @@ class TestItalian(unittest.TestCase):
     def test_a_compound_that_ends_in_three_takes_the_accent(self):
         self.assertEqual([self.say(n) for n in ("3", "23", "1003", "2003", "100003", "23000", "1000003")],
                          ["tre", "ventitré", "milletré", "duemilatré", "centomilatré", "ventitremila", "un milione tre"])
+
+    def test_a_masculine_one_offers_the_full_uno_after_the_apocope(self):
+        """CLDR RBNF it %spellout-numbering gives the bare «uno»; %spellout-cardinal-masculine the «un» before a noun."""
+        rows = {"1": "uno", "171": "centosettantuno", "251": "duecentocinquantuno", "681": "seicentottantuno",
+                "5991": "cinquemilanovecentonovantuno", "8341": "ottomilatrecentoquarantuno",
+                "21551": "ventunomilacinquecentocinquantuno",
+                "2247751": "due milioni duecentoquarantasettemilasettecentocinquantuno",
+                "4026501": "quattro milioni ventiseimilacinquecentouno",
+                "5284771": "cinque milioni duecentottantaquattromilasettecentosettantuno"}
+        for value, gold in rows.items():
+            self.assertIn(gold, [s.text for s in spell(value, "it", gender="masculine")], value)
+            self.assertEqual([(m.text, m.value) for m in tag_numbers(gold, "it")], [(gold, value)], value)
 
     def test_only_a_bare_one_takes_the_feminine(self):
         self.assertEqual([self.say(n, gender="feminine") for n in ("1", "21")], ["una", "ventuno"])
@@ -2592,7 +2608,7 @@ class TestPortugueseScales(unittest.TestCase):
 class TestExtends(unittest.TestCase):
     def test_a_null_writer_drops_the_writer_of_the_base(self):
         variants = Variants(self)
-        variants.write("variant", {"format_version": 2, "extends": "id", "writer": None})
+        variants.write("variant", {"format_version": 24, "extends": "id", "writer": None})
         with self.assertRaises(UnsupportedLanguageError):
             spell("2", "variant")
 
@@ -2606,13 +2622,13 @@ class TestExtends(unittest.TestCase):
 
     def test_a_lexicon_with_no_writer_inherits_the_writer_of_its_base(self):
         variants = Variants(self)
-        variants.write("variant", {"format_version": 1, "extends": "id"})
+        variants.write("variant", {"format_version": 24, "extends": "id"})
         self.assertEqual(spell("21", "variant")[0].text, "dua puluh satu")
         self.assertEqual(writer_module.writer_block("variant"), _file("id")["writer"])
 
     def test_a_writer_of_the_file_replaces_the_writer_of_its_base(self):
         variants = Variants(self)
-        variants.write("variant", {"format_version": 2, "extends": "id", "writer": _file("ms")["writer"]})
+        variants.write("variant", {"format_version": 24, "extends": "id", "writer": _file("ms")["writer"]})
         self.assertEqual(spell("0", "variant")[0].text, "sifar")
 
 
@@ -2622,22 +2638,6 @@ class TestLoader(unittest.TestCase):
         variants.write("variant", data)
         with self.assertRaisesRegex(ValueError, message):
             writer_module._writer("variant")
-
-    def test_a_version_one_file_with_a_writer_block_is_refused(self):
-        data = _tiny([{"value": "0", "text": "nol;"}])
-        data["format_version"] = 1
-        self.refused(data, "variant: a writer block needs format_version 2")
-
-    def test_a_key_of_version_4_in_a_version_2_file_is_refused_by_name(self):
-        data = _file("ru")
-        data["format_version"] = 2
-        self.refused(data, "variant: the writer decimal key 'variant_read', decimal key 'by_case', decimal read "
-                           "'fraction', gender 'plural' of form 'ordinal' needs format_version 4")
-
-    def test_a_variant_decimal_word_in_a_version_6_file_is_refused_by_name(self):
-        data = _file("mwr")
-        data["format_version"] = 6
-        self.refused(data, "variant: the key 'variant_word' in decimal needs format_version 7")
 
     def test_an_unknown_decimal_read_is_refused_at_load(self):
         data = _file("ru")
@@ -2738,7 +2738,6 @@ class TestInterpreter(unittest.TestCase):
                   "text": "←← $(cardinal,one{a}other{b})$;"}]
         variants = Variants(self)
         data = _tiny(rules)
-        data["format_version"] = 18
         data["writer"]["plural"] = [{"category": "one", "equals": [1]}]
         variants.write("variant", data)
         writer = writer_module._writer("variant")
@@ -2804,13 +2803,8 @@ class TestSpell(unittest.TestCase):
         self.assertEqual(spell("-0", "ms")[0].text, "sifar")
         self.assertEqual(spell("-0.0", "id")[0].text, "nol")
 
-    def test_a_program_that_only_reads_never_loads_the_writer(self):
-        code = ("import sys; sys.path.insert(0, sys.argv[1]); import numtag; "
-                "assert numtag.__file__.startswith(sys.argv[1]), numtag.__file__; "
-                "assert 'numtag.writer' not in sys.modules; numtag.tag_numbers('dua', 'id'); "
-                "assert 'numtag.writer' not in sys.modules; numtag.spell('2', 'id'); "
-                "assert 'numtag.writer' in sys.modules")
-        subprocess.run([sys.executable, "-I", "-c", code, str(PACKAGE.parent)], check=True, cwd=tempfile.gettempdir())
+    def test_dir_lists_every_public_name(self):
+        self.assertLessEqual(set(numtag.__all__), set(dir(numtag)))
 
     def test_a_value_that_is_no_digit_string_raises(self):
         for value in ("", "x", "1e3", "١٢", "--5", "5.", ".5", "-", "1 2"):
@@ -3201,3 +3195,76 @@ class CitedVariants(unittest.TestCase):
         self.assertEqual(self._spelled("1099", "nl"), [("duizend negenennegentig", "standard")])
         for text, value in (("negentienhonderdveertien", "1914"), ("negentienhonderddrieënnegentig", "1993")):
             self.assertEqual([m.value for m in tag_numbers(text, "nl")], [value], text)
+
+    def test_dutch_ordinals_of_1100_to_1999_read_as_hundreds(self):
+        # Taaladvies, «Aaneenschrijven van telwoorden»: "1700 zeventienhonderd"; e-ANS 7.1.1.1.2: years to 2000 are
+        # multiples of a hundred ("negentienhonderddrie"); benchmark rows nl:28, 82, 90, 156, 173, 185, 224, 246, 255
+        for value, hundreds in (("1196", "elfhonderdzesennegentigste"), ("1953", "negentienhonderddrieënvijftigste"),
+                                ("1204", "twaalfhonderdvierde"), ("1362", "dertienhonderdtweeënzestigste"),
+                                ("1599", "vijftienhonderdnegenennegentigste"), ("1100", "elfhonderdste")):
+            spelled = self._spelled(value, "nl", SpokenForm.ORDINAL)
+            self.assertEqual(spelled[0][1], "standard")
+            self.assertIn((hundreds, "variant_spelling"), spelled)
+            self.assertEqual([m.value for m in tag_numbers(hundreds, "nl")], [value], hundreds)
+        self.assertEqual(self._spelled("1196", "nl", SpokenForm.ORDINAL)[0],
+                         ("duizend honderdzesennegentigste", "standard"))
+        self.assertEqual(self._spelled("2020", "nl", SpokenForm.ORDINAL), [("tweeduizend twintigste", "standard")])
+
+    def test_portuguese_brazil_900_has_nongentesimo(self):
+        # Cunha & Cintra, table of ordinals, 900 row: "novecentos", "nongentésimo"; ABL 1943: "nongentésimo"
+        for gender, ending in (("masculine", "o"), ("feminine", "a")):
+            spelled = [t for t, _ in self._spelled("940", "pt-BR", SpokenForm.ORDINAL, gender)]
+            self.assertEqual(spelled[0], f"noningentésim{ending} quadragésim{ending}")
+            self.assertIn(f"nongentésim{ending} quadragésim{ending}", spelled)
+        self.assertIn("nongentésima quinquagésima quinta", [t for t, _ in self._spelled("955", "pt-BR", SpokenForm.ORDINAL, "feminine")])
+        self.assertEqual([m.value for m in tag_numbers("nongentésima quadragésima", "pt-BR")], ["940"])
+
+    def test_portuguese_brazil_14_has_catorze(self):
+        # Cunha & Cintra: "No Brasil quatorze alterna com catorze, que é a forma normal portuguesa."
+        self.assertEqual(self._spelled("14", "pt-BR"), [("quatorze", "standard"), ("catorze", "variant_spelling")])
+        self.assertIn("duzentos e trinta e nove vírgula catorze", [t for t, _ in self._spelled("239.14", "pt-BR")])
+        self.assertEqual(self._spelled("239.14", "pt-BR")[0][0], "duzentos e trinta e nove vírgula quatorze")
+        self.assertIn("catorze mil e catorze", [t for t, _ in self._spelled("14014", "pt-BR")])
+        self.assertEqual([m.value for m in tag_numbers("duzentos e trinta e nove vírgula catorze", "pt-BR")], ["239.14"])
+
+    def test_italian_ordinal_108_elides_cento(self):
+        # Crusca 1077: "108: centootto, meno bene centotto"; the ordinal of the cardinal, SILVER (benchmark row it:169)
+        for gender, ending in (("masculine", "o"), ("feminine", "a")):
+            self.assertEqual(self._spelled("108", "it", SpokenForm.ORDINAL, gender),
+                             [(f"centoottesim{ending}", "standard"), (f"centottesim{ending}", "variant_spelling")])
+        self.assertEqual([m.value for m in tag_numbers("centottesima", "it")], ["108"])
+        self.assertEqual(self._spelled("101", "it", SpokenForm.ORDINAL, "feminine"), [("centunesima", "standard")])
+
+
+@pytest.mark.parametrize("name", WRITERS)
+def test_first_is_the_first_spelling(name):
+    rng = random.Random(5)
+    for value in ["0", "7", "21", "100", "1001", *(str(rng.randint(0, 10**12)) for _ in range(40))]:
+        assert spell(value, name, first=True) == spell(value, name)[:1]
+
+
+def test_a_lowered_int_string_limit_falls_back_to_the_digit_loop():
+    from numtag import digits
+    a, b = "7" * 1000, "3" * 700
+    expected = divmod(int(a), int(b))
+    limit = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(640)
+    try:
+        quotient, remainder = digits.divide_whole(a, b)
+        assert spell("0." + "5" * 1000, "en")
+    finally:
+        sys.set_int_max_str_digits(limit)
+    assert (quotient, remainder) == (str(expected[0]), str(expected[1]))
+
+
+@pytest.mark.parametrize("value, text", [("500", "خمسمئة"), ("45", "خمسة وأربعون"), ("120", "مئة وعشرون")])
+def test_variant_prefers_a_named_spelling(value, text):
+    assert spell(value, "ar", variant="joined", first=True)[0].text == text
+    assert spell(value, "ar", variant="joined")[0].text == text
+
+
+def test_variant_unknown_name_raises():
+    with pytest.raises(numtag.UnsupportedFormError) as caught:
+        spell("5", "ar", variant="spaced")
+    assert caught.value.missing == "form"
+    assert "['alif', 'joined']" in str(caught.value)

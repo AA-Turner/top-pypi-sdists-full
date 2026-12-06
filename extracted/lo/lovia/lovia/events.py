@@ -367,11 +367,14 @@ class CompactionNotice:
 
     Built once by the loop from a :class:`~lovia.context.ContextResult` and the
     reactive flag, then reused three ways: embedded in :class:`ContextCompacted`
-    for the live stream, stowed in the finished segment's ``meta`` for the web UI
-    to replay on reload, and held on ``RunState.context_notice``. The generic
-    fields are typed; ``detail`` is the policy-authored, human-readable tail
-    (e.g. ``["context was 85% full", "2 tool results offloaded"]``) that the UI
-    renders verbatim — a custom policy fills it however it likes.
+    for the live stream, held on ``RunState.context_notices``, and stowed with
+    the run's others in its finished segment's ``meta`` for the web UI to
+    replay on reload. The generic fields are typed; ``detail`` is the
+    policy-authored, human-readable tail (e.g. ``["context was 85% full", "2
+    tool results offloaded"]``) that the UI renders verbatim — a custom policy
+    fills it however it likes. ``position`` says where in the run it happened:
+    how many of the run's own entries (its input included) came before it —
+    what the model call it shaped produced comes after. ``None`` when unknown.
     """
 
     reason: str
@@ -380,6 +383,7 @@ class CompactionNotice:
     tokens_before: int | None = None
     tokens_after: int | None = None
     detail: list[str] = field(default_factory=list)
+    position: int | None = None
 
 
 @dataclass
@@ -402,15 +406,14 @@ class ContextCompacting(ContextEvent):
 class ContextCompacted(ContextEvent):
     """Emitted when :class:`~lovia.ContextPolicy` produced a compacted view.
 
-    ``entries_before`` is the full transcript and remains the source of truth;
     ``entries_after`` is the view the runner sent to the provider for this turn
-    only — it is not written back to the Session. ``notice`` is the JSON-safe
+    only — it is not written back to the Session; the full transcript, still
+    the source of truth, is the handler's ``ctx.entries``. ``notice`` is the JSON-safe
     :class:`CompactionNotice` describing what happened (reason, token delta,
     policy-authored detail, and any summary text); the loop stows the same object
     in the finished segment's ``meta`` so the web UI can replay it on reload.
     """
 
     session_id: str | None
-    entries_before: list[TranscriptEntry]
     entries_after: list[TranscriptEntry]
     notice: CompactionNotice

@@ -152,19 +152,7 @@ fn validate_action_flags(workflow: WorkflowId, action: &Action) -> Result<()> {
                     ..
                 }
             ),
-        "--all-modules is only available for module-question workflows (discover, dspy, harden, untangle, optimize)"
-    );
-    ensure!(
-        !spec.benchmark.requires_workload()
-            || !matches!(
-                action,
-                Action::Start {
-                    bench: None,
-                    adapter: None,
-                    ..
-                }
-            ),
-        "xpd optimize start requires a real project workload via `--bench \"<command>\"` or `--adapter <file>`; if the project has no runnable benchmark, skip optimize"
+        "--all-modules is only available for module-question workflows (dspy)"
     );
     Ok(())
 }
@@ -480,14 +468,12 @@ fn print_stage_result(
             if let Some(coverage) = coverage {
                 summary["coverage"] = serde_json::to_value(coverage)?;
             }
-            println!(
-                "{}",
-                serde_json::json!({
-                    "run": journal,
-                    "summary": summary,
-                    "next": journal.next(workflow),
-                })
-            );
+            let body = serde_json::json!({
+                "run": journal,
+                "summary": summary,
+                "next": journal.next(workflow),
+            });
+            println!("{body}");
         }
         Format::Text => {
             print!("{}", journal.text(workflow));

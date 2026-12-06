@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 from typing import Dict, List
 
-from dataclasses_json import DataClassJsonMixin
+from pycarlo.common.dataclass_json import DataClassJsonMixin
 
 from .asset_allow_block_list import AssetAllowBlockList
 from .base_allow_block_list import FilterEffectType

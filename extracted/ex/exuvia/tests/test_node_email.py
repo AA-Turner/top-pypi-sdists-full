@@ -4,6 +4,7 @@ parameters and its attachments; to the addresses it names from a scheduled
 run, as a test to whoever started a run by hand, and not at all from a live
 refresh or a backfill."""
 
+import asyncio
 import base64
 import io
 import json
@@ -122,9 +123,14 @@ def test_a_scheduled_run_emails_its_report(tmp_path, relay, env, monkeypatch):  
         strings = book.read("xl/sharedStrings.xml").decode()
     assert all(f">{s}<" in strings for s in ("ticker", "move", "AAA", "B|B"))
     assert files["notes.txt"] == b"hi"
-    assert 'emailed "Daily report 2026-03-02" to desk@example.com, ops@other.org' in ws.store.run(
-        finals["report"]["id"]
-    )["log"]
+    done = ws.store.run(finals["report"]["id"])
+    assert done["log"].splitlines() == [
+        'exuvia: queued "Daily report 2026-03-02" for desk@example.com, ops@other.org',
+        'exuvia: the relay accepted "Daily report 2026-03-02" for desk@example.com, ops@other.org',
+    ]
+    assert done["emails"] == [{
+        "subject": "Daily report 2026-03-02", "to": ["desk@example.com", "ops@other.org"], "status": "accepted",
+    }]
 
 
 def test_a_failed_run_emails_nothing_and_a_cached_one_nothing_new(tmp_path, relay, env):  # noqa: F811
@@ -149,10 +155,89 @@ def test_a_run_started_by_hand_emails_only_whoever_started_it(tmp_path, relay, e
     assert text.startswith("A test: you started this manual run, so it emails only you.")
     assert "desk@example.com, ops@other.org" in text and "A test:" in html
 
-    # Nobody known: nothing is sent, and the log says why.
-    finals = report(ws, trigger="agent")
+    # Nobody known: nothing is sent, and the log says why, in English.
+    for trigger, what in (("agent", "an agent run"), ("api", "an API run"), ("manual", "a manual run")):
+        finals = report(ws, trigger=trigger)
+        assert relay.take() == []
+        log = ws.store.run(finals["report"]["id"])["log"]
+        assert f"{what} emails only whoever started it" in log and "no address is known for them" in log
+        assert ws.store.run(finals["report"]["id"])["emails"][0]["error"].startswith(what)
+
+    # A test from an API run says so in its foot.
+    with auth.signed_in(me):
+        report(ws, trigger="api")
+    [m] = relay.take()
+    text = parts(m["msg"])[0]
+    assert text.startswith("A test: you started this API run, so it emails only you.")
+    assert "from an API run." in text
+
+
+def test_run_node_says_what_became_of_the_emails(tmp_path, relay, env):  # noqa: F811
+    """The agent that runs a node to see what it emails reads it in run_node's
+    answer, as read_run's ``emails``, without another call."""
+    import asyncio
+
+    from exuvia.agent import Agent
+
+    agent = Agent(Workspace(project(tmp_path)))
+    run(agent.ws, ["level"])
+    relay.take()  # the cascade's
+    with auth.signed_in(Identity(user="ann", email="ann@example.com", method="headers")):
+        ok, text, _ = asyncio.run(agent._call("run_node", {"name": "report"}))
+    got = json.loads(text)
+    # As the run records them: `queued` until the relay has taken the message
+    # (it is sent after the run, off its thread), `accepted` once it has.
+    assert ok and [(e["subject"], e["to"]) for e in got["emails"]] == [("[test] Daily report 2026-03-02", ["ann@example.com"])]
+    assert got["emails"][0]["status"] in ("queued", "accepted")
+    mail.wait()
+    stored = agent.ws.store.run(got["run_id"])["emails"]
+    assert [(e["subject"], e["to"], e["status"]) for e in stored] == [("[test] Daily report 2026-03-02", ["ann@example.com"], "accepted")]
+    assert [m["rcpt"] for m in relay.take()] == [["ann@example.com"]]
+
+
+def test_a_cascade_emails_as_the_run_that_set_it_off(tmp_path, relay, env):  # noqa: F811
+    ws = Workspace(project(tmp_path))
+    me = Identity(user="ann", email="ann@example.com", method="headers")
+    report(ws)
+    relay.take()
+
+    # Someone runs level by hand: report reruns as a cascade, and sends ann a
+    # test, not the desk the real thing.
+    (tmp_path / "level.txt").write_text("8", encoding="utf-8")
+    with auth.signed_in(me):
+        run(ws, ["level"], force={"level"})
+    done = ws.store.runs_for("report")[0]
+    assert (done["trigger"], done["started_by"], done["status"]) == ("cascade", "ann", "success")
+    [m] = relay.take()
+    assert m["rcpt"] == ["ann@example.com"]
+    assert m["msg"]["Subject"] == "[test] Daily report 2026-03-02"
+    assert parts(m["msg"])[0].startswith(
+        "A test: you started the manual run this cascade follows, so it emails only you."
+    )
+    # Nobody known: nothing is sent.
+    (tmp_path / "level.txt").write_text("9", encoding="utf-8")
+    run(ws, ["level"], force={"level"}, trigger="agent")
     assert relay.take() == []
-    assert "no address is known for them" in ws.store.run(finals["report"]["id"])["log"]
+    assert "a cascade after the agent run emails only whoever started it" in ws.store.run(ws.store.runs_for("report")[0]["id"])["log"]
+
+    # A schedule's cascade, and a push's (cascade_from), send to the addresses
+    # given, whoever is signed in.
+    (tmp_path / "level.txt").write_text("10", encoding="utf-8")
+    run(ws, ["level"], force={"level"}, trigger="schedule")
+    assert [m["rcpt"] for m in relay.take()] == [["desk@example.com", "ops@other.org"]]
+    (tmp_path / "level.txt").write_text("11", encoding="utf-8")
+
+    async def pushed():
+        ws.bus.bind(asyncio.get_running_loop())
+        with auth.signed_in(me):
+            await ws.run(["level"], force={"level"}, cascade=False)
+            started, task, _ = ws.cascade_from(["level"])
+        assert started == ["report"]
+        await task
+
+    asyncio.run(pushed())
+    assert [m["rcpt"] for m in relay.take()] == [["desk@example.com", "ops@other.org"]]
+    assert ws.store.runs_for("report")[0]["started_by"] == "ann"
 
 
 @pytest.mark.parametrize("trigger", ["live", "backfill"])
@@ -180,6 +265,86 @@ def test_with_email_off_the_log_says_so(tmp_path, env, monkeypatch):
     assert 'email is off on this server (EXUVIA_SMTP_URL, EXUVIA_MAIL_FROM): "Daily report' in ws.store.run(
         finals["report"]["id"]
     )["log"]
+
+
+def test_a_relay_that_refuses_the_connection_fails_the_email_not_the_run(tmp_path, env, monkeypatch):
+    """The run succeeds; its email is recorded queued, then failed with why."""
+    monkeypatch.setenv("EXUVIA_SMTP_URL", "smtp://127.0.0.1:1")
+    monkeypatch.setenv("EXUVIA_MAIL_FROM", "exuvia@example.com")
+    ws = Workspace(project(tmp_path))
+    finals = report(ws)
+    assert finals["report"]["status"] == "success"
+    mail.wait()
+    done = ws.store.run(finals["report"]["id"])
+    [e] = done["emails"]
+    assert e["status"] == "failed" and e["error"].startswith("ConnectionRefusedError")
+    assert 'queued "Daily report 2026-03-02"' in done["log"]
+    assert 'could not email "Daily report 2026-03-02" to desk@example.com, ops@other.org' in done["log"]
+
+
+def test_an_email_not_sent_is_recorded_with_why(tmp_path, relay, env, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("EXUVIA_MAIL_DOMAINS", "nowhere.test")
+    ws = Workspace(project(tmp_path))
+    finals = report(ws)
+    assert ws.store.run(finals["report"]["id"])["emails"] == [{
+        "subject": "Daily report 2026-03-02", "to": [], "status": "not_sent",
+        "error": "EXUVIA_MAIL_DOMAINS allows none of its addresses", "left_out": ["desk@example.com", "ops@other.org"],
+    }]
+    monkeypatch.delenv("EXUVIA_MAIL_DOMAINS")
+    monkeypatch.delenv("EXUVIA_SMTP_URL")
+    finals = report(ws)
+    assert ws.store.run(finals["report"]["id"])["emails"][0]["status"] == "not_sent"
+
+
+def test_exuvia_run_prints_what_the_relay_said(tmp_path, relay, env, monkeypatch, capsys):  # noqa: F811
+    """`exuvia run`: the node's result, then each email's, and exit 0 when an
+    email failed but every node succeeded."""
+    import sys
+
+    from exuvia import cli
+
+    root = project(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["exuvia", "run", str(root), "report"])
+    with pytest.raises(SystemExit) as ex:
+        cli.main()
+    assert ex.value.code == 0
+    out = capsys.readouterr().out
+    assert ' success  report\n   email  accepted  "Daily report 2026-03-02" to desk@example.com, ops@other.org' in out
+    assert len(relay.take()) == 1
+
+    monkeypatch.setenv("EXUVIA_SMTP_URL", "smtp://127.0.0.1:1")
+    monkeypatch.setattr(sys, "argv", ["exuvia", "run", str(root), "report", "--force"])
+    with pytest.raises(SystemExit) as ex:
+        cli.main()
+    assert ex.value.code == 0
+    out = capsys.readouterr().out
+    assert ' success  report\n   email  failed  "Daily report 2026-03-02" to desk@example.com, ops@other.org  — ConnectionRefusedError' in out
+
+
+def test_exuvia_run_names_what_the_mail_domains_left_out():
+    from exuvia.cli import email_line
+
+    line = email_line({"subject": "R", "to": ["a@example.com"], "status": "accepted", "left_out": ["b@evil.com"]})
+    assert line == '   email  accepted  "R" to a@example.com (EXUVIA_MAIL_DOMAINS left out: b@evil.com)'
+
+
+def test_exuvia_run_waits_for_an_email_slower_than_the_relay_timeout(tmp_path, relay, env, monkeypatch, capsys):  # noqa: F811
+    """A picture can take the browser longer than mail.wait's default (a view
+    may have 30 s to render): `exuvia run` still waits for what the relay
+    said instead of printing "queued"."""
+    import sys
+    import time
+
+    from exuvia import cli
+
+    real = mail._Job.charts
+    monkeypatch.setattr(mail._Job, "charts", lambda self: (time.sleep(0.5), real(self)))
+    monkeypatch.setattr(mail.wait, "__defaults__", (0.05,))  # as if the drawing outlasted the default
+    monkeypatch.setattr(sys, "argv", ["exuvia", "run", str(project(tmp_path)), "report"])
+    with pytest.raises(SystemExit):
+        cli.main()
+    assert '   email  accepted  "Daily report 2026-03-02"' in capsys.readouterr().out
+    assert len(relay.take()) == 1
 
 
 def test_without_a_public_url_the_email_names_the_view(tmp_path, relay, env):  # noqa: F811
@@ -497,7 +662,7 @@ def test_a_hub_lets_the_renderer_in_with_a_short_link(tmp_path):
     import time
     from types import SimpleNamespace
 
-    from exuvia.hub import RENDER_LINK_SECONDS, Hub
+    from exuvia.hub import RENDER_LINK_LABEL, RENDER_LINK_SECONDS, Hub
     from exuvia.sharing import open_sharing
 
     sharing = open_sharing(tmp_path / "hub.db", None)
@@ -507,6 +672,8 @@ def test_a_hub_lets_the_renderer_in_with_a_short_link(tmp_path):
     assert sharing.link_project(token) == "desk"
     [row] = sharing.links("desk")
     assert row["expires_at"] <= time.time() + RENDER_LINK_SECONDS
+    # Named for what it is, also when the agent's screenshot_view asked for it (#387).
+    assert row["name"] == RENDER_LINK_LABEL and "email" not in row["name"]
     done()
     assert sharing.links("desk") == [] and sharing.link_project(token) is None
     assert Hub.render_access(SimpleNamespace(sharing=None), "desk")[0] == {}

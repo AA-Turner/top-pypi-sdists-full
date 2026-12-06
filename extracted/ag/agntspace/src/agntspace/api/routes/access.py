@@ -16,6 +16,7 @@
   GET    /api/access/pairings             pending codes (never the codes themselves)
   DELETE /api/access/pairings/{id}        cancel one
   POST   /api/access/pair                 redeem a code — the way in, reachable without a credential (N1)
+  POST   /api/access/desktop-account      the desktop app reports its agntspace.com sign-in / sign-out (Rule 13)
 
 ``session``, ``login`` and ``logout`` are reachable without a credential
 (the gate exempts them); everything else sits behind the gate like any
@@ -427,3 +428,31 @@ async def pair_device(request: Request, body: PairRequest, response: Response) -
     out["ca_pem"] = paths.ca_cert.read_text(encoding="utf-8") if paths.ca_cert.is_file() else ""
     out["note"] = "The token is returned once. Verify ca_pem against the fingerprint your pairing link carried before trusting it."
     return out
+
+# ── the desktop app's account (2026-12-05) ───────────────────────────
+_DESKTOP_ACCOUNT_EVENTS: dict[str, tuple[str, str, str]] = {
+    # event → (activity action, summary template, importance)
+    "signed_in": ("desktop_account_signed_in", "The desktop app was signed in to the agntspace.com account {account}", "high"),
+    "signed_out": ("desktop_account_signed_out", "The desktop app was signed out of the agntspace.com account {account}", "high"),
+    "session_ended": ("desktop_account_session_ended", "agntspace.com ended the desktop app's session for {account}; it asks to sign in again", "high"),
+}
+
+
+class DesktopAccountEvent(BaseModel):
+    event: str = Field(..., pattern="^(signed_in|signed_out|session_ended)$")
+    account: str = Field("", max_length=120, description="The account's display label (its email)")
+    at: str = Field("", max_length=40, description="When it happened, ISO 8601 (the app may report it after a restart)")
+    reason: str = Field("", max_length=40, description="For session_ended: the server's reason code")
+
+
+@router.post("/desktop-account")  # ui-exempt:external-client — the desktop app (desktop/electron/main.ts) reports its account sign-in and sign-out
+async def desktop_account_event(request: Request, body: DesktopAccountEvent) -> dict[str, Any]:
+    """The desktop app signs in to an agntspace.com account in the browser,
+    before this server is running, so it reports the sign-in here once the
+    server answers, and the sign-out before it relaunches. The agent then knows
+    the person signed in or out (Rule 13). Nothing is stored here: the account
+    session lives in the desktop app's keychain and on agntspace.com."""
+    action, template, importance = _DESKTOP_ACCOUNT_EVENTS[body.event]
+    account = body.account.strip() or "(no label)"
+    await _emit(request, action, template.format(account=account), {"account": account, "at": body.at, "reason": body.reason, "peer": _peer(request)}, importance=importance)
+    return {"ok": True, "recorded": action}

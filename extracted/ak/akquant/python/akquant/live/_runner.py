@@ -51,6 +51,7 @@ from ..sessions_config import (
     normalize_trading_calendar,
     parse_asset_type_name,
 )
+from ..state_store import STATE_SESSION_ATTR, LiveStateSession, resolve_state_store
 from ..strategy import (
     InstrumentSnapshot,
     Strategy,
@@ -62,7 +63,12 @@ from ..strategy_framework_hooks import (
     configure_engine_lifecycle_dispatch,
     normalize_dual_stream_declaration,
 )
-from ..strategy_history_refresh import HistoryRefresher, validate_history_refresh
+from ..strategy_history_refresh import (
+    DEFAULT_PROVIDER_TIMEOUT_SECONDS,
+    HistoryRefresher,
+    validate_history_refresh,
+    validate_history_refresh_timeout,
+)
 from ..strategy_loader import resolve_strategy_input
 from ..strategy_replace_history import LiveSession, capture_pristine_indicators
 from ..strategy_run_info import (
@@ -407,6 +413,10 @@ class _StrategyCallbackFanout:
         # OCO/Bracket 组登记在下单的槽位上, 只有它能撤对手腿/激活子单。
         self._route("_process_order_groups", trade)
 
+    def _framework_save_state_after_trades(self, trade: Any) -> None:
+        # 状态存储由全部槽位共用, 交给成交所属的槽位触发保存即可。
+        self._route("_framework_save_state_after_trades", trade)
+
     def on_portfolio_update(self, snapshot: Any) -> None:
         for strategy in self._strategies_by_slot.values():
             self._safe_callback(strategy, "on_portfolio_update", snapshot)
@@ -509,8 +519,10 @@ class LiveRunner:
         volume_limit_pct: Optional[float] = None,
         run_info: Optional[Mapping[str, Any]] = None,
         history_refresh: Optional[str] = None,
+        history_refresh_timeout: float = DEFAULT_PROVIDER_TIMEOUT_SECONDS,
         pre_trade_checks: Optional[Sequence[PreTradeCheck]] = None,
         stop_flag: Optional[Any] = None,
+        state_store: Optional[Any] = None,
     ):
         """
         Initialize the LiveRunner.
@@ -595,8 +607,12 @@ class LiveRunner:
         :param history_refresh: 开盘前自动刷新历史: ``None`` / ``"off"`` 关闭（默认），
             ``"pre_open"`` 每个交易日盘前经行情源的 ``history_provider`` 重拉、比对，
             有差异才替换。其他取值抛 ``ValueError``。见 ``run_live``
+        :param history_refresh_timeout: 自动刷新时等 ``history_provider`` 返回的总
+            时限(秒), 缺省 20。须为有限的正数, 否则抛 ``ValueError``。见 ``run_live``
         :param pre_trade_checks: 下单前检查(可调用对象的序列)。元素不可调用时抛
             ``TypeError``。见 ``run_live``
+        :param state_store: 策略状态变量的存储: 状态文件路径或带 ``load()`` /
+            ``save(data)`` 的对象。其他取值抛 ``TypeError``。见 ``run_live``
         """
         self.strategy_cls = strategy_cls
         self.strategy_source = strategy_source
@@ -684,8 +700,14 @@ class LiveRunner:
         self.preload_history = preload_history
         self.preload_bars = validate_preload_bars(preload_bars)
         self.history_refresh = validate_history_refresh(history_refresh)
+        self.history_refresh_timeout = validate_history_refresh_timeout(
+            history_refresh_timeout
+        )
         # 下单前检查: 构造时校验(元素不可调用即报错), run() 里写到各策略实例上。
         self._pre_trade_checks = validate_pre_trade_checks(pre_trade_checks)
+        # 策略状态变量的存储: 构造时归一(类型错立即报错), run() 里挂到各策略实例上。
+        self._state_store = resolve_state_store(state_store)
+        self._state_session: Optional[LiveStateSession] = None
         # 交易时段表与交易日历: 构造时归一(类型错、空日历立即报错), 模板名与
         # 自定义段的取值由 run() 里 engine.configure_sessions 校验。
         self.sessions: Optional[SessionsMap] = normalize_sessions(sessions)
@@ -890,6 +912,11 @@ class LiveRunner:
             current_strategy._framework_pre_trade_checks = getattr(
                 self, "_pre_trade_checks", ()
             )
+        # 状态变量的保存与恢复: 早于任何 on_start(各策略在自己的 on_start 之后恢复);
+        # 声明不合法在这里报错, 此时还没有连接行情。摘除见 _clear_live_mark。
+        self._attach_state_session(
+            {effective_strategy_id: strategy_instance, **slot_strategy_instances}
+        )
         # 运行时配置下发放在最前: error_mode 等字段影响 on_start 自身的异常
         # 处理与指标声明(self.I 在 on_start 里调用) —— 主策略的 on_start 由
         # Rust 在 engine.run() 内触发, 槽位由 _dispatch_slot_strategy_start
@@ -1231,6 +1258,30 @@ class LiveRunner:
                 target._framework_is_live = False
                 # 本次会话的下单前检查不留在实例上(同一实例之后可能交给别的入口)
                 target._framework_pre_trade_checks = ()
+                # 状态存储的绑定同样只属于这次会话
+                target.__dict__.pop(STATE_SESSION_ATTR, None)
+        self._state_session = None
+
+    def _attach_state_session(self, targets: Dict[str, Strategy]) -> None:
+        """传了 ``state_store`` 时, 把本次会话的状态协调者挂到各策略实例上.
+
+        :raises ValueError: 某个策略的 ``state_variables`` 声明不合法
+        """
+        self._state_session = None
+        store = getattr(self, "_state_store", None)
+        if store is None:
+            return
+        session = LiveStateSession(store, targets)
+        if not session.has_declarations:
+            logger.warning(
+                "run_live 传了 state_store, 但没有策略声明 state_variables: 本次会话"
+                '不会保存任何状态。请在策略类上声明, 如 state_variables = ("phase",)',
+                extra=self._runner_log_extra(phase="live"),
+            )
+            return
+        self._state_session = session
+        for target in targets.values():
+            target.__dict__[STATE_SESSION_ATTR] = session
 
     def _build_strategy_topology(self) -> tuple[Strategy, Dict[str, Strategy], str]:
         strategy_instance = self._build_strategy_instance(self.strategy_cls)
@@ -1277,7 +1328,11 @@ class LiveRunner:
                 extra=self._runner_log_extra(phase="live"),
             )
             return None
-        return HistoryRefresher(provider=provider, symbols=list(symbols))
+        return HistoryRefresher(
+            provider=provider,
+            symbols=list(symbols),
+            timeout=self.history_refresh_timeout,
+        )
 
     def _resolve_auto_preload(
         self,
@@ -1508,6 +1563,11 @@ class LiveRunner:
                     exc_info=True,
                     extra=self._runner_log_extra(phase="strategy"),
                 )
+        # on_stop 之后保存一次状态变量: on_stop 里改的值也落盘。没完成恢复的槽位
+        # (会话没起来)不保存, 见 LiveStateSession.save。
+        state_session = getattr(self, "_state_session", None)
+        if state_session is not None:
+            state_session.save()
 
     def _configure_strategy_slots(
         self,

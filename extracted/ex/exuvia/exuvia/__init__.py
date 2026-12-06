@@ -160,10 +160,24 @@ def push(url: str, node: str, value: Any, **kw: Any) -> dict[str, Any]:
     (``<hub>/p/<project>``, or an ``exuvia serve`` address). ``value`` is a
     DataFrame (pandas, polars or pyarrow), a path to a .parquet, .csv or
     .json file, or a JSON-able value. Returns the run it recorded; see
-    ``exuvia.pushing.push`` for the keyword arguments."""
+    ``exuvia.pushing.push`` for the keyword arguments. ``cascade=False``
+    leaves what is downstream alone: for several related nodes, use
+    ``push_many``, which pushes them all and then cascades once."""
     from .pushing import push as _push
 
     return _push(url, node, value, **kw)
+
+
+def push_many(url: str, values: dict[str, Any], **kw: Any) -> dict[str, Any]:
+    """Upload several related push nodes' outputs (``{node: value}``) to the
+    exuvia at ``url``, then cascade once from all of them, so nothing
+    downstream is built while some still hold the old data. Returns
+    ``{"runs": {node: run}, "cascade": [nodes started], "up_to_date":
+    [nodes downstream already fresh]}``; see
+    ``exuvia.pushing.push_many``."""
+    from .pushing import push_many as _push_many
+
+    return _push_many(url, values, **kw)
 
 
 def partitions() -> list[str]:
@@ -243,7 +257,8 @@ def email(
     nothing new. Runs exuvia starts on its own (a schedule, a cascade) and
     ``exuvia run`` send to ``to``; a run someone starts in the workbench,
     through the agent or the API sends a ``[test]`` copy to that person
-    alone; a live refresh or a backfill sends nothing. The run's log says
+    alone, and so do the nodes downstream that it sets off (a cascade sends
+    as the run that set it off); a live refresh or a backfill sends nothing. The run's log says
     what went where. Needs email on the server (``EXUVIA_SMTP_URL``). At
     most ``mail.MAX_EMAILS`` emails per run. Outside a node run (a REPL, a
     unit test) the email is checked and printed and nothing is sent."""

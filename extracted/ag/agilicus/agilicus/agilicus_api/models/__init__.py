@@ -299,6 +299,7 @@ from agilicus_api.model.environment import Environment
 from agilicus_api.model.environment_config import EnvironmentConfig
 from agilicus_api.model.environment_config_var import EnvironmentConfigVar
 from agilicus_api.model.environment_status import EnvironmentStatus
+from agilicus_api.model.environment_update import EnvironmentUpdate
 from agilicus_api.model.error_message import ErrorMessage
 from agilicus_api.model.external_network import ExternalNetwork
 from agilicus_api.model.external_network_config import ExternalNetworkConfig

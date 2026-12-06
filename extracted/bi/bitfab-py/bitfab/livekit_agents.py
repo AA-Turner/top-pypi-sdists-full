@@ -37,11 +37,16 @@ from bitfab.integration_fixture import (
 )
 from bitfab.mock_matching import MATCHER
 from bitfab.mock_override import SpanNodeMeta
-from bitfab.payload_budget import MAX_SPAN_CARRIER_BYTES, byte_length
+from bitfab.stream_finalization import StreamFinalizationError
+from bitfab.voice_turn import (
+    most_recent_within_budget,
+    parse_json,
+    turn_output,
+    turn_trace_name,
+)
 from bitfab.warn_once import warn_once
 
 INSTRUMENTATION = "livekit-agents"
-HISTORY_BUDGET_BYTES = int(MAX_SPAN_CARRIER_BYTES * 0.7)
 HANDOFF_MARKER = "__bitfabLiveKitHandoff"
 _INSTRUCTIONS_ID_PREFIX = "lk.agent_task.instructions"
 _RECORDER_ATTRIBUTE = "_bitfab_livekit_recorder"
@@ -69,19 +74,6 @@ def history_fixture_name(trace_function_key: str) -> str:
     return f"livekit-chat:{trace_function_key}"
 
 
-def _parse_json(value: Any) -> Any:
-    if not isinstance(value, str):
-        return value
-    try:
-        return json.loads(value)
-    except ValueError:
-        return value
-
-
-def _serialized_bytes(value: Any) -> int:
-    return byte_length(json.dumps(value, default=str))
-
-
 def _is_instructions(item: dict[str, Any]) -> bool:
     item_id = item.get("id")
     return isinstance(item_id, str) and item_id.startswith(_INSTRUCTIONS_ID_PREFIX)
@@ -103,21 +95,6 @@ def _items_before(items: list[dict[str, Any]], item_id: str) -> list[dict[str, A
         if item.get("id") == item_id:
             return items[:index]
     return items
-
-
-def most_recent_items_within_budget(
-    items: list[dict[str, Any]], budget: int = HISTORY_BUDGET_BYTES
-) -> tuple[list[dict[str, Any]], int]:
-    kept: list[dict[str, Any]] = []
-    used = 0
-    for item in reversed(items):
-        size = _serialized_bytes(item)
-        if used + size > budget:
-            break
-        kept.append(item)
-        used += size
-    kept.reverse()
-    return kept, len(items) - len(kept)
 
 
 def _last_user_message(chat_ctx: lk_llm.ChatContext) -> lk_llm.ChatMessage | None:
@@ -190,6 +167,42 @@ def _tool_arguments(
     }
 
 
+def _recorded_chunk(recorded: Any) -> lk_llm.ChatChunk:
+    value = recorded if isinstance(recorded, dict) else {}
+    text = value.get("text")
+    calls = value.get("toolCalls")
+    tool_calls = [
+        lk_llm.FunctionToolCall(
+            name=str(call.get("name") or ""),
+            arguments=(
+                call["arguments"]
+                if isinstance(call.get("arguments"), str)
+                else json.dumps(call.get("arguments") or {})
+            ),
+            call_id=f"bitfab-replay-{uuid.uuid4()}",
+        )
+        for call in (calls if isinstance(calls, list) else [])
+        if isinstance(call, dict)
+    ]
+    return lk_llm.ChatChunk(
+        id="bitfab-replay",
+        delta=lk_llm.ChoiceDelta(
+            role="assistant",
+            content=text if isinstance(text, str) else "",
+            tool_calls=tool_calls,
+        ),
+    )
+
+
+async def _replayed_stream(result: Awaitable[Any]) -> AsyncIterator[Any]:
+    value = await result
+    if isinstance(value, list):
+        for chunk in value:
+            yield chunk
+        return
+    yield _recorded_chunk(value)
+
+
 def _encode_tool_output(value: Any) -> Any:
     if isinstance(value, Agent):
         return {HANDOFF_MARKER: _agent_name(value)}
@@ -202,10 +215,9 @@ def _is_handoff(value: Any) -> bool:
     return isinstance(value, dict) and HANDOFF_MARKER in value
 
 
-def turn_output(
-    messages: list[str], tool_calls: list[dict[str, Any]], interrupted: bool
-) -> dict[str, Any]:
-    return {"messages": messages, "toolCalls": tool_calls, "interrupted": interrupted}
+def _describe_failure(error: Any) -> str:
+    cause = getattr(error, "error", None) or error
+    return str(cause) or type(cause).__name__
 
 
 def run_result_output(result: RunResult) -> dict[str, Any]:
@@ -220,7 +232,7 @@ def run_result_output(result: RunResult) -> dict[str, Any]:
             tool_calls.append(
                 {
                     "name": event.item.name,
-                    "arguments": _parse_json(event.item.arguments),
+                    "arguments": parse_json(event.item.arguments),
                 }
             )
     return turn_output(messages, tool_calls, interrupted)
@@ -237,6 +249,7 @@ class _Turn:
     interrupted: bool = False
     trace: Any = None
     latency: dict[str, float] = field(default_factory=dict)
+    failure: str | None = None
 
     def record_latency(self, item: Any, fields: tuple[str, ...]) -> None:
         metrics = getattr(item, "metrics", None) or {}
@@ -253,6 +266,13 @@ class _Turn:
 
     def output(self) -> dict[str, Any]:
         return turn_output(self.messages, self.tool_calls, self.interrupted)
+
+    def recorded_output(self) -> dict[str, Any]:
+        if self.failure is not None:
+            raise StreamFinalizationError(
+                f"The turn failed: {self.failure}", self.output()
+            )
+        return self.output()
 
     def finish(self) -> None:
         if not self.done.done():
@@ -272,6 +292,7 @@ class _SessionRecorder:
         self.replay_user_turn_pending = False
         session.on("conversation_item_added", self._on_item_added)
         session.on("function_tools_executed", self._on_tools_executed)
+        session.on("error", self._on_error)
         session.on("close", self._on_close)
         self._wrap_session_methods()
 
@@ -428,44 +449,66 @@ class _SessionRecorder:
     ) -> AsyncIterator[Any]:
         text: list[str] = []
         tool_calls: list[dict[str, Any]] = []
+        usage: list[Any] = []
         model = agent.llm if isinstance(agent.llm, lk_llm.LLM) else self._session.llm
 
         def finalize(_chunks: Any) -> dict[str, Any]:
             return {"text": "".join(text), "toolCalls": tool_calls}
 
-        @self._client._integration_span(
+        def record_chunk(chunk: Any) -> None:
+            if isinstance(chunk, str):
+                text.append(chunk)
+                return
+            if not isinstance(chunk, lk_llm.ChatChunk):
+                return
+            if chunk.usage is not None:
+                usage.append(chunk.usage)
+            if chunk.delta is None:
+                return
+            text.append(chunk.delta.content or "")
+            tool_calls.extend(
+                {"name": call.name, "arguments": parse_json(call.arguments)}
+                for call in chunk.delta.tool_calls
+            )
+
+        async def stream_original() -> AsyncIterator[Any]:
+            try:
+                async for chunk in _as_stream(
+                    original(chat_ctx, tools, model_settings)
+                ):
+                    record_chunk(chunk)
+                    yield chunk
+            except Exception as error:
+                self.note_failure(error)
+                raise
+            context = _usage_context(model, usage[-1] if usage else None)
+            if context:
+                get_current_span().add_context(context)
+
+        llm_span = self._client._integration_span(
             self._key,
             name=f"{type(agent).__name__}.llm_node",
             type="llm",
             finalize=finalize,
             instrumentation=INSTRUMENTATION,
         )
+
+        @llm_span
         async def llm_call(_request: dict[str, Any]) -> AsyncIterator[Any]:
-            usage = None
-            async for chunk in _as_stream(original(chat_ctx, tools, model_settings)):
-                if isinstance(chunk, str):
-                    text.append(chunk)
-                elif isinstance(chunk, lk_llm.ChatChunk):
-                    usage = chunk.usage or usage
-                    if chunk.delta is not None:
-                        text.append(chunk.delta.content or "")
-                        tool_calls.extend(
-                            {
-                                "name": call.name,
-                                "arguments": _parse_json(call.arguments),
-                            }
-                            for call in chunk.delta.tool_calls
-                        )
+            async for chunk in stream_original():
                 yield chunk
-            context = _usage_context(model, usage)
-            if context:
-                get_current_span().add_context(context)
+
+        @llm_span
+        async def replayed_llm_call(_request: dict[str, Any]) -> list[Any]:
+            return [chunk async for chunk in stream_original()]
 
         request = {
             "chatContext": _chat_items(chat_ctx),
             "tools": sorted(lk_llm.ToolContext(tools).function_tools),
         }
-        return llm_call(request)
+        if _replay_context.get() is None:
+            return llm_call(request)
+        return _replayed_stream(replayed_llm_call(request))
 
     async def _enter_turn(self, agent: Agent, chat_ctx: lk_llm.ChatContext) -> None:
         if _active_trace_function_key() == self._key:
@@ -510,7 +553,7 @@ class _SessionRecorder:
             self._key,
             name=self._key,
             type="agent",
-            finalize=lambda _value: turn.output(),
+            finalize=lambda _value: turn.recorded_output(),
             instrumentation=INSTRUMENTATION,
         )
         async def turn_root(_user_input: str) -> None:
@@ -532,6 +575,11 @@ class _SessionRecorder:
         turn.trace = get_current_trace()
         if _replay_context.get() is None:
             turn.trace.set_session_id(self._conversation())
+            turn.trace.set_name(
+                turn_trace_name(
+                    "LiveKit conversation", self._conversation(), turn.index
+                )
+            )
         turn.trace.set_metadata(
             {
                 "livekit.conversation_id": self._conversation(),
@@ -543,7 +591,7 @@ class _SessionRecorder:
         name = history_fixture_name(self._key)
         if root is None or has_integration_fixture(root, name):
             return
-        kept, dropped = most_recent_items_within_budget(history)
+        kept, dropped = most_recent_within_budget(history)
         if dropped:
             warn_once(
                 f"livekit-conversation-too-large:{self._key}",
@@ -580,9 +628,23 @@ class _SessionRecorder:
         if turn is None:
             return
         turn.tool_calls.extend(
-            {"name": call.name, "arguments": _parse_json(call.arguments)}
+            {"name": call.name, "arguments": parse_json(call.arguments)}
             for call in event.function_calls
         )
+
+    def _on_error(self, event: Any) -> None:
+        error = getattr(event, "error", None)
+        if getattr(error, "recoverable", False):
+            return
+        self.note_failure(error)
+
+    def note_failure(self, error: Any) -> None:
+        description = _describe_failure(error)
+        if _replay_context.get() is not None:
+            self.replay_errors.append(RuntimeError(f"The turn failed: {description}"))
+            return
+        if self._turn is not None and self._turn.failure is None:
+            self._turn.failure = description
 
     def _on_close(self, _event: Any) -> None:
         self.finish_turn()
@@ -619,7 +681,15 @@ class BitfabLiveKitIntegration:
         before the first user turn is not recorded.
 
         Instrumenting the same session twice returns it unchanged.
+
+        Raises:
+            TypeError: If ``session`` is not a LiveKit ``AgentSession``.
         """
+        if not isinstance(session, AgentSession):
+            raise TypeError(
+                "get_livekit_integration().instrument() takes a LiveKit "
+                f"AgentSession from livekit-agents, got {type(session).__name__}."
+            )
         if session.__dict__.get(_RECORDER_ATTRIBUTE) is None:
             session.__dict__[_RECORDER_ATTRIBUTE] = _SessionRecorder(self, session)
         return session
@@ -681,6 +751,10 @@ class BitfabLiveKitIntegration:
                 result = await session.run(
                     user_input=user_input, input_modality="audio"
                 )
+            except Exception as error:
+                if recorder.replay_errors:
+                    raise recorder.replay_errors[0] from error
+                raise
             finally:
                 await session.aclose()
             if recorder.replay_errors:

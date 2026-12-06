@@ -15,6 +15,14 @@ pub(crate) struct ApiContractTestCase {
     pub(crate) expected_status: RunStatus,
 }
 
+/// Every pair of node facts, each finished through the worker API on one store backend.
+pub(crate) struct NodeFactsFinishTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// Why the server refuses a finish the node facts don't give.
+    pub(crate) expected_refusal: &'static str,
+}
+
 pub(crate) struct PublishEncodingTestCase {
     pub(crate) description: &'static str,
     pub(crate) forged_bearer: Option<&'static str>,
@@ -92,6 +100,16 @@ pub(crate) struct NewerServer {
     pub(crate) edit: NewerEdit,
 }
 
+/// A server a worker reports a warned node to, and what the run then holds.
+pub(crate) struct NodeWarningsServerTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// Of the real API and a server over it that predates node warnings, the one the worker reports to.
+    pub(crate) server: for<'a> fn(&'a TestApi, &'a TestApi) -> &'a TestApi,
+    /// Whether the worker read that the server accepts warnings, and the node's status and warning count.
+    pub(crate) expected_record: (bool, &'static str, i64),
+}
+
 pub(crate) struct TestApi {
     pub(crate) url: String,
     pub(crate) shutdown: tokio::sync::oneshot::Sender<()>,
@@ -161,7 +179,7 @@ pub(crate) struct StatementCountTestCase {
     pub(crate) description: &'static str,
     pub(crate) backend: Backend,
     /// Each read's most store statements.
-    pub(crate) expected_budgets: [(&'static str, usize); 11],
+    pub(crate) expected_budgets: [(&'static str, usize); 13],
 }
 
 pub(crate) struct WarehouseMetadataTestCase {

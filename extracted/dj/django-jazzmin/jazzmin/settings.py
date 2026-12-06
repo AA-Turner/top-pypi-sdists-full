@@ -1,91 +1,142 @@
-import copy
+"""
+Jazzmin's settings: JAZZMIN_SETTINGS and JAZZMIN_UI_TWEAKS, given as a Settings / UITweaks instance or as a dict of
+the same names. Settings files import this before Django is set up, so nothing here touches the app registry at
+import time.
+"""
+
+from __future__ import annotations
+
+import dataclasses
 import logging
-from typing import Any, Dict
+import re
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, TypeAlias, TypedDict, TypeVar
 
 from django.conf import settings
-from django.templatetags.static import static
+from django.utils.text import capfirst
 
 from .utils import get_admin_url, get_model_meta
 
+if TYPE_CHECKING:
+    from django.contrib.auth.models import AbstractUser
+    from django.http import HttpRequest
+    from django.utils.functional import Promise
+
+    from .menu import MenuEntry
+
 logger = logging.getLogger(__name__)
 
-DEFAULT_SETTINGS: Dict[str, Any] = {
+JsonValue: TypeAlias = "str | int | float | bool | None | list[JsonValue] | dict[str, JsonValue]"
+
+
+class MenuLink(TypedDict, total=False):
+    """A link in the top, user or side menu, in dict form: to a url, a model or an app"""
+
+    name: str
+    url: str
+    model: str
+    app: str
+    icon: str
+    new_window: bool
+    permissions: list[str]
+    # Gets the request, and decides whether the link shows on top of its permissions
+    is_visible: Callable[[HttpRequest], bool]
+
+
+MenuSetting: TypeAlias = "Sequence[MenuEntry | MenuLink] | Callable[[HttpRequest], Sequence[MenuEntry | MenuLink]]"
+
+
+class SearchModel(TypedDict):
+    search_url: str
+    search_name: str
+
+
+@dataclass
+class Settings:
+    """JAZZMIN_SETTINGS. Every field is optional."""
+
     # title of the window (Will default to current_admin_site.site_title)
-    "site_title": None,
+    site_title: str | Promise | None = None
     # Title on the login screen (19 chars max) (will default to current_admin_site.site_header)
-    "site_header": None,
+    site_header: str | Promise | None = None
     # Title on the brand (19 chars max) (will default to current_admin_site.site_header)
-    "site_brand": None,
+    site_brand: str | Promise | None = None
     # Relative path to logo for your site, used for brand on top left (must be present in static files)
-    "site_logo": "vendor/adminlte/img/AdminLTELogo.png",
+    site_logo: str = "vendor/adminlte/img/AdminLTELogo.png"
     # Relative path to logo for your site, used for login logo (must be present in static files. Defaults to site_logo)
-    "login_logo": None,
+    login_logo: str | None = None
     # Logo to use when data-bs-theme is dark (must be present in static files. Defaults to login_logo)
-    "login_logo_dark": None,
+    login_logo_dark: str | None = None
     # CSS classes that are applied to the logo
-    "site_logo_classes": "img-circle",
+    site_logo_classes: str = "rounded-circle"
     # Relative path to a favicon for your site, will default to site_logo if absent (ideally 32x32 px)
-    "site_icon": None,
+    site_icon: str | None = None
     # Welcome text on the login screen
-    "welcome_sign": "Welcome",
+    welcome_sign: str | Promise = "Welcome"
     # Copyright on the footer
-    "copyright": "",
+    copyright: str = ""
     # The model admin to search from the search bar, search bar omitted if excluded
-    "search_model": None,
+    search_model: str | list[str] | None = None
     # Field name on user model that contains avatar ImageField/URLField/Charfield or a callable that receives the user
-    "user_avatar": None,
+    user_avatar: str | Callable[[AbstractUser], str] | None = None
     ############
     # Top Menu #
     ############
     # Links to put along the nav bar
-    "topmenu_links": [],
+    topmenu_links: MenuSetting = field(default_factory=list)
     #############
     # User Menu #
     #############
-    # Additional links to include in the user menu on the top right ('app' url type is not allowed)
-    "usermenu_links": [],
+    # Additional links to include in the user menu on the top right
+    usermenu_links: MenuSetting = field(default_factory=list)
     #############
     # Side Menu #
     #############
+    # Replaces the whole side menu, and the dashboard with it. Leave unset to build it from your apps and models
+    side_menu: MenuSetting | None = None
     # Whether to display the side menu
-    "show_sidebar": True,
+    show_sidebar: bool = True
     # Whether to aut expand the menu
-    "navigation_expanded": True,
+    navigation_expanded: bool = True
     # Hide these apps when generating side menu e.g (auth)
-    "hide_apps": [],
+    hide_apps: str | list[str] = field(default_factory=list)
     # Hide these models when generating side menu (e.g auth.user)
-    "hide_models": [],
+    hide_models: str | list[str] = field(default_factory=list)
     # List of apps to base side menu ordering off of
-    "order_with_respect_to": [],
+    order_with_respect_to: list[str] = field(default_factory=list)
     # Custom links to append to side menu app groups, keyed on lower case app label
     # or makes a new group if the given app label doesnt exist in installed apps
-    "custom_links": {},
-    # Custom icons for side menu apps/models See the link below
-    # https://fontawesome.com/icons?d=gallery&m=free&v=5.0.0,5.0.1,5.0.10,5.0.11,5.0.12,5.0.13,5.0.2,5.0.3,5.0.4,5.0.5,5.0.6,5.0.7,5.0.8,5.0.9,5.1.0,
-    # 5.1.1,5.2.0,5.3.0,5.3.1,5.4.0,5.4.1,5.4.2,5.13.0,5.12.0,
-    # 5.11.2,5.11.1,5.10.0,5.9.0,5.8.2,5.8.1,5.7.2,5.7.1,5.7.0,5.6.3,5.5.0,5.4.2
-    # for the full list of 5.13.0 free icon classes
-    "icons": {"auth": "fas fa-users-cog", "auth.user": "fas fa-user", "auth.Group": "fas fa-users"},
+    custom_links: Mapping[str, Sequence[MenuEntry | MenuLink]] = field(default_factory=dict)
+    # Custom icons for side menu apps/models, from the free Font Awesome 7 set: https://fontawesome.com/search?ic=free
+    icons: dict[str, str] = field(
+        default_factory=lambda: {"auth": "fas fa-users-cog", "auth.user": "fas fa-user", "auth.Group": "fas fa-users"}
+    )
     # Icons that are used when one is not manually specified
-    "default_icon_parents": "fas fa-chevron-circle-right",
-    "default_icon_children": "fas fa-circle",
+    default_icon_parents: str = "fas fa-chevron-circle-right"
+    default_icon_children: str = "far fa-circle"
+    #############
+    # Dashboard #
+    #############
+    # Models to show record counts for along the top of the dashboard (e.g ["books.book", "auth.user"])
+    dashboard_counts: list[str] = field(default_factory=list)
     #################
     # Related Modal #
     #################
     # Activate Bootstrap modal
-    "related_modal_active": False,
+    related_modal_active: bool = False
     #############
     # UI Tweaks #
     #############
     # Relative paths to custom CSS/JS scripts (must be present in static files)
-    "custom_css": None,
-    "custom_js": None,
+    custom_css: str | None = None
+    custom_js: str | None = None
     # Whether to link font from fonts.googleapis.com (use custom_css to supply font otherwise)
-    "use_google_fonts_cdn": True,
+    use_google_fonts_cdn: bool = False
     # Whether to show the UI customizer on the sidebar
-    "show_ui_builder": False,
-    # Whether to show the theme chooser dropdown in the top navbar
-    "show_theme_chooser": False,
+    show_ui_builder: bool = False
+    # Whether to show the theme chooser dropdown in the top navbar, which also lets visitors pick a change form layout
+    show_theme_chooser: bool = False
     ###############
     # Change view #
     ###############
@@ -94,109 +145,179 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     # - horizontal_tabs (default)
     # - vertical_tabs
     # - collapsible
-    # - carousel
-    "changeform_format": "horizontal_tabs",
+    changeform_format: str = "horizontal_tabs"
     # override change forms on a per modeladmin basis
-    "changeform_format_overrides": {},
+    changeform_format_overrides: dict[str, str] = field(default_factory=dict)
     # Add a language dropdown into the admin
-    "language_chooser": False,
-}
+    language_chooser: bool = False
 
-#######################################
-# Currently available UI tweaks       #
-# Use the UI builder to generate this #
-#######################################
+    @property
+    def search_models_parsed(self) -> list[SearchModel]:
+        parsed: list[SearchModel] = []
+        for search_model in self.search_model or []:
+            model_meta = get_model_meta(search_model)
+            if model_meta:
+                search_name = str(capfirst(model_meta.verbose_name_plural))
+            else:
+                search_name = search_model.split(".")[-1] + "s"
+            parsed.append(
+                {"search_url": get_admin_url(get_search_model_string(search_model)), "search_name": search_name}
+            )
+        return parsed
 
-DEFAULT_UI_TWEAKS: Dict[str, Any] = {
-    # Small text on the top navbar
-    "navbar_small_text": False,
-    # Small text on the footer
-    "footer_small_text": False,
-    # Small text everywhere
-    "body_small_text": False,
-    # Small text on the brand/logo
-    "brand_small_text": False,
-    # brand/logo background colour
-    "brand_colour": False,
-    # Link colour
-    "accent": "accent-primary",
-    # topmenu colour
-    "navbar": "navbar-white navbar-light",
-    # topmenu border
-    "no_navbar_border": False,
-    # Make the top navbar sticky, keeping it in view as you scroll
-    "navbar_fixed": False,
-    # Whether to constrain the page to a box (leaving big margins at the side)
-    "layout_boxed": False,
-    # Make the footer sticky, keeping it in view all the time
-    "footer_fixed": False,
-    # Make the sidebar sticky, keeping it in view as you scroll
-    "sidebar_fixed": False,
-    # sidemenu colour
-    "sidebar": "sidebar-dark-primary",
-    # sidemenu small text
-    "sidebar_nav_small_text": False,
-    # Disable expanding on hover of collapsed sidebar
-    "sidebar_disable_expand": False,
-    # Indent child menu items on sidebar
-    "sidebar_nav_child_indent": False,
-    # Use a compact sidebar
-    "sidebar_nav_compact_style": False,
-    # Use the AdminLTE2 style sidebar
-    "sidebar_nav_legacy_style": False,
-    # Use a flat style sidebar
-    "sidebar_nav_flat_style": False,
-    # Bootstrap theme to use (default, or from bootswatch, see THEMES below)
-    "theme": "default",
-    # Default color scheme: "light", "dark", or "auto" (follow prefers-color-scheme).
-    # Any theme can be shown in light or dark via data-bs-theme on the html element.
-    "default_theme_mode": "light",
-    # The classes/styles to use with buttons
-    "button_classes": {
+
+class ButtonClasses(TypedDict, total=False):
+    primary: str
+    secondary: str
+    info: str
+    warning: str
+    danger: str
+    success: str
+
+
+def _default_button_classes() -> ButtonClasses:
+    return {
         "primary": "btn-primary",
         "secondary": "btn-secondary",
         "info": "btn-info",
         "warning": "btn-warning",
         "danger": "btn-danger",
         "success": "btn-success",
-    },
-}
+    }
+
+
+#######################################
+# Currently available UI tweaks       #
+# Use the UI builder to generate this #
+#######################################
+
+
+@dataclass
+class UITweaks:
+    """JAZZMIN_UI_TWEAKS. Every field is optional."""
+
+    # Small text on the top navbar
+    navbar_small_text: bool = False
+    # Small text on the footer
+    footer_small_text: bool = False
+    # Small text everywhere
+    body_small_text: bool = False
+    # Small text on the brand/logo
+    brand_small_text: bool = False
+    # brand/logo background colour
+    brand_colour: str | bool = False
+    # Primary colour for links and buttons, from the AdminLTE 3 palette (accent-teal, accent-navy, accent-olive...)
+    accent: str = "accent-primary"
+    # topmenu colour
+    navbar: str = "navbar-white navbar-light"
+    # topmenu border
+    no_navbar_border: bool = False
+    # Make the top navbar sticky, keeping it in view as you scroll
+    navbar_fixed: bool = False
+    # Make the footer sticky, keeping it in view all the time
+    footer_fixed: bool = False
+    # Keep the change form's save buttons in view as you scroll
+    actions_sticky_top: bool = False
+    # sidemenu colour
+    sidebar: str = "sidebar-dark-primary"
+    # sidemenu small text
+    sidebar_nav_small_text: bool = False
+    # Indent child menu items on sidebar
+    sidebar_nav_child_indent: bool = False
+    # Use a compact sidebar
+    sidebar_nav_compact_style: bool = False
+    # Denser layout: AdminLTE's compact mode, with a 14px base font rather than 16px
+    compact_mode: bool = False
+    # Bootstrap theme to use (default, or from bootswatch, see THEMES below)
+    theme: str = "default"
+    # Default color scheme: "light", "dark", or "auto" (follow prefers-color-scheme).
+    # Light themes can be shown in light or dark; the dark Bootswatch themes (DARK_THEMES) are always dark.
+    default_theme_mode: str = "light"
+    # The classes/styles to use with buttons
+    button_classes: ButtonClasses = field(default_factory=_default_button_classes)
+    # Removed tweaks, still read so they can be warned about
+    dark_mode_theme: str | None = None
+    layout_boxed: bool | None = None
+    sidebar_disable_expand: bool | None = None
+    sidebar_nav_legacy_style: bool | None = None
+    sidebar_nav_flat_style: bool | None = None
+
+
+# The UI builder's choices from its cookie, keyed on UITweaks field names
+UIBuilderTweaks: TypeAlias = "dict[str, str | bool | dict[str, str]]"
+
+S = TypeVar("S", Settings, UITweaks)
+
+
+class ThemeName(TypedDict):
+    name: str
+    # A dark design, shown in dark mode only
+    dark: bool
+
+
+class TemplateUITweaks(TypedDict):
+    """The UI tweaks as the templates use them, with the AdminLTE 3 classes translated"""
+
+    # The tweaks as set, for the UI builder to show and start from
+    raw: dict[str, JsonValue]
+    theme: ThemeName
+    default_theme_mode: str
+    accent: str
+    sidebar_theme: str
+    sidebar_active_class: str
+    navbar_theme: str
+    navbar_classes: str
+    body_classes: str
+    actions_classes: str
+    sidebar_list_classes: str
+    brand_classes: str
+    brand_theme: str
+    footer_classes: str
+    button_classes: ButtonClasses
+    theme_list: list[str]
+    colours: list[str]
+
 
 # default brite cerulean cosmo cyborg darkly flatly journal litera lumen lux materia minty morph pulse quartz sandstone
 #  simplex sketchy slate solar spacelab superhero united vapor yeti zephyr
-THEMES = {
+THEMES = [
     # light themes
-    "default": "vendor/bootswatch/default/bootstrap.min.css",
-    "brite": "vendor/bootswatch/brite/bootstrap.min.css",
-    "cerulean": "vendor/bootswatch/cerulean/bootstrap.min.css",
-    "cosmo": "vendor/bootswatch/cosmo/bootstrap.min.css",
-    "flatly": "vendor/bootswatch/flatly/bootstrap.min.css",
-    "journal": "vendor/bootswatch/journal/bootstrap.min.css",
-    "litera": "vendor/bootswatch/litera/bootstrap.min.css",
-    "lumen": "vendor/bootswatch/lumen/bootstrap.min.css",
-    "lux": "vendor/bootswatch/lux/bootstrap.min.css",
-    "materia": "vendor/bootswatch/materia/bootstrap.min.css",
-    "minty": "vendor/bootswatch/minty/bootstrap.min.css",
-    "morph": "vendor/bootswatch/morph/bootstrap.min.css",
-    "pulse": "vendor/bootswatch/pulse/bootstrap.min.css",
-    "sandstone": "vendor/bootswatch/sandstone/bootstrap.min.css",
-    "simplex": "vendor/bootswatch/simplex/bootstrap.min.css",
-    "sketchy": "vendor/bootswatch/sketchy/bootstrap.min.css",
-    "spacelab": "vendor/bootswatch/spacelab/bootstrap.min.css",
-    "united": "vendor/bootswatch/united/bootstrap.min.css",
-    "yeti": "vendor/bootswatch/yeti/bootstrap.min.css",
-    "zephyr": "vendor/bootswatch/zephyr/bootstrap.min.css",
-    "darkly": "vendor/bootswatch/darkly/bootstrap.min.css",
-    "cyborg": "vendor/bootswatch/cyborg/bootstrap.min.css",
-    "slate": "vendor/bootswatch/slate/bootstrap.min.css",
-    "solar": "vendor/bootswatch/solar/bootstrap.min.css",
-    "superhero": "vendor/bootswatch/superhero/bootstrap.min.css",
-    "vapor": "vendor/bootswatch/vapor/bootstrap.min.css",
-}
+    # Bootstrap as bundled in AdminLTE, so there is no stylesheet to add
+    "default",
+    "brite",
+    "cerulean",
+    "cosmo",
+    "flatly",
+    "journal",
+    "litera",
+    "lumen",
+    "lux",
+    "materia",
+    "minty",
+    "morph",
+    "pulse",
+    "sandstone",
+    "simplex",
+    "sketchy",
+    "spacelab",
+    "united",
+    "yeti",
+    "zephyr",
+    # dark themes, see DARK_THEMES
+    "darkly",
+    "cyborg",
+    "slate",
+    "solar",
+    "superhero",
+    "vapor",
+]
+
+# Bootswatch's dark designs only set dark colours for light mode, so in light mode AdminLTE's light surfaces show
+# through; jazzmin always shows them in dark mode
+DARK_THEMES = {"darkly", "cyborg", "slate", "solar", "superhero", "vapor"}
 
 CHANGEFORM_TEMPLATES = {
     "single": "jazzmin/includes/single.html",
-    "carousel": "jazzmin/includes/carousel.html",
     "collapsible": "jazzmin/includes/collapsible.html",
     "horizontal_tabs": "jazzmin/includes/horizontal_tabs.html",
     "vertical_tabs": "jazzmin/includes/vertical_tabs.html",
@@ -211,82 +332,76 @@ def get_search_model_string(search_model: str) -> str:
     """
 
     app, model_name = search_model.split(".")
-    return "{app}.{model_name}".format(app=app, model_name=model_name.lower())
+    return f"{app}.{model_name.lower()}"
 
 
-def get_settings() -> Dict[str, Any]:
-    jazzmin_settings = copy.deepcopy(DEFAULT_SETTINGS)
-    user_settings = {x: y for x, y in getattr(settings, "JAZZMIN_SETTINGS", {}).items() if y is not None}
-    jazzmin_settings.update(user_settings)
+def _from_setting(cls: type[S], name: str) -> S:
+    """
+    The named Django setting as an instance of cls. A dict keeps only the keys cls has (the jazzmin.W002 check reports
+    the others), and a key set to None means use the default.
+    """
+    configured = getattr(settings, name, None)
+    if isinstance(configured, cls):
+        return dataclasses.replace(configured)
+    known = {f.name for f in dataclasses.fields(cls)}
+    return cls(**{x: y for x, y in (configured or {}).items() if x in known and y is not None})
 
-    # Extract search model configuration from search_model setting
-    if jazzmin_settings["search_model"]:
-        if not isinstance(jazzmin_settings["search_model"], list):
-            jazzmin_settings["search_model"] = [jazzmin_settings["search_model"]]
 
-        jazzmin_settings["search_models_parsed"] = []
-        for search_model in jazzmin_settings["search_model"]:
-            jazzmin_search_model = {}
-            jazzmin_search_model["search_url"] = get_admin_url(get_search_model_string(search_model))
+def _lower_list(value: str | list[str]) -> list[str]:
+    return [x.lower() for x in ([value] if isinstance(value, str) else value)]
 
-            model_meta = get_model_meta(search_model)
-            if model_meta:
-                jazzmin_search_model["search_name"] = model_meta.verbose_name_plural.title()
-            else:
-                jazzmin_search_model["search_name"] = search_model.split(".")[-1] + "s"
-            jazzmin_settings["search_models_parsed"].append(jazzmin_search_model)
 
-    # Deal with single strings in hide_apps/hide_models and make sure we lower case 'em
-    if isinstance(jazzmin_settings["hide_apps"], str):
-        jazzmin_settings["hide_apps"] = [jazzmin_settings["hide_apps"]]
-    jazzmin_settings["hide_apps"] = [x.lower() for x in jazzmin_settings["hide_apps"]]
-
-    if isinstance(jazzmin_settings["hide_models"], str):
-        jazzmin_settings["hide_models"] = [jazzmin_settings["hide_models"]]
-    jazzmin_settings["hide_models"] = [x.lower() for x in jazzmin_settings["hide_models"]]
-
-    # Ensure icon model names and classes are lower case
-    jazzmin_settings["icons"] = {x.lower(): y.lower() for x, y in jazzmin_settings.get("icons", {}).items()}
-
-    # Default the site icon using the site logo
-    jazzmin_settings["site_icon"] = jazzmin_settings["site_icon"] or jazzmin_settings["site_logo"]
-
-    # Default the login logo using the site logo
-    jazzmin_settings["login_logo"] = jazzmin_settings["login_logo"] or jazzmin_settings["site_logo"]
-
-    # Default the login logo dark using the login logo
-    jazzmin_settings["login_logo_dark"] = jazzmin_settings["login_logo_dark"] or jazzmin_settings["login_logo"]
-
-    # ensure all model names are lower cased
-    jazzmin_settings["changeform_format_overrides"] = {
-        x.lower(): y.lower() for x, y in jazzmin_settings.get("changeform_format_overrides", {}).items()
+def get_settings() -> Settings:
+    """
+    JAZZMIN_SETTINGS with older forms normalised (a single string for hide_apps, Bootstrap 4 logo classes) and the
+    logos and icon defaulted from site_logo
+    """
+    resolved = _from_setting(Settings, "JAZZMIN_SETTINGS")
+    if isinstance(resolved.search_model, str):
+        resolved.search_model = [resolved.search_model]
+    resolved.hide_apps = _lower_list(resolved.hide_apps)
+    resolved.hide_models = _lower_list(resolved.hide_models)
+    resolved.dashboard_counts = _lower_list(resolved.dashboard_counts)
+    resolved.icons = {x.lower(): y.lower() for x, y in resolved.icons.items()}
+    # img-circle is Bootstrap 4; rounded-circle is its Bootstrap 5 name
+    resolved.site_logo_classes = resolved.site_logo_classes.replace("img-circle", "rounded-circle")
+    resolved.site_icon = resolved.site_icon or resolved.site_logo
+    resolved.login_logo = resolved.login_logo or resolved.site_logo
+    resolved.login_logo_dark = resolved.login_logo_dark or resolved.login_logo
+    resolved.changeform_format_overrides = {
+        x.lower(): y.lower() for x, y in resolved.changeform_format_overrides.items()
     }
+    return resolved
 
-    return jazzmin_settings
 
-
-def get_ui_tweaks() -> Dict[str, Any]:
-    raw_tweaks = copy.deepcopy(DEFAULT_UI_TWEAKS)
-    user_tweaks = getattr(settings, "JAZZMIN_UI_TWEAKS", {})
-    raw_tweaks.update(user_tweaks)
-    tweaks = {x: y for x, y in raw_tweaks.items() if y not in (None, "", False)}
+def get_ui_tweaks(overrides: UIBuilderTweaks | None = None) -> TemplateUITweaks:
+    configured = _from_setting(UITweaks, "JAZZMIN_UI_TWEAKS")
+    raw = dataclasses.replace(configured)
+    # clean_ui_builder_tweaks only lets through UITweaks field names with values the builder offers
+    for key, value in (overrides or {}).items():
+        setattr(raw, key, value)
+    raw_tweaks: dict[str, JsonValue] = {x: y for x, y in dataclasses.asdict(raw).items() if y is not None}
+    enabled = {x: y for x, y in raw_tweaks.items() if isinstance(y, str | bool) and y not in ("", False)}
 
     # Backward compatibility: dark_mode_theme is removed; use default_theme_mode instead
-    if "dark_mode_theme" in user_tweaks and "default_theme_mode" not in user_tweaks:
+    # dark_mode_theme only ever appears in dict settings, where an explicit default_theme_mode can be told apart
+    given = getattr(settings, "JAZZMIN_UI_TWEAKS", None)
+    mode_given = isinstance(given, dict) and "default_theme_mode" in given
+    if configured.dark_mode_theme is not None and not mode_given:
         raw_tweaks["default_theme_mode"] = "auto"
-        tweaks["default_theme_mode"] = "auto"
+        enabled["default_theme_mode"] = "auto"
         logger.warning(
             "JAZZMIN_UI_TWEAKS['dark_mode_theme'] is deprecated and ignored. "
             "Use default_theme_mode='auto' (or 'light'/'dark') instead. "
-            "All themes now support light/dark via data-bs-theme."
+            "Light themes now support light/dark via data-bs-theme."
         )
     raw_tweaks.pop("dark_mode_theme", None)
-    tweaks.pop("dark_mode_theme", None)
+    enabled.pop("dark_mode_theme", None)
 
-    # These options dont work well together
-    if tweaks.get("layout_boxed"):
-        tweaks.pop("navbar_fixed", None)
-        tweaks.pop("footer_fixed", None)
+    for key in ("layout_boxed", "sidebar_disable_expand", "sidebar_nav_legacy_style", "sidebar_nav_flat_style"):
+        raw_tweaks.pop(key, None)
+        if enabled.pop(key, None):
+            logger.warning(f"JAZZMIN_UI_TWEAKS['{key}'] has no AdminLTE 4 equivalent and is ignored")
 
     bool_map = {
         "navbar_small_text": "text-sm",
@@ -295,59 +410,181 @@ def get_ui_tweaks() -> Dict[str, Any]:
         "brand_small_text": "text-sm",
         "sidebar_nav_small_text": "text-sm",
         "no_navbar_border": "border-bottom-0",
-        "sidebar_disable_expand": "sidebar-no-expand",
-        "sidebar_nav_child_indent": "nav-child-indent",
+        "sidebar_nav_child_indent": "nav-indent",
         "sidebar_nav_compact_style": "nav-compact",
-        "sidebar_nav_legacy_style": "nav-legacy",
-        "sidebar_nav_flat_style": "nav-flat",
-        "layout_boxed": "layout-boxed",
-        "sidebar_fixed": "layout-fixed",
-        "navbar_fixed": "layout-navbar-fixed",
-        "footer_fixed": "layout-footer-fixed",
+        "compact_mode": "compact-mode",
+        "navbar_fixed": "fixed-header",
+        "footer_fixed": "fixed-footer",
         "actions_sticky_top": "sticky-top",
     }
 
     for key, value in bool_map.items():
-        if key in tweaks:
-            tweaks[key] = value
+        if key in enabled:
+            enabled[key] = value
+
+    tweaks = {x: y for x, y in enabled.items() if isinstance(y, str)}
+
+    navbar_classes, navbar_theme = _translate_navbar(tweaks.get("navbar", ""))
+    sidebar_theme, sidebar_active_class = _translate_sidebar(tweaks.get("sidebar", ""))
+    tweaks["navbar"] = navbar_classes
+    tweaks["brand_colour"], brand_theme = _translate_navbar(tweaks.get("brand_colour", ""))
 
     def classes(*args: str) -> str:
         return " ".join([tweaks.get(arg, "") for arg in args]).strip()
 
     theme = tweaks["theme"]
     if theme not in THEMES:
-        logger.warning("{} not found in {}, using default".format(theme, THEMES.keys()))
+        logger.warning(f"{theme} not found in {THEMES}, using default")
         theme = "default"
 
     default_theme_mode = tweaks.get("default_theme_mode", "light")
-    if default_theme_mode not in ("light", "dark", "auto"):
+    if default_theme_mode not in THEME_MODES:
         logger.warning("default_theme_mode must be light, dark, or auto; using light")
         default_theme_mode = "light"
 
-    theme_body_classes = " theme-{}".format(theme)
+    theme_body_classes = f" theme-{theme}"
 
-    ret = {
+    ret: TemplateUITweaks = {
         "raw": raw_tweaks,
-        "theme": {"name": theme, "src": static(THEMES[theme])},
+        "theme": {"name": theme, "dark": theme in DARK_THEMES},
         "default_theme_mode": default_theme_mode,
-        "sidebar_classes": classes("sidebar", "sidebar_disable_expand"),
+        "accent": _translate_accent(tweaks.get("accent", "")),
+        "sidebar_theme": sidebar_theme,
+        "sidebar_active_class": sidebar_active_class,
+        "navbar_theme": navbar_theme,
         "navbar_classes": classes("navbar", "no_navbar_border", "navbar_small_text"),
-        "body_classes": classes(
-            "accent", "body_small_text", "navbar_fixed", "footer_fixed", "sidebar_fixed", "layout_boxed"
-        )
-        + theme_body_classes,
+        "body_classes": classes("body_small_text", "compact_mode", "navbar_fixed", "footer_fixed") + theme_body_classes,
         "actions_classes": classes("actions_sticky_top"),
         "sidebar_list_classes": classes(
             "sidebar_nav_small_text",
-            "sidebar_nav_flat_style",
-            "sidebar_nav_legacy_style",
             "sidebar_nav_child_indent",
             "sidebar_nav_compact_style",
         ),
         "brand_classes": classes("brand_small_text", "brand_colour"),
+        "brand_theme": brand_theme,
         "footer_classes": classes("footer_small_text"),
-        "button_classes": tweaks["button_classes"],
-        "theme_list": list(THEMES.keys()),
+        "button_classes": raw.button_classes,
+        "theme_list": THEMES,
+        "colours": COLOURS,
     }
 
     return ret
+
+
+# AdminLTE 3's palette, as offered by the UI builder
+COLOURS = [
+    "primary",
+    "secondary",
+    "info",
+    "success",
+    "warning",
+    "danger",
+    "dark",
+    "light",
+    "navy",
+    "lightblue",
+    "indigo",
+    "purple",
+    "fuchsia",
+    "pink",
+    "maroon",
+    "red",
+    "orange",
+    "yellow",
+    "lime",
+    "olive",
+    "green",
+    "teal",
+    "cyan",
+    "gray",
+]
+
+
+THEME_MODES = ("light", "dark", "auto")
+
+BOOLEAN_TWEAKS = {key for key, value in dataclasses.asdict(UITweaks()).items() if isinstance(value, bool)}
+
+# Every value the UI builder can offer, so its cookie can be checked against them
+UI_BUILDER_CHOICES: dict[str, set[str | bool]] = {
+    "theme": set(THEMES),
+    "default_theme_mode": set(THEME_MODES),
+    "accent": {f"accent-{c}" for c in COLOURS},
+    "navbar": {"navbar-white navbar-light", *(f"navbar-{c}" for c in COLOURS)},
+    "sidebar": {f"sidebar-{mode}-{c}" for mode in ("dark", "light") for c in COLOURS},
+    "brand_colour": {False, *(f"navbar-{c}" for c in COLOURS)},
+}
+
+
+def clean_ui_builder_tweaks(overrides: JsonValue) -> UIBuilderTweaks:
+    """
+    Keep only the UI builder's own choices from its cookie. The cookie is user input, so anything the builder
+    couldn't have produced is dropped rather than rendered.
+    """
+    if not isinstance(overrides, dict):
+        return {}
+    cleaned: UIBuilderTweaks = {}
+    for key, value in overrides.items():
+        if not isinstance(value, str | bool):
+            continue
+        if key in UI_BUILDER_CHOICES and value in UI_BUILDER_CHOICES[key]:
+            cleaned[key] = value
+        elif key in BOOLEAN_TWEAKS and isinstance(value, bool):
+            cleaned[key] = value
+    buttons = overrides.get("button_classes")
+    if isinstance(buttons, dict):
+        defaults = {k: v for k, v in UITweaks().button_classes.items() if isinstance(v, str)}
+        cleaned["button_classes"] = {
+            **defaults,
+            **{
+                k: v
+                for k, v in buttons.items()
+                if isinstance(v, str) and k in defaults and v in (f"btn-{k}", f"btn-outline-{k}")
+            },
+        }
+    return cleaned
+
+
+# AdminLTE 3 colour names whose text needs to be dark rather than white
+LIGHT_COLOURS = {"light", "white", "warning", "yellow", "lime"}
+
+
+def _translate_navbar(value: str) -> tuple[str, str]:
+    """
+    Turn AdminLTE 3 navbar classes (navbar-dark navbar-primary) into Bootstrap 5 classes and a data-bs-theme
+    value, so text contrasts with the colour. White/light without a colour follows the colour mode.
+    """
+    classes, theme, colour = [], "", ""
+    for token in value.split():
+        if token == "navbar-dark":
+            theme = "dark"
+        elif token in ("navbar-light", "navbar-white"):
+            theme = theme or "light"
+        elif token.startswith("navbar-"):
+            colour = token.removeprefix("navbar-")
+            classes.append("bg-" + colour)
+        else:
+            classes.append(token)
+    if not colour:
+        theme = "dark" if theme == "dark" else ""
+    elif not theme:
+        theme = "light" if colour in LIGHT_COLOURS else "dark"
+    return " ".join(classes), theme
+
+
+def _translate_sidebar(value: str) -> tuple[str, str]:
+    """
+    Turn an AdminLTE 3 sidebar class (sidebar-dark-primary) into a data-bs-theme value and the class that colours
+    the active menu item (see main.css). A light sidebar follows the colour mode.
+    """
+    match = re.fullmatch(r"sidebar-(dark|light)-(\w+)", value)
+    theme, colour = match.groups() if match else ("dark", "")
+    return ("dark" if theme == "dark" else ""), (f"sidebar-active-{colour}" if colour else "")
+
+
+def _translate_accent(value: str) -> str:
+    """
+    Turn an AdminLTE 3 accent class (accent-teal) into AdminLTE 4's data-lte-primary value, which makes that colour
+    Bootstrap's primary. accent-primary is the default, so needs nothing.
+    """
+    colour = value.removeprefix("accent-")
+    return "" if colour in ("", "primary") else colour

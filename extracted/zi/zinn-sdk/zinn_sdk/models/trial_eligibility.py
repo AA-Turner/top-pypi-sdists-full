@@ -25,7 +25,8 @@ class TrialEligibility:
         eligible (bool):
         reason (TrialEligibilityReason): Empty when eligible. `used_by_you_or_company`: the free-trial abuse guard would
             refuse — the same person or company already had a trial or paid on another account. Never says which identifier
-            matched.
+            matched. `awaiting_provider_plan` (A267, ANS-267): a reseller's client whose provider has not set up a plan for
+            it; it starts no trial on any line until the provider does.
         duration_days (int | None | Unset):
         max_sites (int | None | Unset):
         requires_card (bool | Unset):

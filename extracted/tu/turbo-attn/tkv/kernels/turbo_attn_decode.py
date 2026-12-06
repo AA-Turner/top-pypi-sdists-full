@@ -54,6 +54,7 @@ from tkv.kernels.loaders.registry import (
     decode_format_for,
     register_decode_format,
 )
+from tkv.kernels.reduce_epilogue import ReduceEpilogue, epilogue_operands, finish_epilogue
 from tkv.rel_bias import RelBias, prepare_rel_bias, rel_bias_form, require_rel_bias_alone
 
 ensure_cuda_home()
@@ -586,6 +587,41 @@ def mma_precision_defines(wide: bool = False, bypass: bool = False) -> dict:
     return {"TQ_MMA_FAST": int(mma_fast(wide, bypass))}
 
 
+#: The stream-K GQA verify partitions the whole batch, so adding a sequence
+#: can move another sequence's reduction boundaries. Keep production on the
+#: split body until the ragged and accept-invariant contracts hold (#2548).
+#: Benchmarks can request either body or use None for the measured crossover.
+_VERIFY_STREAMK_GQA: bool | None = False
+
+
+@lru_cache(maxsize=1)
+def _build_capabilities() -> tuple[tuple[int, int], ...]:
+    "The (major, minor) of every architecture this process's kernels are built for."
+    from tkv.kernels._jit_common import resolve_archs
+
+    try:
+        archs = resolve_archs()
+    except Exception:  # noqa: BLE001 -- no driver and no TORCH_CUDA_ARCH_LIST
+        return ()
+    return tuple((int(a[:-1]), int(a[-1])) for a in archs)
+
+
+def verify_streamk_gqa(vec_size: int) -> bool:
+    """Whether a narrow tensor-core verify build at this head dim is the stream-K GQA
+    body: every architecture of the build has a stream-K crossover timed for the head
+    dim (:data:`_VERIFY_STREAMK_MAX_K_BY_ARCH`), which it has only where that body beat
+    the split body in every timed cell."""
+    if _VERIFY_STREAMK_GQA is not None:
+        return bool(_VERIFY_STREAMK_GQA)
+    head_dim = 32 * int(vec_size)
+    caps = _build_capabilities()
+    return (
+        int(vec_size) < _WIDE_MMA_VEC
+        and bool(caps)
+        and all(_VERIFY_STREAMK_MAX_K_BY_ARCH.get(c, {}).get(head_dim, 0) > 0 for c in caps)
+    )
+
+
 def mma_precision_tag(wide: bool = False, bypass: bool = False) -> str:
     """Name suffix of a tensor-core build in the non-default (exact) mode; a
     pinned build (``mma_fast``) has one mode, so no suffix."""
@@ -608,6 +644,17 @@ _VERIFY_MMA_MAX_K_BY_ARCH: dict[tuple[int, int], dict[int, int]] = {
     (8, 0): {64: 1, 128: 2, 256: 3, 512: 0},
     (8, 9): {64: 0, 128: 3, 256: 0, 512: 3},
 }
+#: The same crossover where the verify build is the stream-K GQA body (the
+#: packed body at head_dim <= 256; :func:`verify_streamk_gqa`), as the widest
+#: ``k`` it wins in every cell rather than on the mean: a single served shape
+#: must never get slower. An entry above 0 also makes that body the build's
+#: verify at the head dim, so one is set only where the body beat the split
+#: body in every timed cell too (sm_89, RTX 4090, benchmarks/gqa_gate: at
+#: head_dim 64 it loses at batch 1, k1 and k3). An architecture not listed
+#: keeps the split body and :data:`_VERIFY_MMA_MAX_K_BY_ARCH`.
+_VERIFY_STREAMK_MAX_K_BY_ARCH: dict[tuple[int, int], dict[int, int]] = {
+    (8, 9): {64: 0, 128: 3, 256: 3, 512: 3},
+}
 
 
 class VerifyRouteError(TkvKernelError, RuntimeError):
@@ -625,8 +672,13 @@ def verify_mma_max_k(capability: tuple[int, int] | None, head_dim: int) -> int:
         return max(0, int(flag))
     if capability is None:
         return 0
-    table = _VERIFY_MMA_MAX_K_BY_ARCH.get((int(capability[0]), int(capability[1])), {})
-    return int(table.get(int(head_dim), 0))
+    cap = (int(capability[0]), int(capability[1]))
+    by_arch = (
+        _VERIFY_STREAMK_MAX_K_BY_ARCH
+        if cap in _VERIFY_STREAMK_MAX_K_BY_ARCH and verify_streamk_gqa(int(head_dim) // 32)
+        else _VERIFY_MMA_MAX_K_BY_ARCH
+    )
+    return int(by_arch.get(cap, {}).get(int(head_dim), 0))
 
 
 def verify_mma_body_decline(
@@ -890,6 +942,52 @@ def verify_mma_row_tile(
     # (verify_mma_tile_decline), so only a caller asking for the body by
     # hand reaches the launcher's SMEM check.
     return 1
+
+
+def verify_packed_smem_bytes(block_m: int, gqa_ratio: int, vec_size: int) -> int:
+    "Return the packed stream-K verify CTA's shared memory (TqSkvShape at its defaults)."
+    d = 32 * int(vec_size)
+    slice_ = d if d <= 128 else 128
+    dw, nj = d // slice_, slice_ // 16
+    nt = (int(block_m) * int(gqa_ratio) + 7) // 8
+    hgl_max = max(1, 64 // (4 * nj))
+    ns = (nt + hgl_max - 1) // hgl_max
+    gw = dw * ns
+    groups = min(max(1, 12 // gw), 4)
+    row_b = (2 * 4 * int(vec_size) * 4 + 8 + 15) // 16 * 16
+    xbuf = nt * dw * 8 * 20
+    region = groups * (3 * 16 * row_b + 2 * xbuf * 4)
+    return 2 * 256 * 4 + nt * dw * 2 * nj * 32 * 4 + region
+
+
+def verify_packed_block(
+    block_m: int,
+    gqa_ratio: int,
+    vec_size: int,
+    k_bit_width: int,
+    v_bit_width: int,
+    *,
+    logical_head_dim: int,
+    score_mod: bool,
+    oscar_out: bool,
+) -> bool:
+    """Whether the packed stream-K verify (_turbo_attn_verify_packed.cuh) takes
+    a whole block of this codec shape: it keys rows by its own shared memory,
+    not the split body's per-row tile."""
+    d = 32 * int(vec_size)
+    return (
+        verify_streamk_gqa(vec_size)
+        and int(block_m) > 1
+        and int(k_bit_width) == 4
+        and int(v_bit_width) == 4
+        and d % 64 == 0
+        and d <= 256
+        and int(logical_head_dim) == d
+        and mma_fast()
+        and not score_mod
+        and not oscar_out
+        and verify_packed_smem_bytes(block_m, gqa_ratio, vec_size) <= verify_mma_smem_budget()
+    )
 
 
 def verify_mma_tile_decline(
@@ -2752,6 +2850,14 @@ def _compile_unified_splitk_mtp(
         # Its CTA is sized to take the whole register file; an occupancy hint
         # would cap that and spill.
         _mtp_mb = 0
+    # The stream-K verify: the narrow tensor-core verify, a whole block a piece.
+    streamk = (
+        verify_streamk_gqa(vec_size)
+        and bool(mma)
+        and not wide_mma
+        and loader_kind == "codec"
+        and mtp_row_tile == int(block_m)
+    )
     key = (
         gqa_ratio,
         vec_size,
@@ -2780,6 +2886,7 @@ def _compile_unified_splitk_mtp(
         bool(mma) and verify_mma_row_pack(mtp_row_tile, gqa_ratio, vec_size),
         verify_mma_stage_warps(mtp_row_tile, gqa_ratio, vec_size, mtp_tile_tokens) if mma else 0,
         bool(wide_mma),
+        streamk,
         mma_fast(wide=bool(wide_mma)),
         *((("softcap", softcap),) if softcap else ()),
         *((("alibi",),) if alibi else ()),
@@ -2821,6 +2928,7 @@ def _compile_unified_splitk_mtp(
     if mma:
         io_tag += "_mma2" + mma_precision_tag() + ("_pk1" if pack else "")
         io_tag += f"_sw{stage}" if stage else ""
+    io_tag += "_skg" if streamk else ""
     io_tag += "_mma1" + mma_precision_tag(wide=True) if wide_mma else ""
     cache_name = (
         f"tkv_unified_splitk_mtp_g{gqa_ratio}_v{vec_size}"
@@ -2872,6 +2980,7 @@ def _compile_unified_splitk_mtp(
             **({"TQ_DECODE_MMA": 1, **mma_precision_defines()} if mma else {}),
             **({"TQ_VERIFY_PACK": 1} if pack else {}),
             **({"TQ_VERIFY_STAGE_WARPS": stage} if stage else {}),
+            "TQ_DECODE_STREAMK": int(streamk),
             **({"TQ_DECODE_MMA": 1, **mma_precision_defines(wide=True)} if wide_mma else {}),
             **score_mod_defines(softcap, alibi, relbias),
         },
@@ -3023,7 +3132,7 @@ _SPLITK_BUILD_MEMO_MAX = 4096
 _SPLITK_BUILD_STATE_NAMES = (
     "_VEC_DEQUANT_ENABLED", "_SMEM_HALF_ENABLED", "_REDUCE_NCHUNK", "_PREFETCH_ENABLED",
     "_DECODE_HPW_OVERRIDE", "_DECODE_MMA_MODE", "_DECODE_MMA", "_DECODE_MMA_DIRECT",
-    "_VERIFY_MMA", "_MMA_FAST", "_HEADPACK_ENABLED", "_unified_splitk_cache",
+    "_VERIFY_MMA", "_MMA_FAST", "_VERIFY_STREAMK_GQA", "_HEADPACK_ENABLED", "_unified_splitk_cache",
     "compile_kernel", "_compile_unified_splitk", "_get_unified_splitk_module",
     "resolve_decode_hpw", "decode_hpw_override", "_mma_layout_gate",
     "_require_tkv_load_alignment", "_require_device_resident_codec_tables",
@@ -3151,6 +3260,9 @@ def tq_splitk_batch_decode(
     # Additive low-rank relative bias (tkv.rel_bias.RelBias): added to every score after the
     # softmax scale. A build parameter of the kernel, exclusive with soft-capping and ALiBi.
     rel_bias: RelBias | None = None,
+    # The value rotation and gate to fold into the split reduce (tkv.kernels.reduce_epilogue); the call sets
+    # ``.fused``.
+    reduce_epilogue: ReduceEpilogue | None = None,
     # Ceiling on the phase-1 partial rows this launch may allocate, counted
     # as ``batch * (num_splits + 1)`` (a work-list launch's form, the larger
     # one). An engine that reserved its decode scratch for that many rows
@@ -3424,8 +3536,13 @@ def tq_splitk_batch_decode(
             plan=None if _pins is not None else plan,
             alibi_t=alibi_t,
             rb_t=rb_t,
+            **epilogue_operands(reduce_epilogue),
         )
-        return mod.tq_decode_unified_splitk(*launch_args.call_args(q.contiguous()))
+        return finish_epilogue(
+            mod,
+            reduce_epilogue,
+            mod.tq_decode_unified_splitk(*launch_args.call_args(q.contiguous())),
+        )
     else:
         if aging_scores_out is not None:
             raise NotImplementedError(
@@ -3505,8 +3622,13 @@ def tq_splitk_batch_decode(
             plan=None if _pins is not None else plan,
             alibi_t=alibi_t,
             rb_t=rb_t,
+            **epilogue_operands(reduce_epilogue),
         )
-        return mod.tq_decode_unified_splitk_bypass(*launch_args.call_args(q.contiguous()))
+        return finish_epilogue(
+            mod,
+            reduce_epilogue,
+            mod.tq_decode_unified_splitk_bypass(*launch_args.call_args(q.contiguous())),
+        )
 
 
 def bypass_mtp_compile_args(
@@ -3763,6 +3885,17 @@ def tq_splitk_batch_mtp_decode(
         row_tile = verify_mma_row_tile(
             block_m, gqa_ratio, vec_size, tile_tokens, loader.k_bw, loader.v_bw
         )
+        if row_tile < int(block_m) and verify_packed_block(
+            block_m,
+            gqa_ratio,
+            vec_size,
+            loader.k_bw,
+            loader.v_bw,
+            logical_head_dim=head_dim,
+            score_mod=bool(softcap) or alibi_slopes is not None or rel_bias is not None,
+            oscar_out=oscar_out is not None,
+        ):
+            row_tile = int(block_m)
     elif _pins is not None and _pins.mtp_row_tile_full_block:
         row_tile = block_m
     else:

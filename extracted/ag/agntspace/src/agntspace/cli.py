@@ -1452,7 +1452,9 @@ def start(
     # web / singleton processes still do.
     _proc_mode_env = os.environ.get("AGNTSPACE_PROCESS_MODE", "").strip().lower()
     _browser_modes = {"", "singleton", "web"}
-    if _proc_mode_env in _browser_modes:
+    # The desktop app shows the UI in its own window and sets
+    # AGNTSPACE_NO_BROWSER=1 on its sidecar (desktop/electron/sidecar.ts).
+    if _proc_mode_env in _browser_modes and not os.environ.get("AGNTSPACE_NO_BROWSER"):
         threading.Thread(target=_open_browser, daemon=True).start()
 
     # Dev reload races with the vault singleton lock: when uvicorn

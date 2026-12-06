@@ -24,8 +24,10 @@
 
 #include <atomic>
 #include <cstdint>
+#include <mutex>
 #include <string>
 #include <type_traits>
+#include <unordered_map>
 
 #include "_tkv_launch.h"
 #include "_turbo_attn_decode_meta.h"
@@ -227,7 +229,7 @@ inline Sink attn_sink_arg(const c10::optional<torch::Tensor>& attn_sink_opt, int
 inline TqHostFinal final_args(void* o, int o_stride_n, int o_stride_h, Sink sink, float* lse,
                               int lse_stride_n, const void* plan, int plan_rows, int* counter)
 {
-    return TqHostFinal{o, o_stride_n, o_stride_h, sink, lse, lse_stride_n, plan, plan_rows, counter};
+    return TqHostFinal{o, o_stride_n, o_stride_h, sink, lse, lse_stride_n, plan, plan_rows, counter, 0};
 }
 
 // The relative bias of a relative-bias build (TQ_RELBIAS), in one of two forms, both contiguous fp32:
@@ -320,6 +322,61 @@ inline void oscar_rotate_rows(const Variant& v, const void* x, TqHostOscarRowAdd
            dim3(m.oscar_tile_c, m.oscar_rows), 0, stream, ps, n_outer);
 }
 
+// Whether the last single-token decode entry folded the value rotation and gate into its reduce (see
+// split_reduce). Read by the caller right after the call, on the same thread, to know whether it still owes
+// the rotation.
+inline thread_local bool g_epilogue_fused = false;
+
+struct RotGateArgs {
+    TqHostRotGate a{};
+    bool on = false;
+};
+
+// The reduce epilogue's operands from the entry's optional tensors. A build without the fused kernel (or a head
+// width it does not serve) leaves `on` false: the caller keeps its own rotation.
+inline RotGateArgs rot_gate_args(const Variant& v, const c10::optional<torch::Tensor>& rot_opt,
+                                 const c10::optional<torch::Tensor>& gate_opt, int num_tokens,
+                                 int num_qo_heads, int head_dim)
+{
+    RotGateArgs r;
+    if (!rot_opt.has_value() || v.k.k[kTqReduceSplitRot] == nullptr) return r;
+    const torch::Tensor& rot = rot_opt.value();
+    const auto io = v.m.io_fp16 ? torch::kHalf : torch::kBFloat16;
+    const bool per_head = rot.dim() == 3;
+    TORCH_CHECK(rot.is_cuda() && rot.is_contiguous() && (rot.dim() == 2 || per_head)
+                    && rot.size(rot.dim() - 2) == head_dim && rot.size(rot.dim() - 1) == head_dim
+                    && (rot.scalar_type() == io || rot.scalar_type() == torch::kFloat32),
+                "reduce epilogue: rot must be a contiguous [", head_dim, ", ", head_dim,
+                "] or [kv_heads, ", head_dim, ", ", head_dim, "] CUDA matrix in the io dtype or fp32");
+    if (per_head) {
+        const int kv_heads = num_qo_heads / v.m.gqa;
+        TORCH_CHECK(rot.size(0) == kv_heads, "reduce epilogue: expected ", kv_heads,
+                    " rotation matrices, got ", rot.size(0));
+        r.a.rot_head_stride = (long long)head_dim * head_dim;
+        r.a.rot_gqa = v.m.gqa;
+    } else {
+        r.a.rot_head_stride = 0;
+        r.a.rot_gqa = 1;
+    }
+    r.a.rot = rot.data_ptr();
+    r.a.rot_fp32 = rot.scalar_type() == torch::kFloat32 ? 1 : 0;
+    if (gate_opt.has_value()) {
+        const torch::Tensor& g = gate_opt.value();
+        // A gate that does not describe this launch's rows (a mixed batch hands the decode a subset of
+        // the step's tokens) is not this launch's: the caller keeps its own rotation and gate.
+        if (!(g.is_cuda() && g.dim() == 2 && g.scalar_type() == io && g.size(0) == num_tokens
+              && g.size(1) == (int64_t)num_qo_heads * head_dim && g.stride(1) == 1))
+            return r;
+        r.a.gate = g.data_ptr();
+        r.a.gate_stride = (int)g.stride(0);
+    } else {
+        r.a.gate = nullptr;
+        r.a.gate_stride = 0;
+    }
+    r.on = true;
+    return r;
+}
+
 // ── the split-K reduce ──────────────────────────────────────────────
 // The single-level split-K reduce of the codec and bypass decodes. Up to
 // warp_reduce_max_splits splits, one warp per output row and chunk
@@ -329,11 +386,12 @@ inline void oscar_rotate_rows(const Variant& v, const void* x, TqHostOscarRowAdd
 // fill the device when the rows do not; once batch x heads covers every SM it
 // only multiplies blocks, so such a launch runs unchunked. Same floats either
 // way.
-inline void split_reduce(const Variant& v, const torch::Tensor& partial_o,
+inline bool split_reduce(const Variant& v, const torch::Tensor& partial_o,
                          const torch::Tensor& partial_lse, void* out_ptr, int out_stride_n,
                          int out_stride_h, int batch_size, int num_qo_heads, int num_splits,
                          Sink attn_sink, float* lse_ptr, int lse_stride_n,
-                         cudaStream_t stream, const void* plan_seq = nullptr)
+                         cudaStream_t stream, const void* plan_seq = nullptr,
+                         const TqHostRotGate* rg = nullptr)
 {
     const TqDecodeMeta& m = v.m;
     const int rows = batch_size * num_qo_heads;
@@ -345,6 +403,16 @@ inline void split_reduce(const Variant& v, const torch::Tensor& partial_o,
               pl_s2 = (int)partial_lse.stride(2);
     const float* po = partial_o.data_ptr<float>();
     const float* pl = partial_lse.data_ptr<float>();
+    if (rg != nullptr && v.k.k[kTqReduceSplitRot] != nullptr) {
+        // The block reduce serves any split count with the same merge order as the warp one, so the
+        // epilogue's kernel does not depend on which of them the launch would have picked.
+        constexpr int kRotWarps = 8;
+        const int rot_smem_bytes = (2 * kRotWarps + kRotWarps * 32 * (m.head_dim / 32)) * (int)sizeof(float);
+        launch(v, kTqReduceSplitRot, dim3(rows), dim3(32, kRotWarps), rot_smem_bytes, stream, po, pl,
+               out_ptr, num_splits, num_qo_heads, po_s0, po_s1, po_s2, pl_s0, pl_s1, pl_s2, out_stride_n,
+               out_stride_h, attn_sink, lse_ptr, lse_stride_n, plan_seq, *rg);
+        return true;
+    }
     if (num_splits <= m.warp_reduce_max_splits) {
         constexpr int kWarpsPerBlock = 4;
         const int warps = rows * nchunk;
@@ -354,7 +422,7 @@ inline void split_reduce(const Variant& v, const torch::Tensor& partial_o,
                pl, out_ptr, num_splits, num_qo_heads, nchunk, warps, po_s0, po_s1, po_s2, pl_s0,
                pl_s1, pl_s2, out_stride_n, out_stride_h, attn_sink, lse_ptr, lse_stride_n,
                plan_seq);
-        return;
+        return false;
     }
     // Multi-warp reduce launch: 8 warps per block, block (32, 8).
     // SMEM = 2*NWARPS lse + NWARPS*32*VEC o floats.
@@ -367,6 +435,7 @@ inline void split_reduce(const Variant& v, const torch::Tensor& partial_o,
            po_s0, po_s1, po_s2, pl_s0, pl_s1, pl_s2, out_stride_n, out_stride_h, attn_sink,
            lse_ptr, lse_stride_n, (float*)nullptr, (float*)nullptr, 0, 0, 0, 0, 0, 0, 0,
            plan_seq);
+    return false;
 }
 
 // Two-level reduce: stage 1 collapses `num_splits` down to `groups`
@@ -448,6 +517,48 @@ inline void lse_out_ptr(const c10::optional<torch::Tensor>& lse_out_opt, int bat
 }
 
 // ── the codec decode (tq_decode_unified_splitk) ─────────────────────
+// ── the stream-K bodies' grid and counters (_turbo_attn_decode_streamk*.cuh) ──
+// The arrival counters of the fused combine, per device: zeroed once, and
+// every launch leaves them zero (each node's last arriver resets its own).
+inline int* streamk_counters(int need)
+{
+    static std::mutex mu;
+    static std::unordered_map<int, std::pair<int*, int>> per_dev;
+    std::lock_guard<std::mutex> lock(mu);
+    int dev = 0;
+    cudaGetDevice(&dev);
+    auto& e = per_dev[dev];
+    if (e.second < need) {
+        cudaStreamCaptureStatus cs = cudaStreamCaptureStatusNone;
+        cudaStreamIsCapturing(at::cuda::getCurrentCUDAStream().stream(), &cs);
+        TORCH_CHECK(cs == cudaStreamCaptureStatusNone,
+                    "stream-K decode: counters must grow to ", need,
+                    " outside graph capture (warm the launch first)");
+        // Grown generously: a graph captures the pointer.
+        const int cap = need < (1 << 16) ? (1 << 16) : need;
+        int* p = nullptr;
+        TORCH_CHECK(cudaMalloc(&p, (size_t)cap * sizeof(int)) == cudaSuccess,
+                    "stream-K decode: counter allocation failed");
+        TORCH_CHECK(cudaMemset(p, 0, (size_t)cap * sizeof(int)) == cudaSuccess,
+                    "stream-K decode: counter zeroing failed");
+        e = {p, cap};  // the old block is kept: a captured graph may still name it
+    }
+    return e.first;
+}
+
+// The persistent grid: `ctas` when given (a sweep or a decode cell), else
+// every resident CTA of the device.
+inline int streamk_grid(const void* attend, int block, int smem, int ctas)
+{
+    int occ = 0;
+    if (cudaOccupancyMaxActiveBlocksPerMultiprocessor(&occ, attend, block, smem) != cudaSuccess) {
+        (void)cudaGetLastError();
+        occ = 1;
+    }
+    const int full = (occ < 1 ? 1 : occ) * device_sm_count();
+    return ctas > 0 ? (ctas < full ? ctas : full) : full;
+}
+
 inline torch::Tensor decode_codec(
     const Variant& v, torch::Tensor q, torch::Tensor kv_cache, torch::Tensor k_centroids,
     torch::Tensor v_centroids, torch::Tensor page_indices, torch::Tensor page_indptr,
@@ -462,7 +573,9 @@ inline torch::Tensor decode_codec(
     c10::optional<torch::Tensor> ring_tag_opt, int ring_w, int ring_entries, bool q_prerotated,
     int norm_stride, c10::optional<torch::Tensor> plan_opt,
     c10::optional<torch::Tensor> alibi_slopes_opt,
-    c10::optional<torch::Tensor> rel_bias_r_opt, c10::optional<torch::Tensor> rel_bias_p_opt)
+    c10::optional<torch::Tensor> rel_bias_r_opt, c10::optional<torch::Tensor> rel_bias_p_opt,
+    c10::optional<torch::Tensor> rot_opt = c10::nullopt,
+    c10::optional<torch::Tensor> gate_opt = c10::nullopt)
 {
     const TqDecodeMeta& m = v.m;
     int batch_size = q.size(0), num_qo_heads = q.size(1), head_dim = q.size(2);
@@ -485,6 +598,9 @@ inline torch::Tensor decode_codec(
         oscar_matrix_ptr(oscar_q_opt, "oscar_q", num_qo_heads, head_dim, &oscar_q_group);
     const void* oscar_out_ptr = oscar_matrix_ptr(oscar_out_opt, "oscar_out", num_qo_heads, head_dim);
     const Sink sink = attn_sink_arg(attn_sink_opt, num_qo_heads, batch_size);
+    g_epilogue_fused = false;
+    const RotGateArgs rgargs = rot_gate_args(v, rot_opt, gate_opt, batch_size, num_qo_heads, head_dim);
+    const TqHostRotGate* rgp = rgargs.on ? &rgargs.a : nullptr;
     // Tensor strides (not shape), so the kernel addresses the right bytes for
     // a composite-spec per-layer slice of a shared cache.
     int64_t token_stride = kv_cache.stride(1);
@@ -677,13 +793,14 @@ inline torch::Tensor decode_codec(
     if (single_final || plan_merge_here) {
         // Written, or merged, by the attend CTAs.
     } else if (planned) {
-        split_reduce(v, partial_o, partial_lse, red_out.data_ptr(), (int)red_out.stride(0),
-                     (int)red_out.stride(1), batch_size, num_qo_heads, num_splits, sink, lse_ptr,
-                     lse_stride_n, stream, plan_ptr + 4 * plan_items);
+        g_epilogue_fused = split_reduce(v, partial_o, partial_lse, red_out.data_ptr(),
+                     (int)red_out.stride(0), (int)red_out.stride(1), batch_size, num_qo_heads,
+                     num_splits, sink, lse_ptr, lse_stride_n, stream, plan_ptr + 4 * plan_items,
+                     rgp);
     } else if (groups <= 1) {
-        split_reduce(v, partial_o, partial_lse, red_out.data_ptr(), (int)red_out.stride(0),
-                     (int)red_out.stride(1), batch_size, num_qo_heads, num_splits, sink, lse_ptr,
-                     lse_stride_n, stream);
+        g_epilogue_fused = split_reduce(v, partial_o, partial_lse, red_out.data_ptr(),
+                     (int)red_out.stride(0), (int)red_out.stride(1), batch_size, num_qo_heads,
+                     num_splits, sink, lse_ptr, lse_stride_n, stream, nullptr, rgp);
     } else {
         group_reduce(v, partial_o, partial_lse, red_out.data_ptr(), (int)red_out.stride(0),
                      (int)red_out.stride(1), batch_size, num_qo_heads, num_splits, groups, sink,
@@ -726,7 +843,9 @@ inline torch::Tensor decode_bypass(
     c10::optional<torch::Tensor> attn_sink_opt, c10::optional<torch::Tensor> q_prescale_opt,
     int reduce_groups, c10::optional<torch::Tensor> plan_opt,
     c10::optional<torch::Tensor> alibi_slopes_opt,
-    c10::optional<torch::Tensor> rel_bias_r_opt, c10::optional<torch::Tensor> rel_bias_p_opt)
+    c10::optional<torch::Tensor> rel_bias_r_opt, c10::optional<torch::Tensor> rel_bias_p_opt,
+    c10::optional<torch::Tensor> rot_opt = c10::nullopt,
+    c10::optional<torch::Tensor> gate_opt = c10::nullopt)
 {
     const TqDecodeMeta& m = v.m;
     int batch_size = q.size(0), num_qo_heads = q.size(1), head_dim = q.size(2);
@@ -736,6 +855,9 @@ inline torch::Tensor decode_bypass(
                 " != compile-time logical head_dim ", m.logical_head_dim);
     TORCH_CHECK(reduce_groups >= 1, "reduce_groups must be >= 1 (got ", reduce_groups, ")");
     const Sink sink = attn_sink_arg(attn_sink_opt, num_qo_heads, batch_size);
+    g_epilogue_fused = false;
+    const RotGateArgs rgargs = rot_gate_args(v, rot_opt, gate_opt, batch_size, num_qo_heads, head_dim);
+    const TqHostRotGate* rgp = rgargs.on ? &rgargs.a : nullptr;
     int64_t token_stride = kv_cache.stride(1);
     int64_t page_stride = kv_cache.stride(0);
 
@@ -840,13 +962,13 @@ inline torch::Tensor decode_bypass(
     if (plan_merge_here) {
         // Merged by the attend CTAs.
     } else if (planned) {
-        split_reduce(v, partial_o, partial_lse, out.data_ptr(), (int)out.stride(0),
-                     (int)out.stride(1), batch_size, num_qo_heads, num_splits, sink, lse_ptr,
-                     lse_stride_n, stream, plan_ptr + 4 * plan_items);
+        g_epilogue_fused = split_reduce(v, partial_o, partial_lse, out.data_ptr(),
+                     (int)out.stride(0), (int)out.stride(1), batch_size, num_qo_heads, num_splits,
+                     sink, lse_ptr, lse_stride_n, stream, plan_ptr + 4 * plan_items, rgp);
     } else if (groups <= 1) {
-        split_reduce(v, partial_o, partial_lse, out.data_ptr(), (int)out.stride(0),
-                     (int)out.stride(1), batch_size, num_qo_heads, num_splits, sink, lse_ptr,
-                     lse_stride_n, stream);
+        g_epilogue_fused = split_reduce(v, partial_o, partial_lse, out.data_ptr(),
+                     (int)out.stride(0), (int)out.stride(1), batch_size, num_qo_heads, num_splits,
+                     sink, lse_ptr, lse_stride_n, stream, nullptr, rgp);
     } else {
         group_reduce(v, partial_o, partial_lse, out.data_ptr(), (int)out.stride(0),
                      (int)out.stride(1), batch_size, num_qo_heads, num_splits, groups, sink,
@@ -908,7 +1030,9 @@ inline torch::Tensor decode_mtp_codec(
     c10::optional<torch::Tensor> ring_q_opt, c10::optional<torch::Tensor> ring_s_opt,
     c10::optional<torch::Tensor> ring_tag_opt, int ring_w, int ring_entries, int norm_stride,
     c10::optional<torch::Tensor> alibi_slopes_opt,
-    c10::optional<torch::Tensor> rel_bias_r_opt, c10::optional<torch::Tensor> rel_bias_p_opt)
+    c10::optional<torch::Tensor> rel_bias_r_opt, c10::optional<torch::Tensor> rel_bias_p_opt,
+    c10::optional<torch::Tensor> rot_opt = c10::nullopt,
+    c10::optional<torch::Tensor> gate_opt = c10::nullopt)
 {
     const TqDecodeMeta& m = v.m;
     const int M = m.block_m;
@@ -931,6 +1055,7 @@ inline torch::Tensor decode_mtp_codec(
         oscar_matrix_ptr(oscar_q_opt, "oscar_q", num_qo_heads, head_dim, &oscar_q_group);
     const void* oscar_out_ptr = oscar_matrix_ptr(oscar_out_opt, "oscar_out", num_qo_heads, head_dim);
     const Sink sink = attn_sink_arg(attn_sink_opt, num_qo_heads, num_seqs * M);
+    g_epilogue_fused = false;
     int64_t token_stride = kv_cache.stride(1);
     int64_t page_stride = kv_cache.stride(0);
     TORCH_CHECK(norm_stride >= 0 && norm_stride % 4 == 0 && norm_stride < token_stride,
@@ -942,13 +1067,22 @@ inline torch::Tensor decode_mtp_codec(
         ? out_opt.value()
         : torch::empty({num_seqs, M, num_qo_heads, head_dim},
                        torch::TensorOptions().dtype(torch::kBFloat16).device(q.device()));
-    const auto f32 = torch::TensorOptions().dtype(torch::kFloat32).device(q.device());
-    auto partial_o = torch::empty({num_seqs, num_splits, M, num_qo_heads, m.head_dim}, f32);
-    auto partial_lse = torch::empty({num_seqs, num_splits, M, num_qo_heads, 2}, f32);
-
     const void* attend = v.k.k[kTqMtpAttendCodec];
     const bool wide = m.cm_wide != 0, verify = m.cm_verify_mma != 0;
     const int smem_bytes = m.cm_smem;
+    // The stream-K verify: a persistent grid, two slots of the block's
+    // (row, head) columns per CTA, merged in the kernel (no reduce).
+    const bool streamk = m.c_streamk != 0;
+    if (streamk) {
+        set_attr(attend, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_bytes);
+        request_smem_residency(attend, smem_bytes, 64);
+    }
+    const int sk_ctas = streamk ? streamk_grid(attend, m.bdx * m.cm_block_y, smem_bytes, 0) : 0;
+    const auto f32 = torch::TensorOptions().dtype(torch::kFloat32).device(q.device());
+    auto partial_o = streamk ? torch::empty({1, 2 * sk_ctas, M, m.gqa, m.head_dim}, f32)
+                             : torch::empty({num_seqs, num_splits, M, num_qo_heads, m.head_dim}, f32);
+    auto partial_lse = streamk ? torch::empty({1, 2 * sk_ctas, M, m.gqa, 2}, f32)
+                               : torch::empty({num_seqs, num_splits, M, num_qo_heads, 2}, f32);
     if (wide) {
         // The wide body copies each 128-dim slice's bitstream in 16-byte chunks.
         TORCH_CHECK(k_packed_dim == m.head_dim * m.k_bw / 8 && v_packed_dim == m.head_dim * m.v_bw / 8,
@@ -1027,12 +1161,33 @@ inline torch::Tensor decode_mtp_codec(
         (const int32_t*)page_indptr.data_ptr<int32_t>(),                                       \
         (const int32_t*)last_page_len.data_ptr<int32_t>(), partial_o.data_ptr<float>(),        \
         partial_lse.data_ptr<float>(), token_stride, page_stride, num_kv_heads, head_dim,      \
-        page_size, (int)q_in.stride(0), (int)q_in.stride(1), (int)q_in.stride(2), num_splits,  \
+        page_size, (int)q_in.stride(0), (int)q_in.stride(1), (int)q_in.stride(2),             \
+        streamk ? num_seqs : num_splits,                                                       \
         (int)partial_o.stride(0), (int)partial_o.stride(1), (int)partial_o.stride(2),          \
         (int)partial_o.stride(3), (int)partial_lse.stride(0), (int)partial_lse.stride(1),      \
         (int)partial_lse.stride(2), (int)partial_lse.stride(3), sliding_window, aging_phase1,  \
         aging_window_start, w_track, num_qo_heads, prescale
-    if (m.alibi)
+    torch::Tensor red_out = out;
+    if (oscar_out_ptr != nullptr)
+        red_out = torch::empty({num_seqs, M, num_qo_heads, head_dim}, out.options());
+    float* lse_ptr = nullptr;
+    int lse_stride_seq = 0, lse_stride_tok = 0;
+    mtp_lse_out(lse_out_opt, num_seqs, M, num_qo_heads, &lse_ptr, &lse_stride_seq, &lse_stride_tok);
+    if (streamk) {
+        const TqHostFinal fin = final_args(red_out.data_ptr(), (int)red_out.stride(0),
+                                           (int)red_out.stride(2), sink, lse_ptr, lse_stride_seq,
+                                           nullptr, 0, streamk_counters(2 * sk_ctas * 8));
+        const dim3 sk_grid(sk_ctas);
+        if (m.alibi)
+            launch(v, kTqMtpAttendCodec, sk_grid, block1, smem_bytes, stream, TQ_MTP_CODEC_ARGS, fin,
+                   (int)red_out.stride(1), lse_stride_tok, alibi);
+        else if (m.relbias)
+            launch(v, kTqMtpAttendCodec, sk_grid, block1, smem_bytes, stream, TQ_MTP_CODEC_ARGS, fin,
+                   (int)red_out.stride(1), lse_stride_tok, rb.r, rb.p, rb.e, rb.row);
+        else
+            launch(v, kTqMtpAttendCodec, sk_grid, block1, smem_bytes, stream, TQ_MTP_CODEC_ARGS, fin,
+                   (int)red_out.stride(1), lse_stride_tok);
+    } else if (m.alibi)
         launch(v, kTqMtpAttendCodec, grid1, block1, smem_bytes, stream, TQ_MTP_CODEC_ARGS, alibi);
     else if (m.relbias)
         launch(v, kTqMtpAttendCodec, grid1, block1, smem_bytes, stream, TQ_MTP_CODEC_ARGS, rb.r, rb.p, rb.e,
@@ -1047,17 +1202,12 @@ inline torch::Tensor decode_mtp_codec(
                (const int32_t*)last_page_len.data_ptr<int32_t>(), page_size, num_qo_heads,
                w_track, aging_window_start, sliding_window);
 
-    float* lse_ptr = nullptr;
-    int lse_stride_seq = 0, lse_stride_tok = 0;
-    mtp_lse_out(lse_out_opt, num_seqs, M, num_qo_heads, &lse_ptr, &lse_stride_seq, &lse_stride_tok);
     TORCH_CHECK(head_dim == m.logical_head_dim, "unified-splitk-mtp reduce: head_dim ", head_dim,
                 " != compile-time logical head_dim ", m.logical_head_dim);
     // Under the OSCAR output fusion the reduce fills the rotation's input.
-    torch::Tensor red_out = out;
-    if (oscar_out_ptr != nullptr)
-        red_out = torch::empty({num_seqs, M, num_qo_heads, head_dim}, out.options());
-    mtp_reduce(v, partial_o, partial_lse, red_out, num_seqs, num_qo_heads, num_splits, sink,
-               lse_ptr, lse_stride_seq, lse_stride_tok, stream);
+    if (!streamk)
+        mtp_reduce(v, partial_o, partial_lse, red_out, num_seqs, num_qo_heads, num_splits, sink,
+                   lse_ptr, lse_stride_seq, lse_stride_tok, stream);
     if (oscar_out_ptr != nullptr) {
         oscar_rotate_rows(v, red_out.data_ptr(),
                           TqHostOscarRowAddr{M, (int)red_out.stride(0), (int)red_out.stride(1),
@@ -1077,7 +1227,9 @@ inline torch::Tensor decode_mtp_bypass(
     int sliding_window, c10::optional<torch::Tensor> lse_out_opt,
     c10::optional<torch::Tensor> attn_sink_opt, c10::optional<torch::Tensor> q_prescale_opt,
     c10::optional<torch::Tensor> alibi_slopes_opt,
-    c10::optional<torch::Tensor> rel_bias_r_opt, c10::optional<torch::Tensor> rel_bias_p_opt)
+    c10::optional<torch::Tensor> rel_bias_r_opt, c10::optional<torch::Tensor> rel_bias_p_opt,
+    c10::optional<torch::Tensor> rot_opt = c10::nullopt,
+    c10::optional<torch::Tensor> gate_opt = c10::nullopt)
 {
     const TqDecodeMeta& m = v.m;
     const int M = m.block_m;
@@ -1092,6 +1244,7 @@ inline torch::Tensor decode_mtp_bypass(
     TORCH_CHECK(head_dim == m.logical_head_dim, "unified-splitk-mtp bypass: head_dim ", head_dim,
                 " != compile-time logical head_dim ", m.logical_head_dim);
     const Sink sink = attn_sink_arg(attn_sink_opt, num_qo_heads, num_seqs * M);
+    g_epilogue_fused = false;
     int64_t token_stride = kv_cache.stride(1);
     int64_t page_stride = kv_cache.stride(0);
     const auto io = m.io_fp16 ? torch::kHalf : torch::kBFloat16;
@@ -1161,6 +1314,34 @@ inline torch::Tensor decode_mtp_bypass(
 
 // Refuse, by size, a block whose dynamic SMEM the device cannot grant; the
 // launch would otherwise fail as a bare cudaErrorInvalidValue.
+// An unplanned launch's finish naming the rows (batch x head groups) its
+// split sizing fills the GPU for; 0: the launch's own.
+inline TqHostFinal fill_final(int rows)
+{
+    TqHostFinal f{};
+    f.plan_rows = rows;
+    return f;
+}
+
+// A kernel's static SMEM, read once per kernel. Kernels outlive the process's
+// launches (their modules are never unloaded), so the address is a stable key.
+inline int func_static_smem(const void* kernel)
+{
+    static std::mutex mu;
+    static std::unordered_map<const void*, int> seen;
+    std::lock_guard<std::mutex> lock(mu);
+    auto it = seen.find(kernel);
+    if (it != seen.end()) return it->second;
+    cudaFuncAttributes fa{};
+    int bytes = 0;
+    if (cudaFuncGetAttributes(&fa, kernel) == cudaSuccess)
+        bytes = (int)fa.sharedSizeBytes;
+    else
+        (void)cudaGetLastError();
+    seen.emplace(kernel, bytes);
+    return bytes;
+}
+
 inline void check_smem_fits(int smem_bytes)
 {
     int dev = 0, optin = 0;
@@ -1207,7 +1388,8 @@ inline torch::Tensor shared_latent_decode(
     const torch::Tensor& kv_cache, const torch::Tensor& page_indices,
     const torch::Tensor& page_indptr, const torch::Tensor& last_page_len, int num_kv_heads,
     int page_size, int num_splits, c10::optional<torch::Tensor> out_opt, int sliding_window,
-    const c10::optional<torch::Tensor>& lse_out_opt, Sink sink, int reduce_groups)
+    const c10::optional<torch::Tensor>& lse_out_opt, Sink sink, int reduce_groups,
+    int fill_rows = 0)
 {
     const TqDecodeMeta& m = v.m;
     const int batch_size = q.size(0), num_qo_heads = q.size(1);
@@ -1238,11 +1420,16 @@ inline torch::Tensor shared_latent_decode(
                                                       m.sl1_merge, token_stride)
                                     : m.sl_smem;
     check_smem_fits(smem_bytes);
-    if (smem_bytes > 48 * 1024)
+    // A body with static SMEM (the wide body's exchange) can pass 48 KB with
+    // less dynamic SMEM than that, so the opt-in follows their sum.
+    const int static_bytes = func_static_smem(attend);
+    if (static_bytes + smem_bytes > 48 * 1024)
         set_attr(attend, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_bytes);
-    if (m.sl_mma) request_smem_residency(attend, smem_bytes, 64);
+    if (m.sl_mma || static_bytes + smem_bytes > 48 * 1024)
+        request_smem_residency(attend, smem_bytes, 64);
 
     cudaStream_t stream = at::cuda::getCurrentCUDAStream().stream();
+    const TqHostFinal fin = fill_final(fill_rows);
     launch(v, role, dim3(batch_size * num_kv_heads * num_splits),
            dim3(m.bdx, m.sl_block / m.bdx, m.bdz), smem_bytes, stream, (const void*)q.data_ptr(),
            (const uint8_t*)kv_cache.data_ptr<uint8_t>(), lt,
@@ -1253,7 +1440,7 @@ inline torch::Tensor shared_latent_decode(
            page_size, (int)q.stride(0), (int)q.stride(1), num_splits, (int)partial_o.stride(0),
            (int)partial_o.stride(1), (int)partial_o.stride(2), (int)partial_lse.stride(0),
            (int)partial_lse.stride(1), (int)partial_lse.stride(2), sliding_window,
-           (float*)nullptr, 0, 0, num_qo_heads, (const float*)nullptr, TqHostFinal{});
+           (float*)nullptr, 0, 0, num_qo_heads, (const float*)nullptr, fin);
 
     float* lse_ptr = nullptr;
     int lse_stride_n = 0;
@@ -1273,6 +1460,79 @@ inline torch::Tensor shared_latent_decode(
     return out;
 }
 
+// ── the stream-K MLA decode (_turbo_attn_decode_streamk.cuh) ────────
+// Q is (N, H, D + tail) for decode or (N, M, H, D + tail) for M verify rows
+// (role kTqMtpAttendMla); out and lse follow Q's leading dims.
+inline torch::Tensor decode_mla_streamk(
+    const Variant& v, int role, const TqHostMlaTensors& lt, torch::Tensor q,
+    torch::Tensor kv_cache, torch::Tensor page_indices, torch::Tensor page_indptr,
+    torch::Tensor last_page_len, int num_kv_heads, int page_size, int ctas,
+    c10::optional<torch::Tensor> out_opt, int sliding_window,
+    const c10::optional<torch::Tensor>& lse_out_opt, Sink sink)
+{
+    const TqDecodeMeta& m = v.m;
+    const bool rows = q.dim() == 4;
+    const int M = rows ? (int)q.size(1) : 1;
+    TORCH_CHECK(M == m.block_m, "stream-K MLA: ", M, " rows, built for ", m.block_m);
+    const int batch_size = q.size(0), num_qo_heads = q.size(rows ? 2 : 1);
+    const int D = m.head_dim_v;
+    const int code_bytes = D * m.k_bw / 8;
+    const int slot = code_bytes + 2 + 2 * m.tail_dim;
+    TORCH_CHECK(kv_cache.dim() == 3 && kv_cache.stride(2) == 1 && kv_cache.stride(1) == slot,
+                "stream-K MLA decode: slots must be dense (token stride ", kv_cache.stride(1),
+                " != slot ", slot, ")");
+    TORCH_CHECK(lt.k_packed_off == 0 && lt.k_norm_off == code_bytes && lt.rope_off == code_bytes + 2,
+                "stream-K MLA decode: the slot layout is codes, norm, tail");
+    TORCH_CHECK(page_size % 16 == 0 && kv_cache.stride(0) % 16 == 0
+                    && reinterpret_cast<uintptr_t>(kv_cache.data_ptr()) % 16 == 0,
+                "stream-K MLA decode: pages must hold whole 16-byte-aligned 16-token sub-tiles");
+    std::vector<int64_t> oshape = rows ? std::vector<int64_t>{batch_size, M, num_qo_heads, D}
+                                       : std::vector<int64_t>{batch_size, num_qo_heads, D};
+    auto out = out_opt.has_value()
+        ? out_opt.value()
+        : torch::empty(oshape, torch::TensorOptions().dtype(torch::kBFloat16).device(q.device()));
+    const bool o_float = out.scalar_type() == torch::kFloat32;
+    TORCH_CHECK(out.device() == q.device() && out.sizes().vec() == oshape
+                    && out.stride(-1) == 1
+                    && (o_float || out.scalar_type() == torch::kBFloat16),
+                "invalid stream-K MLA output");
+
+    const void* attend = v.k.k[role];
+    const int smem = m.sl_smem;
+    check_smem_fits(smem);
+    if (func_static_smem(attend) + smem > 48 * 1024)
+        set_attr(attend, cudaFuncAttributeMaxDynamicSharedMemorySize, smem);
+    request_smem_residency(attend, smem, 4);
+    const int P = streamk_grid(attend, m.sl_block, smem, ctas);
+    const int hp = 8 * ((M * m.gqa + 7) / 8);
+    const auto f32 = torch::TensorOptions().dtype(torch::kFloat32).device(q.device());
+    auto partial_o = torch::empty({2 * P, hp, D}, f32);
+    auto partial_lse = torch::empty({2 * P, hp, 2}, f32);
+    int* counters = streamk_counters(2 * P * 8);
+
+    float* lse_ptr = nullptr;
+    int lse_stride_n = 0, lse_stride_r = 0;
+    if (rows)
+        mtp_lse_out(lse_out_opt, batch_size, M, num_qo_heads, &lse_ptr, &lse_stride_n,
+                    &lse_stride_r);
+    else
+        lse_out_ptr(lse_out_opt, batch_size, num_qo_heads, &lse_ptr, &lse_stride_n, false);
+    TqHostFinal fin = final_args(out.data_ptr(), (int)out.stride(0),
+                                 (int)out.stride(rows ? 2 : 1), sink, lse_ptr, lse_stride_n,
+                                 nullptr, 0, counters);
+    fin.o_float = o_float ? 1 : 0;
+    cudaStream_t stream = at::cuda::getCurrentCUDAStream().stream();
+    launch(v, role, dim3(P), dim3(32, m.sl_block / 32), smem, stream,
+           (const void*)q.data_ptr(), (const uint8_t*)kv_cache.data_ptr<uint8_t>(), lt,
+           (const int32_t*)page_indices.data_ptr<int32_t>(),
+           (const int32_t*)page_indptr.data_ptr<int32_t>(),
+           (const int32_t*)last_page_len.data_ptr<int32_t>(), partial_o.data_ptr<float>(),
+           partial_lse.data_ptr<float>(), (int64_t)kv_cache.stride(0), batch_size, num_kv_heads,
+           page_size, (int)q.stride(0), (int)q.stride(rows ? 2 : 1), sliding_window, fin,
+           rows ? (int)q.stride(1) : 0, rows ? (int)out.stride(1) : 0, lse_stride_r);
+    return out;
+}
+
 // ── the MLA decode (tq_decode_unified_splitk_mla) ───────────────────
 // Q is the packed row [head_dim_v | tail_dim] bf16, NoPE first, the NoPE
 // half already Q-rotated. Out: (N, num_qo_heads, head_dim_v), rotated space.
@@ -1282,11 +1542,12 @@ inline torch::Tensor decode_mla(
     int num_kv_heads, int page_size, int k_packed_off, int k_norm_off, int rope_off,
     int k_packed_dim, double scale, int num_splits, c10::optional<torch::Tensor> out_opt,
     int sliding_window, c10::optional<torch::Tensor> lse_out_opt,
-    c10::optional<torch::Tensor> attn_sink_opt, int reduce_groups)
+    c10::optional<torch::Tensor> attn_sink_opt, int reduce_groups, int fill_rows = 0)
 {
     const TqDecodeMeta& m = v.m;
     const int num_qo_heads = q.size(1);
     TORCH_CHECK(q.dim() == 3, "mla unified-splitk expects q rank 3");
+    TORCH_CHECK(fill_rows >= 0, "fill_rows must be >= 0 (got ", fill_rows, ")");
     TORCH_CHECK(q.size(2) == m.head_dim_v + m.tail_dim, "q head dim ", q.size(2),
                 " != HEAD_DIM_V + TAIL_DIM ", m.head_dim_v + m.tail_dim);
     TORCH_CHECK(q.is_contiguous(), "mla unified-splitk expects a contiguous q");
@@ -1304,9 +1565,13 @@ inline torch::Tensor decode_mla(
         /* q_scale = */ (float)scale,
         /* cache_bytes = */ (int64_t)kv_cache.numel(),
     };
+    if (m.sl_streamk)
+        return decode_mla_streamk(v, kTqAttendMla, lt, q, kv_cache, page_indices, page_indptr, last_page_len,
+                                  num_kv_heads, page_size, num_splits, out_opt, sliding_window,
+                                  lse_out_opt, sink);
     return shared_latent_decode(v, kTqAttendMla, lt, q, kv_cache, page_indices, page_indptr,
                                 last_page_len, num_kv_heads, page_size, num_splits, out_opt,
-                                sliding_window, lse_out_opt, sink, reduce_groups);
+                                sliding_window, lse_out_opt, sink, reduce_groups, fill_rows);
 }
 
 // ── the latent-MQA decode (tq_decode_unified_splitk_latent_mqa) ─────
@@ -1385,6 +1650,20 @@ inline torch::Tensor decode_mtp_mla(
     TORCH_CHECK(num_qo_heads == num_kv_heads * m.gqa, "num_qo_heads ", num_qo_heads,
                 " != num_kv_heads ", num_kv_heads, " * TQ_GQA_RATIO ", m.gqa);
     const Sink sink = attn_sink_arg(attn_sink_opt, num_qo_heads, num_seqs * M);
+    if (m.sl_streamk) {
+        const TqHostMlaTensors lt = {
+            /* k_centroids = */ k_centroids.data_ptr<float>(),
+            /* k_packed_off = */ k_packed_off,
+            /* k_norm_off = */ k_norm_off,
+            /* rope_off = */ rope_off,
+            /* k_packed_dim = */ k_packed_dim,
+            /* q_scale = */ (float)scale,
+            /* cache_bytes = */ (int64_t)kv_cache.numel(),
+        };
+        return decode_mla_streamk(v, kTqMtpAttendMla, lt, q, kv_cache, page_indices, page_indptr,
+                                  last_page_len, num_kv_heads, page_size, num_splits, out_opt,
+                                  sliding_window, lse_out_opt, sink);
+    }
     const int64_t token_stride = kv_cache.stride(1);
     const int64_t page_stride = kv_cache.stride(0);
 

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pigeon-home-runner
-Version: 4.0.43.4
+Version: 4.1.44.1
 Summary: Self-hosted, email-driven agent: tell your cloud SI to send signed jobs via email that execute on your machine.
 Author: Pigeon-Home
 License: Apache-2.0
@@ -588,6 +588,10 @@ maximum it bounds can be attained by a smaller formula,
 so the decreasing per formula envelope cannot serve as
 its bound. The full treatment beside the chart states
 the argument.
+
+## Research
+
+[Argon Research](docs/argon-research.md) holds Argon's ten views of the token finish, picked by her scoring from 25 candidates, with the finish stated in plain terms.
 
 ## Mirrors and links
 

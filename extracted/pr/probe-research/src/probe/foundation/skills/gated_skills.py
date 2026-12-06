@@ -79,19 +79,13 @@ def fetch_allowed_gated(base_url: str, token: str, timeout: float = FETCH_TIMEOU
     import urllib.error
     import urllib.request
 
-    class _NoRedirect(urllib.request.HTTPRedirectHandler):
-        """Never followed: urllib would carry the bearer wherever a redirect points."""
-
-        def redirect_request(self, request, response, status, message, headers, new_url):  # noqa: ANN001, ARG002
-            return None
-
     try:
+        from probe.foundation.credential_http.credential_http import open_request
         from probe.foundation.tls.tls import ssl_context
 
-        opener = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=ssl_context()))
         request = urllib.request.Request(base_url.rstrip("/") + GATED_SKILLS_PATH,
                                          headers={"Authorization": f"Bearer {token}", "User-Agent": "probe-cli"})
-        with opener.open(request, timeout=timeout) as response:
+        with open_request(request, timeout=timeout, context=ssl_context()) as response:
             body = json.loads(response.read(64 * 1024) or b"{}")
     except urllib.error.HTTPError as exc:
         return () if exc.code in _DENIED_STATUSES else None

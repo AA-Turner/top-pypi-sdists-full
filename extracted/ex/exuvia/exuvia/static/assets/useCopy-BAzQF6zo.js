@@ -1,0 +1,1 @@
+import{r as t}from"./index-DQA52it4.js";function s(){const[c,r]=t.useState(!1),e=t.useRef(null);t.useEffect(()=>()=>void(e.current&&clearTimeout(e.current)),[]);const o=t.useCallback(async u=>{try{await navigator.clipboard.writeText(u),r(!0),e.current&&clearTimeout(e.current),e.current=window.setTimeout(()=>r(!1),1500)}catch{}},[]);return[c,o]}export{s as u};

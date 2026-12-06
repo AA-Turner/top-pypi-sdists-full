@@ -6,17 +6,22 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import './_english.mjs';
 import {
   currentStep,
   isPlanOutput,
   markPlanRow,
+  openPlans,
   parsePlan,
+  planLine,
+  planListItems,
   planSummary,
   planText,
   resetPlans,
   usePlanView,
+  withPlanOpen,
 } from '../../../lovia/web/static/js/chat/plan.js';
-import { toolLabel, toolViewChain } from '../../../lovia/web/static/js/render/tool-views.js';
+import { toolCardChain, toolLabel } from '../../../lovia/web/static/js/render/tool-cards.js';
 
 /** @param {string} s A compact plan: one char per item (x done, ~ now, . pending). */
 function items(s, names = 'abcdefgh') {
@@ -97,12 +102,12 @@ test('a replay knows a plan update by its result, whole or truncated', () => {
 test('a plan view layers over a built-in tool of the same name', async () => {
   await import('../../../lovia/web/static/js/render/builtin-views.js');
   resetPlans();
-  const before = toolViewChain('start_session', 'render')[0];
+  const before = toolCardChain('start_session', 'render')[0];
   usePlanView('start_session');
   // Its other calls keep their own line, label and card.
-  assert.equal(toolViewChain('start_session', 'render')[0], before);
+  assert.equal(toolCardChain('start_session', 'render')[0], before);
   assert.equal(toolLabel('start_session'), 'Start a chat');
-  const [summary] = toolViewChain('start_session', 'summary');
+  const [summary] = toolCardChain('start_session', 'summary');
   const call = { id: 's1', key: 1, name: 'start_session', args: { title: 'x' }, status: 'done', isError: false };
   assert.equal(summary(call), 'Start a chat “x”');
 });
@@ -112,7 +117,7 @@ test('a plan row is a marked card, whatever its tool is called', () => {
   usePlanView('set_plan');
   // The name says nothing about one call: the digest label is the card's own.
   assert.equal(toolLabel('set_plan'), 'set_plan');
-  const [summary] = toolViewChain('set_plan', 'summary');
+  const [summary] = toolCardChain('set_plan', 'summary');
   const tool = (key, args) => ({ id: 'call_0', key, name: 'set_plan', args, status: 'done', isError: false });
   const args = { todos: [{ content: 'a' }] };
   // Not marked (still running, failed, or another call of that tool): its own line.
@@ -122,4 +127,55 @@ test('a plan row is a marked card, whatever its tool is called', () => {
   assert.equal(summary(tool(12, args)), null); // same id, another card
   resetPlans();
   assert.equal(summary(tool(11, args)), null);
+});
+
+test('a list marks its step by what it shows: live, idle or a snapshot', () => {
+  const plan = [
+    { content: 'Read', status: 'completed', active_form: null },
+    { content: 'Write', status: 'in_progress', active_form: 'Writing' },
+    { content: 'Ship', status: 'pending', active_form: null },
+  ];
+  const marks = (mode) => planListItems(plan, mode).map((i) => [i.status, i.current, i.mark, i.text]);
+  assert.deepEqual(marks('live'), [
+    ['completed', false, 'check', 'Read'],
+    ['in_progress', false, 'loader-circle', 'Writing'],
+    ['pending', false, null, 'Ship'],
+  ]);
+  // No run at it: the step waits, under its task's words, still the current one.
+  assert.deepEqual(marks('idle')[1], ['pending', true, null, 'Write']);
+  // As of one update: a still dot, not a spinner.
+  assert.deepEqual(marks('snapshot')[1], ['in_progress', false, 'circle-dot', 'Writing']);
+});
+
+test('the plan line shows while work is left, or while the run that finished it goes on', () => {
+  assert.equal(planLine([], true, false, false), null);
+  assert.equal(planLine(items('xx'), false, true, false), null); // finished, no run
+  assert.equal(planLine(items('xx'), true, false, false), null); // done before this run
+  const done = planLine(items('xx'), true, true, false);
+  assert.equal(done.done, true);
+  assert.equal(done.step, 'Plan complete');
+  assert.equal(done.mark, 'check');
+  const live = planLine(items('x~.'), true, false, true);
+  assert.deepEqual(
+    [live.idle, live.done, live.mark, live.step, live.count, live.title, live.mode],
+    [false, false, 'loader-circle', 'b', '1/3', 'Hide plan', 'live'],
+  );
+  // No run going: the step waits (a ring), the list is idle.
+  const idle = planLine(items('x~.'), false, false, false);
+  assert.deepEqual([idle.idle, idle.mark, idle.title, idle.mode], [true, null, 'Show plan', 'idle']);
+  assert.equal(planLine(items('x..'), true, false, false).step, 'Next: b');
+});
+
+test('whether the list is open is kept per chat', () => {
+  assert.deepEqual(openPlans(null), []);
+  assert.deepEqual(openPlans('["a", "b"]'), ['a', 'b']);
+  // The one setting for every chat it was before, or anything else: none open.
+  assert.deepEqual(openPlans('1'), []);
+  assert.deepEqual(openPlans('not json'), []);
+  assert.deepEqual(openPlans('[1, "a"]'), ['a']);
+  // Opened goes last; closed goes; only the latest few are kept.
+  assert.deepEqual(withPlanOpen(['a', 'b'], 'a', true), ['b', 'a']);
+  assert.deepEqual(withPlanOpen(['a', 'b'], 'a', false), ['b']);
+  assert.deepEqual(withPlanOpen(['a', 'b'], 'c', false), ['a', 'b']);
+  assert.deepEqual(withPlanOpen(['a', 'b'], 'c', true, 2), ['b', 'c']);
 });

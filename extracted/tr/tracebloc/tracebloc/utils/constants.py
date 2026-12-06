@@ -51,7 +51,7 @@ class TaskCategory(_StringEnum):
     ``tracebloc_ingestor/contracts/schema/ingest.v1.json`` category enum — the
     customer-facing gate every ingest is validated against. The check is
     ``scripts/check_category_enum.py``, run by ``tests/test_category_gate.py``
-    in the required ``tests (3.x)`` jobs. Adding a category is therefore a
+    in the ``unit-suite (3.x)`` jobs. Adding a category is therefore a
     cross-repo change that stays red here until this list and the producer's
     agree. It is also held equal to the backend's ``task_ids`` in
     ``contracts/shared_enums.v1.json``, vendored and pinned under

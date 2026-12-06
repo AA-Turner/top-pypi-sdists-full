@@ -176,6 +176,10 @@ class Session(Thread):
         """
         raise NotImplementedError
 
+    def _transport_read_ready(self):
+        """Whether the transport has data buffered above the selected fd."""
+        return False
+
     def _transport_write(self, data):
         """
         Write data into underlying Transport layer, either SSH or TLS, as
@@ -219,8 +223,9 @@ class Session(Thread):
                 
                 if not q.empty() and self._send_ready():
                     self.logger.debug("Sending message")
-                    data = q.get().encode()
-                    if self._base == NetconfBase.BASE_11:
+                    message, base = q.get()
+                    data = message.encode()
+                    if base == NetconfBase.BASE_11:
                         data = b"%s%s%s" % (start_delim(len(data)), data, END_DELIM)
                     else:
                         data = b"%s%s" % (data, MSG_DELIM)
@@ -231,8 +236,7 @@ class Session(Thread):
                             raise SessionCloseError(self._buffer.getvalue(), data)
                         data = data[n:]
                         
-                events = s.select(timeout=TICK)
-                if events:
+                if self._transport_read_ready() or s.select(timeout=TICK):
                     data = self._transport_read()
                     if data:
                         try:
@@ -257,7 +261,7 @@ class Session(Thread):
         if not self.connected:
             raise TransportError('Not connected to NETCONF server')
         self.logger.debug('queueing %s', message)
-        self._q.put(message)
+        self._q.put((message, self._base))
 
     def scp(self):
         raise NotImplementedError

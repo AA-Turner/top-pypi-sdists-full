@@ -93,6 +93,17 @@ async def chat(request: Request, body: ChatRequest) -> ChatResponse:
     if not conv_id or not await memory.conversation_exists(conv_id):
         conv_id = await memory.create_conversation()
 
+    # REST/CLI turns use the same saved choice, eligibility check and
+    # requested-target attribution as the WebSocket chat composer. Resolve
+    # before admitting the turn so a stale pin cannot silently use Auto.
+    from agntspace.api.websocket.handler import _resolve_turn_model
+
+    try:
+        model_override = await _resolve_turn_model(request.app, memory, conv_id, None)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail={"code": str(exc)}) from exc
+    model_kwargs = {"model_override": model_override} if model_override else {}
+
     # Bot threads (A1): explicit agent_key, else a leading "@Name", else
     # the conversation's binding. An unknown bot is a 404, never a silent
     # fall-through to the main agent wearing that bot's name.
@@ -113,6 +124,7 @@ async def chat(request: Request, body: ChatRequest) -> ChatResponse:
                 conv_id, _text, provenance=_provenance, store_message=_stored, agent_key=_bot,
                 system_suffix=module_context_suffix(body.module_context),
                 quick_reply=body.quick_reply,
+                **model_kwargs,
             ):
                 if _chunk.replace_after is not None and _chunk.replace_after > 0:
                     _parts = ["".join(_parts)[:-_chunk.replace_after]]
@@ -123,6 +135,7 @@ async def chat(request: Request, body: ChatRequest) -> ChatResponse:
             response = await agent.chat(
                 conv_id, body.message, provenance=_provenance,
                 quick_reply=body.quick_reply,
+                **model_kwargs,
             )
     except Exception as exc:
         from agntspace.llm.base import LLMError

@@ -1,9 +1,10 @@
 Metadata-Version: 2.4
 Name: music_assistant_client
-Version: 1.9.0
+Version: 1.10.0
 Summary: Music Assistant Client
 Author-email: The Music Assistant Authors <music_assistant@users.noreply.github.com>
 License: Apache-2.0
+Project-URL: Changelog, https://github.com/music-assistant/client/releases
 Project-URL: Homepage, https://www.music-assistant.io
 Project-URL: Issue Tracker, https://github.com/music-assistant/support/issues
 Project-URL: Repository, https://github.com/music-assistant/client
@@ -15,7 +16,7 @@ Requires-Python: >=3.13
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: aiohttp>=3.8.6
-Requires-Dist: music_assistant_models==1.1.257
+Requires-Dist: music_assistant_models==1.1.259
 Requires-Dist: orjson>=3.9
 Provides-Extra: test
 Requires-Dist: codespell==2.4.3; extra == "test"

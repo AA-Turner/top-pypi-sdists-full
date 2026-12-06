@@ -15,7 +15,7 @@ from bitfab.constants import DEFAULT_SERVICE_URL
 from bitfab.http import HttpClient
 from bitfab.processor_payload import finalize_span_payload, finalize_trace_payload
 from bitfab.serialize import to_json_safe_report
-from bitfab.span_origin import make_span_origin
+from bitfab.span_origin import claim_replay_root, make_span_origin
 from bitfab.timestamp import now_iso_timestamp
 from bitfab.trace_payload import RAW_TRACE_KEY
 
@@ -442,6 +442,8 @@ class BitfabLangGraphCallbackHandler(BaseCallbackHandler):
 
     def _create_root_invocation(self, run_id: str) -> _InvocationState:
         active_context = self._get_active_context()
+        if active_context is not None:
+            claim_replay_root(active_context["span_id"], "langgraph")
         invocation = {
             "trace_id": active_context["trace_id"]
             if active_context is not None

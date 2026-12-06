@@ -302,7 +302,7 @@ def _dry_run(
         stages = {
             exp["stage_name"]: _run_common.DryRunJsonStageOutput(
                 would_run=exp["will_run"],
-                reason=exp["reason"] or "unchanged",
+                reason=display.redact_url_credentials(exp["reason"] or "unchanged"),
             )
             for exp in explained.explanations
         }
@@ -310,7 +310,8 @@ def _dry_run(
             (
                 row.name,
                 _run_common.DryRunJsonStageOutput(
-                    would_run=status_cli.DRY_RUN_SHOWN[row.kind].would_run, reason=row.reason
+                    would_run=status_cli.DRY_RUN_SHOWN[row.kind].would_run,
+                    reason=display.redact_url_credentials(row.reason),
                 ),
             )
             for row in explained.rows
@@ -323,10 +324,10 @@ def _dry_run(
         click.echo("Would run:")
         for exp in explained.explanations:
             status = "would run" if exp["will_run"] else "would skip"
-            reason = display.escape_control(exp["reason"] or "unchanged", keep_newlines=True)
+            reason = display.safe_message(exp["reason"] or "unchanged")
             click.echo(f"  {exp['stage_name']}: {status} ({reason})")
         for row in explained.rows:
-            reason = display.escape_control(row.reason, keep_newlines=True)
+            reason = display.safe_message(row.reason)
             click.echo(f"  {row.name}: {status_cli.DRY_RUN_SHOWN[row.kind].words} ({reason})")
         if removals:
             click.echo("Would remove:")
@@ -527,7 +528,9 @@ def _run_watch_mode(  # noqa: PLR0913 - many params needed for different modes
             stages_list,
             force=force,
             quiet=quiet,
+            as_json=as_json,
             show_output=show_output,
+            jsonl_callback=jsonl_callback,
             debounce=debounce,
             on_error=on_error,
             no_commit=no_commit,
@@ -667,7 +670,9 @@ def _run_serve_mode(
     *,
     force: bool,
     quiet: bool,
+    as_json: bool,
     show_output: bool,
+    jsonl_callback: Callable[[dict[str, object]], None] | None,
     debounce: int,
     on_error: OnError,
     no_commit: bool,
@@ -679,8 +684,6 @@ def _run_serve_mode(
     This is the headless daemon mode that accepts agent connections
     via Unix socket while watching for file changes.
     """
-    import rich.console
-
     from pivot import project
     from pivot.engine import graph as engine_graph
     from pivot.engine.agent_rpc import AgentRpcHandler, AgentRpcSource, BroadcastEventSink
@@ -724,16 +727,14 @@ def _run_serve_mode(
             eng.add_source(AgentRpcSource(socket_path=socket_path, handler=rpc_handler))
 
             # Add sinks
-            if not quiet:
-                serve_console = rich.console.Console()
-                if serve_console.is_terminal:
-                    eng.add_sink(
-                        sinks.LiveConsoleSink(console=serve_console, show_output=show_output)
-                    )
-                else:
-                    eng.add_sink(
-                        sinks.StaticConsoleSink(console=serve_console, show_output=show_output)
-                    )
+            _run_common.configure_output_sink(
+                eng,
+                quiet=quiet,
+                as_json=as_json,
+                use_console=True,
+                jsonl_callback=jsonl_callback,
+                show_output=show_output,
+            )
             eng.add_sink(sinks.ResultCollectorSink())
             eng.add_sink(BroadcastEventSink())  # Broadcast events to connected agents
 

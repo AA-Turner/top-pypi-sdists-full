@@ -132,12 +132,24 @@ def issuer():
         server.server_close()
 
 
+def test_callback_redirect_uri_matches_the_registered_form():
+    """The identity provider registers these exact URIs, trailing slash included.
+
+    Dex compares the redirect URI exactly, and the builtin CLI clients register
+    http://localhost:4200/ and http://localhost:4201/ only. A bare
+    http://localhost:4200 is rejected with id-invalid-redirect-uri.
+    """
+    assert oauth_flow.CALLBACK_PORTS == (4200, 4201)
+    assert oauth_flow.DEFAULT_REDIRECT_URI == "http://localhost:4200/"
+
+
 def test_sign_in_with_loopback_callback(issuer):
     seen = {}
 
     def opener(url):
         query = parse_qs(urlparse(url).query)
         seen["code_challenge_method"] = query["code_challenge_method"][0]
+        seen["redirect_uri"] = query["redirect_uri"][0]
         response = requests.get(
             query["redirect_uri"][0],
             params={"code": "the-code", "state": query["state"][0]},
@@ -166,11 +178,15 @@ def test_sign_in_with_loopback_callback(issuer):
     assert "grant_type=authorization_code" in body
     assert "code=the-code" in body
     assert "code_verifier=" in body
+    assert seen["redirect_uri"] in {
+        "http://localhost:{}/".format(port) for port in oauth_flow.CALLBACK_PORTS
+    }
     assert "Opening your browser" in out.getvalue()
 
 
 def test_sign_in_with_pasted_redirect(issuer):
     out = io.StringIO()
+    seen = {}
 
     def prompt(message):
         url = next(
@@ -179,6 +195,7 @@ def test_sign_in_with_pasted_redirect(issuer):
             if line.strip().startswith("http")
         )
         query = parse_qs(urlparse(url).query)
+        seen["redirect_uri"] = query["redirect_uri"][0]
         return "{}?code=the-code&state={}".format(
             query["redirect_uri"][0], query["state"][0]
         )
@@ -192,6 +209,7 @@ def test_sign_in_with_pasted_redirect(issuer):
         prompt=prompt,
     )
     assert credential.access_token == "at-123"
+    assert seen["redirect_uri"] == oauth_flow.DEFAULT_REDIRECT_URI
     assert "Open this URL in a browser" in out.getvalue()
 
 

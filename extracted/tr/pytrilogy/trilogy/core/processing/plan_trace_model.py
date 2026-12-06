@@ -122,7 +122,7 @@ class SpanScopeTrace:
     owned: list[str]
     unextended: list[str]
     extent_free: list[str]
-    extent_free_carried: dict[str, list[str]]
+    held_elsewhere: list[str]
 
 
 @dataclass(frozen=True)
@@ -291,7 +291,6 @@ class QdsTrace:
     region_spans: list[str]
     zero_filled: list[str]
     extent_free_spans: list[str]
-    extent_free_carried: list[str]
     joins: list[JoinTrace | UnnestTrace]
     datasources: list[QdsTrace | QdsRef | TableRef]
     inputs: list[str] = field(default_factory=list)
@@ -959,9 +958,7 @@ def span_scope(scope: SpanScope) -> SpanScopeTrace:
         owned=sorted(scope.owned),
         unextended=sorted(scope.unextended),
         extent_free=sorted(scope.extent_free),
-        extent_free_carried={
-            k: sorted(v) for k, v in sorted(scope.extent_free_carried.items())
-        },
+        held_elsewhere=sorted(scope.held_elsewhere),
     )
 
 
@@ -1205,7 +1202,6 @@ def _qds(source: Any, seen: dict[int, str]) -> QdsTrace | QdsRef | TableRef:
         region_spans=sorted(source.region_spans),
         zero_filled=sorted(source.zero_filled),
         extent_free_spans=sorted(source.extent_free_spans),
-        extent_free_carried=sorted(source.extent_free_carried),
         joins=joins,
         datasources=[_qds(d, seen) for d in source.datasources],
         inputs=addresses(source.input_concepts),

@@ -1,14 +1,20 @@
 import copy
 import datetime
+import os
+import pickle
 import re
 import time
 import unittest
 import unittest.mock
+import warnings
 
 from webvtt.models import (
-    Timestamp, Caption, CueSettings, ParseIssue, Region, Style
+    Timestamp, Caption, CueSettings, ParseIssue, Region, Style,
+    _CueTag, _iter_cue_text_tokens, escape
     )
 from webvtt.errors import MalformedCaptionError, MalformedRegionError
+
+from .helpers import deprecated
 
 
 class TestTimestamp(unittest.TestCase):
@@ -291,6 +297,157 @@ class TestTimestamp(unittest.TestCase):
             Timestamp.from_string('00:00:00.000').in_milliseconds(),
             0
             )
+
+
+class TestTimestampDeprecations(unittest.TestCase):
+
+    def assert_warns_once(self, function, *args):
+        with warnings.catch_warnings(record=True) as warns:
+            warnings.simplefilter('always')
+            result = function(*args)
+        self.assertEqual(len(warns), 1)
+        self.assertIs(warns[0].category, DeprecationWarning)
+        # the warning points to the code making the deprecated use
+        self.assertEqual(os.path.basename(warns[0].filename),
+                         os.path.basename(__file__))
+        return result, str(warns[0].message)
+
+    def test_from_milliseconds(self):
+        for value, expected in ((0, '00:00:00.000'),
+                                (1, '00:00:00.001'),
+                                (3_723_004, '01:02:03.004'),
+                                (10 ** 10 * 3_600_000 - 1,
+                                 '9999999999:59:59.999')):
+            with self.subTest(value=value):
+                timestamp = Timestamp.from_milliseconds(value)
+                self.assertEqual(str(timestamp), expected)
+                self.assertEqual(timestamp.in_milliseconds(), value)
+
+    def test_from_milliseconds_not_valid(self):
+        for value in (-1, 1.5, 1.0, True, '1', None,
+                      10 ** 10 * 3_600_000):
+            with self.subTest(value=value):
+                with self.assertRaises(MalformedCaptionError):
+                    Timestamp.from_milliseconds(value)
+
+    def test_fields_that_change_in_1_0_warn(self):
+        for fields, expected, change in (
+                ((0, 75, 0, 0), '00:75:00.000',
+                 'carry over, so this is 01:15:00.000'),
+                ((1, -1, 0, 0), '01:-1:00.000',
+                 'carry over, so this is 00:59:00.000'),
+                ((0, 0, -1, 0), '00:00:-1.000',
+                 'before zero or after the largest timestamp raises'),
+                ((10 ** 10, 0, 0, 0), '10000000000:00:00.000',
+                 'before zero or after the largest timestamp raises'),
+                ((0, 0, 1.5, 0), None, 'not int raise TypeError'),
+                ((0, 0, True, 0), '00:00:01.000',
+                 'not int raise TypeError')):
+            with self.subTest(fields=fields):
+                timestamp, message = self.assert_warns_once(Timestamp,
+                                                            *fields)
+                # created as before until 1.0
+                self.assertEqual(timestamp.to_tuple(), fields)
+                if expected is not None:
+                    self.assertEqual(str(timestamp), expected)
+                self.assertIn(change, message)
+                self.assertIn('Timestamp.from_milliseconds', message)
+
+    def test_valid_fields_do_not_warn(self):
+        with warnings.catch_warnings():
+            warnings.simplefilter('error')
+            for fields in ((), (0, 0, 0, 0), (1, 59, 59, 999),
+                           (10 ** 10 - 1, 59, 59, 999)):
+                with self.subTest(fields=fields):
+                    Timestamp(*fields)
+            Timestamp.from_string('01:02:03.004')
+            Timestamp.from_seconds(1.5)
+
+    def test_assigning_a_field_warns(self):
+        for name in ('hours', 'minutes', 'seconds', 'milliseconds'):
+            with self.subTest(name=name):
+                timestamp = Timestamp(1, 2, 3, 4)
+                _, message = self.assert_warns_once(setattr, timestamp,
+                                                    name, 5)
+                self.assertEqual(getattr(timestamp, name), 5)
+                self.assertIn(f'Assigning the {name} of a Timestamp', message)
+                self.assertIn('cannot be changed', message)
+
+    def test_subclass_created_with_its_init(self):
+        class Cue(Timestamp):
+            def __init__(self, *fields):
+                super().__init__(*fields)
+                self.label = 'cue'
+
+        for timestamp in (Cue.from_string('00:00:01.500'),
+                          Cue.from_seconds(1.5),
+                          Cue.from_milliseconds(1500)):
+            with self.subTest(timestamp=timestamp):
+                self.assertIsInstance(timestamp, Cue)
+                self.assertEqual(timestamp.label, 'cue')
+                self.assertEqual(str(timestamp), '00:00:01.500')
+
+    def test_other_attributes_do_not_warn(self):
+        timestamp = Timestamp(1, 2, 3, 4)
+        with warnings.catch_warnings():
+            warnings.simplefilter('error')
+            timestamp.label = 'intro'
+        self.assertEqual(timestamp.label, 'intro')
+
+    def test_caption_times(self):
+        timestamp = Timestamp(0, 0, 1, 500)
+        for name in ('start_time', 'end_time'):
+            with self.subTest(name=name), warnings.catch_warnings():
+                warnings.simplefilter('error')
+                caption = Caption()
+                setattr(caption, name, timestamp)
+                # a Timestamp is kept as it is, as before
+                self.assertIs(getattr(caption, name), timestamp)
+                for value in ('00:00:01.500', 1.5,
+                              datetime.timedelta(seconds=1.5)):
+                    setattr(caption, name, value)
+                    self.assertIsInstance(getattr(caption, name), Timestamp)
+                    self.assertEqual(str(getattr(caption, name)),
+                                     '00:00:01.500')
+
+    def test_caption_times_that_change_in_1_0_warn(self):
+        for name in ('start_time', 'end_time'):
+            for value in ('garbage', None, -1, b'00:00:01.000'):
+                with self.subTest(name=name, value=value):
+                    caption = Caption()
+                    _, message = self.assert_warns_once(setattr, caption,
+                                                        name, value)
+                    # kept as it is until 1.0
+                    self.assertIs(getattr(caption, name), value)
+                    self.assertIn(f'to Caption.{name} is deprecated', message)
+                    self.assertIn('MalformedCaptionError', message)
+
+    def test_pickle_and_copies(self):
+        caption = Caption('00:00:01.000', '00:00:02.500', 'Hi')
+        timestamp = Timestamp(1, 2, 3, 4)
+        with warnings.catch_warnings():
+            warnings.simplefilter('error')
+            for copied in (pickle.loads(pickle.dumps(caption)),
+                           copy.copy(caption), copy.deepcopy(caption),
+                           caption.copy()):
+                self.assertEqual(copied, caption)
+                self.assertEqual((copied.start, copied.end),
+                                 ('00:00:01.000', '00:00:02.500'))
+            for copied in (pickle.loads(pickle.dumps(timestamp)),
+                           copy.copy(timestamp), copy.deepcopy(timestamp)):
+                self.assertEqual(copied.to_tuple(), (1, 2, 3, 4))
+
+    def test_caption_state_of_0_8_0(self):
+        # captions pickled by 0.8.0 keep their times as start_time and
+        # end_time
+        state = dict(vars(Caption('00:00:01.000', '00:00:02.500', 'Hi')))
+        state['start_time'] = state.pop('_start_time')
+        state['end_time'] = state.pop('_end_time')
+        caption = Caption.__new__(Caption)
+        caption.__setstate__(state)
+        self.assertEqual((caption.start, caption.end),
+                         ('00:00:01.000', '00:00:02.500'))
+        self.assertNotIn('start_time', vars(caption))
 
 
 class TestCaption(unittest.TestCase):
@@ -589,22 +746,27 @@ class TestCaption(unittest.TestCase):
     def test_timestamp_copied(self):
         timestamp = Timestamp(0, 0, 3, 0)
         caption = Caption(timestamp, timestamp, 'x')
-        timestamp.seconds = 9
+        with deprecated():
+            timestamp.seconds = 9
 
         self.assertEqual((caption.start, caption.end),
                          ('00:00:03.000', '00:00:03.000'))
         self.assertIsNot(caption.start_time, caption.end_time)
 
     def test_timestamp_fields_normalized(self):
-        caption = Caption(Timestamp(0, 0, 75, 0), Timestamp(0, 90, 0, 0))
+        with deprecated():
+            caption = Caption(Timestamp(0, 0, 75, 0), Timestamp(0, 90, 0, 0))
         self.assertEqual(caption.start, '00:01:15.000')
         self.assertEqual(caption.end, '01:30:00.000')
 
     def test_invalid_times_of_other_types(self):
+        with deprecated():
+            invalid_timestamps = (Timestamp(0, 0, -1, 0),
+                                  Timestamp(0, 0, 1.5, 0),
+                                  Timestamp(0, 0, True, 0))
         for value in (-1, -0.5, float('nan'), float('inf'), True, False,
                       10 ** 20, datetime.timedelta(seconds=-1),
-                      Timestamp(0, 0, -1, 0), Timestamp(0, 0, 1.5, 0),
-                      Timestamp(0, 0, True, 0), b'00:00:01.000', [1]):
+                      *invalid_timestamps, b'00:00:01.000', [1]):
             with self.subTest(value=value):
                 with self.assertRaises(MalformedCaptionError):
                     Caption(value, '00:00:02.000', 'x')
@@ -632,8 +794,9 @@ class TestCaption(unittest.TestCase):
         copied.lines.append('c')
         copied.comments.append('other')
         copied.settings.line = '1'
-        copied.start_time.seconds = 5
-        copied.end_time.seconds = 6
+        with deprecated():
+            copied.start_time.seconds = 5
+            copied.end_time.seconds = 6
         copied.identifier = '2'
 
         self.assertEqual(caption.lines, ['a', 'b'])
@@ -941,6 +1104,65 @@ class TestCaption(unittest.TestCase):
             'Caption line #1 updated'
             )
 
+    def test_set_raw_text(self):
+        caption = Caption(text='Caption line #1')
+        caption.raw_text = '<b>bold</b> &amp; more\n<i>line 2</i>'
+        self.assertListEqual(caption.lines,
+                             ['<b>bold</b> &amp; more', '<i>line 2</i>'])
+        self.assertEqual(caption.raw_text,
+                         '<b>bold</b> &amp; more\n<i>line 2</i>')
+        self.assertEqual(caption.text.split('\n')[1], 'line 2')
+
+        lines = ['<i>line 1</i>']
+        caption.raw_text = lines
+        lines.append('line 2')
+        self.assertListEqual(caption.lines, ['<i>line 1</i>'])
+
+        caption.raw_text = ''
+        self.assertListEqual(caption.lines, [])
+
+    def test_set_raw_text_wrong_type(self):
+        caption = Caption(text='Caption line #1')
+        for value in (123, None, b'text', ['line 1', 2]):
+            with self.subTest(value=value):
+                with self.assertRaises(TypeError) as cm:
+                    caption.raw_text = value
+
+                self.assertIn(repr(value), str(cm.exception))
+                self.assertListEqual(caption.lines, ['Caption line #1'])
+
+    def test_set_text_with_cue_text_warns(self):
+        for value in ('a < b', 'a > b', 'Tom & Jerry', '<b>bold</b>',
+                      ['plain', '<i>tag</i>']):
+            with self.subTest(value=value):
+                caption = Caption()
+                with warnings.catch_warnings(record=True) as warns:
+                    warnings.simplefilter('always')
+                    caption.text = value
+
+                self.assertEqual(len(warns), 1)
+                self.assertIs(warns[0].category, DeprecationWarning)
+                self.assertIn('from 1.0 the value is taken as plain text',
+                              str(warns[0].message))
+                self.assertIn('raw_text', str(warns[0].message))
+                # the warning points to the code setting the text
+                self.assertEqual(os.path.basename(warns[0].filename),
+                                 os.path.basename(__file__))
+                # until 1.0, the value is still cue text
+                self.assertListEqual(
+                    caption.lines,
+                    [value] if isinstance(value, str) else value
+                    )
+
+    def test_set_plain_text_does_not_warn(self):
+        caption = Caption()
+        with warnings.catch_warnings():
+            warnings.simplefilter('error')
+            for value in ('plain text', ['line 1', 'line 2'], '', ()):
+                caption.text = value
+            caption.raw_text = '<b>Tom &amp; Jerry</b>'
+            Caption(text='<v Bob>Tom &amp; Jerry &lt;3</v>')
+
     def test_malformed_start_timestamp(self):
         self.assertRaises(
             MalformedCaptionError,
@@ -977,7 +1199,7 @@ class TestCaption(unittest.TestCase):
         self.assertEqual(caption.text, 'This is a test')
         self.assertEqual(caption.raw_text, 'This is a test')
         self.assertIsNone(caption.voice)
-        caption.text = '<v Homer Simpson>I like tests</v>'
+        caption.raw_text = '<v Homer Simpson>I like tests</v>'
         self.assertEqual(caption.text, 'I like tests')
         self.assertEqual(caption.raw_text, '<v Homer Simpson>I like tests</v>')
         self.assertEqual(caption.voice, 'Homer Simpson')
@@ -992,6 +1214,46 @@ class TestCaption(unittest.TestCase):
         self.assertEqual(caption.raw_text, 'This is a test')
         self.assertIsNone(caption.voice)
 
+    def test_voice_whitespace(self):
+        for raw_text, expected in (
+                ('<v  Bob   Smith >Hi</v>', 'Bob Smith'),
+                ('<v \t\n\f\rBob \t\n\f\r Smith\t\n\f\r >Hi</v>',
+                 'Bob Smith'),
+                ('<v Bob\xa0Smith>Hi</v>', 'Bob\xa0Smith'),
+                ('<v \xa0Bob\xa0Smith\xa0>Hi</v>', '\xa0Bob\xa0Smith\xa0'),
+                ('<v\xa0Bob>Hi</v>', None),
+                ('<v \t\n\f\r>Hi</v>', None)):
+            with self.subTest(raw_text=raw_text):
+                caption = Caption(text=raw_text)
+                self.assertEqual(caption.voice, expected)
+                self.assertEqual(
+                    caption.voices,
+                    [] if expected is None else [expected]
+                    )
+
+    def test_voice_classes_with_any_character(self):
+        for raw_text in ('<v.lo-ud Bob>Hi', '<v.a+b.c Bob>Hi', '<v. Bob>Hi'):
+            with self.subTest(raw_text=raw_text):
+                caption = Caption(text=raw_text)
+                self.assertEqual(caption.voice, 'Bob')
+                self.assertEqual(caption.voices, ['Bob'])
+
+    def test_voice_only_from_span_that_starts_the_text(self):
+        for raw_text in (' <v Bob>Hi', 'Hi <v Bob>there', '<b><v Bob>Hi'):
+            with self.subTest(raw_text=raw_text):
+                caption = Caption(text=raw_text)
+                self.assertIsNone(caption.voice)
+                self.assertEqual(caption.voices, ['Bob'])
+
+    def test_tags_across_line_breaks(self):
+        caption = Caption(text='<v Bob\nSmith>Hi</v>')
+        self.assertEqual(caption.voice, 'Bob Smith')
+        self.assertEqual(caption.voices, ['Bob Smith'])
+        self.assertEqual(caption.text, 'Hi')
+
+        caption = Caption(text='a <b\nc> d')
+        self.assertEqual(caption.text, 'a  d')
+
     def test_voices(self):
         for raw_text, voices in (
                 ('<v Homer Simpson>Hello there!</v>', ['Homer Simpson']),
@@ -1001,7 +1263,10 @@ class TestCaption(unittest.TestCase):
                  ['Bob', 'Alice', 'Bob']),
                 ('<b><v.quiet.slow Lisa Simpson>I am Lisa</v></b>',
                  ['Lisa Simpson']),
+                ('Hi <v  Bob   Smith >there</v>, <v Alice\nSmith>hello</v>',
+                 ['Bob Smith', 'Alice Smith']),
                 ('No voice <b>here</b>', []),
+                ('<b <v Bob>x</b>', []),
                 ('', []),
                 ('<v>no name</v> <v  >spaces</v> <V Bob>upper</V>', []),
                 ('<vBob>no space</v> <voice Bob>other tag</voice>', []),
@@ -1014,7 +1279,8 @@ class TestCaption(unittest.TestCase):
     def test_voices_first_is_voice(self):
         for raw_text in ('<v Homer Simpson>Hello there!</v>',
                          '<v.quiet.slow Lisa Simpson>I am Lisa</v>',
-                         '<v Bob  >trailing spaces</v> <v Alice>x</v>'):
+                         '<v  Bob   Smith  >spaces</v> <v Alice>x</v>',
+                         '<v Bob\nSmith>across lines</v> <v Alice>x</v>'):
             with self.subTest(raw_text=raw_text):
                 caption = Caption(text=raw_text)
                 self.assertEqual(caption.voices[0], caption.voice)
@@ -1022,10 +1288,132 @@ class TestCaption(unittest.TestCase):
     def test_voices_follow_the_text(self):
         caption = Caption(text='This is a test')
         self.assertEqual(caption.voices, [])
-        caption.text = ['<v Bob>One</v>', '<v Alice>Two</v>']
+        caption.raw_text = ['<v Bob>One</v>', '<v Alice>Two</v>']
         self.assertEqual(caption.voices, ['Bob', 'Alice'])
         caption.lines.append('<v Carol>Three</v>')
         self.assertEqual(caption.voices, ['Bob', 'Alice', 'Carol'])
+
+    def test_text_decodes_html_character_references(self):
+        for raw_text, expected in (
+                ('&amp; &lt; &gt; &quot; &apos;', '& < > " \''),
+                ('&nbsp;&lrm;&rlm;', '\xa0\u200e\u200f'),
+                ('&#60; &#x3c; &#X3C; &#128;', '< < < \u20ac'),
+                ('&#0; &#xD800; &#1114112;', '\ufffd \ufffd \ufffd'),
+                ('&unknown; &#xZZ; &#;', '&unknown; &#xZZ; &#;'),
+                ('&amp &notanentity;', '& \xacanentity;')):
+            with self.subTest(raw_text=raw_text):
+                caption = Caption(text=raw_text)
+                self.assertEqual(caption.text, expected)
+                self.assertEqual(caption.raw_text, raw_text)
+                self.assertEqual(caption.lines, [raw_text])
+
+    def test_text_decodes_each_text_token_once(self):
+        for raw_text, expected in (
+                ('<v Bob>Tom &amp; Jerry &lt;3</v>', 'Tom & Jerry <3'),
+                ('&lt;b&gt;literal&lt;/b&gt;', '<b>literal</b>'),
+                ('&amp;lt;', '&lt;'),
+                ('&#38;amp;', '&amp;'),
+                ('&am&#112;;', '&amp;'),
+                ('&am<b></b>p;', '&amp;'),
+                ('a &amp;<b\nc> &lt;3', 'a & <3')):
+            with self.subTest(raw_text=raw_text):
+                caption = Caption(text=raw_text)
+                self.assertEqual(caption.text, expected)
+                self.assertEqual(caption.raw_text, raw_text)
+
+    def test_numeric_references_preserve_controls_and_noncharacters(self):
+        for reference, character in (('&#1;', '\x01'), ('&#11;', '\x0b'),
+                                     ('&#127;', '\x7f'),
+                                     ('&#xFDD0;', '\ufdd0'),
+                                     ('&#65535;', '\uffff')):
+            with self.subTest(reference=reference):
+                raw_text = 'A' + reference + 'B'
+                text_caption = Caption(text=raw_text)
+                voice_caption = Caption(text=f'<v {raw_text}>Hi')
+                expected = 'A' + character + 'B'
+                for property_name, actual in (
+                        ('text', text_caption.text),
+                        ('voice', voice_caption.voice),
+                        ('voices', voice_caption.voices)):
+                    with self.subTest(property=property_name):
+                        self.assertEqual(actual, [expected]
+                                         if property_name == 'voices'
+                                         else expected)
+                self.assertEqual(text_caption.raw_text, raw_text)
+                self.assertEqual(voice_caption.raw_text, f'<v {raw_text}>Hi')
+
+    def test_decodes_long_numeric_references(self):
+        for prefix, digits, expected in (
+                ('', '0' * 5000 + '60', '<'),
+                ('', '9' * 5000, '\ufffd'),
+                ('', '0' * 5000, '\ufffd'),
+                ('x', '0' * 5000 + '3c', '<'),
+                ('x', 'f' * 5000, '\ufffd')):
+            for ending in (';', ''):
+                with self.subTest(
+                        prefix=prefix,
+                        significant_digits=len(digits.lstrip('0')),
+                        ending=ending):
+                    reference = '&#' + prefix + digits + ending
+                    caption = Caption(text=f'<v {reference}>{reference}</v>')
+                    self.assertEqual(caption.text, expected)
+                    self.assertEqual(caption.voice, expected)
+                    self.assertEqual(caption.voices, [expected])
+
+    def test_voice_decodes_references_before_normalizing_whitespace(self):
+        for annotation, expected in (
+                ('&#32;Bob&#10;&#9;Smith&#32;', 'Bob Smith'),
+                ('&#32;&#9;&#10;&#12;&#13;', None),
+                ('&nbsp;Bob&nbsp;Smith&nbsp;', '\xa0Bob\xa0Smith\xa0'),
+                ('Bob &amp; Alice', 'Bob & Alice'),
+                ('&#38;amp;', '&amp;'),
+                ('&am&#112;;', '&amp;'),
+                ('&amp;lt;', '&lt;'),
+                ('&lt;b&gt;Bob&lt;/b&gt;', '<b>Bob</b>')):
+            with self.subTest(annotation=annotation):
+                raw_text = f'<v {annotation}>Hi</v>'
+                caption = Caption(text=raw_text)
+                self.assertEqual(caption.voice, expected)
+                self.assertEqual(caption.voices,
+                                 [] if expected is None else [expected])
+                self.assertEqual(caption.raw_text, raw_text)
+
+    def test_decoded_voices_keep_token_order_and_duplicates(self):
+        raw_text = ('<v Bob &amp; Alice>One</v>'
+                    '<v &#32;&#9;>empty</v>'
+                    '<v Carol>Two</v><v Bob &amp; Alice>Three</v>')
+        for prefix in ('', ' ', '<b>', '&lt;v Bob&gt;'):
+            with self.subTest(prefix=prefix):
+                caption = Caption(text=prefix + raw_text)
+                self.assertEqual(caption.voice,
+                                 None if prefix else 'Bob & Alice')
+                self.assertEqual(caption.voices,
+                                 ['Bob & Alice', 'Carol', 'Bob & Alice'])
+
+    def test_decoding_follows_setter_and_direct_line_changes(self):
+        lines = ['<v Bob &amp; Alice>Tom &amp; Jerry</v>',
+                 '&lt;b&gt;literal&lt;/b&gt;']
+        constructed = Caption(text=lines)
+        assigned = Caption(text='old text')
+        assigned.raw_text = lines
+        for caption in (constructed, assigned):
+            self.assertEqual(caption.text, 'Tom & Jerry\n<b>literal</b>')
+            self.assertEqual(caption.voice, 'Bob & Alice')
+            self.assertEqual(caption.voices, ['Bob & Alice'])
+            self.assertEqual(caption.lines, lines)
+            self.assertEqual(caption.raw_text, '\n'.join(lines))
+        self.assertEqual(assigned, constructed)
+        self.assertEqual(repr(assigned), repr(constructed))
+        self.assertEqual(lines, ['<v Bob &amp; Alice>Tom &amp; Jerry</v>',
+                                 '&lt;b&gt;literal&lt;/b&gt;'])
+
+        assigned.lines[:] = ['<v Carol &amp; Dave>&amp;lt;</v>']
+        self.assertEqual(assigned.text, '&lt;')
+        self.assertEqual(assigned.voice, 'Carol & Dave')
+        self.assertEqual(assigned.voices, ['Carol & Dave'])
+        self.assertEqual(assigned.raw_text,
+                         '<v Carol &amp; Dave>&amp;lt;</v>')
+        self.assertEqual(constructed.raw_text, '\n'.join(lines))
 
     def test_text_strips_tags_like_regex(self):
         for raw_text in (
@@ -1033,13 +1421,122 @@ class TestCaption(unittest.TestCase):
             'a <unclosed tag',
             'a <b <i>nested< one',
             '<b>first line\nsecond</b> line <',
+            'a <b\nc> d',
             '',
         ):
             caption = Caption(text=raw_text)
             self.assertEqual(
                 caption.text,
-                re.sub('<.*?>', '', raw_text)
+                re.sub('<.*?>', '', raw_text, flags=re.DOTALL)
             )
+
+
+class TestEscape(unittest.TestCase):
+
+    def test_escape(self):
+        for text, expected in (
+                ('plain text', 'plain text'),
+                ('', ''),
+                ('Tom & Jerry <3', 'Tom &amp; Jerry &lt;3'),
+                ('<b>not a tag</b>', '&lt;b&gt;not a tag&lt;/b&gt;'),
+                ('a --> b', 'a --&gt; b'),
+                ('&amp; &#60;', '&amp;amp; &amp;#60;'),
+                ('line 1\nline 2 & more', 'line 1\nline 2 &amp; more')):
+            with self.subTest(text=text):
+                self.assertEqual(escape(text), expected)
+
+    def test_escaped_text_has_no_tags(self):
+        caption = Caption(text=f'<b>{escape("<i>x</i> --> y")}</b>')
+        self.assertEqual(caption.raw_text,
+                         '<b>&lt;i&gt;x&lt;/i&gt; --&gt; y</b>')
+        self.assertEqual(
+            [token for token in _iter_cue_text_tokens(caption.raw_text)
+             if isinstance(token, _CueTag)],
+            [_CueTag('b', 'start', 'b'), _CueTag('/b', 'end', 'b')]
+            )
+
+    def test_escape_wrong_type(self):
+        for value in (None, 123, b'text', ['line']):
+            with self.subTest(value=value):
+                with self.assertRaises(TypeError) as cm:
+                    escape(value)
+
+                self.assertIn(repr(value), str(cm.exception))
+
+
+class TestCueTextTokens(unittest.TestCase):
+
+    def tokens(self, text):
+        return list(_iter_cue_text_tokens(text))
+
+    def test_text_and_tags(self):
+        self.assertEqual(
+            self.tokens('a <b>c</b> <00:01.000>d'),
+            ['a ', _CueTag('b', 'start', 'b'), 'c', _CueTag('/b', 'end', 'b'),
+             ' ', _CueTag('00:01.000', 'timestamp'), 'd']
+            )
+
+    def test_character_references_stay_raw_in_tokens(self):
+        self.assertEqual(
+            self.tokens('&amp;<v.&amp; &#32;Bob&#32;>&lt;</v>'),
+            ['&amp;',
+             _CueTag('v.&amp; &#32;Bob&#32;', 'start', 'v', ('&amp;',),
+                     '&#32;Bob&#32;'),
+             '&lt;', _CueTag('/v', 'end', 'v')]
+            )
+        caption = Caption(text='<&#118; Bob>Hi</&#118;>')
+        self.assertIsNone(caption.voice)
+        self.assertEqual(caption.voices, [])
+
+    def test_text_as_written(self):
+        self.assertEqual(
+            self.tokens('&amp;<b>&lt;3'),
+            ['&amp;', _CueTag('b', 'start', 'b'), '&lt;3']
+            )
+
+    def test_start_tag(self):
+        for content, name, classes, annotation in (
+                ('c', 'c', (), ''),
+                ('c.loud.lo-ud', 'c', ('loud', 'lo-ud'), ''),
+                ('v.a+b Bob', 'v', ('a+b',), 'Bob'),
+                ('v \t\n\f\rBob \t\n Smith\r\n', 'v', (), 'Bob Smith'),
+                ('v\nBob', 'v', (), 'Bob'),
+                ('lang\ten', 'lang', (), 'en'),
+                ('v Bob\xa0 Smith\xa0', 'v', (), 'Bob\xa0 Smith\xa0'),
+                ('v\xa0Bob', 'v\xa0Bob', (), ''),
+                ('v.', 'v', ('',), ''),
+                ('', '', (), ''),
+                (' v Bob', '', (), 'v Bob')):
+            with self.subTest(content=content):
+                self.assertEqual(
+                    self.tokens(f'<{content}>'),
+                    [_CueTag(content, 'start', name, classes, annotation)]
+                    )
+
+    def test_end_tag(self):
+        for content, name in (('/b', 'b'), ('/ v \n', 'v'), ('/', '')):
+            with self.subTest(content=content):
+                self.assertEqual(self.tokens(f'<{content}>'),
+                                 [_CueTag(content, 'end', name)])
+
+    def test_tags_across_line_breaks(self):
+        self.assertEqual(
+            self.tokens('a <v Bob\nSmith>b\nc</v\n>'),
+            ['a ', _CueTag('v Bob\nSmith', 'start', 'v', (), 'Bob Smith'),
+             'b\nc', _CueTag('/v\n', 'end', 'v')]
+            )
+
+    def test_less_than_without_greater_than_is_text(self):
+        for text, tokens in (
+                ('a <b', ['a <b']),
+                ('<', ['<']),
+                ('a<b>c<d\n<e', ['a', _CueTag('b', 'start', 'b'), 'c<d\n<e']),
+                ('a > b', ['a > b'])):
+            with self.subTest(text=text):
+                self.assertEqual(self.tokens(text), tokens)
+
+    def test_no_text(self):
+        self.assertEqual(self.tokens(''), [])
 
 
 class TestLinearTime(unittest.TestCase):
@@ -1069,11 +1566,15 @@ class TestLinearTime(unittest.TestCase):
     def test_text(self):
         n = self.LENGTH
         lines = '\n'.join(['<'] * (n // 4))
+        span_lines = '\n'.join(['<v '] * (n // 4))
         self.assertLinear((
             ('unclosed tags', '<' * n, '<' * n),
             ('text and unclosed tags', 'a<' * n, 'a<' * n),
             ('tags', '<b>a' * (n // 4), 'a' * (n // 4)),
             ('lines', lines, lines),
+            ('unclosed spans on lines', span_lines, span_lines),
+            ('tags across lines', '\n'.join(['<b\n>a'] * (n // 6)),
+             '\n'.join(['a'] * (n // 6))),
             ), 'text')
 
     def test_voice(self):
@@ -1083,6 +1584,10 @@ class TestLinearTime(unittest.TestCase):
             ('unclosed name', '<v' + ' ' * n + 'a' * n, None),
             ('words', '<v' + ' a' * n, None),
             ('classes', '<v' + '.a' * n, None),
+            ('line breaks', '<v' + '\n' * n, None),
+            ('unclosed spans on lines', '\n'.join(['<v '] * (n // 4)), None),
+            ('name across lines', '<v' + '\na' * n + '>',
+             ' '.join(['a'] * n)),
             ), 'voice')
 
     def test_voices(self):
@@ -1092,6 +1597,9 @@ class TestLinearTime(unittest.TestCase):
             ('unclosed spans', '<v ' * n, []),
             ('classes', '<v' + '.a' * n + '>', []),
             ('spans', '<v Bob>a' * (n // 10), ['Bob'] * (n // 10)),
+            ('unclosed spans on lines', '\n'.join(['<v '] * (n // 4)), []),
+            ('spans across lines', '<v\nBob>a\n' * (n // 10),
+             ['Bob'] * (n // 10)),
             ), 'voices')
 
 

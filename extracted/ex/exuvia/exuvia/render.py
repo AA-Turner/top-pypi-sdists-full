@@ -10,17 +10,20 @@ headless Chrome beside them:
   endpoint (a ``browserless/chromium`` container:
   ``ws://browserless:3000?token=...``), or an ``http://`` address of a
   Chrome started with ``--remote-debugging-port`` (its ``/json/version``
-  names the endpoint). deploy/compose.yaml runs browserless as an opt-in
-  profile.
+  names the endpoint), or an ``https://`` one of a TLS proxy in front of
+  that port. deploy/compose.yaml runs browserless as an opt-in profile.
 * ``EXUVIA_RENDER_SOURCE_URL`` is where that browser finds this server (by
   default ``EXUVIA_PUBLIC_URL``; beside it in compose, ``http://hub:7420``).
 
 Each picture is one connection and one fresh browser context (no cookies,
 no storage), closed when it is taken. ``render_view`` opens a view as an app
-(``?app=<view>``) with the headers that let it in, waits until the page says
+(``?app=<view>``) with the headers that let it in (sent to this server's
+origin only), waits until the page says
 the view rendered (``data-view-phase``, ui/src/AppView.tsx) and its requests
 have settled, and takes the whole view, as tall as it is, at twice the
-resolution, without the Tools button (``data-view-tools``). ``render_chart``
+resolution, without the Tools button (``data-view-tools``); the agent's
+``screenshot_view`` takes one the same way, at the size and in the color
+mode it asks for. ``render_chart``
 draws a Vega-Lite spec with exuvia/static/chart/chart.js on a blank page.
 
 Without a browser, the email links to the view, and a chart the node could
@@ -52,6 +55,39 @@ PHASE = (
     "(() => { const el = document.querySelector('[data-view-phase]');"
     " return el ? el.getAttribute('data-view-phase') : null; })()"
 )
+# What lets the browser into a page (mail.render_access), for an error that
+# says it was not.
+LET_IN = (
+    "a hub lets it in with a short-lived share link, a single project with its EXUVIA_API_TOKEN, "
+    "or a short-lived pass with EXUVIA_AUTH=headers and no token"
+)
+# How tall a frame's content is. The root's box, not its scrollHeight, which
+# is never less than the window: the root holds its children's margins. With
+# what is positioned out of the flow, which the root's box leaves out: where
+# an absolute box ends on the page, unless a box around it clips it; where a
+# fixed one ends on the screen, or, for one reaching the window's foot (a
+# bar at the bottom, a whole-window layout), its own height. Hidden ones
+# don't count. 0: the view drew nothing.
+CONTENT_HEIGHT = """(() => {
+  let h = Math.max(Math.ceil(document.documentElement.getBoundingClientRect().height),
+                   document.body ? document.body.scrollHeight : 0);
+  for (const el of document.querySelectorAll('body *')) {
+    const s = getComputedStyle(el);
+    if ((s.position !== 'absolute' && s.position !== 'fixed') || s.visibility !== 'visible') continue;
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) continue;
+    let clipped = false;
+    for (let p = el.parentElement; p && p !== document.body && !clipped; p = p.parentElement) {
+      const ps = getComputedStyle(p);
+      clipped = ps.overflowX !== 'visible' || ps.overflowY !== 'visible';
+    }
+    if (clipped) continue;
+    const end = s.position === 'absolute' ? r.bottom + window.scrollY
+      : r.bottom < window.innerHeight ? r.bottom : r.height;
+    h = Math.max(h, Math.ceil(end));
+  }
+  return h;
+})()"""
 SETTLED = (
     "document.fonts.ready.then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))))"
 )
@@ -77,21 +113,38 @@ def _endpoint(url: str) -> tuple[str, tuple[str, int] | None]:
     ``/json/version`` names the endpoint; Chrome answers that only to a Host
     of ``localhost`` (or an IP), and names itself 127.0.0.1, so both the
     question and the WebSocket say ``localhost`` while the connection goes to
-    the address given (``http://chrome:9222`` beside the server)."""
+    the address given (``http://chrome:9222`` beside the server). An
+    ``https://`` address is a proxy in front of a DevTools port (Chrome
+    serves no TLS itself): both go to it by its own name, which its
+    certificate is for, and the WebSocket is its ``wss://`` at the path
+    Chrome named. Chrome still checks the Host header, so that proxy must
+    pass on ``localhost`` (or an IP) as the Host."""
     parts = urlsplit(url)
     scheme = parts.scheme.lower()
     if scheme in ("ws", "wss"):
         return url, None
     if scheme not in ("http", "https") or not parts.hostname:
-        raise ValueError(f"EXUVIA_RENDER_URL must be a ws://, wss:// or http:// address, not {url!r}")
+        raise ValueError(f"EXUVIA_RENDER_URL must be a ws://, wss://, http:// or https:// address, not {url!r}")
     import httpx
 
     port = parts.port or (443 if scheme == "https" else 80)
-    r = httpx.get(url.rstrip("/") + "/json/version", headers={"Host": f"localhost:{port}"}, timeout=CONNECT_TIMEOUT)
+    own_name = {"Host": f"localhost:{port}"} if scheme == "http" else {}
+    r = httpx.get(url.rstrip("/") + "/json/version", headers=own_name, timeout=CONNECT_TIMEOUT)
     r.raise_for_status()
     ws = urlsplit(r.json()["webSocketDebuggerUrl"])
     path = ws.path + (f"?{ws.query}" if ws.query else "")
-    return f"{'wss' if scheme == 'https' else 'ws'}://localhost:{port}{path}", (parts.hostname, port)
+    if scheme == "https":
+        return f"wss://{parts.netloc.rpartition('@')[2]}{path}", None
+    return f"ws://localhost:{port}{path}", (parts.hostname, port)
+
+
+def _origin(url: str) -> str:
+    """``scheme://host[:port]`` as a browser writes it: lower case, no default port."""
+    parts = urlsplit(url)
+    scheme, host = parts.scheme.lower(), (parts.hostname or "").lower()
+    host = f"[{host}]" if ":" in host else host
+    port = parts.port
+    return f"{scheme}://{host}" + (f":{port}" if port and port != {"http": 80, "https": 443}.get(scheme) else "")
 
 
 class CDPError(RuntimeError):
@@ -113,6 +166,9 @@ class _Browser:
         self.ws = self._conn.__enter__()
         self.ids = itertools.count(1)
         self.events: list[dict[str, Any]] = []
+        # Called with each event as it arrives, for one that needs an answer
+        # at once (Fetch.requestPaused): it may post(), never send().
+        self.on_event: Any = None
 
     def close(self) -> None:
         try:
@@ -126,13 +182,23 @@ class _Browser:
     def __exit__(self, *exc: Any) -> None:
         self.close()
 
-    def send(self, method: str, params: dict[str, Any] | None = None, session: str | None = None,
-             timeout: float = PAGE_TIMEOUT) -> dict[str, Any]:
+    def post(self, method: str, params: dict[str, Any] | None = None, session: str | None = None) -> int:
+        """Send a command without waiting for its answer; returns its id."""
         mid = next(self.ids)
         msg: dict[str, Any] = {"id": mid, "method": method, "params": params or {}}
         if session:
             msg["sessionId"] = session
         self.ws.send(json.dumps(msg))
+        return mid
+
+    def _event(self, data: dict[str, Any]) -> None:
+        self.events.append(data)
+        if self.on_event is not None:
+            self.on_event(data)
+
+    def send(self, method: str, params: dict[str, Any] | None = None, session: str | None = None,
+             timeout: float = PAGE_TIMEOUT) -> dict[str, Any]:
+        mid = self.post(method, params, session)
         deadline = time.monotonic() + timeout
         while True:
             left = deadline - time.monotonic()
@@ -144,7 +210,7 @@ class _Browser:
                     raise CDPError(f"{method}: {data['error'].get('message')}")
                 return data.get("result") or {}
             if "method" in data:
-                self.events.append(data)
+                self._event(data)
 
     def pump(self, seconds: float) -> None:
         """Take in the events that arrive within ``seconds``."""
@@ -155,7 +221,7 @@ class _Browser:
             except TimeoutError:
                 return
             if "method" in data:
-                self.events.append(data)
+                self._event(data)
 
 
 class _Page:
@@ -181,6 +247,27 @@ class _Page:
     def size(self, width: int, height: int, scale: int = 2) -> None:
         self.cmd("Emulation.setDeviceMetricsOverride",
                  {"width": width, "height": height, "deviceScaleFactor": scale, "mobile": False})
+
+    def let_in(self, url: str, headers: dict[str, str]) -> None:
+        """Send ``headers`` with every request to ``url``'s origin, and with
+        no other. (Network.setExtraHTTPHeaders would send them everywhere:
+        to any address a view's code sent its frame to, an API token too.)"""
+        origin = _origin(url)
+        names = {k.lower() for k in headers}
+
+        def paused(e: dict[str, Any]) -> None:
+            if e.get("method") != "Fetch.requestPaused" or e.get("sessionId") != self.session:
+                return
+            p = e["params"]
+            go: dict[str, Any] = {"requestId": p["requestId"]}
+            if _origin(p["request"]["url"]) == origin:  # what the pattern lets through, checked again
+                have = [{"name": k, "value": v} for k, v in p["request"].get("headers", {}).items()
+                        if k.lower() not in names]
+                go["headers"] = have + [{"name": k, "value": v} for k, v in headers.items()]
+            self.b.post("Fetch.continueRequest", go, self.session)
+
+        self.b.on_event = paused
+        self.cmd("Fetch.enable", {"patterns": [{"urlPattern": f"{origin}/*", "requestStage": "Request"}]})
 
     def eval(self, expression: str, context: int | None = None, timeout: float = PAGE_TIMEOUT) -> Any:
         params: dict[str, Any] = {"expression": expression, "awaitPromise": True, "returnByValue": True}
@@ -239,7 +326,9 @@ class _Page:
         return list(live)
 
     def settle(self) -> None:
-        """Until no request has been in flight for SETTLE seconds (at most PAGE_TIMEOUT)."""
+        """Until no request has been in flight for SETTLE seconds (at most
+        PAGE_TIMEOUT). Only requests count: a page that logs or animates all
+        the while still settles."""
         deadline = time.monotonic() + PAGE_TIMEOUT
         while time.monotonic() < deadline:
             seen = len(self.b.events)
@@ -251,7 +340,9 @@ class _Page:
                     pending.add(p["requestId"])
                 elif m in ("Network.loadingFinished", "Network.loadingFailed"):
                     pending.discard(p["requestId"])
-            if not pending and len(self.b.events) == seen:
+            started = any(e["method"] == "Network.requestWillBeSent" and e.get("sessionId") == self.session
+                          for e in self.b.events[seen:])
+            if not pending and not started:
                 return
 
     def close(self) -> None:
@@ -261,14 +352,21 @@ class _Page:
             pass
 
 
-def render_view(url: str, headers: dict[str, str], width: int, max_height: int = MAX_HEIGHT) -> bytes:
-    """A PNG of the whole view at ``url``, ``width`` CSS pixels wide at twice
-    the resolution; raises when it can't be drawn."""
+def render_view(
+    url: str, headers: dict[str, str], width: int, max_height: int = MAX_HEIGHT, *,
+    height: int | None = None, dark: bool = False, scale: int = 2,
+) -> bytes:
+    """A PNG of the whole view at ``url``, ``width`` CSS pixels wide at
+    ``scale`` times the resolution; raises when it can't be drawn.
+    ``height``: just the first screen, that many pixels tall, as a window
+    of that size shows it. ``dark``: as the view looks in dark mode."""
     with _Browser(renderer_url()) as b:
-        page = _Page(b, width, 800, 2)
+        page = _Page(b, width, height or 800, scale)
         try:
+            if dark:
+                page.cmd("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-color-scheme", "value": "dark"}]})
             if headers:
-                page.cmd("Network.setExtraHTTPHeaders", {"headers": headers})
+                page.let_in(url, headers)
             nav = page.cmd("Page.navigate", {"url": url})
             if nav.get("errorText"):
                 raise RuntimeError(f"the browser could not open {url}: {nav['errorText']}")
@@ -278,8 +376,10 @@ def render_view(url: str, headers: dict[str, str], width: int, max_height: int =
                 p = e["params"]
                 if e["method"] == "Network.responseReceived" and p.get("type") == "Document" and p.get("frameId") == main:
                     status = p["response"]["status"]
+                    if status in (401, 403):
+                        raise RuntimeError(f"the page answered {status}: the browser was not let in ({LET_IN})")
                     if status >= 400:
-                        raise RuntimeError(f"the page answered {status} (is the browser let in? see render.py)")
+                        raise RuntimeError(f"the page answered {status}")
                     break
             deadline = time.monotonic() + PAGE_TIMEOUT
             phase = None
@@ -294,11 +394,16 @@ def render_view(url: str, headers: dict[str, str], width: int, max_height: int =
                 raise RuntimeError(f"the view did not render ({phase} error)")
             page.eval(HIDE_TOOLS)
             page.settle()
-            # As tall as the view is (it scrolls inside its frame), within max_height.
-            heights = [h for h in page.frame_eval("document.documentElement.scrollHeight") if isinstance(h, int)]
-            height = min(max([800, *heights]), max_height)
-            page.size(width, height)
-            page.settle()
+            if height is None:
+                # As tall as the view is (it scrolls inside its frame), within
+                # max_height: its content's height, not the frame's, which is
+                # the window's however short the view.
+                heights = [h for h in page.frame_eval(CONTENT_HEIGHT) if isinstance(h, int)]
+                if heights and max(heights) <= 0:  # not a picture of an empty page as tall as the window
+                    raise RuntimeError("the view drew nothing")
+                # A view whose frame could not be measured: one window.
+                page.size(width, min(max(heights, default=800), max_height), scale)
+                page.settle()
             try:
                 page.eval(SETTLED, timeout=5)
             except (CDPError, TimeoutError):

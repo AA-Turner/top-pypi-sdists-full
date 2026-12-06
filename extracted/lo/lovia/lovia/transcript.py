@@ -21,13 +21,14 @@ or metadata that would otherwise be lost.
 from __future__ import annotations
 
 import math
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field, fields, is_dataclass, replace
 from typing import Any, Callable, Literal, Union, cast
 
 from .types import JsonObject
 from .parts import ContentPart, FilePart, ImagePart, TextPart, project_parts, text_of
-from .messages import AssistantTurn, Message, ToolCall, Usage
+from .messages import Message, ToolCall, Usage
 
 # ---------------------------------------------------------------------------
 # Transcript entries
@@ -443,21 +444,6 @@ def _content_from_dict(content: Any) -> str | list[ContentPart]:
 # ---------------------------------------------------------------------------
 
 
-def assistant_to_entries(am: AssistantTurn) -> list[TranscriptEntry]:
-    """Split an :class:`AssistantTurn` into transcript entries.
-
-    Order matches the conceptual emission order: message body, then tool calls.
-    Empty / absent fields are skipped — a tool-only turn produces just the
-    ``ToolCallEntry``\\ s with no preceding assistant text entry.
-    """
-    out: list[TranscriptEntry] = []
-    if am.content:
-        out.append(AssistantTextEntry(content=am.content))
-    for tc in am.tool_calls:
-        out.append(ToolCallEntry(call_id=tc.id, name=tc.name, arguments=tc.arguments))
-    return out
-
-
 def input_to_entries(messages: list[Message]) -> list[TranscriptEntry]:
     """Translate a system/user message prefix to :class:`InputEntry`\\ s.
 
@@ -646,128 +632,6 @@ def _parts_of(entry: TranscriptEntry) -> list[ContentPart] | None:
     return None
 
 
-def safe_window(
-    entries: list[TranscriptEntry],
-    *,
-    head: int = 0,
-    tail: int,
-) -> list[TranscriptEntry]:
-    """Return ``entries[:head] + entries[-tail:]`` adjusted to keep tool pairs intact.
-
-    Used by :class:`~lovia.ContextPolicy` implementations to drop a chunk
-    from the middle of a transcript without leaving orphan
-    :class:`ToolResultEntry`\\ s whose corresponding :class:`ToolCallEntry`
-    was sliced away.
-
-    Providers reject such payloads:
-
-    - OpenAI: tool message refers to unknown tool_call_id
-    - Anthropic: missing tool_use block
-
-    If a retained ToolResultEntry references a ToolCallEntry that falls
-    inside the dropped middle region, the tail window is expanded leftward
-    until the ToolCallEntry is included.
-
-    Multiple expansion passes may be required. Example:
-
-        Call(B)
-        Call(A)
-        Result(B)
-        Result(A)
-
-    If only ``Result(A)`` initially falls inside the tail, expanding to
-    include ``Call(A)`` also exposes ``Result(B)``, which then requires a
-    second expansion to include ``Call(B)``.
-
-    If a retained ToolResultEntry refers to a call that cannot be found
-    anywhere outside the preserved head, the orphan result is dropped
-    instead.
-
-    Edge cases:
-        tail <= 0
-            Return entries[:head].
-
-        head + tail >= len(entries)
-            Return the entire transcript unchanged.
-    """
-    n = len(entries)
-    head = max(head, 0)
-
-    if tail <= 0:
-        return list(entries[:head])
-
-    if head + tail >= n:
-        return list(entries)
-
-    head_entries = list(entries[:head])
-
-    # Tool calls already visible because they are preserved in the head.
-    head_call_ids = {
-        entry.call_id for entry in head_entries if isinstance(entry, ToolCallEntry)
-    }
-
-    cut = n - tail
-
-    # Expanding the tail may reveal additional ToolResultEntry instances
-    # whose ToolCallEntry lives even earlier in the transcript. Repeat
-    # until no orphan tool results remain.
-    while True:
-        tail_entries = entries[cut:]
-
-        tail_call_ids = {
-            entry.call_id for entry in tail_entries if isinstance(entry, ToolCallEntry)
-        }
-
-        orphan_call_ids = {
-            entry.call_id
-            for entry in tail_entries
-            if (
-                isinstance(entry, ToolResultEntry)
-                and entry.call_id not in tail_call_ids
-                and entry.call_id not in head_call_ids
-            )
-        }
-
-        if not orphan_call_ids:
-            break
-
-        new_cut = cut
-
-        # Walk left looking for the missing ToolCallEntry instances.
-        for i in range(cut - 1, head - 1, -1):
-            entry = entries[i]
-
-            if isinstance(entry, ToolCallEntry) and entry.call_id in orphan_call_ids:
-                new_cut = i
-                orphan_call_ids.discard(entry.call_id)
-
-                if not orphan_call_ids:
-                    break
-
-        if new_cut == cut:
-            # Remaining orphan results reference ToolCallEntry instances
-            # that cannot be found anywhere reachable. Drop those results
-            # to keep the transcript valid for provider replay.
-            tail_entries = [
-                entry
-                for entry in tail_entries
-                if not (
-                    isinstance(entry, ToolResultEntry)
-                    and entry.call_id in orphan_call_ids
-                )
-            ]
-            return head_entries + tail_entries
-
-        cut = new_cut
-
-    # If expansion consumed the gap between head and tail, returning the
-    # full transcript is simpler than trying to merge overlapping slices.
-    if cut <= head:
-        return list(entries)
-
-    return head_entries + list(entries[cut:])
-
-
 def drop_dangling_tool_calls(
     entries: list[TranscriptEntry],
 ) -> list[TranscriptEntry]:
@@ -782,13 +646,31 @@ def drop_dangling_tool_calls(
     without ``tool_result``). Removing the unmatched calls yields a transcript
     safe to persist and replay; matched pairs and every other entry are kept, so
     no orphan :class:`ToolResultEntry` is ever created.
+
+    Pairing is :func:`unanswered_tool_calls`'s, so a later, unanswered call
+    that reuses an answered call's id is still dropped.
     """
-    resolved = {e.call_id for e in entries if isinstance(e, ToolResultEntry)}
-    return [
-        e
-        for e in entries
-        if not (isinstance(e, ToolCallEntry) and e.call_id not in resolved)
-    ]
+    dangling = {id(call) for call in unanswered_tool_calls(entries)}
+    return [e for e in entries if id(e) not in dangling]
+
+
+def unanswered_tool_calls(entries: list[TranscriptEntry]) -> list[ToolCallEntry]:
+    """The :class:`ToolCallEntry`\\ s in ``entries`` with no result, in order.
+
+    The one place that says which call a result answers. Calls that reuse an
+    id (some providers do) pair by occurrence: each result settles one
+    earlier call with its id.
+    """
+    results = Counter(e.call_id for e in entries if isinstance(e, ToolResultEntry))
+    unanswered: list[ToolCallEntry] = []
+    for e in entries:
+        if not isinstance(e, ToolCallEntry):
+            continue
+        if results[e.call_id]:
+            results[e.call_id] -= 1
+        else:
+            unanswered.append(e)
+    return unanswered
 
 
 __all__ = [
@@ -805,7 +687,6 @@ __all__ = [
     "ToolResultEntry",
     "TranscriptEntry",
     "UsageDelta",
-    "assistant_to_entries",
     "messages_to_entries",
     "entries_to_messages",
     "entry_from_dict",
@@ -813,7 +694,7 @@ __all__ = [
     "has_images",
     "input_to_entries",
     "leading_system_count",
-    "safe_window",
+    "unanswered_tool_calls",
     "split_system",
     "to_json_safe",
     "drop_dangling_tool_calls",

@@ -27,7 +27,23 @@ SLACK_INTEGRATION = "slack"
 SLACK_SPAN_PREFIX = "slack."
 READ_REAL_WRITE_FAKE = "read-real-write-fake"
 RECORDED = "recorded"
-SLACK_MODES = (READ_REAL_WRITE_FAKE, RECORDED)
+READ_WHOLE_OBJECT = "test-read-whole-object"
+SLACK_MODES = (READ_REAL_WRITE_FAKE, RECORDED, READ_WHOLE_OBJECT)
+FROM_TRACE_MODES = (RECORDED, READ_WHOLE_OBJECT)
+THREAD = "Thread"
+CHANNEL = "Channel"
+WHOLE_METHOD_PREFIX = "whole."
+WHOLE_PAGE_LIMIT = 200
+MAX_WHOLE_MESSAGES = 1000
+CHANNEL_WINDOW_SECONDS = 7 * 24 * 60 * 60
+NOT_FOUND_ERRORS = {
+    "conversations.replies": "thread_not_found",
+    "users.info": "user_not_found",
+    "users.profile.get": "user_not_found",
+    "files.info": "file_not_found",
+    "reactions.get": "message_not_found",
+    "chat.getPermalink": "message_not_found",
+}
 MODELED_READS = ("conversations.history", "conversations.replies")
 UNMATCHED_PARAMS = frozenset({"latest", "inclusive", "token"})
 IDENTITY_PARAMS = (
@@ -312,14 +328,140 @@ def _written_ts(output: dict[str, Any]) -> str | None:
     return _text(output.get("ts")) or _text(message.get("ts"))
 
 
+def _params_of(recorded_input: Any) -> dict[str, Any]:
+    if isinstance(recorded_input, dict):
+        return recorded_input
+    if isinstance(recorded_input, list) and recorded_input:
+        last = recorded_input[-1]
+        return last if isinstance(last, dict) else {}
+    return {}
+
+
 def _recorded_calls(ctx: SandboxStartCtx) -> list[tuple[str, dict[str, Any], Any]]:
     found = []
     for span in ctx.recorded_spans(prefix=SLACK_SPAN_PREFIX):
         method = _slack_method(span)
         if method is not None:
-            params = span.input if isinstance(span.input, dict) else {}
-            found.append((method, params, span.output))
+            found.append((method, _params_of(span.input), span.output))
     return found
+
+
+def thread_id(channel: str, ts: str) -> str:
+    return f"{channel}/{ts}"
+
+
+def touched_objects(
+    method: str, params: dict[str, Any], response: Any
+) -> list[tuple[str, str]]:
+    channel = _text(params.get("channel")) or _text(params.get("channel_id"))
+    if channel is None or not isinstance(response, dict):
+        return []
+    if response.get("ok") is not True:
+        return []
+    if method == "conversations.replies":
+        root = _text(params.get("ts"))
+        return [(THREAD, thread_id(channel, root))] if root else []
+    if method == "conversations.history":
+        threads = [
+            (THREAD, thread_id(channel, ts))
+            for message in _records(response.get("messages"))
+            for ts in [_text(message.get("ts"))]
+            if ts is not None and (message.get("reply_count") or 0) > 0
+        ]
+        return [(CHANNEL, channel), *threads]
+    root = _text(params.get("thread_ts"))
+    if method in ("chat.postMessage", "chat.postEphemeral") and root:
+        return [(THREAD, thread_id(channel, root))]
+    return []
+
+
+def _every_message(
+    read: Callable[[str, dict[str, Any]], dict[str, Any]],
+    method: str,
+    params: dict[str, Any],
+) -> dict[str, Any]:
+    messages: list[dict[str, Any]] = []
+    cursor: str | None = None
+    while True:
+        asked = {**params, "limit": WHOLE_PAGE_LIMIT}
+        if cursor:
+            asked["cursor"] = cursor
+        page = read(method, asked)
+        if page.get("ok") is not True:
+            return {"ok": False, "error": _text(page.get("error")) or "unknown"}
+        messages.extend(_records(page.get("messages")))
+        cursor = _text((page.get("response_metadata") or {}).get("next_cursor"))
+        if not cursor or len(messages) >= MAX_WHOLE_MESSAGES:
+            return {"ok": True, "messages": messages[:MAX_WHOLE_MESSAGES]}
+
+
+def read_whole(
+    kind: str,
+    object_id: str,
+    read: Callable[[str, dict[str, Any]], dict[str, Any]],
+    now: float,
+) -> dict[str, Any]:
+    if kind == THREAD:
+        channel, _, root = object_id.partition("/")
+        found = _every_message(
+            read, "conversations.replies", {"channel": channel, "ts": root}
+        )
+        return {**_with_authors(found, read), "channel": channel, "root": root}
+    oldest = _slack_ts(round((now - CHANNEL_WINDOW_SECONDS) * MICROS_PER_SECOND))
+    latest = _slack_ts(round(now * MICROS_PER_SECOND))
+    found = _every_message(
+        read,
+        "conversations.history",
+        {"channel": object_id, "oldest": oldest, "latest": latest, "inclusive": True},
+    )
+    return {
+        **_with_authors(found, read),
+        "channel": object_id,
+        "oldest": oldest,
+        "latest": latest,
+    }
+
+
+def _authors_of(messages: list[dict[str, Any]]) -> list[str]:
+    found: list[str] = []
+    for message in messages:
+        for user in [message.get("user"), *(message.get("reply_users") or [])]:
+            user_id = _text(user)
+            if user_id and user_id not in found:
+                found.append(user_id)
+    return found
+
+
+def _with_authors(
+    found: dict[str, Any], read: Callable[[str, dict[str, Any]], dict[str, Any]]
+) -> dict[str, Any]:
+    if found.get("ok") is not True:
+        return found
+    users: dict[str, Any] = {}
+    for user_id in _authors_of(_records(found.get("messages"))):
+        answer = read("users.info", {"user": user_id})
+        if answer.get("ok") is True and isinstance(answer.get("user"), dict):
+            users[user_id] = answer["user"]
+    return {**found, "users": users}
+
+
+def _whole_reads(
+    calls: list[tuple[str, dict[str, Any], Any]],
+) -> list[dict[str, Any]]:
+    wholes = []
+    for method, params, output in calls:
+        if not method.startswith(WHOLE_METHOD_PREFIX):
+            continue
+        if not isinstance(output, dict) or output.get("ok") is not True:
+            continue
+        wholes.append(
+            {
+                "kind": method[len(WHOLE_METHOD_PREFIX) :],
+                "id": _text(params.get("id")),
+                "response": output,
+            }
+        )
+    return [whole for whole in wholes if whole["id"]]
 
 
 def _modeled_channels(
@@ -357,7 +499,22 @@ def recorded_start_state(ctx: SandboxStartCtx) -> dict[str, Any]:
     replay that reads a channel or thread in a new way is still answered.
     Every other read is answered with the recorded reply to the same call.
     """
-    calls = _recorded_calls(ctx)
+    return _trace_start_state(ctx, RECORDED)
+
+
+def whole_object_start_state(ctx: SandboxStartCtx) -> dict[str, Any]:
+    """The Slack sandbox's ``start`` in ``"test-read-whole-object"`` mode.
+
+    The workspace ``recorded_start_state`` builds, plus each thread and
+    channel window the original run read whole.
+    """
+    return _trace_start_state(ctx, READ_WHOLE_OBJECT)
+
+
+def _trace_start_state(ctx: SandboxStartCtx, mode: str) -> dict[str, Any]:
+    every = _recorded_calls(ctx)
+    wholes = _whole_reads(every)
+    calls = [call for call in every if not call[0].startswith(WHOLE_METHOD_PREFIX)]
     written = {
         ts
         for method, _params, output in calls
@@ -370,7 +527,34 @@ def recorded_start_state(ctx: SandboxStartCtx) -> dict[str, Any]:
         for method, params, output in calls
         if _is_read(method) and isinstance(output, dict)
     ]
-    channels = _modeled_channels(reads, written)
+    whole_reads = [
+        {
+            "method": "conversations.history"
+            if whole["kind"] == CHANNEL
+            else "conversations.replies",
+            "params": {"channel": whole["response"].get("channel")},
+            "response": whole["response"],
+        }
+        for whole in wholes
+    ]
+    channels = _modeled_channels([*reads, *whole_reads], written)
+    known = {
+        _text(read["params"].get("user"))
+        for read in reads
+        if read["method"] == "users.info"
+    }
+    for whole in wholes:
+        for user_id, user in (whole["response"].get("users") or {}).items():
+            if user_id in known or not isinstance(user, dict):
+                continue
+            known.add(user_id)
+            reads.append(
+                {
+                    "method": "users.info",
+                    "params": {"user": user_id},
+                    "response": {"ok": True, "user": user},
+                }
+            )
     poster = next(
         (
             output["message"]
@@ -401,11 +585,25 @@ def recorded_start_state(ctx: SandboxStartCtx) -> dict[str, Any]:
         else _latest_seen(channels)
     )
     return {
-        **_empty_state(RECORDED),
+        **_empty_state(mode),
         "cutoff": cutoff,
         "recordedReads": reads,
         "recordedChannels": channels,
         "readsFromTrace": [],
+        **(
+            {
+                "wholeObjects": {
+                    kind: {
+                        whole["id"]: {"source": "trace"}
+                        for whole in wholes
+                        if whole["kind"] == kind
+                    }
+                    for kind in (THREAD, CHANNEL)
+                }
+            }
+            if mode == READ_WHOLE_OBJECT
+            else {}
+        ),
     }
 
 
@@ -426,7 +624,9 @@ def load_slack_state(mode: str) -> Callable[[SandboxStartCtx, Any], dict[str, An
     def load(ctx: SandboxStartCtx, value: Any) -> dict[str, Any]:
         given = value if isinstance(value, dict) else {}
         stored = given.get("mode") or RECORDED
-        if stored != mode:
+        if stored != mode and not (
+            stored in FROM_TRACE_MODES and mode in FROM_TRACE_MODES
+        ):
             raise SlackModeError(
                 f'The sandbox store holds a Slack workspace from mode="{stored}", '
                 f'and this replay runs the Slack sandbox in mode="{mode}". Replay '
@@ -443,13 +643,27 @@ def load_slack_state(mode: str) -> Callable[[SandboxStartCtx, Any], dict[str, An
             else _latest_seen(channels)
         )
         base = _empty_state(mode)
-        loaded = {**base, **given, "cutoff": cutoff, "recordedChannels": channels}
-        if mode == RECORDED:
+        loaded = {
+            **base,
+            **given,
+            "mode": mode,
+            "cutoff": cutoff,
+            "recordedChannels": channels,
+        }
+        if mode in FROM_TRACE_MODES:
             loaded["recordedReads"] = _recorded_reads_in(given.get("recordedReads"))
             loaded["readsFromTrace"] = _records(given.get("readsFromTrace"))
         return loaded
 
     return load
+
+
+def not_found_error(method: str) -> str:
+    if method in NOT_FOUND_ERRORS:
+        return NOT_FOUND_ERRORS[method]
+    if method.startswith("conversations."):
+        return "channel_not_found"
+    return "not_found"
 
 
 def _read_key(params: dict[str, Any]) -> str:
@@ -653,6 +867,8 @@ class SlackCall:
         self.state["readsFromTrace"].append({**read, "found": body is not None})
         if body is not None:
             return copy.deepcopy(body)
+        if self.state.get("mode") == READ_WHOLE_OBJECT:
+            return {"ok": False, "error": not_found_error(method)}
         missing = SlackNotRecordedError(
             f"The Slack sandbox runs in {RECORDED} mode and the original trace "
             f"recorded no {method} read it can answer this call with "
@@ -664,7 +880,7 @@ class SlackCall:
         raise missing
 
     def _live(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
-        if self.state.get("mode") == RECORDED:
+        if self.state.get("mode") in FROM_TRACE_MODES:
             return self._from_trace(method, params)
         token = self._token()
         base = self.api_url_option or self.access.api_url or DEFAULT_API_URL
@@ -738,7 +954,7 @@ class SlackCall:
             return self.state["identity"]
         body = (
             recorded_answer(self.state, "auth.test", {}) or {}
-            if self.state.get("mode") == RECORDED
+            if self.state.get("mode") in FROM_TRACE_MODES
             else self._live("auth.test", {})
         )
         identity = {"user_id": _text(body.get("user_id")) or "USANDBOX"}
@@ -1212,7 +1428,10 @@ def build_slack_sandbox(
             f"{', '.join(repr(m) for m in SLACK_MODES)}."
         )
     load = load_slack_state(mode)
-    chosen = start or (recorded_start_state if mode == RECORDED else start_state)
+    chosen = start or {
+        RECORDED: recorded_start_state,
+        READ_WHOLE_OBJECT: whole_object_start_state,
+    }.get(mode, start_state)
     return Sandbox(
         name=SLACK_SANDBOX_NAME,
         match=is_slack_call,

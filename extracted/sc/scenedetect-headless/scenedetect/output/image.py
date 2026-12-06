@@ -83,6 +83,7 @@ def _generate_timecode_list(
     frame_rate = scene_list[0][0].frame_rate
     assert frame_rate is not None
     margin_secs = FrameTimecode(timecode=frame_margin, fps=frame_rate).seconds
+    frame_secs = float(1 / frame_rate)
     result = []
     for (start, end), num_images in zip(scene_list, num_images_per_scene, strict=True):
         duration_secs = (end - start).seconds
@@ -90,6 +91,9 @@ def _generate_timecode_list(
             result.append([start] * num_images)
             continue
         segment_secs = duration_secs / num_images
+        # `end` is exclusive, so the last frame of the scene is one frame before it. Scenes can be
+        # shorter than one frame (e.g. VFR), so never go before the start of the scene.
+        last_frame_secs = max(end.seconds - frame_secs, start.seconds)
         timecodes = []
         for j in range(num_images):
             seg_start = start.seconds + j * segment_secs
@@ -99,10 +103,10 @@ def _generate_timecode_list(
             elif j == 0:
                 t = min(seg_start + margin_secs, seg_end)
             elif j == num_images - 1:
-                t = max(seg_end - margin_secs, seg_start)
+                t = max(last_frame_secs - margin_secs, seg_start)
             else:
                 t = (seg_start + seg_end) / 2.0
-            timecodes.append(FrameTimecode(t, fps=frame_rate))
+            timecodes.append(FrameTimecode(min(t, last_frame_secs), fps=frame_rate))
         result.append(timecodes)
     return result
 
@@ -582,32 +586,7 @@ def save_images(
                     image_extension,
                 )
                 image_filenames[i].append(file_path)
-                # TODO: Combine this resize with the ones below.
-                if aspect_ratio is not None:
-                    frame_im = cv2.resize(
-                        frame_im, (0, 0), fx=aspect_ratio, fy=1.0, interpolation=interpolation.value
-                    )
-                frame_height = frame_im.shape[0]
-                frame_width = frame_im.shape[1]
-
-                # Figure out what kind of resizing needs to be done
-                if height or width:
-                    if height and not width:
-                        factor = height / float(frame_height)
-                        width = int(factor * frame_width)
-                    elif width and not height:
-                        factor = width / float(frame_width)
-                        height = int(factor * frame_height)
-                    assert height is not None
-                    assert width is not None
-                    assert height > 0 and width > 0
-                    frame_im = cv2.resize(
-                        frame_im, (width, height), interpolation=interpolation.value
-                    )
-                elif scale:
-                    frame_im = cv2.resize(
-                        frame_im, (0, 0), fx=scale, fy=scale, interpolation=interpolation.value
-                    )
+                frame_im = _scale_image(frame_im, aspect_ratio, height, width, scale, interpolation)
                 path = Path(get_and_create_path(file_path, output_dir))
                 (is_ok, encoded) = cv2.imencode(f".{image_extension}", frame_im, imwrite_param)
                 if is_ok:

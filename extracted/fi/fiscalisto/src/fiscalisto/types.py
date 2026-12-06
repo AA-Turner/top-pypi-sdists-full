@@ -4324,9 +4324,9 @@ class InvoiceCustomer(TypedDict):
     legal_name: str | None
     """Nombre o razón social tal como está en la constancia de situación fiscal, sin el régimen de capital (sin «S.A. de C.V.»)."""
     tax_system: NotRequired[str]
-    """Régimen fiscal (RegimenFiscal), clave de c_RegimenFiscal: 601, 612, 626…"""
+    """Régimen fiscal (RegimenFiscal), clave de c_RegimenFiscal: 601, 612, 626… Obligatorio salvo con XEXX010101000, que lleva 616 si lo omite."""
     zip: NotRequired[str]
-    """Código postal del domicilio fiscal del cliente (DomicilioFiscalReceptor), 5 dígitos."""
+    """Código postal del domicilio fiscal del cliente (DomicilioFiscalReceptor), 5 dígitos. Obligatorio salvo con XEXX010101000, que lleva el del lugar de expedición si lo omite."""
     foreign: NotRequired[dict[str, Any]]
     """Si es extranjero: su país de residencia (ResidenciaFiscal, c_Pais) y su número de registro tributario (NumRegIdTrib), con el RFC genérico XEXX010101000."""
 
@@ -5355,7 +5355,7 @@ class ExternalPayrollReceiptPreviewCustomer(TypedDict):
     legal_name: str
     """Nombre o razón social tal como está en la constancia de situación fiscal, sin el régimen de capital (sin «S.A. de C.V.»)."""
     zip: str
-    """Código postal del domicilio fiscal del cliente (DomicilioFiscalReceptor), 5 dígitos."""
+    """Código postal del domicilio fiscal del cliente (DomicilioFiscalReceptor), 5 dígitos. Obligatorio salvo con XEXX010101000, que lleva el del lugar de expedición si lo omite."""
 
 
 class ExternalPayrollReceiptPreviewWarningsItem(TypedDict):
@@ -5398,9 +5398,9 @@ class InvoicePreviewCustomer(TypedDict):
     legal_name: str | None
     """Nombre o razón social tal como está en la constancia de situación fiscal, sin el régimen de capital (sin «S.A. de C.V.»)."""
     tax_system: NotRequired[str]
-    """Régimen fiscal (RegimenFiscal), clave de c_RegimenFiscal: 601, 612, 626…"""
+    """Régimen fiscal (RegimenFiscal), clave de c_RegimenFiscal: 601, 612, 626… Obligatorio salvo con XEXX010101000, que lleva 616 si lo omite."""
     zip: NotRequired[str]
-    """Código postal del domicilio fiscal del cliente (DomicilioFiscalReceptor), 5 dígitos."""
+    """Código postal del domicilio fiscal del cliente (DomicilioFiscalReceptor), 5 dígitos. Obligatorio salvo con XEXX010101000, que lleva el del lugar de expedición si lo omite."""
     foreign: NotRequired[dict[str, Any]]
     """Si es extranjero: su país de residencia (ResidenciaFiscal, c_Pais) y su número de registro tributario (NumRegIdTrib), con el RFC genérico XEXX010101000."""
 
@@ -12017,6 +12017,10 @@ class Ticket(TypedDict):
     """La página del portal con el código (c) y el total (t) del ticket: el portal lo encuentra solo y el comprador solo da sus datos. Quien tenga la liga puede facturar el ticket: désela solo al comprador (como el ticket impreso). Puede incrustarla con fiscalisto.js. null si ya no está pendiente."""
     total: float
     """Lo que se cobró, impuestos incluidos y sin propina."""
+    currency: str
+    """Moneda de la venta (c_Moneda, ISO 4217): MXN por omisión, o USD, EUR…"""
+    exchange_rate: float | None
+    """Tipo de cambio registrado para monedas distintas a MXN, o null (en pesos, o cuando se toma el FIX del DOF al timbrar)."""
     tip: float
     """La propina (no va en la factura)."""
     payment_form: str
@@ -20876,8 +20880,8 @@ class InvoiceCreateCustomerForeign(TypedDict):
     """Si es extranjero: su país de residencia (ResidenciaFiscal, c_Pais) y su número de registro tributario (NumRegIdTrib), con el RFC genérico XEXX010101000."""
     country: str
     """País de residencia fiscal, clave de 3 letras de c_Pais (USA, CAN…)."""
-    tax_id: str
-    """Número de registro de identidad fiscal en su país (NumRegIdTrib)."""
+    tax_id: NotRequired[str]
+    """Número de registro de identidad fiscal en su país (NumRegIdTrib). En facturas sin Comercio Exterior puede omitirse."""
 
 
 class InvoiceCreateCustomer(TypedDict):
@@ -20885,10 +20889,10 @@ class InvoiceCreateCustomer(TypedDict):
     """RFC (Rfc), 12 caracteres una persona moral y 13 una física."""
     legal_name: str
     """Nombre o razón social tal como está en la constancia de situación fiscal, sin el régimen de capital (sin «S.A. de C.V.»)."""
-    tax_system: str
-    """Régimen fiscal (RegimenFiscal), clave de c_RegimenFiscal: 601, 612, 626…"""
-    zip: str
-    """Código postal del domicilio fiscal del cliente (DomicilioFiscalReceptor), 5 dígitos."""
+    tax_system: NotRequired[str]
+    """Régimen fiscal (RegimenFiscal), clave de c_RegimenFiscal: 601, 612, 626… Obligatorio salvo con XEXX010101000, que lleva 616 si lo omite."""
+    zip: NotRequired[str]
+    """Código postal del domicilio fiscal del cliente (DomicilioFiscalReceptor), 5 dígitos. Obligatorio salvo con XEXX010101000, que lleva el del lugar de expedición si lo omite."""
     email: NotRequired[str | None]
     """Correo a donde se envía (varios separados por comas). Solo se usa si se pide enviarlo."""
     foreign: NotRequired[InvoiceCreateCustomerForeign]
@@ -22555,6 +22559,7 @@ ListInvoicesParams = TypedDict(
         "status": "NotRequired[Literal[\"valid\", \"pending\", \"canceled\", \"rejected\", \"processing\", \"draft\"]]",
         "type": "NotRequired[Literal[\"I\", \"E\", \"P\", \"T\", \"N\"]]",
         "customer": "NotRequired[str]",
+        "payment_method": "NotRequired[Literal[\"PUE\", \"PPD\"]]",
         "payment_status": "NotRequired[Literal[\"unpaid\", \"partial\", \"open\", \"paid\"]]",
         "date[gte]": "NotRequired[str]",
         "date[gt]": "NotRequired[str]",
@@ -22601,8 +22606,8 @@ class UpdateInvoiceParamsCustomerForeign(TypedDict):
     """Si es extranjero: su país de residencia (ResidenciaFiscal, c_Pais) y su número de registro tributario (NumRegIdTrib), con el RFC genérico XEXX010101000."""
     country: str
     """País de residencia fiscal, clave de 3 letras de c_Pais (USA, CAN…)."""
-    tax_id: str
-    """Número de registro de identidad fiscal en su país (NumRegIdTrib)."""
+    tax_id: NotRequired[str]
+    """Número de registro de identidad fiscal en su país (NumRegIdTrib). En facturas sin Comercio Exterior puede omitirse."""
 
 
 class UpdateInvoiceParamsCustomer(TypedDict):
@@ -22610,10 +22615,10 @@ class UpdateInvoiceParamsCustomer(TypedDict):
     """RFC (Rfc), 12 caracteres una persona moral y 13 una física."""
     legal_name: str
     """Nombre o razón social tal como está en la constancia de situación fiscal, sin el régimen de capital (sin «S.A. de C.V.»)."""
-    tax_system: str
-    """Régimen fiscal (RegimenFiscal), clave de c_RegimenFiscal: 601, 612, 626…"""
-    zip: str
-    """Código postal del domicilio fiscal del cliente (DomicilioFiscalReceptor), 5 dígitos."""
+    tax_system: NotRequired[str]
+    """Régimen fiscal (RegimenFiscal), clave de c_RegimenFiscal: 601, 612, 626… Obligatorio salvo con XEXX010101000, que lleva 616 si lo omite."""
+    zip: NotRequired[str]
+    """Código postal del domicilio fiscal del cliente (DomicilioFiscalReceptor), 5 dígitos. Obligatorio salvo con XEXX010101000, que lleva el del lugar de expedición si lo omite."""
     email: NotRequired[str | None]
     """Correo a donde se envía (varios separados por comas). Solo se usa si se pide enviarlo."""
     foreign: NotRequired[UpdateInvoiceParamsCustomerForeign]
@@ -24353,8 +24358,8 @@ class CreateAdvanceParamsCustomerForeign(TypedDict):
     """Si es extranjero: su país de residencia (ResidenciaFiscal, c_Pais) y su número de registro tributario (NumRegIdTrib), con el RFC genérico XEXX010101000."""
     country: str
     """País de residencia fiscal, clave de 3 letras de c_Pais (USA, CAN…)."""
-    tax_id: str
-    """Número de registro de identidad fiscal en su país (NumRegIdTrib)."""
+    tax_id: NotRequired[str]
+    """Número de registro de identidad fiscal en su país (NumRegIdTrib). En facturas sin Comercio Exterior puede omitirse."""
 
 
 class CreateAdvanceParamsCustomer(TypedDict):
@@ -24362,10 +24367,10 @@ class CreateAdvanceParamsCustomer(TypedDict):
     """RFC (Rfc), 12 caracteres una persona moral y 13 una física."""
     legal_name: str
     """Nombre o razón social tal como está en la constancia de situación fiscal, sin el régimen de capital (sin «S.A. de C.V.»)."""
-    tax_system: str
-    """Régimen fiscal (RegimenFiscal), clave de c_RegimenFiscal: 601, 612, 626…"""
-    zip: str
-    """Código postal del domicilio fiscal del cliente (DomicilioFiscalReceptor), 5 dígitos."""
+    tax_system: NotRequired[str]
+    """Régimen fiscal (RegimenFiscal), clave de c_RegimenFiscal: 601, 612, 626… Obligatorio salvo con XEXX010101000, que lleva 616 si lo omite."""
+    zip: NotRequired[str]
+    """Código postal del domicilio fiscal del cliente (DomicilioFiscalReceptor), 5 dígitos. Obligatorio salvo con XEXX010101000, que lleva el del lugar de expedición si lo omite."""
     email: NotRequired[str | None]
     """Correo a donde se envía (varios separados por comas). Solo se usa si se pide enviarlo."""
     foreign: NotRequired[CreateAdvanceParamsCustomerForeign]
@@ -31250,6 +31255,10 @@ class CreateTicketParams(TypedDict):
     """El folio de la venta en su sistema, único por emisor: letras, números, - _ / y punto. Registrar el mismo folio con el mismo total responde el ticket que ya existe."""
     total: NotRequired[float]
     """Lo que se cobró, impuestos incluidos y sin propina. Con `lines` puede omitirlo (es su suma); si lo manda, debe ser igual."""
+    currency: NotRequired[str]
+    """Moneda de la venta (c_Moneda, ISO 4217, p. ej. MXN o USD). Por omisión MXN."""
+    exchange_rate: NotRequired[float | None]
+    """Tipo de cambio en pesos (hasta 6 decimales) cuando `currency` no es MXN. Si se omite, Fiscalisto toma el FIX del DOF al timbrar."""
     tip: NotRequired[float]
     """Propina: no va en la factura. El cliente puede escribir el total con ella o sin ella."""
     payment_form: str
@@ -31306,11 +31315,11 @@ ListTicketsParams = TypedDict(
 
 
 class InvoiceTicketParamsForeign(TypedDict):
-    """Con XEXX010101000: de dónde es y su tax ID."""
+    """Con XEXX010101000: de dónde es y, opcionalmente, su tax ID."""
     country: str
     """País de residencia fiscal (c_Pais, ej. USA)."""
-    tax_id: str
-    """Su número de registro tributario allá."""
+    tax_id: NotRequired[str]
+    """Su número de registro tributario allá (opcional sin Comercio Exterior)."""
 
 
 class InvoiceTicketParams(TypedDict):
@@ -31318,16 +31327,16 @@ class InvoiceTicketParams(TypedDict):
     """RFC del cliente (XEXX010101000 para uno del extranjero)."""
     legal_name: str
     """Su nombre o razón social, como en su constancia de situación fiscal."""
-    tax_system: str
-    """Su régimen fiscal (c_RegimenFiscal, ej. 612)."""
-    zip: str
-    """Su código postal fiscal. Vacío para uno del extranjero (lleva el del emisor)."""
+    tax_system: NotRequired[str]
+    """Su régimen fiscal (c_RegimenFiscal, ej. 612). Con XEXX010101000 puede omitirse (616)."""
+    zip: NotRequired[str]
+    """Su código postal fiscal. Vacío u omitido para uno del extranjero (lleva el del emisor)."""
     email: NotRequired[str]
     """Uno o más correos, separados por coma (hasta 5), a los que se manda la factura. En pruebas solo a las personas de su cuenta."""
     foreign: NotRequired[InvoiceTicketParamsForeign]
-    """Con XEXX010101000: de dónde es y su tax ID."""
-    cfdi_use: str
-    """Uso del CFDI (c_UsoCFDI, ej. G03)."""
+    """Con XEXX010101000: de dónde es y, opcionalmente, su tax ID."""
+    cfdi_use: NotRequired[str]
+    """Uso del CFDI (c_UsoCFDI, ej. G03). Con XEXX010101000 puede omitirse (S01)."""
 
 
 class UpdateSelfInvoicingParamsPortalStyleColors(TypedDict):
@@ -33327,8 +33336,8 @@ class CreateQuoteParamsCustomer1Foreign(TypedDict):
     """Si es extranjero: su país de residencia (ResidenciaFiscal, c_Pais) y su número de registro tributario (NumRegIdTrib), con el RFC genérico XEXX010101000."""
     country: str
     """País de residencia fiscal, clave de 3 letras de c_Pais (USA, CAN…)."""
-    tax_id: str
-    """Número de registro de identidad fiscal en su país (NumRegIdTrib)."""
+    tax_id: NotRequired[str]
+    """Número de registro de identidad fiscal en su país (NumRegIdTrib). En facturas sin Comercio Exterior puede omitirse."""
 
 
 class CreateQuoteParamsCustomer1(TypedDict):
@@ -33336,10 +33345,10 @@ class CreateQuoteParamsCustomer1(TypedDict):
     """RFC (Rfc), 12 caracteres una persona moral y 13 una física."""
     legal_name: str
     """Nombre o razón social tal como está en la constancia de situación fiscal, sin el régimen de capital (sin «S.A. de C.V.»)."""
-    tax_system: str
-    """Régimen fiscal (RegimenFiscal), clave de c_RegimenFiscal: 601, 612, 626…"""
-    zip: str
-    """Código postal del domicilio fiscal del cliente (DomicilioFiscalReceptor), 5 dígitos."""
+    tax_system: NotRequired[str]
+    """Régimen fiscal (RegimenFiscal), clave de c_RegimenFiscal: 601, 612, 626… Obligatorio salvo con XEXX010101000, que lleva 616 si lo omite."""
+    zip: NotRequired[str]
+    """Código postal del domicilio fiscal del cliente (DomicilioFiscalReceptor), 5 dígitos. Obligatorio salvo con XEXX010101000, que lleva el del lugar de expedición si lo omite."""
     email: NotRequired[str | None]
     """Correo a donde se envía (varios separados por comas). Solo se usa si se pide enviarlo."""
     foreign: NotRequired[CreateQuoteParamsCustomer1Foreign]
@@ -33528,8 +33537,8 @@ class UpdateQuoteParamsCustomer1Foreign(TypedDict):
     """Si es extranjero: su país de residencia (ResidenciaFiscal, c_Pais) y su número de registro tributario (NumRegIdTrib), con el RFC genérico XEXX010101000."""
     country: str
     """País de residencia fiscal, clave de 3 letras de c_Pais (USA, CAN…)."""
-    tax_id: str
-    """Número de registro de identidad fiscal en su país (NumRegIdTrib)."""
+    tax_id: NotRequired[str]
+    """Número de registro de identidad fiscal en su país (NumRegIdTrib). En facturas sin Comercio Exterior puede omitirse."""
 
 
 class UpdateQuoteParamsCustomer1(TypedDict):
@@ -33537,10 +33546,10 @@ class UpdateQuoteParamsCustomer1(TypedDict):
     """RFC (Rfc), 12 caracteres una persona moral y 13 una física."""
     legal_name: str
     """Nombre o razón social tal como está en la constancia de situación fiscal, sin el régimen de capital (sin «S.A. de C.V.»)."""
-    tax_system: str
-    """Régimen fiscal (RegimenFiscal), clave de c_RegimenFiscal: 601, 612, 626…"""
-    zip: str
-    """Código postal del domicilio fiscal del cliente (DomicilioFiscalReceptor), 5 dígitos."""
+    tax_system: NotRequired[str]
+    """Régimen fiscal (RegimenFiscal), clave de c_RegimenFiscal: 601, 612, 626… Obligatorio salvo con XEXX010101000, que lleva 616 si lo omite."""
+    zip: NotRequired[str]
+    """Código postal del domicilio fiscal del cliente (DomicilioFiscalReceptor), 5 dígitos. Obligatorio salvo con XEXX010101000, que lleva el del lugar de expedición si lo omite."""
     email: NotRequired[str | None]
     """Correo a donde se envía (varios separados por comas). Solo se usa si se pide enviarlo."""
     foreign: NotRequired[UpdateQuoteParamsCustomer1Foreign]
@@ -33731,8 +33740,8 @@ class CreateSalesOrderParamsCustomerForeign(TypedDict):
     """Si es extranjero: su país de residencia (ResidenciaFiscal, c_Pais) y su número de registro tributario (NumRegIdTrib), con el RFC genérico XEXX010101000."""
     country: str
     """País de residencia fiscal, clave de 3 letras de c_Pais (USA, CAN…)."""
-    tax_id: str
-    """Número de registro de identidad fiscal en su país (NumRegIdTrib)."""
+    tax_id: NotRequired[str]
+    """Número de registro de identidad fiscal en su país (NumRegIdTrib). En facturas sin Comercio Exterior puede omitirse."""
 
 
 class CreateSalesOrderParamsCustomer(TypedDict):
@@ -33740,10 +33749,10 @@ class CreateSalesOrderParamsCustomer(TypedDict):
     """RFC (Rfc), 12 caracteres una persona moral y 13 una física."""
     legal_name: str
     """Nombre o razón social tal como está en la constancia de situación fiscal, sin el régimen de capital (sin «S.A. de C.V.»)."""
-    tax_system: str
-    """Régimen fiscal (RegimenFiscal), clave de c_RegimenFiscal: 601, 612, 626…"""
-    zip: str
-    """Código postal del domicilio fiscal del cliente (DomicilioFiscalReceptor), 5 dígitos."""
+    tax_system: NotRequired[str]
+    """Régimen fiscal (RegimenFiscal), clave de c_RegimenFiscal: 601, 612, 626… Obligatorio salvo con XEXX010101000, que lleva 616 si lo omite."""
+    zip: NotRequired[str]
+    """Código postal del domicilio fiscal del cliente (DomicilioFiscalReceptor), 5 dígitos. Obligatorio salvo con XEXX010101000, que lleva el del lugar de expedición si lo omite."""
     email: NotRequired[str | None]
     """Correo a donde se envía (varios separados por comas). Solo se usa si se pide enviarlo."""
     foreign: NotRequired[CreateSalesOrderParamsCustomerForeign]
@@ -33940,8 +33949,8 @@ class UpdateSalesOrderParamsCustomerForeign(TypedDict):
     """Si es extranjero: su país de residencia (ResidenciaFiscal, c_Pais) y su número de registro tributario (NumRegIdTrib), con el RFC genérico XEXX010101000."""
     country: str
     """País de residencia fiscal, clave de 3 letras de c_Pais (USA, CAN…)."""
-    tax_id: str
-    """Número de registro de identidad fiscal en su país (NumRegIdTrib)."""
+    tax_id: NotRequired[str]
+    """Número de registro de identidad fiscal en su país (NumRegIdTrib). En facturas sin Comercio Exterior puede omitirse."""
 
 
 class UpdateSalesOrderParamsCustomer(TypedDict):
@@ -33949,10 +33958,10 @@ class UpdateSalesOrderParamsCustomer(TypedDict):
     """RFC (Rfc), 12 caracteres una persona moral y 13 una física."""
     legal_name: str
     """Nombre o razón social tal como está en la constancia de situación fiscal, sin el régimen de capital (sin «S.A. de C.V.»)."""
-    tax_system: str
-    """Régimen fiscal (RegimenFiscal), clave de c_RegimenFiscal: 601, 612, 626…"""
-    zip: str
-    """Código postal del domicilio fiscal del cliente (DomicilioFiscalReceptor), 5 dígitos."""
+    tax_system: NotRequired[str]
+    """Régimen fiscal (RegimenFiscal), clave de c_RegimenFiscal: 601, 612, 626… Obligatorio salvo con XEXX010101000, que lleva 616 si lo omite."""
+    zip: NotRequired[str]
+    """Código postal del domicilio fiscal del cliente (DomicilioFiscalReceptor), 5 dígitos. Obligatorio salvo con XEXX010101000, que lleva el del lugar de expedición si lo omite."""
     email: NotRequired[str | None]
     """Correo a donde se envía (varios separados por comas). Solo se usa si se pide enviarlo."""
     foreign: NotRequired[UpdateSalesOrderParamsCustomerForeign]

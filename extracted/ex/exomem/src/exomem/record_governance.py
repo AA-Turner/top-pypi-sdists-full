@@ -1546,7 +1546,7 @@ class _LinkProjector:
             except (UnicodeDecodeError, vault.PathGuardError, vault.FrontmatterError):
                 complete = False
                 break
-            # The published corpus gives a Knowledge Base `trash/` page no title or
+            # The published corpus gives a managed root `trash/` page no title or
             # stem but keeps its identity; the walk answers as the borrowed route does.
             # The census owns that rule, so the walk asks it rather than keep a copy.
             if not semantic_contract._is_reference_only_path(relative):
@@ -1863,16 +1863,8 @@ class _LinkProjector:
         return False
 
     def _names_file(self, key: str) -> bool:
-        """Whether the explicit link key `key` names a Markdown file, as the target check reads it.
-
-        A path-shaped link resolves without the index. This lets the resolver follow a path that a
-        moved page left to the live page whose lineage records it.
-        """
-        try:
-            vault.resolve_under_vault(self.root, f"{key}.md", must_exist=True, must_be_file=True)
-        except vault.VaultPathError:
-            return False
-        return True
+        """Whether the explicit link key `key` names a Markdown file, as the target check reads it."""
+        return vault.names_markdown_file(self.root, key)
 
     def _remember(self, target: str, allowed: bool) -> bool:
         if target in self.verdicts:
@@ -1899,12 +1891,16 @@ def _project_links(
 
 
 def require_records_profile(
-    manifest: collections.CollectionManifest,
+    manifest: collections.CollectionManifest, action: str, *, authoring: bool = False
 ) -> collections.CollectionManifest:
-    """Keep the Records product surface from claiming Planning collections."""
+    """Keep the Records product surface from claiming Planning collections.
+
+    `action` is the one attempted; `authoring` marks `manifest` as a draft that the action would create.
+    """
     if manifest.semantic_profile != "records":
         raise collections.CollectionError(
-            "RECORDS_PROFILE_REQUIRED", "Records actions require a records semantic profile"
+            "RECORDS_PROFILE_REQUIRED",
+            collections.profile_route_reason(manifest, "records", action, authoring=authoring),
         )
     return manifest
 
@@ -2036,7 +2032,7 @@ def query_collection_and_links(
     root = Path(vault_root)
     writer = selected_writer(root, collection)
     if writer is not None and writer._operation is None:
-        with writer.read_collection(collection, facade_profile=semantic_profile) as manifest:
+        with writer.read_collection(collection, facade_profile=semantic_profile, action="query") as manifest:
             return query_collection_and_links(
                 root, manifest, semantic_profile=semantic_profile,
                 late_link_projection=late_link_projection, **kwargs,

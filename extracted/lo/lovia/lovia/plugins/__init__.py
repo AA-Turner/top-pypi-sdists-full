@@ -11,6 +11,7 @@ Built-in plugins live in this package.
 from __future__ import annotations
 
 from .base import Plugin, PluginInstance, ViewInjector
+from .mcp import MCP, MCPServerStdio, MCPServerStreamableHTTP
 from .memory import (
     Doc,
     Embedder,
@@ -41,6 +42,7 @@ from .subagents import (
     DeliverFn,
     ForkSeed,
     RunChildFn,
+    SubagentMessage,
     SubagentReport,
     Subagents,
 )
@@ -57,6 +59,9 @@ __all__ = [
     "Plugin",
     "PluginInstance",
     "ViewInjector",
+    "MCP",
+    "MCPServerStdio",
+    "MCPServerStreamableHTTP",
     "Doc",
     "Embedder",
     "FileNotesStore",
@@ -82,6 +87,7 @@ __all__ = [
     "DeliverFn",
     "ForkSeed",
     "RunChildFn",
+    "SubagentMessage",
     "SubagentReport",
     "Subagents",
     "Todo",

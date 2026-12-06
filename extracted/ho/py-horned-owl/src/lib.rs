@@ -7,24 +7,30 @@ use std::sync::{Arc, Mutex};
 
 use curie::PrefixMapping;
 use horned_owl::error::HornedError;
-use horned_owl::io::{InputFormat, ParserConfiguration, RDFParserConfiguration, ResourceType};
+use horned_owl::io::{
+    InputFormat, ParserConfiguration as HornedParserConfiguration, RDFParserConfiguration,
+    ResourceType,
+};
 use horned_owl::model::*;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::wrap_pyfunction;
+use wrappers::{LiteralStr, Serializations};
 
 use pyhornedowlreasoner::PyReasoner;
+
+type ParserConfiguration = HornedParserConfiguration<ArcStr>;
 
 #[macro_use]
 mod doc;
 pub mod model;
-pub mod model_generated;
 pub mod ontology;
 pub mod prefix_mapping;
 pub mod profile;
 pub mod reasoning;
+pub mod signature;
 pub mod snippet;
 pub mod structural_reasoner;
+pub mod vocab;
 mod wrappers;
 
 pub use reasoning::create_reasoner;
@@ -50,13 +56,14 @@ fn parse_serialization(serialization: &str) -> PyResult<InputFormat> {
 
 fn to_input_format(
     (resource_type, format): (ResourceType, Option<oxrdfio::RdfFormat>),
-) -> InputFormat {
+) -> Option<InputFormat> {
     match resource_type {
-        ResourceType::OFN => InputFormat::OFN,
-        ResourceType::OWX => InputFormat::OWX,
-        ResourceType::OMN => InputFormat::OMN,
-        ResourceType::OBO => InputFormat::OBO,
-        ResourceType::RDF => InputFormat::Rdf(format),
+        ResourceType::OFN => Some(InputFormat::OFN),
+        ResourceType::OWX => Some(InputFormat::OWX),
+        ResourceType::OMN => Some(InputFormat::OMN),
+        ResourceType::OBO => Some(InputFormat::OBO),
+        ResourceType::RDF => Some(InputFormat::Rdf(format)),
+        ResourceType::OML => None,
     }
 }
 
@@ -66,12 +73,13 @@ fn sniff_input_format(path: &Path) -> Option<InputFormat> {
     let mut buf = [0u8; 512];
     let n = File::open(path).ok()?.read(&mut buf).ok()?;
 
-    horned_owl::io::detect_format(&buf[..n]).map(to_input_format)
+    horned_owl::io::detect_format(&buf[..n]).and_then(to_input_format)
 }
 
 fn parser_config(
     path: &Path,
     serialisation: Option<&str>,
+    build: Option<Build<ArcStr>>,
 ) -> PyResult<(InputFormat, ParserConfiguration)> {
     let input_format = serialisation
         .map(parse_serialization)
@@ -90,60 +98,67 @@ fn parser_config(
         ))
     })?;
 
-    Ok((input_format, default_parser_config(Some(input_format))))
+    Ok((
+        input_format,
+        default_parser_config(Some(input_format), build),
+    ))
 }
 
-fn default_parser_config(input_format: Option<InputFormat>) -> ParserConfiguration {
-    ParserConfiguration {
-        lax: true,
-        rdf: RDFParserConfiguration {
-            format: match input_format {
-                Some(InputFormat::Rdf(format)) => format,
-                _ => None,
-            },
-        },
-        input_format,
-        ..Default::default()
-    }
+fn default_parser_config(
+    input_format: Option<InputFormat>,
+    build: Option<Build<ArcStr>>,
+) -> ParserConfiguration {
+    let mut conf = ParserConfiguration::new(build.unwrap_or_else(|| Build::new_arc()));
+
+    conf.lax = true;
+    conf.input_format = input_format;
+
+    conf
 }
 
 fn open_ontology_owx<R: BufRead>(
     content: &mut R,
-    b: &Build<Arc<str>>,
     config: ParserConfiguration,
 ) -> Result<(PyIndexedOntology, PrefixMapping), HornedError> {
-    horned_owl::io::owx::reader::read_with_build(content, b, config)
+    horned_owl::io::owx::reader::read(content, config)
 }
 
 fn open_ontology_ofn<R: BufRead>(
     content: &mut R,
-    b: &Build<Arc<str>>,
+    config: ParserConfiguration,
 ) -> Result<(PyIndexedOntology, PrefixMapping), HornedError> {
-    horned_owl::io::ofn::reader::read_with_build(content, b)
+    horned_owl::io::ofn::reader::read(content, config)
 }
 
 fn open_ontology_omn<R: BufRead>(
     content: &mut R,
-    b: &Build<Arc<str>>,
+    config: ParserConfiguration,
 ) -> Result<(PyIndexedOntology, PrefixMapping), HornedError> {
-    horned_owl::io::omn::reader::read_with_build(content, b)
+    horned_owl::io::omn::reader::read(content, config)
 }
 
 fn open_ontology_obo<R: BufRead>(
     content: &mut R,
-    b: &Build<Arc<str>>,
+    config: ParserConfiguration,
 ) -> Result<(PyIndexedOntology, PrefixMapping), HornedError> {
-    horned_owl::io::obo::reader::read_with_build(content, b)
+    horned_owl::io::obo::reader::read(content, config)
 }
 
 fn open_ontology_rdf<R: BufRead>(
     content: &mut R,
-    b: &Build<ArcStr>,
-    index_strategy: IndexCreationStrategy,
     config: ParserConfiguration,
+    index_strategy: IndexCreationStrategy,
 ) -> Result<(PyIndexedOntology, PrefixMapping), HornedError> {
-    horned_owl::io::rdf::reader::read_with_build::<ArcStr, ArcAnnotatedComponent, R>(
-        content, b, config,
+    let rdf_config = RDFParserConfiguration {
+        format: config.input_format.and_then(|f| match f {
+            InputFormat::Rdf(format) => format,
+            _ => None,
+        }),
+        common: config,
+    };
+
+    horned_owl::io::rdf::reader::read::<ArcStr, ArcAnnotatedComponent, Build<ArcStr>, R>(
+        content, rdf_config,
     )
     .map(|(o, _)| {
         (
@@ -153,8 +168,6 @@ fn open_ontology_rdf<R: BufRead>(
     })
 }
 
-/// open_ontology_from_file(path: str, serialization: Optional[typing.Literal['owl', 'rdf','ofn', 'owx', 'omn', 'obo']]=None, index_strategy = IndexCreationStrategy.OnQuery) -> PyIndexedOntology
-///
 /// Opens an ontology from a file
 ///
 /// If the serialization is not specified it is guessed from the file extension. Defaults to OWL/XML.
@@ -164,23 +177,23 @@ fn open_ontology_rdf<R: BufRead>(
 fn open_ontology_from_file(
     py: Python<'_>,
     path: String,
-    serialization: Option<&str>,
+    serialization: Option<LiteralStr<Serializations>>,
     index_strategy: IndexCreationStrategy,
 ) -> PyResult<PyIndexedOntology> {
     let file = File::open(&path)?;
 
-    let (input_format, config) = parser_config(Path::new(&path), serialization)?;
+    let b = Build::new_arc();
+    let (input_format, config) =
+        parser_config(Path::new(&path), serialization.as_deref(), Some(b))?;
 
     let mut f = BufReader::new(file);
 
-    let b = Build::new_arc();
-
     let (mut pio, mapping) = match input_format {
-        InputFormat::OFN => open_ontology_ofn(&mut f, &b),
-        InputFormat::OMN => open_ontology_omn(&mut f, &b),
-        InputFormat::OBO => open_ontology_obo(&mut f, &b),
-        InputFormat::Rdf(_) => open_ontology_rdf(&mut f, &b, index_strategy, config),
-        InputFormat::OWX => open_ontology_owx(&mut f, &b, config),
+        InputFormat::OFN => open_ontology_ofn(&mut f, config),
+        InputFormat::OMN => open_ontology_omn(&mut f, config),
+        InputFormat::OBO => open_ontology_obo(&mut f, config),
+        InputFormat::Rdf(_) => open_ontology_rdf(&mut f, config, index_strategy),
+        InputFormat::OWX => open_ontology_owx(&mut f, config),
         InputFormat::Guess => {
             return Err(PyValueError::new_err(format!(
                 "Cannot determine serialization for file {}",
@@ -198,48 +211,40 @@ fn open_ontology_from_file(
     Ok(pio)
 }
 
-/// open_ontology_from_string(ontology: str, serialization: Optional[typing.Literal['owl', 'rdf','ofn', 'owx', 'omn', 'obo']]=None, index_strategy = IndexCreationStrategy.OnQuery) -> PyIndexedOntology
-///
 /// Opens an ontology from plain text.
 ///
-/// If no serialization is specified, all parsers are tried until one succeeds
+/// If no serialization is specified, it is detected from the content. Raises ValueError if it cannot be detected.
 #[pyfunction(
     signature = (ontology, serialization = None, index_strategy = IndexCreationStrategy::OnQuery)
 )]
 fn open_ontology_from_string(
     py: Python<'_>,
     ontology: String,
-    serialization: Option<&str>,
+    serialization: Option<LiteralStr<Serializations>>,
     index_strategy: IndexCreationStrategy,
 ) -> PyResult<PyIndexedOntology> {
     let input_format = serialization
+        .as_deref()
         .map(parse_serialization)
         .transpose()?
-        .or_else(|| horned_owl::io::detect_format(ontology.as_bytes()).map(to_input_format));
-
-    let config = default_parser_config(input_format);
-
-    let mut f = BufReader::new(ontology.as_bytes());
+        .or_else(|| horned_owl::io::detect_format(ontology.as_bytes()).and_then(to_input_format));
 
     let b = Build::new_arc();
 
+    let config = default_parser_config(input_format, Some(b));
+
+    let mut f = BufReader::new(ontology.as_bytes());
+
     let (mut pio, mapping) = match input_format {
-        Some(InputFormat::OFN) => open_ontology_ofn(&mut f, &b),
-        Some(InputFormat::OWX) => open_ontology_owx(&mut f, &b, config),
-        Some(InputFormat::Rdf(_)) => open_ontology_rdf(&mut f, &b, index_strategy, config),
-        Some(InputFormat::OMN) => open_ontology_omn(&mut f, &b),
-        Some(InputFormat::OBO) => open_ontology_obo(&mut f, &b),
+        Some(InputFormat::OFN) => open_ontology_ofn(&mut f, config),
+        Some(InputFormat::OWX) => open_ontology_owx(&mut f, config),
+        Some(InputFormat::Rdf(_)) => open_ontology_rdf(&mut f, config, index_strategy),
+        Some(InputFormat::OMN) => open_ontology_omn(&mut f, config),
+        Some(InputFormat::OBO) => open_ontology_obo(&mut f, config),
         None | Some(InputFormat::Guess) => {
-            open_ontology_owx(&mut BufReader::new(ontology.as_bytes()), &b, config.clone())
-                .or_else(|_| open_ontology_ofn(&mut BufReader::new(ontology.as_bytes()), &b))
-                .or_else(|_| {
-                    open_ontology_rdf(
-                        &mut BufReader::new(ontology.as_bytes()),
-                        &b,
-                        index_strategy,
-                        config,
-                    )
-                })
+            return Err(PyValueError::new_err(
+                "Cannot determine serialization for ontology string",
+            ));
         }
     }
     .map_err(to_py_err!("Failed to open ontology"))?;
@@ -252,21 +257,19 @@ fn open_ontology_from_string(
     Ok(pio)
 }
 
-/// open_ontology(ontology: str, serialization: Optional[typing.Literal['owl', 'rdf','ofn', 'owx', 'omn', 'obo']]=None, index_strategy = IndexCreationStrategy.OnQuery) -> PyIndexedOntology
-///
 /// Opens an ontology from a path or plain text.
 ///
 /// If `ontology` is a path, the file is loaded. Otherwise, `ontology` is interpreted as an ontology
 /// in plain text.
-/// If no serialization is specified the serialization is guessed by the file extension or all parsers are tried
-/// until one succeeds.
+/// If no serialization is specified, it is guessed from the file extension (for a path) or detected from the content.
+/// Raises a `ValueError` if the serialization cannot be determined.
 #[pyfunction(
     signature = (ontology, serialization = None, index_strategy = IndexCreationStrategy::OnQuery)
 )]
 fn open_ontology(
     py: Python<'_>,
     ontology: String,
-    serialization: Option<&str>,
+    serialization: Option<LiteralStr<Serializations>>,
     index_strategy: IndexCreationStrategy,
 ) -> PyResult<PyIndexedOntology> {
     if Path::exists(ontology.as_ref()) {
@@ -276,8 +279,6 @@ fn open_ontology(
     }
 }
 
-/// create_structural_reasoner(ontology: PyIndexedOntology) -> PyReasoner
-///
 /// Creates a structural reasoner for the given ontology. The structural reasoner only uses the asserted named subclass and sub-property hierarchies to answer queries.
 #[pyfunction]
 fn create_structural_reasoner(ontology: PyIndexedOntology) -> reasoning::PyReasoner {
@@ -292,31 +293,35 @@ fn create_structural_reasoner(ontology: PyIndexedOntology) -> reasoning::PyReaso
 }
 
 #[pymodule]
-fn pyhornedowl(py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add_class::<PyIndexedOntology>()?;
-    m.add_class::<IndexCreationStrategy>()?;
-    m.add_class::<prefix_mapping::PrefixMapping>()?;
+mod pyhornedowl {
+    use pyo3::prelude::*;
 
-    m.add_function(wrap_pyfunction!(open_ontology, m)?)?;
-    m.add_function(wrap_pyfunction!(open_ontology_from_file, m)?)?;
-    m.add_function(wrap_pyfunction!(open_ontology_from_string, m)?)?;
+    #[pymodule_export]
+    use super::prefix_mapping::PrefixMapping;
+    #[pymodule_export]
+    use super::{open_ontology, open_ontology_from_file, open_ontology_from_string};
+    #[pymodule_export]
+    use super::{IndexCreationStrategy, PyIndexedOntology};
 
-    let model_sub_module = model::py_module(py)?;
-    m.add_submodule(&model_sub_module)?;
+    #[pymodule_export]
+    use crate::signature::{Signature, SignatureIterator};
 
-    let reasoning_sub_module = PyModule::new(py, "reasoning")?;
-    reasoning_sub_module.add_function(wrap_pyfunction!(create_reasoner, &reasoning_sub_module)?)?;
-    reasoning_sub_module.add_function(wrap_pyfunction!(
-        create_structural_reasoner,
-        &reasoning_sub_module
-    )?)?;
-    reasoning_sub_module.add_class::<reasoning::PyReasoner>()?;
-    m.add_submodule(&reasoning_sub_module)?;
+    #[pymodule_export]
+    use crate::model::py_model;
+    #[pymodule_export]
+    use crate::profile::py_profile;
+    #[pymodule_export]
+    use crate::vocab::py_vocab;
 
-    let profile_sub_module = profile::py_module(py)?;
-    m.add_submodule(&profile_sub_module)?;
+    #[pymodule]
+    mod reasoning {
+        #[pymodule_export]
+        use crate::reasoning::PyReasoner;
+        #[pymodule_export]
+        use crate::{create_reasoner, create_structural_reasoner};
+    }
 
-    m.add("__version__", env!("CARGO_PKG_VERSION"))?;
-
-    Ok(())
+    #[pymodule_export]
+    #[allow(non_upper_case_globals)]
+    const __version__: &str = env!("CARGO_PKG_VERSION");
 }

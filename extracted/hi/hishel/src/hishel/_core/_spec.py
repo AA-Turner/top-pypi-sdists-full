@@ -5,6 +5,7 @@ import time
 import uuid
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field, replace
+from email.utils import formatdate
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -644,7 +645,6 @@ def get_age(response: Response) -> int:
     ----------------
     This is a simplified calculation suitable for single-hop caches.
     A full implementation would consider:
-    - Age header from upstream caches
     - Request/response timing for latency correction
     - Clock skew compensation
 
@@ -853,6 +853,43 @@ def _header_lists(headers: Headers) -> dict[str, list[str]]:
     mapping joins them with commas, which breaks ``Set-Cookie``.
     """
     return {key: headers.get_list(key) or [] for key in headers}
+
+
+def set_origination_date(response: Response) -> Response:
+    """
+    Makes the Date of a response that was just received say when the origin
+    generated it, so that ``get_age`` can keep deriving the age from Date alone.
+
+    RFC 9110 Section 6.6.1: Date
+    https://www.rfc-editor.org/rfc/rfc9110#section-6.6.1
+    "A recipient with a clock that receives a response message without a
+    Date header field MUST record the time it was received and append a
+    corresponding Date header field to the message's header section if it
+    is cached". Without it, get_age() would stay 0 and the stored response
+    would never become stale. An invalid Date MAY be replaced the same way.
+
+    RFC 9111 Section 4.2.3: Calculating Age
+    https://www.rfc-editor.org/rfc/rfc9111.html#section-4.2.3
+    "corrected_initial_age = max(apparent_age, corrected_age_value)". The
+    received Age is only meaningful now, at receipt, so when it is greater than
+    the age the Date gives, the Date is moved back to match it.
+    """
+    now = time.time()
+    date = parse_date(response.headers.get("date", ""))
+
+    # RFC 9111 Section 5.1: use the first member of a list-based Age, ignore an invalid one
+    try:
+        age = max(0, int(response.headers.get("age", "").split(",")[0]))
+    except ValueError:
+        age = 0
+
+    if date is not None and max(0, now - date) >= age:
+        return response
+
+    return replace(
+        response,
+        headers=Headers({**_header_lists(response.headers), "date": [formatdate(now - age, usegmt=True)]}),
+    )
 
 
 def exclude_unstorable_headers(response: Response, is_cache_shared: bool) -> Response:
@@ -1098,6 +1135,9 @@ def refresh_response_headers(
         ]
     )
 
+    # The 304 was just received, so its Date and Age are settled the same way as on a stored response
+    revalidation_response = set_origination_date(revalidation_response)
+
     # Merge headers: Start with stored response, overlay revalidation response
     # Headers from revalidation_response override stored_response
     # EXCEPT for excluded headers (content metadata)
@@ -1157,9 +1197,10 @@ class IdleClient(State):
         `associated_entries` is pre-filtered by cache key (typically URI) by the
         caller; this method applies the full set of §4 reuse conditions.
 
-        The five RFC 9111 §4 reuse conditions are split into two groups:
+        The RFC 9111 reuse conditions are split into two groups:
           - Hard (URI match, method match): failure discards the entry.
-          - Soft (Vary, response no-cache, freshness/allowed-stale): failure
+          - Soft (Vary, response no-cache, freshness/allowed-stale, request
+            freshness constraints): failure
             demotes the entry to a revalidation candidate rather than discarding
             it, since §4.3 explicitly permits serving it after successful
             validation.
@@ -1206,7 +1247,21 @@ class IdleClient(State):
             is_fresh = freshness_lifetime is not None and age < freshness_lifetime
             fresh_or_stale_ok = is_fresh or allowed_stale(pair.response, allow_stale_option=self.allow_stale)
 
-            if not has_no_cache and vary_ok and fresh_or_stale_ok and not request_forces_revalidation:
+            # Request freshness preferences (§5.2.1.1 and §5.2.1.3) can require
+            # validation even when the stored response is still fresh.
+            request_age_ok = request_cache_control.max_age is None or age <= request_cache_control.max_age
+            request_freshness_ok = request_cache_control.min_fresh is None or (
+                freshness_lifetime is not None and freshness_lifetime >= age + request_cache_control.min_fresh
+            )
+
+            if (
+                not has_no_cache
+                and vary_ok
+                and fresh_or_stale_ok
+                and not request_forces_revalidation
+                and request_age_ok
+                and request_freshness_ok
+            ):
                 ready_to_use.append(pair)
             else:
                 need_revalidation.append(pair)
@@ -1630,6 +1685,8 @@ class CacheMiss(State):
         # https://www.rfc-editor.org/rfc/rfc9111.html#section-3.1
         # Certain headers (Connection, hop-by-hop headers, etc.) must be excluded
         cleaned_response = exclude_unstorable_headers(response, self.shared)
+
+        cleaned_response = set_origination_date(cleaned_response)
 
         return self._invalidating_entries(
             response,

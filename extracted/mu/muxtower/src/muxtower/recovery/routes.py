@@ -3,6 +3,8 @@ from pydantic import BaseModel, Field
 
 from muxtower.auth.deps import CurrentDevice
 from muxtower.auth.routes import Audit
+from muxtower.errors import Conflict, ConflictCode, ConflictDetail, ConflictResponse, RecoveryConflict, RecoveryFailure
+from muxtower.recovery.service import RecoveryService
 from muxtower.sessions.models import Session
 
 router = APIRouter(prefix="/v1", tags=["recovery"])
@@ -27,14 +29,30 @@ def interrupted(request: Request, _: CurrentDevice) -> Recovery:
     return Recovery(mode=state.settings.recovery.mode, sessions=listed)
 
 
-@router.post("/recovery")
+@router.post("/recovery", responses={409: {"model": ConflictResponse}})
 def recover(body: Recover, request: Request, device: CurrentDevice, audit: Audit) -> list[Session]:
     """Starts them again, each in its folder with its options, resuming its conversation, under its own id.
     Nothing is sent to them."""
-    started: list[Session] = request.app.state.recovery.recover(body.session_ids)
+    service: RecoveryService = request.app.state.recovery
+    started, failures = service.recover_many(body.session_ids)
     for session in started:
         audit.record(device.name, "recover", session.id)
     request.app.state.bus.publish("sessions", None)
+    if failures:
+        if len(set(body.session_ids)) == 1:
+            raise failures[0][1]
+        conflict = Conflict("Some sessions could not be restarted", code=ConflictCode.RECOVERY_INCOMPLETE)
+        conflict.response.recovery = RecoveryConflict(
+            started=[session.id for session in started],
+            failures=[
+                RecoveryFailure(
+                    session_id=session_id,
+                    error=error.response if isinstance(error, Conflict) else ConflictDetail(detail=str(error)),
+                )
+                for session_id, error in failures
+            ],
+        )
+        raise conflict
     return started
 
 
@@ -44,7 +62,7 @@ class Resume(BaseModel):
     )
 
 
-@router.post("/sessions/{session_id}/resume")
+@router.post("/sessions/{session_id}/resume", responses={409: {"model": ConflictResponse}})
 def resume(
     session_id: str, request: Request, device: CurrentDevice, audit: Audit, body: Resume | None = None
 ) -> Session:

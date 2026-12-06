@@ -1,8 +1,12 @@
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, TypeAdapter
 
 from muxtower.runtimes.models import ATTENTION_STATES, AgentState
+
+# RFC 8291 section 4: 4096 bytes minus 103 bytes of aes128gcm overhead.
+MAX_PUSH_BYTES = 3993
+_json_string = TypeAdapter(str)
 
 
 class VapidKey(BaseModel):
@@ -34,6 +38,7 @@ class Subscription(BaseModel):
 class PushPayload(BaseModel):
     client_ref: str
     daemon_name: str
+    sent_at: float  # daemon epoch seconds, captured before checking which sessions settled
     session_id: str | None = Field(default=None, description="none for news of the daemon itself")
     session_name: str | None = None
     state: AgentState | None = None
@@ -51,3 +56,14 @@ class PushPayload(BaseModel):
         default_factory=list,
         description="sessions notified about before, seen or answered since: their notifications can go",
     )
+
+    def fit_settled(self, candidates: list[str]) -> str:
+        """Fill self.settled with whole IDs in priority order, then return the UTF-8-budgeted JSON."""
+        self.settled = []
+        remaining = MAX_PUSH_BYTES - len(self.model_dump_json().encode())
+        for sid in candidates:
+            size = len(_json_string.dump_json(sid)) + bool(self.settled)  # comma after the first
+            if size <= remaining:
+                self.settled.append(sid)
+                remaining -= size
+        return self.model_dump_json()

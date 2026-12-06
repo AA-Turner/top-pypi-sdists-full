@@ -42,6 +42,9 @@ class ResellerProgram:
             onboarding: we take the payment, and credit what we collected back to you on your next wholesale statement, so
             you are billed the net. `false` restores the refusal — your clients cannot buy until you connect a gateway,
             which is the right setting only if you must be the sole merchant of record for them.
+        client_free_domain (bool | Unset): Whether your clients get the free first-year domain that an annual hosting
+            plan includes. Off by default: nothing is given away on your behalf. When on, each domain a client claims is
+            billed to you on your wholesale statement at the domain price less your reseller domain discount.
         trial_ends_at (datetime.datetime | None | Unset): When this reseller's card-free 14-day trial ends (open sign-
             up, owner 2026-11-18). `null` when the org never had a reseller trial.
         pending_reason (None | ResellerProgramPendingReasonType1 | ResellerProgramPendingReasonType2Type1 |
@@ -61,6 +64,7 @@ class ResellerProgram:
     legal_entity_id: None | Unset | UUID = UNSET
     bills_clients_directly: bool | Unset = UNSET
     collect_on_platform_gateway: bool | Unset = UNSET
+    client_free_domain: bool | Unset = UNSET
     trial_ends_at: datetime.datetime | None | Unset = UNSET
     pending_reason: (
         None
@@ -99,6 +103,8 @@ class ResellerProgram:
         bills_clients_directly = self.bills_clients_directly
 
         collect_on_platform_gateway = self.collect_on_platform_gateway
+
+        client_free_domain = self.client_free_domain
 
         trial_ends_at: None | str | Unset
         if isinstance(self.trial_ends_at, Unset):
@@ -141,6 +147,8 @@ class ResellerProgram:
             field_dict["bills_clients_directly"] = bills_clients_directly
         if collect_on_platform_gateway is not UNSET:
             field_dict["collect_on_platform_gateway"] = collect_on_platform_gateway
+        if client_free_domain is not UNSET:
+            field_dict["client_free_domain"] = client_free_domain
         if trial_ends_at is not UNSET:
             field_dict["trial_ends_at"] = trial_ends_at
         if pending_reason is not UNSET:
@@ -187,6 +195,8 @@ class ResellerProgram:
         bills_clients_directly = d.pop("bills_clients_directly", UNSET)
 
         collect_on_platform_gateway = d.pop("collect_on_platform_gateway", UNSET)
+
+        client_free_domain = d.pop("client_free_domain", UNSET)
 
         def _parse_trial_ends_at(data: object) -> datetime.datetime | None | Unset:
             if data is None:
@@ -265,6 +275,7 @@ class ResellerProgram:
             legal_entity_id=legal_entity_id,
             bills_clients_directly=bills_clients_directly,
             collect_on_platform_gateway=collect_on_platform_gateway,
+            client_free_domain=client_free_domain,
             trial_ends_at=trial_ends_at,
             pending_reason=pending_reason,
         )

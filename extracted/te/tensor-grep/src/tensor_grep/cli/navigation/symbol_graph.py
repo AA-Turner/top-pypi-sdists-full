@@ -17,6 +17,7 @@ def build_repo_map(
     deadline_monotonic: float | None = None,
     _profiling_collector: _repo_map._ProfileCollector | None = None,
     exclude_files: frozenset[_repo_map.Path] = frozenset(),
+    persist_cache: bool = True,
 ) -> dict[str, Any]:
     """Build repository context, optionally excluding exact lexically absolute file paths."""
     root = _repo_map._resolved_input_path(path)
@@ -41,6 +42,7 @@ def build_repo_map(
             max_bytes=_repo_map._max_parse_bytes(),
             ignore_policy=sorted(_repo_map._SKIP_DIR_NAMES),
             deadline=deadline_monotonic,
+            persist_cache=persist_cache,
         )
         payload = _repo_map._envelope(root)
         # Walking and parsing share the deadline; either phase can make the result partial.
@@ -241,10 +243,10 @@ def _definition_confidence_score(definition: dict[str, Any], symbol: str) -> flo
     exact-name filter, so this function starts at 1.0 and applies small
     downward adjustments for signals that indicate lower fidelity:
 
-    * LSP-proof entries get a slight boost (capped at 1.0) â€” they have
+    * LSP-proof entries get a slight boost (capped at 1.0) — they have
       cross-validated provenance.
     * Heuristic / regex-backed provenance gets a small penalty.
-    * The definition is in a test file (path contains "test") â€” mild penalty,
+    * The definition is in a test file (path contains "test") — mild penalty,
       as a matching symbol in test code is less likely to be the canonical def.
     """
     score = 1.0
@@ -363,7 +365,7 @@ def build_symbol_defs_from_map(
             definitions = _repo_map._dedupe_definition_rows([*external_definitions, *definitions])
 
     # L3: Enrich each definition with `class` (enclosing class name or null)
-    # and `score` (confidence signal).  These are additive fields â€” existing
+    # and `score` (confidence signal).  These are additive fields — existing
     # keys are not renamed or removed.
     all_symbols_for_class_lookup = list(repo_map.get("symbols", []))
     for definition in definitions:
@@ -753,7 +755,7 @@ def build_symbol_impact_from_map(
         payload["preferred_command_reason"] = (
             "impact is a fast file-level planning signal; "
             "blast-radius adds caller_tree, blast_radius_score, and call-graph depth "
-            "for precise change-impact analysis â€” use blast-radius when you need "
+            "for precise change-impact analysis — use blast-radius when you need "
             "caller attribution or a scored propagation graph"
         )
         payload["trust_level"] = "planning-signal"
@@ -920,7 +922,7 @@ def build_symbol_impact_from_map(
     payload["preferred_command_reason"] = (
         "impact is a fast file-level planning signal; "
         "blast-radius adds caller_tree, blast_radius_score, and call-graph depth "
-        "for precise change-impact analysis â€” use blast-radius when you need "
+        "for precise change-impact analysis — use blast-radius when you need "
         "caller attribution or a scored propagation graph"
     )
     payload["trust_level"] = "planning-signal"

@@ -242,6 +242,11 @@ class TestFrisianClockHours(unittest.TestCase):
 
 
 class TestHalvesAndFractionWords(unittest.TestCase):
+    def test_the_half_after_ein_is_lowercase(self):
+        # Duden «halb»: "vier mit ein halb multipliziert"
+        self.assertEqual(spell("1/2", "de")[0].text, "ein halb")
+        self.assertEqual(read("ein halb", "de"), [("ein halb", "0.5", F)])
+
     def test_a_word_that_adds_a_half(self):
         # 2 + 1/2 = 2.5; (4 + 1/2) x 10^9 = 4500000000
         self.assertEqual(read("zweieinhalb Stunden", "de"), [("zweieinhalb", "2.5", F)])
@@ -612,6 +617,30 @@ class TestOpenIssues(unittest.TestCase):
         self.assertEqual(read("tressende", "da"), [("tressende", "60", O)])
 
 
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="https://github.com/TigreGotico/numtag/issues/669")
+@pytest.mark.parametrize("text, expected", [
+    # 7/8 = 0.875; 4/100 = 0.04; 3/4 = 0.75
+    ('zu zwei Dritteln aufgebraucht', [('zwei Dritteln', '2/3', F)]),
+    ('sieben Achteln', [('sieben Achteln', '0.875', F)]),
+    ('vier Hundertsteln', [('vier Hundertsteln', '0.04', F)]),
+    ('mit drei Vierteln', [('drei Vierteln', '0.75', F)]),
+])
+def test_de_a_part_word_in_the_dative_plural_is_a_denominator(text, expected):
+    assert read(text, "de") == expected
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="https://github.com/TigreGotico/numtag/issues/670")
+@pytest.mark.parametrize("text, expected", [
+    # 15/100 = 0.15; 36/100 = 0.36; 3/100 = 0.03
+    ('vijftien honderdste van de stalen', [('vijftien honderdste', '0.15', F)]),
+    ('zesendertig honderdste', [('zesendertig honderdste', '0.36', F)]),
+    ('drie honderdste', [('drie honderdste', '0.03', F)]),
+    ('acht twaalfde van de taart', [('acht twaalfde', '2/3', F)]),
+])
+def test_nl_a_count_before_an_ordinal_word_with_a_space_is_a_fraction(text, expected):
+    assert read(text, "nl") == expected
+
+
 @pytest.mark.xfail(strict=True, raises=AssertionError, reason="https://github.com/TigreGotico/numtag/issues/148")
 @pytest.mark.parametrize("text, expected", [
     ('in fuenf Tagen', [('fuenf', '5', C)]),
@@ -669,6 +698,12 @@ class TestNordicFractions(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(read(text, lang), [(text, value, F)])
 
+    def test_the_long_form_of_a_tenth_in_nynorsk(self):
+        # Nynorskordboka, article 78685: "tidel", "tiandedel"; 3/10 = 0.3; nb keeps "tiendedel"
+        self.assertEqual(read("ein tiandedel", "nn"), [("ein tiandedel", "0.1", F)])
+        self.assertEqual(read("tre tiandedelar", "nn"), [("tre tiandedelar", "0.3", F)])
+        self.assertEqual(read("en tiendedel", "nb"), [("en tiendedel", "0.1", F)])
+
     def test_the_part_of_one_reads_only_inside_a_word(self):
         # "förstadel" alone names no part
         self.assertEqual(read("en förstadel", "sv"), [("en", "1", C)])
@@ -714,3 +749,36 @@ class TestNordicFractions(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestGermanGluedUndBeforeOne(unittest.TestCase):
+    """Duden "hundertundein": "verstärkend für hundertein", "Schreibung in
+    Ziffern 101", "hundertundeinen Krimi lesen"."""
+
+    def test_und_glued_between_a_hundred_and_a_one_is_one_number(self):
+        # 100 + 1 = 101, in every case form of the one
+        self.assertEqual(read("hundertundeinen Krimi", "de"), [("hundertundeinen", "101", C)])
+        self.assertEqual(read("hundertundein Krimi", "de"), [("hundertundein", "101", C)])
+        self.assertEqual(read("hundertundeins", "de"), [("hundertundeins", "101", C)])
+        # 1 x 100 + 1 = 101
+        self.assertEqual(read("einhundertundeins", "de"), [("einhundertundeins", "101", C)])
+
+    def test_und_glued_between_a_thousand_and_a_one_is_one_number(self):
+        # 1000 + 1 = 1001; 2 x 1000 + 1 = 2001
+        self.assertEqual(read("tausendundeine", "de"), [("tausendundeine", "1001", C)])
+        self.assertEqual(read("tausendundein", "de"), [("tausendundein", "1001", C)])
+        self.assertEqual(read("Tausendundeiner", "de"), [("Tausendundeiner", "1001", C)])
+        self.assertEqual(read("zweitausendundeine", "de"), [("zweitausendundeine", "2001", C)])
+        self.assertEqual(read("Er las tausendundeine Nacht.", "de"), [("tausendundeine", "1001", C)])
+
+    def test_und_between_separate_words_is_unchanged(self):
+        self.assertEqual(read("hundert und eins", "de"), [("hundert", "100", C), ("eins", "1", C)])
+        self.assertEqual(read("tausend und eine Nacht", "de"), [("tausend", "1000", C), ("eine", "1", C)])
+        self.assertEqual(read("drei und vier", "de"), [("drei", "3", C), ("vier", "4", C)])
+        self.assertEqual(read("einundzwanzig", "de"), [("einundzwanzig", "21", C)])
+        self.assertEqual(read("hunderteinem", "de"), [("hunderteinem", "101", C)])
+
+    def test_glued_und_before_another_number_is_no_number(self):
+        # Duden gives "hundertundein" only: "und" before a two is no part of the number
+        self.assertEqual(read("hundertundzwei", "de"), [])
+        self.assertEqual(read("tausendundzwei", "de"), [])

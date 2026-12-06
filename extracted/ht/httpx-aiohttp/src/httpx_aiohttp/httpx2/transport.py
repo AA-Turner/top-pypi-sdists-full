@@ -1,21 +1,24 @@
 from __future__ import annotations
 
+import base64
 import contextlib
+import logging
 import ssl
 import typing
 import typing as t
 from importlib import metadata
-from logging import warning
 
 import aiohttp
 import httpx2 as httpx
-from aiohttp import BasicAuth, ClientTimeout
+import yarl
+from aiohttp import ClientTimeout, ConnectionTimeoutError, SocketTimeoutError
 from aiohttp.client import ClientResponse, ClientSession
 
 AIOHTTP_EXC_MAP = {
     aiohttp.ServerTimeoutError: httpx.TimeoutException,
-    aiohttp.SocketTimeoutError: httpx.ReadTimeout,
-    aiohttp.ClientConnectionError: httpx.ConnectTimeout,
+    SocketTimeoutError: httpx.ReadTimeout,
+    ConnectionTimeoutError: httpx.ConnectTimeout,
+    aiohttp.ClientConnectionError: httpx.ConnectError,
     aiohttp.ClientConnectorError: httpx.ConnectError,
     aiohttp.ClientPayloadError: httpx.ReadError,
     aiohttp.ClientProxyConnectionError: httpx.ProxyError,
@@ -29,6 +32,8 @@ if metadata.version("aiohttp") >= "3.10.0":
             aiohttp.client_exceptions.InvalidUrlClientError: httpx.UnsupportedProtocol,  # type: ignore[reportAttributeAccessIssue]
         }
     )
+
+logger = logging.getLogger(__name__)
 
 SOCKET_OPTION = t.Union[
     t.Tuple[int, int, int],
@@ -95,7 +100,7 @@ class AiohttpTransport(httpx.AsyncBaseTransport):
         if http2:
             if not http1:
                 raise httpx.UnsupportedProtocol("HTTP/2 is not supported by aiohttp transport, use HTTP/1.1 instead.")
-            warning("HTTP/2 is not supported by aiohttp transport, using HTTP/1.1 instead.")
+            logger.warning("HTTP/2 is not supported by aiohttp transport, using HTTP/1.1 instead.")
 
         ssl_context = httpx.create_ssl_context(
             verify=verify,
@@ -112,6 +117,10 @@ class AiohttpTransport(httpx.AsyncBaseTransport):
         self.local_address = local_address
 
         self.client = client
+        # A session created here gets the SSL context with every request, because
+        # passing it to the connector is deprecated in aiohttp 4.
+        # A provided session keeps its own SSL settings.
+        self._request_ssl: ssl.SSLContext | bool = ssl_context if client is None else True
 
     def get_client(self) -> ClientSession:
         if callable(self.client):
@@ -124,22 +133,25 @@ class AiohttpTransport(httpx.AsyncBaseTransport):
                     "limit": self.limits.max_connections,
                 }
                 if self.limits.max_connections is not None
-                else {}
+                else {"limit": 0}
+            )
+            # aiohttp < 3.14.4 crashes on keepalive_timeout=None, so "never expire" is a year.
+            keepalive_timeout = (
+                self.limits.keepalive_expiry if self.limits.keepalive_expiry is not None else 365 * 24 * 60 * 60
             )
             if self.uds:
                 connector = aiohttp.UnixConnector(
                     path=self.uds,
-                    keepalive_timeout=self.limits.keepalive_expiry,
+                    keepalive_timeout=keepalive_timeout,
                     **limit_kwarg,  # type: ignore
                 )
             else:
                 connector = aiohttp.TCPConnector(
-                    keepalive_timeout=self.limits.keepalive_expiry,
-                    ssl=self.ssl_context,
+                    keepalive_timeout=keepalive_timeout,
                     local_addr=(self.local_address, 0) if self.local_address else None,
                     **limit_kwarg,  # type: ignore
                 )
-            return ClientSession(connector=connector)
+            return ClientSession(connector=connector, cookie_jar=aiohttp.DummyCookieJar())
 
     async def handle_async_request(
         self,
@@ -151,6 +163,22 @@ class AiohttpTransport(httpx.AsyncBaseTransport):
         timeout = request.extensions.get("timeout", {})
         sni_hostname = request.extensions.get("sni_hostname")
 
+        headers = request.headers
+        proxy_headers = self.proxy.headers if self.proxy else None
+
+        if self.proxy and self.proxy.raw_auth:
+            # aiohttp's BasicAuth and proxy_auth are deprecated, and
+            # encode_basic_auth() is not available in older aiohttp versions.
+            credentials = base64.b64encode(b":".join(self.proxy.raw_auth)).decode()
+            # aiohttp sends proxy_headers only with CONNECT, so for plain HTTP
+            # the header has to go on the request itself.
+            if request.url.scheme == "https":
+                proxy_headers = self.proxy.headers.copy()
+                proxy_headers["Proxy-Authorization"] = f"Basic {credentials}"
+            else:
+                headers = request.headers.copy()
+                headers["Proxy-Authorization"] = f"Basic {credentials}"
+
         with map_aiohttp_exceptions():
             data: t.Union[bytes, httpx.AsyncByteStream, None]
             try:
@@ -160,12 +188,13 @@ class AiohttpTransport(httpx.AsyncBaseTransport):
 
             except httpx.RequestNotRead:
                 data = request.stream  # type: ignore
-                request.headers.pop("transfer-encoding", None)  # handled by aiohttp
+                headers.pop("transfer-encoding", None)  # handled by aiohttp
 
             response = await self.client.request(
                 method=request.method,
-                url=str(request.url) if request.url else "https://127.0.0.1:8000/",
-                headers=request.headers,
+                url=yarl.URL(str(request.url) if request.url else "https://127.0.0.1:8000/", encoded=True),
+                headers=headers,
+                skip_auto_headers=("User-Agent", "Accept", "Accept-Encoding", "Content-Type"),
                 data=data,
                 allow_redirects=False,
                 auto_decompress=False,
@@ -173,14 +202,12 @@ class AiohttpTransport(httpx.AsyncBaseTransport):
                 timeout=ClientTimeout(
                     sock_connect=timeout.get("connect"),
                     sock_read=timeout.get("read"),
-                    connect=timeout.get("pool"),
+                    connect=timeout.get("connect"),
                 ),
+                ssl=self._request_ssl,
                 server_hostname=sni_hostname,
                 proxy=str(self.proxy.url) if self.proxy else None,
-                proxy_auth=BasicAuth(self.proxy.auth[0], self.proxy.auth[1])
-                if self.proxy and self.proxy.auth
-                else None,
-                proxy_headers=self.proxy.headers if self.proxy else None,
+                proxy_headers=proxy_headers,
             ).__aenter__()
 
         extensions = {"http_version": b"HTTP/1.1"}

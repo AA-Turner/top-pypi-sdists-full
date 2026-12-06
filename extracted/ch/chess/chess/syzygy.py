@@ -6,26 +6,29 @@ import mmap
 import os
 import re
 import struct
+import sys
 import threading
 import typing
 
 import chess
 
 from types import TracebackType
-from typing import Deque, Dict, Iterable, Iterator, List, Optional, Set, Tuple, Type, TypeVar, Union
-
-if typing.TYPE_CHECKING:
-    from typing_extensions import Self
+from typing import Self, TypeAlias
+from collections.abc import Iterable, Iterator
 
 
-UINT64_BE = struct.Struct(">Q")
-UINT32 = struct.Struct("<I")
-UINT32_BE = struct.Struct(">I")
-UINT16 = struct.Struct("<H")
+_StrPath: TypeAlias = str | os.PathLike[str]
+
+
+_UINT64_BE = struct.Struct(">Q")
+_UINT32 = struct.Struct("<I")
+_UINT32_BE = struct.Struct(">I")
+_UINT16 = struct.Struct("<H")
 
 TBPIECES = 7
 
-TRIANGLE = [
+# fmt: off
+_TRIANGLE = [
     6, 0, 1, 2, 2, 1, 0, 6,
     0, 7, 3, 4, 4, 3, 7, 0,
     1, 3, 8, 5, 5, 8, 3, 1,
@@ -35,16 +38,21 @@ TRIANGLE = [
     0, 7, 3, 4, 4, 3, 7, 0,
     6, 0, 1, 2, 2, 1, 0, 6,
 ]
+# fmt: on
 
-INVTRIANGLE = [1, 2, 3, 10, 11, 19, 0, 9, 18, 27]
+_INVTRIANGLE = [1, 2, 3, 10, 11, 19, 0, 9, 18, 27]
 
-def offdiag(square: chess.Square) -> int:
+
+def _offdiag(square: chess.Square) -> int:
     return chess.square_rank(square) - chess.square_file(square)
 
-def flipdiag(square: chess.Square) -> chess.Square:
+
+def _flipdiag(square: chess.Square) -> chess.Square:
     return ((square >> 3) | (square << 3)) & 63
 
-LOWER = [
+
+# fmt: off
+_LOWER = [
     28,  0,  1,  2,  3,  4,  5,  6,
      0, 29,  7,  8,  9, 10, 11, 12,
      1,  7, 30, 13, 14, 15, 16, 17,
@@ -55,7 +63,7 @@ LOWER = [
      6, 12, 17, 21, 24, 26, 27, 35,
 ]
 
-DIAG = [
+_DIAG = [
      0,  0,  0,  0,  0,  0,  0,  8,
      0,  1,  0,  0,  0,  0,  9,  0,
      0,  0,  2,  0,  0, 10,  0,  0,
@@ -66,7 +74,7 @@ DIAG = [
     15,  0,  0,  0,  0,  0,  0,  7,
 ]
 
-FLAP = [
+_FLAP = [
     0,  0,  0,  0,  0,  0,  0, 0,
     0,  6, 12, 18, 18, 12,  6, 0,
     1,  7, 13, 19, 19, 13,  7, 1,
@@ -77,7 +85,7 @@ FLAP = [
     0,  0,  0,  0,  0,  0,  0, 0,
 ]
 
-PTWIST = [
+_PTWIST = [
      0,  0,  0,  0,  0,  0,  0,  0,
     47, 35, 23, 11, 10, 22, 34, 46,
     45, 33, 21,  9,  8, 20, 32, 44,
@@ -88,16 +96,16 @@ PTWIST = [
      0,  0,  0,  0,  0,  0,  0,  0,
 ]
 
-INVFLAP = [
+_INVFLAP = [
      8, 16, 24, 32, 40, 48,
      9, 17, 25, 33, 41, 49,
     10, 18, 26, 34, 42, 50,
     11, 19, 27, 35, 43, 51,
 ]
 
-FILE_TO_FILE = [0, 1, 2, 3, 3, 2, 1, 0]
+_FILE_TO_FILE = [0, 1, 2, 3, 3, 2, 1, 0]
 
-KK_IDX = [[
+_KK_IDX = [[
      -1,  -1,  -1,   0,   1,   2,   3,   4,
      -1,  -1,  -1,   5,   6,   7,   8,   9,
      10,  11,  12,  13,  14,  15,  16,  17,
@@ -189,7 +197,7 @@ KK_IDX = [[
      -1,  -1,  -1,  -1,  -1,  -1,  -1, 461,
 ]]
 
-PP_IDX = [[
+_PP_IDX = [[
       0,  -1,   1,   2,   3,   4,   5,   6,
       7,   8,   9,  10,  11,  12,  13,  14,
      15,  16,  17,  18,  19,  20,  21,  22,
@@ -281,12 +289,13 @@ PP_IDX = [[
      -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,
 ]]
 
-def test45(sq: chess.Square) -> bool:
+
+def _test45(sq: chess.Square) -> bool:
     return bool(chess.BB_SQUARES[sq] & (chess.BB_A5 | chess.BB_A6 | chess.BB_A7 |
                                         chess.BB_B5 | chess.BB_B6 |
                                         chess.BB_C5))
 
-MTWIST = [
+_MTWIST = [
     15, 63, 55, 47, 40, 48, 56, 12,
     62, 11, 39, 31, 24, 32,  8, 57,
     54, 38,  7, 23, 16,  4, 33, 49,
@@ -296,82 +305,86 @@ MTWIST = [
     61, 10, 36, 28, 27, 35,  9, 58,
     14, 60, 52, 44, 43, 51, 59, 13,
 ]
+# fmt: on
 
-def binom(x: int, y: int) -> int:
+
+def _binom(x: int, y: int) -> int:
     try:
         return math.factorial(x) // math.factorial(y) // math.factorial(x - y)
     except ValueError:
         return 0
 
-PAWNIDX = [[0 for _ in range(24)] for _ in range(5)]
 
-PFACTOR = [[0 for _ in range(4)] for _ in range(5)]
+_PAWNIDX = [[0 for _ in range(24)] for _ in range(5)]
 
-for i in range(5):
-    j = 0
+_PFACTOR = [[0 for _ in range(4)] for _ in range(5)]
 
-    s = 0
-    while j < 6:
-        PAWNIDX[i][j] = s
-        s += 1 if i == 0 else binom(PTWIST[INVFLAP[j]], i)
-        j += 1
-    PFACTOR[i][0] = s
+for _i in range(5):
+    _j = 0
 
-    s = 0
-    while j < 12:
-        PAWNIDX[i][j] = s
-        s += 1 if i == 0 else binom(PTWIST[INVFLAP[j]], i)
-        j += 1
-    PFACTOR[i][1] = s
+    _s = 0
+    while _j < 6:
+        _PAWNIDX[_i][_j] = _s
+        _s += 1 if _i == 0 else _binom(_PTWIST[_INVFLAP[_j]], _i)
+        _j += 1
+    _PFACTOR[_i][0] = _s
 
-    s = 0
-    while j < 18:
-        PAWNIDX[i][j] = s
-        s += 1 if i == 0 else binom(PTWIST[INVFLAP[j]], i)
-        j += 1
-    PFACTOR[i][2] = s
+    _s = 0
+    while _j < 12:
+        _PAWNIDX[_i][_j] = _s
+        _s += 1 if _i == 0 else _binom(_PTWIST[_INVFLAP[_j]], _i)
+        _j += 1
+    _PFACTOR[_i][1] = _s
 
-    s = 0
-    while j < 24:
-        PAWNIDX[i][j] = s
-        s += 1 if i == 0 else binom(PTWIST[INVFLAP[j]], i)
-        j += 1
-    PFACTOR[i][3] = s
+    _s = 0
+    while _j < 18:
+        _PAWNIDX[_i][_j] = _s
+        _s += 1 if _i == 0 else _binom(_PTWIST[_INVFLAP[_j]], _i)
+        _j += 1
+    _PFACTOR[_i][2] = _s
 
-MULTIDX = [[0 for _ in range(10)] for _ in range(5)]
+    _s = 0
+    while _j < 24:
+        _PAWNIDX[_i][_j] = _s
+        _s += 1 if _i == 0 else _binom(_PTWIST[_INVFLAP[_j]], _i)
+        _j += 1
+    _PFACTOR[_i][3] = _s
 
-MFACTOR = [0 for _ in range(5)]
+_MULTIDX = [[0 for _ in range(10)] for _ in range(5)]
 
-for i in range(5):
-    s = 0
-    for j in range(10):
-        MULTIDX[i][j] = s
-        s += 1 if i == 0 else binom(MTWIST[INVTRIANGLE[j]], i)
-    MFACTOR[i] = s
+_MFACTOR = [0 for _ in range(5)]
 
-WDL_TO_MAP = [1, 3, 0, 2, 0]
+for _i in range(5):
+    _s = 0
+    for _j in range(10):
+        _MULTIDX[_i][_j] = _s
+        _s += 1 if _i == 0 else _binom(_MTWIST[_INVTRIANGLE[_j]], _i)
+    _MFACTOR[_i] = _s
 
-PA_FLAGS = [8, 0, 0, 0, 4]
+_WDL_TO_MAP = [1, 3, 0, 2, 0]
 
-WDL_TO_DTZ = [-1, -101, 0, 101, 1]
+_PA_FLAGS = [8, 0, 0, 0, 4]
 
-PCHR = ["K", "Q", "R", "B", "N", "P"]
+_WDL_TO_DTZ = [-1, -101, 0, 101, 1]
 
-TABLENAME_REGEX = re.compile(r"^[KQRBNP]+v[KQRBNP]+\Z")
+_PCHR = ["K", "Q", "R", "B", "N", "P"]
+
+_TABLENAME_REGEX = re.compile(r"^[KQRBNP]+v[KQRBNP]+\Z")
 
 
-def is_tablename(name: str, *, one_king: bool = True, piece_count: Optional[int] = TBPIECES, normalized: bool = True) -> bool:
+def is_tablename(name: str, *, one_king: bool = True, piece_count: int | None = TBPIECES, normalized: bool = True) -> bool:
     return (
-        (piece_count is None or len(name) <= piece_count + 1) and
-        bool(TABLENAME_REGEX.match(name)) and
-        (not normalized or normalize_tablename(name) == name) and
-        (not one_king or (name != "KvK" and name.startswith("K") and "vK" in name)))
+        (piece_count is None or len(name) <= piece_count + 1)
+        and bool(_TABLENAME_REGEX.match(name))
+        and (not normalized or normalize_tablename(name) == name)
+        and (not one_king or (name != "KvK" and name.startswith("K") and "vK" in name))
+    )
 
 
 def tablenames(*, one_king: bool = True, piece_count: int = 6) -> Iterator[str]:
     first = "K" if one_king else "P"
 
-    targets: List[str] = []
+    targets: list[str] = []
 
     white_pieces = piece_count - 2
     black_pieces = 0
@@ -385,9 +398,9 @@ def tablenames(*, one_king: bool = True, piece_count: int = 6) -> Iterator[str]:
 
 def normalize_tablename(name: str, *, mirror: bool = False) -> str:
     w, b = name.split("v", 1)
-    w = "".join(sorted(w, key=PCHR.index))
-    b = "".join(sorted(b, key=PCHR.index))
-    if mirror ^ ((len(w), [PCHR.index(c) for c in b]) < (len(b), [PCHR.index(c) for c in w])):
+    w = "".join(sorted(w, key=_PCHR.index))
+    b = "".join(sorted(b, key=_PCHR.index))
+    if mirror ^ ((len(w), [_PCHR.index(c) for c in b]) < (len(b), [_PCHR.index(c) for c in w])):
         return b + "v" + w
     else:
         return w + "v" + b
@@ -396,7 +409,7 @@ def normalize_tablename(name: str, *, mirror: bool = False) -> str:
 def _dependencies(target: str, *, one_king: bool = True) -> Iterator[str]:
     w, b = target.split("v", 1)
 
-    for p in PCHR:
+    for p in _PCHR:
         if p == "K" and one_king:
             continue
 
@@ -414,7 +427,7 @@ def _dependencies(target: str, *, one_king: bool = True) -> Iterator[str]:
 
 
 def dependencies(target: str, *, one_king: bool = True) -> Iterator[str]:
-    closed: Set[str] = set()
+    closed: set[str] = set()
     if one_king:
         closed.add("KvK")
 
@@ -425,7 +438,7 @@ def dependencies(target: str, *, one_king: bool = True) -> Iterator[str]:
 
 
 def all_dependencies(targets: Iterable[str], *, one_king: bool = True) -> Iterator[str]:
-    closed: Set[str] = set()
+    closed: set[str] = set()
     if one_king:
         closed.add("KvK")
 
@@ -446,48 +459,52 @@ def calc_key(board: chess.BaseBoard, *, mirror: bool = False) -> str:
     w = board.occupied_co[chess.WHITE ^ mirror]
     b = board.occupied_co[chess.BLACK ^ mirror]
 
-    return "".join([
-        "K" * chess.popcount(board.kings & w),
-        "Q" * chess.popcount(board.queens & w),
-        "R" * chess.popcount(board.rooks & w),
-        "B" * chess.popcount(board.bishops & w),
-        "N" * chess.popcount(board.knights & w),
-        "P" * chess.popcount(board.pawns & w),
-        "v",
-        "K" * chess.popcount(board.kings & b),
-        "Q" * chess.popcount(board.queens & b),
-        "R" * chess.popcount(board.rooks & b),
-        "B" * chess.popcount(board.bishops & b),
-        "N" * chess.popcount(board.knights & b),
-        "P" * chess.popcount(board.pawns & b),
-    ])
+    return "".join(
+        [
+            "K" * chess.popcount(board.kings & w),
+            "Q" * chess.popcount(board.queens & w),
+            "R" * chess.popcount(board.rooks & w),
+            "B" * chess.popcount(board.bishops & w),
+            "N" * chess.popcount(board.knights & w),
+            "P" * chess.popcount(board.pawns & w),
+            "v",
+            "K" * chess.popcount(board.kings & b),
+            "Q" * chess.popcount(board.queens & b),
+            "R" * chess.popcount(board.rooks & b),
+            "B" * chess.popcount(board.bishops & b),
+            "N" * chess.popcount(board.knights & b),
+            "P" * chess.popcount(board.pawns & b),
+        ]
+    )
 
 
-def recalc_key(pieces: List[chess.PieceType], *, mirror: bool = False) -> str:
+def _recalc_key(pieces: list[chess.PieceType], *, mirror: bool = False) -> str:
     # Some endgames are stored with a different key than their filename
     # indicates: http://talkchess.com/forum/viewtopic.php?p=695509#695509
 
     w = 8 if mirror else 0
     b = 0 if mirror else 8
 
-    return "".join([
-        "K" * pieces.count(6 ^ w),
-        "Q" * pieces.count(5 ^ w),
-        "R" * pieces.count(4 ^ w),
-        "B" * pieces.count(3 ^ w),
-        "N" * pieces.count(2 ^ w),
-        "P" * pieces.count(1 ^ w),
-        "v",
-        "K" * pieces.count(6 ^ b),
-        "Q" * pieces.count(5 ^ b),
-        "R" * pieces.count(4 ^ b),
-        "B" * pieces.count(3 ^ b),
-        "N" * pieces.count(2 ^ b),
-        "P" * pieces.count(1 ^ b),
-    ])
+    return "".join(
+        [
+            "K" * pieces.count(6 ^ w),
+            "Q" * pieces.count(5 ^ w),
+            "R" * pieces.count(4 ^ w),
+            "B" * pieces.count(3 ^ w),
+            "N" * pieces.count(2 ^ w),
+            "P" * pieces.count(1 ^ w),
+            "v",
+            "K" * pieces.count(6 ^ b),
+            "Q" * pieces.count(5 ^ b),
+            "R" * pieces.count(4 ^ b),
+            "B" * pieces.count(3 ^ b),
+            "N" * pieces.count(2 ^ b),
+            "P" * pieces.count(1 ^ b),
+        ]
+    )
 
 
-def subfactor(k: int, n: int) -> int:
+def _subfactor(k: int, n: int) -> int:
     f = n
     l = 1
 
@@ -498,53 +515,54 @@ def subfactor(k: int, n: int) -> int:
     return f // l
 
 
-def dtz_before_zeroing(wdl: int) -> int:
+def _dtz_before_zeroing(wdl: int) -> int:
     return ((wdl > 0) - (wdl < 0)) * (1 if abs(wdl) == 2 else 101)
 
 
 class MissingTableError(KeyError):
     """Can not probe position because a required table is missing."""
+
     pass
 
 
-class PairsData:
+class _PairsData:
     indextable: int
     sizetable: int
     data: int
     offset: int
-    symlen: List[int]
+    symlen: list[int]
     sympat: int
     blocksize: int
     idxbits: int
     min_len: int
-    base: List[int]
+    base: list[int]
 
 
-class PawnFileData:
+class _PawnFileData:
     def __init__(self) -> None:
-        self.precomp: Dict[int, PairsData] = {}
-        self.factor: Dict[int, List[int]] = {}
-        self.pieces: Dict[int, List[int]] = {}
-        self.norm: Dict[int, List[int]] = {}
+        self.precomp: dict[int, _PairsData] = {}
+        self.factor: dict[int, list[int]] = {}
+        self.pieces: dict[int, list[int]] = {}
+        self.norm: dict[int, list[int]] = {}
 
 
-class PawnFileDataDtz:
-    precomp: PairsData
-    factor: List[int]
-    pieces: List[int]
-    norm: List[int]
+class _PawnFileDataDtz:
+    precomp: _PairsData
+    factor: list[int]
+    pieces: list[int]
+    norm: list[int]
 
 
-class Table:
-    size: List[int]
+class _Table:
+    size: list[int]
 
-    def __init__(self, path: str, *, variant: Type[chess.Board] = chess.Board) -> None:
+    def __init__(self, path: str, *, variant: type[chess.Board] = chess.Board) -> None:
         self.path = path
         self.variant = variant
 
         self.write_lock = threading.RLock()
         self.initialized = False
-        self.data: Optional[mmap.mmap] = None
+        self.data: mmap.mmap | None = None
 
         self.read_condition = threading.Condition()
         self.read_count = 0
@@ -566,7 +584,7 @@ class Table:
                 self.pawns[0], self.pawns[1] = self.pawns[1], self.pawns[0]
         else:
             j = 0
-            for piece_type in PCHR:
+            for piece_type in _PCHR:
                 if black_part.count(piece_type) == 1:
                     j += 1
                 if white_part.count(piece_type) == 1:
@@ -578,7 +596,7 @@ class Table:
             else:  # only for suicide
                 j = 16
                 for _ in range(16):
-                    for piece_type in PCHR:
+                    for piece_type in _PCHR:
                         if 1 < black_part.count(piece_type) < j:
                             j = black_part.count(piece_type)
                         if 1 < white_part.count(piece_type) < j:
@@ -587,7 +605,7 @@ class Table:
 
     def init_mmap(self) -> None:
         if self.data is None:
-            fd = os.open(self.path, os.O_RDONLY | os.O_BINARY if hasattr(os, "O_BINARY") else os.O_RDONLY)
+            fd = os.open(self.path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
             try:
                 data = mmap.mmap(fd, 0, access=mmap.ACCESS_READ)
             finally:
@@ -596,25 +614,25 @@ class Table:
             if data.size() % 64 != 16:
                 raise IOError(f"invalid file size: ensure {self.path!r} is a valid syzygy tablebase file")
 
-            try:
-                # Unix
-                data.madvise(mmap.MADV_RANDOM)
-            except AttributeError:
-                pass
+            if sys.platform != "win32":
+                try:
+                    data.madvise(mmap.MADV_RANDOM)
+                except AttributeError:
+                    pass  # Platform without madvise
 
             self.data = data
 
-    def check_magic(self, magic: Optional[bytes], pawnless_magic: Optional[bytes]) -> None:
+    def check_magic(self, magic: bytes | None, pawnless_magic: bytes | None) -> None:
         assert self.data
 
         valid_magics = [magic, self.has_pawns and pawnless_magic]
-        if self.data[:min(4, len(self.data))] not in valid_magics:
+        if self.data[: min(4, len(self.data))] not in valid_magics:
             raise IOError(f"invalid magic header: ensure {self.path!r} is a valid syzygy tablebase file")
 
-    def setup_pairs(self, data_ptr: int, tb_size: int, size_idx: int, wdl: int) -> PairsData:
+    def setup_pairs(self, data_ptr: int, tb_size: int, size_idx: int, wdl: int) -> _PairsData:
         assert self.data
 
-        d = PairsData()
+        d = _PairsData()
 
         self._flags = self.data[data_ptr]
         if self.data[data_ptr] & 0x80:
@@ -668,7 +686,7 @@ class Table:
 
         return d
 
-    def set_norm_piece(self, norm: List[int], pieces: List[int]) -> None:
+    def set_norm_piece(self, norm: list[int], pieces: list[int]) -> None:
         if self.enc_type == 0:
             norm[0] = 3
         elif self.enc_type == 2:
@@ -684,7 +702,7 @@ class Table:
                 j += 1
             i += norm[i]
 
-    def calc_factors_piece(self, factor: List[int], order: int, norm: List[int]) -> int:
+    def calc_factors_piece(self, factor: list[int], order: int, norm: list[int]) -> int:
         PIVFAC = [31332, 0, 518, 278] if self.variant.connected_kings else [31332, 28056, 462]
 
         n = 64 - norm[0]
@@ -698,19 +716,19 @@ class Table:
                 if self.enc_type < 4:
                     f *= PIVFAC[self.enc_type]
                 else:
-                    f *= MFACTOR[self.enc_type - 2]
+                    f *= _MFACTOR[self.enc_type - 2]
             else:
                 factor[i] = f
-                f *= subfactor(norm[i], n)
+                f *= _subfactor(norm[i], n)
                 n -= norm[i]
                 i += norm[i]
             k += 1
 
         return f
 
-    def calc_factors_pawn(self, factor: List[int], order: int, order2: int, norm: List[int], f: int) -> int:
+    def calc_factors_pawn(self, factor: list[int], order: int, order2: int, norm: list[int], f: int) -> int:
         i = norm[0]
-        if order2 < 0x0f:
+        if order2 < 0x0F:
             i += norm[i]
         n = 64 - i
 
@@ -719,20 +737,20 @@ class Table:
         while i < self.num or k in [order, order2]:
             if k == order:
                 factor[0] = fac
-                fac *= PFACTOR[norm[0] - 1][f]
+                fac *= _PFACTOR[norm[0] - 1][f]
             elif k == order2:
                 factor[norm[0]] = fac
-                fac *= subfactor(norm[norm[0]], 48 - norm[0])
+                fac *= _subfactor(norm[norm[0]], 48 - norm[0])
             else:
                 factor[i] = fac
-                fac *= subfactor(norm[i], n)
+                fac *= _subfactor(norm[i], n)
                 n -= norm[i]
                 i += norm[i]
             k += 1
 
         return fac
 
-    def set_norm_pawn(self, norm: List[int], pieces: List[int]) -> None:
+    def set_norm_pawn(self, norm: list[int], pieces: list[int]) -> None:
         norm[0] = self.pawns[0]
         if self.pawns[1]:
             norm[self.pawns[0]] = self.pawns[1]
@@ -745,15 +763,15 @@ class Table:
                 j += 1
             i += norm[i]
 
-    def calc_symlen(self, d: PairsData, s: int, tmp: List[int]) -> None:
+    def calc_symlen(self, d: _PairsData, s: int, tmp: list[int]) -> None:
         assert self.data
 
         w = d.sympat + 3 * s
         s2 = (self.data[w + 2] << 4) | (self.data[w + 1] >> 4)
-        if s2 == 0x0fff:
+        if s2 == 0x0FFF:
             d.symlen[s] = 0
         else:
-            s1 = ((self.data[w + 1] & 0xf) << 8) | self.data[w]
+            s1 = ((self.data[w + 1] & 0xF) << 8) | self.data[w]
             if not tmp[s1]:
                 self.calc_symlen(d, s1, tmp)
             if not tmp[s2]:
@@ -761,14 +779,14 @@ class Table:
             d.symlen[s] = d.symlen[s1] + d.symlen[s2] + 1
         tmp[s] = 1
 
-    def pawn_file(self, pos: List[chess.Square]) -> int:
+    def pawn_file(self, pos: list[chess.Square]) -> chess.File:
         for i in range(1, self.pawns[0]):
-            if FLAP[pos[0]] > FLAP[pos[i]]:
+            if _FLAP[pos[0]] > _FLAP[pos[i]]:
                 pos[0], pos[i] = pos[i], pos[0]
 
-        return FILE_TO_FILE[pos[0] & 0x07]
+        return _FILE_TO_FILE[pos[0] & 0x07]
 
-    def encode_piece(self, norm: List[int], pos: List[chess.Square], factor: List[int]) -> int:
+    def encode_piece(self, norm: list[int], pos: list[chess.Square], factor: list[int]) -> int:
         n = self.num
 
         if self.enc_type < 3:
@@ -780,42 +798,43 @@ class Table:
                 for i in range(n):
                     pos[i] ^= 0x38
 
+            i = 0
             for i in range(n):
-                if offdiag(pos[i]):
+                if _offdiag(pos[i]):
                     break
-            if i < (3 if self.enc_type == 0 else 2) and offdiag(pos[i]) > 0:
+            if i < (3 if self.enc_type == 0 else 2) and _offdiag(pos[i]) > 0:
                 for i in range(n):
-                    pos[i] = flipdiag(pos[i])
+                    pos[i] = _flipdiag(pos[i])
 
         if self.enc_type == 0:  # 111
             i = int(pos[1] > pos[0])
             j = int(pos[2] > pos[0]) + int(pos[2] > pos[1])
 
-            if offdiag(pos[0]):
-                idx = TRIANGLE[pos[0]] * 63 * 62 + (pos[1] - i) * 62 + (pos[2] - j)
-            elif offdiag(pos[1]):
-                idx = 6 * 63 * 62 + DIAG[pos[0]] * 28 * 62 + LOWER[pos[1]] * 62 + pos[2] - j
-            elif offdiag(pos[2]):
-                idx = 6 * 63 * 62 + 4 * 28 * 62 + (DIAG[pos[0]]) * 7 * 28 + (DIAG[pos[1]] - i) * 28 + LOWER[pos[2]]
+            if _offdiag(pos[0]):
+                idx = _TRIANGLE[pos[0]] * 63 * 62 + (pos[1] - i) * 62 + (pos[2] - j)
+            elif _offdiag(pos[1]):
+                idx = 6 * 63 * 62 + _DIAG[pos[0]] * 28 * 62 + _LOWER[pos[1]] * 62 + pos[2] - j
+            elif _offdiag(pos[2]):
+                idx = 6 * 63 * 62 + 4 * 28 * 62 + (_DIAG[pos[0]]) * 7 * 28 + (_DIAG[pos[1]] - i) * 28 + _LOWER[pos[2]]
             else:
-                idx = 6 * 63 * 62 + 4 * 28 * 62 + 4 * 7 * 28 + (DIAG[pos[0]] * 7 * 6) + (DIAG[pos[1]] - i) * 6 + (DIAG[pos[2]] - j)
+                idx = 6 * 63 * 62 + 4 * 28 * 62 + 4 * 7 * 28 + (_DIAG[pos[0]] * 7 * 6) + (_DIAG[pos[1]] - i) * 6 + (_DIAG[pos[2]] - j)
             i = 3
         elif self.enc_type == 2:  # K2
             if not self.variant.connected_kings:
-                idx = KK_IDX[TRIANGLE[pos[0]]][pos[1]]
+                idx = _KK_IDX[_TRIANGLE[pos[0]]][pos[1]]
             else:
                 i = pos[1] > pos[0]
 
-                if offdiag(pos[0]):
-                    idx = TRIANGLE[pos[0]] * 63 + (pos[1] - i)
-                elif offdiag(pos[1]):
-                    idx = 6 * 63 + DIAG[pos[0]] * 28 + LOWER[pos[1]]
+                if _offdiag(pos[0]):
+                    idx = _TRIANGLE[pos[0]] * 63 + (pos[1] - i)
+                elif _offdiag(pos[1]):
+                    idx = 6 * 63 + _DIAG[pos[0]] * 28 + _LOWER[pos[1]]
                 else:
-                    idx = 6 * 63 + 4 * 28 + (DIAG[pos[0]]) * 7 + (DIAG[pos[1]] - i)
+                    idx = 6 * 63 + 4 * 28 + (_DIAG[pos[0]]) * 7 + (_DIAG[pos[1]] - i)
 
             i = 2
         elif self.enc_type == 3:  # 2, e.g. KKvK
-            if TRIANGLE[pos[0]] > TRIANGLE[pos[1]]:
+            if _TRIANGLE[pos[0]] > _TRIANGLE[pos[1]]:
                 pos[0], pos[1] = pos[1], pos[0]
             if pos[0] & 0x04:
                 for i in range(n):
@@ -823,18 +842,18 @@ class Table:
             if pos[0] & 0x20:
                 for i in range(n):
                     pos[i] ^= 0x38
-            if offdiag(pos[0]) > 0 or (offdiag(pos[0]) == 0 and offdiag(pos[1]) > 0):
+            if _offdiag(pos[0]) > 0 or (_offdiag(pos[0]) == 0 and _offdiag(pos[1]) > 0):
                 for i in range(n):
-                    pos[i] = flipdiag(pos[i])
-            if test45(pos[1]) and TRIANGLE[pos[0]] == TRIANGLE[pos[1]]:
+                    pos[i] = _flipdiag(pos[i])
+            if _test45(pos[1]) and _TRIANGLE[pos[0]] == _TRIANGLE[pos[1]]:
                 pos[0], pos[1] = pos[1], pos[0]
                 for i in range(n):
-                    pos[i] = flipdiag(pos[i] ^ 0x38)
-            idx = PP_IDX[TRIANGLE[pos[0]]][pos[1]]
+                    pos[i] = _flipdiag(pos[i] ^ 0x38)
+            idx = _PP_IDX[_TRIANGLE[pos[0]]][pos[1]]
             i = 2
         else:  # 3 and higher, e.g. KKKvK and KKKKvK
             for i in range(1, norm[0]):
-                if TRIANGLE[pos[0]] > TRIANGLE[pos[i]]:
+                if _TRIANGLE[pos[0]] > _TRIANGLE[pos[i]]:
                     pos[0], pos[i] = pos[i], pos[0]
             if pos[0] & 0x04:
                 for i in range(n):
@@ -842,18 +861,18 @@ class Table:
             if pos[0] & 0x20:
                 for i in range(n):
                     pos[i] ^= 0x38
-            if offdiag(pos[0]) > 0:
+            if _offdiag(pos[0]) > 0:
                 for i in range(n):
-                    pos[i] = flipdiag(pos[i])
+                    pos[i] = _flipdiag(pos[i])
             for i in range(1, norm[0]):
                 for j in range(i + 1, norm[0]):
-                    if MTWIST[pos[i]] > MTWIST[pos[j]]:
+                    if _MTWIST[pos[i]] > _MTWIST[pos[j]]:
                         pos[i], pos[j] = pos[j], pos[i]
 
-            idx = MULTIDX[norm[0] - 1][TRIANGLE[pos[0]]]
+            idx = _MULTIDX[norm[0] - 1][_TRIANGLE[pos[0]]]
             i = 1
             while i < norm[0]:
-                idx += binom(MTWIST[pos[i]], i)
+                idx += _binom(_MTWIST[pos[i]], i)
                 i += 1
 
         idx *= factor[0]
@@ -874,14 +893,14 @@ class Table:
                 j = 0
                 for l in range(i):
                     j += int(p > pos[l])
-                s += binom(p - j, m - i + 1)
+                s += _binom(p - j, m - i + 1)
 
             idx += s * factor[i]
             i += t
 
         return idx
 
-    def encode_pawn(self, norm: List[int], pos: List[chess.Square], factor: List[int]) -> int:
+    def encode_pawn(self, norm: list[int], pos: list[chess.Square], factor: list[int]) -> int:
         n = self.num
 
         if pos[0] & 0x04:
@@ -890,13 +909,13 @@ class Table:
 
         for i in range(1, self.pawns[0]):
             for j in range(i + 1, self.pawns[0]):
-                if PTWIST[pos[i]] < PTWIST[pos[j]]:
+                if _PTWIST[pos[i]] < _PTWIST[pos[j]]:
                     pos[i], pos[j] = pos[j], pos[i]
 
         t = self.pawns[0] - 1
-        idx = PAWNIDX[t][FLAP[pos[0]]]
+        idx = _PAWNIDX[t][_FLAP[pos[0]]]
         for i in range(t, 0, -1):
-            idx += binom(PTWIST[pos[i]], t - i + 1)
+            idx += _binom(_PTWIST[pos[i]], t - i + 1)
         idx *= factor[0]
 
         # Remaining pawns.
@@ -913,7 +932,7 @@ class Table:
                 j = 0
                 for k in range(i):
                     j += int(p > pos[k])
-                s += binom(p - j - 8, m - i + 1)
+                s += _binom(p - j - 8, m - i + 1)
             idx += s * factor[i]
             i = t
 
@@ -930,14 +949,14 @@ class Table:
                 j = 0
                 for k in range(i):
                     j += int(p > pos[k])
-                s += binom(p - j, m - i + 1)
+                s += _binom(p - j, m - i + 1)
 
             idx += s * factor[i]
             i += t
 
         return idx
 
-    def decompress_pairs(self, d: PairsData, idx: int) -> int:
+    def decompress_pairs(self, d: _PairsData, idx: int) -> int:
         assert self.data
 
         if not d.idxbits:
@@ -986,12 +1005,12 @@ class Table:
                 ptr += 4
 
             # Cut off at 64bit.
-            code &= 0xffffffffffffffff
+            code &= 0xFFFFFFFFFFFFFFFF
 
         sympat = d.sympat
         while d.symlen[symlen_idx + sym]:
             w = sympat + 3 * sym
-            s1 = ((self.data[w + 1] & 0xf) << 8) | self.data[w]
+            s1 = ((self.data[w + 1] & 0xF) << 8) | self.data[w]
             if litidx < d.symlen[symlen_idx + s1] + 1:
                 sym = s1
             else:
@@ -999,22 +1018,22 @@ class Table:
                 sym = (self.data[w + 2] << 4) | (self.data[w + 1] >> 4)
 
         w = sympat + 3 * sym
-        if isinstance(self, DtzTable):
-            return ((self.data[w + 1] & 0x0f) << 8) | self.data[w]
+        if isinstance(self, _DtzTable):
+            return ((self.data[w + 1] & 0x0F) << 8) | self.data[w]
         else:
             return self.data[w]
 
     def read_uint64_be(self, data_ptr: int) -> int:
-        return UINT64_BE.unpack_from(self.data, data_ptr)[0]  # type: ignore
+        return _UINT64_BE.unpack_from(self.data, data_ptr)[0]  # type: ignore
 
     def read_uint32(self, data_ptr: int) -> int:
-        return UINT32.unpack_from(self.data, data_ptr)[0]  # type: ignore
+        return _UINT32.unpack_from(self.data, data_ptr)[0]  # type: ignore
 
     def read_uint32_be(self, data_ptr: int) -> int:
-        return UINT32_BE.unpack_from(self.data, data_ptr)[0]  # type: ignore
+        return _UINT32_BE.unpack_from(self.data, data_ptr)[0]  # type: ignore
 
     def read_uint16(self, data_ptr: int) -> int:
-        return UINT16.unpack_from(self.data, data_ptr)[0]  # type: ignore
+        return _UINT16.unpack_from(self.data, data_ptr)[0]  # type: ignore
 
     def close(self) -> None:
         with self.write_lock:
@@ -1029,11 +1048,11 @@ class Table:
     def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, exc_type: Optional[Type[BaseException]], exc_value: Optional[BaseException], traceback: Optional[TracebackType]) -> None:
+    def __exit__(self, exc_type: type[BaseException] | None, exc_value: BaseException | None, traceback: TracebackType | None) -> None:
         self.close()
 
 
-class WdlTable(Table):
+class _WdlTable(_Table):
     _next: int
     _flags: int
 
@@ -1051,13 +1070,13 @@ class WdlTable(Table):
             self.size = [0 for _ in range(8 * 3)]
 
             # Used if there are only pieces.
-            self.precomp: Dict[int, PairsData] = {}
-            self.pieces: Dict[int, List[int]] = {}
+            self.precomp: dict[int, _PairsData] = {}
+            self.pieces: dict[int, list[int]] = {}
             self.factor = [[0 for _ in range(TBPIECES)] for _ in range(2)]
             self.norm = [[0 for _ in range(self.num)] for _ in range(2)]
 
             # Used if there are pawns.
-            self.files = [PawnFileData() for _ in range(4)]
+            self.files = [_PawnFileData() for _ in range(4)]
 
             split = self.data[4] & 0x01
             files = 4 if self.data[4] & 0x02 else 1
@@ -1087,15 +1106,15 @@ class WdlTable(Table):
                     self.precomp[1].sizetable = data_ptr
                     data_ptr += self.size[4]
 
-                data_ptr = (data_ptr + 0x3f) & ~0x3f
+                data_ptr = (data_ptr + 0x3F) & ~0x3F
                 self.precomp[0].data = data_ptr
                 data_ptr += self.size[2]
                 if split:
-                    data_ptr = (data_ptr + 0x3f) & ~0x3f
+                    data_ptr = (data_ptr + 0x3F) & ~0x3F
                     self.precomp[1].data = data_ptr
 
-                self.key = recalc_key(self.pieces[0])
-                self.mirrored_key = recalc_key(self.pieces[0], mirror=True)
+                self.key = _recalc_key(self.pieces[0])
+                self.mirrored_key = _recalc_key(self.pieces[0], mirror=True)
             else:
                 s = 1 + int(self.pawns[1] > 0)
                 for f in range(4):
@@ -1125,11 +1144,11 @@ class WdlTable(Table):
                         data_ptr += self.size[6 * f + 4]
 
                 for f in range(files):
-                    data_ptr = (data_ptr + 0x3f) & ~0x3f
+                    data_ptr = (data_ptr + 0x3F) & ~0x3F
                     self.files[f].precomp[0].data = data_ptr
                     data_ptr += self.size[6 * f + 2]
                     if split:
-                        data_ptr = (data_ptr + 0x3f) & ~0x3f
+                        data_ptr = (data_ptr + 0x3F) & ~0x3F
                         self.files[f].precomp[1].data = data_ptr
                         data_ptr += self.size[6 * f + 5]
 
@@ -1139,16 +1158,16 @@ class WdlTable(Table):
         assert self.data
 
         j = 1 + int(self.pawns[1] > 0)
-        order = self.data[p_data] & 0x0f
-        order2 = self.data[p_data + 1] & 0x0f if self.pawns[1] else 0x0f
-        self.files[f].pieces[0] = [self.data[p_data + i + j] & 0x0f for i in range(self.num)]
+        order = self.data[p_data] & 0x0F
+        order2 = self.data[p_data + 1] & 0x0F if self.pawns[1] else 0x0F
+        self.files[f].pieces[0] = [self.data[p_data + i + j] & 0x0F for i in range(self.num)]
         self.files[f].norm[0] = [0 for _ in range(self.num)]
         self.set_norm_pawn(self.files[f].norm[0], self.files[f].pieces[0])
         self.files[f].factor[0] = [0 for _ in range(TBPIECES)]
         self.tb_size[p_tb_size] = self.calc_factors_pawn(self.files[f].factor[0], order, order2, self.files[f].norm[0], f)
 
         order = self.data[p_data] >> 4
-        order2 = self.data[p_data + 1] >> 4 if self.pawns[1] else 0x0f
+        order2 = self.data[p_data + 1] >> 4 if self.pawns[1] else 0x0F
         self.files[f].pieces[1] = [self.data[p_data + i + j] >> 4 for i in range(self.num)]
         self.files[f].norm[1] = [0 for _ in range(self.num)]
         self.set_norm_pawn(self.files[f].norm[1], self.files[f].pieces[1])
@@ -1158,8 +1177,8 @@ class WdlTable(Table):
     def setup_pieces_piece(self, p_data: int) -> None:
         assert self.data
 
-        self.pieces[0] = [self.data[p_data + i + 1] & 0x0f for i in range(self.num)]
-        order = self.data[p_data] & 0x0f
+        self.pieces[0] = [self.data[p_data + i + 1] & 0x0F for i in range(self.num)]
+        order = self.data[p_data] & 0x0F
         self.set_norm_piece(self.norm[0], self.pieces[0])
         self.tb_size[0] = self.calc_factors_piece(self.factor[0], order, self.norm[0])
 
@@ -1239,8 +1258,7 @@ class WdlTable(Table):
         return res - 2
 
 
-class DtzTable(Table):
-
+class _DtzTable(_Table):
     def init_table_dtz(self) -> None:
         with self.write_lock:
             self.init_mmap()
@@ -1255,21 +1273,21 @@ class DtzTable(Table):
             self.norm = [0 for _ in range(self.num)]
             self.tb_size = [0, 0, 0, 0]
             self.size = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-            self.files = [PawnFileDataDtz() for _ in range(4)]
+            self.files = [_PawnFileDataDtz() for _ in range(4)]
 
             files = 4 if self.data[4] & 0x02 else 1
 
             p_data = 5
 
             if not self.has_pawns:
-                self.map_idx: List[List[int]] = [[0, 0, 0, 0]]
+                self.map_idx: list[list[int]] = [[0, 0, 0, 0]]
 
                 self.setup_pieces_piece_dtz(p_data, 0)
                 p_data += self.num + 1
                 p_data += p_data & 0x01
 
                 self.precomp = self.setup_pairs(p_data, self.tb_size[0], 0, False)
-                self.flags: Union[int, List[int]] = self._flags
+                self.flags: int | list[int] = self._flags
                 p_data = self._next
                 self.p_map = p_data
                 if self.flags & 2:
@@ -1289,12 +1307,12 @@ class DtzTable(Table):
                 self.precomp.sizetable = p_data
                 p_data += self.size[1]
 
-                p_data = (p_data + 0x3f) & ~0x3f
+                p_data = (p_data + 0x3F) & ~0x3F
                 self.precomp.data = p_data
                 p_data += self.size[2]
 
-                self.key = recalc_key(self.pieces)
-                self.mirrored_key = recalc_key(self.pieces, mirror=True)
+                self.key = _recalc_key(self.pieces)
+                self.mirrored_key = _recalc_key(self.pieces, mirror=True)
             else:
                 s = 1 + int(self.pawns[1] > 0)
                 for f in range(4):
@@ -1333,13 +1351,13 @@ class DtzTable(Table):
                     p_data += self.size[3 * f + 1]
 
                 for f in range(files):
-                    p_data = (p_data + 0x3f) & ~0x3f
+                    p_data = (p_data + 0x3F) & ~0x3F
                     self.files[f].precomp.data = p_data
                     p_data += self.size[3 * f + 2]
 
             self.initialized = True
 
-    def probe_dtz_table(self, board: chess.Board, wdl: int) -> Tuple[int, int]:
+    def probe_dtz_table(self, board: chess.Board, wdl: int) -> tuple[int, int]:
         try:
             with self.read_condition:
                 self.read_count += 1
@@ -1349,7 +1367,7 @@ class DtzTable(Table):
                 self.read_count -= 1
                 self.read_condition.notify()
 
-    def _probe_dtz_table(self, board: chess.Board, wdl: int) -> Tuple[int, int]:
+    def _probe_dtz_table(self, board: chess.Board, wdl: int) -> tuple[int, int]:
         self.init_table_dtz()
         assert self.data
 
@@ -1391,11 +1409,11 @@ class DtzTable(Table):
 
             if self.flags & 2:
                 if not self.flags & 16:
-                    res = self.data[self.p_map + self.map_idx[0][WDL_TO_MAP[wdl + 2]] + res]
+                    res = self.data[self.p_map + self.map_idx[0][_WDL_TO_MAP[wdl + 2]] + res]
                 else:
-                    res = self.read_uint16(self.p_map + 2 * (self.map_idx[0][WDL_TO_MAP[wdl + 2]] + res))
+                    res = self.read_uint16(self.p_map + 2 * (self.map_idx[0][_WDL_TO_MAP[wdl + 2]] + res))
 
-            if (not (self.flags & PA_FLAGS[wdl + 2])) or (wdl & 1):
+            if (not (self.flags & _PA_FLAGS[wdl + 2])) or (wdl & 1):
                 res *= 2
         else:
             assert isinstance(self.flags, list)
@@ -1429,11 +1447,11 @@ class DtzTable(Table):
 
             if self.flags[f] & 2:
                 if not self.flags[f] & 16:
-                    res = self.data[self.p_map + self.map_idx[f][WDL_TO_MAP[wdl + 2]] + res]
+                    res = self.data[self.p_map + self.map_idx[f][_WDL_TO_MAP[wdl + 2]] + res]
                 else:
-                    res = self.read_uint16(self.p_map + 2 * (self.map_idx[f][WDL_TO_MAP[wdl + 2]] + res))
+                    res = self.read_uint16(self.p_map + 2 * (self.map_idx[f][_WDL_TO_MAP[wdl + 2]] + res))
 
-            if (not (self.flags[f] & PA_FLAGS[wdl + 2])) or (wdl & 1):
+            if (not (self.flags[f] & _PA_FLAGS[wdl + 2])) or (wdl & 1):
                 res *= 2
 
         return res, 1
@@ -1441,8 +1459,8 @@ class DtzTable(Table):
     def setup_pieces_piece_dtz(self, p_data: int, p_tb_size: int) -> None:
         assert self.data
 
-        self.pieces = [self.data[p_data + i + 1] & 0x0f for i in range(self.num)]
-        order = self.data[p_data] & 0x0f
+        self.pieces = [self.data[p_data + i + 1] & 0x0F for i in range(self.num)]
+        order = self.data[p_data] & 0x0F
         self.set_norm_piece(self.norm, self.pieces)
         self.tb_size[p_tb_size] = self.calc_factors_piece(self.factor, order, self.norm)
 
@@ -1450,9 +1468,9 @@ class DtzTable(Table):
         assert self.data
 
         j = 1 + int(self.pawns[1] > 0)
-        order = self.data[p_data] & 0x0f
-        order2 = self.data[p_data + 1] & 0x0f if self.pawns[1] else 0x0f
-        self.files[f].pieces = [self.data[p_data + i + j] & 0x0f for i in range(self.num)]
+        order = self.data[p_data] & 0x0F
+        order2 = self.data[p_data + 1] & 0x0F if self.pawns[1] else 0x0F
+        self.files[f].pieces = [self.data[p_data + i + j] & 0x0F for i in range(self.num)]
 
         self.files[f].norm = [0 for _ in range(self.num)]
         self.set_norm_pawn(self.files[f].norm, self.files[f].pieces)
@@ -1465,32 +1483,33 @@ class Tablebase:
     """
     Manages a collection of tablebase files for probing.
     """
-    def __init__(self, *, max_fds: Optional[int] = 128, VariantBoard: Type[chess.Board] = chess.Board) -> None:
-        self.variant = VariantBoard
 
-        self.max_fds = max_fds
-        self.lru: Deque[Table] = collections.deque()
-        self.lru_lock = threading.Lock()
+    def __init__(self, *, max_fds: int | None = 128, VariantBoard: type[chess.Board] = chess.Board) -> None:
+        self._variant = VariantBoard
 
-        self.wdl: Dict[str, Table] = {}
-        self.dtz: Dict[str, Table] = {}
+        self._max_fds = max_fds
+        self._lru: collections.deque[_Table] = collections.deque()
+        self._lru_lock = threading.Lock()
 
-    def _bump_lru(self, table: Table) -> None:
-        if self.max_fds is None:
+        self._wdl: dict[str, _Table] = {}
+        self._dtz: dict[str, _Table] = {}
+
+    def _bump_lru(self, table: _Table) -> None:
+        if self._max_fds is None:
             return
 
-        with self.lru_lock:
+        with self._lru_lock:
             try:
-                self.lru.remove(table)
-                self.lru.appendleft(table)
+                self._lru.remove(table)
+                self._lru.appendleft(table)
             except ValueError:
-                self.lru.appendleft(table)
+                self._lru.appendleft(table)
 
-                if len(self.lru) > self.max_fds:
-                    self.lru.pop().close()
+                if len(self._lru) > self._max_fds:
+                    self._lru.pop().close()
 
-    def _open_table(self, hashtable: Dict[str, Table], Table: Type[Table], path: str) -> int:
-        table = Table(path, variant=self.variant)
+    def _open_table(self, hashtable: dict[str, _Table], table_class: type[_Table], path: str) -> int:
+        table = table_class(path, variant=self._variant)
 
         if table.key in hashtable:
             hashtable[table.key].close()
@@ -1499,7 +1518,7 @@ class Tablebase:
         hashtable[table.mirrored_key] = table
         return 1
 
-    def add_directory(self, directory: str, *, load_wdl: bool = True, load_dtz: bool = True) -> int:
+    def add_directory(self, directory: _StrPath, *, load_wdl: bool = True, load_dtz: bool = True) -> int:
         """
         Adds tables from a directory.
 
@@ -1512,25 +1531,26 @@ class Tablebase:
 
         Returns the number of table files that were found.
         """
-        directory = os.path.abspath(directory)
+        directory = os.path.abspath(os.fspath(directory))
         return sum(self.add_file(os.path.join(directory, filename), load_wdl=load_wdl, load_dtz=load_dtz) for filename in os.listdir(directory))
 
-    def add_file(self, path: str, *, load_wdl: bool = True, load_dtz: bool = True) -> int:
+    def add_file(self, path: _StrPath, *, load_wdl: bool = True, load_dtz: bool = True) -> int:
+        path = os.fspath(path)
         tablename, ext = os.path.splitext(os.path.basename(path))
-        if is_tablename(tablename, one_king=self.variant.one_king) and os.path.isfile(path):
+        if is_tablename(tablename, one_king=self._variant.one_king) and os.path.isfile(path):
             if load_wdl:
-                if ext == self.variant.tbw_suffix:
-                    return self._open_table(self.wdl, WdlTable, path)
-                elif "P" not in tablename and ext == self.variant.pawnless_tbw_suffix:
-                    return self._open_table(self.wdl, WdlTable, path)
+                if ext == self._variant.tbw_suffix:
+                    return self._open_table(self._wdl, _WdlTable, path)
+                elif "P" not in tablename and ext == self._variant.pawnless_tbw_suffix:
+                    return self._open_table(self._wdl, _WdlTable, path)
             if load_dtz:
-                if ext == self.variant.tbz_suffix:
-                    return self._open_table(self.dtz, DtzTable, path)
-                elif "P" not in tablename and ext == self.variant.pawnless_tbz_suffix:
-                    return self._open_table(self.dtz, DtzTable, path)
+                if ext == self._variant.tbz_suffix:
+                    return self._open_table(self._dtz, _DtzTable, path)
+                elif "P" not in tablename and ext == self._variant.pawnless_tbz_suffix:
+                    return self._open_table(self._dtz, _DtzTable, path)
         return 0
 
-    def probe_wdl_table(self, board: chess.Board) -> int:
+    def _probe_wdl_table(self, board: chess.Board) -> int:
         # Test for variant end.
         if board.is_variant_win():
             return 2
@@ -1540,25 +1560,25 @@ class Tablebase:
             return -2
 
         # Test for KvK.
-        if self.variant.one_king and board.kings == board.occupied:
+        if self._variant.one_king and board.kings == board.occupied:
             return 0
 
         key = calc_key(board)
         try:
-            table = typing.cast(WdlTable, self.wdl[key])
+            table = typing.cast(_WdlTable, self._wdl[key])
         except KeyError:
-            if chess.popcount(board.occupied) > TBPIECES:
-                raise KeyError(f"syzygy tables support up to {TBPIECES} pieces, not {chess.popcount(board.occupied)}: {board.fen()}")
+            if board.piece_count() > TBPIECES:
+                raise KeyError(f"syzygy tables support up to {TBPIECES} pieces, not {board.piece_count()}: {board.fen()}")
             raise MissingTableError(f"did not find wdl table {key}")
 
         self._bump_lru(table)
 
         return table.probe_wdl_table(board)
 
-    def probe_ab(self, board: chess.Board, alpha: int, beta: int, threats: bool = False) -> Tuple[int, int]:
+    def _probe_ab(self, board: chess.Board, alpha: int, beta: int, threats: bool = False) -> tuple[int, int]:
         # Check preconditions.
-        if board.uci_variant != self.variant.uci_variant:
-            raise KeyError(f"tablebase has been opened for {self.variant.uci_variant}, probed with: {board.uci_variant}")
+        if board.uci_variant != self._variant.uci_variant:
+            raise KeyError(f"tablebase has been opened for {self._variant.uci_variant}, probed with: {board.uci_variant}")
         if board.castling_rights:
             raise KeyError(f"syzygy tables do not contain positions with castling rights: {board.fen()}")
 
@@ -1566,11 +1586,11 @@ class Tablebase:
         # positions that have more pieces than the maximum number of supported
         # pieces. We artificially limit this to one additional level, to
         # make sure search remains somewhat bounded.
-        if chess.popcount(board.occupied) > TBPIECES + 1:
-            raise KeyError(f"syzygy tables support up to {TBPIECES} pieces, not {chess.popcount(board.occupied)}: {board.fen()}")
+        if board.piece_count() > TBPIECES + 1:
+            raise KeyError(f"syzygy tables support up to {TBPIECES} pieces, not {board.piece_count()}: {board.fen()}")
 
         # Special case: Variant with compulsory captures.
-        if self.variant.captures_compulsory:
+        if self._variant.captures_compulsory:
             if board.is_variant_win():
                 return 2, 2
             elif board.is_variant_loss():
@@ -1578,13 +1598,13 @@ class Tablebase:
             elif board.is_variant_draw():
                 return 0, 2
 
-            return self.sprobe_ab(board, alpha, beta, threats)
+            return self._sprobe_ab(board, alpha, beta, threats)
 
         # Generate non-ep captures.
         for move in board.generate_legal_moves(to_mask=board.occupied_co[not board.turn]):
             board.push(move)
             try:
-                v_plus, _ = self.probe_ab(board, -beta, -alpha)
+                v_plus, _ = self._probe_ab(board, -beta, -alpha)
                 v = -v_plus
             finally:
                 board.pop()
@@ -1594,16 +1614,16 @@ class Tablebase:
                     return v, 2
                 alpha = v
 
-        v = self.probe_wdl_table(board)
+        v = self._probe_wdl_table(board)
 
         if alpha >= v:
             return alpha, 1 + int(alpha > 0)
         else:
             return v, 1
 
-    def sprobe_ab(self, board: chess.Board, alpha: int, beta: int, threats: bool = False) -> Tuple[int, int]:
+    def _sprobe_ab(self, board: chess.Board, alpha: int, beta: int, threats: bool = False) -> tuple[int, int]:
         if chess.popcount(board.occupied_co[not board.turn]) > 1:
-            v, captures_found = self.sprobe_capts(board, alpha, beta)
+            v, captures_found = self._sprobe_capts(board, alpha, beta)
             if captures_found:
                 return v, 2
         else:
@@ -1612,11 +1632,11 @@ class Tablebase:
 
         threats_found = False
 
-        if threats or chess.popcount(board.occupied) >= 6:
+        if threats or board.piece_count() >= 6:
             for threat in board.generate_legal_moves(~board.pawns):
                 board.push(threat)
                 try:
-                    v_plus, captures_found = self.sprobe_capts(board, -beta, -alpha)
+                    v_plus, captures_found = self._sprobe_capts(board, -beta, -alpha)
                     v = -v_plus
                 finally:
                     board.pop()
@@ -1627,13 +1647,13 @@ class Tablebase:
                     if alpha >= beta:
                         return v, 3
 
-        v = self.probe_wdl_table(board)
+        v = self._probe_wdl_table(board)
         if v > alpha:
             return v, 1
         else:
             return alpha, 3 if threats_found else 1
 
-    def sprobe_capts(self, board: chess.Board, alpha: int, beta: int) -> Tuple[int, int]:
+    def _sprobe_capts(self, board: chess.Board, alpha: int, beta: int) -> tuple[int, int]:
         captures_found = False
 
         for move in board.generate_legal_captures():
@@ -1641,7 +1661,7 @@ class Tablebase:
 
             board.push(move)
             try:
-                v_plus, _ = self.sprobe_ab(board, -beta, -alpha)
+                v_plus, _ = self._sprobe_ab(board, -beta, -alpha)
                 v = -v_plus
             finally:
                 board.pop()
@@ -1687,10 +1707,10 @@ class Tablebase:
             Note that probing corrupted table files is undefined behavior.
         """
         # Probe.
-        v, _ = self.probe_ab(board, -2, 2)
+        v, _ = self._probe_ab(board, -2, 2)
 
         # If en passant is not possible, we are done.
-        if not board.ep_square or self.variant.captures_compulsory:
+        if not board.ep_square or self._variant.captures_compulsory:
             return v
 
         # Now handle en passant.
@@ -1700,7 +1720,7 @@ class Tablebase:
         for move in board.generate_legal_ep():
             board.push(move)
             try:
-                v0_plus, _ = self.probe_ab(board, -2, 2)
+                v0_plus, _ = self._probe_ab(board, -2, 2)
                 v0 = -v0_plus
             finally:
                 board.pop()
@@ -1719,16 +1739,16 @@ class Tablebase:
 
         return v
 
-    def get_wdl(self, board: chess.Board, default: Optional[int] = None) -> Optional[int]:
+    def get_wdl(self, board: chess.Board, default: int | None = None) -> int | None:
         try:
             return self.probe_wdl(board)
         except KeyError:
             return default
 
-    def probe_dtz_table(self, board: chess.Board, wdl: int) -> Tuple[int, int]:
+    def _probe_dtz_table(self, board: chess.Board, wdl: int) -> tuple[int, int]:
         key = calc_key(board)
         try:
-            table = typing.cast(DtzTable, self.dtz[key])
+            table = typing.cast(_DtzTable, self._dtz[key])
         except KeyError:
             raise MissingTableError(f"did not find dtz table {key}")
 
@@ -1736,14 +1756,14 @@ class Tablebase:
 
         return table.probe_dtz_table(board, wdl)
 
-    def probe_dtz_no_ep(self, board: chess.Board) -> int:
-        wdl, success = self.probe_ab(board, -2, 2, threats=True)
+    def _probe_dtz_no_ep(self, board: chess.Board) -> int:
+        wdl, success = self._probe_ab(board, -2, 2, threats=True)
 
         if wdl == 0:
             return 0
 
         if success == 2 or not board.occupied_co[board.turn] & ~board.pawns:
-            return dtz_before_zeroing(wdl)
+            return _dtz_before_zeroing(wdl)
 
         if wdl > 0:
             # The position is a win or a cursed win by a threat move.
@@ -1765,12 +1785,12 @@ class Tablebase:
                 if v == wdl:
                     return 1 if v == 2 else 101
 
-        dtz, success = self.probe_dtz_table(board, wdl)
+        dtz, success = self._probe_dtz_table(board, wdl)
         if success >= 0:
-            return dtz_before_zeroing(wdl) + (dtz if wdl > 0 else -dtz)
+            return _dtz_before_zeroing(wdl) + (dtz if wdl > 0 else -dtz)
 
         if wdl > 0:
-            best = 0xffff
+            best = 0xFFFF
 
             for move in board.generate_legal_moves(~board.pawns, ~board.occupied):
                 board.push(move)
@@ -1796,7 +1816,7 @@ class Tablebase:
                         if wdl == -2:
                             v = -1
                         else:
-                            v, success = self.probe_ab(board, 1, 2, threats=True)
+                            v, success = self._probe_ab(board, 1, 2, threats=True)
                             v = 0 if v == 2 else -101
                     else:
                         v = -self.probe_dtz(board) - 1
@@ -1849,7 +1869,7 @@ class Tablebase:
         +-----+------------------+--------------------------------------------+
 
         The return value can be off by one: a return value -n can mean a
-        losing zeroing move in in n + 1 plies and a return value +n can mean a
+        losing zeroing move in n + 1 plies and a return value +n can mean a
         winning zeroing move in n + 1 plies.
         This implies some primary tablebase lines may waste up to 1 ply.
         Rounding is never used for endgame phases where it would change the
@@ -1882,9 +1902,9 @@ class Tablebase:
 
             Note that probing corrupted table files is undefined behavior.
         """
-        v = self.probe_dtz_no_ep(board)
+        v = self._probe_dtz_no_ep(board)
 
-        if not board.ep_square or self.variant.captures_compulsory:
+        if not board.ep_square or self._variant.captures_compulsory:
             return v
 
         v1 = -3
@@ -1893,7 +1913,7 @@ class Tablebase:
         for move in board.generate_legal_ep():
             board.push(move)
             try:
-                v0_plus, _ = self.probe_ab(board, -2, 2)
+                v0_plus, _ = self._probe_ab(board, -2, 2)
                 v0 = -v0_plus
             finally:
                 board.pop()
@@ -1902,7 +1922,7 @@ class Tablebase:
                 v1 = v0
 
         if v1 > -3:
-            v1 = WDL_TO_DTZ[v1 + 2]
+            v1 = _WDL_TO_DTZ[v1 + 2]
             if v < -100:
                 if v1 >= 0:
                     v = v1
@@ -1923,7 +1943,7 @@ class Tablebase:
 
         return v
 
-    def get_dtz(self, board: chess.Board, default: Optional[int] = None) -> Optional[int]:
+    def get_dtz(self, board: chess.Board, default: int | None = None) -> int | None:
         try:
             return self.probe_dtz(board)
         except KeyError:
@@ -1931,24 +1951,26 @@ class Tablebase:
 
     def close(self) -> None:
         """Closes all loaded tables."""
-        while self.wdl:
-            _, wdl = self.wdl.popitem()
+        while self._wdl:
+            _, wdl = self._wdl.popitem()
             wdl.close()
 
-        while self.dtz:
-            _, dtz = self.dtz.popitem()
+        while self._dtz:
+            _, dtz = self._dtz.popitem()
             dtz.close()
 
-        self.lru.clear()
+        self._lru.clear()
 
     def __enter__(self) -> Tablebase:
         return self
 
-    def __exit__(self, exc_type: Optional[Type[BaseException]], exc_value: Optional[BaseException], traceback: Optional[TracebackType]) -> None:
+    def __exit__(self, exc_type: type[BaseException] | None, exc_value: BaseException | None, traceback: TracebackType | None) -> None:
         self.close()
 
 
-def open_tablebase(directory: str, *, load_wdl: bool = True, load_dtz: bool = True, max_fds: Optional[int] = 128, VariantBoard: Type[chess.Board] = chess.Board) -> Tablebase:
+def open_tablebase(
+    directory: _StrPath, *, load_wdl: bool = True, load_dtz: bool = True, max_fds: int | None = 128, VariantBoard: type[chess.Board] = chess.Board
+) -> Tablebase:
     """
     Opens a collection of tables for probing. See
     :class:`~chess.syzygy.Tablebase`.

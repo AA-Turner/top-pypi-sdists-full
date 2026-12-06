@@ -1,6 +1,6 @@
 [project]
 name = "strongtyping"
-version = "3.14.6"
+version = "3.14.9"
 authors = [
     { name = "FelixTheC" },
 ]
@@ -9,9 +9,9 @@ readme = "README.md"
 requires-python = ">=3.14"
 
 dependencies = [
-    "ujson>=6.0.0",
-    "librt>=0.16.0",
-    "typing-extensions>=4.16.0",
+    "ujson==6.1.0",
+    "librt==0.17.0",
+    "typing-extensions==4.16.0",
 ]
 classifiers = [
     "License :: OSI Approved :: MIT License",
@@ -35,7 +35,7 @@ addopts = "--cov=strongtyping --cov-report=term-missing"
 # Since you are using mypyc, setuptools is currently the most stable backend
 # for handling C-extensions via a setup.py or build script.
 [build-system]
-requires = ["setuptools>=61.0", "wheel", "mypy>=1.20.1", "mypy[mypyc]>=1.20.1", "librt>=0.10.0"]
+requires = ["setuptools>=84.1.0", "wheel", "mypy>=1.20.1", "mypy[mypyc]>=1.20.1", "librt>=0.10.0"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
@@ -52,15 +52,15 @@ include-package-data = true
 [dependency-groups]
 dev = [
     "mypy[mypyc]>=1.20.1",
-    "pytest>=9.0.3",
-    "pytest-cov>=7.1.0",
-    "black>=24.0.0",
-    "isort>=5.13.0",
-    "ruff>=0.3.0",
-    "cibuildwheel>=3.4.1",
-    "pyyaml>=6.0.3",
-    "tox>=4.53.1",
-    "pytest-asyncio>=1.4.0",
+    "setuptools>=84.1.0",
+    "filelock>=4.3.0",
+    "pytest==9.2.0",
+    "pytest-cov==7.1.0",
+    "ruff==0.17.6",
+    "cibuildwheel==4.3.5",
+    "pyyaml==6.0.4",
+    "tox==4.67.18",
+    "pytest-asyncio==2.0.0a1",
 ]
 
 # --- TOOL CONFIGS ---
@@ -69,12 +69,6 @@ line-length = 100
 target-version = "py313"
 src = ["src"]
 exclude = ["src/strongtyping/tests"]
-
-[tool.mypy]
-python_version = "3.13"
-strict = true
-mypy_path = "src"
-exclude = ['^tests/']
 
 [tool.cibuildwheel]
 build = "cp313-* cp314-* cp315-*"

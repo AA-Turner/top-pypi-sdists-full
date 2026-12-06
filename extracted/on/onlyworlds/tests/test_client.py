@@ -73,6 +73,24 @@ def test_list_query_is_built_not_concatenated(make_client: MakeClient) -> None:
     assert q == "limit=5&cursor=a%20b%26c%3D1&expand=friends,location&fields=name&name__icontains=x%20y&supertype=s"
 
 
+def test_backlinks_sends_its_path_and_query(make_client: MakeClient) -> None:
+    page = {"data": [], "has_more": False, "next_cursor": None, "counts": {}, "total": 0}
+    t = FakeTransport(handler=lambda *a: jresp(200, page))
+    c = make_client(t)
+    assert c.backlinks("location", ID) == page
+    c.backlinks(
+        "location", ID, source_type="character", field="location", fields=["name", "supertype"],
+        limit=5, cursor="a b", view_as="public",
+    )  # fmt: skip
+    paths = [call.url.split("/api/v2/", 1)[1] for call in t.calls]
+    assert paths[0] == f"location/{ID}/backlinks?limit={c.page_size}"
+    assert paths[1] == (
+        f"location/{ID}/backlinks?source_type=character&field=location&fields=name,supertype&limit=5&cursor=a%20b&as=public"
+    )
+    with pytest.raises(ValueError):
+        c.backlinks("location", "a/b")
+
+
 def test_a_filter_with_an_empty_value_is_sent_as_key_equals(make_client: MakeClient) -> None:
     # keel reads an empty filter value as a filter of its own (0.89.1); outside ``filter`` an empty value is not sent.
     t = FakeTransport(handler=lambda *a: jresp(200, {"data": [], "has_more": False, "next_cursor": None}))
@@ -808,6 +826,18 @@ def test_resync_reason_reads_the_409_envelope() -> None:
     assert ApiError("GET", "changes/", jresp(409, odd)).resync_reason is None
     other = {"error": {"type": "invalid_request", "code": "id_conflict", "reason": "role"}}
     assert ApiError("POST", "bulk/", jresp(409, other)).resync_reason is None
+
+
+def test_link_target_names_the_element_a_400_invalid_link_refused() -> None:
+    """keel's invalid_link carries the element it names in ``target_type`` and ``target_id``."""
+    named = {"error": {"type": "invalid_request", "code": "invalid_link", "target_type": "location", "target_id": "b1"}}
+    assert ApiError("POST", "character/", jresp(400, named)).link_target == {"type": "location", "id": "b1"}
+    half = {"error": {"type": "invalid_request", "code": "invalid_link", "target_type": "location"}}
+    assert ApiError("POST", "character/", jresp(400, half)).link_target is None
+    other = {
+        "error": {"type": "invalid_request", "code": "invalid_request", "target_type": "location", "target_id": "b1"}
+    }
+    assert ApiError("POST", "character/", jresp(400, other)).link_target is None
 
 
 def test_limit_names_the_size_limit_a_422_passed() -> None:

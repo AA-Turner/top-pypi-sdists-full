@@ -421,7 +421,10 @@ class BackgroundHost:
             self.ended += 1
             failed = code > 0 and code not in CLEAN_EXITS and lived < EARLY_EXIT_S
             if failed:
-                self._failing[child.key] = time.monotonic() + FAILING_S
+                now = time.monotonic()
+                # Expired keys go as a new one comes (B9: one per key ever failed, kept until a restart).
+                self._failing = {key: until for key, until in self._failing.items() if until > now}
+                self._failing[child.key] = now + FAILING_S
         if failed:
             self.log(
                 f"background: {child.key}'s child (pid {child.pid}) exited {code} after {lived:.1f} s; "

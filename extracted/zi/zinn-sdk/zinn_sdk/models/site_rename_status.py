@@ -13,6 +13,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.rename_dns_record import RenameDnsRecord
     from ..models.site_rename_failure import SiteRenameFailure
+    from ..models.site_rename_retrying import SiteRenameRetrying
 
 
 T = TypeVar("T", bound="SiteRenameStatus")
@@ -38,6 +39,9 @@ class SiteRenameStatus:
             point at us: the customer keeps their own DNS, adds `failed.dns_record` there and tries again; not a platform
             fault), `domain_in_use` (another site took the name while the change ran; never says whose) or `our_side` (any
             other failure: contact support).
+        retrying (None | SiteRenameRetrying | Unset): Set while the change failed on our side and is paused before it
+            tries again by itself (the site is still on its current domain; nothing has switched). The change can still be
+            cancelled, or a different domain chosen, during this pause. Null otherwise.
         domain_state (DomainAttachState | None | Unset): The live state of the domain the change is attaching
             (`waiting_for` or `waiting_for_certificate`), read from public DNS (cached 60 s); null when no change is in
             progress. `nameservers_elsewhere` and `no_address_record` name the customer's next step; `not_attached` never
@@ -54,6 +58,7 @@ class SiteRenameStatus:
     waiting_for_certificate: None | str
     dns_record: None | RenameDnsRecord
     failed: None | SiteRenameFailure
+    retrying: None | SiteRenameRetrying | Unset = UNSET
     domain_state: DomainAttachState | None | Unset = UNSET
     pointed_by_us: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -61,6 +66,7 @@ class SiteRenameStatus:
     def to_dict(self) -> dict[str, Any]:
         from ..models.rename_dns_record import RenameDnsRecord  # noqa: PLC0415
         from ..models.site_rename_failure import SiteRenameFailure  # noqa: PLC0415
+        from ..models.site_rename_retrying import SiteRenameRetrying  # noqa: PLC0415
 
         site_id = str(self.site_id)
 
@@ -81,6 +87,14 @@ class SiteRenameStatus:
             failed = self.failed.to_dict()
         else:
             failed = self.failed
+
+        retrying: dict[str, Any] | None | Unset
+        if isinstance(self.retrying, Unset):
+            retrying = UNSET
+        elif isinstance(self.retrying, SiteRenameRetrying):
+            retrying = self.retrying.to_dict()
+        else:
+            retrying = self.retrying
 
         domain_state: None | str | Unset
         if isinstance(self.domain_state, Unset):
@@ -103,6 +117,8 @@ class SiteRenameStatus:
                 "failed": failed,
             }
         )
+        if retrying is not UNSET:
+            field_dict["retrying"] = retrying
         if domain_state is not UNSET:
             field_dict["domain_state"] = domain_state
         if pointed_by_us is not UNSET:
@@ -114,6 +130,7 @@ class SiteRenameStatus:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.rename_dns_record import RenameDnsRecord  # noqa: PLC0415
         from ..models.site_rename_failure import SiteRenameFailure  # noqa: PLC0415
+        from ..models.site_rename_retrying import SiteRenameRetrying  # noqa: PLC0415
 
         d = dict(src_dict)
         site_id = UUID(d.pop("site_id"))
@@ -162,6 +179,23 @@ class SiteRenameStatus:
 
         failed = _parse_failed(d.pop("failed"))
 
+        def _parse_retrying(data: object) -> None | SiteRenameRetrying | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                retrying_type_0 = SiteRenameRetrying.from_dict(data)
+
+                return retrying_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | SiteRenameRetrying | Unset, data)
+
+        retrying = _parse_retrying(d.pop("retrying", UNSET))
+
         def _parse_domain_state(data: object) -> DomainAttachState | None | Unset:
             if data is None:
                 return data
@@ -187,6 +221,7 @@ class SiteRenameStatus:
             waiting_for_certificate=waiting_for_certificate,
             dns_record=dns_record,
             failed=failed,
+            retrying=retrying,
             domain_state=domain_state,
             pointed_by_us=pointed_by_us,
         )

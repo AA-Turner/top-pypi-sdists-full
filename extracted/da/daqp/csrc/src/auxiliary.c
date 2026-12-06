@@ -21,36 +21,6 @@
 #define DAQP_HAS_L1(work) ((work)->settings->w_soft != 0)
 #endif
 
-// Reciprocal quadratic weight of the active side of constraint id (zero
-// selects settings->rho_soft, which is given in the normalized formulation)
-static inline c_float daqp_soft_rho(DAQPWorkspace *work, const int id){
-#ifdef DAQP_SOFT_WEIGHTS
-    if(work->rho_ls != NULL){
-        const c_float rho = DAQP_IS_LOWER(id) ? work->rho_ls[id] : work->rho_us[id];
-        if(rho != 0)
-            return work->scaling ? rho*work->scaling[id]*work->scaling[id] : rho;
-    }
-#else
-    (void)id;
-#endif
-    return work->settings->rho_soft;
-}
-
-// Linear weight of the active side of constraint id, i.e. what the multiplier
-// has to exceed for the slack to become nonzero (zero selects settings->w_soft)
-static inline c_float daqp_soft_w(DAQPWorkspace *work, const int id){
-#ifdef DAQP_SOFT_WEIGHTS
-    if(work->w_ls != NULL){
-        const c_float w = DAQP_IS_LOWER(id) ? work->w_ls[id] : work->w_us[id];
-        if(w != 0)
-            return work->scaling ? w/work->scaling[id] : w;
-    }
-#else
-    (void)id;
-#endif
-    return work->settings->w_soft;
-}
-
 // Signed violation of a free soft constraint for multiplier lam. At lam = 0,
 // its negative is the shift of the dual linear term.
 static inline c_float daqp_soft_residual(DAQPWorkspace *work, const int id,
@@ -199,8 +169,10 @@ void daqp_compute_primal_and_fval(DAQPWorkspace *work){
             else work->u[id]-=li; // Hessian is identity
         }
         else{ // General constraint
-            for(j=0,disp=work->n*(id-work->ms);j<work->n;j++)
-                work->u[j]-=work->M[disp++]*li;
+            int len;
+            const c_float* Mi = daqp_M_row(work,id,&len);
+            for(j=0;j<len;j++)
+                work->u[j]-=Mi[j]*li;
         }
         if(DAQP_IS_SOFT(id)){
             fval += has_l1 ? daqp_soft_penalty(work,id,li)
@@ -212,6 +184,45 @@ void daqp_compute_primal_and_fval(DAQPWorkspace *work){
         fval+=work->u[j]*work->u[j];
     work->fval = fval;
 }
+// Add a violated soft constraint with a linear weight w (violation v > 0) in the slack state of the multiplier it
+// would take alone, in the one-dimensional problem along it with the curvature d of its new pivot: free if v > w d,
+// else zero (adding it with a zero slack whenever v <= w releases most of them again in the next iteration)
+static void daqp_add_soft(DAQPWorkspace *work, const int id, const c_float v){
+    const int k = work->n_active;
+    const c_float w = daqp_soft_w(work,id);
+    c_float mag = 0;
+    int i, ns_active = 1;
+    work->sense[id] &= ~DAQP_SLACK_SWITCHED;
+    DAQP_SET_MUTABLE(id);
+    DAQP_SET_SLACK_FIXED(id);
+    DAQP_SET_ACTIVE(id);
+    daqp_update_LDL_add(work,id,0);
+    if(v > w*work->D[k]){
+        // A free slack adds rho to the diagonal of the new (last) row, and relaxes the singularity as in
+        // daqp_update_LDL_add
+        DAQP_SET_SLACK_FREE(id);
+        work->D[k] += daqp_soft_rho(work,id);
+        mag = w;
+        if(work->sing_ind == k){
+            for(i = 0; i < k; i++) if(DAQP_IS_SOFT(work->WS[i]) && DAQP_IS_SLACK_FREE(work->WS[i])) ns_active++;
+            if(work->D[k] >= work->settings->sing_tol && k < work->n + ns_active) work->sing_ind = DAQP_EMPTY_IND;
+        }
+    }
+    work->WS[k] = id;
+    work->lam[k] = DAQP_IS_LOWER(id) ? -mag : mag;
+    work->n_active++;
+    daqp_pivot_last(work);
+}
+
+// Feasibility mode, in which the simple bounds can certify infeasibility (daqp_box_farkas): H = NULL,
+// f = NULL, with simple bounds, and not multistage, BnB or hierarchical (which uses xold)
+static int daqp_feasibility_mode(const DAQPWorkspace *work){
+    return work->ms > 0 && work->bnb == NULL && !DAQP_IS_HIERARCHICAL(work) && work->Rinv == NULL &&
+        work->RinvD == NULL && work->v == NULL && work->Mop == NULL;
+}
+
+// Add the most violated constraint to the working set. Returns 1 if one was added, 0 if none is
+// violated, and -1 if the simple bounds certify infeasibility (see daqp_box_farkas)
 int daqp_add_infeasible(DAQPWorkspace *work){
     int j,disp;
     c_float ep = -work->settings->primal_tol;
@@ -220,6 +231,7 @@ int daqp_add_infeasible(DAQPWorkspace *work){
     c_float Mu,min_cand;
     int isupper=0, add_ind=DAQP_EMPTY_IND;
     const c_float noise = daqp_noise_floor(work); // 0 unless cycling persisted
+    const int fm = daqp_feasibility_mode(work); // (see daqp_box_farkas)
     // Simple bounds
     for(j=0, disp=0;j<work->ms;j++){
         // Never activate immutable or already active constraints
@@ -279,6 +291,18 @@ int daqp_add_infeasible(DAQPWorkspace *work){
     }
     // No constraint is infeasible => return
     if(add_ind == DAQP_EMPTY_IND) return 0;
+    // A simple bound would enter: the simple bounds might certify infeasibility instead (Farkas)
+    if(add_ind < work->ms && fm){
+        if(daqp_box_farkas(work, work->u, work->lam_star, 0)) return -1;
+        // ... or the dual step lam_star-lam (in lam, which is discarded below unless a certificate is
+        // found), which lacks the part of the multipliers that only follows the primal iterate
+        for(j = 0; j < work->n_active; j++) work->lam[j] = work->lam_star[j]-work->lam[j];
+        if(daqp_box_farkas(work, NULL, work->lam, 0)){
+            // Restore the dual iterate (the working set is kept for a hot start)
+            for(j = 0; j < work->n_active; j++) work->lam[j] = work->lam_star[j]-work->lam[j];
+            return -1;
+        }
+    }
     // Otherwise add infeasible constraint to working set
     if(isupper)
         DAQP_SET_UPPER(add_ind);
@@ -287,7 +311,10 @@ int daqp_add_infeasible(DAQPWorkspace *work){
     // Set lam = lam_star
     c_float *swp_ptr;
     swp_ptr=work->lam; work->lam = work->lam_star; work->lam_star=swp_ptr;
-    daqp_add_constraint(work,add_ind,isupper ? -min_val : min_val);
+    if(DAQP_IS_SOFT(add_ind) && work->bnb == NULL && daqp_soft_w(work,add_ind) > 0)
+        daqp_add_soft(work,add_ind,-min_val);
+    else
+        daqp_add_constraint(work,add_ind,isupper ? -min_val : min_val);
     return 1;
 }
 
@@ -295,6 +322,10 @@ int daqp_add_infeasible(DAQPWorkspace *work){
 // A NULL Mu buffer keeps the row-wise fallback active.
 void daqp_compute_Mu(DAQPWorkspace *work){
     if(work->Mu == NULL) return;
+    if(work->Mop != NULL){
+        work->Mop->product(work->Mop->data,work->u,work->Mu);
+        return;
+    }
     daqp_M_times(work->M,work->u,work->m-work->ms,work->n,work->Mu,NULL);
 }
 // Lower bound sum rho*p_i^2 (free soft slacks) on the dual curvature along the
@@ -314,8 +345,10 @@ static c_float daqp_soft_curvature(DAQPWorkspace *work){
     return ps > DAQP_SOFT_CURV_TOL*pp ? c : 0;
 }
 
-// Step lam toward lam_star (along lam_star if singular) until a multiplier
-// reaches zero (removal) or passes w (slack switch). Returns 0 if full step
+/* Step lam toward lam_star (along lam_star if singular) until a multiplier
+ * reaches zero (removal) or passes w (slack switch). A singular direction
+ * through free slacks is blocked by them (its pivot is restored). Returns 0 if
+ * the full step is taken (singular: infeasible), 1 if the working set changed. */
 int daqp_remove_blocking(DAQPWorkspace *work){
     int i, ind, rm_ind = DAQP_EMPTY_IND;
     const int singular = work->sing_ind != DAQP_EMPTY_IND;
@@ -348,9 +381,11 @@ int daqp_remove_blocking(DAQPWorkspace *work){
                     continue;
                 target = w; // A zero slack is released
             }
-            // Switching back at w without a primal step is rounding
+            // Switching back at w without a primal step is rounding (avoids
+            // ping-pong, e.g. for duplicate soft constraints) if the multiplier
+            // only falls below w by rounding
             if(!singular && w > 0 && target == w && (work->sense[ind] & DAQP_SLACK_SWITCHED) &&
-                    (lower ? -work->lam[i] : work->lam[i]) == w)
+                    (lower ? -work->lam[i] : work->lam[i]) == w && w-ystar <= 1e-6*(1+w))
                 continue;
         }
 
@@ -393,7 +428,7 @@ int daqp_remove_blocking(DAQPWorkspace *work){
     ind = work->WS[rm_ind];
     if(rm_target == 0){ // The constraint leaves the working set
         daqp_remove_constraint(work,rm_ind);
-        // Earlier slack switches are now genuine
+        // Earlier slack switches are now genuine (only L1 slacks switch)
         if(has_l1)
             for(i = 0; i < work->n_active; i++)
                 work->sense[work->WS[i]] &= ~DAQP_SLACK_SWITCHED;
@@ -450,11 +485,13 @@ static void daqp_solve_Lt(const c_float *L, c_float *x, const int n){
     }
 }
 // Row id of M (rows id < ms are rows of Rinv) times v
-static c_float daqp_row_dot(const DAQPWorkspace *work, const int id, const c_float* v){
+c_float daqp_row_dot(DAQPWorkspace *work, const int id, const c_float* v){
     int j, disp;
     c_float s = 0;
-    if(id >= work->ms)
-        for(j = 0, disp = work->n*(id-work->ms); j < work->n; j++) s += work->M[disp++]*v[j];
+    if(id >= work->ms){
+        const c_float* Mi = daqp_M_row(work,id,&disp);
+        s = daqp_dot_inline(Mi,v,disp);
+    }
     else if(work->Rinv != NULL)
         for(j = id, disp = DAQP_R_OFFSET(id,work->n); j < work->n; j++) s += work->Rinv[disp+j]*v[j];
     else s = v[id];
@@ -575,6 +612,74 @@ int daqp_drop_singular_last(DAQPWorkspace *work){
     return id;
 }
 
+// Whether the multipliers y = lam of the working set, with u = -M_W'y (formed in xold if NULL),
+// certify infeasibility in feasibility mode (daqp_feasibility_mode), Farkas: every
+// feasible x has q'x <= y'd (= for equalities), with q the combination of the general constraints,
+// which no x in the box of the (hard) simple bounds satisfies
+int daqp_box_farkas(DAQPWorkspace *work, const c_float *u, const c_float *lam, const int equality){
+    int i, j, id, n_skip = 0, n_ws = 0;
+    const int n = work->n, ms = work->ms;
+    c_float yd = 0, tol = 0, qmin = 0, qmax = 0, qzero = 0, q, y;
+    if(!daqp_feasibility_mode(work)) return 0;
+    for(i = 0; i < work->n_active; i++){
+        id = work->WS[i];
+        y = lam[i] < 0 ? -lam[i] : lam[i];
+        if(y != 0 && DAQP_IS_SOFT(id)) return 0;
+        if(id >= ms && !DAQP_IS_IMMUTABLE(id) && (DAQP_IS_LOWER(id) ? lam[i] > 0 : lam[i] < 0)) return 0; // Invalid sign
+        qzero += y;
+        if(id < ms) continue;
+        yd += lam[i]*(DAQP_IS_LOWER(id) ? work->dlower[id] : work->dupper[id]);
+        tol += y*work->settings->primal_tol*(work->scaling != NULL ? work->scaling[id] : 1);
+    }
+    qzero *= work->settings->zero_tol;
+    // Form u only for multipliers with valid signs (which the dual step often lacks)
+    if(u == NULL){ // u = -M_W'lam, in xold (scratch: unused in feasibility mode)
+        if(work->xold == NULL) return 0;
+        for(j = 0; j < n; j++) work->xold[j] = 0;
+        daqp_sub_working_set_rows(work, lam, work->xold);
+        u = work->xold;
+    }
+    // q_j = -u_j, or -u_j - y_j if the simple bound j is active (infinite bounds give huge qmin/qmax)
+    for(j = 0; j < n + work->n_active; j++){
+        if(j < n){
+            // In the working set (while it is formed, only the immutable bounds are)
+            if(j < ms && DAQP_IS_ACTIVE(j) && (!equality || DAQP_IS_IMMUTABLE(j))){ n_skip++; continue; }
+            id = j;
+            q = -u[j];
+        }
+        else{
+            id = work->WS[j-n];
+            if(id >= ms) continue;
+            n_ws++;
+            q = -u[id] - lam[j-n];
+        }
+        if(q <= qzero && q >= -qzero) continue;
+        if(id >= ms || DAQP_IS_SOFT(id)) return 0; // No (hard) simple bound
+        if(!equality && (q > 0 ? work->dlower[id] <= -DAQP_INF : work->dupper[id] >= DAQP_INF)) return 0; // qmin = -inf
+        qmin += q*(q > 0 ? work->dlower[id] : work->dupper[id]);
+        qmax += q*(q > 0 ? work->dupper[id] : work->dlower[id]);
+        tol += (q < 0 ? -q : q)*work->settings->primal_tol;
+    }
+    if(n_skip != n_ws) return 0; // Bounds marked active in sense but not yet in the working set
+    return qmin - yd > tol || (equality && yd - qmax > tol);
+}
+
+// Whether the singular direction p (in lam_star), a dependency among immutable constraints, certifies
+// infeasibility: it is exact, ||M_W'p|| <= zero_tol*||p||_1, or the simple bounds rule it out
+int daqp_certified_dependency(DAQPWorkspace *work){
+    int i;
+    c_float p1 = 0, rmax = 0;
+    c_float *r = work->zldl;
+    for(i = 0; i < work->n_active; i++)
+        if(!DAQP_IS_IMMUTABLE(work->WS[i]) && work->lam_star[i] != 0) return 0;
+    work->reuse_ind = 0; // zldl is scratch
+    for(i = 0; i < work->n; i++) r[i] = 0;
+    daqp_sub_working_set_rows(work, work->lam_star, r);
+    for(i = 0; i < work->n; i++) if(r[i] > rmax || -r[i] > rmax) rmax = r[i] > 0 ? r[i] : -r[i];
+    for(i = 0; i < work->n_active; i++) p1 += work->lam_star[i] < 0 ? -work->lam_star[i] : work->lam_star[i];
+    return rmax <= work->settings->zero_tol*p1 || daqp_box_farkas(work, r, work->lam_star, 1);
+}
+
 // Whether the other constraints of a singular working set imply the last one: the bounds are
 // consistent along the dependency, and no mutable constraint can leave along it (as in
 // daqp_remove_blocking), so that the dependency would otherwise certify infeasibility
@@ -606,11 +711,15 @@ int daqp_activate_constraints(DAQPWorkspace *work){
         }
         daqp_activate_constraint(work,i);
         if(work->sing_ind != DAQP_EMPTY_IND){
-            //  The new equality is linearly dependent on the active equalities
-            // Dependency might only be numerical => keep as mutable constraint
+            // The new equality is linearly dependent on the active equalities.
+            // If it is not implied by them, a certified dependency proves
+            // infeasibility (a numerical one might not)
             const int implied = daqp_implied_last(work);
+            const int infeasible = !implied && daqp_certified_dependency(work);
             daqp_drop_singular_last(work);
-            if(!implied) exitflag = DAQP_EXIT_OVERDETERMINED_INITIAL;
+            if(infeasible) exitflag = DAQP_EXIT_INFEASIBLE;
+            else if(!implied && exitflag != DAQP_EXIT_INFEASIBLE)
+                exitflag = DAQP_EXIT_OVERDETERMINED_INITIAL;
         }
     }
 
@@ -687,9 +796,12 @@ void daqp_sub_working_set_rows(DAQPWorkspace *work, const c_float* dlam, c_float
             }
             else y[id] -= dl;
         }
-        else
-            for(j = 0, disp = work->n*(id-work->ms); j < work->n; j++)
-                y[j] -= work->M[disp++]*dl;
+        else{
+            int len;
+            const c_float* Mi = daqp_M_row(work,id,&len);
+            for(j = 0; j < len; j++)
+                y[j] -= Mi[j]*dl;
+        }
     }
 }
 
@@ -708,8 +820,10 @@ void daqp_refine_pivot(DAQPWorkspace *work, const int add_ind, const int L_start
     daqp_solve_Lt(work->L, c, k); // c = L'\l
     for(it = 0; it < 2; it++){
         for(j = 0; j < n; j++) r[j] = 0; // r = m - M_W'c
-        if(add_ind >= work->ms)
-            for(j = 0, disp = n*(add_ind-work->ms); j < n; j++) r[j] = work->M[disp++];
+        if(add_ind >= work->ms){
+            const c_float* Mi = daqp_M_row(work,add_ind,&disp);
+            for(j = 0; j < disp; j++) r[j] = Mi[j];
+        }
         else if(work->Rinv != NULL)
             for(j = add_ind, disp = DAQP_R_OFFSET(add_ind,n); j < n; j++) r[j] = work->Rinv[disp+j];
         else r[add_ind] = 1;
@@ -758,9 +872,11 @@ void daqp_refine_active(DAQPWorkspace *work){
                 Mu = work->u[id];
             }
         } else {
+            int len;
+            const c_float* Mi = daqp_M_row(work,id,&len);
             Mu = 0;
-            for(j=0, disp=work->n*(id-work->ms); j<work->n; j++)
-                Mu += work->M[disp++] * work->u[j];
+            for(j=0; j<len; j++)
+                Mu += Mi[j] * work->u[j];
         }
         d = DAQP_IS_LOWER(id) ? work->dlower[id] : work->dupper[id];
         work->xldl[i] = Mu - d; // RHS: +r[i] (positive, so L*D*L'*dlam=r gives u-=M'*dlam zeroes residual)

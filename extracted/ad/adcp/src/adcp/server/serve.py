@@ -26,7 +26,7 @@ import logging
 import os
 import sys
 import warnings
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import dataclass
@@ -37,10 +37,15 @@ logger = logging.getLogger("adcp.server")
 _ADCP_MCP_REQUEST_CONTEXT: ContextVar[Any] = ContextVar("adcp_mcp_request_context")
 
 from adcp._json_bounds import MAX_JSON_MEMBERS
-from adcp.server._hooks import PreValidationHooks
+from adcp.server._hooks import PreValidationHooks, pre_validation_hooks_for_tool
 from adcp.server.base import ADCPHandler, ToolContext
 from adcp.server.helpers import ResponseEnhancer
-from adcp.server.http_policy import HostOriginMiddleware, transport_security_settings
+from adcp.server.http_policy import (
+    HostOriginMiddleware,
+    HostValidator,
+    check_host_policy_once,
+    transport_security_settings,
+)
 from adcp.server.implementation import (
     ImplementationReport,
     ImplementationReporter,
@@ -326,6 +331,8 @@ class ServeConfig:
     allowed_hosts: Sequence[str] | None = None
     allowed_origins: Sequence[str] | None = None
     enable_dns_rebinding_protection: bool | None = None
+    # Called with the normalized hostname when no allowed_hosts entry matches.
+    host_validator: HostValidator | None = None
 
     # --- Operational endpoints ---
     unauthenticated_routes: Sequence[Route | Mount] | None = None
@@ -343,6 +350,7 @@ class ServeConfig:
     pre_validation_hooks: PreValidationHooks | None = None
     response_enhancer: ResponseEnhancer | None = None
     supported_versions: Sequence[str] | None = None
+    version_aliases: Mapping[str, str] | None = None
 
     # --- Discovery manifest ---
     base_url: str | None = None
@@ -369,6 +377,13 @@ class ServeConfig:
         object.__setattr__(
             self, "supported_versions", resolve_supported_versions(self.supported_versions)
         )
+        if self.version_aliases is not None:
+            # Check (and freeze) the aliases now; serve() folds them into the
+            # served set with the handler it is given.
+            resolve_supported_versions(
+                self.supported_versions, version_aliases=self.version_aliases
+            )
+            object.__setattr__(self, "version_aliases", dict(self.version_aliases))
         _a2a_only = (
             "task_store",
             "push_config_store",
@@ -471,6 +486,18 @@ double-bills / double-allocates in production.
 the chain and to the handler. Middleware cannot mutate what the next
 layer sees by mutating ``params`` — transforms happen on the return
 side only, by modifying the value returned from ``call_next()``.
+
+**Ordering against pre-validation hooks (a stable contract).** Middleware
+runs first: the whole chain wraps the tool caller, so every middleware
+receives the caller's raw request, before ``pre_validation_hooks``, version
+aliasing, conversion and validation. Pre-validation hooks run inside
+``call_next()``, and each hook receives a *shallow copy* of the args. A hook
+that rebinds a top-level key (``args["adcp_version"] = "3.3"``) or returns a
+new dict therefore never changes the ``params`` middleware holds, before or
+after ``call_next()`` returns, so middleware can read the caller's original
+request on the return side (to pair it with the response, say). A hook that
+mutates a *nested* object in place is visible to middleware; copy nested
+values before changing them.
 
 Multiple middlewares compose outermost-first, matching Starlette/ASGI
 semantics — if you pass ``middleware=[Audit(), RateLimit(), Metrics()]``,
@@ -1037,6 +1064,7 @@ def serve(
     pre_validation_hooks: PreValidationHooks | None = None,
     response_enhancer: ResponseEnhancer | None = None,
     supported_versions: Sequence[str] | None = None,
+    version_aliases: Mapping[str, str] | None = None,
     enable_debug_endpoints: bool = False,
     debug_traffic_source: Callable[[], dict[str, int]] | None = None,
     session_count_source: Callable[[], dict[str, Any]] | None = None,
@@ -1048,6 +1076,7 @@ def serve(
     allowed_hosts: Sequence[str] | None = None,
     allowed_origins: Sequence[str] | None = None,
     enable_dns_rebinding_protection: bool | None = None,
+    host_validator: HostValidator | None = None,
     auth: BearerTokenAuth | None = None,
     request_signature_verification: RequestSignatureVerification | None = None,
     public_url: str | PublicUrlResolver | None = None,
@@ -1274,6 +1303,31 @@ def serve(
             ``ValidationHookConfig(requests="off", responses="off")``
             or ``validation=None``. Applies to both MCP and A2A
             transports.
+        pre_validation_hooks: Optional dict mapping a tool name to a
+            ``(tool_name, args) -> args`` hook or ordered hook sequence,
+            run before schema validation. The ``"*"`` key
+            (:data:`~adcp.server.GLOBAL_PRE_VALIDATION_HOOK_KEY`) runs for
+            every tool except ``comply_test_controller``, before that tool's
+            own hooks. Each hook receives a
+            shallow copy of the args; :data:`SkillMiddleware` runs first and
+            keeps the caller's raw request (see its "Ordering" section).
+        supported_versions: Wire versions this server serves; a buyer
+            claiming another is refused with ``VERSION_UNSUPPORTED``.
+            Defaults to every version the SDK serves.
+        version_aliases: Extra wire versions to serve as one of this
+            server's releases, e.g. ``{"3.3-rc.3": "3.3"}``. A request
+            claiming an alias is accepted on every tool and transport
+            (task polling included), validated and handled as the target
+            release, and answered with the alias echoed in
+            ``adcp_version`` where the target response schema allows the
+            field. Aliases are advertised in ``get_adcp_capabilities``
+            ``adcp.supported_versions`` (while their target is) and listed
+            in ``VERSION_UNSUPPORTED`` details. Each key must be a
+            release-precision prerelease of its target's release line
+            (``3.3-rc.2`` for ``3.3``, never ``3.4`` or ``3.3-beta.1`` for
+            ``3.2``) that the SDK does not already serve; targets must be
+            native releases in ``supported_versions``. The SDK's built-in aliases
+            (``3.2-rc.7``, and ``3.3-rc.3`` until 11.0) need no entry.
         response_enhancer: Optional server-wide
             :data:`~adcp.server.ResponseEnhancer` applied to
             framework-tool successes, custom-tool successes, the pre-auth
@@ -1414,6 +1468,7 @@ def serve(
         allowed_hosts = config.allowed_hosts
         allowed_origins = config.allowed_origins
         enable_dns_rebinding_protection = config.enable_dns_rebinding_protection
+        host_validator = config.host_validator
         mcp_result_text = config.mcp_result_text
         test_controller = config.test_controller
         context_factory = config.context_factory
@@ -1437,6 +1492,7 @@ def serve(
         pre_validation_hooks = config.pre_validation_hooks
         response_enhancer = config.response_enhancer
         supported_versions = config.supported_versions
+        version_aliases = config.version_aliases
         enable_debug_endpoints = config.enable_debug_endpoints
         debug_traffic_source = config.debug_traffic_source
         session_count_source = config.session_count_source
@@ -1483,6 +1539,7 @@ def serve(
         supported_versions,
         handler=handler,
         adcp_version=_resolve_handler_adcp_version(handler, None),
+        version_aliases=version_aliases,
     )
 
     # AdCP 3.3 ``adcp.implementation``: report this SDK and the components
@@ -1533,6 +1590,20 @@ def serve(
             "Single-transport support is tracked as a follow-up to #709."
         )
 
+    _warn_on_host_policy_misconfiguration(
+        allowed_hosts=allowed_hosts,
+        allowed_origins=allowed_origins,
+        enable_dns_rebinding_protection=enable_dns_rebinding_protection,
+        host_validator=host_validator,
+        # A2A always binds every interface; MCP paths honour host/ADCP_HOST.
+        bind_host=(
+            "0.0.0.0"  # nosec B104
+            if transport == "a2a"
+            else host or os.environ.get("ADCP_HOST") or "0.0.0.0"  # nosec B104
+        ),
+        http=transport != "stdio",
+    )
+
     if transport == "a2a":
         _serve_a2a(
             handler,
@@ -1561,6 +1632,7 @@ def serve(
             allowed_hosts=allowed_hosts,
             allowed_origins=allowed_origins,
             enable_dns_rebinding_protection=enable_dns_rebinding_protection,
+            host_validator=host_validator,
             auth=auth,
             request_signature_verification=request_signature_verification,
             public_url=public_url,
@@ -1598,6 +1670,7 @@ def serve(
             allowed_hosts=allowed_hosts,
             allowed_origins=allowed_origins,
             enable_dns_rebinding_protection=enable_dns_rebinding_protection,
+            host_validator=host_validator,
             auth=auth,
             request_signature_verification=request_signature_verification,
         )
@@ -1638,6 +1711,7 @@ def serve(
             allowed_hosts=allowed_hosts,
             allowed_origins=allowed_origins,
             enable_dns_rebinding_protection=enable_dns_rebinding_protection,
+            host_validator=host_validator,
             auth=auth,
             request_signature_verification=request_signature_verification,
             public_url=public_url,
@@ -1647,6 +1721,30 @@ def serve(
     else:
         valid = ", ".join(sorted(("a2a", "both", "streamable-http", "sse", "stdio")))
         raise ValueError(f"Unknown transport {transport!r}. Valid: {valid}")
+
+
+def _warn_on_host_policy_misconfiguration(
+    *,
+    allowed_hosts: Sequence[str] | None,
+    allowed_origins: Sequence[str] | None,
+    enable_dns_rebinding_protection: bool | None,
+    host_validator: HostValidator | None,
+    bind_host: str,
+    http: bool,
+) -> None:
+    """Judge the Host policy with the real listener before the factories do."""
+    if host_validator is not None and enable_dns_rebinding_protection is False:
+        logger.warning(
+            "host_validator is ignored because enable_dns_rebinding_protection=False "
+            "disables Host validation."
+        )
+    check_host_policy_once(
+        transport_security_settings(
+            allowed_hosts, allowed_origins, enable_dns_rebinding_protection, host_validator
+        ),
+        bind_host=bind_host,
+        http=http,
+    )
 
 
 def _prepend_debug_endpoint(
@@ -2057,6 +2155,7 @@ def _serve_mcp(
     allowed_hosts: Sequence[str] | None = None,
     allowed_origins: Sequence[str] | None = None,
     enable_dns_rebinding_protection: bool | None = None,
+    host_validator: HostValidator | None = None,
     auth: BearerTokenAuth | None = None,
     request_signature_verification: RequestSignatureVerification | None = None,
 ) -> None:
@@ -2085,6 +2184,7 @@ def _serve_mcp(
         allowed_hosts=allowed_hosts,
         allowed_origins=allowed_origins,
         enable_dns_rebinding_protection=enable_dns_rebinding_protection,
+        host_validator=host_validator,
     )
 
     if test_controller is not None:
@@ -2248,6 +2348,7 @@ def _build_a2a_app(
     allowed_hosts: Sequence[str] | None = None,
     allowed_origins: Sequence[str] | None = None,
     enable_dns_rebinding_protection: bool | None = None,
+    host_validator: HostValidator | None = None,
     auth: BearerTokenAuth | None = None,
     request_signature_verification: RequestSignatureVerification | None = None,
     public_url: str | PublicUrlResolver | None = None,
@@ -2281,6 +2382,7 @@ def _build_a2a_app(
         allowed_hosts=allowed_hosts,
         allowed_origins=allowed_origins,
         enable_dns_rebinding_protection=enable_dns_rebinding_protection,
+        host_validator=host_validator,
         auth=auth,
         public_url=public_url,
     )
@@ -2311,7 +2413,7 @@ def _build_a2a_app(
     app = HostOriginMiddleware(
         app,
         settings=transport_security_settings(
-            allowed_hosts, allowed_origins, enable_dns_rebinding_protection
+            allowed_hosts, allowed_origins, enable_dns_rebinding_protection, host_validator
         ),
     )
     return _apply_asgi_middleware(app, asgi_middleware)
@@ -2345,6 +2447,7 @@ def _serve_a2a(
     allowed_hosts: Sequence[str] | None = None,
     allowed_origins: Sequence[str] | None = None,
     enable_dns_rebinding_protection: bool | None = None,
+    host_validator: HostValidator | None = None,
     auth: BearerTokenAuth | None = None,
     request_signature_verification: RequestSignatureVerification | None = None,
     public_url: str | PublicUrlResolver | None = None,
@@ -2380,6 +2483,7 @@ def _serve_a2a(
         allowed_hosts=allowed_hosts,
         allowed_origins=allowed_origins,
         enable_dns_rebinding_protection=enable_dns_rebinding_protection,
+        host_validator=host_validator,
         auth=auth,
         request_signature_verification=request_signature_verification,
         public_url=public_url,
@@ -2439,6 +2543,7 @@ def _build_mcp_and_a2a_app(
     allowed_hosts: Sequence[str] | None = None,
     allowed_origins: Sequence[str] | None = None,
     enable_dns_rebinding_protection: bool | None = None,
+    host_validator: HostValidator | None = None,
     auth: BearerTokenAuth | None = None,
     request_signature_verification: RequestSignatureVerification | None = None,
     public_url: str | PublicUrlResolver | None = None,
@@ -2490,6 +2595,7 @@ def _build_mcp_and_a2a_app(
         allowed_hosts=allowed_hosts,
         allowed_origins=allowed_origins,
         enable_dns_rebinding_protection=enable_dns_rebinding_protection,
+        host_validator=host_validator,
     )
     if test_controller is not None:
         from adcp.server.test_controller import register_test_controller
@@ -2551,6 +2657,7 @@ def _build_mcp_and_a2a_app(
         allowed_hosts=allowed_hosts,
         allowed_origins=allowed_origins,
         enable_dns_rebinding_protection=enable_dns_rebinding_protection,
+        host_validator=host_validator,
         auth=auth,
         public_url=public_url,
     )
@@ -2676,6 +2783,7 @@ def _serve_mcp_and_a2a(
     allowed_hosts: Sequence[str] | None = None,
     allowed_origins: Sequence[str] | None = None,
     enable_dns_rebinding_protection: bool | None = None,
+    host_validator: HostValidator | None = None,
     auth: BearerTokenAuth | None = None,
     request_signature_verification: RequestSignatureVerification | None = None,
     public_url: str | PublicUrlResolver | None = None,
@@ -2746,6 +2854,7 @@ def _serve_mcp_and_a2a(
         allowed_hosts=allowed_hosts,
         allowed_origins=allowed_origins,
         enable_dns_rebinding_protection=enable_dns_rebinding_protection,
+        host_validator=host_validator,
         auth=auth,
         request_signature_verification=request_signature_verification,
         public_url=public_url,
@@ -2861,6 +2970,8 @@ def create_mcp_server(
     allowed_hosts: Sequence[str] | None = None,
     allowed_origins: Sequence[str] | None = None,
     enable_dns_rebinding_protection: bool | None = None,
+    host_validator: HostValidator | None = None,
+    version_aliases: Mapping[str, str] | None = None,
 ) -> Any:
     """Create a FastMCP server from an ADCP handler without starting it.
 
@@ -3032,6 +3143,7 @@ def create_mcp_server(
         supported_versions,
         handler=handler,
         adcp_version=_resolve_handler_adcp_version(handler, None),
+        version_aliases=version_aliases,
     )
     resolved_port = port or int(os.environ.get("PORT", "3001"))
     # Intentional server default, configurable by argument or deployment env.
@@ -3060,13 +3172,11 @@ def create_mcp_server(
     else:
         object.__setattr__(mcp.settings, "json_response", False)
     object.__setattr__(mcp.settings, "stateless_http", stateless_http)
-    object.__setattr__(
-        mcp.settings,
-        "transport_security",
-        transport_security_settings(
-            allowed_hosts, allowed_origins, enable_dns_rebinding_protection
-        ),
+    security_settings = transport_security_settings(
+        allowed_hosts, allowed_origins, enable_dns_rebinding_protection, host_validator
     )
+    check_host_policy_once(security_settings, bind_host=resolved_host)
+    object.__setattr__(mcp.settings, "transport_security", security_settings)
     object.__setattr__(mcp.settings, "session_idle_timeout", session_idle_timeout)
     object.__setattr__(mcp.settings, "max_active_sessions", max_active_sessions)
     object.__setattr__(mcp.settings, "retry_interval", None)
@@ -3367,7 +3477,7 @@ def _register_handler_tools(
         description = tool_def.get("description", "")
         input_schema = tool_def.get("inputSchema", {"type": "object", "properties": {}})
         output_schema = tool_def.get("outputSchema")
-        hook = (pre_validation_hooks or {}).get(tool_name)
+        hook = pre_validation_hooks_for_tool(pre_validation_hooks, tool_name)
         caller = create_tool_caller(
             handler,
             tool_name,

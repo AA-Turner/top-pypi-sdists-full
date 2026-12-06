@@ -44,7 +44,8 @@ import custom_doc
 autosummary_imported_members = True
 autodoc_default_options = {
     'members': True,
-    'special-members': '__init__',
+    'special-members': '__init__, __and__, __rand__, __or__, __ror__, __invert__',
+    'show-inheritance': True,
 }
 autodoc_typehints = "both"
 
@@ -71,5 +72,18 @@ exclude_patterns = []
 # -- Options for HTML output -------------------------------------------------
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#options-for-html-output
 
-html_theme = 'sphinx_rtd_theme'
-html_static_path = ['_static']
+html_theme = 'furo'
+
+# Furo's default sidebar plus a version picker (reads /versions.json on gh-pages).
+html_sidebars = {
+    "**": [
+        "sidebar/brand.html",
+        "sidebar/versions.html",
+        "sidebar/search.html",
+        "sidebar/scroll-start.html",
+        "sidebar/navigation.html",
+        "sidebar/ethical-ads.html",
+        "sidebar/scroll-end.html",
+        "sidebar/variant-selector.html",
+    ]
+}

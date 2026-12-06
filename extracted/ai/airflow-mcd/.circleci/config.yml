@@ -95,6 +95,41 @@ workflows:
           name: test-airflow31-py312
           python_version: "3.12"
           tox_env: "py312-airflow31"
+      # Airflow 3.2 (official constraints)
+      - test:
+          name: test-airflow32-py310
+          python_version: "3.10"
+          tox_env: "py310-airflow32"
+      - test:
+          name: test-airflow32-py311
+          python_version: "3.11"
+          tox_env: "py311-airflow32"
+      - test:
+          name: test-airflow32-py312
+          python_version: "3.12"
+          tox_env: "py312-airflow32"
+      # Airflow 3.3 (official constraints)
+      - test:
+          name: test-airflow33-py310
+          python_version: "3.10"
+          tox_env: "py310-airflow33"
+      - test:
+          name: test-airflow33-py311
+          python_version: "3.11"
+          tox_env: "py311-airflow33"
+      - test:
+          name: test-airflow33-py312
+          python_version: "3.12"
+          tox_env: "py312-airflow33"
+      # Airflow 3.4 (official constraints)
+      - test:
+          name: test-airflow34-py311
+          python_version: "3.11"
+          tox_env: "py311-airflow34"
+      - test:
+          name: test-airflow34-py312
+          python_version: "3.12"
+          tox_env: "py312-airflow34"
 
   deploy:
     jobs:
@@ -153,6 +188,49 @@ workflows:
           python_version: "3.12"
           tox_env: "py312-airflow31"
           <<: *deploy_filter
+      # Airflow 3.2 (official constraints)
+      - test:
+          name: test-airflow32-py310
+          python_version: "3.10"
+          tox_env: "py310-airflow32"
+          <<: *deploy_filter
+      - test:
+          name: test-airflow32-py311
+          python_version: "3.11"
+          tox_env: "py311-airflow32"
+          <<: *deploy_filter
+      - test:
+          name: test-airflow32-py312
+          python_version: "3.12"
+          tox_env: "py312-airflow32"
+          <<: *deploy_filter
+      # Airflow 3.3 (official constraints)
+      - test:
+          name: test-airflow33-py310
+          python_version: "3.10"
+          tox_env: "py310-airflow33"
+          <<: *deploy_filter
+      - test:
+          name: test-airflow33-py311
+          python_version: "3.11"
+          tox_env: "py311-airflow33"
+          <<: *deploy_filter
+      - test:
+          name: test-airflow33-py312
+          python_version: "3.12"
+          tox_env: "py312-airflow33"
+          <<: *deploy_filter
+      # Airflow 3.4 (official constraints)
+      - test:
+          name: test-airflow34-py311
+          python_version: "3.11"
+          tox_env: "py311-airflow34"
+          <<: *deploy_filter
+      - test:
+          name: test-airflow34-py312
+          python_version: "3.12"
+          tox_env: "py312-airflow34"
+          <<: *deploy_filter
       - deploy:
           requires:
             - test-airflow1-py38
@@ -166,4 +244,12 @@ workflows:
             - test-airflow31-py310
             - test-airflow31-py311
             - test-airflow31-py312
+            - test-airflow32-py310
+            - test-airflow32-py311
+            - test-airflow32-py312
+            - test-airflow33-py310
+            - test-airflow33-py311
+            - test-airflow33-py312
+            - test-airflow34-py311
+            - test-airflow34-py312
           <<: *deploy_filter

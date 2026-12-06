@@ -33,6 +33,7 @@ from bitfab.git_command import run_git
 from bitfab.github_sandbox import GITHUB_SANDBOX_NAME
 from bitfab.gmail_sandbox import GMAIL_SANDBOX_NAME
 from bitfab.integration_fixture import extract_integration_fixtures
+from bitfab.jira_sandbox import JIRA_SANDBOX_NAME
 from bitfab.linear_sandbox import LINEAR_SANDBOX_NAME
 from bitfab.mock_matching import MATCHER, span_id_of_tree_node
 from bitfab.mock_override import (
@@ -40,6 +41,7 @@ from bitfab.mock_override import (
     MockOverrideInput,
     normalize_mock_overrides,
 )
+from bitfab.notion_sandbox import NOTION_SANDBOX_NAME
 from bitfab.postgres_calls import install as install_postgres_interception
 from bitfab.postgres_calls import postgres_live_sandbox
 from bitfab.replay_branch import DbBranchOptions
@@ -1086,6 +1088,7 @@ def _resolve_replay_fn(
                 name=trace_function_key,
                 type="agent",
                 surface=None,
+                offers_root_to_integration=True,
             )(_draining_streams(fn)),
             trace_function_key,
             True,
@@ -3345,6 +3348,8 @@ BUILT_IN_SANDBOX_NAMES = frozenset(
         GITHUB_SANDBOX_NAME,
         SLACK_SANDBOX_NAME,
         LINEAR_SANDBOX_NAME,
+        JIRA_SANDBOX_NAME,
+        NOTION_SANDBOX_NAME,
         POSTGRES_SANDBOX_NAME,
     }
 )

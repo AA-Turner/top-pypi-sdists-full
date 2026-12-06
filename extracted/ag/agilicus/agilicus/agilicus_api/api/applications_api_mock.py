@@ -40,6 +40,9 @@ class ApplicationsApiMock:
         self.mock_patch_role = MagicMock()
         self.mock_patch_role_merge = MagicMock()
         self.mock_patch_role_json = MagicMock()
+        self.mock_patch_role_to_rule_entry = MagicMock()
+        self.mock_patch_role_to_rule_entry_merge = MagicMock()
+        self.mock_patch_role_to_rule_entry_json = MagicMock()
         self.mock_patch_rule = MagicMock()
         self.mock_patch_rule_merge = MagicMock()
         self.mock_patch_rule_json = MagicMock()
@@ -275,6 +278,24 @@ class ApplicationsApiMock:
         This method mocks the original api ApplicationsApi.patch_role_json with MagicMock.
         """
         return self.mock_patch_role_json(self, *args, **kwargs)
+
+    def patch_role_to_rule_entry(self, *args, **kwargs):
+        """
+        This method mocks the original api ApplicationsApi.patch_role_to_rule_entry with MagicMock.
+        """
+        return self.mock_patch_role_to_rule_entry(self, *args, **kwargs)
+
+    def patch_role_to_rule_entry_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api ApplicationsApi.patch_role_to_rule_entry_merge with MagicMock.
+        """
+        return self.mock_patch_role_to_rule_entry_merge(self, *args, **kwargs)
+
+    def patch_role_to_rule_entry_json(self, *args, **kwargs):
+        """
+        This method mocks the original api ApplicationsApi.patch_role_to_rule_entry_json with MagicMock.
+        """
+        return self.mock_patch_role_to_rule_entry_json(self, *args, **kwargs)
 
     def patch_rule(self, *args, **kwargs):
         """

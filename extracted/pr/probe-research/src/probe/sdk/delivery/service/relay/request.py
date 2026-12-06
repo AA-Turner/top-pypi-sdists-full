@@ -21,6 +21,8 @@ MAX_HEADERS = 128
 MAX_URL = 16 * 1024
 #: Each timeout part, at most (seconds).
 MAX_TIMEOUT_S = 3600.0
+#: A `body_fd`'s offset and length, at most (a file's largest offset): a larger one is never a real file's.
+MAX_FILE_OFFSET = (1 << 63) - 1
 #: A call's `deadline` (seconds from its arrival), at most.
 MAX_DEADLINE_S = 24 * 3600.0
 #: `lane`: small calls (heartbeats, closes, metadata) never wait behind bulk ones (part uploads,
@@ -148,7 +150,8 @@ def _need_file_body(value: object, fds: list[int]) -> FileBody:
         raise invalid_params("body_fd must be {index, offset, length}")
     index, offset, length = value.get("index"), value.get("offset"), value.get("length")
     numbers = (index, offset, length)
-    if not all(isinstance(n, int) and not isinstance(n, bool) and n >= 0 for n in numbers) or index >= len(fds):
+    if not all(isinstance(n, int) and not isinstance(n, bool) and 0 <= n <= MAX_FILE_OFFSET for n in numbers) \
+            or index >= len(fds):
         raise invalid_params("body_fd needs an index of a passed fd, an offset and a length")
     try:
         if not stat.S_ISREG(os.fstat(fds[index]).st_mode):

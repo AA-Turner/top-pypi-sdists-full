@@ -7,7 +7,7 @@ Every error an API route raises answers with the same body::
 ``code`` is one of :data:`ErrorCode` — branch on it, never on ``message``
 wording. ``hint`` is present only when there is a suggested fix. The shape
 rides FastAPI's default ``HTTPException`` handler, so it survives mounting
-:func:`~lovia.web.build_api_router` into any app, no handler to install.
+the app into any other, no handler to install.
 
 Errors raised outside these routes keep FastAPI's own shapes: request
 validation answers 422 with ``detail`` as a list, and a custom ``auth=``
@@ -68,6 +68,7 @@ ErrorCode = Literal[
     "run_waiting",
     "run_interrupted",
     "run_unfinished",
+    "task_chat_read_only",
     "nothing_to_fork",
     "run_cancelled",
     "agent_unregistered",
@@ -92,6 +93,7 @@ ErrorCode = Literal[
     "file_too_large",
     "unsupported_file_type",
     "too_many_runs",
+    "shutting_down",
     "run_failed",
     "transcription_failed",
 ]
@@ -133,6 +135,17 @@ class WebError(HTTPException):
             message, hint = str(exc), None
         # A message-less exception (a bare ConnectError) names its class.
         return cls(status_code, code, message or type(exc).__name__, hint=hint)
+
+
+def task_chat_read_only() -> WebError:
+    """The refusal of a person's message to a subagent's task chat."""
+    return WebError(
+        409,
+        "task_chat_read_only",
+        "a task's chat takes no messages",
+        hint="send instructions from the chat that spawned the task: its "
+        "agent passes them on",
+    )
 
 
 RunErrorCode = Literal[

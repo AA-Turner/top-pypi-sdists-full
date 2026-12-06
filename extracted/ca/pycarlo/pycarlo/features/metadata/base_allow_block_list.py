@@ -3,18 +3,13 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Generic, List, Optional, TypeVar
 
-from dataclasses_json import DataClassJsonMixin
-
 from pycarlo.common import get_logger
+from pycarlo.common.dataclass_json import DataClassJsonMixin
 
 logger = get_logger(__name__)
 
 # For documentation and samples check the link below:
 # https://www.notion.so/montecarlodata/Catalog-Schema-Filtering-59edd6eff7f74c94ab6bfca75d2e3ff1
-
-
-def _exclude_none_values(value: Any) -> bool:
-    return value is None
 
 
 class FilterEffectType(enum.Enum):

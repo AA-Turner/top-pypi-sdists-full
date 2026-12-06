@@ -9,14 +9,14 @@ import { basePath, request } from './api.js';
 import { getRenderer, registerRenderer } from '../render/components.js';
 import { t } from './i18n.js';
 import { refreshMessageActions, registerMessageAction } from '../chat/message-actions.js';
-import { registerCommand } from '../chat/commands.js';
+import { registerCommand } from '../chat/composer/commands.js';
 import { pageConfig } from './page-config.js';
 import { Registry } from './registry.js';
-import { registerToolView } from '../render/tool-views.js';
+import { registerToolCard } from '../render/tool-cards.js';
 import { closeView, openView, registerView } from './views.js';
 
 /** The events `lovia.on` accepts. */
-export const EVENTS = Object.freeze(['session', 'agent', 'run-start', 'run-end', 'theme', 'view']);
+export const EVENTS = Object.freeze(['chat', 'agent', 'run-start', 'run-end', 'theme', 'view']);
 
 /** @type {Map<string, Set<(payload: any) => void>>} */
 const listeners = new Map(EVENTS.map((name) => [name, new Set()]));
@@ -30,10 +30,19 @@ const host = {
   setDraft: (_text) => {},
   newChat: () => {},
   /** @param {string} _id @returns {Promise<void>} */
-  openSession: async (_id) => {},
-  /** @param {string} _text @param {{ type: 'info' | 'error' }} _opts */
+  openChat: async (_id) => {},
+  /** @param {string} _text @param {ToastOpts} _opts */
   toast: (_text, _opts) => {},
 };
+
+/** The longest `lovia.toast` timeout, in ms: setTimeout's limit. */
+const MAX_TIMEOUT = 2_147_483_647;
+
+/**
+ * What `lovia.toast` hands the page: the public options, checked.
+ * @typedef {{ type: 'info' | 'error', timeout?: number,
+ *   action?: { label: string, run: () => void } }} ToastOpts
+ */
 
 /**
  * Supply the parts of the API the page implements.
@@ -126,7 +135,7 @@ export const lovia = Object.freeze({
   },
   registerRenderer,
   getRenderer,
-  registerToolView,
+  registerToolCard,
   registerMessageAction,
   refreshMessageActions,
   registerCommand,
@@ -152,11 +161,27 @@ export const lovia = Object.freeze({
   newChat() {
     host.newChat();
   },
-  openSession(id) {
-    return host.openSession(String(id));
+  openChat(id) {
+    return host.openChat(String(id));
   },
   toast(text, opts) {
-    host.toast(String(text), { type: opts?.type === 'error' ? 'error' : 'info' });
+    /** @type {ToastOpts} */
+    const shown = { type: opts?.type === 'error' ? 'error' : 'info' };
+    const timeout = opts?.timeout;
+    if (timeout !== undefined) {
+      // setTimeout fires at once past its 32-bit limit (Infinity included).
+      const ok = timeout === 0 || (typeof timeout === 'number' && timeout >= 1 && timeout <= MAX_TIMEOUT);
+      if (!ok) throw new TypeError(`lovia.toast: expected timeout 0 or 1–${MAX_TIMEOUT} ms`);
+      shown.timeout = timeout;
+    }
+    const action = opts?.action;
+    if (action != null) {
+      if (typeof action.label !== 'string' || !action.label || typeof action.run !== 'function') {
+        throw new TypeError('lovia.toast: expected action { label, run }');
+      }
+      shown.action = { label: action.label, run: () => action.run() };
+    }
+    host.toast(String(text), shown);
   },
   fetch(path, init) {
     return request(appPath('fetch', path), init);

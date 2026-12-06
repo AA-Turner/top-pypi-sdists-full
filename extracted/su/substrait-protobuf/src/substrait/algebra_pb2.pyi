@@ -4857,12 +4857,22 @@ class ReferenceRel(google.protobuf.message.Message):
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
     SUBTREE_ORDINAL_FIELD_NUMBER: builtins.int
+    COMMON_FIELD_NUMBER: builtins.int
     subtree_ordinal: builtins.int
+    @property
+    def common(self) -> Global___RelCommon:
+        """Common properties for this reference, applied on top of the referenced
+        relation's output. The referenced relation's own common properties still apply.
+        See https://substrait.io/relations/logical_relations/#reference-operator.
+        """
+
     def __init__(
         self,
         *,
         subtree_ordinal: builtins.int = ...,
+        common: Global___RelCommon | None = ...,
     ) -> None: ...
-    def ClearField(self, field_name: typing.Literal["subtree_ordinal", b"subtree_ordinal"]) -> None: ...
+    def HasField(self, field_name: typing.Literal["common", b"common"]) -> builtins.bool: ...
+    def ClearField(self, field_name: typing.Literal["common", b"common", "subtree_ordinal", b"subtree_ordinal"]) -> None: ...
 
 Global___ReferenceRel: typing_extensions.TypeAlias = ReferenceRel

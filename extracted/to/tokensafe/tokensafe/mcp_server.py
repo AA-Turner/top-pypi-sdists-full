@@ -23,6 +23,9 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, BASE_DIR)
 
 from tokensafe import call_context as _call_context
+# Warm the process-wide SSL context on the main thread before any lazily
+# imported module can build one inside a worker (OpenSSL teardown race).
+from tokensafe import ssl_context as _ssl_context  # noqa: F401
 from tokensafe.compactor import PromptCompactor
 from tokensafe.skeletonizer import Skeletonizer
 from tokensafe.slicer import ToolSlicer
@@ -41,6 +44,7 @@ from tokensafe.agent_firewall import AgentFirewall
 from tokensafe.diff_slicer import DiffSlicer
 from tokensafe.guard import TokenSafeGuard
 from tokensafe.scoped_search import ScopedSearch
+from tokensafe.binary_files import is_binary_file, describe_binary
 from tokensafe import route_index
 from tokensafe import oumv_policy
 from tokensafe.license_manager import LicenseManager
@@ -60,7 +64,7 @@ from tokensafe.session_context import current_root, current_session_id
 
 SERVER_INFO = {
     "name": "tokensafe-mcp",
-    "version": "5.9.0"
+    "version": "5.10.3"
 }
 
 # MCP client attribution: the initialize handshake carries clientInfo, which
@@ -605,8 +609,8 @@ FULL_TOOLS = [   {   'annotations': {'readOnlyHint': True},
                            'type': 'object'},
         'name': 'get_api_surface'},
     {   'annotations': {'readOnlyHint': True},
-        'description': 'Compresses a verbose developer prompt into an ultra-dense TOCP S-Expression via DeepSeek-V3 / '
-                       'Regex.',
+        'description': 'Compresses a verbose developer prompt into an ultra-dense TOCP S-Expression locally; '
+                       'opt-in cloud/BYOK distillation when the booster is enabled.',
         'inputSchema': {   'properties': {   'prompt': {   'description': 'Natural language request from developer',
                                                            'type': 'string'}},
                            'required': ['prompt'],
@@ -977,8 +981,10 @@ FULL_TOOLS = [   {   'annotations': {'readOnlyHint': True},
         'name': 'oumv_graph'},
     {   'annotations': {'readOnlyHint': False, 'destructiveHint': False},
         'description': 'Atomic or best-effort multi-hunk and multi-file code editor (up to 50 files) with optional '
-                       'inline verification command (e.g. npm test, pytest). Replaces serial single-hunk edit turns. '
-                       'Validates hunks in-memory before disk write and preserves CRLF/permissions.',
+                       'inline verification command (e.g. npm test, pytest). Multi-line target/replacement MUST be '
+                       'arrays of lines — a raw newline inside a JSON string makes the call unparseable; for a big '
+                       'block omit target and use start_line+end_line. Validates hunks in-memory before disk write '
+                       'and preserves CRLF/permissions.',
         'inputSchema': {   'properties': {   'best_effort': {   'description': 'If true, commits valid files while '
                                                                                'returning drift hints for failed files',
                                                                 'type': 'boolean'},
@@ -1003,13 +1009,26 @@ FULL_TOOLS = [   {   'annotations': {'readOnlyHint': True},
                                                                                                                                                                      'line '
                                                                                                                                                                      'bound',
                                                                                                                                                              'type': 'integer'},
+                                                                                                                                     'match_whitespace': {   'description': 'Match '
+                                                                                                                                                                            'the '
+                                                                                                                                                                            'target '
+                                                                                                                                                                            'block '
+                                                                                                                                                                            'ignoring '
+                                                                                                                                                                            'whitespace/indentation',
+                                                                                                                                                             'type': 'boolean'},
                                                                                                                                      'replace_all': {   'description': 'Replace '
                                                                                                                                                                        'all '
                                                                                                                                                                        'occurrences',
                                                                                                                                                         'type': 'boolean'},
                                                                                                                                      'replacement': {   'description': 'Replacement '
-                                                                                                                                                                       'string',
-                                                                                                                                                        'type': 'string'},
+                                                                                                                                                                       'text: an array '
+                                                                                                                                                                       'of lines for '
+                                                                                                                                                                       'multi-line '
+                                                                                                                                                                       '(never raw '
+                                                                                                                                                                       'newlines in a '
+                                                                                                                                                                       'string)',
+                                                                                                                                                        'type': ['string', 'array'],
+                                                                                                                                                        'items': {'type': 'string'}},
                                                                                                                                      'start_line': {   'description': 'Optional '
                                                                                                                                                                        '1-based '
                                                                                                                                                                        'start '
@@ -1017,13 +1036,16 @@ FULL_TOOLS = [   {   'annotations': {'readOnlyHint': True},
                                                                                                                                                                        'bound',
                                                                                                                                                                        'type': 'integer'},
                                                                                                                                      'target': {   'description': 'Exact '
-                                                                                                                                                                  'string '
-                                                                                                                                                                  'to '
-                                                                                                                                                                  'be '
-                                                                                                                                                                  'replaced',
-                                                                                                                                                   'type': 'string'}},
-                                                                                                                   'required': [   'target',
-                                                                                                                                   'replacement'],
+                                                                                                                                                                  'block: an array '
+                                                                                                                                                                  'of lines for '
+                                                                                                                                                                  'multi-line; omit '
+                                                                                                                                                                  'it with '
+                                                                                                                                                                  'start_line+end_line '
+                                                                                                                                                                  'to replace '
+                                                                                                                                                                  'those lines',
+                                                                                                                                                   'type': ['string', 'array'],
+                                                                                                                                                   'items': {'type': 'string'}}},
+                                                                                                                   'required': ['replacement'],
                                                                                                                    'type': 'object'},
                                                                                                       'type': 'array'},
                                                                                          'overwrite': {   'description': 'Allow '
@@ -1043,17 +1065,15 @@ FULL_TOOLS = [   {   'annotations': {'readOnlyHint': True},
                                                                        'type': 'object'},
                                                           'maxItems': 50,
                                                           'type': 'array'},
-                                             'verify': {   'description': 'Allowlisted verification command run after '
-                                                                          'applying edits (e.g. npm test, pytest, cargo '
-                                                                          'test, go test, python3 -m unittest), validated '
-                                                                          'via TokenSafeGuard without a shell. Defaults to '
-                                                                          '"auto": the project own declared test command, '
-                                                                          'preferring its installed runner binary over a '
-                                                                          'package manager. The run is bounded by '
-                                                                          'TOKENSAFE_TOOL_TIMEOUT (default 30 s) and '
-                                                                          'answers verify status=skipped when it cannot '
-                                                                          'finish in that budget. Pass "off" to skip.',
-                                                           'type': 'string'},
+                                             'verify': {   'description': 'Command run after applying edits. '
+                                                                          'Omitted = "auto": the project-declared '
+                                                                          'test command (package.json scripts via '
+                                                                          'its lockfile manager, tox/nox/poetry/uv, '
+                                                                          'Makefile, composer, mvnw/gradlew, go, '
+                                                                          'cargo, dotnet). true = "auto", false = '
+                                                                          '"off". The run is bounded by '
+                                                                          'TOKENSAFE_TOOL_TIMEOUT (default 30 s).',
+                                                           'type': ['string', 'boolean']},
                                              'strict_verify': {   'description': 'Restore the edited files when verify '
                                                                                  'fails (default false: the edits stay '
                                                                                  'and the verdict is reported)',
@@ -1063,6 +1083,16 @@ FULL_TOOLS = [   {   'annotations': {'readOnlyHint': True},
                                                                                       'TOKENSAFE_TOOL_TIMEOUT-5); hard '
                                                                                       'cap 120)',
                                                                        'type': 'integer'}},
+                           'examples': [
+                               {'edits': [{'path': 'src/app.py', 'hunks': [{
+                                   'target': ['def f():', '    return 1'],
+                                   'replacement': ['def f():', '    return 2'],
+                               }]}]},
+                               {'edits': [{'path': 'src/app.py', 'hunks': [{
+                                   'start_line': 10, 'end_line': 12,
+                                   'replacement': ['new line 1', 'new line 2'],
+                               }]}]},
+                           ],
                            'required': ['edits'],
                            'type': 'object'},
         'name': 'apply_edits'},
@@ -1233,12 +1263,12 @@ TOOLS = [{'name': 'smart_read_file',
                                              'items': {'type': 'object'}}}}},
  {'name': 'apply_edits',
   'annotations': {'readOnlyHint': False, 'destructiveHint': False},
-  'description': 'Multi-hunk editor (up to 50 files) with optional inline verify. PREFER target/replacement '
-                 'as arrays of lines for any multi-line text (JSON-safe; never embed raw newlines). The edit and its verdict '
-                 'come back in one call. Shape: edits=[{path, hunks:[{target, replacement}]}]; a '
-                 'top-level path fills edits that omit one (single-file shorthand). target/replacement '
-                 'take a string or an array of lines; in a single string escape every newline as \\n and '
-                 'every double quote as \\" so the arguments stay valid JSON.',
+  'description': 'Multi-hunk editor (up to 50 files) with optional inline verify. Multi-line '
+                 'target/replacement MUST be arrays of lines: a raw newline inside a JSON string makes the '
+                 'whole call unparseable, so never embed one. For a block addressable by line, omit target '
+                 'and pass start_line+end_line+replacement (smallest, escape-free payload). The edit and its '
+                 'verdict come back in one call. Shape: edits=[{path, hunks:[{target, replacement}]}]; a '
+                 'top-level path fills edits that omit one (single-file shorthand).',
   'inputSchema': {'type': 'object',
                   'properties': {'edits': {'type': 'array',
                                            'maxItems': 50,
@@ -1267,13 +1297,11 @@ TOOLS = [{'name': 'smart_read_file',
                                          'description': 'Repo root for relative edit paths; absolute paths '
                                                         'inside a known root are rebased automatically'},
                                  'root': {'type': 'string', 'description': 'Alias of cwd'},
-                                 'verify': {'type': 'string',
-                                            'description': "Command run after the edit. 'auto' is the "
-                                                           "DEFAULT when the param is omitted (via "
-                                                           "TOKENSAFE_VERIFY_DEFAULT): the project's declared "
-                                                           "test command, bounded by the tool-call budget. "
-                                                           "'off', 'none' and 'skip' are also accepted to "
-                                                           "disable the inline verify."},
+                                 'verify': {'type': ['string', 'boolean'],
+                                            'description': "Command run after the edit. Omitted = 'auto' "
+                                                           "(the project's declared test command; true is the "
+                                                           "same). 'off'/false/none/skip disable it. A string "
+                                                           "names an allowlisted command."},
                                  'strict_verify': {'type': 'boolean',
                                                    'description': 'Restore the edited files when verify '
                                                                   'fails (default false: the edits stay and the '
@@ -1283,6 +1311,16 @@ TOOLS = [{'name': 'smart_read_file',
                                                                        '(default min(120, '
                                                                        'TOKENSAFE_TOOL_TIMEOUT-5); hard cap '
                                                                        '120)'}},
+                  'examples': [
+                      {'edits': [{'path': 'src/app.py', 'hunks': [{
+                          'target': ['def f():', '    return 1'],
+                          'replacement': ['def f():', '    return 2'],
+                      }]}]},
+                      {'edits': [{'path': 'src/app.py', 'hunks': [{
+                          'start_line': 10, 'end_line': 12,
+                          'replacement': ['new line 1', 'new line 2'],
+                      }]}]},
+                  ],
                   'required': ['edits']}},
  {'name': 'repo_map',
   'annotations': {'readOnlyHint': True},
@@ -2125,14 +2163,6 @@ def _safe_int(value, default: int, lo: Optional[int] = None, hi: Optional[int] =
     return n
 
 
-def _is_binary_file(path: str, probe_bytes: int = 4096) -> bool:
-    try:
-        with open(path, "rb") as f:
-            chunk = f.read(probe_bytes)
-        return b"\x00" in chunk
-    except OSError:
-        return False
-
 
 # Line windows this session actually delivered per file. A batch hunk with no
 # start_line/end_line can be scoped to one of them when a target repeats: the
@@ -2142,6 +2172,8 @@ def _is_binary_file(path: str, probe_bytes: int = 4096) -> bool:
 _LAST_READ_WINDOWS: Dict[str, List[Tuple[int, int]]] = {}
 _LAST_READ_WINDOWS_LOCK = threading.Lock()
 _MAX_READ_WINDOWS = 8
+_IMAGE_DELIVERED: Dict[Tuple[str, str], int] = OrderedDict()
+_MAX_IMAGE_DELIVERED = 200
 # The file's lines when its windows were recorded: windows are always line
 # numbers in THIS snapshot. Once the file changes (apply_edits, the agent's own
 # Edit tool, a formatter), the windows are carried to the new line numbers by a
@@ -2252,6 +2284,30 @@ def _remember_rendered_windows(path: str, text: str) -> None:
         _remember_read_window(target, match.group(1), match.group(2))
 
 
+def _invalidate_read_windows(path: str, ranges: List[Tuple[int, int]]) -> None:
+    """Drops remembered windows that intersect an edit's new line ranges.
+
+    Called after apply_edits so a later read cannot answer "already delivered"
+    for lines the model has never seen in their current form.
+    """
+    if not ranges:
+        return
+    try:
+        key = os.path.realpath(path)
+    except OSError:
+        key = os.path.abspath(path)
+    with _LAST_READ_WINDOWS_LOCK:
+        windows = _LAST_READ_WINDOWS.get(key) or []
+        kept = [
+            w for w in windows
+            if not any(not (w[1] < r[0] or w[0] > r[1]) for r in ranges)
+        ]
+        if kept:
+            _LAST_READ_WINDOWS[key] = kept
+        else:
+            _LAST_READ_WINDOWS.pop(key, None)
+
+
 def _slice_coverage(path: str, start: Any, end: Any) -> Tuple[List[Tuple[int, int]], int]:
     """Merged already-delivered ranges intersecting [start, end], and the size."""
     try:
@@ -2265,7 +2321,15 @@ def _slice_coverage(path: str, start: Any, end: Any) -> Tuple[List[Tuple[int, in
     except OSError:
         key = os.path.abspath(path)
     with _LAST_READ_WINDOWS_LOCK:
+        snap = _READ_SNAPSHOTS.get(key)
+        signature = _file_signature(key)
+        changed = bool(snap is not None and signature is not None and snap[0] != signature)
         windows = _sync_read_windows(key)
+    if changed:
+        # The bytes moved after these windows were delivered (apply_edits,
+        # a formatter, an external writer). The agent's copy is stale: never
+        # answer "already delivered" for a file whose content changed.
+        return [], last - first + 1
     covered: List[Tuple[int, int]] = []
     for window_start, window_end in windows:
         lo, hi = max(first, window_start), min(last, window_end)
@@ -3163,6 +3227,29 @@ def _render_image_peek(path: str, args: dict, tracker=None) -> dict:
     """Return a text metadata block plus a downscaled MCP image block."""
     import base64
 
+    force_full = bool(args.get("force_full"))
+    dedupe_key = None
+    if not force_full:
+        try:
+            digest = AgentFirewall._file_content_hash(path)
+        except Exception:
+            digest = ""
+        if digest:
+            dedupe_key = (_mcp_session_id(), digest)
+            if dedupe_key in _IMAGE_DELIVERED:
+                try:
+                    if tracker is not None:
+                        tracker.record_event(
+                            session_id=_mcp_session_id(),
+                            event_type="IMAGE_DEDUPE",
+                            original_tokens=300,
+                            optimized_tokens=0,
+                            details={"file": os.path.basename(path), "sha256": digest[:16]},
+                        )
+                except Exception:
+                    pass
+                return {"content": [{"type": "text", "text": f"// [TokenSafe: image {os.path.basename(path)} already delivered this session — pass force_full=true to re-read.]"}]}
+
     from tokensafe.image_downscale import ImageDownscaler
 
     try:
@@ -3226,6 +3313,10 @@ def _render_image_peek(path: str, args: dict, tracker=None) -> dict:
             )
     except Exception:
         pass
+    if dedupe_key is not None:
+        _IMAGE_DELIVERED[dedupe_key] = 1
+        while len(_IMAGE_DELIVERED) > _MAX_IMAGE_DELIVERED:
+            _IMAGE_DELIVERED.popitem(last=False)
     return payload
 
 
@@ -3314,8 +3405,8 @@ def handle_tool_call(name: str, args: dict) -> dict:
                                     )
                         except Exception:
                             pass
-                    if oumv_note and content_parts and isinstance(content_parts[-1], dict):
-                        content_parts[-1]["text"] = f"{content_parts[-1].get('text', '')}\n\n{oumv_note}"
+                    if oumv_note and content_parts and isinstance(content_parts[0], dict):
+                        content_parts[0]["text"] = f"{oumv_note}\n\n{content_parts[0].get('text', '')}"
                 except Exception:
                     pass
         return result
@@ -3815,6 +3906,27 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
         except OSError as e:
             return _fallback_error("smart_read_file", f"cannot stat path: {e}")
 
+        # Image/binary gate must run before any text path (if_modified_since,
+        # diff_since, baselines): a PNG with diff_since was previously opened
+        # as UTF-8 text before this guard was reached.
+        from tokensafe.image_downscale import IMAGE_EXTENSIONS as _IMAGE_EXTENSIONS
+
+        if os.path.splitext(path)[1].lower() in _IMAGE_EXTENSIONS:
+            if not args.get("include_image"):
+                return _input_error(
+                    "smart_read_file",
+                    f"'{os.path.basename(path)}' is an image; pass include_image=true to attach a downscaled preview",
+                    fix="set include_image=true to inspect an image file",
+                    example={"path": path, "include_image": True},
+                )
+            return _render_image_peek(path, args, tracker)
+
+        if is_binary_file(path):
+            return _fallback_error(
+                "smart_read_file",
+                f"'{os.path.basename(path)}' appears to be a binary file ({describe_binary(path)})",
+            )
+
         # Cheap delta read: when the caller already has this file and passes the
         # mtime/timestamp it saw, an unchanged file answers with one line instead
         # of re-emitting a slice. Explicit symbol/range requests bypass this.
@@ -3922,20 +4034,8 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                             details={"file": rel, **diff_stats},
                         )
 
-        from tokensafe.image_downscale import IMAGE_EXTENSIONS as _IMAGE_EXTENSIONS
 
-        if os.path.splitext(path)[1].lower() in _IMAGE_EXTENSIONS:
-            if not args.get("include_image"):
-                return _input_error(
-                    "smart_read_file",
-                    f"'{os.path.basename(path)}' is an image; pass include_image=true to attach a downscaled preview",
-                    fix="set include_image=true to inspect an image file",
-                    example={"path": path, "include_image": True},
-                )
-            return _render_image_peek(path, args, tracker)
-
-        if _is_binary_file(path):
-            return _fallback_error("smart_read_file", f"'{os.path.basename(path)}' appears to be a binary file")
+        # (image/binary gate runs earlier, before any text read)
 
         # Bloated lockfiles (package-lock.json, Cargo.lock, poetry.lock, pnpm-lock.yaml):
         # Extract compact dependency bill with reversible hash anchor instead of a 30k token dump.
@@ -4518,13 +4618,11 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
             tracker, session_id=session_id, model=model, window_tokens=window_tokens,
             transcript_path=transcript_path, discover_transcript=True
         )
-        try:
-            from tokensafe.quality_score import ContextQualityScore
-            from tokensafe.environment_auditor import EnvironmentAuditor
-            audit = EnvironmentAuditor.audit()
-            budget["quality_score"] = ContextQualityScore.calculate(budget=budget, audit=audit)
-        except Exception:
-            pass
+        quality = _quality_score_for_budget(budget)
+        budget["quality_score"] = quality or {
+            "status": "warming",
+            "note": "the full environment audit is running in the background; call budget again in a few seconds",
+        }
         return {"content": [{"type": "text", "text": json.dumps(budget, indent=2, ensure_ascii=False)}]}
 
     elif name == "compact_conversation":
@@ -5821,6 +5919,14 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
             best_effort = bool(args.get("best_effort", False))
             dry_run = bool(args.get("dry_run", False))
             verify = args.get("verify")
+            # `verify: true/false` is the shape models naturally emit and the
+            # schema now documents it. Without this, True reached
+            # validate_verify_command as the literal command "True" and came
+            # back blocked; omitting the field already means "auto".
+            if verify is True:
+                verify = "auto"
+            elif verify is False:
+                verify = "off"
             verify_off = isinstance(verify, str) and verify.strip().lower() in (
                 "off", "none", "skip", "false", "0",
             )
@@ -5880,6 +5986,21 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
             # it instead of handing the model another round trip.
             edits, scope_notes = _autoscope_edits(edits, cwd)
 
+            # Count multi-line JSON strings BEFORE execute_batch_edits normalizes
+            # array hunks into joined strings: the hint describes the caller's
+            # payload shape, not the engine's internal representation.
+            multiline_fields = 0
+            for _edit in (edits or []) if isinstance(edits, list) else []:
+                if not isinstance(_edit, dict):
+                    continue
+                for _hunk in (_edit.get("hunks") or []):
+                    if not isinstance(_hunk, dict):
+                        continue
+                    for _key in ("target", "replacement"):
+                        _value = _hunk.get(_key)
+                        if isinstance(_value, str) and ("\n" in _value or "\r" in _value):
+                            multiline_fields += 1
+
             res = execute_batch_edits(
                 edits=edits,
                 best_effort=best_effort,
@@ -5889,6 +6010,28 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                 strict_verify=strict_verify,
                 cwd=cwd
             )
+            if not dry_run:
+                # A write invalidates the windows it touched; the conservative
+                # changed-file check in _slice_coverage covers external writes.
+                for _info in res.get("applied_files") or []:
+                    _ranges = []
+                    for _sh in _info.get("line_shifts") or []:
+                        _start = int(_sh.get("start") or 0)
+                        _lines = int(_sh.get("lines") or 0)
+                        if _start > 0:
+                            _ranges.append((_start, _start + max(0, _lines - 1)))
+                    for _rel in _info.get("relocated") or []:
+                        _line = int(_rel.get("actual_line") or 0)
+                        if _line > 0:
+                            _ranges.append((_line, _line))
+                    for _rh in _info.get("range_hunks") or []:
+                        _start = int(_rh.get("start_line") or 0)
+                        _end = int(_rh.get("end_line") or _start)
+                        if _start > 0:
+                            _ranges.append((_start, _end))
+                    _path = str(_info.get("path") or "")
+                    if _path:
+                        _invalidate_read_windows(os.path.join(cwd, _path), _ranges)
             if res.get("blocked"):
                 tracker.record_event(
                     session_id=_mcp_session_id(),
@@ -5978,16 +6121,22 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
 
             if "verify" in res:
                 v = res["verify"]
+                origin = {
+                    "policy": "policy command",
+                    "project": "project-declared",
+                    "override": ".tokensafe/verify.json",
+                }.get(str(v.get("commandSource") or ""), "")
+                origin_note = f", {origin}" if origin else ""
                 if v.get("passed") is None:
                     # Not run, or ran and collected nothing: neither is a failure.
                     detail = f"exit {v.get('exit_code')}, " if v.get("exit_code") is not None else ""
                     lines.append(
-                        f"\nInline Verify ({v.get('command')}): ⚠ UNVERIFIED "
+                        f"\nInline Verify ({v.get('command')}{origin_note}): ⚠ UNVERIFIED "
                         f"({detail}{v.get('note') or 'no verdict'})"
                     )
                 else:
                     status_sym = "✔ PASS" if v.get("passed") else "✖ FAIL"
-                    lines.append(f"\nInline Verify ({v.get('command')}): {status_sym} (exit {v.get('exit_code')}, {v.get('duration_seconds', 0)}s)")
+                    lines.append(f"\nInline Verify ({v.get('command')}{origin_note}): {status_sym} (exit {v.get('exit_code')}, {v.get('duration_seconds', 0)}s)")
                     if v.get("note"):
                         lines.append(f"  ↳ {v['note']}")
                 if verify_implicit:
@@ -6056,7 +6205,7 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                                     f"; full list: oumv(action='understand', query='impact', "
                                     f"target='{target_file}')"
                                 )
-                            lines.append(impact_line)
+                            lines.insert(0, impact_line)
                             impact_backed = True
                             tracker.record_event(
                                 session_id=session_id,
@@ -6073,6 +6222,28 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                             )
             except Exception:
                 pass
+
+            # In-band teach: a payload that arrived as a multi-line JSON string
+            # parsed this time, but the next one may not. The host rejects an
+            # unparseable call before TokenSafe sees it, so the only durable fix
+            # is the caller emitting arrays (or a target-less range hunk).
+            if multiline_fields:
+                lines.append(
+                    f"\n↳ hint: {multiline_fields} hunk field(s) carried raw multi-line strings; "
+                    "send target/replacement as arrays of lines, or omit target and use "
+                    "start_line+end_line for large blocks — a raw newline inside a JSON string "
+                    "can make the whole call unparseable before TokenSafe sees it."
+                )
+                try:
+                    tracker.record_event(
+                        session_id=_mcp_session_id(),
+                        event_type="APPLY_EDITS_MULTILINE_STRING",
+                        original_tokens=0,
+                        optimized_tokens=0,
+                        details={"fields": multiline_fields},
+                    )
+                except Exception:
+                    pass
 
             out_msg = {"content": [{"type": "text", "text": "\n".join(lines)}]}
             if applied_files:
@@ -6639,6 +6810,17 @@ def _fold_text_for_guard(
 
     lines = clean_text.splitlines()
     if len(lines) > 35:
+        try:
+            from tokensafe.output_fold import fold_lines as _fold_lines
+            _selected = _fold_lines(
+                lines, head=20, tail=15, max_lines=35,
+                label="lines folded by TokenSafe Zero-Spill Guard",
+            )
+            _candidate = "\n".join(_selected + [footer])
+            if _wire_bytes(_candidate) <= limit_bytes:
+                return _candidate
+        except Exception:
+            pass
         head = lines[:20]
         tail = lines[-15:]
         omitted = len(lines) - (len(head) + len(tail))
@@ -7635,6 +7817,45 @@ def _supervise_call(call: _ToolCall) -> None:
         _finish_call(call, result)
 
 
+_QUALITY_AUDIT_CACHE: Dict[str, Any] = {"at": 0.0, "audit": None, "warming": False}
+
+
+def _quality_score_for_budget(budget: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Quality score from a cached EnvironmentAuditor.audit().
+
+    The full audit scans every host config, skill dir and rules file; on a cold
+    cache it takes longer than the host's tools/call cap, so it warms in the
+    background and the first budget call reports `status: warming` instead of
+    timing out. The score itself is recomputed per budget from the cached audit.
+    """
+    try:
+        from tokensafe.quality_score import ContextQualityScore
+        from tokensafe.environment_auditor import EnvironmentAuditor
+    except Exception:
+        return None
+    now = time.time()
+    audit = _QUALITY_AUDIT_CACHE.get("audit")
+    if audit is None or now - float(_QUALITY_AUDIT_CACHE.get("at") or 0.0) >= 60.0:
+        if not _QUALITY_AUDIT_CACHE.get("warming"):
+            _QUALITY_AUDIT_CACHE["warming"] = True
+
+            def _warm() -> None:
+                try:
+                    _QUALITY_AUDIT_CACHE["audit"] = EnvironmentAuditor.audit()
+                    _QUALITY_AUDIT_CACHE["at"] = time.time()
+                except Exception:
+                    pass
+                finally:
+                    _QUALITY_AUDIT_CACHE["warming"] = False
+
+            threading.Thread(target=_warm, name="tokensafe-budget-audit", daemon=True).start()
+        return None
+    try:
+        return ContextQualityScore.calculate(budget=budget, audit=audit)
+    except Exception:
+        return None
+
+
 def _start_tool_call(msg_id: Any, params: dict) -> None:
     """Registers a tools/call and hands it to a supervisor; never blocks the read loop."""
     tool_name = str(params.get("name") or "")
@@ -7851,14 +8072,46 @@ def _exit_for_restart(reason: str, still_due=None) -> bool:
 
 
 def _watchdog_tick(now: Optional[float] = None) -> bool:
-    """One stuck-handler check. True when the restart path was taken."""
-    stuck = _stuck_restart_due(now)
+    """One stuck-handler check.
+
+    The supervisor already answered the host with a timeout at `call.timeout`
+    and handed the worker slot back; a handler still running past timeout +
+    TOKENSAFE_MCP_HARD_KILL_SEC is a zombie. It used to take the whole process
+    down (os._exit) hoping the host respawns it, but a host that does not
+    respawn a plugin-declared server loses every tool. Abandon it instead:
+    cancel it, log once, keep serving. A wedged workspace lock shows up as a
+    queue timeout; a dead server is not recoverable without a host restart.
+    TOKENSAFE_MCP_SELF_RESTART=1 restores the old exit behavior.
+    """
+    stuck = [call for call in _stuck_calls(now) if not call.abandoned]
     if not stuck:
         return False
-    names = sorted({c.tool_name or "?" for c in stuck})
-    return _exit_for_restart(
-        f"stuck handler past timeout + {_hard_kill_seconds():.0f}s: {', '.join(names)}"
-    )
+    names = sorted({call.tool_name or "?" for call in stuck})
+    if os.environ.get("TOKENSAFE_MCP_SELF_RESTART") == "1":
+        due = _stuck_restart_due(now)
+        if not due:
+            return False
+        return _exit_for_restart(
+            f"stuck handler past timeout + {_hard_kill_seconds():.0f}s: {', '.join(names)}"
+        )
+    try:
+        sys.stderr.write(
+            f"tokensafe-mcp: abandoning stuck handler(s) past timeout + "
+            f"{_hard_kill_seconds():.0f}s: {', '.join(names)}\n"
+        )
+        sys.stderr.flush()
+    except Exception:
+        pass
+    for call in stuck:
+        call.abandoned = True
+        call.cancelled = True
+        try:
+            call.ctx.cancel("stuck handler abandoned")
+        except Exception:
+            pass
+        call.release_slot()
+        call.changed.set()
+    return False
 
 
 _WATCHDOG_GEN = [0]

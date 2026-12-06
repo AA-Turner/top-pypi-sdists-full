@@ -7,6 +7,7 @@ the ``indicator_recorder`` / ``on_event`` extension points so live runs can
 stream indicators exactly like backtests.
 """
 
+import os
 from typing import (
     Any,
     Callable,
@@ -28,6 +29,7 @@ from ..indicator_recording import IndicatorSink
 from ..indicator_script import Indicator, merge_indicators_into_slots
 from ..pre_trade import PreTradeCheck
 from ..sessions_config import SessionsArg
+from ..state_store import StateStore
 from ..strategy import Strategy, StrategyRuntimeConfig, reconcile_strategy_id
 from ._runner import LiveRunner
 
@@ -111,8 +113,10 @@ def run_live(
     volume_limit_pct: Optional[float] = None,
     run_info: Optional[Mapping[str, Any]] = None,
     history_refresh: Optional[str] = None,
+    history_refresh_timeout: float = 20.0,
     pre_trade_checks: Optional[Sequence[PreTradeCheck]] = None,
     stop_flag: Optional[StopFlag] = None,
+    state_store: Optional[Union[str, "os.PathLike[str]", StateStore]] = None,
 ) -> None:
     """Run a live/paper trading session, symmetric with ``run_backtest``.
 
@@ -348,7 +352,8 @@ def run_live(
                             （指标流重建标记的 ``reason`` 为 ``"history_refresh"``）。
                             口径已变但新拉取的历史末尾早于内存里最近一根 K 线的
                             标的当天不替换（告警，等行情源补齐后的交易日再替换）。
-                            ``history_provider`` 在工作线程里执行，会话最多等 20 秒，
+                            ``history_provider`` 在工作线程里执行，会话最多等
+                            ``history_refresh_timeout`` 秒（缺省 20），
                             超时当天不刷新；等待期间 Ctrl+C / SIGTERM 约半秒内
                             生效，``duration`` 到点要等拉取返回或超时。
                             不依赖策略是否重写了生命周期钩子，指标脚本同样生效。
@@ -357,6 +362,13 @@ def run_live(
                             启动的会话当天不补做；除权因子在盘前时点之后才发布
                             则当天不会刷新。其他取值抛 ``ValueError``。回测入口
                             没有这个参数
+    :param history_refresh_timeout: ``history_refresh="pre_open"`` 时等
+                            ``history_provider`` 返回的总时限（秒），缺省 20。
+                            等待期间会话不处理任何事件，而盘前时点之后紧接着
+                            就可能有集合竞价行情，不宜设得过大；标的很多时
+                            更稳妥的做法是让 ``history_provider`` 内部分批并发
+                            拉取。须为有限的正数，否则抛 ``ValueError``；
+                            ``history_refresh`` 未开启时不起作用
     :param pre_trade_checks: 下单前检查，与 ``run_backtest`` 同名同义：可调用对象的
                              序列，每个形如 ``check(order, strategy)``，``order`` 是
                              只读的 ``PreTradeOrder``，返回 ``None`` 放行、返回字符串
@@ -375,6 +387,15 @@ def run_live(
                       （行情停摆时最多等一个等待超时，约 1 秒）：flush 尾部窗口、
                       触发 ``on_stop``，不抛异常。适合嵌入方按会话触发停止，不必
                       依赖进程信号；一个标志只用于一次会话，重跑请新建。
+    :param state_store: 策略状态变量的保存与恢复。策略用类属性
+                        ``state_variables = ("phase", "count")`` 声明要保存的
+                        属性名；传状态文件路径（内置 JSON 文件存储）或带
+                        ``load()`` / ``save(data)`` 的对象（见
+                        ``akquant.StateStore``）即启用：每批成交回调之后、会话
+                        结束时、策略调用 ``save_state()`` 时保存，下一次会话在各
+                        策略的 ``on_start`` 之后恢复。取值须能无损写入 JSON，
+                        否则启动时报错。持仓、资金与委托以柜台为准，不在此保存。
+                        缺省 ``None`` 不启用；回测入口没有这个参数
     """
     if instruments is None:
         raise ValueError("run_live requires instruments")
@@ -448,7 +469,9 @@ def run_live(
         volume_limit_pct=volume_limit_pct,
         run_info=run_info,
         history_refresh=history_refresh,
+        history_refresh_timeout=history_refresh_timeout,
         pre_trade_checks=pre_trade_checks,
+        state_store=state_store,
         stop_flag=stop_flag,
     )
     runner.set_indicator_stream(

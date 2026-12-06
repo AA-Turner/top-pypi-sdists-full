@@ -108,7 +108,10 @@ def sync_detailed(
     any charge, with a keyed refusal (`refusal.bandwidth.*`: `unknownPack`, `notOnSale`, `noSite`,
     `notYours`, `onTrial`, `notInGoodStanding`, `noBaseLimit`, `unlimited`). A pack adds its transfer to
     the site's monthly bandwidth allowance and lifts a bandwidth quota freeze it is the remedy for; it
-    is listed in `GET /v1/extras` only while its launch switch offers it to the caller.
+    is listed in `GET /v1/extras` only while its launch switch offers it to the caller. **ANS-292:** a
+    site on our premium network buys the premium network packs (`extra_bandwidth_premium_100gb`,
+    `_300gb`, `_1tb`) and every other site the three above; the wrong family is refused
+    (`premiumNetworkOnly`, `usePremiumNetworkPack`).
 
     Two different `422`s, and a client must tell them apart: `PAYMENT_METHOD_REQUIRED` means the
     organization holds no chargeable payment method, so nothing was presented to any gateway and nothing
@@ -178,7 +181,10 @@ def sync(
     any charge, with a keyed refusal (`refusal.bandwidth.*`: `unknownPack`, `notOnSale`, `noSite`,
     `notYours`, `onTrial`, `notInGoodStanding`, `noBaseLimit`, `unlimited`). A pack adds its transfer to
     the site's monthly bandwidth allowance and lifts a bandwidth quota freeze it is the remedy for; it
-    is listed in `GET /v1/extras` only while its launch switch offers it to the caller.
+    is listed in `GET /v1/extras` only while its launch switch offers it to the caller. **ANS-292:** a
+    site on our premium network buys the premium network packs (`extra_bandwidth_premium_100gb`,
+    `_300gb`, `_1tb`) and every other site the three above; the wrong family is refused
+    (`premiumNetworkOnly`, `usePremiumNetworkPack`).
 
     Two different `422`s, and a client must tell them apart: `PAYMENT_METHOD_REQUIRED` means the
     organization holds no chargeable payment method, so nothing was presented to any gateway and nothing
@@ -243,7 +249,10 @@ async def asyncio_detailed(
     any charge, with a keyed refusal (`refusal.bandwidth.*`: `unknownPack`, `notOnSale`, `noSite`,
     `notYours`, `onTrial`, `notInGoodStanding`, `noBaseLimit`, `unlimited`). A pack adds its transfer to
     the site's monthly bandwidth allowance and lifts a bandwidth quota freeze it is the remedy for; it
-    is listed in `GET /v1/extras` only while its launch switch offers it to the caller.
+    is listed in `GET /v1/extras` only while its launch switch offers it to the caller. **ANS-292:** a
+    site on our premium network buys the premium network packs (`extra_bandwidth_premium_100gb`,
+    `_300gb`, `_1tb`) and every other site the three above; the wrong family is refused
+    (`premiumNetworkOnly`, `usePremiumNetworkPack`).
 
     Two different `422`s, and a client must tell them apart: `PAYMENT_METHOD_REQUIRED` means the
     organization holds no chargeable payment method, so nothing was presented to any gateway and nothing
@@ -311,7 +320,10 @@ async def asyncio(
     any charge, with a keyed refusal (`refusal.bandwidth.*`: `unknownPack`, `notOnSale`, `noSite`,
     `notYours`, `onTrial`, `notInGoodStanding`, `noBaseLimit`, `unlimited`). A pack adds its transfer to
     the site's monthly bandwidth allowance and lifts a bandwidth quota freeze it is the remedy for; it
-    is listed in `GET /v1/extras` only while its launch switch offers it to the caller.
+    is listed in `GET /v1/extras` only while its launch switch offers it to the caller. **ANS-292:** a
+    site on our premium network buys the premium network packs (`extra_bandwidth_premium_100gb`,
+    `_300gb`, `_1tb`) and every other site the three above; the wrong family is refused
+    (`premiumNetworkOnly`, `usePremiumNetworkPack`).
 
     Two different `422`s, and a client must tell them apart: `PAYMENT_METHOD_REQUIRED` means the
     organization holds no chargeable payment method, so nothing was presented to any gateway and nothing

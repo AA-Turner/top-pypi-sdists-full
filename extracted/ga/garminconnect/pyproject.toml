@@ -1,9 +1,9 @@
 [project]
 name = "garminconnect"
-version = "0.3.21"
+version = "0.3.22"
 description = "Python 3 API wrapper for Garmin Connect"
 authors = [
-    { name = "Ron Klinkien", email = "ron@cyberjunky.nl" },
+    { name = "cyberjunky", email = "ron@cyberjunky.nl" },
 ]
 dependencies = [
     "curl_cffi>=0.15.0",
@@ -107,6 +107,7 @@ module = [
     "test_cassette_sanitization",
     "test_activity_details",
     "test_demo_security",
+    "test_nutrition",
     "conftest",
 ]
 disallow_untyped_defs = false
@@ -324,6 +325,9 @@ unfixable = []
 "tests/test_token_permissions.py" = [
     "S105",
 ]
+
+[tool.codespell]
+ignore-words-list = "childs,delt,heros"
 
 [tool.coverage.run]
 source = [

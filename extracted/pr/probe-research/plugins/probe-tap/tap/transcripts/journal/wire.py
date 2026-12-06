@@ -2,14 +2,28 @@
 
 from __future__ import annotations
 import json
+import logging
 import os
 import ssl
+import threading
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
 
 
+#: TLS contexts by (SSL_CERT_FILE, SSL_CERT_DIR); a few hundred KB each, so the oldest goes past the cap.
 _ENV_CONTEXTS: dict = {}
+_ENV_CONTEXTS_MAX = 16
+_ENV_CONTEXTS_LOCK = threading.Lock()
+#: The largest answer read from an ingest route (a receipts page is ~100 KB): past it, a bad answer.
+MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+#: The most read of an error's body or a storage PUT's answer: only its first bytes are ever used.
+_SHORT_ANSWER_BYTES = 8192
+_RESPONSE_CHUNK_BYTES = 64 * 1024
+#: An answer's body is read within this many `timeout`s of its headers: `timeout` alone is per socket
+#: read, so a server sending a byte at a time could hold the recorder's thread for hours.
+RESPONSE_DEADLINE_TIMEOUTS = 2
 
 
 def _env_context() -> ssl.SSLContext:
@@ -25,8 +39,73 @@ def _env_context() -> ssl.SSLContext:
             context = ssl.create_default_context(cafile=key[0], capath=key[1])
         except (OSError, ssl.SSLError, ValueError):
             context = ssl.create_default_context()
-        _ENV_CONTEXTS[key] = context
+        with _ENV_CONTEXTS_LOCK:
+            _ENV_CONTEXTS[key] = context
+            while len(_ENV_CONTEXTS) > _ENV_CONTEXTS_MAX:
+                del _ENV_CONTEXTS[next(iter(_ENV_CONTEXTS))]
     return context
+
+
+class _RefuseRedirect(urllib.request.HTTPRedirectHandler):
+    """The ingest and storage routes never redirect: a 3xx is a failed delivery (its HTTPError), never
+    followed, so the bearer token never goes on and the redirect's body is never read. Its `Location` is
+    never parsed either (one that does not read would fail the delivery for good, not for later)."""
+
+    def _refuse(self, *_hook_args) -> None:  # urllib's hook: None passes the 3xx on as an HTTPError
+        return None
+
+    http_error_301 = http_error_302 = http_error_303 = http_error_307 = http_error_308 = _refuse
+
+
+def _open(request: urllib.request.Request, timeout: float, context: ssl.SSLContext):
+    """`urlopen` with this TLS trust, refusing redirects. A new opener per call, as `urlopen` with a
+    context builds one: its proxy handler reads this thread's environment (`_env_context`)."""
+    opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=context), _RefuseRedirect())
+    return opener.open(request, timeout=timeout)
+
+
+_has_logged_redirect = False
+
+
+def _log_redirect(code: int, what: str) -> None:
+    """A warning the first time in this process, then debug: a route that keeps redirecting is retried."""
+    global _has_logged_redirect
+    if 300 <= code < 400:
+        level = logging.DEBUG if _has_logged_redirect else logging.WARNING
+        _has_logged_redirect = True
+        log.log(level, "transcript %s answered HTTP %d (a redirect): not followed, tried again later", what, code)
+
+
+def _read_answer(
+    response, deadline: float, limit: int = MAX_RESPONSE_BYTES, *, can_truncate: bool = False,
+) -> bytes:
+    """The response body, read by `deadline` (else TimeoutError: retried, as a timed-out read is). Past
+    `limit` bytes: its first `limit` bytes when `can_truncate`, else ValueError. One socket read per step
+    (`read1`): `read(n)` waits for all n bytes, so a server sending a byte at a time slips past the
+    deadline. A body ending before its Content-Length is a dropped connection (ConnectionError)."""
+    read = getattr(response, "read1", None) or response.read
+    chunks, size = [], 0
+    while True:
+        chunk = read(min(_RESPONSE_CHUNK_BYTES, limit + 1 - size))
+        if not chunk:
+            left = getattr(response, "length", None)
+            if type(left) is int and left > 0:
+                raise ConnectionError("transcript endpoint response ended early")
+            return b"".join(chunks)
+        size += len(chunk)
+        chunks.append(chunk)
+        if size > limit:
+            if not can_truncate:
+                raise ValueError("transcript endpoint response is too large")
+            return b"".join(chunks)[:limit]
+        if time.monotonic() > deadline:
+            raise TimeoutError("transcript endpoint response took too long")
+
+
+def _get_deadline(timeout: float) -> float:
+    """When an answer's body must be read by, from its headers: sending a large batch on a slow link
+    takes what it takes."""
+    return time.monotonic() + RESPONSE_DEADLINE_TIMEOUTS * timeout
 
 
 class Wire:
@@ -83,17 +162,20 @@ class Wire:
             },
         )
         try:
-            with urllib.request.urlopen(
-                request, timeout=self.timeout, context=self.context or _env_context()
-            ) as response:
-                body = json.loads(response.read())
+            with _open(request, self.timeout, self.context or _env_context()) as response:
+                body = json.loads(_read_answer(response, _get_deadline(self.timeout)))
                 if not isinstance(body, dict):
                     raise ValueError("transcript endpoint returned a non-object response")
                 return response.status, body
         except urllib.error.HTTPError as exc:
             self.last_request_retryable = _retryable_status(exc.code)
+            if 300 <= exc.code < 400:
+                _log_redirect(exc.code, f"endpoint {path.split('?', 1)[0]}")
+                exc.close()
+                return exc.code, {"detail": f"redirect (http {exc.code}) not followed"}
             try:
-                body = json.loads(exc.read(8192))
+                body = json.loads(_read_answer(
+                    exc, _get_deadline(self.timeout), _SHORT_ANSWER_BYTES, can_truncate=True))
             except (OSError, ValueError):
                 return exc.code, {"detail": "invalid error response"}
             if not isinstance(body, dict):
@@ -160,13 +242,12 @@ class Wire:
         self.last_request_error = None
         request = urllib.request.Request(url, data=data, headers=headers, method="PUT")
         try:
-            with urllib.request.urlopen(
-                request, timeout=self.timeout, context=self.context or _env_context()
-            ) as response:
-                response.read(8192)
+            with _open(request, self.timeout, self.context or _env_context()) as response:
+                _read_answer(response, _get_deadline(self.timeout), _SHORT_ANSWER_BYTES, can_truncate=True)
                 return response.status
         except urllib.error.HTTPError as exc:
             self.last_request_retryable = _retryable_status(exc.code)
+            _log_redirect(exc.code, "image storage PUT")  # never its URL: the URL is the credential
             exc.close()
             return exc.code
         except (OSError, ValueError) as exc:

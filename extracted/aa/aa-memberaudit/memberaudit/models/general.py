@@ -2,7 +2,7 @@
 Top level models
 """
 
-from typing import Set
+from typing_extensions import override
 
 from django.contrib.auth.models import Group, Permission, User
 from django.core.exceptions import ValidationError
@@ -32,7 +32,7 @@ from memberaudit.models.constants import NAMES_MAX_LENGTH
 logger = get_extension_logger(__name__)
 
 
-class General(models.Model):
+class General(models.Model):  # noqa: DJ008
     """A model defining commonly used properties and methods for Member Audit."""
 
     class Meta:
@@ -127,6 +127,7 @@ class ComplianceGroupDesignation(AddGenericReprMixin, models.Model):
     def __str__(self) -> str:
         return str(self.group)
 
+    @override
     def save(self, *args, **kwargs) -> None:
         self._ensure_internal_group()
         super().save(*args, **kwargs)
@@ -533,7 +534,7 @@ class MailEntity(AddGenericReprMixin, models.Model):
         UNKNOWN = "UN", _("Unknown")
 
         @classmethod
-        def eve_entity_compatible(cls) -> Set["MailEntity.Category"]:
+        def eve_entity_compatible(cls) -> set["MailEntity.Category"]:
             """Return categories, which are compatible with EveEntity."""
             return {cls.ALLIANCE, cls.CHARACTER, cls.CORPORATION}
 
@@ -551,6 +552,13 @@ class MailEntity(AddGenericReprMixin, models.Model):
     def __str__(self) -> str:
         return self.name
 
+    @override
+    def save(self, *args, **kwargs):
+        if not self.category:
+            raise ValidationError("You must specify a category")
+
+        super().save(*args, **kwargs)
+
     @property
     def name_plus(self) -> str:
         """Return the name if defined or a generic name based on category and ID."""
@@ -564,12 +572,6 @@ class MailEntity(AddGenericReprMixin, models.Model):
             self.Category.CHARACTER,
             self.Category.CORPORATION,
         }
-
-    def save(self, *args, **kwargs):
-        if not self.category:
-            raise ValidationError("You must specify a category")
-
-        super().save(*args, **kwargs)
 
     def external_url(self) -> str:
         """Return URL for to show details of this entity on external website."""

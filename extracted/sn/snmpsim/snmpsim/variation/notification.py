@@ -160,9 +160,7 @@ def variate(oid, tag, value, **context):
             return oid, tag, context["origValue"]
 
     if args["op"] not in ("get", "set", "any", "*"):
-        log.info(
-            "notification: unknown SNMP request type configured: " "%s" % args["op"]
-        )
+        log.info("notification: unknown SNMP request type configured: %s" % args["op"])
         return context["origOid"], tag, context["errorStatus"]
 
     if (
@@ -179,31 +177,29 @@ def variate(oid, tag, value, **context):
 
         elif args["version"] == "3":
             if args["authproto"] == "md5":
-                authProtocol = usmHMACMD5AuthProtocol
+                authProtocol = USM_AUTH_HMAC96_MD5
 
             elif args["authproto"] == "sha":
-                authProtocol = usmHMACSHAAuthProtocol
+                authProtocol = USM_AUTH_HMAC96_SHA
 
             elif args["authproto"] == "none":
-                authProtocol = usmNoAuthProtocol
+                authProtocol = USM_AUTH_NONE
 
             else:
-                log.info("notification: unknown auth proto " "%s" % args["authproto"])
+                log.info("notification: unknown auth proto %s" % args["authproto"])
                 return context["origOid"], tag, context["errorStatus"]
 
             if args["privproto"] == "des":
-                privProtocol = usmDESPrivProtocol
+                privProtocol = USM_PRIV_CBC56_DES
 
             elif args["privproto"] == "aes":
-                privProtocol = usmAesCfb128Protocol
+                privProtocol = USM_PRIV_CFB128_AES
 
             elif args["privproto"] == "none":
-                privProtocol = usmNoPrivProtocol
+                privProtocol = USM_PRIV_NONE
 
             else:
-                log.info(
-                    "notification: unknown privacy proto " "%s" % args["privproto"]
-                )
+                log.info("notification: unknown privacy proto %s" % args["privproto"])
                 return context["origOid"], tag, context["errorStatus"]
 
             authData = UsmUserData(
@@ -219,9 +215,7 @@ def variate(oid, tag, value, **context):
             return context["origOid"], tag, context["errorStatus"]
 
         if "host" not in args:
-            log.info(
-                "notification: target hostname not configured for " "OID %s" % (oid,)
-            )
+            log.info("notification: target hostname not configured for OID %s" % (oid,))
             return context["origOid"], tag, context["errorStatus"]
 
         if args["proto"] == "udp":

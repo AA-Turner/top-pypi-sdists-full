@@ -1,6 +1,6 @@
 [project]
 name = "nextcloud-mcp-server"
-version = "0.245.0"
+version = "0.246.3"
 description = "Model Context Protocol (MCP) server for Nextcloud integration - enables AI assistants to interact with Nextcloud data"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -16,7 +16,7 @@ keywords = [
     "carddav",
 ]
 dependencies = [
-    "nextcloud-client==0.245.0",
+    "nextcloud-client==0.246.3",
     "mcp[cli] (>=2.3,<2.4)",
     "httpx2>=2.5.0",
     "anyio>=4.0",
@@ -208,7 +208,7 @@ dev = [
     "pytest-xdist>=3.6.1",
     "ruff>=0.11.13",
     "reportlab>=4.0.0",
-    "ty>=1.1.0,<1.1.1",
+    "ty>=1.2.0,<1.2.1",
     "pytest-otel>=2.0.1",
     "procrastinate>=3.11,<3.12",
     "psycopg[binary,pool]>=3.2",

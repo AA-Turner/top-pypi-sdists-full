@@ -4,21 +4,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
-use super::config::{Overlay, REVISION, SCHEMA};
+use super::config::Overlay;
 
-/// Pinned Ruff release matching `mise.toml`.
-pub const RUFF_RELEASE: &str = "0.17.6";
-/// Pinned `ty` release matching `mise.toml`.
-pub const TY_RELEASE: &str = "1.1.0";
+include!(concat!(env!("OUT_DIR"), "/tool_pins.rs"));
+
 /// Pinned `pytest` release.
 pub const PYTEST_RELEASE: &str = "9.2.0";
-/// Minimum `uv` release matching `mise.toml`.
-pub const UV_RELEASE: &str = "0.13.12";
-
-/// Bounded Ruff version specification written to `[tool.ruff].required-version` and `[dependency-groups].dev`.
-pub const RUFF_VERSION_SPEC: &str = ">=0.17.6,<0.18";
-/// Bounded `ty` version specification written to `[dependency-groups].dev`.
-pub const TY_VERSION_SPEC: &str = ">=1.1.0";
 /// Bounded `pytest` version specification written to `[dependency-groups].dev`.
 pub const PYTEST_VERSION_SPEC: &str = ">=9.2.0";
 
@@ -95,7 +86,7 @@ pub struct TyOverride {
     pub rules: BTreeMap<String, String>,
 }
 
-/// Canonical `ty 1.1.0` configuration synthesized from `universal-core.ty.toml` and overlays.
+/// Canonical `ty` configuration synthesized from `universal-core.ty.toml` and overlays.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TySpec {
     pub error_on_warning: bool,
@@ -106,7 +97,6 @@ pub struct TySpec {
     pub project_manager_project: Option<String>,
     pub project_manager_script: Option<String>,
     pub baseline: Option<String>,
-    pub src_exclude: Vec<String>,
     pub rules: BTreeMap<String, String>,
     pub overrides: Vec<TyOverride>,
 }
@@ -139,7 +129,6 @@ pub struct PytestSpec {
 pub struct PackagingSpec {
     pub backend: Option<Overlay>,
     pub python_floor: String,
-    pub exclude_newer: String,
     pub index_strategy: String,
     pub default_groups: Vec<String>,
     pub dev_requirements: BTreeMap<String, String>,
@@ -148,7 +137,6 @@ pub struct PackagingSpec {
     pub require_urls: bool,
     pub require_py_typed: bool,
     pub uv_source_include: Vec<String>,
-    pub uv_environments: Vec<String>,
     pub tool_only_pyproject: bool,
     pub require_container_files: bool,
 }
@@ -156,8 +144,6 @@ pub struct PackagingSpec {
 /// Complete composed specification evaluated against a repository.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct EffectiveSpec {
-    pub schema: u32,
-    pub revision: u32,
     pub pins: BTreeMap<String, String>,
     pub overlays: BTreeSet<Overlay>,
     pub ruff: RuffSpec,
@@ -168,14 +154,11 @@ pub struct EffectiveSpec {
     pub advice_notes: Vec<String>,
 }
 
-/// Baseline `tests/conftest.py` `monkeypatch` blocker from the testing standard.
-pub const CONFTEST_MONKEYPATCH_GUARD: &str = "\
-from typing import NoReturn
-
-import pytest
-
-
-def _forbid_monkeypatch(target: str) -> NoReturn:
+/// Expands to the managed monkeypatch guard functions appended after merged `conftest.py` imports.
+macro_rules! conftest_guard_body {
+    () => {
+        "\
+def forbid_monkeypatch(target: str) -> NoReturn:
     message = f\"{target}: test policy forbids the monkeypatch fixture\"
     raise pytest.UsageError(message)
 
@@ -183,19 +166,30 @@ def _forbid_monkeypatch(target: str) -> NoReturn:
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     for item in items:
         if isinstance(item, pytest.Function) and \"monkeypatch\" in item.fixturenames:
-            _forbid_monkeypatch(item.nodeid)
+            forbid_monkeypatch(item.nodeid)
 
 
 def pytest_fixture_setup(fixturedef: pytest.FixtureDef[object]) -> None:
     if fixturedef.argname == \"monkeypatch\":
-        _forbid_monkeypatch(fixturedef.argname)
-";
+        forbid_monkeypatch(fixturedef.argname)
+"
+    };
+}
+
+/// Managed guard functions (public `forbid_monkeypatch` plus both pytest hooks) without imports.
+pub const CONFTEST_GUARD_BODY: &str = conftest_guard_body!();
+
+/// Baseline `tests/conftest.py` `monkeypatch` blocker from the testing standard.
+pub const CONFTEST_MONKEYPATCH_GUARD: &str = concat!(
+    "from typing import NoReturn\n\nimport pytest\n\n\n",
+    conftest_guard_body!()
+);
 
 /// Required marker strings checked inside `<test_dir>/conftest.py`.
 pub const CONFTEST_REQUIRED_MARKERS: &[&str] = &[
+    "def forbid_monkeypatch",
     "pytest_collection_modifyitems",
     "pytest_fixture_setup",
-    "monkeypatch",
 ];
 
 /// Builds the base `StrictCore` specification before any composable overlays are applied.
@@ -207,8 +201,6 @@ pub fn strict_core() -> EffectiveSpec {
     pins.insert("uv".to_owned(), UV_RELEASE.to_owned());
 
     EffectiveSpec {
-        schema: SCHEMA,
-        revision: REVISION,
         pins,
         overlays: BTreeSet::new(),
         ruff: strict_ruff(),
@@ -265,10 +257,6 @@ fn strict_ruff_banned_api() -> BTreeMap<String, String> {
             "Fix or remove the test, or use skipif for platform gaps.",
         ),
         (
-            "pytest.skip",
-            "Fix or remove the test, or use skipif for platform gaps.",
-        ),
-        (
             "pytest.importorskip",
             "Fix or remove the test; never skip silently on missing imports.",
         ),
@@ -294,8 +282,8 @@ fn strict_ruff_banned_api() -> BTreeMap<String, String> {
 
 fn strict_ruff() -> RuffSpec {
     let extend_select = [
-        "B901", "B909", "PLC2701", "PLE0211", "PLE1141", "PLE4703", "PLW0244", "PYI033", "RUF027",
-        "RUF029", "RUF045", "RUF066", "RUF073", "RUF074", "RUF075", "RUF077", "RUF202",
+        "B901", "B909", "PLC2701", "PLE0211", "PLE1141", "PLE4703", "PLW0244", "RUF027", "RUF029",
+        "RUF045", "RUF066", "RUF073", "RUF074", "RUF075", "RUF077", "RUF202",
     ]
     .into_iter()
     .map(str::to_owned)
@@ -391,7 +379,6 @@ fn strict_ty() -> TySpec {
         project_manager_project: Some("uv".to_owned()),
         project_manager_script: None,
         baseline: None,
-        src_exclude: Vec::new(),
         rules,
         overrides,
     }
@@ -431,6 +418,7 @@ fn strict_pytest() -> PytestSpec {
             "--cov",
             "--cov-fail-under",
             "-n",
+            "--numprocesses",
             "--dist",
             "--doctest-glob",
             "--doctest-modules",
@@ -439,6 +427,8 @@ fn strict_pytest() -> PytestSpec {
             "--allow-unix-socket",
             "--disable-warnings",
             "--disable-pytest-warnings",
+            "-W",
+            "--pythonwarnings",
             "--strict-markers",
             "--strict-config",
             "--snapshot-update",
@@ -494,7 +484,6 @@ fn strict_packaging() -> PackagingSpec {
     PackagingSpec {
         backend: Some(Overlay::UvBuild),
         python_floor: ">=3.14".to_owned(),
-        exclude_newer: "3 days".to_owned(),
         index_strategy: "first-index".to_owned(),
         default_groups: vec!["dev".to_owned()],
         dev_requirements,
@@ -503,8 +492,189 @@ fn strict_packaging() -> PackagingSpec {
         require_urls: false,
         require_py_typed: false,
         uv_source_include: Vec::new(),
-        uv_environments: Vec::new(),
         tool_only_pyproject: false,
         require_container_files: false,
     }
+}
+
+/// Minimal Python snippet exercising one API banned by `xpd doctor` strict core.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DoctorApiProbe {
+    pub api: &'static str,
+    pub reason: &'static str,
+    pub path: &'static str,
+    pub source: &'static str,
+    pub target_line: usize,
+}
+
+const DOCTOR_BANNED_API_PROBES: &[DoctorApiProbe] = &[
+    DoctorApiProbe {
+        api: "unittest",
+        reason: "Use pytest for a real end-to-end, property, or differential test.",
+        path: "tests/test_probe.py",
+        source: "import unittest\nclass T(unittest.TestCase):\n    pass\n",
+        target_line: 1,
+    },
+    DoctorApiProbe {
+        api: "unittest.mock",
+        reason: "Test policy forbids mocks; exercise the real code and dependencies.",
+        path: "tests/test_probe.py",
+        source: "from unittest.mock import patch\n",
+        target_line: 1,
+    },
+    DoctorApiProbe {
+        api: "mock",
+        reason: "Test policy forbids mocks; exercise the real code and dependencies.",
+        path: "tests/test_probe.py",
+        source: "import mock\n",
+        target_line: 1,
+    },
+    DoctorApiProbe {
+        api: "pytest_mock",
+        reason: "Test policy forbids mocks; exercise the real code and dependencies.",
+        path: "tests/test_probe.py",
+        source: "import pytest_mock\n",
+        target_line: 1,
+    },
+    DoctorApiProbe {
+        api: "pytest.MonkeyPatch",
+        reason: "Test policy forbids monkeypatch; pass explicit args or env.",
+        path: "tests/test_probe.py",
+        source: "import pytest\ndef test_x(mp: pytest.MonkeyPatch) -> None:\n    pass\n",
+        target_line: 2,
+    },
+    DoctorApiProbe {
+        api: "_pytest.monkeypatch",
+        reason: "Test policy forbids monkeypatch; pass explicit args or env.",
+        path: "tests/test_probe.py",
+        source: "import _pytest.monkeypatch\n",
+        target_line: 1,
+    },
+    DoctorApiProbe {
+        api: "pytest_socket",
+        reason: "Exercise the real configured service when a flow needs the network.",
+        path: "tests/test_probe.py",
+        source: "import pytest_socket\n",
+        target_line: 1,
+    },
+    DoctorApiProbe {
+        api: "flaky",
+        reason: "Fix the flaky test or remove it and record why.",
+        path: "tests/test_probe.py",
+        source: "from flaky import flaky\n@flaky\ndef test_x() -> None:\n    pass\n",
+        target_line: 2,
+    },
+    DoctorApiProbe {
+        api: "pytest.mark.flaky",
+        reason: "Fix the flaky test or remove it and record why.",
+        path: "tests/test_probe.py",
+        source: "import pytest\n@pytest.mark.flaky(reruns=2)\ndef test_x() -> None:\n    pass\n",
+        target_line: 2,
+    },
+    DoctorApiProbe {
+        api: "pytest.mark.repeat",
+        reason: "Run the test once and fix the cause of any instability.",
+        path: "tests/test_probe.py",
+        source: "import pytest\n@pytest.mark.repeat(3)\ndef test_x() -> None:\n    pass\n",
+        target_line: 2,
+    },
+    DoctorApiProbe {
+        api: "pytest.mark.skip",
+        reason: "Fix or remove the test, or use skipif for platform gaps.",
+        path: "tests/test_probe.py",
+        source: "import pytest\n@pytest.mark.skip(reason='later')\ndef test_x() -> None:\n    pass\n",
+        target_line: 2,
+    },
+    DoctorApiProbe {
+        api: "pytest.importorskip",
+        reason: "Fix or remove the test; never skip silently on missing imports.",
+        path: "tests/test_probe.py",
+        source: "import pytest\ndef test_x() -> None:\n    pytest.importorskip('foo')\n",
+        target_line: 3,
+    },
+    DoctorApiProbe {
+        api: "pytest.xfail",
+        reason: "Fix or remove the failing test; never xfail imperatively.",
+        path: "tests/test_probe.py",
+        source: "import pytest\ndef test_x() -> None:\n    pytest.xfail('broken')\n",
+        target_line: 3,
+    },
+    DoctorApiProbe {
+        api: "typing.cast",
+        reason: "Fix the type at its source or narrow at runtime instead of cast.",
+        path: "probe.py",
+        source: "import typing\ndef f(x: object) -> int:\n    return typing.cast(int, x)\n",
+        target_line: 3,
+    },
+    DoctorApiProbe {
+        api: "typing.cast",
+        reason: "Fix the type at its source or narrow at runtime instead of cast.",
+        path: "probe.py",
+        source: "from typing import cast\ndef f(x: object) -> int:\n    return cast(int, x)\n",
+        target_line: 3,
+    },
+    DoctorApiProbe {
+        api: "typing_extensions.cast",
+        reason: "Fix the type at its source or narrow at runtime instead of cast.",
+        path: "probe.py",
+        source: "import typing_extensions\ndef f(x: object) -> int:\n    return typing_extensions.cast(int, x)\n",
+        target_line: 3,
+    },
+    DoctorApiProbe {
+        api: "toml",
+        reason: "Use stdlib tomllib for TOML reads.",
+        path: "probe.py",
+        source: "import toml\ndata = toml.loads('a = 1')\n",
+        target_line: 1,
+    },
+    DoctorApiProbe {
+        api: "toml",
+        reason: "Use stdlib tomllib for TOML reads.",
+        path: "probe.py",
+        source: "import toml\ndata = toml.loads('a = 1')\n",
+        target_line: 2,
+    },
+    DoctorApiProbe {
+        api: "tomli",
+        reason: "Use stdlib tomllib for TOML reads.",
+        path: "probe.py",
+        source: "import tomli\ndata = tomli.loads('a = 1')\n",
+        target_line: 1,
+    },
+    DoctorApiProbe {
+        api: "time.sleep",
+        reason: "Test policy forbids sleep in tests; wait on a real condition or event.",
+        path: "tests/test_probe.py",
+        source: "import time\ndef test_x() -> None:\n    time.sleep(0.1)\n",
+        target_line: 3,
+    },
+    DoctorApiProbe {
+        api: "asyncio.sleep",
+        reason: "Test policy forbids sleep in tests; wait on a real condition or event.",
+        path: "tests/test_probe.py",
+        source: "import asyncio\nasync def test_x() -> None:\n    await asyncio.sleep(0.1)\n",
+        target_line: 3,
+    },
+    DoctorApiProbe {
+        api: "anyio.sleep",
+        reason: "Test policy forbids sleep in tests; wait on a real condition or event.",
+        path: "tests/test_probe.py",
+        source: "import anyio\nasync def test_x() -> None:\n    await anyio.sleep(0.1)\n",
+        target_line: 3,
+    },
+    DoctorApiProbe {
+        api: "trio.sleep",
+        reason: "Test policy forbids sleep in tests; wait on a real condition or event.",
+        path: "tests/test_probe.py",
+        source: "import trio\nasync def test_x() -> None:\n    await trio.sleep(0.1)\n",
+        target_line: 3,
+    },
+];
+
+/// Shared probe table for every API banned by `strict_core().ruff.banned_api` and
+/// `strict_core().pytest.test_sleep_banned_api`, reused by `xtask check-rule-admission`
+/// and `xpd rules new`.
+#[must_use]
+pub fn doctor_banned_api_probes() -> &'static [DoctorApiProbe] {
+    DOCTOR_BANNED_API_PROBES
 }

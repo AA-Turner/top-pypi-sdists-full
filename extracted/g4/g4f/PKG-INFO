@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: g4f
-Version: 9.1.0
+Version: 9.1.1
 Summary: The official gpt4free repository | various collection of powerful language models
 Home-page: https://github.com/xtekky/gpt4free
 Author: Tekky
@@ -49,6 +49,7 @@ Requires-Dist: pystray; extra == "all"
 Requires-Dist: aiohttp_socks; extra == "all"
 Requires-Dist: markitdown[all]; extra == "all"
 Requires-Dist: lxml==6.2.0; extra == "all"
+Requires-Dist: pythonmonkey; extra == "all"
 Provides-Extra: min
 Requires-Dist: requests; extra == "min"
 Requires-Dist: aiohttp; extra == "min"

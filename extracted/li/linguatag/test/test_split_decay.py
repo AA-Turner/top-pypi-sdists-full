@@ -39,8 +39,8 @@ def test_a_regional_lect_is_closest_to_its_parent_language(regional, language, s
     # Entries goh (750) and gem-x-north (200): split 200, factor exp(-1825/2000) = 0.40148.
     # 0.92 * 0.95 * 0.40148 = 0.35093.
     ("de", "is", 0.3509278),
-    # Shared ancestor pt-PT-x-medieval. pt-PT 1.0 and pt-BR 0.85. pt-BR has no period, so
-    # the split is the start of pt-PT, 1214: factor exp(-811/2000) = 0.66664. 0.85 * 0.66664 = 0.56665.
+    # Shared ancestor pt-PT-x-medieval. pt-PT 1.0 and pt-BR 0.85. pt-BR starts 1601 and
+    # pt-PT 1214, so the split is the earlier start, 1214: factor exp(-811/2000) = 0.66664. 0.85 * 0.66664 = 0.56665.
     ("pt-PT", "pt-BR", 0.5666469),
     # Shared ancestor la-x-hispania. es-ES -> es-ES-x-medieval 0.85 -> la-x-hispania 0.78 = 0.663;
     # pt-PT -> pt-PT-x-medieval 1.0 -> roa-x-galaico-pt 1.0 -> la-x-hispania 0.8.
@@ -58,15 +58,16 @@ def test_a_regional_lect_is_closest_to_its_parent_language(regional, language, s
     # no period, so only pt-BR-x-rj counts: split 1700, factor exp(-325/2000) = 0.85002.
     ("pt-BR-x-cuiaba", "pt-BR-x-rj", 0.8500161),
     # Shared ancestor ine. pt-PT reaches it through ine-x-italic (-1000), gem is -500; the
-    # smaller start -1000 gives factor exp(-3025/2000) = 0.22033. Weights 0.64 * 0.92.
-    ("pt", "de", 0.1297470),
+    # smaller start -1000 gives factor exp(-3025/2000) = 0.22033. Weights 0.576 * 0.92:
+    # la-x-hispania -> x-clade-roma1334 0.8, which reads la-x-late, -> la 0.9.
+    ("pt", "de", 0.1167723),
 ])
 def test_the_factor_follows_the_split_year(a, b, expected):
     assert ancestry_similarity(a, b) == pytest.approx(expected, abs=1e-6)
 
 
 def test_an_entry_without_a_period_takes_the_first_period_further_down():
-    assert _split_year(("pt-BR", "pt-BR-x-rj"), ("pt-BR-x-cuiaba",)) == 1700
+    assert _split_year(("pt-BR-x-cuiaba", "pt-BR-x-rj"), ("pt-BR-x-cuiaba",)) == 1700
 
 
 def test_no_period_on_either_path_gives_no_split_year():

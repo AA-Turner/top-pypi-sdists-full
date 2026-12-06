@@ -47,6 +47,11 @@ def _parse_response(*, client: AuthenticatedClient | Client, response: httpx.Res
 
         return response_404
 
+    if response.status_code == 409:
+        response_409 = Error.from_dict(response.json())
+
+        return response_409
+
     if response.status_code == 422:
         response_422 = Error.from_dict(response.json())
 
@@ -110,6 +115,8 @@ def sync_detailed(
       domain in its own **`domain`** key. Branch on `domain`, never on the text of
       `message`: the sentence is translated and its wording is not part of this contract.
 
+    An order whose customer account no longer exists here is a `409` carrying `details[].code =
+    account_gone`: nothing is changed, and a retry gets the same answer.
 
     An order id that does not exist, or one you have no reach into at all, is a `404` carrying
     `details[].code = unknown_reference`. The two cases are deliberately indistinguishable: telling you
@@ -173,6 +180,8 @@ def sync(
       domain in its own **`domain`** key. Branch on `domain`, never on the text of
       `message`: the sentence is translated and its wording is not part of this contract.
 
+    An order whose customer account no longer exists here is a `409` carrying `details[].code =
+    account_gone`: nothing is changed, and a retry gets the same answer.
 
     An order id that does not exist, or one you have no reach into at all, is a `404` carrying
     `details[].code = unknown_reference`. The two cases are deliberately indistinguishable: telling you
@@ -231,6 +240,8 @@ async def asyncio_detailed(
       domain in its own **`domain`** key. Branch on `domain`, never on the text of
       `message`: the sentence is translated and its wording is not part of this contract.
 
+    An order whose customer account no longer exists here is a `409` carrying `details[].code =
+    account_gone`: nothing is changed, and a retry gets the same answer.
 
     An order id that does not exist, or one you have no reach into at all, is a `404` carrying
     `details[].code = unknown_reference`. The two cases are deliberately indistinguishable: telling you
@@ -292,6 +303,8 @@ async def asyncio(
       domain in its own **`domain`** key. Branch on `domain`, never on the text of
       `message`: the sentence is translated and its wording is not part of this contract.
 
+    An order whose customer account no longer exists here is a `409` carrying `details[].code =
+    account_gone`: nothing is changed, and a retry gets the same answer.
 
     An order id that does not exist, or one you have no reach into at all, is a `404` carrying
     `details[].code = unknown_reference`. The two cases are deliberately indistinguishable: telling you

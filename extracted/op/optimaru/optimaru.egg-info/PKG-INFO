@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: optimaru
-Version: 0.16.0
+Version: 0.17.1
 Summary: Metaheuristic optimization engine for routing, scheduling, timetabling and allocation — 24 ready-to-use models.
 Author: optimaru
 License-Expression: Apache-2.0
@@ -252,7 +252,7 @@ earlier release than yours; a request carries all its own fields. The
 [guide](https://github.com/optimaru/optimaru/blob/main/docs/use-cases/README.md#solving-on-the-optimaru-api)
 has the details.
 
-Eleven use cases also declare constraints of the Enterprise edition, 60 in all
+Twelve use cases also declare constraints of the Enterprise edition, 150 in all
 (`<use case>.constraints.enterprise_constraints()`): code names them like any other
 constraint and they travel to the API with the other picks, but this package does not score
 them, and a local solve with one raises `optimaru.EnterpriseOnlyError`.

@@ -64,10 +64,31 @@ pub(crate) struct ClaimFailureTestCase {
     pub(crate) expected_run: u128,
 }
 
+/// A group run page reading its family of runs on one backend.
+pub(crate) struct RunFamilyTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// How many runs a read at the version held carries while the group's first member is claimed.
+    pub(crate) expected_carried_under_way: usize,
+}
+
 pub(crate) struct RunLifecycleTestCase {
     pub(crate) description: &'static str,
     pub(crate) backend: Backend,
     pub(crate) expected_status: RunStatus,
+}
+
+/// Node facts a worker reports, with the outcome and reason the run they finish must end with.
+pub(crate) struct RunVerdictTestCase {
+    pub(crate) description: &'static str,
+    /// The case's run, which the case queues and finishes on its own.
+    pub(crate) run_number: u128,
+    /// Each node's outcome and the node it was skipped because of.
+    pub(crate) nodes: [(&'static str, NodeOutcome, Option<&'static str>); 2],
+    pub(crate) expected_outcome: RunOutcome,
+    pub(crate) expected_reason: Option<&'static str>,
+    /// A finish the server refuses because the node facts do not give it.
+    pub(crate) expected_refused: RunOutcome,
 }
 
 pub(crate) struct RerunExecutionTestCase {

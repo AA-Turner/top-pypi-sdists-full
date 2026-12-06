@@ -55,10 +55,16 @@ class EmailMarketingCampaign:
         recipients_total (int):
         started_at (datetime.datetime | None):
         finished_at (datetime.datetime | None):
+        archived_at (datetime.datetime | None): P5-012: when the campaign was archived (hidden from the list, kept in
+            full); null = in the list.
         created_at (datetime.datetime):
         updated_at (datetime.datetime):
         blocks (list[EmailMarketingCampaignBlock] | None | Unset): F32 block designer layout (cleaned); null when the
             campaign was never designed in blocks.
+        sent (int | Unset): List rows only (P5-004): recipients the campaign was sent to (sent + bounced), the
+            denominator of the two rates. Same maths as the campaign's report.
+        open_rate_bps (int | Unset): List rows only (P5-004). Distinct openers per sent, in basis points.
+        click_rate_bps (int | Unset): List rows only (P5-004). Distinct clickers per sent, in basis points.
     """
 
     id: UUID
@@ -88,9 +94,13 @@ class EmailMarketingCampaign:
     recipients_total: int
     started_at: datetime.datetime | None
     finished_at: datetime.datetime | None
+    archived_at: datetime.datetime | None
     created_at: datetime.datetime
     updated_at: datetime.datetime
     blocks: list[EmailMarketingCampaignBlock] | None | Unset = UNSET
+    sent: int | Unset = UNSET
+    open_rate_bps: int | Unset = UNSET
+    click_rate_bps: int | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -169,6 +179,12 @@ class EmailMarketingCampaign:
         else:
             finished_at = self.finished_at
 
+        archived_at: None | str
+        if isinstance(self.archived_at, datetime.datetime):
+            archived_at = self.archived_at.isoformat()
+        else:
+            archived_at = self.archived_at
+
         created_at = self.created_at.isoformat()
 
         updated_at = self.updated_at.isoformat()
@@ -184,6 +200,12 @@ class EmailMarketingCampaign:
 
         else:
             blocks = self.blocks
+
+        sent = self.sent
+
+        open_rate_bps = self.open_rate_bps
+
+        click_rate_bps = self.click_rate_bps
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -216,12 +238,19 @@ class EmailMarketingCampaign:
                 "recipients_total": recipients_total,
                 "started_at": started_at,
                 "finished_at": finished_at,
+                "archived_at": archived_at,
                 "created_at": created_at,
                 "updated_at": updated_at,
             }
         )
         if blocks is not UNSET:
             field_dict["blocks"] = blocks
+        if sent is not UNSET:
+            field_dict["sent"] = sent
+        if open_rate_bps is not UNSET:
+            field_dict["open_rate_bps"] = open_rate_bps
+        if click_rate_bps is not UNSET:
+            field_dict["click_rate_bps"] = click_rate_bps
 
         return field_dict
 
@@ -354,6 +383,21 @@ class EmailMarketingCampaign:
 
         finished_at = _parse_finished_at(d.pop("finished_at"))
 
+        def _parse_archived_at(data: object) -> datetime.datetime | None:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                archived_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return archived_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None, data)
+
+        archived_at = _parse_archived_at(d.pop("archived_at"))
+
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
 
         updated_at = datetime.datetime.fromisoformat(d.pop("updated_at"))
@@ -379,6 +423,12 @@ class EmailMarketingCampaign:
             return cast(list[EmailMarketingCampaignBlock] | None | Unset, data)
 
         blocks = _parse_blocks(d.pop("blocks", UNSET))
+
+        sent = d.pop("sent", UNSET)
+
+        open_rate_bps = d.pop("open_rate_bps", UNSET)
+
+        click_rate_bps = d.pop("click_rate_bps", UNSET)
 
         email_marketing_campaign = cls(
             id=id,
@@ -408,9 +458,13 @@ class EmailMarketingCampaign:
             recipients_total=recipients_total,
             started_at=started_at,
             finished_at=finished_at,
+            archived_at=archived_at,
             created_at=created_at,
             updated_at=updated_at,
             blocks=blocks,
+            sent=sent,
+            open_rate_bps=open_rate_bps,
+            click_rate_bps=click_rate_bps,
         )
 
         email_marketing_campaign.additional_properties = d

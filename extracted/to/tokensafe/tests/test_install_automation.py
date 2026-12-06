@@ -1,0 +1,158 @@
+"""Install/update automation: no project rules in the engine tree, bare CLI, restart default."""
+
+import unittest
+from unittest.mock import patch
+
+from tokensafe import installer
+
+
+class InstallAutomationTest(unittest.TestCase):
+    def test_install_all_skips_project_rules_in_the_engine_root(self):
+        with patch("os.getcwd", return_value=installer.PROJECT_ROOT), \
+             patch.object(installer.AgentInstaller, "detect_available_agents", return_value={}), \
+             patch.object(installer.AgentInstaller, "_ensure_tokensafe_ui_global", return_value={}), \
+             patch.object(installer.AgentInstaller, "_refresh_global_rules", return_value={"changed": [], "current": [], "errors": {}, "version": "x"}), \
+             patch.object(installer.AgentInstaller, "_write_wiring_state", return_value=None), \
+             patch.object(installer.AgentInstaller, "install_project") as project:
+            result = installer.AgentInstaller.install_all(force=False)
+        project.assert_not_called()
+        self.assertEqual(result["project_rules"], [])
+
+
+class DoctorFixProjectRulesTest(unittest.TestCase):
+    def test_doctor_fix_writes_project_rules_only_with_the_flag(self):
+        from tokensafe import cli, install_hygiene
+        from tokensafe.environment_auditor import EnvironmentAuditor
+        calls = []
+
+        def fake_repair(**kwargs):
+            calls.append(kwargs.get("include_project"))
+            return {"agents": {}, "rules": {"changed": []}, "failures": {},
+                    "project_rules": [], "restarted_mcp": 0}
+
+        with patch.object(EnvironmentAuditor, "auto_fix",
+                          return_value={"fixed": [], "skipped": []}), \
+             patch.object(EnvironmentAuditor, "format_cli_report", return_value=""), \
+             patch.object(install_hygiene, "dedupe", return_value={"removed": []}), \
+             patch.object(installer.AgentInstaller, "repair_all", side_effect=fake_repair):
+            cli.main(["doctor", "--fix"])
+            cli.main(["doctor", "--fix", "--project"])
+        self.assertEqual(calls, [False, True])
+
+
+class ProxyStartupWaitTest(unittest.TestCase):
+    def test_wait_proxy_health_retries_until_ready(self):
+        with patch.object(installer.AgentInstaller, "proxy_health", side_effect=[False, False, True]) as health, \
+             patch("tokensafe.installer.time.sleep"):
+            self.assertTrue(installer.AgentInstaller._wait_proxy_health(5.0))
+        self.assertEqual(health.call_count, 3)
+
+    def test_wait_proxy_health_gives_up(self):
+        with patch.object(installer.AgentInstaller, "proxy_health", return_value=False), \
+             patch("tokensafe.installer.time.sleep"), \
+             patch("tokensafe.installer.time.time", side_effect=[0, 0, 1, 2, 6]):
+            self.assertFalse(installer.AgentInstaller._wait_proxy_health(5.0))
+
+
+class TolerantStdioTest(unittest.TestCase):
+    def test_ascii_stream_replaces_unencodable_glyphs(self):
+        import io
+        import sys
+
+        from tokensafe import cli
+
+        raw = io.BytesIO()
+        stream = io.TextIOWrapper(raw, encoding="ascii", errors="strict")
+        with patch.object(sys, "stdout", stream), patch.object(sys, "stderr", stream):
+            cli._make_stdio_tolerant()
+            stream.write("\u26a1")
+            stream.flush()
+        self.assertIn(b"?", raw.getvalue())
+
+
+class BareCliTest(unittest.TestCase):
+    def test_bare_tokensafe_on_a_fresh_install_configures_detected_agents(self):
+        from tokensafe import cli
+
+        with patch.object(installer.AgentInstaller, "any_agent_configured", return_value=False), \
+             patch.object(installer.AgentInstaller, "install_all", return_value={"agents": {}}) as install, \
+             patch("sys.stdin.isatty", return_value=False):
+            cli.main([])
+        install.assert_called_once_with(force=False)
+
+    def test_update_restarts_mcp_by_default(self):
+        from tokensafe import cli
+
+        with patch.object(installer.AgentInstaller, "self_update") as update:
+            cli.main(["update"])
+        update.assert_called_once_with(yes=False, restart_mcp=True)
+
+    def test_update_no_restart_flag(self):
+        from tokensafe import cli
+
+        with patch.object(installer.AgentInstaller, "self_update") as update:
+            cli.main(["update", "--no-restart-mcp"])
+        update.assert_called_once_with(yes=False, restart_mcp=False)
+
+
+class PipSelfUpdateTest(unittest.TestCase):
+    def test_pip_upgrade_bypasses_the_index_cache(self):
+        from unittest.mock import MagicMock
+        from tokensafe import installer
+
+        calls = []
+
+        def fake_run(cmd, *args, **kwargs):
+            calls.append(list(cmd))
+            if list(cmd)[-1] == "list":
+                return MagicMock(returncode=0, stdout="tokensafe 5.9.10", stderr="")
+            return MagicMock(returncode=0, stdout="", stderr="")
+
+        with patch.object(installer.AgentInstaller, "_find_npm", return_value=None), \
+             patch("tokensafe.installer.shutil.which", return_value=None), \
+             patch.object(installer.AgentInstaller, "detect_available_agents", return_value={}), \
+             patch.object(installer.AgentInstaller, "restart_mcp_daemons", return_value=0), \
+             patch("tokensafe.installer.subprocess.run", side_effect=fake_run):
+            installer.AgentInstaller.self_update()
+        installs = [cmd for cmd in calls if "install" in cmd]
+        self.assertTrue(installs, "pip upgrade was never attempted")
+        self.assertIn("--no-cache-dir", installs[0])
+
+
+class SyncResumeTest(unittest.TestCase):
+    def _run(self, results):
+        from tokensafe import cli
+        from tokensafe.telemetry_sync import TelemetrySync
+
+        calls = []
+        outcomes = list(results)
+
+        def fake_sync(**kwargs):
+            calls.append(kwargs)
+            return outcomes.pop(0)
+
+        status = {"total_local_events": 100, "pending_events": 90, "total_synced_events": 10}
+        with patch.object(TelemetrySync, "sync", side_effect=fake_sync), \
+             patch.object(TelemetrySync, "get_sync_status", return_value=status):
+            cli.main(["sync", "--force", "--timeout", "60", "--batch-size", "50"])
+        return calls
+
+    def test_sync_resumes_after_a_timed_out_batch(self):
+        calls = self._run([
+            {"success": False, "synced_events": 300, "error": "Network error during sync: timed out"},
+            {"success": True, "synced_events": 50, "message": "ok"},
+        ])
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(calls[0]["force"])
+        # The retry must resume from the committed cursor, not rewind again.
+        self.assertFalse(calls[1]["force"])
+
+    def test_sync_does_not_retry_an_http_error(self):
+        calls = self._run([
+            {"success": False, "synced_events": 0, "error": "Cloud API error: 401 Unauthorized"},
+        ])
+        self.assertEqual(len(calls), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

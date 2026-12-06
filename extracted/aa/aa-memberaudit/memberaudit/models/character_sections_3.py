@@ -1,7 +1,6 @@
 """Character sections models."""
 
 import datetime as dt
-from typing import Optional
 
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
@@ -341,6 +340,11 @@ class CharacterRole(AddGenericReprMixin, models.Model):
             )
         ]
 
+    def __str__(self) -> str:
+        return (
+            f"{self.character}-{self.get_location_display()}-{self.get_role_display()}"
+        )
+
 
 class CharacterShip(AddGenericReprMixin, models.Model):
     """The current ship of a character."""
@@ -488,7 +492,7 @@ class CharacterSkillqueueEntry(AddGenericReprMixin, models.Model):
             return False
         return self.completion_percent() == 1
 
-    def remaining_duration(self) -> Optional[dt.timedelta]:
+    def remaining_duration(self) -> dt.timedelta | None:
         """Return remaining duration to train a skill."""
         if not self.start_date or not self.finish_date:
             return None
@@ -505,7 +509,7 @@ class CharacterSkillqueueEntry(AddGenericReprMixin, models.Model):
         name += f" ({completion:.0f}%)"
         return name
 
-    def total_duration(self) -> Optional[dt.timedelta]:
+    def total_duration(self) -> dt.timedelta | None:
         """Return duration from start to finish for training a skill."""
         if not self.start_date or not self.finish_date:
             return None
@@ -571,7 +575,7 @@ class CharacterStanding(AddGenericReprMixin, models.Model):
     def effective_standing(
         self,
         connections_skill_level: int,
-        criminal_connections_skill_level: int,  # pylint: disable=unused-argument
+        criminal_connections_skill_level: int,  # noqa: ARG002
         diplomacy_skill_level: int,
     ) -> float:
         """Return effective standing for this NPC after applying social skill."""

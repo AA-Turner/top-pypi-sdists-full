@@ -8,18 +8,27 @@ from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.error import Error
 from ...models.order_config import OrderConfig
-from ...types import Response
+from ...types import UNSET, Response, Unset
 
 
 def _get_kwargs(
     plan_code: str,
+    *,
+    locale: str | Unset = UNSET,
 ) -> dict[str, Any]:
+
+    params: dict[str, Any] = {}
+
+    params["locale"] = locale
+
+    params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
     _kwargs: dict[str, Any] = {
         "method": "get",
         "url": "/v1/order/config/{plan_code}".format(
             plan_code=quote(str(plan_code), safe=""),
         ),
+        "params": params,
     }
 
     return _kwargs
@@ -65,6 +74,7 @@ def sync_detailed(
     plan_code: str,
     *,
     client: AuthenticatedClient | Client,
+    locale: str | Unset = UNSET,
 ) -> Response[Error | OrderConfig]:
     """Everything a signed-in customer configures for one plan.
 
@@ -82,6 +92,7 @@ def sync_detailed(
 
     Args:
         plan_code (str):
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -93,6 +104,7 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         plan_code=plan_code,
+        locale=locale,
     )
 
     response = client.get_httpx_client().request(
@@ -106,6 +118,7 @@ def sync(
     plan_code: str,
     *,
     client: AuthenticatedClient | Client,
+    locale: str | Unset = UNSET,
 ) -> Error | OrderConfig | None:
     """Everything a signed-in customer configures for one plan.
 
@@ -123,6 +136,7 @@ def sync(
 
     Args:
         plan_code (str):
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -135,6 +149,7 @@ def sync(
     return sync_detailed(
         plan_code=plan_code,
         client=client,
+        locale=locale,
     ).parsed
 
 
@@ -142,6 +157,7 @@ async def asyncio_detailed(
     plan_code: str,
     *,
     client: AuthenticatedClient | Client,
+    locale: str | Unset = UNSET,
 ) -> Response[Error | OrderConfig]:
     """Everything a signed-in customer configures for one plan.
 
@@ -159,6 +175,7 @@ async def asyncio_detailed(
 
     Args:
         plan_code (str):
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -170,6 +187,7 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         plan_code=plan_code,
+        locale=locale,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -181,6 +199,7 @@ async def asyncio(
     plan_code: str,
     *,
     client: AuthenticatedClient | Client,
+    locale: str | Unset = UNSET,
 ) -> Error | OrderConfig | None:
     """Everything a signed-in customer configures for one plan.
 
@@ -198,6 +217,7 @@ async def asyncio(
 
     Args:
         plan_code (str):
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -211,5 +231,6 @@ async def asyncio(
         await asyncio_detailed(
             plan_code=plan_code,
             client=client,
+            locale=locale,
         )
     ).parsed

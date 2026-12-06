@@ -41,7 +41,6 @@ import copy
 import json
 import logging
 import re
-import shutil
 import sys
 import time
 from collections import OrderedDict
@@ -73,6 +72,7 @@ from agntspace.agent_runs.repeats import (
     summary_jobs_of,
 )
 from agntspace.agent_runs.repeats import for_page as repeats_for_page
+from agntspace.integrations.gh_cli import find_gh
 
 log = logging.getLogger(__name__)
 
@@ -1276,7 +1276,7 @@ class CiSource:
             return self._cli_token
         if self._cli_token_failed_at is not None and time.monotonic() - self._cli_token_failed_at < GH_TOKEN_RETRY_S:
             return ""
-        gh = shutil.which("gh")
+        gh = find_gh()
         if gh is None:
             return ""
         code, out, _err = await _run([gh, "auth", "token"])
@@ -1347,7 +1347,7 @@ class CiSource:
             if etag and self._asked_again(endpoint):
                 self._keep_etag(endpoint, etag, body)
             return json.loads(body)
-        gh = shutil.which("gh")
+        gh = find_gh()
         if gh is None:
             self.auth = "none"
             raise GitHubError("github_not_connected", "No GitHub token is saved and the GitHub CLI is not installed")
@@ -1390,7 +1390,7 @@ class CiSource:
                     if len(tail) > 4 * LOG_TAIL_CHARS:
                         del tail[: -4 * LOG_TAIL_CHARS]  # only the end is read; a log can be many megabytes
             return _decode(bytes(tail))[-LOG_TAIL_CHARS:]
-        gh = shutil.which("gh")
+        gh = find_gh()
         if gh is None:
             raise GitHubError("github_not_connected", "No GitHub token is saved and the GitHub CLI is not installed")
         code, out, err = await _run([gh, "api", endpoint], timeout=60)
@@ -1420,7 +1420,7 @@ class CiSource:
                 raise GitHubError("github_error", f"GitHub GraphQL answered {resp.status_code}")
             body = resp.json()
         else:
-            gh = shutil.which("gh")
+            gh = find_gh()
             if gh is None:
                 raise GitHubError("github_not_connected", "No GitHub token is saved and the GitHub CLI is not installed")
             code, out, err = await _run([gh, "api", "graphql", "-f", f"query={query}"], timeout=40)

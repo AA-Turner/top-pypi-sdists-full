@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import './_english.mjs';
 import {
   dailyCron,
   describeTrigger,
@@ -73,6 +74,8 @@ test('a moment is as near as worth saying', () => {
 test('a trigger and a name for the list', () => {
   const base = { id: 's', input: 'x', active: true, next_fire: 0 };
   assert.equal(describeTrigger({ ...base, trigger_kind: 'every', trigger_expr: '1800' }), 'Every 30 min');
+  assert.equal(describeTrigger({ ...base, trigger_kind: 'every', trigger_expr: '86400' }), 'Every day');
+  assert.equal(describeTrigger({ ...base, trigger_kind: 'every', trigger_expr: '172800' }), 'Every 2 days');
   assert.equal(describeTrigger({ ...base, trigger_kind: 'cron', trigger_expr: '0 9 * * 1-5' }), 'Weekdays at 09:00');
   assert.equal(describeTrigger({ ...base, trigger_kind: 'cron', trigger_expr: '0 9 * 1 *' }), 'cron 0 9 * 1 *');
   const s = { ...base, trigger_kind: 'every', trigger_expr: '60' };

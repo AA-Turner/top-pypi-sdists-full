@@ -107,13 +107,17 @@ def sync_detailed(
     reseller's client orgs draw on the reseller's own allowance. Sites in every state except `deleted`
     consume a slot, including `suspended` and `failed`. A `max_sites` of `-1` means unlimited, and a
     staff org is unlimited by type. Refusals are `422` with a specific `error.code`: `PLAN_REQUIRED`
-    when nothing grants hosting, `SITE_QUOTA_EXCEEDED` when the plan is full. Both carry the plan's own
-    `max_sites`, `sites_in_use` and `entitling_org_id` in `error.details` so a client can render an
-    upsell without re-deriving a resolution only the server can perform — but ONLY when the entitling
-    org is within the caller's own scope. Where an ancestor's plan governs and the caller has no
-    authority over it, the figures are omitted entirely and the message says the plan is managed by the
-    parent organisation: `sites_in_use` is counted across the entitling org's whole subtree, so
-    disclosing it to a client-org member would be a cross-tenant aggregate over sibling tenants.
+    when nothing grants hosting, `SITE_QUOTA_EXCEEDED` when the plan is full. A `primary_domain` on a
+    hosting platform's own domain (`*.netlify.app`, `*.vercel.app`, `*.github.io`,...) is
+    `HOSTED_PLATFORM_DOMAIN` on `primary_domain` (refusal `refusal.site.hostedPlatformDomain`): only
+    that platform can point it, so it is accepted only when the site is deployed to that same platform.
+    Both carry the plan's own `max_sites`, `sites_in_use` and `entitling_org_id` in `error.details` so a
+    client can render an upsell without re-deriving a resolution only the server can perform — but ONLY
+    when the entitling org is within the caller's own scope. Where an ancestor's plan governs and the
+    caller has no authority over it, the figures are omitted entirely and the message says the plan is
+    managed by the parent organisation: `sites_in_use` is counted across the entitling org's whole
+    subtree, so disclosing it to a client-org member would be a cross-tenant aggregate over sibling
+    tenants.
     **Which package a site goes on is the caller's to say** (DAY-0030, owner 2026-11-26). When the
     organization holds more than one plan with room on the site's line, `subscription_id` is required
     and its absence is a `422` `PACKAGE_CHOICE_REQUIRED` listing the choices; a site is never placed on
@@ -174,13 +178,17 @@ def sync(
     reseller's client orgs draw on the reseller's own allowance. Sites in every state except `deleted`
     consume a slot, including `suspended` and `failed`. A `max_sites` of `-1` means unlimited, and a
     staff org is unlimited by type. Refusals are `422` with a specific `error.code`: `PLAN_REQUIRED`
-    when nothing grants hosting, `SITE_QUOTA_EXCEEDED` when the plan is full. Both carry the plan's own
-    `max_sites`, `sites_in_use` and `entitling_org_id` in `error.details` so a client can render an
-    upsell without re-deriving a resolution only the server can perform — but ONLY when the entitling
-    org is within the caller's own scope. Where an ancestor's plan governs and the caller has no
-    authority over it, the figures are omitted entirely and the message says the plan is managed by the
-    parent organisation: `sites_in_use` is counted across the entitling org's whole subtree, so
-    disclosing it to a client-org member would be a cross-tenant aggregate over sibling tenants.
+    when nothing grants hosting, `SITE_QUOTA_EXCEEDED` when the plan is full. A `primary_domain` on a
+    hosting platform's own domain (`*.netlify.app`, `*.vercel.app`, `*.github.io`,...) is
+    `HOSTED_PLATFORM_DOMAIN` on `primary_domain` (refusal `refusal.site.hostedPlatformDomain`): only
+    that platform can point it, so it is accepted only when the site is deployed to that same platform.
+    Both carry the plan's own `max_sites`, `sites_in_use` and `entitling_org_id` in `error.details` so a
+    client can render an upsell without re-deriving a resolution only the server can perform — but ONLY
+    when the entitling org is within the caller's own scope. Where an ancestor's plan governs and the
+    caller has no authority over it, the figures are omitted entirely and the message says the plan is
+    managed by the parent organisation: `sites_in_use` is counted across the entitling org's whole
+    subtree, so disclosing it to a client-org member would be a cross-tenant aggregate over sibling
+    tenants.
     **Which package a site goes on is the caller's to say** (DAY-0030, owner 2026-11-26). When the
     organization holds more than one plan with room on the site's line, `subscription_id` is required
     and its absence is a `422` `PACKAGE_CHOICE_REQUIRED` listing the choices; a site is never placed on
@@ -236,13 +244,17 @@ async def asyncio_detailed(
     reseller's client orgs draw on the reseller's own allowance. Sites in every state except `deleted`
     consume a slot, including `suspended` and `failed`. A `max_sites` of `-1` means unlimited, and a
     staff org is unlimited by type. Refusals are `422` with a specific `error.code`: `PLAN_REQUIRED`
-    when nothing grants hosting, `SITE_QUOTA_EXCEEDED` when the plan is full. Both carry the plan's own
-    `max_sites`, `sites_in_use` and `entitling_org_id` in `error.details` so a client can render an
-    upsell without re-deriving a resolution only the server can perform — but ONLY when the entitling
-    org is within the caller's own scope. Where an ancestor's plan governs and the caller has no
-    authority over it, the figures are omitted entirely and the message says the plan is managed by the
-    parent organisation: `sites_in_use` is counted across the entitling org's whole subtree, so
-    disclosing it to a client-org member would be a cross-tenant aggregate over sibling tenants.
+    when nothing grants hosting, `SITE_QUOTA_EXCEEDED` when the plan is full. A `primary_domain` on a
+    hosting platform's own domain (`*.netlify.app`, `*.vercel.app`, `*.github.io`,...) is
+    `HOSTED_PLATFORM_DOMAIN` on `primary_domain` (refusal `refusal.site.hostedPlatformDomain`): only
+    that platform can point it, so it is accepted only when the site is deployed to that same platform.
+    Both carry the plan's own `max_sites`, `sites_in_use` and `entitling_org_id` in `error.details` so a
+    client can render an upsell without re-deriving a resolution only the server can perform — but ONLY
+    when the entitling org is within the caller's own scope. Where an ancestor's plan governs and the
+    caller has no authority over it, the figures are omitted entirely and the message says the plan is
+    managed by the parent organisation: `sites_in_use` is counted across the entitling org's whole
+    subtree, so disclosing it to a client-org member would be a cross-tenant aggregate over sibling
+    tenants.
     **Which package a site goes on is the caller's to say** (DAY-0030, owner 2026-11-26). When the
     organization holds more than one plan with room on the site's line, `subscription_id` is required
     and its absence is a `422` `PACKAGE_CHOICE_REQUIRED` listing the choices; a site is never placed on
@@ -301,13 +313,17 @@ async def asyncio(
     reseller's client orgs draw on the reseller's own allowance. Sites in every state except `deleted`
     consume a slot, including `suspended` and `failed`. A `max_sites` of `-1` means unlimited, and a
     staff org is unlimited by type. Refusals are `422` with a specific `error.code`: `PLAN_REQUIRED`
-    when nothing grants hosting, `SITE_QUOTA_EXCEEDED` when the plan is full. Both carry the plan's own
-    `max_sites`, `sites_in_use` and `entitling_org_id` in `error.details` so a client can render an
-    upsell without re-deriving a resolution only the server can perform — but ONLY when the entitling
-    org is within the caller's own scope. Where an ancestor's plan governs and the caller has no
-    authority over it, the figures are omitted entirely and the message says the plan is managed by the
-    parent organisation: `sites_in_use` is counted across the entitling org's whole subtree, so
-    disclosing it to a client-org member would be a cross-tenant aggregate over sibling tenants.
+    when nothing grants hosting, `SITE_QUOTA_EXCEEDED` when the plan is full. A `primary_domain` on a
+    hosting platform's own domain (`*.netlify.app`, `*.vercel.app`, `*.github.io`,...) is
+    `HOSTED_PLATFORM_DOMAIN` on `primary_domain` (refusal `refusal.site.hostedPlatformDomain`): only
+    that platform can point it, so it is accepted only when the site is deployed to that same platform.
+    Both carry the plan's own `max_sites`, `sites_in_use` and `entitling_org_id` in `error.details` so a
+    client can render an upsell without re-deriving a resolution only the server can perform — but ONLY
+    when the entitling org is within the caller's own scope. Where an ancestor's plan governs and the
+    caller has no authority over it, the figures are omitted entirely and the message says the plan is
+    managed by the parent organisation: `sites_in_use` is counted across the entitling org's whole
+    subtree, so disclosing it to a client-org member would be a cross-tenant aggregate over sibling
+    tenants.
     **Which package a site goes on is the caller's to say** (DAY-0030, owner 2026-11-26). When the
     organization holds more than one plan with room on the site's line, `subscription_id` is required
     and its absence is a `422` `PACKAGE_CHOICE_REQUIRED` listing the choices; a site is never placed on

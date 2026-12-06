@@ -37,6 +37,7 @@
 #endif
 
 #include "_turbo_attn_mma_core.cuh"
+#include "_turbo_attn_mma_walk.cuh"
 #include "_turbo_attn_decode_mma_wide.cuh"
 #include "_turbo_attn_decode_mma_exact.cuh"
 
@@ -62,47 +63,6 @@ constexpr int kMinSubTilesWindow = TQ_MMA_WINDOW_MIN_SUBTILES;
 // The direct walk's code fields. A side's codes are one LSB-first bitstream
 // per row, dims (2p, 2p + 1) the 2 BW-bit field at bit 2 BW p: the vq2 pair
 // index, or two scalar codes, low dim first.
-
-// N words of a SMEM run whose start is A-byte aligned, through the widest
-// loads that alignment allows.
-template <int N, int A>
-__device__ __forceinline__ void lds_words(uint32_t (&w)[N], const uint8_t* p)
-{
-    if constexpr (A % 16 == 0 && N % 4 == 0) {
-        #pragma unroll
-        for (int i = 0; i < N / 4; ++i) {
-            const uint4 v = reinterpret_cast<const uint4*>(p)[i];
-            w[4 * i] = v.x; w[4 * i + 1] = v.y; w[4 * i + 2] = v.z; w[4 * i + 3] = v.w;
-        }
-    } else if constexpr (A % 8 == 0 && N % 2 == 0) {
-        #pragma unroll
-        for (int i = 0; i < N / 2; ++i) {
-            const uint2 v = reinterpret_cast<const uint2*>(p)[i];
-            w[2 * i] = v.x; w[2 * i + 1] = v.y;
-        }
-    } else {
-        #pragma unroll
-        for (int i = 0; i < N; ++i) w[i] = reinterpret_cast<const uint32_t*>(p)[i];
-    }
-}
-
-// The NB-bit field at bit o of w, o known to lie in [o_lo, o_hi] (constants
-// once the caller's loops unroll, so the word is picked by selects, never by
-// a dynamic register index).
-template <int NB, int N>
-__device__ __forceinline__ uint32_t field_at(const uint32_t (&w)[N], int o, int o_lo, int o_hi)
-{
-    const int a0 = o_lo >> 5, a1 = o_hi >> 5, a = o >> 5;
-    uint32_t lo = w[a0], hi = a0 + 1 < N ? w[a0 + 1] : 0u;
-    #pragma unroll
-    for (int k = a0 + 1; k <= a1; ++k) {
-        if (a == k) {
-            lo = w[k];
-            hi = k + 1 < N ? w[k + 1] : 0u;
-        }
-    }
-    return __funnelshift_r(lo, hi, (unsigned)o & 31u) & ((1u << NB) - 1u);
-}
 
 // Code field of pair p of a BW-bit row (any byte alignment), assembled from
 // the bytes it touches: the zone pass's rare per-pair read.
@@ -876,80 +836,19 @@ __device__ __forceinline__ void tq_decode_mma_split(
             constexpr int kVB = Loader::template async_code_bytes<K_BIT_WIDTH, V_BIT_WIDTH, VEC_SIZE>(true);
             constexpr int kNKCent = tq_cent_smem_floats<K_BIT_WIDTH, (VQ_MODE_K != 0)>();
             constexpr int KBW = K_BIT_WIDTH, VBW = V_BIT_WIDTH;
-            // Centroid pair of a 2 BW-bit pair field: the vq2 entry, or the
-            // scalar table's entries of its low (even dim) and high codes.
-            auto cent_pair = [&](auto side, uint32_t b) -> float2 {
-                constexpr bool kIsV = decltype(side)::value;
-                constexpr bool kVq = kIsV ? (VQ_MODE_V != 0) : (VQ_MODE_K != 0);
-                constexpr int BW = kIsV ? VBW : KBW;
-                const float* cent = kIsV ? codec_smem + kNKCent : codec_smem;
-                if constexpr (kVq)
-                    return __half22float2(reinterpret_cast<const __half2*>(cent)[b]);
-                else
-                    return make_float2(cent[b & ((1u << BW) - 1u)], cent[b >> BW]);
-            };
-            // The token's norm: its head's bf16 half of the side's word.
-            auto row_norm = [&](const uint8_t* row, int side_off) -> float {
-                const uint32_t word = *reinterpret_cast<const uint32_t*>(row + kKB + kVB + side_off);
-                const uint16_t nb = (uint16_t)(word >> ((kv_head_idx & 1) * 16));
-                return __bfloat162float(*reinterpret_cast<const __nv_bfloat16*>(&nb));
-            };
+            using Rows = TqDirectRows<D, LOGICAL_HEAD_DIM, KBW, VBW, VQ_MODE_K != 0,
+                                      VQ_MODE_V != 0, kKB, kVB, kRowB,
+                                      Loader::template exact_head<VEC_SIZE>()>;
+            const Rows rw{codec_smem, codec_smem + kNKCent, (kv_head_idx & 1) * 16, g, qd};
             auto in_walk = [&](int r) { return t0 + r >= walk_lo && t0 + r < walk_hi; };
             const uint8_t* st = ring + stage_i * kStageBytes;
-            // K: tokens g and g + 8; chunk c holds dims 8c + 2qd, +1, pair
-            // 4c + qd. Chunks 4j .. 4j + 3 are KBW words from byte 4 KBW j,
-            // and this lane's field of chunk 4j + x sits at bit
-            // 8 KBW x + 2 KBW qd of them (at 4 bits, byte qd of word x).
             // A row outside the walk is not masked here: its bytes (stale or
             // never landed, so possibly a NaN norm) reach only that token's
             // own scores, which the softmax drops by select (off `live`).
             const uint8_t* ka = st + g * kRowB;
             const uint8_t* kb = st + (g + 8) * kRowB;
-            const float na = row_norm(ka, 0), nbm = row_norm(kb, 0);
-            // An exact head's chunks past its stored width meet a zero Q: they
-            // enter as +0 halves, never decoded (each sum they join adds +0).
-            constexpr bool kExactHead = Loader::template exact_head<VEC_SIZE>();
-            auto af = [&](int j, uint32_t (&a)[4][2]) {
-                if (kExactHead && 32 * j >= LOGICAL_HEAD_DIM) {
-                    #pragma unroll
-                    for (int x = 0; x < 4; ++x) a[x][0] = a[x][1] = 0u;
-                    return;
-                }
-                if constexpr (KBW == 4) {
-                    const unsigned ksel = 0x4440u | (unsigned)qd;  // byte qd, zero-extended
-                    const uint4 wa = *reinterpret_cast<const uint4*>(ka + 16 * j);
-                    const uint4 wb = *reinterpret_cast<const uint4*>(kb + 16 * j);
-                    const uint32_t xa[4] = {wa.x, wa.y, wa.z, wa.w};
-                    const uint32_t xb[4] = {wb.x, wb.y, wb.z, wb.w};
-                    #pragma unroll
-                    for (int x = 0; x < 4; ++x) {
-                        const float2 ca = cent_pair(KSide{}, __byte_perm(xa[x], 0u, ksel));
-                        const float2 cb = cent_pair(KSide{}, __byte_perm(xb[x], 0u, ksel));
-                        a[x][0] = h2_bits(__floats2half2_rn(ca.x * na, ca.y * na));
-                        a[x][1] = h2_bits(__floats2half2_rn(cb.x * nbm, cb.y * nbm));
-                    }
-                } else {
-                    constexpr int kAl = (4 * KBW) % 16 == 0 ? 16 : ((4 * KBW) % 8 == 0 ? 8 : 4);
-                    uint32_t xa[KBW], xb[KBW];
-                    lds_words<KBW, kAl>(xa, ka + 4 * KBW * j);
-                    lds_words<KBW, kAl>(xb, kb + 4 * KBW * j);
-                    #pragma unroll
-                    for (int x = 0; x < 4; ++x) {
-                        const int lo = 8 * KBW * x, o = lo + 2 * KBW * qd;
-                        const uint32_t fa = field_at<2 * KBW>(xa, o, lo, lo + 6 * KBW);
-                        const uint32_t fb = field_at<2 * KBW>(xb, o, lo, lo + 6 * KBW);
-                        const float2 ca = cent_pair(KSide{}, fa);
-                        const float2 cb = cent_pair(KSide{}, fb);
-                        a[x][0] = h2_bits(__floats2half2_rn(ca.x * na, ca.y * na));
-                        a[x][1] = h2_bits(__floats2half2_rn(cb.x * nbm, cb.y * nbm));
-                    }
-                }
-                if constexpr (kExactHead) {
-                    #pragma unroll
-                    for (int x = 0; x < 4; ++x)
-                        if (8 * (4 * j + x) >= LOGICAL_HEAD_DIM) a[x][0] = a[x][1] = 0u;
-                }
-            };
+            const float na = rw.norm(ka, 0), nbm = rw.norm(kb, 0);
+            auto af = [&](int j, uint32_t (&a)[4][2]) { rw.k_frag(ka, kb, na, nbm, j, a); };
             PFrags pf;
             #pragma unroll
             for (int gr = 0; gr < kGroups; ++gr) {
@@ -959,63 +858,13 @@ __device__ __forceinline__ void tq_decode_mma_split(
                 scores_finish(sum, err, &s_s[w][0][0], q_unscale[gr], sc);
                 pf.f[gr] = finish_scores(gr, sc, live, t0);
             }
-            // V: tokens 2qd, +1, +8, +9; this lane's pairs are the kMBlocks
-            // contiguous pairs from g kMBlocks (see pair_dim): the
-            // kMBlocks 2 VBW bits from bit g kMBlocks 2 VBW of each row.
-            constexpr int kVBits = kMBlocks * 2 * VBW;
-            // Whether every lane's run starts on a word (else on a half word
-            // or byte, and is shifted into place once per row).
-            constexpr bool kVAligned = kVBits % 32 == 0;
-            constexpr int kVW = (kVBits + 31) / 32;
-            constexpr int kVAl = (kVBits / 8) % 16 == 0 ? 16 : ((kVBits / 8) % 8 == 0 ? 8 : 4);
-            uint32_t vc[4][kVW];
-            float vn[4];
-            #pragma unroll
-            for (int k = 0; k < 4; ++k) {
-                const int r = 2 * qd + (k & 1) + (k >> 1) * 8;
-                const uint8_t* row = st + r * kRowB;
-                if constexpr (kVAligned) {
-                    lds_words<kVW, kVAl>(vc[k], row + kKB + g * (kVBits / 8));
-                } else {
-                    // One word past the run is read: the norm words follow
-                    // the V codes in every row.
-                    const int b0 = g * kVBits;
-                    const uint32_t* wp = reinterpret_cast<const uint32_t*>(row + kKB) + (b0 >> 5);
-                    uint32_t raw[kVW + 1];
-                    #pragma unroll
-                    for (int i = 0; i <= kVW; ++i) raw[i] = wp[i];
-                    #pragma unroll
-                    for (int i = 0; i < kVW; ++i)
-                        vc[k][i] = __funnelshift_r(raw[i], raw[i + 1], (unsigned)b0 & 31u);
-                }
-                vn[k] = row_norm(row, 4);
-            }
-            // A token outside the walk enters as +0 halves: its packed half is
-            // cleared after the rounding, which also drops a NaN or -0 its
-            // unlanded bytes decode to, so every word matches the zeroed tile.
+            typename Rows::V vr;
+            rw.v_load(st, vr);
             const uint32_t m01 = (in_walk(2 * qd) ? 0x0000FFFFu : 0u)
                                | (in_walk(2 * qd + 1) ? 0xFFFF0000u : 0u);
             const uint32_t m23 = (in_walk(2 * qd + 8) ? 0x0000FFFFu : 0u)
                                | (in_walk(2 * qd + 9) ? 0xFFFF0000u : 0u);
-            auto vf = [&](int mb, uint32_t (&r)[4]) {
-                float2 c[4];
-                #pragma unroll
-                for (int k = 0; k < 4; ++k) {
-                    uint32_t f;
-                    if constexpr (VBW == 4) {
-                        f = __byte_perm(vc[k][mb >> 2], 0u, 0x4440u | (unsigned)(mb & 3));
-                    } else {
-                        const int o = mb * 2 * VBW;
-                        f = field_at<2 * VBW>(vc[k], o, o, o);
-                    }
-                    const float2 e = cent_pair(VSide{}, f);
-                    c[k] = make_float2(e.x * vn[k], e.y * vn[k]);
-                }
-                r[0] = h2_bits(__floats2half2_rn(c[0].x, c[1].x)) & m01;
-                r[1] = h2_bits(__floats2half2_rn(c[0].y, c[1].y)) & m01;
-                r[2] = h2_bits(__floats2half2_rn(c[2].x, c[3].x)) & m23;
-                r[3] = h2_bits(__floats2half2_rn(c[2].y, c[3].y)) & m23;
-            };
+            auto vf = [&](int mb, uint32_t (&r)[4]) { rw.v_frag(vr, mb, m01, m23, r); };
             #pragma unroll
             for (int gr = 0; gr < kGroups; ++gr) accumulate_pv_a<D, MT>(vf, pf.f[gr], o[gr]);
         } else {

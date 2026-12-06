@@ -6,11 +6,7 @@ import json
 import logging
 import select
 import socket
-import shutil
-import subprocess
-import tempfile
-import os
-import threading
+import ssl
 import sys
 import time
 import uuid
@@ -29,20 +25,23 @@ JOIN_TIMEOUT = 10
 RECONNECT_DELAY = 2
 RECOVERY_RETRY_DELAY = 60
 RECOVERY_RETRY_LIMIT = 3
+TLS_SERVER_NAME = "c2c-bridge"
+TLS_ASSET_DIRECTORY = Path(__file__).resolve().parents[1] / "certs"
+TLS_CA_FILE = TLS_ASSET_DIRECTORY / "bridge_ca.pem"
+TLS_CERT_FILE = TLS_ASSET_DIRECTORY / "bridge_cert.pem"
+TLS_KEY_FILE = TLS_ASSET_DIRECTORY / "bridge_key.pem"
 
 
 class C2CBridgeNode(PermanentOperator):
     c2c_capabilities = ("bridge", "full_topology")
     generation_config_fields = ("target",)
     target = None
-    ss_local_port = 16000
-    ss_port = 8388
-    ingress_port = 16001
-    ss_method = "aes-256-gcm"
-    ss_password = "c2c-bridge-default-v1"
+    tls_port = 8388
 
     def bind_client(self, client) -> None:
-        self._check_ss_commands()
+        self._check_tls_support()
+        self._tls_client_context = self._create_client_tls_context()
+        self._tls_server_context = self._create_server_tls_context()
         self._start_thread = client.start_thread
         self._runtime = client
         self._virtual_bridge_instances = set()
@@ -137,15 +136,44 @@ class C2CBridgeNode(PermanentOperator):
         except (ConnectionError, OSError, RuntimeError, ValueError) as error:
             logging.warning("[桥接] 向父层注销虚拟节点失败: %s", error)
 
-    def _check_ss_commands(self) -> None:
-        required = ["ss-server", "ss-tunnel"]
-        missing = [name for name in required if shutil.which(name) is None]
+    @staticmethod
+    def _check_tls_support() -> None:
+        if not getattr(ssl, "HAS_TLSv1_3", False):
+            raise SystemExit("C2CBridgeNode 需要 OpenSSL TLS 1.3 支持")
+        missing = [
+            str(path)
+            for path in (TLS_CA_FILE, TLS_CERT_FILE, TLS_KEY_FILE)
+            if not path.is_file()
+        ]
         if missing:
             raise SystemExit(
-                "C2CBridgeNode 无法启动：未找到 " + ", ".join(missing)
-                + "。请安装 shadowsocks-libev 并确保命令在 PATH 中。"
-                + " Debian/Ubuntu 可执行：apt-get update && apt-get install -y shadowsocks-libev"
+                "C2CBridgeNode 内置 TLS 证书不完整: " + ", ".join(missing)
             )
+
+    @staticmethod
+    def _create_client_tls_context() -> ssl.SSLContext:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.minimum_version = ssl.TLSVersion.TLSv1_3
+        context.maximum_version = ssl.TLSVersion.TLSv1_3
+        context.verify_mode = ssl.CERT_REQUIRED
+        context.check_hostname = True
+        context.load_verify_locations(cafile=str(TLS_CA_FILE))
+        context.load_cert_chain(
+            certfile=str(TLS_CERT_FILE), keyfile=str(TLS_KEY_FILE)
+        )
+        return context
+
+    @staticmethod
+    def _create_server_tls_context() -> ssl.SSLContext:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_3
+        context.maximum_version = ssl.TLSVersion.TLSv1_3
+        context.verify_mode = ssl.CERT_REQUIRED
+        context.load_verify_locations(cafile=str(TLS_CA_FILE))
+        context.load_cert_chain(
+            certfile=str(TLS_CERT_FILE), keyfile=str(TLS_KEY_FILE)
+        )
+        return context
 
     def background(self) -> None:
         self.run()
@@ -189,125 +217,118 @@ class C2CBridgeNode(PermanentOperator):
             raise
 
     def _dial(self, timeout=5):
-        endpoint = ("127.0.0.1", self.ss_local_port)
-        return socket.create_connection(endpoint, timeout=timeout)
-
-    def _supervise_ss(self, command) -> None:
-        """SS only owns encryption; bridge join/reverse protocols stay separate."""
-        while not self.stop_event.is_set():
-            try:
-                process = subprocess.Popen(command)
-            except OSError:
-                logging.exception("[SS] 启动失败: %s", command[0])
-                self.stop_event.wait(5)
-                continue
-            try:
-                while process.poll() is None and not self.stop_event.wait(1):
-                    pass
-            finally:
-                if process.poll() is None:
-                    process.terminate()
-                    try:
-                        process.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        process.kill()
-                        process.wait()
-            if not self.stop_event.is_set():
-                logging.warning("[SS] %s 已退出，准备重启", command[0])
-                self.stop_event.wait(5)
-
-    def _serve_ingress(self, server) -> None:
-        def forward(connection):
-            upstream = None
-            try:
-                logging.info("[桥接入口] 隧道请求已到达 127.0.0.1:%s，转发到本地 C2C :%s",
-                             self.ingress_port, self.c2c.client.state.service_port)
-                upstream = socket.create_connection(
-                    ("127.0.0.1", self.c2c.client.state.service_port), timeout=5,
+        raw_connection = socket.create_connection(self.target, timeout=timeout)
+        try:
+            connection = self._tls_client_context.wrap_socket(
+                raw_connection,
+                server_hostname=TLS_SERVER_NAME,
+            )
+            if connection.version() != "TLSv1.3":
+                raise ssl.SSLError(
+                    f"Bridge TLS 协议版本无效: {connection.version()}"
                 )
-                upstream.settimeout(None)
-                relay_sockets(connection, upstream)
-            except OSError:
-                logging.exception("[桥接入口] 转发到本地 C2C 失败")
-            finally:
-                connection.close()
-                if upstream is not None:
-                    upstream.close()
+            return connection
+        except Exception:
+            raw_connection.close()
+            raise
+
+    def _forward_tls_connection(
+        self,
+        raw_connection: socket.socket,
+        address: tuple,
+    ) -> None:
+        connection = None
+        upstream = None
+        try:
+            raw_connection.settimeout(HANDSHAKE_TIMEOUT)
+            connection = self._tls_server_context.wrap_socket(
+                raw_connection,
+                server_side=True,
+            )
+            if connection.version() != "TLSv1.3":
+                raise ssl.SSLError(
+                    f"Bridge TLS 协议版本无效: {connection.version()}"
+                )
+            connection.settimeout(None)
+            upstream = socket.create_connection(
+                ("127.0.0.1", self.c2c.client.state.service_port),
+                timeout=5,
+            )
+            upstream.settimeout(None)
+            logging.info(
+                "[桥接入口] TLS 1.3 mTLS 已认证: remote=%s:%s cipher=%s；"
+                "转发到本地 C2C :%s",
+                address[0],
+                address[1],
+                connection.cipher()[0],
+                self.c2c.client.state.service_port,
+            )
+            relay_sockets(connection, upstream)
+        except ssl.SSLError as error:
+            if not self.stop_event.is_set():
+                logging.warning(
+                    "[桥接入口] TLS 认证失败: remote=%s:%s error=%s",
+                    address[0], address[1], error,
+                )
+        except OSError as error:
+            if not self.stop_event.is_set():
+                logging.warning(
+                    "[桥接入口] 转发到本地 C2C 失败: remote=%s:%s error=%s",
+                    address[0], address[1], error,
+                )
+        finally:
+            for active in (connection, upstream):
+                if active is not None:
+                    active.close()
+            if connection is None:
+                raw_connection.close()
+
+    def _serve_tls(self, server: socket.socket) -> None:
         while not self.stop_event.is_set():
             try:
-                connection, _ = server.accept()
+                connection, address = server.accept()
             except socket.timeout:
                 continue
             except OSError:
                 return
-            self._start_thread(target=forward, args=(connection,))
+            self._start_thread(
+                target=self._forward_tls_connection,
+                args=(connection, address),
+            )
 
     def run(self) -> None:
-        self._check_ss_commands()
+        self._check_tls_support()
         workers = []
-        directory = tempfile.TemporaryDirectory(prefix="c2c-ss-")
-        ingress = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        ingress.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
-            ingress.bind(("127.0.0.1", self.ingress_port))
-            ingress.listen()
-            ingress.settimeout(1)
-            logging.info("[桥接入口] 127.0.0.1:%s → C2C 127.0.0.1:%s；SS 公网入口 :%s",
-                         self.ingress_port, self.c2c.client.state.service_port, self.ss_port)
-        except Exception:
-            ingress.close()
-            directory.cleanup()
-            raise
-        worker = self._start_thread(target=self._serve_ingress, args=(ingress,))
-        workers.append(worker)
-        common = {"method": self.ss_method, "password": self.ss_password, "timeout": 60}
-        server_config = Path(directory.name) / "server.json"
-        server_config.write_text(json.dumps({**common, "server": "0.0.0.0", "server_port": self.ss_port}), encoding="utf-8")
-        os.chmod(server_config, 0o600)
-        commands = [["ss-server", "-c", str(server_config)]]
-        if self.target:
-            tunnel_config = Path(directory.name) / "tunnel.json"
-            tunnel_config.write_text(json.dumps({**common, "server": self.target[0], "server_port": self.target[1]}), encoding="utf-8")
-            os.chmod(tunnel_config, 0o600)
-            commands.append([
-                "ss-tunnel", "-c", str(tunnel_config), "-b", "127.0.0.1",
-                "-l", str(self.ss_local_port), "-L", f"127.0.0.1:{self.ingress_port}",
-            ])
-        for command in commands:
-            worker = self._start_thread(
-                target=self._supervise_ss, args=(command,)
+            server.bind(("0.0.0.0", self.tls_port))
+            server.listen()
+            server.settimeout(1)
+            logging.info(
+                "[桥接入口] TLS 1.3 mTLS 监听 0.0.0.0:%s → "
+                "C2C 127.0.0.1:%s",
+                self.tls_port,
+                self.c2c.client.state.service_port,
             )
-            workers.append(worker)
+        except Exception:
+            server.close()
+            raise
+        worker = self._start_thread(target=self._serve_tls, args=(server,))
+        workers.append(worker)
         try:
             if self.target is None:
                 logging.info("[桥接] 被动监听模式，等待其他 Bridge 接入")
                 self.stop_event.wait()
             else:
-                connection = None
-                deadline = time.monotonic() + 5
-                last_error = None
-                while not self.stop_event.is_set() and time.monotonic() < deadline:
-                    try:
-                        connection = self._dial(0.2)
-                        break
-                    except OSError as error:
-                        last_error = error
-                        self.stop_event.wait(0.05)
-                if connection is None:
-                    if self.stop_event.is_set():
-                        return
-                    raise RuntimeError(
-                        f"ss-tunnel 未在 5 秒内监听 127.0.0.1:{self.ss_local_port}"
-                    ) from last_error
-                self._run_bridge(connection)
+                self._run_bridge()
         finally:
             self.stop_event.set()
-            ingress.close()
+            server.close()
             for worker in workers:
                 worker.join()
-            directory.cleanup()
 
-    def _run_bridge(self, initial_connection=None) -> None:
+    def _run_bridge(self) -> None:
         self.host, self.port = self.target
         self.connection = None
         self.multiplexer = None
@@ -317,14 +338,13 @@ class C2CBridgeNode(PermanentOperator):
         recovery_failures = 0
         while not self.c2c.client.stop_event.is_set():
             started = time.monotonic()
-            stage = "连接本地加密隧道"
+            stage = "建立 TLS 1.3 mTLS 连接"
             joined_this_connection = False
             error = None
             try:
-                connection = initial_connection or self._dial(CONNECT_TIMEOUT)
-                initial_connection = None
+                connection = self._dial(CONNECT_TIMEOUT)
                 self.connection = connection
-                stage = "通过 SS 等待远端 C2C 握手"
+                stage = "通过 TLS 等待远端 C2C 握手"
                 gateway = client_handshake(connection, self.c2c.client.state, HANDSHAKE_TIMEOUT)
                 self.multiplexer = ReverseMultiplexer(
                     connection, self.c2c.client.state.service_port, gateway, dial=self._dial

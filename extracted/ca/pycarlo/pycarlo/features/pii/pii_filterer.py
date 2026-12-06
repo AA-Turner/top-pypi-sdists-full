@@ -5,21 +5,19 @@ from dataclasses import dataclass
 from re import Pattern
 from typing import Any, Callable, Dict, List, Optional, Union
 
-from dataclasses_json import dataclass_json
+from pycarlo.common.dataclass_json import DataClassJsonMixin
 
 _logger = logging.getLogger(__name__)
 
 
-@dataclass_json
 @dataclass
-class PiiActiveFilter:
+class PiiActiveFilter(DataClassJsonMixin):
     name: str
     pattern: str
 
 
-@dataclass_json
 @dataclass
-class PiiActiveFiltersConfig:
+class PiiActiveFiltersConfig(DataClassJsonMixin):
     active: List[PiiActiveFilter]
     fail_closed: bool = True
 
@@ -28,9 +26,8 @@ class PiiActiveFiltersConfig:
         return bool(cfg and cfg.get("active", []))
 
 
-@dataclass_json
 @dataclass
-class PiiFilterMetrics:
+class PiiFilterMetrics(DataClassJsonMixin):
     replacements: int
     time_taken_ms: float
 
@@ -48,7 +45,7 @@ class PiiFilterer:
 
     def __init__(self, filters_config: Optional[Dict], include_metrics: bool = True):
         self._config = (
-            PiiActiveFiltersConfig.from_dict(filters_config)  # type: ignore
+            PiiActiveFiltersConfig.from_dict(filters_config)
             if PiiActiveFiltersConfig.is_valid_config(filters_config)
             else None
         )
@@ -66,15 +63,15 @@ class PiiFilterer:
 
     @staticmethod
     def _metrics_to_final(metrics: Dict, elapsed_time_ns: int) -> Dict:
-        final_metrics = {
-            k: PiiFilterMetrics(replacements=v, time_taken_ms=t / 1000000).to_dict()  # type: ignore
+        final_metrics: Dict[str, Dict[str, Any]] = {
+            k: PiiFilterMetrics(replacements=v, time_taken_ms=t / 1000000).to_dict()
             for k, (v, t) in metrics.items()
         }
         total_replacements = sum(m["replacements"] for m in final_metrics.values())
 
         final_metrics[PiiFilterer._TOTAL_KEY] = PiiFilterMetrics(
             replacements=total_replacements, time_taken_ms=elapsed_time_ns / 1000000
-        ).to_dict()  # type: ignore
+        ).to_dict()
 
         return final_metrics
 

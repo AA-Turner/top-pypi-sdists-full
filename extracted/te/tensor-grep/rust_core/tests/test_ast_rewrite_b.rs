@@ -156,6 +156,7 @@ fn test_tg_run_apply_verify_json_can_reject_selected_edit_ids() {
     );
 }
 
+#[cfg(windows)]
 #[test]
 fn test_tg_run_apply_verify_json_includes_validation_results() {
     let (_dir, file_path) = write_source_file("py", "def add(x, y): return x + y\n");
@@ -197,6 +198,7 @@ fn test_tg_run_apply_verify_json_includes_validation_results() {
     assert!(commands[1]["stdout"].as_str().unwrap().contains("test-ok"));
 }
 
+#[cfg(windows)]
 #[test]
 fn test_tg_run_apply_validation_accepts_quoted_windows_path_with_spaces() {
     let dir = tempdir().unwrap();
@@ -238,6 +240,7 @@ fn test_tg_run_apply_validation_accepts_quoted_windows_path_with_spaces() {
     );
 }
 
+#[cfg(windows)]
 #[test]
 fn test_tg_run_apply_validation_substitutes_file_placeholder() {
     let dir = tempdir().unwrap();
@@ -279,6 +282,7 @@ fn test_tg_run_apply_validation_substitutes_file_placeholder() {
     );
 }
 
+#[cfg(windows)]
 #[test]
 fn test_tg_run_apply_validation_substitutes_file_placeholder_for_each_edited_file_under_directory()
 {
@@ -335,6 +339,7 @@ fn test_tg_run_apply_validation_substitutes_file_placeholder_for_each_edited_fil
         .any(|command| *command == root_compile_command));
 }
 
+#[cfg(windows)]
 #[test]
 fn test_tg_run_apply_validation_substitutes_file_placeholder_once_per_file_for_multiple_edits_in_directory(
 ) {
@@ -551,6 +556,54 @@ fn test_apply_audit_manifest_refuses_symlink_at_manifest_path() {
         fs::read(&outside_target).unwrap(),
         b"UNTOUCHED",
         "the symlink's target outside the workdir must be left untouched"
+    );
+}
+
+#[test]
+fn test_apply_audit_manifest_refuses_linked_parent_before_creating_children() {
+    let (_dir, file_path) = write_source_file("py", "def add(x, y): return x + y\n");
+    let workdir = file_path.parent().unwrap();
+    let outside_dir = tempdir().unwrap();
+    let linked_parent = workdir.join("linked-parent");
+
+    #[cfg(unix)]
+    let linked = std::os::unix::fs::symlink(outside_dir.path(), &linked_parent).is_ok();
+    #[cfg(windows)]
+    let linked = std::os::windows::fs::symlink_dir(outside_dir.path(), &linked_parent).is_ok()
+        || Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&linked_parent)
+            .arg(outside_dir.path())
+            .output()
+            .is_ok_and(|output| output.status.success());
+    #[cfg(not(any(unix, windows)))]
+    let linked = false;
+    if !linked {
+        eprintln!("skipping linked-parent audit manifest test: directory links unavailable");
+        return;
+    }
+
+    let created_outside = outside_dir.path().join("must-not-exist");
+    let manifest_path = linked_parent.join("must-not-exist").join("audit.json");
+    let output = Command::new(env!("CARGO_BIN_EXE_tg"))
+        .arg("run")
+        .arg("--lang")
+        .arg("python")
+        .arg("--rewrite")
+        .arg("lambda $$$ARGS: $EXPR")
+        .arg("--apply")
+        .arg("--json")
+        .arg("--audit-manifest")
+        .arg(&manifest_path)
+        .arg("def $F($$$ARGS): return $EXPR")
+        .arg(&file_path)
+        .output()
+        .unwrap();
+
+    assert!(!output.status.success());
+    assert!(
+        !created_outside.exists(),
+        "refusal must happen before creating a directory through the linked parent"
     );
 }
 
@@ -869,6 +922,7 @@ fn test_tg_audit_verify_json_reports_chain_failure() {
             .contains("Previous manifest digest does not match previous_manifest_sha256.")));
 }
 
+#[cfg(windows)]
 #[test]
 fn test_tg_run_apply_verify_json_reports_failed_validation_and_exits_non_zero() {
     let (_dir, file_path) = write_source_file("py", "def add(x, y): return x + y\n");

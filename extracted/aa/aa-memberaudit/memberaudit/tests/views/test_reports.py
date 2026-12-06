@@ -121,7 +121,7 @@ class TestUserComplianceReportTestData_UserFilter(NoSocketsTestCase):
         response = user_compliance_report_data(request)
         self.assertEqual(response.status_code, HTTPStatus.OK)
         result = json_response_to_dict_2(response)
-        return [User.objects.get(pk=pk) for pk in result.keys()]
+        return [User.objects.get(pk=pk) for pk in result]
 
     def test_should_show_own_user_only_when_member_and_reports_access(self):
         # given
@@ -490,6 +490,25 @@ class TestSkillSetReportData(NoSocketsTestCase):
         self.assertEqual(row["main"], "Clark Kent")
         self.assertEqual(row["is_main_str"], "no")
         self.assertTrue(multi_assert_in(["Ship 3"], row["has_required"]))
+
+    def test_should_escape_html_in_group_name(self):
+        # given
+        group = SkillSetGroupFactory(name="<script>alert(1)</script>", is_doctrine=True)
+        group.skill_sets.add(SkillSetFactory())
+        self.character_1001.update_skill_sets()
+        request = self.factory.get(reverse("memberaudit:skill_sets_report_data"))
+        request.user = self.user
+
+        # when
+        response = skill_sets_report_data(request)
+
+        # then
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        data = json_response_to_dict_2(response)
+        row = data[make_data_id(group, self.character_1001)]
+        self.assertEqual(
+            row["group"], "Doctrine: &lt;script&gt;alert(1)&lt;/script&gt;"
+        )
 
     # def test_can_handle_user_without_main(self):
     #     character = CharacterFactory(1102)

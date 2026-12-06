@@ -420,7 +420,8 @@ describe.skipIf(!process.env.CLOAKBROWSER_BINARY_PATH)('humanize engine (real br
 
   it('scroll overshoot wheels past the target and back', async () => {
     const p = await open();
-    await p.setViewportSize({ width: 800, height: 300 });
+    // A spacer, not a viewport override, puts #chk below the fold.
+    await p.evaluate(() => document.body.insertAdjacentHTML('afterbegin', `<div style="height: ${2 * innerHeight}px"></div>`));
     await reset(p);
     await p.click('#chk', { human_config: { scroll_overshoot_chance: 1, scroll_overshoot_px: [120, 120] } });
     const dys = (await events(p, 'wheel')).map((e) => e.dy);
@@ -428,7 +429,10 @@ describe.skipIf(!process.env.CLOAKBROWSER_BINARY_PATH)('humanize engine (real br
     expect((await events(p, 'click')).map((e) => e.target)).toEqual(['chk']);
     await reset(p);
     await p.evaluate(() => scrollTo(0, 0));
-    await p.click('#chk', { human_config: { scroll_overshoot_chance: 0 } });
+    // A zone narrower than #chk means "just bring it into view": with a random
+    // in-zone target, whole-notch rounding can land past the zone and the
+    // correction wheels back up even without overshoot.
+    await p.click('#chk', { human_config: { scroll_overshoot_chance: 0, scroll_target_zone: [0.5, 0.5] } });
     expect((await events(p, 'wheel')).every((e) => e.dy > 0)).toBe(true);
   });
 
@@ -452,7 +456,6 @@ describe.skipIf(!process.env.CLOAKBROWSER_BINARY_PATH)('humanize engine (real br
   for (const [name, body, clipped] of CB_CASES) {
     it(`scroller follows the containing block: ${name} (#593)`, async () => {
       const p = await open();
-      await p.setViewportSize({ width: 390, height: 844 });
       await p.goto('data:text/html,' + encodeURIComponent(CB_CSS + body));
       await p.evaluate(() => { (window as any).__clicks = 0;
         document.getElementById('t')!.addEventListener('click', () => (window as any).__clicks++); });

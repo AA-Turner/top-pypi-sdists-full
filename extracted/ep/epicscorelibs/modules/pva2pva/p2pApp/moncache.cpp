@@ -203,7 +203,9 @@ MonitorCacheEntry::monitorEvent(pvd::MonitorPtr const & monitor)
 
     FOREACH(dsnotify_t::iterator, it,end,dsnotify) {
         MonitorUser *usr = (*it).get();
-        pvd::MonitorRequester::shared_pointer req(usr->req);
+        pvd::MonitorRequester::shared_pointer req(usr->req.lock());
+        if(!req)
+            continue; // downstream requester has already been destroyed
         epicsAtomicIncrSizeT(&usr->nwakeups);
         req->monitorEvent(*it); // notify when first item added to empty queue, may call poll(), release(), and others
     }
@@ -230,8 +232,11 @@ MonitorCacheEntry::unlisten(pvd::MonitorPtr const & monitor)
     FOREACH(interested_t::vector_type::iterator, it, end, tonotify) {
         MonitorUser *usr = it->get();
         pvd::MonitorRequester::shared_pointer req(usr->req);
-        if(usr->inuse.empty()) // TODO: what about stopped?
+        Guard G(usr->mutex());
+        if(usr->inuse.empty()) { // TODO: what about stopped?
+            UnGuard U(G);
             req->unlisten(*it);
+        }
     }
 }
 
@@ -241,8 +246,12 @@ MonitorCacheEntry::getRequesterName()
     return "MonitorCacheEntry";
 }
 
-MonitorUser::MonitorUser(const MonitorCacheEntry::shared_pointer &e)
+MonitorUser::MonitorUser(const MonitorCacheEntry::shared_pointer &e,
+                         const pvd::MonitorRequester::shared_pointer &req,
+                         const std::tr1::shared_ptr<GWChannel> &srvchan)
     :entry(e)
+    ,req(req)
+    ,srvchan(srvchan)
     ,initial(true)
     ,running(false)
     ,inoverflow(false)

@@ -85,8 +85,6 @@ pub enum RunsListing {
     ),
     /// Queued runs in claim order, at most this many, each with its queue state.
     Queue(u32),
-    /// One run with its group run, member runs, reruns and the run it reran, newest first.
-    Around(uuid::Uuid),
 }
 
 /// What the API hands runs to workers with: their Docker images and the command planner.
@@ -103,3 +101,6 @@ pub(crate) type SnapshotSlots = crate::snapshots::models::SnapshotCells<
     (uuid::Uuid, String),
     std::sync::Arc<crate::runs::models::CachedPublication>,
 >;
+
+/// The `(message, phase)` failure and the warnings a node's finishing fact reports.
+pub(crate) type NodeReport = ((Option<String>, Option<String>), Vec<String>);

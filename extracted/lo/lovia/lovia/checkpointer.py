@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from typing import Any, Literal, Protocol, get_args
 
 from .types import JsonObject
@@ -97,6 +97,10 @@ class RunHead:
     # unless its tool is idempotent. Missing (an older snapshot) reads as
     # ``[]``: every pending call runs, as it used to.
     in_flight: list[str] | None = field(default_factory=list)
+    # The run's compaction notices so far (``CompactionNotice`` dicts, with
+    # their positions), so a resumed run's segment keeps the earlier ones.
+    # Missing (an older snapshot) reads as ``[]``.
+    context_notices: list[JsonObject] = field(default_factory=list)
 
     def to_dict(self) -> JsonObject:
         return {
@@ -114,6 +118,7 @@ class RunHead:
             "elapsed": self.elapsed,
             "output_step": to_json_safe(self.output_step) or {},
             "in_flight": self.in_flight,
+            "context_notices": to_json_safe(self.context_notices) or [],
         }
 
     @classmethod
@@ -133,6 +138,7 @@ class RunHead:
             elapsed=data.get("elapsed", 0.0),
             output_step=data.get("output_step") or {},
             in_flight=data.get("in_flight", []),
+            context_notices=data.get("context_notices") or [],
         )
 
     def to_json(self) -> str:
@@ -143,9 +149,14 @@ class RunHead:
         return cls.from_dict(json.loads(payload))
 
 
-@dataclass
-class RunSnapshot:
-    """A serializable snapshot of a run between turns.
+def _head_fields(head: RunHead) -> dict[str, Any]:
+    return {f.name: getattr(head, f.name) for f in fields(RunHead)}
+
+
+@dataclass(kw_only=True)
+class RunSnapshot(RunHead):
+    """A serializable snapshot of a run between turns: a :class:`RunHead`
+    plus the run's id and entries.
 
     ``entries`` is the run's **own** transcript (the input plus everything it
     produced) — *not* the prior session history, which lives in the
@@ -154,67 +165,21 @@ class RunSnapshot:
     """
 
     run_id: str
-    agent_name: str
     entries: list[TranscriptEntry]
-    usage: Usage
-    turns: int
-    status: RunStatus = "running"
-    output: Any | None = None
-    error: JsonObject | None = None
-    last_input_tokens: int | None = None
-    context_state: JsonObject = field(default_factory=dict)
-    updated_at: float = field(default_factory=time.time)
-    started_at: float | None = None
-    tool_calls: int = 0
-    elapsed: float = 0.0
-    output_step: JsonObject = field(default_factory=dict)
-    in_flight: list[str] | None = field(default_factory=list)
 
     # ----- head <-> snapshot, used by store implementations -----
 
     @property
     def head(self) -> RunHead:
         """The non-entry state, bundled for :meth:`Checkpointer.append`."""
-        return RunHead(
-            agent_name=self.agent_name,
-            usage=self.usage,
-            turns=self.turns,
-            status=self.status,
-            output=self.output,
-            error=self.error,
-            last_input_tokens=self.last_input_tokens,
-            context_state=self.context_state,
-            updated_at=self.updated_at,
-            started_at=self.started_at,
-            tool_calls=self.tool_calls,
-            elapsed=self.elapsed,
-            output_step=self.output_step,
-            in_flight=self.in_flight,
-        )
+        return RunHead(**_head_fields(self))
 
     @classmethod
     def from_parts(
         cls, run_id: str, entries: list[TranscriptEntry], head: RunHead
     ) -> "RunSnapshot":
         """Rebuild a snapshot from its stored entries and head."""
-        return cls(
-            run_id=run_id,
-            entries=entries,
-            agent_name=head.agent_name,
-            usage=head.usage,
-            turns=head.turns,
-            status=head.status,
-            output=head.output,
-            error=head.error,
-            last_input_tokens=head.last_input_tokens,
-            context_state=head.context_state,
-            updated_at=head.updated_at,
-            started_at=head.started_at,
-            tool_calls=head.tool_calls,
-            elapsed=head.elapsed,
-            output_step=head.output_step,
-            in_flight=head.in_flight,
-        )
+        return cls(run_id=run_id, entries=entries, **_head_fields(head))
 
     # ----- whole-snapshot (de)serialization (tests / direct callers) -----
 

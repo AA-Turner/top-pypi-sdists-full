@@ -455,6 +455,27 @@ async def test_podcast_episodes_sends_filters_and_paging(
     )
 
 
+async def test_browse_drops_a_soft_user_on_older_servers(
+    send_command: AsyncMock, music: Music
+) -> None:
+    """An older server cannot browse as a user, so a soft user browses as the account."""
+    soft_user = LinkedUser(provider="homeassistant", user_id="ha_user_1", required=False)
+    await music.browse("provider://", user=soft_user)
+    assert "user" not in send_command.await_args.kwargs
+    assert send_command.await_args.kwargs["require_schema"] is None
+
+
+async def test_browse_sends_the_user(send_command: AsyncMock) -> None:
+    """Browse sends the user and requires the schema that accepts it."""
+    client = SimpleNamespace(
+        send_command=send_command, server_info=SimpleNamespace(schema_version=132)
+    )
+    user = LinkedUser(provider="homeassistant", user_id="ha_user_1", required=False)
+    await Music(client).browse("provider://", user=user)  # type: ignore[arg-type]
+    assert send_command.await_args.kwargs["user"] == user
+    assert send_command.await_args.kwargs["require_schema"] == 132
+
+
 async def test_browse_and_similar_tracks_use_server_parameter_names(
     send_command: AsyncMock, music: Music
 ) -> None:
@@ -709,6 +730,16 @@ async def test_podcast_episode_transcript_is_unpacked(
             lambda music: music.recommendation_items("library", "row_1"),
         ),
         (
+            BrowseFolder(
+                item_id="new-releases",
+                provider="spotify",
+                path="spotify://new-releases",
+                name="New Releases",
+            ),
+            Track(item_id="track_1", provider="spotify", name="Track 1", provider_mappings=set()),
+            lambda music: music.browse("spotify://"),
+        ),
+        (
             MediaCollection[Audiobook](
                 item_id="collection_1",
                 provider="library",
@@ -719,7 +750,7 @@ async def test_podcast_episode_transcript_is_unpacked(
             lambda music: music.artist_audiobooks("artist_1", "library"),
         ),
     ],
-    ids=["recommendation_items", "artist_audiobooks"],
+    ids=["recommendation_items", "browse", "artist_audiobooks"],
 )
 async def test_listing_splits_folders_or_collections_from_items(
     send_command: AsyncMock, music: Music, folder_or_collection: Any, item: Any, call: Any

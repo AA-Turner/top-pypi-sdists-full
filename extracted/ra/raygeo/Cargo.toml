@@ -1,6 +1,6 @@
 [package]
 name = "raygeo"
-version = "2.4.1"
+version = "2.6.0"
 edition = "2021"
 description = "Geometry, toolpath and machine-control infrastructure with Python bindings"
 license = "MIT"

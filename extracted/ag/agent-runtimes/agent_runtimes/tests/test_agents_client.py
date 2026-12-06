@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Datalayer, Inc.
 # Distributed under the terms of the Modified BSD License.
 
-"""The client's Agents (`/api/runtimes/v1/agents`) and `agent list`.
+"""The client's Agents (`/api/runtimes/v1/agents`) and `agent ls`.
 
 `AgentClient.create_agent` makes an Agent with its launch choices,
 `list_agents` reads them by phase, `get_agent` and `delete_agent` one; a
@@ -167,7 +167,7 @@ def test_list_get_and_delete(calls: _Calls) -> None:
     )
     calls.answers.append(_Response(200, {"success": True, "agents": []}))
     assert client.list_agents() == [] and calls[1]["params"] is None
-    with pytest.raises(ValueError, match="draft, running, paused, stopped"):
+    with pytest.raises(ValueError, match="draft, running, paused, failed"):
         client.list_agents(phase="kept")
     calls.answers.append(_Response(200, {"success": True, "agent": AGENT}))
     assert client.get_agent("01KAGENT") == AGENT
@@ -177,7 +177,7 @@ def test_list_get_and_delete(calls: _Calls) -> None:
     assert (calls[3]["method"], calls[3]["url"]) == ("DELETE", f"{AGENTS_URL}/01KAGENT")
 
 
-# --- agent list ------------------------------------------------------------------------------
+# --- agent ls --------------------------------------------------------------------------------
 
 
 class _Lister:
@@ -233,11 +233,35 @@ def test_agent_list_prints_uid_name_phase_engine_and_billed_to(lister: Any) -> N
     assert '"billed_to": "eric (user)"' in as_json.stdout and fake.asked[-1] is None
 
 
+def test_agent_ls_lists_only_your_own(lister: Any) -> None:
+    shared = {**AGENT, "uid": "01KSHARED", "name": "Shared", "access": "view"}
+    demo = {
+        **AGENT,
+        "uid": "01KDEMO",
+        "name": "Accountant demo",
+        "access": "view",
+        "always_on": True,
+    }
+    lister(_Lister([AGENT, shared, demo]))
+    result = _invoke()
+    assert result.exit_code == 0, result.output
+    assert "01KAGENT" in result.stdout
+    assert "01KSHARED" not in result.stdout and "01KDEMO" not in result.stdout
+
+
+def test_agent_ls_is_ls_not_list() -> None:
+    from agent_runtimes.__main__ import app
+
+    names = {command.name for command in app.registered_commands}
+    assert "ls" in names and "list" not in names
+
+
 def test_agent_list_refusals_are_sentences(lister: Any) -> None:
     lister(_Lister([]))
     assert _invoke("--phase", "draft").stdout.strip() == "No agent of yours is draft."
     wrong = _invoke("--phase", "kept")
-    assert wrong.exit_code == 1 and "draft, running, paused, stopped" in wrong.output
+    assert wrong.exit_code == 1 and "draft, running, paused, failed" in wrong.output
+    assert _invoke("--phase", "stopped").exit_code == 1
     lister(_Lister([], refuse="The Operator does not answer."))
     down = _invoke()
     assert down.exit_code == 1

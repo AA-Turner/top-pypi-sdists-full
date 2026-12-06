@@ -19,14 +19,14 @@ use crate::embed::cache_folder;
 use crate::fix_safety::Applicability;
 use crate::pack::{self, EMBEDDED_RULES_DIGEST};
 use crate::package_check::{Calls, Seen};
-use crate::report::{Issue, Position};
+use crate::report::{Issue, Position, RelatedLocation};
 use crate::rule_id::RuleId;
 use crate::scan::{Fix, Found, Linted};
 use crate::settings::Settings;
 use crate::severity::Severity;
 use crate::venv::Distributions;
 
-const CACHE_SUBDIR: &str = "check-v1";
+const CACHE_SUBDIR: &str = "check-v2";
 const MAX_CHECK_ENTRIES: usize = 8192;
 
 fn cache_disabled() -> bool {
@@ -65,10 +65,24 @@ fn decode_fix_plan_kind(name: Option<&str>) -> Option<&'static str> {
     match name? {
         "inject-call-arg" => Some("inject-call-arg"),
         "choose-kwarg-enum" => Some("choose-kwarg-enum"),
+        "replace-call-args" => Some("replace-call-args"),
+        "insert-statement-before" => Some("insert-statement-before"),
+        "inject-binding-arg" => Some("inject-binding-arg"),
+        "chain-receiver-method" => Some("chain-receiver-method"),
         "rename-module" => Some("rename-module"),
+        "rename-symbol" => Some("rename-symbol"),
         "extract-typed-schema" => Some("extract-typed-schema"),
+        "add-new-types" => Some("add-new-types"),
+        "replace-kwarg-enum-dtype" => Some("replace-kwarg-enum-dtype"),
+        "cast-binary-operand" => Some("cast-binary-operand"),
+        "prepend-string-prefix" => Some("prepend-string-prefix"),
+        "extract-lookup-table" => Some("extract-lookup-table"),
+        "scale-comparison-side" => Some("scale-comparison-side"),
+        "route-sample-weight" => Some("route-sample-weight"),
+        "rewrite-call-target" => Some("rewrite-call-target"),
         "defer-import-side-effect" => Some("defer-import-side-effect"),
         "migrate-scope-rng" => Some("migrate-scope-rng"),
+        "add-project-dependency" => Some("add-project-dependency"),
         "refactor-brief" => Some("refactor-brief"),
         _ => None,
     }
@@ -85,6 +99,8 @@ struct CachedIssue {
     fix: Option<Applicability>,
     fix_plan: Option<String>,
     help: Option<String>,
+    #[serde(default)]
+    related: Vec<RelatedLocation>,
 }
 
 impl From<&Issue> for CachedIssue {
@@ -99,6 +115,7 @@ impl From<&Issue> for CachedIssue {
             fix: issue.fix,
             fix_plan: issue.fix_plan.map(str::to_owned),
             help: issue.help.clone(),
+            related: issue.related.clone(),
         }
     }
 }
@@ -115,6 +132,7 @@ impl From<CachedIssue> for Issue {
             fix: cached.fix,
             fix_plan: decode_fix_plan_kind(cached.fix_plan.as_deref()),
             help: cached.help,
+            related: cached.related,
         }
     }
 }

@@ -41,6 +41,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from agntspace.finance.types import LineItem, TransactionDraft
+from agntspace.finance.vat import amount_quantum, line_amount_convention, line_vat_rate
 
 # ── Arithmetic verdicts ──
 # What the receipt's OWN numbers prove about an annotated row. Never a guess:
@@ -208,54 +209,22 @@ def arithmetic_verdict(
 def _convention(draft: TransactionDraft, *, tolerance: Decimal) -> str | None:
     """``"eu"`` (items inc-VAT) / ``"us"`` (items pre-tax) / ``None`` if neither
     reconciles. Needed to remove a row's VAT correctly — the two conventions
-    subtract different amounts from the total."""
-    try:
-        items_sum = Decimal(sum(Decimal(it.amount) for it in draft.items))
-        tax = Decimal(draft.tax or "0")
-        disc = Decimal(draft.discount_total or "0")
-        tip = Decimal(draft.tip or "0")
-        rnd = Decimal(draft.rounding or "0")
-        total = Decimal(draft.total)
-    except (InvalidOperation, ArithmeticError, ValueError):
-        return None
-    if abs((items_sum - disc + tip + rnd) - total) <= tolerance:
-        return "eu"
-    if abs((items_sum - disc + tax + tip + rnd) - total) <= tolerance:
-        return "us"
-    return None
+    subtract different amounts from the total. One implementation, shared with
+    the ledger's per-line net/gross (``vat.line_amount_convention``)."""
+    return line_amount_convention(draft, tolerance=tolerance)
 
 
 def _quantum(sample: str) -> Decimal:
-    """The rounding step implied by how the receipt printed its money — "476.95"
-    → 0.01, "1500" → 1. Derived from the document rather than assumed, so
-    zero-minor currencies (JPY) don't acquire phantom decimals."""
-    try:
-        exp = Decimal(sample).as_tuple().exponent
-    except (InvalidOperation, ValueError):
-        return Decimal("0.01")
-    if not isinstance(exp, int) or exp >= 0:
-        return Decimal(1)
-    return Decimal(1).scaleb(exp)
+    """The rounding step implied by how the receipt printed its money."""
+    return amount_quantum(sample)
 
 
 def _item_vat_rate(draft: TransactionDraft, item: LineItem) -> Decimal | None:
     """The row's VAT rate, ONLY when provable. ``None`` means "don't compute" —
     never a fallback guess, because an invented VAT number is exactly the kind
-    of confident lie Rule 16/20 exist to prevent."""
-    if item.tax_rate and item.tax_rate.strip():
-        try:
-            return Decimal(item.tax_rate.strip().rstrip("%"))
-        except (InvalidOperation, ValueError):
-            return None
-    # A single printed bracket applies unambiguously to every row.
-    rates = {tl.rate.strip() for tl in draft.tax_breakdown if tl.rate and tl.rate.strip()}
-    if len(rates) == 1:
-        try:
-            return Decimal(rates.pop().rstrip("%"))
-        except (InvalidOperation, ValueError):
-            return None
-    # Mixed brackets with no per-line rate: unknowable. Say so.
-    return None
+    of confident lie Rule 16/20 exist to prevent. Shared with the ledger's
+    per-line net/gross (``vat.line_vat_rate``)."""
+    return line_vat_rate(draft, item)
 
 
 # ────────────────────────────── config ──────────────────────────────

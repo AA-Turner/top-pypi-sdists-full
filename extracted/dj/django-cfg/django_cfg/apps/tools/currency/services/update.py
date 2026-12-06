@@ -32,6 +32,15 @@ def get_currency_config():
     return None
 
 
+def mark_stale_rates(max_age_hours: int = 24) -> dict[str, Any]:
+    """Mark fresh rows last updated strictly before the age cutoff."""
+    from ..models import CurrencyRate
+
+    cutoff = timezone.now() - timedelta(hours=max_age_hours)
+    count = CurrencyRate.objects.filter(updated_at__lt=cutoff, is_stale=False).update(is_stale=True)
+    return {"marked_stale": count, "cutoff": cutoff.isoformat()}
+
+
 def should_update_rates() -> bool:
     """
     Check if rates need updating based on config and last update time.
@@ -175,17 +184,6 @@ def update_rates(
         "errors": failed,
         "timestamp": datetime.now().isoformat(),
     }
-
-    # Invalidate the in-process rate cache used by MoneyField descriptors
-    # and admin widgets so the new rates are visible immediately instead of
-    # waiting for the TTL. Best-effort — never let a cache miss break the
-    # rate update itself.
-    if updated:
-        try:
-            from django_cfg.modules.django_currency._rate_cache import clear_rate_cache
-            clear_rate_cache()
-        except Exception:
-            logger.debug("rate cache invalidation failed", exc_info=True)
 
     logger.info(f"Currency update: {len(updated)} updated, {len(failed)} failed (batch mode)")
     return result

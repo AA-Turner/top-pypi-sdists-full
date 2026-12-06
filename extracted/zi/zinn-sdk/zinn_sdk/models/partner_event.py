@@ -27,8 +27,9 @@ class PartnerEvent:
         occurred_at (datetime.datetime):
         external_id (str): Your id for the customer the event concerns.
         data (PartnerEventData): For `order.*`: `order_id`, `human_ref`, `status`, `previous_status`, `currency`,
-            `total_minor`, `reason`, `reason_code` and `reason_message`. On `order.partially_fulfilled`, `reason` is a
-            sentence safe to show the customer and `reason_code` its type (`delegation_unknown`,
+            `total_minor`, `reason`, `reason_code`, `reason_message` and `held_line_ids`. On `order.partially_fulfilled`,
+            `held_line_ids` lists the order lines that are held (their `line_id` on the order GETs; `[]` on every other
+            event), and `reason` is a sentence safe to show the customer and `reason_code` its type (`delegation_unknown`,
             `registrant_local_presence`, `transfer_rejected`, `transfer_auth_code`, `transfer_pending`, or
             `delivery_failed`); both are "" when there is none. On `order.payment_failed`, `reason` is the payment
             provider's own text (unchanged), `reason_code` the decline class (`bank_declined`, `insufficient_funds`,

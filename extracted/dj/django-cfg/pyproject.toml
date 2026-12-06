@@ -11,7 +11,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "django-cfg"
-version = "2.4.160"
+version = "2.4.180"
 description = "Build SaaS apps with Django using typed settings and reusable modules."
 readme = "README.md"
 keywords = [
@@ -36,8 +36,6 @@ keywords = [
 classifiers = [
     "Development Status :: 4 - Beta",
     "Framework :: Django",
-    "Framework :: Django :: 5.2",
-    "Framework :: Django :: 6.0",
     "Framework :: Django :: 6.1",
     "Intended Audience :: Developers",
     "License :: OSI Approved :: MIT License",
@@ -77,7 +75,7 @@ dependencies = [
     "platformdirs>=4.0,<5.0",
 
     # Image handling for django_llm vision (resize/encode before upload)
-    "pillow>=12.2.0,<13.0",
+    "pillow>=13.0.0,<14.0",
     # Readable fallback usernames (accounts/managers/user_manager.py)
     "coolname>=2.2.0,<3.0",
     "tzlocal>=5.3.1,<6.0",
@@ -88,7 +86,8 @@ dependencies = [
 
     # Django itself: every module imports it, so the base install names the range
     # (the extras repeat it for projects that pick Django through an extra).
-    "django>=5.2.14,<6.2",  # 5.2.14 floor covers 2026 SQLi/DoS/session-fixation CVEs; raise to <6.3 at 6.2 final
+    "django>=6.1.4,<6.2",  # Required Django line; December 2, 2026 security fixes.
+    "sqlparse>=0.6.1,<0.7",  # Django SQL parser security floor.
 
     # Database
     "psycopg[binary,pool]>=3.2.0,<4.0",
@@ -109,7 +108,8 @@ dependencies = [
     "django-simple-history>=3.7.0,<4.0",
 
     # REST Framework
-    "djangorestframework>=3.16.0,<4.0",
+    "djangorestframework>=3.18.3,<4.0",  # Django 6.1 compatibility and October 2026 security fixes
+    "PyJWT>=2.15.1,<3.0",  # Direct OAuth/MCP imports; upstream JWT/JWKS security corrections.
     "djangorestframework-simplejwt>=5.5.1,<6.0",  # 5.5.0 floor was vulnerable to CVE-2024-22513
     "drf-nested-routers>=0.95.0,<1.0",
     "django-filter>=25.0,<27.0",
@@ -133,8 +133,10 @@ dependencies = [
     "pyTelegramBotAPI>=4.28.0,<5.0",
 
     # HTTP & Parsing
+    "urllib3>=2.8.0,<3.0",  # Shared HTTP dependency: proxy TLS and streaming security corrections.
     "requests>=2.33.0,<3.0",  # 2.33.0 fixes CVE-2026-25645
     "httpx>=0.28.1,<1.0",
+    "anyio>=4.14.2,<5.0",  # Shared async runtime security floor.
     # No import in django_cfg itself, kept on purpose: cmdop_django (apps/torrents/semantic/source_text.py)
     # and reforms (modules/utils/text.py) import bs4 and parse with "lxml" without declaring either.
     "beautifulsoup4>=4.13.0,<5.0",
@@ -142,21 +144,21 @@ dependencies = [
     "mistune>=3.2.1,<4.0",  # 3.2.1 fixes link-title ReDoS CVE-2026-33079
 
     # AI & ML
-    # Floors track what pydantic-ai-slim[openai] (extras: ai, full) requires —
-    # openai>=2.45 / tiktoken>=0.12. Keeping them lower here made the base deps
-    # claim openai 1.x support that pydantic_ai.models.openai does not have.
+    # SDK floor follows the qualified agent and transport stack.
     "tiktoken>=0.12.0,<1.0",
-    "openai>=2.45.0,<3.0",
+    "openai>=3.50.0,<4.0",
     "tenacity>=9.1.2,<10.0.0",
     "json-repair>=0.30,<1.0",  # tolerant JSON repair for django_llm structured-output validate-and-repair
-    "aiohttp>=3.13.4,<4.0",  # async OpenRouter /models fetch (django_llm registry); 3.13.4 fixes CVE-2026-34513/-34520
+    "aiohttp>=3.14.5,<4.0",  # October 2026 security and compatibility fixes.
+    "multidict>=6.9.1,<8.0",  # aiohttp/yarl security floor.
     "aiometer>=1.0.0,<2.0",  # bounded concurrency for django_llm async fan-out (extract_many): max_at_once + max_per_second
 
     # Rendering & Formatting
     "jinja2>=3.1.6,<4.0.0",
     "Pygments>=2.20.0,<3.0",  # 2.20.0 fixes ReDoS CVE-2026-4539
 
-    # Geographic
+    # Geographic: the pinned data wheel supplies the offline Geo reference tables.
+    "countrystatecity-countries==3.1.0",
     "geopy>=2.4.0,<3.0",
 
     # Analytics
@@ -209,28 +211,13 @@ gen = [
     "asyncpg>=0.29,<1.0",  # async PG driver for generated FastAPI repositories
 ]
 
-django52 = [
-    "django>=5.2.14,<6.2",  # 5.2.14 floor covers 2026 SQLi/DoS/session-fixation CVEs; raise to <6.3 at 6.2 final
-]
-
 ai = [
     "openrouter==1.3.244",  # native SDK wire-qualified for admitted document embeddings
-    # [openai] pulls openai>=2.45 + tiktoken>=0.12 — the floors the
-    # pydantic_ai.models.openai / .providers.openai imports need. Without the
-    # extra a resolver may satisfy the bare "openai>=1.107" above with 1.x and
-    # the OpenAI model backend breaks at import time, not at install time.
-    "pydantic-ai-slim[openai]>=2.10.0,<3.0",  # Keep the harness on the streaming API covered by the current lock.
-    # 0.x — pin the minor: upstream breaks on minor bumps by their own stated
-    # policy, and consumers import from pydantic_ai_harness.experimental.
-    #
-    # [code-mode] pulls pydantic-monty, the Rust sandbox CodeMode runs model-written
-    # Python in. Taken through the harness's own extra rather than pinning
-    # pydantic-monty directly: the harness owns which monty it is compatible with,
-    # and monty is 0.0.x — that decision should live in one place, not two.
-    "pydantic-ai-harness[code-mode]>=0.6.0,<0.7",
-    # Harness 0.6.0 imports MontyRepl, which was removed from pydantic-monty
-    # 0.0.19. Keep the transitive extra on the API used by the harness.
-    "pydantic-monty>=0.0.16,<0.0.19",
+    # Exact Harness minor line: native nested-call budgets, resource limits
+    # and stable compaction. CodeMode's Monty executable comes from the extra.
+    "pydantic-ai-slim[openai]>=2.79.0,<3.0",
+    "pydantic-ai-harness[code-mode]>=0.79.0,<0.80",
+    "pydantic-monty>=1.7.0,<2.0",
     # TOON serializer the agent plane's tool output uses (agent/tools/core/_serialize.py).
     # Distinct from `json-toon` above — the harness imports `toon_format`. Optional at
     # runtime (the plane falls back to JSON if absent), declared here so the token
@@ -292,7 +279,7 @@ docs = [
 ]
 
 test = [
-    "django>=5.2.14,<6.2",  # 5.2.14 floor covers 2026 SQLi/DoS/session-fixation CVEs; raise to <6.3 at 6.2 final
+    "django>=6.1.4,<6.2",  # Required Django line; December 2, 2026 security fixes.
     "pglast>=7.0,<9.0",  # django_mcp/sql/tests skip themselves without it
     "pytest>=7.0",
     "pytest-django>=4.5",
@@ -305,7 +292,7 @@ test = [
 ]
 
 dev = [
-    "django>=5.2.14,<6.2",  # 5.2.14 floor covers 2026 SQLi/DoS/session-fixation CVEs; raise to <6.3 at 6.2 final
+    "django>=6.1.4,<6.2",  # Required Django line; December 2, 2026 security fixes.
     "pytest>=7.0",
     "pytest-django>=4.5",
     "pytest-cov>=4.0",
@@ -339,7 +326,7 @@ dev = [
 # helpers (apps/payments/testing, django_llm/agent/chat/pytest_plugin.py).
 full = [
     "openrouter==1.3.244",  # native SDK wire-qualified for admitted document embeddings
-    "django>=5.2.14,<6.2",  # 5.2.14 floor covers 2026 SQLi/DoS/session-fixation CVEs; raise to <6.3 at 6.2 final
+    "django>=6.1.4,<6.2",  # Required Django line; December 2, 2026 security fixes.
     "pytest>=7.0",
     "pytest-django>=4.5",
     "pytest-mock>=3.0",
@@ -349,20 +336,11 @@ full = [
     "django-rq>=4.2.0",  # 4.2: cron job name + cron admin pages; schedules run on rq's native cron (rqcron)
     "rq>=3.0.0,<4.0",  # rq 3 changed Worker.perform_job (rq_hooks.py forwards *args); a 4.x gets tested first
     "hiredis>=2.0",
-    # [openai] pulls openai>=2.45 + tiktoken>=0.12 — the floors the
-    # pydantic_ai.models.openai / .providers.openai imports need. Without the
-    # extra a resolver may satisfy the bare "openai>=1.107" above with 1.x and
-    # the OpenAI model backend breaks at import time, not at install time.
-    "pydantic-ai-slim[openai]>=2.10.0,<3.0",  # Keep the harness on the streaming API covered by the current lock.
-    # 0.x — pin the minor: upstream breaks on minor bumps by their own stated
-    # policy, and consumers import from pydantic_ai_harness.experimental.
-    # [code-mode] is REQUIRED, not optional: the agent plane's streaming path hard-imports
-    # capabilities.code_mode at module load, which pulls pydantic_ai_harness.code_mode +
-    # pydantic_monty. Without the extra the whole agent plane fails to import under `full`.
-    "pydantic-ai-harness[code-mode]>=0.6.0,<0.7",
-    # Harness 0.6.0 imports MontyRepl, which was removed from pydantic-monty
-    # 0.0.19. Keep the transitive extra on the API used by the harness.
-    "pydantic-monty>=0.0.16,<0.0.19",
+    # Exact Harness minor line: native nested-call budgets, resource limits
+    # and stable compaction. CodeMode's Monty executable comes from the extra.
+    "pydantic-ai-slim[openai]>=2.79.0,<3.0",
+    "pydantic-ai-harness[code-mode]>=0.79.0,<0.80",
+    "pydantic-monty>=1.7.0,<2.0",
     # TOON serializer the agent plane's tool output uses (falls back to JSON if absent,
     # but `full` is batteries-included — ship the token savings). Import name is
     # `toon_format`, distinct from the `json-toon` core dep. See the note on the
@@ -541,7 +519,7 @@ dev = [
     "rich>=14.1.0,<15.0",
     "questionary>=2.1.0,<3.0",
     "psutil>=7.0.0",
-    "aiohttp>=3.13.4,<4.0",  # 3.13.4 fixes client-side CVE-2026-34513/-34520
+    "aiohttp>=3.14.5,<4.0",  # October 2026 security and compatibility fixes.
     "pytest-asyncio>=1.2.0,<2.0",
     "pytest>=8.4.2,<9.0",
     "pytest-django>=4.11.1,<5.0",

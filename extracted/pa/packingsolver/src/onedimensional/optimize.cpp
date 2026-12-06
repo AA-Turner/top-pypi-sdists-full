@@ -8,6 +8,7 @@
 #include "onedimensional/milp_assignment.hpp"
 #include "onedimensional/dual_feasible_functions.hpp"
 #include "onedimensional/dynamic_programming.hpp"
+#include "onedimensional/knapsack_with_leftovers.hpp"
 #include "onedimensional/trivial_bound.hpp"
 #include "algorithms/dichotomic_search.hpp"
 #include "algorithms/sequential_value_correction.hpp"
@@ -316,6 +317,38 @@ void optimize_dichotomic_search(
     }
 }
 
+void optimize_knapsack_with_leftovers(
+        const Instance& instance,
+        const OptimizeParameters& parameters,
+        AlgorithmFormatter& algorithm_formatter)
+{
+    KnapsackWithLeftoversParameters kpl_parameters;
+    kpl_parameters.verbosity_level = 0;
+    kpl_parameters.timer = parameters.timer;
+    kpl_parameters.timer.add_end_boolean(&algorithm_formatter.end_boolean());
+    kpl_parameters.knapsack_parameters.optimization_mode
+        = (parameters.optimization_mode == OptimizationMode::NotAnytimeSequential)?
+        OptimizationMode::NotAnytimeSequential:
+        OptimizationMode::NotAnytimeDeterministic;
+    kpl_parameters.knapsack_parameters.not_anytime_tree_search_queue_size
+        = parameters.not_anytime_tree_search_queue_size;
+    kpl_parameters.knapsack_parameters.linear_programming_solver_name
+        = parameters.linear_programming_solver_name;
+    kpl_parameters.knapsack_parameters.dynamic_programming_subset_sum_maximum_size
+        = parameters.dynamic_programming_subset_sum_maximum_size;
+    kpl_parameters.knapsack_parameters.dynamic_programming_knapsack_maximum_number_of_states
+        = parameters.dynamic_programming_knapsack_maximum_number_of_states;
+    kpl_parameters.new_solution_callback = [&algorithm_formatter](
+            const onedimensional::Output& kpl_output)
+    {
+        algorithm_formatter.update_solution(kpl_output.solution_pool.best(), "KPL " + kpl_output.solution_pool.best_label());
+        algorithm_formatter.update_bounds(kpl_output);
+    };
+    auto kpl_output = knapsack_with_leftovers(instance, kpl_parameters);
+    algorithm_formatter.update_solution(kpl_output.solution_pool.best(), "KPL");
+    algorithm_formatter.update_bounds(kpl_output);
+}
+
 void optimize_column_generation(
         const Instance& instance,
         const OptimizeParameters& parameters,
@@ -323,7 +356,7 @@ void optimize_column_generation(
         BinPos lower_bound)
 {
     ColumnGenerationPricingFunction<Instance, InstanceBuilder, Solution, onedimensional::Output> pricing_function
-        = [&parameters](const Instance& kp_instance, PricingType)
+        = [&instance, &parameters](const Instance& kp_instance, PricingType)
         {
             OptimizeParameters kp_parameters;
             kp_parameters.verbosity_level = 0;
@@ -339,7 +372,39 @@ void optimize_column_generation(
                 = parameters.dynamic_programming_subset_sum_maximum_size;
             kp_parameters.dynamic_programming_knapsack_maximum_number_of_states
                 = parameters.dynamic_programming_knapsack_maximum_number_of_states;
-            return optimize(kp_instance, kp_parameters);
+            if (instance.objective() != Objective::VariableSizedBinPackingWithLeftovers)
+                return optimize(kp_instance, kp_parameters);
+
+            // For the 'VariableSizedBinPackingWithLeftovers' objective, the
+            // columns are valued by their net cost (see 'solve_pricing' in
+            // 'algorithms/column_generation.hpp'): the reduced cost of a
+            // column is the cost of its bin minus the refund of its leftover
+            // minus the profit (dual) of its items. So the pricing
+            // subproblem maximizes the profit of the items plus the refund
+            // of the leftover: 'KnapsackWithLeftovers' objective, with the
+            // leftovers valued like in the original instance, and the cost
+            // of the bin scaled like the profits of the items.
+            double multiplier_cost = largest_power_of_two_lesser_or_equal(instance.largest_bin_cost());
+            InstanceBuilder kpl_instance_builder;
+            kpl_instance_builder.set_objective(Objective::KnapsackWithLeftovers);
+            kpl_instance_builder.set_parameters(kp_instance.parameters());
+            kpl_instance_builder.set_original_instance(kp_instance);
+            BinTypeId kpl_bin_type_id = kpl_instance_builder.add_bin_type_from_original_instance(0);
+            kpl_instance_builder.set_bin_type_copies(kpl_bin_type_id, 1);
+            kpl_instance_builder.set_bin_type_copies_min(kpl_bin_type_id, 0);
+            kpl_instance_builder.set_bin_type_cost(
+                    kpl_bin_type_id,
+                    kp_instance.bin_type(0).cost / multiplier_cost);
+            kpl_instance_builder.set_leftover_value_factor(instance.leftover_value_factor());
+            kpl_instance_builder.set_knapsack_cutoff(kp_instance.knapsack_cutoff());
+            kpl_instance_builder.set_knapsack_goal(kp_instance.knapsack_goal());
+            for (ItemTypeId item_type_id = 0;
+                    item_type_id < kp_instance.number_of_item_types();
+                    ++item_type_id) {
+                kpl_instance_builder.add_item_type_from_original_instance(item_type_id);
+            }
+            Instance kpl_instance = kpl_instance_builder.build();
+            return optimize(kpl_instance, kp_parameters);
         };
 
     ColumnGenerationParameters<Instance, Solution, onedimensional::Output> cg_parameters;
@@ -425,7 +490,7 @@ void optimize_item_types_fit(
         const Instance& instance,
         AlgorithmFormatter& algorithm_formatter)
 {
-    if (instance.objective() == Objective::Knapsack)
+    if (is_knapsack(instance.objective()))
         return;
     for (ItemTypeId item_type_id = 0;
             item_type_id < instance.number_of_item_types();
@@ -439,6 +504,74 @@ void optimize_item_types_fit(
     }
 }
 
+/**
+ * Build the instance without item-item minimum spacing equivalent to an
+ * instance with item-item minimum spacing.
+ *
+ * In a bin of an instance with item-item minimum spacing 's', each item
+ * occupies its length plus 's' minus its nesting length, except the first
+ * one, which occupies its length. So adding 's' to the length of the items
+ * and of the bins gives an equivalent instance without spacing, in which
+ * the items and the bins end 's' after the ones of the original instance.
+ * Thus, the leftovers have the same lengths; their refunds are kept with
+ * 'BinType::leftover_refund_length_offset'.
+ */
+Instance build_instance_without_spacing(const Instance& instance)
+{
+    Length spacing = instance.item_item_minimum_spacing();
+    InstanceBuilder instance_builder;
+    instance_builder.set_objective(instance.objective());
+    onedimensional::Parameters parameters = instance.parameters();
+    parameters.item_item_minimum_spacing = 0;
+    instance_builder.set_parameters(parameters);
+    instance_builder.set_original_instance(instance);
+    instance_builder.set_bin_packing_goal(instance.bin_packing_goal());
+    instance_builder.set_knapsack_goal(instance.knapsack_goal());
+    instance_builder.set_knapsack_cutoff(instance.knapsack_cutoff());
+    instance_builder.set_variable_sized_bin_packing_goal(instance.variable_sized_bin_packing_goal());
+    instance_builder.set_leftover_value_factor(instance.leftover_value_factor());
+    for (BinTypeId bin_type_id = 0;
+            bin_type_id < instance.number_of_bin_types();
+            ++bin_type_id) {
+        const BinType& bin_type = instance.bin_type(bin_type_id);
+        BinTypeId new_bin_type_id = instance_builder.add_bin_type_from_original_instance(bin_type_id);
+        instance_builder.set_bin_type_length(new_bin_type_id, bin_type.length + spacing);
+        instance_builder.set_bin_type_leftover_refund_length_offset(
+                new_bin_type_id,
+                bin_type.leftover_refund_length_offset + spacing);
+    }
+    for (ItemTypeId item_type_id = 0;
+            item_type_id < instance.number_of_item_types();
+            ++item_type_id) {
+        const ItemType& item_type = instance.item_type(item_type_id);
+        ItemTypeId new_item_type_id = instance_builder.add_item_type_from_original_instance(item_type_id);
+        instance_builder.set_item_type_length(new_item_type_id, item_type.length + spacing);
+        instance_builder.set_item_type_copies_min(new_item_type_id, item_type.copies_min);
+    }
+    return instance_builder.build();
+}
+
+/**
+ * Convert a solution of the instance built by
+ * 'build_instance_without_spacing' into the solution of the original
+ * instance with the same items, in the same order, in the same bins.
+ */
+Solution convert_solution_without_spacing(
+        const Instance& instance,
+        const Solution& solution_without_spacing)
+{
+    SolutionBuilder solution_builder(instance);
+    for (BinPos bin_pos = 0;
+            bin_pos < solution_without_spacing.number_of_different_bins();
+            ++bin_pos) {
+        const SolutionBin& bin = solution_without_spacing.bin(bin_pos);
+        BinPos new_bin_pos = solution_builder.add_bin(bin.bin_type_id, bin.copies);
+        for (const SolutionItem& item: bin.items)
+            solution_builder.add_item(new_bin_pos, item.item_type_id);
+    }
+    return solution_builder.build();
+}
+
 }
 
 packingsolver::onedimensional::Output packingsolver::onedimensional::optimize(
@@ -450,8 +583,43 @@ packingsolver::onedimensional::Output packingsolver::onedimensional::optimize(
     algorithm_formatter.start();
     algorithm_formatter.print_header();
 
+    // Item-item minimum spacing: solve the equivalent instance without
+    // spacing (see 'build_instance_without_spacing'), and report its
+    // solutions and bounds, which are the ones of the original instance.
+    if (instance.item_item_minimum_spacing() > 0) {
+        Instance instance_without_spacing = build_instance_without_spacing(instance);
+        auto report_output = [&instance, &algorithm_formatter](
+                const onedimensional::Output& output_without_spacing)
+            {
+                update_solution_with_grouped_bins(
+                        algorithm_formatter,
+                        convert_solution_without_spacing(
+                            instance,
+                            output_without_spacing.solution_pool.best()),
+                        output_without_spacing.solution_pool.best_label());
+                algorithm_formatter.update_bounds(output_without_spacing);
+            };
+        OptimizeParameters parameters_without_spacing = parameters;
+        parameters_without_spacing.verbosity_level = 0;
+        parameters_without_spacing.new_solution_callback = report_output;
+        Output output_without_spacing = optimize(
+                instance_without_spacing,
+                parameters_without_spacing);
+        report_output(output_without_spacing);
+        algorithm_formatter.end();
+        return output;
+    }
+
     optimize_item_types_fit(instance, algorithm_formatter);
     if (output.is_proven_infeasible) {
+        algorithm_formatter.end();
+        return output;
+    }
+
+    // The 'KnapsackWithLeftovers' objective is only handled by its own
+    // algorithm, which solves 'Knapsack' sub-instances.
+    if (instance.objective() == Objective::KnapsackWithLeftovers) {
+        optimize_knapsack_with_leftovers(instance, parameters, algorithm_formatter);
         algorithm_formatter.end();
         return output;
     }

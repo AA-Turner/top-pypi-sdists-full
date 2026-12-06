@@ -6,8 +6,8 @@ use indexmap::IndexMap;
 use super::targets::{LinkSource, TargetOrigin, TargetSource};
 
 use super::{
-    AgentOverlay, Config, EffectiveProjectConfig, ListLayer, LocalConfig, LocalSettings, Settings,
-    SkillOverlay, UserConfig,
+    AgentOverlay, Config, ConfigFile, EffectiveProjectConfig, ListLayer, LocalConfig,
+    LocalSettings, Settings, SkillOverlay, UserConfig,
 };
 use crate::layout::{CONFIG_FILE, LOCAL_CONFIG_FILE};
 use crate::models::ModelAlias;
@@ -31,6 +31,7 @@ pub struct ComposedOverlay {
     pub network_deny: PermissionSet<NetworkHost>,
     pub model_invocable: Option<bool>,
     pub user_invocable: Option<bool>,
+    pub cross_family: Option<Vec<String>>,
     pub tools: ToolRuleMap,
 }
 
@@ -52,6 +53,10 @@ impl ComposedOverlay {
             network_deny: compose_permission_sets(&self.network_deny, &higher.network_deny),
             model_invocable: higher.model_invocable.or(self.model_invocable),
             user_invocable: higher.user_invocable.or(self.user_invocable),
+            cross_family: higher
+                .cross_family
+                .clone()
+                .or_else(|| self.cross_family.clone()),
             tools: ToolRuleMap::merge_by_key(&self.tools, &higher.tools),
         }
     }
@@ -66,6 +71,7 @@ impl From<&AgentOverlay> for ComposedOverlay {
 
 /// One config file as a layer of the stack: the file it is, so a value can say which file decided it.
 pub(crate) struct Layer<'a> {
+    pub tier: ConfigFile,
     pub file: Option<PathBuf>,
     pub settings: Cow<'a, LocalSettings>,
     pub models: &'a IndexMap<String, ModelAlias>,
@@ -81,7 +87,8 @@ pub(crate) fn stack<'a>(
     user: &'a UserConfig,
     root: Option<&Path>,
 ) -> [Layer<'a>; 3] {
-    let local_layer = |file: Option<PathBuf>, local: &'a LocalConfig| Layer {
+    let local_layer = |tier, file: Option<PathBuf>, local: &'a LocalConfig| Layer {
+        tier,
         file,
         settings: Cow::Borrowed(&local.settings),
         models: &local.models,
@@ -90,17 +97,23 @@ pub(crate) fn stack<'a>(
     };
     [
         local_layer(
+            ConfigFile::User,
             Some(user.path.clone()).filter(|path| !path.as_os_str().is_empty()),
             &user.local,
         ),
         Layer {
+            tier: ConfigFile::Project,
             file: root.map(|root| root.join(CONFIG_FILE)),
             settings: Cow::Owned(LocalSettings::from(&config.settings)),
             models: &config.models,
             agents: &config.agents,
             skills: &config.skills,
         },
-        local_layer(root.map(|root| root.join(LOCAL_CONFIG_FILE)), local),
+        local_layer(
+            ConfigFile::Local,
+            root.map(|root| root.join(LOCAL_CONFIG_FILE)),
+            local,
+        ),
     ]
 }
 
@@ -111,6 +124,7 @@ pub(crate) fn stack<'a>(
 pub(crate) fn fold(layers: &[Layer<'_>]) -> EffectiveProjectConfig {
     let mut composed = EffectiveProjectConfig::default();
     for layer in layers {
+        composed.files[layer.tier as usize] = layer.file.clone();
         (composed.settings, composed.target_source) =
             layer.settings.overlay_settings(&composed.settings);
         if layer.settings.default_model.is_some() && layer.file.is_some() {
@@ -120,7 +134,7 @@ pub(crate) fn fold(layers: &[Layer<'_>]) -> EffectiveProjectConfig {
         for (name, overlay) in layer.agents {
             let entry = composed.agents.entry(name.clone()).or_default();
             *entry = entry.under(overlay);
-            if let Some(list) = ListLayer::of(layer.file.clone(), overlay) {
+            if let Some(list) = ListLayer::of(layer.tier, layer.file.clone(), overlay) {
                 composed
                     .agent_list_layers
                     .entry(name.clone())

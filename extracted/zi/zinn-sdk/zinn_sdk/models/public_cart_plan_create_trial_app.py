@@ -9,6 +9,7 @@ class PublicCartPlanCreateTrialApp(StrEnum):
     DOLIBARR = "dolibarr"
     DOTNET = "dotnet"
     DRUPAL = "drupal"
+    GRAV = "grav"
     JOOMLA = "joomla"
     LARAVEL = "laravel"
     MAGENTO = "magento"

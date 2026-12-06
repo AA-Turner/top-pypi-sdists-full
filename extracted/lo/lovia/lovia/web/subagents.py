@@ -10,7 +10,9 @@ through :func:`~lovia.web.notify.notify_chat`: injected into a live run,
 kept in a stopped chat, queued with a suspended one, continuing a cut-off one,
 or starting a run in an idle one (recorded under source
 ``subagent-report:<task id>``, distinct from the child task run's
-``subagent:<session>``, or ``subagent:<session>:fork`` for a fork's).
+``subagent:<session>``, or ``subagent:<session>:fork`` for a fork's). A
+running child's ``send_to_parent`` message goes the same way, under
+``subagent-message:<task id>``.
 
 Attaching the plugin stays the user's explicit choice; *adapting* an
 attached plugin to the serving context is automatic — ``create_app`` wires
@@ -27,7 +29,7 @@ import asyncio
 import contextlib
 import logging
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
 from ..agent import Agent
@@ -38,10 +40,12 @@ from ..plugins.subagents import (
     ChildSpec,
     DeliverFn,
     RunChildFn,
+    SubagentMessage,
     SubagentReport,
     Subagents,
     _FORK_HEAD,
     _forked,
+    _with_parent_tool,
 )
 from ..run_context import RunContext
 from ..session import STATE_META_KEY
@@ -53,7 +57,7 @@ from .notify import notify_chat
 from .originals import FileOriginals
 from .run_deps import RunTrigger, build_run_deps
 from .sse import SessionCreatedData
-from .waiting import RESUMABLE, find_waiting, stop_waiting
+from .waiting import find_waiting, stop_waiting
 
 if TYPE_CHECKING:
     from ..runtime.result import RunResult
@@ -66,42 +70,36 @@ log = logging.getLogger(__name__)
 def subagent_deliver(deps: "RouterDeps") -> DeliverFn:
     """Build the inject-or-start :data:`~lovia.plugins.DeliverFn` for ``deps``."""
 
-    async def deliver(report: SubagentReport) -> None:
-        sid = report.session_id
+    async def deliver(item: SubagentReport | SubagentMessage) -> None:
+        sid = item.session_id
         if sid is None:
-            log.info("subagent %s: no session to deliver to; dropped", report.id)
+            log.info("subagent %s: no session to deliver to; dropped", item.id)
             return
-        await notify_chat(
+        kind = "report" if isinstance(item, SubagentReport) else "message"
+        delivered = await notify_chat(
             deps,
             sid,
-            report.text,
+            item.text,
             origin="subagent",
-            source=f"subagent-report:{report.id}",
+            source=f"subagent-{kind}:{item.id}",
         )
+        if not delivered and kind == "message":
+            # The task is still running and can say it in its report.
+            raise RuntimeError("the chat that spawned you is gone")
 
     return deliver
 
 
-# Why a follow-up could not go on in a task's chat. That work is settled in
-# the task chat, which the parent can't see: waiting and sending again is a
-# guess, so the text names what it can do instead.
+# Why a follow-up could not go on in a task's chat: a run of its is going, or
+# waits on a card that is the user's to answer. The parent can't see either,
+# and waiting and sending again is a guess, so the text names what it can do
+# instead. (A run that was cut off holds nothing: the supervisor settles it
+# into the chat as it ends, and the follow-up goes on from there.)
 _TASK_CHAT_BUSY = (
-    "its chat has unfinished work (a run going, one waiting on an approval, or "
-    "one cut off), settled in that chat. Don't send again: spawn a new "
-    "subagent with everything it needs, or tell the user"
+    "its chat has unfinished work (a run going, or one waiting on the user's "
+    "approval or answer). Don't send again: spawn a new subagent with "
+    "everything it needs, or tell the user"
 )
-
-
-async def _unfinished(deps: "RouterDeps", sid: str) -> bool:
-    """Whether chat ``sid`` has a run that may go on (waiting on a card, or
-    cut off): its pointer names a resumable checkpoint. One a crash left
-    behind — gone, or finished — holds nothing back."""
-    store = deps.store
-    run_id = await store.get_active_run_id(sid)
-    if run_id is None or store.checkpointer is None:
-        return False
-    snapshot = await store.checkpointer.load(run_id)
-    return snapshot is not None and snapshot.status in RESUMABLE
 
 
 async def _task_chat(deps: "RouterDeps", spec: ChildSpec) -> "ChatMeta":
@@ -214,6 +212,15 @@ def subagent_runner(deps: "RouterDeps") -> RunChildFn:
     """
 
     async def run_child(spec: ChildSpec) -> "RunResult":
+        # Known from before anything awaits, so a rewind that cuts the spawn
+        # finds the leg however far it has got (see ``stop_rewound``).
+        deps._task_legs[spec.spawn_id] = False
+        try:
+            return await run_leg(spec)
+        finally:
+            del deps._task_legs[spec.spawn_id]
+
+    async def run_leg(spec: ChildSpec) -> "RunResult":
         from ..runtime.result import RunResult
         from .titles import provisional_title
 
@@ -314,6 +321,11 @@ def subagent_runner(deps: "RouterDeps") -> RunChildFn:
                 own = workspace_config(deps.agents.get(agent_key or "") or child)
                 if own is not None:
                     child = child.clone(workspace=own)
+        # The agent picked above may be a served one, without the tool a
+        # fresh child messages its parent with (a fork has it from its
+        # plugin). The supervisor keeps this agent across a suspension, and
+        # the tool finds the parent by the task's mailbox, which it keeps too.
+        child = _with_parent_tool(child)
         # Checked before the hook sees where the task works.
         binding = (
             deps.chat_binding(child, task)
@@ -350,6 +362,8 @@ def subagent_runner(deps: "RouterDeps") -> RunChildFn:
         async with gate as alive:
             if not alive:
                 raise RunCancelled("the chat that spawned this task was deleted")
+            if deps._task_legs[spec.spawn_id]:  # while run_deps ran
+                raise RunCancelled(_REWOUND)
             if task is None:
                 try:
                     if spec.seed is not None:
@@ -387,12 +401,13 @@ def subagent_runner(deps: "RouterDeps") -> RunChildFn:
             # itself — the gate covers the parent's tree, under the same lock).
             elif child_sid in deps._deleting or await deps.store.get(child_sid) is None:
                 raise RuntimeError("its task chat was deleted; spawn a new subagent")
-            # … or hold unfinished work (a run going, one waiting on a card,
-            # one cut off, whatever its agent): not the parent's to take over.
-            # It runs under the task chat's own mode, which a switch of the
+            # … or hold unfinished work (a run going, or one waiting on a
+            # card, whatever its agent): not the parent's to take over. It
+            # runs under the task chat's own mode, which a switch of the
             # parent's already reaches.
-            elif deps.supervisor.get(child_sid) is not None or await _unfinished(
-                deps, child_sid
+            elif (
+                deps.supervisor.get(child_sid) is not None
+                or await find_waiting(deps, child_sid) is not None
             ):
                 raise RuntimeError(_TASK_CHAT_BUSY)
             # … or keep nothing to go on from (its task never got in: an input
@@ -426,7 +441,8 @@ def subagent_runner(deps: "RouterDeps") -> RunChildFn:
                     autostart=True,
                     source=source,
                     # The parent's send_to_subagent pushes into this same
-                    # channel, joining whatever the task chat's own /inject sends.
+                    # channel, beside the reports and exit notices the task's
+                    # chat is sent.
                     mailbox=spec.mailbox,
                     client=client,
                     run_deps=run_deps,
@@ -444,11 +460,7 @@ def subagent_runner(deps: "RouterDeps") -> RunChildFn:
                         "the server is at its concurrent-run limit; "
                         "wait for other work to finish and try again"
                     ) from exc
-                if task is not None and exc.code in (
-                    "run_active",
-                    "run_waiting",
-                    "run_interrupted",
-                ):
+                if task is not None and exc.code in ("run_active", "run_waiting"):
                     # Someone got there first, since the look above.
                     raise RuntimeError(_TASK_CHAT_BUSY) from exc
                 raise
@@ -484,7 +496,13 @@ def subagent_runner(deps: "RouterDeps") -> RunChildFn:
             if (waiting := await find_waiting(deps, child_sid)) is not None:
                 await stop_waiting(deps, waiting)
 
+        if (me := asyncio.current_task()) is not None:
+            deps.supervisor.reports(me)
         watcher = asyncio.create_task(watch_token())
+        if deps._task_legs[spec.spawn_id]:
+            # Rewound between the look above and the start: the rewind found
+            # no run to stop.
+            deps.supervisor.cancel(child_sid, reason=_REWOUND)
         try:
             # Across suspensions: a card nobody answered in time suspends the
             # task, and answering it (in its chat, or in the tray of the chat
@@ -502,21 +520,68 @@ def subagent_runner(deps: "RouterDeps") -> RunChildFn:
             child_sid,
             final.final_status if final is not None else "stopped while waiting",
         )
-        if final is None:
-            raise RunCancelled("subagent stopped")
-        ctrl = final
-        if ctrl.final_status == "completed":
+        if deps._task_legs[spec.spawn_id]:
+            # However it ended, a stop being cooperative: the chat that would
+            # read its report no longer spawned it.
+            raise RunCancelled(_REWOUND)
+        # A shutdown's stop is nobody's choice, unlike a cancel: the parent
+        # is told, as of any cut, or after the restart it waits for a task
+        # that is no longer running.
+        status = final.final_status if final is not None else None
+        shutdown = deps.supervisor.closing and status in (None, "interrupted")
+        if final is not None and status == "completed":
             return RunResult(
-                output=ctrl.final_output,
+                output=final.final_output,
                 entries=[],
-                usage=ctrl.usage,
-                turns=ctrl.turns,
+                usage=final.usage,
+                turns=final.turns,
             )
-        if ctrl.final_status == "cancelled":
+        if status == "cancelled" or (final is None and not shutdown):
             raise RunCancelled("subagent stopped")
-        raise RuntimeError(ctrl.final_error or "subagent run did not complete")
+        # Cut off (a limit, a failure, a shutdown): its chat keeps what it
+        # did, and takes a follow-up. The parent is told, or it would only
+        # spawn again. A task refused before it began (an input guardrail)
+        # kept nothing.
+        if shutdown:
+            why = "stopped by a server shutdown, not by an error of its own"
+        else:
+            why = (final and final.final_error) or "the run did not complete"
+        if await deps.session.load(child_sid):
+            raise RuntimeError(
+                f"{why}\n"
+                "What it did so far is kept: send_to_subagent continues it from there."
+            )
+        raise RuntimeError(
+            f"{why}\n"
+            "Nothing of it is kept: to try again, spawn a new subagent"
+            + ("." if shutdown else " with a prompt it accepts.")
+        )
 
     return run_child
+
+
+_REWOUND = "its spawn was rewound out of the chat"
+
+
+async def stop_rewound(
+    deps: "RouterDeps", parent: str, spawn_ids: Collection[str]
+) -> None:
+    """Stop the tasks of chat ``parent`` that the spawns ``spawn_ids``
+    started, a rewind having cut those spawns out of it: each as a person's
+    stop of it would, and with no report. Their chats stay."""
+    for spawn_id in deps._task_legs.keys() & spawn_ids:
+        deps._task_legs[spawn_id] = True
+    for row in await deps.store.list_children(parent):
+        if row.origin_ref not in spawn_ids:
+            continue
+        try:
+            if deps.supervisor.cancel(row.id, reason=_REWOUND):
+                continue
+            # Suspended on a card: no run to cancel, so stop the waiting one.
+            if (waiting := await find_waiting(deps, row.id)) is not None:
+                await stop_waiting(deps, waiting)
+        except Exception:  # noqa: BLE001 — the rewind itself stands
+            log.warning("could not stop rewound task %s", row.id, exc_info=True)
 
 
 def _wire(deps: "RouterDeps") -> int:
@@ -561,6 +626,23 @@ def _run_model(deps: "RouterDeps") -> Callable[[RunContext[Any]], str | None]:
     return current_model
 
 
+def _carry_over(
+    old: "Mapping[str, Agent[Any]]", new: "Mapping[str, Agent[Any]]"
+) -> None:
+    """Hand the children a served agent's Subagents still run on to its
+    rebuild of the same key: the very tables, so a child that ends later
+    leaves the new plugin's too, and its task stays strongly held."""
+    for key, agent in new.items():
+        before = old.get(key)
+        if before is None:
+            continue
+        was = [p for p in before.plugins if isinstance(p, Subagents)]
+        now = [p for p in agent.plugins if isinstance(p, Subagents)]
+        for prev, plugin in zip(was, now):
+            plugin._running = prev._running
+            plugin._detached = prev._detached
+
+
 def _reachable(roots: "Iterable[Agent[Any]]") -> list["Agent[Any]"]:
     """Every agent a served agent's run can reach: itself and its
     Subagents' children — transitively.
@@ -586,11 +668,8 @@ def wire_subagents(deps: "RouterDeps") -> int:
     """Adapt served ``Subagents`` plugins to web semantics; returns how many.
 
     ``create_app`` calls this automatically (disable with
-    ``create_app(..., wire_subagents=False)``); the helper exists for apps
-    that mount :func:`~lovia.web.build_api_router` into their own FastAPI
-    app, passing the same :class:`~lovia.web.RouterDeps`. See
-    :func:`subagent_runner` and :func:`subagent_deliver` for what the wiring
-    does.
+    ``create_app(..., wire_subagents=False)``). See :func:`subagent_runner`
+    and :func:`subagent_deliver` for what the wiring does.
     """
     return _wire(deps)
 

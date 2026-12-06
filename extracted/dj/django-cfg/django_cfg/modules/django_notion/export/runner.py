@@ -22,6 +22,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from django.utils import timezone
 
 from .. import keys as keymod
+from ..exceptions import IncompleteDataSourceRead
 from .mapping import (
     ExportConfigError,
     ExportMapping,
@@ -31,6 +32,7 @@ from .mapping import (
     normalize_key,
     plain,
 )
+from .reader import iter_page_properties
 from .throttle import Throttle
 
 logger = logging.getLogger(__name__)
@@ -121,27 +123,19 @@ def build_plan(mapping: ExportMapping, model, *, now: Optional[datetime] = None)
 
 def scan(client, throttle: Throttle, data_source: str, mapping: ExportMapping,
          tags: Optional[Dict[str, List[str]]] = None) -> Dict[str, str]:
-    """Normalized key -> page id for every row of the data source, one paginated read. Read only.
-
-    ``tags`` (with ``projects_column``) is filled with each key's current options of that column.
-    """
+    """Index the first page for each normalized export key and its current project options."""
     column, kind = mapping.key.column, mapping.key.kind
     rows: Dict[str, str] = {}
-    cursor = None
-    while True:
-        kwargs: Dict[str, Any] = {"page_size": 100}
-        if cursor:
-            kwargs["start_cursor"] = cursor
-        res = throttle.call(client.data_sources.query, data_source, **kwargs)
-        for page in res.get("results", []):
-            text = normalize_key(kind, plain(page.get("properties", {}).get(column, {})))
-            if text and text not in rows:
-                rows[text] = page["id"]
-                if tags is not None and mapping.projects_column:
-                    tags[text] = multi_select_names(page.get("properties", {}).get(mapping.projects_column, {}))
-        if not res.get("has_more"):
-            return rows
-        cursor = res.get("next_cursor")
+    scanned_tags: Dict[str, List[str]] = {}
+    for page_id, properties in iter_page_properties(client, throttle, data_source):
+        text = normalize_key(kind, plain(properties.get(column, {})))
+        if text and text not in rows:
+            rows[text] = page_id
+            if tags is not None and mapping.projects_column:
+                scanned_tags[text] = multi_select_names(properties.get(mapping.projects_column, {}))
+    if tags is not None:
+        tags.update(scanned_tags)
+    return rows
 
 
 def schema_problems(client, throttle: Throttle, data_source: str, mapping: ExportMapping) -> List[str]:
@@ -218,6 +212,9 @@ def execute(
             rep.blockers += [f"data source: {p}" for p in schema_problems(client, th, data_source, mapping)]
             if mapping.projects_column:
                 options = th.call(keymod.options, client, data_source, mapping.projects_column)
+        except IncompleteDataSourceRead as exc:
+            rep.blockers.append(str(exc))
+            return rep
         except Exception as exc:
             rep.blockers.append(f"data source not readable ({_code(exc)})")
     elif apply:

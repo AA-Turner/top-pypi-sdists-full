@@ -68,7 +68,9 @@ def sync_detailed(
 
      Both directions in one list. `direction` is computed per request from the caller's own organizations
     — the same row is `outgoing` to one party and `incoming` to the other, so a stored direction would
-    be wrong for one of its two readers.
+    be wrong for one of its two readers. When the request names an organization the caller belongs to
+    (`X-Zinn-Org`, or `org_id`), the list and each `direction` are read from that organization alone, so
+    a person in both organizations sees the offer as `incoming` in the one receiving it.
 
     `org_ids` carries the caller's own organization ids. That is the value a customer gives to somebody
     who is transferring them a site: transfers are addressed by organization id rather than by email
@@ -102,7 +104,9 @@ def sync(
 
      Both directions in one list. `direction` is computed per request from the caller's own organizations
     — the same row is `outgoing` to one party and `incoming` to the other, so a stored direction would
-    be wrong for one of its two readers.
+    be wrong for one of its two readers. When the request names an organization the caller belongs to
+    (`X-Zinn-Org`, or `org_id`), the list and each `direction` are read from that organization alone, so
+    a person in both organizations sees the offer as `incoming` in the one receiving it.
 
     `org_ids` carries the caller's own organization ids. That is the value a customer gives to somebody
     who is transferring them a site: transfers are addressed by organization id rather than by email
@@ -132,7 +136,9 @@ async def asyncio_detailed(
 
      Both directions in one list. `direction` is computed per request from the caller's own organizations
     — the same row is `outgoing` to one party and `incoming` to the other, so a stored direction would
-    be wrong for one of its two readers.
+    be wrong for one of its two readers. When the request names an organization the caller belongs to
+    (`X-Zinn-Org`, or `org_id`), the list and each `direction` are read from that organization alone, so
+    a person in both organizations sees the offer as `incoming` in the one receiving it.
 
     `org_ids` carries the caller's own organization ids. That is the value a customer gives to somebody
     who is transferring them a site: transfers are addressed by organization id rather than by email
@@ -164,7 +170,9 @@ async def asyncio(
 
      Both directions in one list. `direction` is computed per request from the caller's own organizations
     — the same row is `outgoing` to one party and `incoming` to the other, so a stored direction would
-    be wrong for one of its two readers.
+    be wrong for one of its two readers. When the request names an organization the caller belongs to
+    (`X-Zinn-Org`, or `org_id`), the list and each `direction` are read from that organization alone, so
+    a person in both organizations sees the offer as `incoming` in the one receiving it.
 
     `org_ids` carries the caller's own organization ids. That is the value a customer gives to somebody
     who is transferring them a site: transfers are addressed by organization id rather than by email

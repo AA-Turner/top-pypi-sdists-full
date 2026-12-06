@@ -7,11 +7,12 @@ import os
 import io
 import typing
 import warnings
+from collections import Counter
 from collections.abc import Generator, Iterable, Iterator, Sequence
 
-from . import vtt, utils
-from . import srt
-from . import sbv
+from . import _vtt, _utils
+from . import _srt
+from . import _sbv
 from .models import (
     Caption,
     ParseIssue,
@@ -19,6 +20,7 @@ from .models import (
     Style,
     Timestamp,
     ValidationIssue,
+    _ASCII_WHITESPACE,
     _FrameRate,
     _Position,
     _offset_in_milliseconds,
@@ -175,7 +177,7 @@ class WebVTT:
     @classmethod
     def read(
             cls,
-            file: utils._Path,
+            file: _utils._Path,
             encoding: str | None = None,
             strict: bool = False,
             errors: str | None = 'strict'
@@ -282,7 +284,7 @@ class WebVTT:
             raise ValueError(
                 f'Strict parsing is not supported for the {format} format'
                 )
-        utils._check_errors(errors)
+        _utils._check_errors(errors)
 
         file = _buffer_file(buffer)
         lines, bom_encoding, binary = cls._read_buffer(
@@ -291,7 +293,7 @@ class WebVTT:
 
         issues: list[ParseIssue] = []
         if format == 'vtt':
-            output = vtt.parse(cls._get_lines(lines), strict)
+            output = _vtt.parse(cls._get_lines(lines), strict)
             issues = output.issues
             instance = cls(
                 captions=output.captions,
@@ -304,10 +306,10 @@ class WebVTT:
                 )
         elif format == 'srt':
             styles: list[Style] = []
-            captions = srt.parse(cls._get_lines(lines), issues, styles)
+            captions = _srt.parse(cls._get_lines(lines), issues, styles)
             instance = cls(captions=captions, styles=styles)
         else:
-            instance = cls(captions=sbv.parse(cls._get_lines(lines), issues))
+            instance = cls(captions=_sbv.parse(cls._get_lines(lines), issues))
 
         instance.parse_issues = issues
         instance.file = file
@@ -358,9 +360,9 @@ class WebVTT:
         if isinstance(data, str):
             return [data], None, False
 
-        bom_encoding = utils._bom_encoding(data)
+        bom_encoding = _utils._bom_encoding(data)
         if bom_encoding:
-            data = data[len(utils.CODEC_BOMS[bom_encoding]):]
+            data = data[len(_utils.CODEC_BOMS[bom_encoding]):]
         return (
             [data.decode(
                 bom_encoding or encoding or 'utf-8',
@@ -373,7 +375,7 @@ class WebVTT:
     @classmethod
     def from_srt(
             cls,
-            file: utils._Path,
+            file: _utils._Path,
             encoding: str | None = None,
             errors: str | None = 'strict'
             ) -> 'WebVTT':
@@ -401,7 +403,7 @@ class WebVTT:
     @classmethod
     def from_sbv(
             cls,
-            file: utils._Path,
+            file: _utils._Path,
             encoding: str | None = None,
             errors: str | None = 'strict'
             ) -> 'WebVTT':
@@ -429,7 +431,7 @@ class WebVTT:
     @classmethod
     def _from_file(
             cls,
-            file: utils._Path,
+            file: _utils._Path,
             format: str,
             encoding: str | None,
             errors: str | None,
@@ -445,7 +447,7 @@ class WebVTT:
         :param strict: raise an error on blocks that are not valid WebVTT
         :returns: a `WebVTT` instance
         """
-        with utils.FileWrapper.open(
+        with _utils.FileWrapper.open(
                 file, encoding=encoding, errors=errors
                 ) as fw:
             instance = cls.from_buffer(fw.file, format=format, strict=strict)
@@ -496,14 +498,14 @@ class WebVTT:
         cleaned_lines: list[str] = []
         for item in lines:
             # an empty item is an empty line
-            cleaned_lines.extend(utils._split_lines(item) or [''])
+            cleaned_lines.extend(_utils._split_lines(item) or [''])
         if cleaned_lines and cleaned_lines[0].startswith('\ufeff'):
             cleaned_lines[0] = cleaned_lines[0][1:]
         return cleaned_lines
 
     def _get_destination_file(
             self,
-            destination_path: utils._Path | None = None,
+            destination_path: _utils._Path | None = None,
             extension: str = 'vtt'
             ) -> str:
         """
@@ -543,7 +545,7 @@ class WebVTT:
 
     def save(
             self,
-            output: utils._Path | None = None,
+            output: _utils._Path | None = None,
             encoding: str | None = None,
             add_bom: bool | None = None
             ) -> None:
@@ -578,7 +580,7 @@ class WebVTT:
 
     def save_as_srt(
             self,
-            output: utils._Path | None = None,
+            output: _utils._Path | None = None,
             encoding: str | None = None,
             keep_formatting: bool = False,
             add_bom: bool | None = None
@@ -619,7 +621,7 @@ class WebVTT:
 
     def save_as_sbv(
             self,
-            output: utils._Path | None = None,
+            output: _utils._Path | None = None,
             encoding: str | None = None,
             add_bom: bool | None = None
             ) -> None:
@@ -652,7 +654,7 @@ class WebVTT:
 
     def _save(
             self,
-            output: utils._Path | None,
+            output: _utils._Path | None,
             format: str,
             encoding: str,
             add_bom: bool | None,
@@ -673,7 +675,7 @@ class WebVTT:
         content = self.to_string(format, keep_formatting)
         content = _byte_order_mark(encoding, add_bom, self._has_bom) + content
 
-        utils._write_text_file(destination, content, encoding)
+        _utils._write_text_file(destination, content, encoding)
         self.file = destination
 
     def write(
@@ -721,12 +723,12 @@ class WebVTT:
 
         output = io.StringIO()
         if format == 'srt':
-            srt.write(output,
-                      self.captions,
-                      self.styles if keep_formatting else None
-                      )
+            _srt.write(output,
+                       self.captions,
+                       self.styles if keep_formatting else None
+                       )
         else:
-            sbv.write(output, self.captions)
+            _sbv.write(output, self.captions)
         return output.getvalue()
 
     def copy(self) -> 'WebVTT':
@@ -911,8 +913,10 @@ class WebVTT:
 
         Errors are for captions that are not valid WebVTT: an end time that
         is not after the start time, a start time before that of the previous
-        caption, which `sort` fixes, or a ``region`` cue setting of a region
-        that is not defined. Warnings are for captions that are valid but
+        caption, which `sort` fixes, a cue identifier that an earlier caption
+        already has, or a ``region`` cue setting of a region that is not
+        defined or that more than one region defines, as WebVTT requires
+        identifiers to be unique. Warnings are for captions that are valid but
         likely have a mistake: a caption that overlaps an earlier one in
         time, or a caption without text.
 
@@ -923,7 +927,10 @@ class WebVTT:
             problem
         """
         issues = []
-        region_ids = {region.id for region in self.regions if region.id}
+        region_counts = Counter(
+            region.id for region in self.regions if region.id
+            )
+        first_with_identifier: dict[str, int] = {}
         previous: Caption | None = None
 
         for index, caption in enumerate(self.captions):
@@ -946,14 +953,12 @@ class WebVTT:
                     ))
             previous = caption
 
-            region = caption.settings.region
-            if region is not None and region not in region_ids:
-                issues.append(ValidationIssue(
-                    index, 'region', 'error',
-                    f'is in the region {region!r}, which is not defined'
-                    ))
+            issues.extend(_repeated_identifier(
+                index, caption, first_with_identifier
+                ))
+            issues.extend(_region_issues(index, caption, region_counts))
 
-            if not caption.text.strip():
+            if not caption.text.strip(_ASCII_WHITESPACE):
                 issues.append(ValidationIssue(
                     index, 'empty', 'warning', 'has no text'
                     ))
@@ -993,7 +998,7 @@ class WebVTT:
             or the text of a caption, style or comment could not be read
             back
         """
-        return vtt.to_str(
+        return _vtt.to_str(
             self.captions,
             self.styles,
             self.header_comments,
@@ -1062,20 +1067,20 @@ def _byte_order_mark(
     # equivalent names such as UTF-8 and utf8 become utf-8
     name = codecs.lookup(encoding).name
 
-    if name in utils._BOM_WRITING_CODECS:
+    if name in _utils._BOM_WRITING_CODECS:
         if add_bom is False:
             raise ValueError(
                 f'The {encoding} encoding always writes a Byte Order Mark'
                 )
         return ''
 
-    if name not in utils.CODEC_BOMS:
+    if name not in _utils.CODEC_BOMS:
         if add_bom:
             raise ValueError(f'The {encoding} encoding has no Byte Order Mark')
         return ''
 
     if add_bom or (add_bom is None and has_bom):
-        return utils.CODEC_BOMS[name].decode(name)
+        return _utils.CODEC_BOMS[name].decode(name)
     return ''
 
 
@@ -1087,6 +1092,65 @@ def _list_or_new(items: list[_T] | None) -> list[_T]:
     :returns: the list, or a new empty list
     """
     return [] if items is None else items
+
+
+def _repeated_identifier(
+        index: int,
+        caption: Caption,
+        first_with_identifier: dict[str, int]
+        ) -> list[ValidationIssue]:
+    """
+    Return an error for a caption with the cue identifier of an earlier one.
+
+    WebVTT requires the cue identifiers of a file to be unique, so the
+    second and later captions with an identifier are reported, naming the
+    first one.
+
+    :param index: the index of the caption in the captions
+    :param caption: the caption
+    :param first_with_identifier: the index of the first caption with each
+        identifier, which the identifier of the caption is added to
+    :returns: a list with the ``identifier`` error, or an empty list
+    """
+    identifier = caption.identifier
+    if not identifier:
+        return []
+    first = first_with_identifier.setdefault(identifier, index)
+    if first == index:
+        return []
+    return [ValidationIssue(
+        index, 'identifier', 'error',
+        f'has the cue identifier {identifier!r}, which caption {first + 1} '
+        'already has'
+        )]
+
+
+def _region_issues(
+        index: int,
+        caption: Caption,
+        region_counts: Counter[str]
+        ) -> list[ValidationIssue]:
+    """
+    Return an error for a caption in a region that is not defined once.
+
+    The ``region`` cue setting refers to a region by its identifier, which
+    WebVTT requires to be unique, so a region that is not defined, or that
+    more than one region defines, is reported on the captions in it.
+
+    :param index: the index of the caption in the captions
+    :param caption: the caption
+    :param region_counts: the number of regions with each identifier
+    :returns: a list with the ``region`` error, or an empty list
+    """
+    region = caption.settings.region
+    if region is None or region_counts[region] == 1:
+        return []
+    reason = ('is not defined' if region_counts[region] == 0
+              else 'more than one region defines')
+    return [ValidationIssue(
+        index, 'region', 'error',
+        f'is in the region {region!r}, which {reason}'
+        )]
 
 
 def _overlaps(captions: list[Caption]) -> list[ValidationIssue]:

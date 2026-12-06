@@ -162,9 +162,12 @@ def _is_lazy_polars(value: Any) -> bool:
 
 def _exports_arrow(value: Any) -> bool:
     """Whether ``value`` hands out its data through the Arrow PyCapsule
-    interface (a DuckDB relation, a nanoarrow or arro3 table, ...), and is
-    not one of the libraries ``_as_frame`` reads directly."""
-    if type(value).__module__.partition(".")[0] in ("pandas", "pyarrow", "polars"):
+    interface (a DuckDB relation, a nanoarrow or arro3 table, a pyarrow
+    RecordBatchReader, ...), and is not one of the values ``_as_frame``
+    reads directly (pandas, polars, and pyarrow's in-memory tables and arrays,
+    which all have ``to_pandas``)."""
+    package = type(value).__module__.partition(".")[0]
+    if package in ("pandas", "polars") or (package == "pyarrow" and hasattr(value, "to_pandas")):
         return False
     return hasattr(type(value), "__arrow_c_stream__") or hasattr(type(value), "__arrow_c_array__")
 
@@ -517,20 +520,35 @@ def _without_trailing_terminators(sql: str) -> str:
     return sql[: tokens[end][0]] if end < len(tokens) else sql
 
 
-def _run_sql(sql: str, params: dict[str, Any], inputs: dict[str, Any], out_dir: Path) -> dict[str, Any]:
+def _project_on_path(root: Path) -> None:
+    """Lets the run import the project's lib/ helpers (a connector there too)."""
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    _import_project_from_source(root)
+
+
+def _run_sql(
+    sql: str, params: dict[str, Any], inputs: dict[str, Any], out_dir: Path, sources: dict[str, str] | None = None
+) -> dict[str, Any]:
     """Run a SQL node in DuckDB and write its result straight to Parquet with
     COPY. The rows never become a DataFrame, so every column keeps its DuckDB
     type (DATE, DECIMAL, nullable integers, time zones, lists, structs).
 
     Parameters bind as in ``con.execute``: DuckDB named parameters, used by
     the last statement. The statements before it run first; the last one's
-    rows are the output."""
+    rows are the output. ``sources`` are the databases its header attaches
+    (attach.py), attached first."""
     import duckdb
 
     out_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="exuvia-sql-") as scratch:
         con = duckdb.connect()
         try:
+            from exuvia import attach
+
+            attached = attach.Attached(con, print)
+            for alias, source in (sources or {}).items():
+                attached.attach(alias, source)
             _sql_inputs(con, inputs, Path(scratch))
             sql = _without_trailing_terminators(sql)
             result = con.sql(sql, params=params) if params else con.sql(sql)
@@ -648,7 +666,12 @@ def execute(spec: dict[str, Any]) -> dict[str, Any]:
         if partition_by:  # the newest partition already stored (null when there is none)
             bound["last_partition"] = have[-1] if have else None
         used = {name: bound[name] for name in bound if re.search(rf"\${name}\b", sql)}
-        return _run_sql(sql, used, spec["inputs"], Path(spec["out_dir"]))
+        from exuvia.project import sql_header
+
+        header = sql_header(sql)
+        if header.attach:
+            _project_on_path(root)  # a connector under lib/
+        return _run_sql(sql, used, spec["inputs"], Path(spec["out_dir"]), header.attach)
     inputs = {dep: load_artifact(i.get("path"), i.get("kind"), i.get("paths")) for dep, i in spec["inputs"].items()}
     fn = _load_python_node(root, root / spec["path"], spec["node"])
     value = fn(**_typed_inputs(fn, inputs))
@@ -665,7 +688,7 @@ def _check_partitioned(value: Any, column: str) -> None:
     """A partitioned node returns one table holding its partition column, or None."""
     if value is None:
         return
-    if _parts_of(value) is not None or _as_frame(value) is None:
+    if _parts_of(value) is not None or not _is_table(value):  # not _as_frame: a stream reads once, a query runs each time
         raise TypeError(
             f"A node partitioned by `{column}` returns one table (a DataFrame) whose `{column}` column says "
             f"which partition each row belongs to, or None for no new rows. This one returned {type(value).__name__}."

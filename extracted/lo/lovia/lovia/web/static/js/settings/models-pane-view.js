@@ -24,8 +24,8 @@ import {
   message,
 } from '../ui/form-view.js';
 import { t } from '../core/i18n.js';
-import { cfg, loadConfig, nextFieldId, refreshAgents } from './model-config.js';
-import { profileName } from '../chat/model-pick.js';
+import { cfg, loadConfig, nextFieldId, refreshAgents } from './config.js';
+import { profileName } from '../chat/composer/model-pick.js';
 import {
   PRESETS,
   advancedSummary,
@@ -44,7 +44,7 @@ import {
 import { html } from '../ui/preact-html.js';
 import { store } from '../core/store.js';
 import { toast } from '../ui/toast.js';
-import { confirmDialog } from '../ui/ui.js';
+import { confirmDialog } from '../ui/dialog.js';
 
 /** @typedef {import('./models-pane.js').Draft} Draft */
 /** @typedef {{ name: 'list' } | { name: 'form', id: string | null, key: number }} View */
@@ -84,16 +84,33 @@ const own = (fn) => (/** @type {MouseEvent} */ e) => {
 };
 
 /**
- * @param {{ row: import('./models-pane.js').RowView, index: number, onOpen: () => void,
+ * `off`: the config is read-only — the row opens, its actions don't.
+ * @param {{ row: import('./models-pane.js').RowView, index: number, off: boolean, onOpen: () => void,
  *   onDuplicated: (id: string) => void, focusOn: (to: FocusTo) => void }} props
  */
-function ModelRow({ row, index, onOpen, onDuplicated, focusOn }) {
-  const duplicate = own(async () => {
-    // A server-side copy (the key never reaches the page): the way to keep
-    // a second parameter set — say, thinking off for aux — on one endpoint.
-    const out = await api.duplicateModel(row.id);
-    await loadConfig();
-    onDuplicated(out.id);
+function ModelRow({ row, index, off, onOpen, onDuplicated, focusOn }) {
+  // Duplicate is disabled while its copy is made (as Save and Test are),
+  // which drops a keyboard user's focus: given back if the copy fails.
+  const [copying, setCopying] = useState(false);
+  const refocus = useRef(/** @type {HTMLElement | null} */ (null));
+  useLayoutEffect(() => {
+    if (refocus.current && focusLost()) refocus.current.focus();
+    refocus.current = null;
+  });
+  const duplicate = own(async (button) => {
+    setCopying(true);
+    try {
+      // A server-side copy (the key never reaches the page): the way to keep
+      // a second parameter set — say, thinking off for aux — on one endpoint.
+      const out = await api.duplicateModel(row.id);
+      await loadConfig();
+      onDuplicated(out.id);
+    } catch (err) {
+      refocus.current = button;
+      throw err;
+    } finally {
+      setCopying(false);
+    }
   });
   const remove = own(async (button) => {
     if (!(await confirmDialog(t('cfg.deleteConfirm', { name: row.name })))) {
@@ -135,11 +152,11 @@ function ModelRow({ row, index, onOpen, onDuplicated, focusOn }) {
         <div class="lv-model-row-meta">${row.meta}</div>
       </div>
       <div class="lv-model-row-actions">
-        <${GhostButton} label=${t('cfg.duplicate')} onClick=${duplicate} />
+        <${GhostButton} label=${t('cfg.duplicate')} disabled=${off || copying} onClick=${duplicate} />
         ${!row.isDefault &&
         html`
-          <${GhostButton} label=${t('cfg.makeDefault')} onClick=${makeDefaultHere} />
-          <${GhostButton} label=${t('cfg.delete')} danger=${true} onClick=${remove} />
+          <${GhostButton} label=${t('cfg.makeDefault')} disabled=${off} onClick=${makeDefaultHere} />
+          <${GhostButton} label=${t('cfg.delete')} danger=${true} disabled=${off} onClick=${remove} />
         `}
       </div>
       <span class="lv-model-row-chev">›</span>
@@ -179,6 +196,7 @@ function RoleRow({ config, role, label, hint, empty }) {
       </span>
       <select
         class="lv-dialog-input lv-settings-select lv-cfg-role-select"
+        disabled=${!config.writable}
         value=${picked ?? (config.roles[role] || '')}
         onChange=${onChange}
       >
@@ -195,11 +213,12 @@ function RoleRow({ config, role, label, hint, empty }) {
  *   onDuplicated: (id: string) => void, focusOn: (to: FocusTo) => void }} props
  */
 function ModelList({ config, onOpen, onDuplicated, focusOn }) {
+  const off = !config.writable;
   return html`
     <div>
       <div class="lv-cfg-pane-head">
         <span class="lv-cfg-pane-title">${t('cfg.models')}</span>
-        <button class="lv-btn lv-btn-sm" type="button" onClick=${() => onOpen(null)}>
+        <button class="lv-btn lv-btn-sm" type="button" disabled=${off} onClick=${() => onOpen(null)}>
           ${`＋ ${t('cfg.addModel')}`}
         </button>
       </div>
@@ -211,6 +230,7 @@ function ModelList({ config, onOpen, onDuplicated, focusOn }) {
               key=${p.id}
               row=${rowView(config, p)}
               index=${i}
+              off=${off}
               onOpen=${() => onOpen(p.id)}
               onDuplicated=${onDuplicated}
               focusOn=${focusOn}

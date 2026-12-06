@@ -1,0 +1,1 @@
+import{n as e}from"./createLucideIcon-b6phBjXf.js";import{rr as t,ur as n}from"./index-D7_dhcD6.js";var r=e();function i(){return(0,r.jsx)(`div`,{className:`flex flex-1 items-center justify-center p-6`,children:(0,r.jsx)(t,{icon:(0,r.jsx)(n,{}),title:`Pick a session`,children:`Its terminal or conversation opens here, next to the list.`})})}export{i as component};

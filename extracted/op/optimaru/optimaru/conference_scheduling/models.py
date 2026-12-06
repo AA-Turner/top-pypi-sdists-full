@@ -53,6 +53,12 @@ class TimeslotModel(StrictModel):
     talk_types: list[int]
     tags: list[str] = Field(default_factory=list)
 
+    @model_validator(mode="after")
+    def _ends_after_starting(self):
+        if self.end_minute < self.start_minute:
+            raise ValueError(f"timeslot {self.id!r}: end_minute {self.end_minute} is before start_minute")
+        return self
+
 
 class RoomModel(StrictModel):
     """A room. unavailable_timeslots are timeslot indices."""
@@ -265,8 +271,6 @@ class SolveConfig(SolveConfigBase):
     acceptance: _ConferenceAcceptance = Field(default_factory=_ConferenceAcceptance)
     strategies: _ConferenceStrategies = Field(default_factory=_ConferenceStrategies)
     selection: _ConferenceSelection = Field(default_factory=_ConferenceSelection)
-
-    _first_feasible: tuple = (0, float("-inf"))
 
     def to_core(self) -> "_core.SolverConfig":
         return self._apply_to(_core.SolverConfig())

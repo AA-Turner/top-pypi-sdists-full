@@ -23,7 +23,7 @@ from epicscorelibs.config import get_config_var
 # our choice of version suffix is constrained by PEP 440
 # so we always append .99.ABI.SRC to most recent upstream version
 # the following line is matched from cibuild.py
-package_version = '7.0.10.99.0.2'
+package_version = '7.0.11.99.0.0'
 
 assert package_version.split('.')[-3]=='99', package_version
 
@@ -459,7 +459,7 @@ def build_module(name, srcdir, defs=[], deps=[], srcs=[], soversion=None):
     MOD = DSO(
         name='epicscorelibs.lib.'+name,
         sources = srcs+src,
-        include_dirs = [os.path.join('epicscorelibs', 'include')] + inc + ['.'],
+        include_dirs = [os.path.join('epicscorelibs', 'include')] + inc + [srcdir, '.'],
         define_macros = cxxdefs+defs,
         dsos = ['epicscorelibs.lib.'+D for D in deps],
         libraries = get_config_var('LDADD'),

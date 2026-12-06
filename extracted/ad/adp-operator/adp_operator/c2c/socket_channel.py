@@ -16,6 +16,7 @@ from adp_operator.c2c.protocol import connection_closed, send_json
 
 CHANNEL_RECONNECT_DELAY = 0.2
 CHANNEL_SESSION_RETENTION = 60 * 60
+CHANNEL_REQUEST_TIMEOUT = 30.0
 
 
 def _is_unix_socket_available() -> bool:
@@ -383,7 +384,16 @@ class ChannelManager:
                     "config": environment,
                 })
             except Exception as error:
-                send_json(connection, {"status": "error", "error": str(error)})
+                try:
+                    send_json(
+                        connection,
+                        {"status": "error", "error": str(error)},
+                    )
+                except OSError:
+                    logging.debug(
+                        "[通道] 调用方已断开，无法返回控制响应",
+                        exc_info=True,
+                    )
             finally:
                 connection.close()
 
@@ -612,11 +622,21 @@ class ChannelManager:
             pass
 
 
-def request_local_channel(identifier: str) -> str:
+def request_local_channel(
+    identifier: str,
+    timeout: float | None = None,
+) -> str:
     control_path = os.environ.get("C2C_CHANNEL_CONTROL_SOCKET")
     if not control_path:
         raise ConnectionError("当前进程未接入 C2C 通道管理器")
-    connection = connect_local_endpoint(control_path, timeout=5)
+    if timeout is None:
+        timeout = float(os.getenv(
+            "C2C_CHANNEL_REQUEST_TIMEOUT",
+            str(CHANNEL_REQUEST_TIMEOUT),
+        ))
+    if timeout <= 0:
+        raise ValueError("通道申请超时必须大于 0")
+    connection = connect_local_endpoint(control_path, timeout=timeout)
     try:
         send_json(connection, {"identifier": identifier})
         response = read_json_response_line(connection)
@@ -630,7 +650,7 @@ def request_local_channel(identifier: str) -> str:
         os.environ[socket_env] = path
     environment = response.get("config", {})
     if not isinstance(environment, dict):
-        raise ConnectionError(f"通道 {channel} 返回了无效配置")
+        raise ConnectionError(f"节点 {identifier} 返回了无效通道配置")
     os.environ.update({key: str(value) for key, value in environment.items()})
     return path
 

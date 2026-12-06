@@ -59,7 +59,8 @@ class PurchaseExtraResponse202:
             ExtraPurchaseFailureClassType3Type1 | None): Why the purchase ended, as a class a client translates (`null` when
             it carries no reason). `failure_reason` is engine prose in English, sometimes a staff note, and is kept for
             support only: show this instead. `other` asserts no cause. `our_side`: it could not be set up on our side; never
-            a vendor's name.
+            a vendor's name. `cancelled_by_customer`: the customer stopped it themselves (an AI Move they cancelled);
+            `cancelled`: it was cancelled some other way.
         payment_class (None | PaymentDeclineClass): For `failure_class: payment_declined`, the refused payment's class
             when the gateway said why, so the screen can use the same sentence as checkout. `null` otherwise.
         created_at (datetime.datetime):

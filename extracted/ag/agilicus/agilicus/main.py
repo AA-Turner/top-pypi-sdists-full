@@ -8323,6 +8323,12 @@ def list_audit_destinations(ctx, name=None, **kwargs):
     required=True,
     type=click.Choice(audit_destinations.DESTINATION_TYPES),
 )
+@click.option(
+    "--delivery",
+    default=None,
+    type=click.Choice(audit_destinations.DELIVERIES),
+    help="Who delivers the destination: cloud, connector or both.",
+)
 @click.option("--comment", default="")
 @click.option("--location", required=True)
 @click.option("--enabled", default=True, type=bool)
@@ -8367,6 +8373,21 @@ def list_audit_destinations(ctx, name=None, **kwargs):
     type=click.File("r"),
     help="Path to a Google service-account key JSON file",
 )
+@click.option(
+    "--splunk-sourcetype",
+    default=None,
+    type=str,
+    help="Required for splunk destinations; the HEC token is passed with --password",
+)
+@click.option("--splunk-index", default=None, type=str)
+@click.option("--splunk-source", default=None, type=str)
+@click.option("--splunk-host", default=None, type=str)
+@click.option("--splunk-use-ack", default=None, type=bool)
+@click.option(
+    "--splunk-event-format",
+    default=None,
+    type=click.Choice(audit_destinations.SPLUNK_EVENT_FORMATS),
+)
 @click.pass_context
 def add_audit_destination(
     ctx, routing_extra_location=None, service_account_json_file=None, **kwargs
@@ -8387,6 +8408,12 @@ def add_audit_destination(
     "--destination-type",
     default=None,
     type=click.Choice(audit_destinations.DESTINATION_TYPES),
+)
+@click.option(
+    "--delivery",
+    default=None,
+    type=click.Choice(audit_destinations.DELIVERIES),
+    help="Who delivers the destination: cloud, connector or both.",
 )
 @click.option("--comment", default=None)
 @click.option("--location", default=None)
@@ -8431,6 +8458,21 @@ def add_audit_destination(
     default=None,
     type=click.File("r"),
     help="Path to a Google service-account key JSON file",
+)
+@click.option(
+    "--splunk-sourcetype",
+    default=None,
+    type=str,
+    help="Splunk sourcetype; the HEC token is passed with --password",
+)
+@click.option("--splunk-index", default=None, type=str)
+@click.option("--splunk-source", default=None, type=str)
+@click.option("--splunk-host", default=None, type=str)
+@click.option("--splunk-use-ack", default=None, type=bool)
+@click.option(
+    "--splunk-event-format",
+    default=None,
+    type=click.Choice(audit_destinations.SPLUNK_EVENT_FORMATS),
 )
 @click.pass_context
 def update_audit_destination(

@@ -4561,6 +4561,20 @@ def _transaction_to_dict(
                 out["project_attribution"] = _pa
         _disc_links = link_discounts(txn.items)
         _nets = net_amounts(txn.items)
+        # Net / VAT / gross per printed row (derived, never stored). Present
+        # only for rows whose rate AND the document's convention (rows
+        # VAT-inclusive vs pre-tax) are proven from its own numbers — the same
+        # helpers the annotation engine uses to remove a row's VAT. An
+        # unprovable row has no entry, and the UI shows a dash, not a guess.
+        from decimal import Decimal as _Decimal
+
+        from agntspace.finance.ingest import _currency_tolerance
+        from agntspace.finance.vat import split_line_vat
+
+        _vat_split = split_line_vat(
+            txn,
+            tolerance=_Decimal(str(_currency_tolerance(getattr(txn, "currency", "") or ""))),
+        )
         out["items"] = [
             {
                 "item_id": item.item_id,
@@ -4582,6 +4596,12 @@ def _transaction_to_dict(
                 # Discount linking (derived) — empty target = not a linked discount.
                 "discount_target_id": _disc_links.get(item.item_id, ""),
                 "net_amount": _nets.get(item.item_id, item.amount),
+                # `net_amount` above is "after linked discounts"; this is the
+                # VAT split of the row as printed. Absent = not provable.
+                **(
+                    {"vat_split": _vat_split[item.item_id]}
+                    if item.item_id in _vat_split else {}
+                ),
                 # Which of the four things this cell means (2026-08-06). A
                 # blank category_slug carried three meanings — not yet
                 # classified, deliberately skipped, and could-not-be-placed —

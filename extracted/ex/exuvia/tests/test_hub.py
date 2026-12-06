@@ -407,6 +407,51 @@ def test_hub_serves_the_workbench_per_project(tmp_path, monkeypatch):
         assert hub.get("/p/wf/api/no-such-route").status_code == 404
 
 
+def test_the_ui_assets_are_cached_for_good_and_gzipped(tmp_path, monkeypatch):
+    """The built UI's /assets are named by their content's hash: a browser
+    keeps them for a year, and text goes out gzipped (the main script is
+    3 MB). The page that names them is asked for again every time, so a
+    deploy shows; so is the views runtime, gzipped too."""
+    fake_ui(tmp_path, monkeypatch)
+    big = "export const x = 1;\n" * 5000
+    (tmp_path / "static" / "assets" / "index-abc.js").write_text(big, encoding="utf-8")
+    (tmp_path / "static" / "assets" / "font-abc.woff2").write_bytes(b"\x00" * 2000)
+    (tmp_path / "static" / "view-runtime").mkdir()
+    (tmp_path / "static" / "view-runtime" / "runtime.js").write_text(big, encoding="utf-8")
+    year = "public, max-age=31536000, immutable"
+    for is_hub in (False, True):
+        app = create_hub_app(tmp_path / "hub", template(tmp_path)) if is_hub else create_app(template(tmp_path / "serve") / "dated")
+        with TestClient(app) as client:
+            got = client.get("/assets/index-abc.js", headers={"accept-encoding": "gzip"})
+            assert got.status_code == 200 and got.text == big  # httpx decodes it
+            assert got.headers["content-encoding"] == "gzip" and got.headers["cache-control"] == year
+            assert got.headers["vary"] == "Accept-Encoding" and int(got.headers["content-length"]) < len(big) / 10
+            assert got.headers["content-type"].startswith("text/javascript")
+            raw = client.get("/assets/index-abc.js", headers={"accept-encoding": "identity"})
+            assert "content-encoding" not in raw.headers and raw.content == big.encode()
+            assert raw.headers["cache-control"] == year and raw.headers["etag"] == got.headers["etag"]
+            again = client.get("/assets/index-abc.js", headers={"if-none-match": got.headers["etag"]})
+            assert again.status_code == 304 and again.headers["cache-control"] == year
+            font = client.get("/assets/font-abc.woff2", headers={"accept-encoding": "gzip"})
+            assert "content-encoding" not in font.headers and font.headers["cache-control"] == year
+            part = client.get("/assets/index-abc.js", headers={"accept-encoding": "gzip", "range": "bytes=0-9"})
+            assert part.status_code == 206 and part.content == big.encode()[:10]
+            assert client.get("/assets/nope.js").status_code == 404
+            if is_hub:
+                assert client.post("/api/projects", json={"id": "a", "template": "dated"}).status_code == 200
+                assert client.get("/").headers["cache-control"] == "no-cache"  # the home page
+                assert client.get("/admin").headers["cache-control"] == "no-cache"
+                root = "/p/a/"
+            else:
+                root = "/"
+            page = client.get(root)
+            assert page.headers["cache-control"] == "no-cache" and "workbench" in page.text
+            assert client.get(root + "views").headers["cache-control"] == "no-cache"
+            runtime = client.get(root + "api/view-runtime/runtime.js", headers={"accept-encoding": "gzip"})
+            assert runtime.headers["content-encoding"] == "gzip" and runtime.headers["cache-control"] == "no-cache"
+            assert runtime.text == big
+
+
 def test_hub_workbench_with_a_token(tmp_path, monkeypatch):
     fake_ui(tmp_path, monkeypatch)
     monkeypatch.setenv("EXUVIA_API_TOKEN", "s3cret")
@@ -514,6 +559,12 @@ def test_the_admin_page_and_its_settings(tmp_path, monkeypatch):
     monkeypatch.setenv("EXUVIA_EXECUTOR_URL", "https://runner:secret-pw-2@exec.example:8443/x?token=secret-tok-3")
     monkeypatch.setenv("HTTPS_PROXY", "http://proxyuser:secret-pw-4@proxy.example:3128")
     monkeypatch.setenv("EXUVIA_MAX_PARALLEL", "8")
+    # The relay from a mounted file, its login beside it.
+    monkeypatch.delenv("EXUVIA_SMTP_URL", raising=False)
+    (tmp_path / "smtp-url").write_text("smtp+starttls://smtp.example:587\n", encoding="utf-8")
+    monkeypatch.setenv("EXUVIA_SMTP_URL_FILE", str(tmp_path / "smtp-url"))
+    monkeypatch.setenv("EXUVIA_SMTP_USERNAME", "secret-user-5")
+    monkeypatch.setenv("EXUVIA_SMTP_PASSWORD", "secret-pw-6")
     alice = {"X-Forwarded-User": "alice", "X-Forwarded-Email": "alice@example.com"}
     bob = {"X-Forwarded-User": "bob", "X-Forwarded-Email": "bob@example.com"}
     with TestClient(create_hub_app(tmp_path / "hub", template(tmp_path))) as hub:
@@ -531,6 +582,8 @@ def test_the_admin_page_and_its_settings(tmp_path, monkeypatch):
         assert rows["EXUVIA_MAX_PARALLEL"] == {"label": "Node runs at once", "env": "EXUVIA_MAX_PARALLEL", "value": "8", "set": True}
         assert rows["EXUVIA_RUN_TIMEOUT"]["set"] is False and rows["EXUVIA_ADMINS"]["value"] == "alice"
         assert rows["EXUVIA_AUTH"]["value"] == "a sign-in proxy names each person"
+        assert rows["EXUVIA_SMTP_URL"]["value"] == "smtp+starttls://smtp.example:587" and rows["EXUVIA_SMTP_URL"]["set"]
+        assert rows["EXUVIA_SMTP_USERNAME"]["value"] == "EXUVIA_SMTP_USERNAME and EXUVIA_SMTP_PASSWORD"
 
     assert shown_url("postgresql://u:pw@db.example:5432/exuvia?sslmode=require") == "postgresql://db.example:5432/exuvia"
     assert shown_url("nope") == "(not a URL)"

@@ -1,5 +1,6 @@
 //! Public records of project snapshot.
 
+use crate::compiled_project::constants::FAILED_STATUS;
 use crate::compiled_project::constants::HARD_SKIP_MODE;
 use crate::compiled_project::constants::NO_CHANGE_REASON;
 use crate::compiled_project::constants::PROGRESS_INTERVAL;
@@ -9,6 +10,7 @@ use crate::compiled_project::constants::UNCHANGED_REASON;
 use crate::native_host::main::write_stderr_line::write_stderr_line;
 use crate::native_host::models::DeferredCost;
 use crate::project_snapshot::_helpers::snapshot::exception_types::ControlServerLost;
+use crate::project_snapshot::_helpers::snapshot::recorded_failures::recorded_failure;
 use crate::project_snapshot::_helpers::snapshot::snapshot_execution::is_function;
 use crate::project_snapshot::_helpers::snapshot::snapshot_execution::planned_key;
 use crate::project_snapshot::_helpers::snapshot::snapshot_execution::poisoned;
@@ -35,6 +37,7 @@ use pyo3::types::PyDict;
 use pyo3::types::PyDictMethods;
 use pyo3::types::PyStringMethods;
 use sqlbuild_core::models::ResourceKind;
+use sqlbuild_core::redaction::main::bounded_warnings::bounded_warnings;
 use sqlbuild_core::redaction::main::redact_error_text::redact_error_text;
 use sqlbuild_host::models::LifeCycleEvent;
 use sqlbuild_host::models::SqlTestOutcome;
@@ -45,6 +48,7 @@ use sqlbuild_orchestration::run_output::main::finish_output_upload::finish_outpu
 use sqlbuild_orchestration::run_output::main::start_output_upload::start_output_upload;
 use sqlbuild_orchestration::run_output::models::NodeLogSender;
 use sqlbuild_orchestration::run_output::types::NodeLogReport;
+use sqlbuild_orchestration::runs::main::execution::run_verdict::run_verdict;
 use sqlbuild_orchestration::runs::models::NodeAction;
 use sqlbuild_orchestration::runs::models::NodeLogLevel;
 use sqlbuild_orchestration::runs::models::NodeOutcome;
@@ -169,6 +173,10 @@ pub(crate) struct Completion {
     pub(crate) phase: Option<String>,
     /// The node skipped itself with a hard skip, so the nodes it blocks name it as their cause.
     pub(crate) skipped_itself: bool,
+    /// The node whose outcome held this one back, as the build's verdict named it, such as `model:orders`.
+    pub(crate) skipped_because_of: Option<String>,
+    /// What the node warned of while it ran, such as a capped cursor window.
+    pub(crate) warnings: Vec<String>,
 }
 
 impl Completion {
@@ -182,7 +190,22 @@ impl Completion {
             error_message: None,
             phase: None,
             skipped_itself: false,
+            skipped_because_of: None,
+            warnings: Vec::new(),
         }
+    }
+
+    /// A failed node's reason: its key, phase and error code; its message needs `view.evidence`, so the run's reason never quotes it.
+    fn failure(&self, key: &str) -> String {
+        let place = self
+            .phase
+            .as_deref()
+            .map_or_else(String::new, |phase| format!(" in {phase}"));
+        let code = self
+            .error_code
+            .as_deref()
+            .map_or_else(String::new, |code| format!(" ({code})"));
+        format!("{key} failed{place}{code}")
     }
 
     /// A node that is up to date succeeds without building, saying why.
@@ -199,7 +222,8 @@ impl Completion {
 pub struct WorkerBuild {
     pub worker: Py<NativeOrchestrationWorker>,
     execution: RunExecution,
-    completed: Mutex<BTreeMap<String, NodeOutcome>>,
+    /// Each finished node's outcome and the node it was skipped because of, as the run reported them.
+    completed: Mutex<BTreeMap<String, (NodeOutcome, Option<String>)>>,
     checks: Mutex<BTreeMap<String, Option<NodeOutcome>>>,
     /// The snapshot's audits and SQL tests, each with the node keys it checks.
     attached: BTreeMap<String, Vec<String>>,
@@ -229,6 +253,8 @@ pub struct WorkerBuild {
     progress: Mutex<BTreeMap<String, RowProgress>>,
     /// The write claims this build has given up.
     released: Mutex<BTreeSet<String>>,
+    /// The first node that failed in this run, with its phase and message, which names a failed run's reason.
+    first_failure: Mutex<Option<String>>,
     /// The `ctx.log` lines running nodes log, sent in the background as they arrive.
     logs: NodeLogSender,
 }
@@ -259,6 +285,7 @@ impl WorkerBuild {
             deferred_cost: DeferredCost::default(),
             progress: Mutex::default(),
             released: Mutex::default(),
+            first_failure: Mutex::default(),
         });
         worker.get().with_owner(worker.py(), |owner| {
             start_output_upload(&owner.client, (owner.grace, owner.session.control_lost()))
@@ -352,7 +379,10 @@ impl WorkerBuild {
 
     /// Record why the run is refused; the terminal report carries it as the run's status reason.
     pub fn refuse(&self, reason: &str) -> PyResult<()> {
-        *self.refusal.lock().map_err(|_| poisoned())? = Some(reason.to_owned());
+        self.refusal
+            .lock()
+            .map_err(|_| poisoned())?
+            .get_or_insert_with(|| reason.to_owned());
         Ok(())
     }
 
@@ -548,10 +578,13 @@ impl WorkerBuild {
         }
         let upstream = match completion.outcome {
             NodeOutcome::Skipped | NodeOutcome::NotRun => {
-                match self.execution.skipped_nodes.get(key) {
-                    Some(cause) => Some(cause.clone()),
-                    None if !self.checks_only() => self.failed_upstream(key)?,
-                    None => None,
+                match (
+                    self.execution.skipped_nodes.get(key),
+                    &completion.skipped_because_of,
+                ) {
+                    (Some(cause), _) | (None, Some(cause)) => Some(cause.clone()),
+                    (None, None) if !self.checks_only() => self.failed_upstream(key)?,
+                    (None, None) => None,
                 }
             }
             _ => None,
@@ -561,6 +594,12 @@ impl WorkerBuild {
             (outcome, _) => outcome,
         };
         let skipped_because_of = upstream.filter(|_| outcome == NodeOutcome::Skipped);
+        if outcome == NodeOutcome::Failed {
+            self.first_failure
+                .lock()
+                .map_err(|_| poisoned())?
+                .get_or_insert_with(|| completion.failure(key));
+        }
         self.worker.bind(py).get().change(
             py,
             &format!("node-finished/{key}"),
@@ -575,14 +614,15 @@ impl WorkerBuild {
                 error_message: completion.error_message.as_deref().map(redact_error_text),
                 phase: completion.phase.filter(|_| outcome == NodeOutcome::Failed),
                 action: None,
+                warnings: bounded_warnings(&completion.warnings),
             },
         )?;
         let cause = match outcome {
             NodeOutcome::Failed => Some(key.to_owned()),
             NodeOutcome::Skipped if completion.skipped_itself => {
-                skipped_because_of.or_else(|| Some(key.to_owned()))
+                skipped_because_of.clone().or_else(|| Some(key.to_owned()))
             }
-            _ => skipped_because_of,
+            _ => skipped_because_of.clone(),
         };
         if let Some(cause) = cause {
             self.causes
@@ -593,7 +633,7 @@ impl WorkerBuild {
         self.completed
             .lock()
             .map_err(|_| poisoned())?
-            .insert(key.into(), outcome);
+            .insert(key.into(), (outcome, skipped_because_of));
         Ok(())
     }
 
@@ -607,6 +647,7 @@ impl WorkerBuild {
         let kind = field(resource_kind, "value")?.extract::<String>()?;
         let kind = match kind.as_str() {
             "table" | "view" | "snapshot" | "custom" => "model",
+            "loader" => "source",
             kind => kind,
         };
         self.start_key(py, &format!("{kind}:{name}"))
@@ -628,7 +669,7 @@ impl WorkerBuild {
         self.finish_key(py, &format!("asset:{name}"), NodeOutcome::Cancelled)
     }
 
-    /// `start_key` without the cancellation check.
+    /// `start_key` without the cancellation check; a node outside the frozen selection, such as a managed source a build loads for the models it selects, is not one of the run's nodes.
     fn record_start(&self, py: Python<'_>, key: &str) -> PyResult<()> {
         if self.execution.claim.request.selection.contains(key)
             && !self
@@ -665,7 +706,7 @@ impl WorkerBuild {
             .completed
             .lock()
             .map_err(|_| poisoned())?
-            .insert(key.into(), outcome)
+            .insert(key.into(), (outcome, None))
             .is_some()
         {
             return Ok(());
@@ -684,6 +725,7 @@ impl WorkerBuild {
                 error_message: error_message.map(redact_error_text),
                 phase: None,
                 action: Some(action),
+                warnings: Vec::new(),
             },
         )
     }
@@ -815,28 +857,25 @@ impl WorkerBuild {
         let cancelled = !passed && self.worker.bind(py).get().refresh_cancellation(py)?;
         let name: String = field(result, "test_name")?.extract()?;
         let key = format!("{SQL_TEST_KEY_PREFIX}{name}");
-        let error: Option<String> = match result.getattr_opt("error_code")? {
-            Some(value) => value.extract()?,
-            None => None,
-        };
-        let message: Option<String> = match result.getattr_opt("error_message")? {
-            Some(value) => value.extract()?,
-            None => None,
+        let (error, _, message) = if passed {
+            (None, None, None)
+        } else {
+            recorded_failure(result, &key)?
         };
         let node = match (passed, cancelled) {
             (true, _) => NodeOutcome::Success,
             (false, true) => NodeOutcome::Cancelled,
             (false, false) => NodeOutcome::Failed,
         };
-        let failure = |outcome| Completion {
+        let completion_of = |outcome| Completion {
             error_code: error.clone(),
             error_message: message.clone(),
             ..Completion::of(outcome)
         };
-        self.complete(py, &key, failure(node))?;
+        self.complete(py, &key, completion_of(node))?;
         if !passed && !cancelled {
             for model in self.blocked.get(&key).into_iter().flatten() {
-                self.complete(py, model, failure(NodeOutcome::Failed))?;
+                self.complete(py, model, completion_of(NodeOutcome::Failed))?;
             }
         }
         self.release_tested(py, &key)
@@ -944,7 +983,7 @@ impl WorkerBuild {
         }
     }
 
-    /// Existing native progress callbacks publish selected-node evidence without Python relays.
+    /// Existing native progress callbacks publish selected-node evidence without Python relays; a held-back node names the verdict's root only when the run's facts can hold it, and a failed node outside the selection is kept as the cause the nodes it held back name.
     pub fn completed(&self, result: &Bound<'_, PyAny>, key: &str) -> PyResult<()> {
         if key.starts_with(SQL_TEST_KEY_PREFIX) {
             return self.finished_test(result);
@@ -961,7 +1000,7 @@ impl WorkerBuild {
                         NodeOutcome::Success
                     }
                 }
-                "failed" => {
+                FAILED_STATUS => {
                     if self
                         .worker
                         .bind(result.py())
@@ -992,27 +1031,39 @@ impl WorkerBuild {
                 Some(value) if !value.is_none() => Some(value.str()?.extract()?),
                 _ => None,
             };
-            let error = match result.getattr_opt("error_code")? {
+            let verdict_root: Option<String> = match result.getattr_opt("skipped_because_of")? {
                 Some(value) => value.extract()?,
                 None => None,
             };
-            let phase: Option<String> = match result.getattr_opt("failed_phase")? {
-                Some(value) if !value.is_none() => Some(match value.getattr_opt("value")? {
-                    Some(inner) => inner.extract()?,
-                    None => value.str()?.extract()?,
-                }),
+            let skipped_because_of: Option<String> = match verdict_root {
+                Some(root)
+                    if self.execution.claim.request.selection.contains(&root)
+                        || self
+                            .causes
+                            .lock()
+                            .map_err(|_| poisoned())?
+                            .contains_key(&root) =>
+                {
+                    Some(root)
+                }
                 _ => None,
             };
-            let detail: Option<String> = match result.getattr_opt("error_detail")? {
-                Some(value) => value.extract()?,
-                None => None,
+            let warnings: Vec<String> = match result.getattr_opt("warning_messages")? {
+                Some(value) if !value.is_none() => value.extract()?,
+                _ => Vec::new(),
             };
-            let message: Option<String> = match detail {
-                Some(detail) => Some(detail),
-                None => match result.getattr_opt("error_message")? {
+            let (error, phase, message) = if status == FAILED_STATUS {
+                recorded_failure(result, key)?
+            } else {
+                let error: Option<String> = match result.getattr_opt("error_code")? {
                     Some(value) => value.extract()?,
                     None => None,
-                },
+                };
+                let message: Option<String> = match result.getattr_opt("error_message")? {
+                    Some(value) => value.extract()?,
+                    None => None,
+                };
+                (error, None, message)
             };
             let events: Vec<LifeCycleEvent> = match result.getattr_opt("lifecycle_events")? {
                 Some(value) => Vec::<LifeCycleEvent>::read(&value)?,
@@ -1039,10 +1090,19 @@ impl WorkerBuild {
                     error_message: message,
                     phase,
                     skipped_itself: outcome == NodeOutcome::Skipped
-                        && skip_mode.as_deref() == Some(HARD_SKIP_MODE),
+                        && skip_mode.as_deref() == Some(HARD_SKIP_MODE)
+                        && skipped_because_of.is_none(),
+                    skipped_because_of: skipped_because_of
+                        .filter(|_| outcome == NodeOutcome::Skipped),
+                    warnings,
                     ..Completion::of(outcome)
                 },
             )?;
+        } else if field(result, "status")?.str()?.extract::<String>()? == FAILED_STATUS {
+            self.causes
+                .lock()
+                .map_err(|_| poisoned())?
+                .insert(key.into(), key.into());
         }
         Ok(())
     }
@@ -1150,29 +1210,24 @@ impl WorkerBuild {
             };
             self.complete(py, key, Completion::of(outcome))?;
         }
-        let outcome = {
-            let completed = self.completed.lock().map_err(|_| poisoned())?;
-            let outcomes: Vec<NodeOutcome> = completed.values().copied().collect();
-            let bad = outcomes.iter().any(|value| {
-                matches!(
-                    value,
-                    NodeOutcome::Failed
-                        | NodeOutcome::Skipped
-                        | NodeOutcome::Cancelled
-                        | NodeOutcome::NotRun
-                )
-            });
-            if cancelled {
-                RunOutcome::Cancelled
-            } else if bad || exit_code != 0 {
-                RunOutcome::Failed
-            } else if outcomes.contains(&NodeOutcome::Warn) {
-                RunOutcome::Warn
-            } else {
-                RunOutcome::Success
-            }
+        let (verdict, _) = run_verdict(&*self.completed.lock().map_err(|_| poisoned())?);
+        let outcome = if cancelled {
+            RunOutcome::Cancelled
+        } else if exit_code != 0 {
+            RunOutcome::Failed
+        } else {
+            verdict
         };
         Ok(outcome)
+    }
+
+    /// Why a run failed, never empty: its first failed node with its message, else what the node facts name, else the command's exit code.
+    fn failure_reason(&self, exit_code: i32) -> PyResult<String> {
+        if let Some(failure) = self.first_failure.lock().map_err(|_| poisoned())?.clone() {
+            return Ok(failure);
+        }
+        let (_, reason) = run_verdict(&*self.completed.lock().map_err(|_| poisoned())?);
+        Ok(reason.unwrap_or_else(|| format!("the command exited with code {exit_code}")))
     }
 
     /// Terminal publication follows executor teardown and the invocation's bounded Recall drain. `None` once the worker has lost its control server, after saying why on stderr: that is the run's failure.
@@ -1227,10 +1282,11 @@ impl WorkerBuild {
             .then(|| self.worker.bind(py).get().lost_control(py))
             .transpose()?
             .flatten();
-        let reason: String = refusal.or(lost).unwrap_or_else(|| match outcome {
-            RunOutcome::Failed => String::new(),
-            _ => "worker executor completed and closed its connections".into(),
-        });
+        let reason: String = match (refusal.or(lost), outcome) {
+            (Some(reason), _) => reason,
+            (None, RunOutcome::Failed) => self.failure_reason(exit_code)?,
+            (None, _) => "worker executor completed and closed its connections".into(),
+        };
         py.detach(|| self.logs.close());
         let summary = py.detach(|| finish_output_upload(UPLOAD_CLOSE_BUDGET));
         if let Some((message, change)) = summary.as_ref().and_then(upload_loss) {
@@ -1430,7 +1486,7 @@ impl NativeOrchestrationWorker {
                     event_id: Uuid::new_v5(&claim.claim_id, key.as_bytes()),
                     run_id: claim.request.run_id,
                     claim_id: Some(claim.claim_id),
-                    change,
+                    change: owner.session.execution.reportable(change),
                 },
             )
         };

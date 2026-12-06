@@ -23,12 +23,13 @@ use crate::names::FileIndex;
 use crate::pack::Pack;
 use crate::pack_names::OWN_PACK;
 use crate::package_check::Calls;
-use crate::report::{Issue, Position};
+use crate::report::{Issue, Position, RelatedLocation};
 use crate::rule::Rule;
 use crate::rule_id::RuleId;
 use crate::settings::Settings;
 use crate::severity::Severity;
 use crate::source::{File, files_under, is_python, language_of, read_source};
+use crate::suppression::FileSuppressions;
 use crate::syntax::{Node, Root, parse_as, parses_python_cells};
 use crate::venv::Distributions;
 
@@ -78,20 +79,32 @@ fn syntax_errors(root: &Root) -> usize {
         .count()
 }
 
-/// The files under `paths` that `catalog` has rules for, each once: the Python files, and the
-/// files of each other language that a rule names. A path that is a file is always taken.
+/// The files under `paths` that `catalog` and `settings` select, each once: Python files,
+/// languages declared by local project rules or `[tool.xpd] languages`, and JS/TS/Go/Rust files
+/// automatically when no Python files exist under `paths`. A path that is a file is always taken.
 /// Folders respect `.gitignore`.
 pub(crate) fn collect_files(
     root: &Path,
     paths: &[PathBuf],
     catalog: &Catalog,
+    settings: &Settings,
 ) -> Result<Vec<PathBuf>> {
-    let languages: HashSet<SupportLang> = (catalog.packs.iter())
+    let mut languages: HashSet<SupportLang> = (catalog.packs.iter())
+        .filter(|pack| pack.is_local())
         .flat_map(|pack| catalog.active_rules(pack).map(|rule| rule.config.language))
         .filter(|language| *language != SupportLang::Python)
         .collect();
-    files_under(root, paths, |path| {
+    languages.extend(settings.languages.iter().copied());
+    let primary = files_under(root, paths, |path| {
         is_python(path) || SupportLang::from_path(path).is_some_and(|l| languages.contains(&l))
+    })?;
+    if !primary.is_empty() || !settings.languages.is_empty() {
+        return Ok(primary);
+    }
+    files_under(root, paths, |path| {
+        SupportLang::from_path(path).is_some_and(|lang| {
+            crate::javascript::is_js_ts(lang) || crate::native_code::is_go_rust(lang)
+        })
     })
 }
 
@@ -313,6 +326,10 @@ pub(crate) struct ScanCache<'c> {
 }
 
 impl<'c> ScanCache<'c> {
+    pub(crate) fn catalog(&self) -> &'c Catalog {
+        self.catalog
+    }
+
     pub(crate) fn new(catalog: &'c Catalog) -> Self {
         Self::with_package_checks(catalog, PackageCheckScope::All)
     }
@@ -378,8 +395,9 @@ impl<'c> ScanCache<'c> {
         for &idx in &key.packs {
             let pack = self.catalog.packs[idx].as_ref();
             let path = pack.glob_path(file);
-            let runs_here =
-                |rule: &&Rule| rule.config.language == key.language && rule.runs_on(&path);
+            let runs_here = |rule: &&Rule| {
+                !rule.rust_analyzer && rule.config.language == key.language && rule.runs_on(&path)
+            };
             selected.extend(
                 self.catalog
                     .active_rules(pack)
@@ -628,6 +646,7 @@ impl Found {
                 fix: None,
                 fix_plan: None,
                 help: None,
+                related: Vec::new(),
             },
             range: 0..text.lines().next().map_or(0, str::len),
             fix: None,
@@ -653,6 +672,17 @@ pub(crate) struct Fix {
 }
 
 impl Fix {
+    /// Builds a direct replacement fix with no added imports.
+    pub(crate) fn simple(level: Applicability, replacements: Vec<Replacement>) -> Self {
+        Self {
+            level,
+            replacements,
+            import_offset: 0,
+            imports: BTreeMap::new(),
+            validated_layer: None,
+        }
+    }
+
     /// Every nonoverlapping edit that applies this fix to `src`, in source order.
     pub(crate) fn edits(&self, src: &str) -> Vec<Replacement> {
         let mut out = Vec::with_capacity(2);
@@ -767,14 +797,14 @@ impl ScanCache<'_> {
     ) -> Option<(Fixed, Linted)> {
         let language = language_of(file.path);
         let mut count = 0;
-        let settings = Settings::default();
+        let default_settings = Settings::default();
+        let active_settings = report.unwrap_or(&default_settings);
         for _ in 0..MAX_FIX_PASSES {
-            if !self
-                .catalog
-                .packs
-                .iter()
-                .any(|pack| pack.may_apply(&source, language))
-            {
+            if !self.catalog.packs.iter().any(|pack| {
+                pack.may_apply(&source, language)
+                    || (language == SupportLang::Python
+                        && self.catalog.is_explicit_workflow_pack(pack))
+            }) {
                 return Some((Fixed::Converged { source, count }, Linted::default()));
             }
             let root = parse_as(&source, language);
@@ -784,15 +814,13 @@ impl ScanCache<'_> {
             }
             let mode = self.fix_mode(allowed, &source);
             let mut analysis =
-                analyze_parsed(file, &parsed, self, &settings, mode, ReportMode::Full);
+                analyze_parsed(file, &parsed, self, active_settings, mode, ReportMode::Full);
             let Some((next, applied)) =
                 validated_batch(&parsed, &mut analysis, allowed, &mut record)
             else {
                 let linted = match report {
                     None => Linted::default(),
-                    Some(requested) if mode == Edits::Report && requested == &settings => {
-                        analysis.in_source_order()
-                    }
+                    Some(_) if mode == Edits::Report => analysis.in_source_order(),
                     Some(requested) => analyze_parsed(
                         file,
                         &parsed,
@@ -838,12 +866,10 @@ impl ScanCache<'_> {
         python_hint: PythonHint,
     ) -> Linted {
         let language = language_of(file.path);
-        if !self
-            .catalog
-            .packs
-            .iter()
-            .any(|pack| pack.may_apply(src, language))
-        {
+        if !self.catalog.packs.iter().any(|pack| {
+            pack.may_apply(src, language)
+                || (language == SupportLang::Python && self.catalog.is_explicit_workflow_pack(pack))
+        }) {
             return Linted::default();
         }
         let root = parse_as(src, language);
@@ -872,12 +898,10 @@ impl ScanCache<'_> {
         mode: ReportMode,
     ) -> Linted {
         let language = language_of(file.path);
-        if !self
-            .catalog
-            .packs
-            .iter()
-            .any(|pack| pack.may_apply(src, language))
-        {
+        if !self.catalog.packs.iter().any(|pack| {
+            pack.may_apply(src, language)
+                || (language == SupportLang::Python && self.catalog.is_explicit_workflow_pack(pack))
+        }) {
             return Linted::default();
         }
         analyze_parsed(
@@ -1022,7 +1046,12 @@ fn resolve_rule_message(
     Some(rule.config.get_message(m))
 }
 
-fn citation_findings(node: &Node<'_>, source: &str, issue: &Issue) -> Vec<Found> {
+fn citation_findings(
+    node: &Node<'_>,
+    source: &str,
+    issue: &Issue,
+    mut doc_fix: Option<Fix>,
+) -> Vec<Found> {
     let start = node.start_pos();
     crate::reference_rules::citation_ranges(node)
         .into_iter()
@@ -1044,7 +1073,7 @@ fn citation_findings(node: &Node<'_>, source: &str, issue: &Issue) -> Vec<Found>
                     message: None,
                 }],
                 range,
-                fix: None,
+                fix: doc_fix.take(),
                 fix_plan: None,
             }
         })
@@ -1162,17 +1191,292 @@ fn analyze_parsed(
                         .or_else(|| rule.config.url.clone()),
                     ReportMode::FindingsOnly => None,
                 },
+                related: Vec::new(),
             };
             push_matched_found(&mut found, rule, &m, src, issue, fix, mode);
         }
     }
-    if matches!(edits, Edits::Report) && mode == ReportMode::Full {
-        parsed.validate(found.iter_mut().map(|finding| &mut finding.fix));
+    if mode == ReportMode::Full
+        && (matches!(edits, Edits::Report) || matches!(edits, Edits::Apply(Applicability::Unsafe)))
+    {
+        append_rust_analyzer_findings(file, parsed, catalog, edits, &mut found);
+        if matches!(edits, Edits::Report) {
+            parsed.validate(found.iter_mut().map(|finding| &mut finding.fix));
+        }
     }
     Linted {
         found,
         calls,
         cross_file,
+    }
+}
+
+fn line_byte_range(src: &str, one_based_line: usize) -> Range<usize> {
+    let target = one_based_line.saturating_sub(1);
+    let mut offset = 0;
+    for (idx, line) in src.split_inclusive('\n').enumerate() {
+        if idx == target {
+            let trimmed = line.trim_end_matches(['\r', '\n']);
+            return offset..offset + trimmed.len();
+        }
+        offset += line.len();
+    }
+    src.len()..src.len()
+}
+
+fn active_pack_rules<'c>(
+    catalog: &'c Catalog,
+    package: &str,
+) -> Option<(&'c Pack, HashMap<&'c str, &'c Rule>)> {
+    let pack = catalog.packs.iter().find(|p| p.module == package)?;
+    let rules: HashMap<&str, &Rule> = catalog
+        .active_rules(pack)
+        .map(|rule| (rule.id.name(), rule))
+        .collect();
+    (!rules.is_empty()).then_some((pack.as_ref(), rules))
+}
+
+fn existing_rules_by_line(found: &[Found]) -> HashMap<usize, Vec<(String, String)>> {
+    let mut by_line: HashMap<usize, Vec<(String, String)>> = HashMap::new();
+    for item in found {
+        let issue = item.raw_issue();
+        if let Some(pos) = issue.position {
+            by_line
+                .entry(pos.line)
+                .or_default()
+                .push((issue.id.package().to_owned(), issue.id.name().to_owned()));
+        }
+    }
+    by_line
+}
+
+fn line_has_any_rule(
+    by_line: &HashMap<usize, Vec<(String, String)>>,
+    line: usize,
+    pairs: &[(&str, &str)],
+) -> bool {
+    by_line.get(&line).is_some_and(|existing| {
+        existing.iter().any(|(pkg, name)| {
+            pairs
+                .iter()
+                .any(|&(p, n)| pkg.as_str() == p && name.as_str() == n)
+        })
+    })
+}
+
+struct RustAnalyzerSink<'a> {
+    file: File<'a>,
+    src: &'a str,
+    catalog: &'a Catalog,
+    suppressions: Option<FileSuppressions>,
+    consumed_lines: HashSet<usize>,
+    found: &'a mut Vec<Found>,
+}
+
+impl RustAnalyzerSink<'_> {
+    fn push_with_fix(
+        &mut self,
+        pack: &Pack,
+        rule: &Rule,
+        lines: &[usize],
+        message: String,
+        fix: Option<Fix>,
+    ) {
+        let primary_line = lines.first().copied().unwrap_or(1);
+        if let Some(sup) = self.suppressions.as_ref()
+            && let Some(dir_line) = sup.matching_directive_line(primary_line, &rule.id)
+        {
+            self.consumed_lines.insert(dir_line);
+            return;
+        }
+        let related: Vec<RelatedLocation> = lines
+            .iter()
+            .skip(1)
+            .map(|&line| RelatedLocation {
+                file: self.file.path.to_path_buf(),
+                position: Some(Position { line, column: 1 }),
+                message: "Also computed here".to_owned(),
+            })
+            .collect();
+        let range = line_byte_range(self.src, primary_line);
+        let fix_level = fix.as_ref().map(|f| f.level);
+        self.found.push(Found {
+            issue: Issue {
+                id: rule.id.clone(),
+                category: pack.rule_category(),
+                file: self.file.path.to_path_buf(),
+                position: Some(Position {
+                    line: primary_line,
+                    column: 1,
+                }),
+                severity: rule.severity_under(self.catalog.style),
+                message,
+                fix: fix_level,
+                fix_plan: None,
+                help: pack
+                    .page(rule.id.name())
+                    .or_else(|| rule.config.url.clone()),
+                related,
+            },
+            labels: Vec::new(),
+            range,
+            fix,
+            fix_plan: None,
+        });
+    }
+}
+
+fn append_rust_analyzer_findings(
+    file: File<'_>,
+    parsed: &Parsed<'_>,
+    catalog: &Catalog,
+    edits: Edits,
+    found: &mut Vec<Found>,
+) {
+    let src = parsed.src;
+    if crate::untangle::zones::is_generated_content(file.path, src)
+        || crate::untangle::zones::is_minified_js(file.path, src)
+    {
+        return;
+    }
+    let language = parsed.language;
+    let existing_by_line = existing_rules_by_line(found);
+    let suppressions = src
+        .contains("ast-grep-ignore")
+        .then(|| FileSuppressions::parse(src, language));
+    let optimize_pass = if matches!(edits, Edits::Apply(_))
+        && found
+            .iter()
+            .any(|item| item.fix.as_ref().is_some_and(|f| edits.includes(f.level)))
+    {
+        OptimizePass::Defer
+    } else {
+        OptimizePass::Run
+    };
+    let mut sink = RustAnalyzerSink {
+        file,
+        src,
+        catalog,
+        suppressions,
+        consumed_lines: HashSet::new(),
+        found,
+    };
+
+    push_optimize_and_harden(
+        &mut sink,
+        file,
+        parsed,
+        catalog,
+        edits,
+        optimize_pass,
+        &existing_by_line,
+    );
+    if matches!(edits, Edits::Report)
+        && language != SupportLang::Python
+        && let Some((pack, rules)) = active_pack_rules(catalog, "python")
+    {
+        for (rule_name, line, message) in
+            crate::discover::check_non_python_file(file.path, language, parsed.root)
+        {
+            if let Some(&rule) = rules.get(rule_name) {
+                sink.push_with_fix(pack, rule, &[line], message, None);
+            }
+        }
+    }
+    let consumed = sink.consumed_lines;
+    if !consumed.is_empty() {
+        found.retain(|item| {
+            let issue = item.raw_issue();
+            !(issue.id.package() == "xpd"
+                && issue.id.name() == "unused-suppression"
+                && issue
+                    .position
+                    .is_some_and(|pos| consumed.contains(&pos.line)))
+        });
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OptimizePass {
+    Run,
+    Defer,
+}
+
+fn push_optimize_and_harden(
+    sink: &mut RustAnalyzerSink<'_>,
+    file: File<'_>,
+    parsed: &Parsed<'_>,
+    catalog: &Catalog,
+    edits: Edits,
+    optimize_pass: OptimizePass,
+    existing_by_line: &HashMap<usize, Vec<(String, String)>>,
+) {
+    let language = parsed.language;
+    let src = parsed.src;
+    if optimize_pass == OptimizePass::Run
+        && let Some((pack, rules)) = active_pack_rules(catalog, "optimize")
+    {
+        for (rule_name, lines, message) in
+            crate::optimize::check_file(file.path, language, parsed.root)
+        {
+            let primary_line = lines.first().copied().unwrap_or(1);
+            if rule_name == "materialized-for-one"
+                && line_has_any_rule(
+                    existing_by_line,
+                    primary_line,
+                    &[
+                        ("pandas", "sort-then-head"),
+                        ("numpy", "sort-then-select"),
+                        ("numpy", "reduce-last"),
+                    ],
+                )
+            {
+                continue;
+            }
+            if let Some(&rule) = rules.get(rule_name) {
+                let fix = crate::rewrite::native_fixes::optimize_fix(
+                    rule_name,
+                    language,
+                    parsed.root,
+                    src,
+                    &lines,
+                    &message,
+                )
+                .filter(|f| edits.includes(f.level));
+                sink.push_with_fix(pack, rule, &lines, message, fix);
+            }
+        }
+    }
+    if let Some((pack, rules)) = active_pack_rules(catalog, "harden") {
+        for (rule_name, line, message) in
+            crate::harden::check_file(file.path, language, parsed.root)
+        {
+            if rule_name == "flaky-test-heuristic"
+                && line_has_any_rule(
+                    existing_by_line,
+                    line,
+                    &[
+                        ("python", "test-rerun"),
+                        ("python", "test-sleep"),
+                        ("python", "test-suppressed-health-check"),
+                        ("python", "mock-import"),
+                    ],
+                )
+            {
+                continue;
+            }
+            if let Some(&rule) = rules.get(rule_name) {
+                let fix = crate::rewrite::native_fixes::harden_fix(
+                    rule_name,
+                    language,
+                    parsed.root,
+                    src,
+                    line,
+                )
+                .filter(|f| edits.includes(f.level));
+                sink.push_with_fix(pack, rule, &[line], message, fix);
+            }
+        }
     }
 }
 
@@ -1205,7 +1509,7 @@ fn push_matched_found(
     mode: ReportMode,
 ) {
     if rule.id.package() == "python" && rule.id.name() == "citation-outside-references" {
-        found.extend(citation_findings(m, src, &issue));
+        found.extend(citation_findings(m, src, &issue, fix));
         return;
     }
     let labels = match mode {
@@ -1513,8 +1817,10 @@ impl<'s> Parsed<'s> {
                 .iter()
                 .enumerate()
                 .filter_map(|(i, pack)| {
-                    pack.applies(self.root, self.src, self.language, imported)
-                        .then_some(i)
+                    (pack.applies(self.root, self.src, self.language, imported)
+                        || (self.language == SupportLang::Python
+                            && catalog.is_explicit_workflow_pack(pack)))
+                    .then_some(i)
                 })
                 .collect()
         })
@@ -1808,6 +2114,32 @@ impl FixContext<'_, '_> {
     }
 }
 
+fn is_non_variable_occurrence(node: &Node<'_>) -> bool {
+    if let Some(parent) = node.parent() {
+        let kind = parent.kind();
+        if kind == "attribute"
+            && parent
+                .field("attribute")
+                .is_some_and(|attr| attr.range() == node.range())
+        {
+            return true;
+        }
+        if kind == "keyword_argument"
+            && parent
+                .field("name")
+                .is_some_and(|kw| kw.range() == node.range())
+        {
+            return true;
+        }
+    }
+    node.ancestors().any(|anc| {
+        anc.kind() == "import_from_statement"
+            && anc
+                .field("module_name")
+                .is_some_and(|m| m.range().contains(&node.range().start))
+    })
+}
+
 /// Reuse a direct module import that precedes the fix and is the only binding of the name.
 /// Otherwise insert an import only when the name is unused throughout the file.
 fn requires_import(index: &FileIndex<'_>, name: &Unbound<'_>, before: usize) -> Option<bool> {
@@ -1817,10 +2149,10 @@ fn requires_import(index: &FileIndex<'_>, name: &Unbound<'_>, before: usize) -> 
     };
     let mut imported = false;
     let mut seen = false;
-    if index.wildcard {
-        return None;
-    }
     for node in index.occurrences(name.name) {
+        if is_non_variable_occurrence(node) {
+            continue;
+        }
         seen = true;
         if !crate::names::is_bound(node) && !crate::names::is_parameter_name(node) {
             continue;
@@ -1839,8 +2171,10 @@ fn requires_import(index: &FileIndex<'_>, name: &Unbound<'_>, before: usize) -> 
         }
         imported = true;
     }
-    if imported || !seen {
-        Some(!imported)
+    if imported {
+        Some(false)
+    } else if !seen && !index.wildcard {
+        Some(true)
     } else {
         None
     }

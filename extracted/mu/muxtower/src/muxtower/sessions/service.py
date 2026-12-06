@@ -1,5 +1,7 @@
 """Session lifecycle and views: create, list, rename, terminate, hook ingestion."""
 
+from __future__ import annotations
+
 import hashlib
 import os
 import secrets
@@ -10,7 +12,12 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from muxtower.errors import Conflict, Invalid, NotFound, Unauthorized
+from muxtower.agents.account_launch import AccountLaunch
+from muxtower.agents.account_models import AccountBinding, AccountInfo
+from muxtower.agents.account_readers import AccountReaders
+from muxtower.agents.accounts import Accounts
+from muxtower.continuing.login import check_login
+from muxtower.errors import Conflict, ConflictCode, Invalid, NotFound, Unauthorized
 from muxtower.hooks.events import HookEvent, apply_event
 from muxtower.hooks.harnesses import harness
 from muxtower.hooks.ports import MCP_SERVER, MCP_TOKEN_ENV, HookLaunch
@@ -24,6 +31,8 @@ from muxtower.sessions.names import MUXTOWER, SessionNames
 from muxtower.sessions.ports import SessionRecord, SessionRepository, SessionSource
 from muxtower.sessions.views import session_view
 from muxtower.terminal.ports import TmuxPort
+
+AccountInfos = list[AccountInfo]
 
 DEFAULT_COLS, DEFAULT_ROWS = 120, 40
 
@@ -60,11 +69,16 @@ class SessionService:
         tmux: TmuxPort,
         runtimes: dict[str, Runtime],
         config: SessionConfig,
+        accounts: AccountLaunch | None = None,
     ) -> None:
         self.repo = repo
         self.tmux = tmux
         self.runtimes = runtimes
         self.config = config
+        self.accounts = accounts
+        self.default_accounts = Accounts(runtimes={name: runtime.config for name, runtime in runtimes.items()})
+        self.account_readers: AccountReaders | None = None
+        self.archived_accounts: Callable[[str, str], list[AccountBinding | None]] = lambda _runtime, _agent: []
         self.live: dict[str, LiveSession] = {}
         self.gone: Callable[[str], None] = lambda _: None  # it ended or was interrupted (writes/)
         # A runtime's default permission mode and arguments (`[launch]`), set by the app.
@@ -122,6 +136,13 @@ class SessionService:
 
     # --- lifecycle -----------------------------------------------------------------------------
 
+    def continuation_accounts(self) -> Accounts | None:
+        expected = self.default_accounts.claude_launch_env()
+        return self.default_accounts if self.tmux.launch_env_matches(self.config.socket, expected) else None
+
+    def account_infos(self) -> AccountInfos:
+        return self.accounts.infos({name: rt.config for name, rt in self.runtimes.items()}) if self.accounts else []
+
     def resolve_runtime(self, name_or_binary: str) -> Runtime:
         for runtime in self.runtimes.values():
             if name_or_binary in (runtime.name, runtime.config.binary):
@@ -129,19 +150,59 @@ class SessionService:
         known = ", ".join(sorted(self.runtimes))
         raise Invalid(f"unknown runtime {name_or_binary!r}; known: {known}")
 
-    def create(self, request: CreateSession) -> Session:
+    def create(self, request: CreateSession, *, continuation_source: str | None = None) -> Session:
         runtime = self.resolve_runtime(request.runtime)
+        if continuation_source:
+            accounts = self.continuation_accounts()
+            machine = self.accounts.machine if self.accounts else "this machine"
+            check_login(
+                continuation_source,
+                accounts.claude_email() if accounts else None,
+                accounts.claude_login_label() if accounts else None,
+                machine,
+            )
         cwd = os.path.abspath(os.path.expanduser(request.cwd or self.default_folder()))
         if not os.path.isdir(cwd):
             raise Invalid(f"not a directory: {cwd}")
         default_mode, default_args = self.launch_defaults(runtime.name)
         mode = request.permission_mode or default_mode
         args = launch_args(runtime.config, mode, default_args, request.args)
-        return self.launch(runtime, cwd, args, request.name, hooks=True, prompt=request.prompt)
+        if request.resume is not None:
+            if not runtime.config.resume:
+                raise Invalid(f"{runtime.name} sessions cannot be resumed from here")
+            args = [*args, *runtime.config.resume, request.resume]
+        return self.launch(
+            runtime,
+            cwd,
+            args,
+            request.name,
+            hooks=True,
+            prompt=request.prompt,
+            account_id=request.account_id,
+            resume=request.resume,
+        )
+
+    def _resume_binding(self, runtime: Runtime, agent: str, account_id: str | None) -> AccountBinding | None:
+        matches = [
+            record.account for record in self.repo.list() if record.runtime == runtime.name and record.agent_id == agent
+        ]
+        matches += self.archived_accounts(runtime.name, agent)
+        distinct = {(match.id, match.root) if match else None: match for match in matches}
+        if account_id is not None and distinct:
+            distinct = {key: match for key, match in distinct.items() if match and match.id == account_id}
+            if not distinct:
+                raise Conflict(
+                    "the selected account differs from the conversation's known account",
+                    code=ConflictCode.ACCOUNT_MISMATCH,
+                )
+        if len(distinct) > 1:
+            raise Conflict("this conversation ID is ambiguous across accounts", code=ConflictCode.ACCOUNT_MISMATCH)
+        return next(iter(distinct.values()), None)
 
     def launch(
         self, runtime: Runtime, cwd: str, args: Sequence[str], name: str | None, hooks: bool,
-        again: SessionRecord | None = None, prompt: str | None = None,
+        again: SessionRecord | None = None, prompt: str | None = None, account_id: str | None = None,
+        resume: str | None = None,
     ) -> Session:  # fmt: skip
         """Starts the runtime's binary with `args` in a tmux session of its own; with its hooks, if it has
         them, reporting to this daemon. `again`: an interrupted session started again under its own id
@@ -155,6 +216,23 @@ class SessionService:
             )
         if not self.tmux.finds(self.config.socket, runtime.config.binary):
             raise Conflict(f"{runtime.config.binary} is not installed here (not on the PATH tmux runs agents with)")
+        binding = None
+        home = None
+        if hooks and self.accounts is not None:
+            saved = again.account if again else self._resume_binding(runtime, resume, account_id) if resume else None
+            binding = self.accounts.resolve(runtime.config, account_id, saved)
+            expected = self.accounts.default_check_env(runtime.config) if binding is None else None
+            check_default = expected is not None and self.tmux.launch_env_matches(self.config.socket, expected)
+            self.accounts.check(runtime.config, binding, check_default=check_default)
+            home = self.accounts.home_for(runtime.config, binding)
+            known_agent = again.agent_id if again else resume
+            changed_default = again and again.launch_home and home and again.launch_home != str(home.root)
+            if known_agent and home and (binding or resume or changed_default):
+                if self.account_readers and not self.account_readers.transcript(home, known_agent):
+                    scope = "its account folder" if binding else "the current Default login folder"
+                    raise Conflict(f"the conversation transcript is missing from {scope}")
+        elif account_id is not None or (again and again.account is not None):
+            raise Conflict("account selection is unavailable")
         session_id = again.id if again else uuid.uuid4().hex[:12]
         hook_token = secrets.token_urlsafe(24)
         argv = [runtime.config.binary]
@@ -174,6 +252,8 @@ class SessionService:
         if prompt:
             argv += ["--", prompt]
 
+        if binding is not None:
+            argv = AccountLaunch.apply(runtime.config, binding, env, argv)
         tmux_session = f"mxt-{session_id[:8]}"
         pane = self.tmux.new_session(self.config.socket, tmux_session, cwd, argv, env, DEFAULT_COLS, DEFAULT_ROWS)
         record = SessionRecord(
@@ -190,12 +270,19 @@ class SessionService:
             named=again.named if again else False,  # a name given at launch is no rename (`naming.py`)
             named_at=again.named_at if again else (datetime.now(UTC) if name else None),
             launch_args=again.launch_args if again else launch_options(list(args), runtime.config),
-            agent_id=again.agent_id if again else None,
+            agent_id=again.agent_id if again else resume,
+            account=binding,
+            launch_home=str(home.root) if home else None,
             server_id=self.tmux.server_id(self.config.socket),
         )
         self.repo.upsert(record)
         if (said := self.tmux.started(pane)) is not None:
-            self.repo.delete(session_id)
+            if again is not None and again.interrupted_at:
+                self.repo.upsert(again)
+            else:
+                self.repo.delete(session_id)
+            if binding is not None:
+                raise Conflict(f"{runtime.config.binary} exited while starting account {binding.label}")
             raise Conflict(f"{runtime.config.binary} exited as it started:\n{said}")
         if self.names and name and not again:
             self.names.note(session_id, record.name, MUXTOWER)

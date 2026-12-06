@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from sqlbuild._native import DiscoveredLoaderFunction, SourceEntry, TargetSettings
+from sqlbuild._native import DiscoveredLoaderFunction, FailureRecord, SourceEntry, TargetSettings
 from sqlbuild.adapter.contract.classes.base_adapter import BaseAdapter
 from sqlbuild.adapter.contract.classes.node_logger import NodeLogger
 from sqlbuild.adapter.contract.classes.statement_recorder import StatementRecorder
@@ -211,7 +211,7 @@ class LoaderRunState(DependencyResultReader):
 
 @dataclass(frozen=True)
 class LoadExecutionResult:
-    """Execution result for one source loader; `rows_affected` is None unless it wrote rows."""
+    """One source loader's result; `rows_affected` is None when SQLBuild has no row count."""
 
     source_name: str
     loader_name: str
@@ -219,8 +219,7 @@ class LoadExecutionResult:
     target: str
     resource_kind: ExecutionResourceKind = ExecutionResourceKind.SOURCE
     staging_relation: str | None = None
-    rows_loaded: int = 0
-    rows_affected: int | None = None
+    rows_affected: int | None = field(kw_only=True)
     duration_ms: int | None = None
     lifecycle_events: tuple[LifeCycleEvent, ...] = field(default_factory=tuple)
     skip_mode: SkipMode | None = None
@@ -230,6 +229,7 @@ class LoadExecutionResult:
     result_metadata: dict[str, object] = field(default_factory=dict)
     result_materialized: bool | None = None
     warning_messages: tuple[str, ...] = field(default_factory=tuple)
+    failure: FailureRecord | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -265,7 +265,7 @@ class LoadRuntimeParams:
     result_store: Any | None = None
     schema_prepared: bool = False
     project_relations: Mapping[SqlResourceRef, str] | None = None
-    on_rows_written: Callable[[int], None] | None = None
+    on_rows_written: Callable[[str, int], None] | None = None
     loader_projects: Mapping[str, tuple[str, str]] = field(default_factory=dict)
 
 

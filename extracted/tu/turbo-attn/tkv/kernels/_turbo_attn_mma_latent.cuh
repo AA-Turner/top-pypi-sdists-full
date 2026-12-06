@@ -71,7 +71,9 @@ __host__ __device__ constexpr bool tq_decode_latent_mma_on()
         return std::is_same_v<typename Loader::SmemDtype, __nv_bfloat16>
             && std::is_same_v<TqIoDtype, __nv_bfloat16>
             && Loader::folds_q_scale && !EMIT_AGING_SCORES
-            && (HEAD_DIM_V % 32) == 0;
+            && (HEAD_DIM_V % 32) == 0
+            // The wide body takes a latent it can run exactly.
+            && !tq_decode_mma_wide_on<Loader>();
     }
 }
 

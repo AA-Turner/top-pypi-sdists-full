@@ -1,12 +1,9 @@
 """Admin views."""
 
-# pylint: disable = missing-function-docstring
-
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import redirect, render
-from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
 from esi.exceptions import (
     ESIBucketLimitException,
@@ -15,7 +12,7 @@ from esi.exceptions import (
     HTTPServerError,
 )
 
-from allianceauth import NAME as site_header
+from allianceauth import NAME as SITE_HEADER
 from allianceauth.services.hooks import get_extension_logger
 
 from memberaudit import tasks
@@ -28,6 +25,7 @@ logger = get_extension_logger(__name__)
 @login_required
 @staff_member_required
 def admin_create_skillset_from_fitting(request):
+    """Render view to create a skill set from an imported fitting."""
     if request.method == "POST":
         form = ImportFittingForm(request.POST)
         if form.is_valid():
@@ -61,7 +59,7 @@ def admin_create_skillset_from_fitting(request):
                     msg = _("Skill Set %s has been created") % obj.name
                 else:
                     msg = _("Skill Set %s has been updated") % obj.name
-                messages.info(request, format_html("%s.", msg))
+                messages.info(request, f"{msg}.")
                 return redirect("admin:memberaudit_skillset_changelist")
 
     else:
@@ -74,7 +72,7 @@ def admin_create_skillset_from_fitting(request):
             "title": _("Create skill set from fitting"),
             "form": form,
             "cl": {"opts": SkillSet._meta},
-            "site_header": site_header,
+            "site_header": SITE_HEADER,
         },
     )
 
@@ -82,6 +80,7 @@ def admin_create_skillset_from_fitting(request):
 @login_required
 @staff_member_required
 def admin_create_skillset_from_skill_plan(request):
+    """Render view to create a skill set from an imported skill plan."""
     if request.method == "POST":
         form = ImportSkillPlanForm(request.POST)
         if form.is_valid():
@@ -96,7 +95,7 @@ def admin_create_skillset_from_skill_plan(request):
                 msg = _("Skill Set %s has been created") % obj.name
             else:
                 msg = _("Skill Set %s has been updated") % obj.name
-            messages.info(request, format_html("%s.", msg))
+            messages.info(request, f"{msg}.")
             return redirect("admin:memberaudit_skillset_changelist")
     else:
         form = ImportSkillPlanForm()
@@ -107,6 +106,6 @@ def admin_create_skillset_from_skill_plan(request):
             "title": _("Create skill set from skill plan"),
             "form": form,
             "cl": {"opts": SkillSet._meta},
-            "site_header": site_header,
+            "site_header": SITE_HEADER,
         },
     )

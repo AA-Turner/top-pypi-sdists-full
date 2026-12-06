@@ -98,7 +98,8 @@ def sync_detailed(
 
     ⛔ Refused with 409 while a panel address (or a pending claim for one) or a sending domain is
     attached: those are live at the edge and at the mail provider, and their own `DELETE` endpoints
-    release them. Remove them first.
+    release them. Remove them first. The neutral `<brand>.clientsitepanel.com` address we give every
+    brand is not one of them: it is released with the brand.
 
     Idempotent: with no brand it answers 200 with `configured: false`.
 
@@ -141,7 +142,8 @@ def sync(
 
     ⛔ Refused with 409 while a panel address (or a pending claim for one) or a sending domain is
     attached: those are live at the edge and at the mail provider, and their own `DELETE` endpoints
-    release them. Remove them first.
+    release them. Remove them first. The neutral `<brand>.clientsitepanel.com` address we give every
+    brand is not one of them: it is released with the brand.
 
     Idempotent: with no brand it answers 200 with `configured: false`.
 
@@ -179,7 +181,8 @@ async def asyncio_detailed(
 
     ⛔ Refused with 409 while a panel address (or a pending claim for one) or a sending domain is
     attached: those are live at the edge and at the mail provider, and their own `DELETE` endpoints
-    release them. Remove them first.
+    release them. Remove them first. The neutral `<brand>.clientsitepanel.com` address we give every
+    brand is not one of them: it is released with the brand.
 
     Idempotent: with no brand it answers 200 with `configured: false`.
 
@@ -220,7 +223,8 @@ async def asyncio(
 
     ⛔ Refused with 409 while a panel address (or a pending claim for one) or a sending domain is
     attached: those are live at the edge and at the mail provider, and their own `DELETE` endpoints
-    release them. Remove them first.
+    release them. Remove them first. The neutral `<brand>.clientsitepanel.com` address we give every
+    brand is not one of them: it is released with the brand.
 
     Idempotent: with no brand it answers 200 with `configured: false`.
 

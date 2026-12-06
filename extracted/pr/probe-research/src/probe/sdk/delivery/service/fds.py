@@ -54,15 +54,19 @@ async def receive_fds(writer: asyncio.StreamWriter, request_id: object, count: i
 
     transport.pause_reading()
     loop.add_reader(raw.fileno(), receive_now)
+    is_taken = False
     try:
         writer.write(_encode_ready(request_id))
-        await writer.drain()
+        await asyncio.wait_for(writer.drain(), FDS_WAIT_S)  # a peer that stopped reading never holds it (B6)
         data, fds = await asyncio.wait_for(done, FDS_WAIT_S)
+        is_taken = True
     finally:
         loop.remove_reader(raw.fileno())
         raw.close()
         if not transport.is_closing():
             transport.resume_reading()
+        if not is_taken and done.done() and not done.cancelled() and done.exception() is None:
+            close_fds(list(done.result()[1]))  # came while the ready event's drain ran out of time: let go
     if not data or len(fds) != count:
         for fd in fds:
             with contextlib.suppress(OSError):

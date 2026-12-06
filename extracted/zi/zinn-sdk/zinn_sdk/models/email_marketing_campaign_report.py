@@ -13,6 +13,8 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.email_marketing_ab_result import EmailMarketingAbResult
     from ..models.email_marketing_campaign_report_by_status import EmailMarketingCampaignReportByStatus
+    from ..models.email_marketing_campaign_report_links_item import EmailMarketingCampaignReportLinksItem
+    from ..models.email_marketing_campaign_report_timeline import EmailMarketingCampaignReportTimeline
     from ..models.email_marketing_zero_bounce_verification import EmailMarketingZeroBounceVerification
 
 
@@ -40,6 +42,12 @@ class EmailMarketingCampaignReport:
         click_rate_bps (int):
         ab (EmailMarketingAbResult | None | Unset): The A/B subject test, or null when the campaign is not a test.
         verification (EmailMarketingZeroBounceVerification | Unset):
+        links (list[EmailMarketingCampaignReportLinksItem] | Unset): P5-014: every clicked link with the distinct
+            recipients who clicked it, busiest first (frozen with the totals when the events are rolled up).
+        timeline (EmailMarketingCampaignReportTimeline | Unset): P5-014: distinct people who opened / clicked in each
+            hour (each day once the events span more than 72 hours), from the first event to the last, quiet buckets as
+            zeros. Frozen with the totals when the events are rolled up; a campaign rolled up before the timeline existed
+            returns no points.
     """
 
     campaign_id: UUID
@@ -59,6 +67,8 @@ class EmailMarketingCampaignReport:
     click_rate_bps: int
     ab: EmailMarketingAbResult | None | Unset = UNSET
     verification: EmailMarketingZeroBounceVerification | Unset = UNSET
+    links: list[EmailMarketingCampaignReportLinksItem] | Unset = UNSET
+    timeline: EmailMarketingCampaignReportTimeline | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -106,6 +116,17 @@ class EmailMarketingCampaignReport:
         if not isinstance(self.verification, Unset):
             verification = self.verification.to_dict()
 
+        links: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.links, Unset):
+            links = []
+            for links_item_data in self.links:
+                links_item = links_item_data.to_dict()
+                links.append(links_item)
+
+        timeline: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.timeline, Unset):
+            timeline = self.timeline.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -131,6 +152,10 @@ class EmailMarketingCampaignReport:
             field_dict["ab"] = ab
         if verification is not UNSET:
             field_dict["verification"] = verification
+        if links is not UNSET:
+            field_dict["links"] = links
+        if timeline is not UNSET:
+            field_dict["timeline"] = timeline
 
         return field_dict
 
@@ -138,6 +163,8 @@ class EmailMarketingCampaignReport:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.email_marketing_ab_result import EmailMarketingAbResult  # noqa: PLC0415
         from ..models.email_marketing_campaign_report_by_status import EmailMarketingCampaignReportByStatus  # noqa: PLC0415
+        from ..models.email_marketing_campaign_report_links_item import EmailMarketingCampaignReportLinksItem  # noqa: PLC0415
+        from ..models.email_marketing_campaign_report_timeline import EmailMarketingCampaignReportTimeline  # noqa: PLC0415
         from ..models.email_marketing_zero_bounce_verification import EmailMarketingZeroBounceVerification  # noqa: PLC0415
 
         d = dict(src_dict)
@@ -195,6 +222,22 @@ class EmailMarketingCampaignReport:
         else:
             verification = EmailMarketingZeroBounceVerification.from_dict(_verification)
 
+        _links = d.pop("links", UNSET)
+        links: list[EmailMarketingCampaignReportLinksItem] | Unset = UNSET
+        if _links is not UNSET:
+            links = []
+            for links_item_data in _links:
+                links_item = EmailMarketingCampaignReportLinksItem.from_dict(links_item_data)
+
+                links.append(links_item)
+
+        _timeline = d.pop("timeline", UNSET)
+        timeline: EmailMarketingCampaignReportTimeline | Unset
+        if isinstance(_timeline, Unset):
+            timeline = UNSET
+        else:
+            timeline = EmailMarketingCampaignReportTimeline.from_dict(_timeline)
+
         email_marketing_campaign_report = cls(
             campaign_id=campaign_id,
             status=status,
@@ -213,6 +256,8 @@ class EmailMarketingCampaignReport:
             click_rate_bps=click_rate_bps,
             ab=ab,
             verification=verification,
+            links=links,
+            timeline=timeline,
         )
 
         email_marketing_campaign_report.additional_properties = d

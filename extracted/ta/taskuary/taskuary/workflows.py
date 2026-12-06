@@ -281,6 +281,17 @@ def brain_options(store) -> dict:
 # the save - the one door by which anything but the editor puts a script on a schedule. The steps are the ones the editor would hold: an
 # optional read (never a write), the script with that read on its stdin, and an AI step where its output wants reading.
 CLOCK = ('cron', 'daily_at', 'every_minutes')
+# ...THE SKILL IT USES IS HIS, OR COMES ON THE SAME CARD (the owner, 2026-12-04: a routine for a skill kept in his own Claude was raised with words
+# telling him to import the skill first): `skill` names one of his, or a SKILL.md, a skill's folder or a .zip its agent may read - that one is
+# carried on the routine's card (proposals.ADDS) and saved by the same press, first
+NO_SKILL = ('no skill is named {!r} - name one the skills tool lists; or give the path of its SKILL.md, its folder or a .zip in `skill`, '
+            'and the card adds it to his skills with the routine; or leave `skill` out')
+def has_skill(uses: str, p: dict) -> bool:
+    "Is skill `uses` his, or the one card `p` carries to his skills?"
+    from . import skills
+    return skills.read(uses) is not None or skills.key(uses) == str((p.get('adds_skill') or {}).get('slug') or '')
+
+
 def script_routine(store, p: dict) -> tuple:
     "(the routine's config, '') from a save_routine proposal - or ({}, why it cannot be saved), by the editor's own checks."
     from . import flow
@@ -295,7 +306,7 @@ def script_routine(store, p: dict) -> tuple:
         # ...and the skill of his it uses, where it names one: a link, never a copy - and never to one that is not there
         from . import skills
         uses = str(p.get('skill') or '').strip().lstrip('/')
-        if uses and skills.read(uses) is None: return {}, f'no skill is named {uses!r} - name one the skills tool lists, or leave `skill` out'
+        if uses and not has_skill(uses, p): return {}, NO_SKILL.format(uses)
         cfg = {'type': 'agent', **({'access': 'write'} if kind == 'routine' else {}), 'title': title, 'prompt': str(p['prompt']).strip(),
                'goal': ' '.join(str(p.get('why') or '').split())[:300], **({'based_on': based} if based else {}),
                **({'skill': skills.key(uses)} if uses else {}), **{k: p[k] for k in CLOCK if p.get(k)}}
@@ -372,15 +383,18 @@ def save(store, fields: dict, actor: str) -> int:
     return sid
 
 
-def save_script_routine(store, p: dict, actor: str) -> dict:
-    "The owner's Approve on a save_routine card: the routine, saved as the editor saves one - checked again now, switched on, never run here."
+def save_script_routine(store, p: dict, actor: str, then=None) -> dict:
+    """The owner's Approve on a save_routine card: the routine, saved as the editor saves one - checked again now, switched on, never run here.
+    `then`: what else the press saves once the routine is checked, before it is kept (the skill it carries) - its answer said with the routine's."""
     cfg, why = script_routine(store, p)
     if why: raise RuntimeError(f'{why} - nothing was saved')
+    k = then() if then and p.get('adds_skill') else None
     try: sid = save(store, {'Channel': 'report', 'Address': cfg['title'], 'Owner': actor, 'Active': 1, 'ConfigJson': json.dumps(cfg)}, actor)
-    except ValueError as e: raise RuntimeError(f'{e} Nothing was saved.')
+    except ValueError as e: raise RuntimeError(f"{e} {'The skill ' + repr(k['slug']) + ' was saved; the routine was not.' if k else 'Nothing was saved.'}")
     kind = 'routine' if is_workflow(cfg) else 'report'
     store.audit('source', sid, 'routine_saved', actor, detail={'title': cfg['title'], 'steps': len(cfg.get('flow') or []), 'runs': runs_words(cfg), 'kind': kind})
-    return {'source': sid, 'link': f'#report={sid}', 'said': f"Saved the {kind} \"{cfg['title']}\" - it runs {runs_words(cfg)}."}
+    return {'source': sid, 'link': f'#report={sid}', **({'skill': k['slug']} if k else {}),
+            'said': (f"Saved the skill \"{k['slug']}\" in your skills, and " if k else '') + f"{'s' if k else 'S'}aved the {kind} \"{cfg['title']}\" - it runs {runs_words(cfg)}."}
 
 
 # A RUN OF A ROUTINE MAY ASK TO CHANGE IT (the design round, 2026-11-18: the agent had no way to change its own routine, so "I can't"):
@@ -413,7 +427,7 @@ def change_of(store, tid: int, p: dict) -> tuple:
     uses, had = str(p.get('skill') or '').strip().lstrip('/'), definition(store, src)['skill']
     if uses:
         from . import skills
-        if skills.read(uses) is None: return {}, f'no skill is named {uses!r} - name one the skills tool lists, or leave `skill` out'
+        if not has_skill(uses, p): return {}, NO_SKILL.format(uses)
         uses = skills.key(uses)
     if patch:
         from .reports import schedule_error
@@ -441,6 +455,7 @@ def change_of(store, tid: int, p: dict) -> tuple:
     words = {k: patch[k] for k in ('goal', 'done_when') if patch.get(k) and patch[k] != cfg.get(k)}
     if not flow.diff(was, new) and not rows and not words: return {}, 'that is the routine as it already is'
     return change_card({'action': 'repair_workflow', 'source_id': src['SourceId'], 'title': cfg.get('title') or src.get('Address') or '', 'flow': new,
+            **({'adds_skill': p['adds_skill']} if uses and p.get('adds_skill') and skills.key(uses) == p['adds_skill'].get('slug') else {}),
             'was': was, 'rows': rows, 'why': ' '.join(str(p.get('why') or '').split())[:300], 'facts': facts(store, src),
             **({'patch': {**clock, **{k: patch[k] for k in ('title', 'browser', *words) if patch.get(k) not in (None, '')}}, 'before': {k: cfg.get(k) or '' for k in words}} if rows or words else {})}), ''
 
@@ -471,13 +486,25 @@ def after(p: dict) -> list:
 
 # THE `routines` TOOL'S ANSWER (the owner, 2026-11-26: an agent asked to change a routine could not read it, and wrote its instructions anew):
 # with no name every routine, report and dashboard by title; with one, that one whole - its facts, then its instructions as they are saved.
+def kind_of(s) -> str: return 'routine' if is_workflow(s) else 'dashboard' if cfg_of(s).get('type') == 'dashboard' else 'report'
+
+
+def setups(store) -> list:
+    """His routines, reports and dashboards as they are listed anywhere - the `routines` tool's list and the prompt box's picks (suggest):
+    [{id, title, kind, line}], each line its title, number, kind, when it runs and the skill it uses."""
+    out = []
+    for s in store.list_sources(active_only=False):
+        if s.get('Channel') != 'report' or not (is_workflow(s) or cfg_of(s).get('title')): continue
+        title, k = str(cfg_of(s).get('title') or s.get('Address') or ''), kind_of(s)
+        line = f"{title} (#{s['SourceId']}, {k}) - runs {runs_words(cfg_of(s))}" + (f" - uses the skill {d['skill']}" if (d := definition(store, s))['skill'] else '')
+        out.append({'id': str(s['SourceId']), 'title': title, 'kind': k, 'line': line})
+    return out
+
+
 def lookup(store, name: str = '') -> str:
     from . import flow
-    kind = lambda s: 'routine' if is_workflow(s) else 'dashboard' if cfg_of(s).get('type') == 'dashboard' else 'report'
     if not str(name or '').strip():
-        rows = [s for s in store.list_sources(active_only=False) if s.get('Channel') == 'report' and (is_workflow(s) or cfg_of(s).get('title'))]
-        return '\n'.join(f"{cfg_of(s).get('title') or s.get('Address')} (#{s['SourceId']}, {kind(s)}) - runs {runs_words(cfg_of(s))}"
-                         + (f" - uses the skill {d['skill']}" if (d := definition(store, s))['skill'] else '') for s in rows) or 'There are no routines or reports yet.'
+        return '\n'.join(x['line'] for x in setups(store)) or 'There are no routines or reports yet.'
     src = named_setup(store, name)
     if not src: return f'No routine or report is called {name!r} - ask with no name for the list.'
     cfg = cfg_of(src)
@@ -487,7 +514,7 @@ def lookup(store, name: str = '') -> str:
     def uses(v):
         n = len(skill_text(cfg, v))
         return f'{v} - a skill of his, a page of its own ({n:,} characters, read whole by find_tools with its name) that every run reads beside the instructions below' if n else v
-    head = [f"{kind(src).upper()}: {cfg.get('title') or src.get('Address')} (#{src['SourceId']}){'' if src.get('Active', 1) else ' - switched off'}",
+    head = [f"{kind_of(src).upper()}: {cfg.get('title') or src.get('Address')} (#{src['SourceId']}){'' if src.get('Active', 1) else ' - switched off'}",
             *(f'{k.upper()}: {uses(v) if k == "Skill" and v else v or "none"}' for k, v in facts(store, src).items() if v or k != 'Done when')]
     if not is_workflow(src):
         q = str(cfg.get('prompt') or cfg.get('ai_prompt') or '').strip()

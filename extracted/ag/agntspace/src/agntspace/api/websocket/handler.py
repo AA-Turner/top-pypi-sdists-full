@@ -388,9 +388,11 @@ async def ws_chat_handler(websocket: WebSocket, conversation_id: str) -> None:
     except Exception:
         log.debug("WS prefetch dispatch failed", exc_info=True)
 
+    pending_raw: str | None = None
     try:
         while True:
-            raw = await websocket.receive_text()
+            raw = pending_raw if pending_raw is not None else await websocket.receive_text()
+            pending_raw = None
             try:
                 data = json.loads(raw)
             except json.JSONDecodeError:
@@ -695,6 +697,10 @@ async def ws_chat_handler(websocket: WebSocket, conversation_id: str) -> None:
                 # are asyncio.shield-protected, so the partial reply survives.
                 _stopped = False
                 _stopped_mid: str | None = None
+                # The UI may send its next turn immediately after done=true,
+                # while chat_stream is still closing its async generator.
+                # Keep one follow-up frame so the receive loop cannot eat it.
+                terminal_sent = [False]
 
                 if _addressed_original is not None and _store_message is None:
                     _store_message = _addressed_original
@@ -713,6 +719,7 @@ async def ws_chat_handler(websocket: WebSocket, conversation_id: str) -> None:
                     _turn_agent: str | None = _turn_agent,
                     _turn_agent_name: str = _turn_agent_name,
                     _quick_reply: bool = _quick_reply,
+                    _terminal_sent: list[bool] = terminal_sent,
                 ) -> None:
                     _buffer_started_at: float = 0.0
                     if _turn_agent:
@@ -866,6 +873,7 @@ async def ws_chat_handler(websocket: WebSocket, conversation_id: str) -> None:
                             await _flush_chunk_buffer(
                                 _sink, _buffer, done=True, model=_model,
                             )
+                            _terminal_sent[0] = True
                             _buffer_started_at = 0.0
                         elif _buffer:
                             elapsed = time.monotonic() - _buffer_started_at
@@ -999,7 +1007,13 @@ async def ws_chat_handler(websocket: WebSocket, conversation_id: str) -> None:
                         _ctrl = {}
                     _ctype = _ctrl.get("type") if isinstance(_ctrl, dict) else None
                     if _ctype == "stop":
+                        if terminal_sent[0]:
+                            # A late stop applies to the queued follow-up,
+                            # not the already delivered completed answer.
+                            pending_raw = None
+                            continue
                         _stopped = True
+                        pending_raw = None
                         # Capture the draft row id BEFORE the agent's finally
                         # clears the registry, so we can finalize the partial.
                         try:
@@ -1013,7 +1027,15 @@ async def ws_chat_handler(websocket: WebSocket, conversation_id: str) -> None:
                     if _ctype == "ping":
                         with contextlib.suppress(Exception):
                             await websocket.send_json({"type": "pong"})
-                    # Any other frame mid-stream is ignored; keep listening.
+                    elif pending_raw is None:
+                        pending_raw = _raw2
+                    else:
+                        await websocket.send_json({
+                            "type": "error",
+                            "code": "turn_queue_full",
+                            "message": "One follow-up message is already waiting.",
+                            "recoverable": True,
+                        })
 
                 _cancelled = False
                 try:

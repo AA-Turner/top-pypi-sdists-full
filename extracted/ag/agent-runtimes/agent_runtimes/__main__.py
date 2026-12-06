@@ -19,7 +19,7 @@ Usage:
     agent runtimes ls --local --host 0.0.0.0 --port 8080
 
     # List the agent specs of the catalogue
-    agent agentspecs ls
+    agent specs ls
 
 For programmatic usage, import from agent_runtimes.commands:
     from agent_runtimes.commands import serve_server, list_agents_from_server
@@ -33,7 +33,6 @@ from importlib import import_module
 from typing import Annotated, Optional
 
 import typer
-from datalayer_core.authn import AuthenticationManager
 from reactor.cli import Typer
 
 from agent_runtimes._version import __version__
@@ -45,30 +44,9 @@ from agent_runtimes.commands.serve import (
     serve_server,
 )
 from agent_runtimes.reactor_extension import COMMAND_GROUPS
-from agent_runtimes.utils.logs import AWS_LOGGERS, asked_verbose, quiet_loggers
+from agent_runtimes.utils.logs import configure_cli_logging
 
-
-def _log_level(argv: list[str]) -> int:
-    """INFO, but WARNING for `agent-runtimes mcp …` without `-v`.
-
-    `mcp` prints a result meant for `| jq`; the libraries imported below
-    (botocore at the chat import) log at INFO before any command runs.
-    """
-    words = [word for word in argv[1:] if not word.startswith("-")]
-    if words[:1] == ["mcp"] and not {"-v", "--verbose"} & set(argv[1:]):
-        return logging.WARNING
-    return logging.INFO
-
-
-logging.basicConfig(
-    level=_log_level(sys.argv),
-    stream=sys.stderr,
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-)
-# AWS's SDK says at INFO where it found its credentials, over whatever the
-# command prints (`agent sessions`): shown when asked for, its warnings always.
-if not asked_verbose(sys.argv[1:], os.environ):
-    quiet_loggers(AWS_LOGGERS)
+configure_cli_logging(sys.argv, os.environ)
 logger = logging.getLogger(__name__)
 
 # The reactor's Typer: its commands and options list alphabetically, at every level.
@@ -250,9 +228,9 @@ def main_callback(
     ),
     agentspec_id: str | None = typer.Option(
         None,
-        "--agentspec",
+        "--spec",
         "-a",
-        help="The agentspec to start, by its id; your default agentspec when omitted (`agent agentspecs get-default`).",
+        help="The agentspec to start, by its id; your default agentspec when omitted (`agent specs get-default`).",
     ),
     port: int | None = typer.Option(
         None,
@@ -262,12 +240,12 @@ def main_callback(
     ),
     matrix: bool = typer.Option(
         False,
-        "--matrix",
+        "--preamble-matrix",
         help="Play the Matrix rain under the welcome panel.",
     ),
     gif: bool = typer.Option(
         False,
-        "--gif",
+        "--preamble-gif",
         help="Play the black hole animation under the welcome panel.",
     ),
     debug: bool = typer.Option(
@@ -298,7 +276,7 @@ def main_callback(
         help=(
             "Run the agent on Datalayer, in a cloud runtime billed by the second "
             "(chat mode), what `agent` does unless --local: the agent is your "
-            "default agentspec (`agent agentspecs get-default`) unless -a names another. "
+            "default agentspec (`agent specs get-default`) unless -a names another. "
             "Needs `datalayer sign in` or DATALAYER_API_KEY."
         ),
     ),
@@ -371,7 +349,7 @@ def main_callback(
         help=(
             "Run a harness of the catalogue (claude-code, codex, …) on this machine "
             "over ACP, in the directory you run from; "
-            "`agent harnesses` lists them."
+            "`agent harness` lists them."
         ),
     ),
     voice: bool = typer.Option(
@@ -390,6 +368,11 @@ def main_callback(
     ),
 ) -> None:
     """Main callback to handle global options."""
+    # The pulse `agent` drew under its welcome while this was imported
+    # (`chat.welcome`) stops before anything else is said.
+    from agent_runtimes.chat.welcome import stop_waiting
+
+    stop_waiting()
     overrides = {
         "DATALAYER_IAM_URL": iam_url,
         "DATALAYER_RUNTIMES_URL": runtimes_url,
@@ -431,6 +414,8 @@ def main_callback(
 
         resolved_token = str(os.environ.get("DATALAYER_API_KEY") or "").strip()
         if not resolved_token:
+            from datalayer_core.authn import AuthenticationManager
+
             auth = AuthenticationManager(iam_url=effective_iam_url)
             resolved_token = str(auth.get_stored_token() or "").strip()
 
@@ -457,10 +442,9 @@ def main_callback(
     if resolved_handle:
         os.environ["DATALAYER_ACCOUNT_HANDLE"] = resolved_handle
 
-    # When no subcommand is given, default to the interactive `chat` command
-    # so that running `agent` behaves like running `agent chat`.
+    # When no subcommand is given, `agent` opens the interactive chat.
     if ctx.invoked_subcommand is None:
-        # Four console scripts share this callback. `agent` and `a` open the
+        # The console scripts share this callback. `agent`, `a` and `coder` open the
         # interactive workspace; `agent-runtimes` and `datalayer-agents` print
         # help, so scripts and documentation calling them keep behaving as they
         # read. Anything with a subcommand routes normally either way.
@@ -476,13 +460,13 @@ def main_callback(
         if eggs:
             chat_args.append("--eggs")
         if agentspec_id:
-            chat_args.extend(["--agentspec", agentspec_id])
+            chat_args.extend(["--spec", agentspec_id])
         if port is not None:
             chat_args.extend(["--port", str(port)])
         if matrix:
-            chat_args.append("--matrix")
+            chat_args.append("--preamble-matrix")
         if gif:
-            chat_args.append("--gif")
+            chat_args.append("--preamble-gif")
         if debug:
             chat_args.append("--debug")
         if codemode_disabled:
@@ -520,36 +504,33 @@ def main_callback(
             chat_args.append("--voice")
         if speak:
             chat_args.append("--speak")
-        # Forward any additional CLI args to chat so `agent --<chat-option>`
-        # behaves like `agent chat --<chat-option>`.
+        # Forward any additional CLI args to the chat, so every option of
+        # the chat is an option of `agent`.
         chat_args.extend(ctx.args)
         chat_app(args=chat_args)
 
 
-# Register the interactive assistant CLI under `agent-runtimes chat`.
-# Keep this import lazy and guarded so server/node startup does not depend on
-# chat-specific model provider configuration (for example Bedrock env vars).
+# `agent connect <url>`: a chat with an agent server elsewhere (AG-UI or ACP).
+# Lazy and guarded, as the interactive start is, so server/node startup does
+# not depend on the chat's model provider configuration (for example Bedrock
+# env vars).
 try:
-    from agent_runtimes.chat.cli import app as interactive_cli_app
+    from agent_runtimes.chat.cli import connect as connect_command
 
-    app.add_typer(
-        interactive_cli_app,
-        name="chat",
-        help="Interactive assistant CLI for agents.",
-    )
+    app.command("connect")(connect_command)
 except Exception as exc:  # noqa: BLE001
-    # Said where it matters — when the chat is asked for — not before every
+    # Said where it matters, when the chat is asked for, not before every
     # command: an install without the chat's dependencies (boto3 for the
     # default Bedrock models) runs every other command quietly.
     _chat_unavailable = str(exc)
 
     @app.command(
-        "chat",
-        help="Interactive assistant CLI for agents.",
+        "connect",
+        help="Connect to a remote agent server.",
         context_settings={"allow_extra_args": True, "ignore_unknown_options": True},
     )
-    def chat_unavailable() -> None:
-        """Interactive assistant CLI for agents."""
+    def connect_unavailable() -> None:
+        """Connect to a remote agent server."""
         typer.echo(
             "The chat cannot start in this installation: "
             f"{_chat_unavailable}. Install its dependencies with "
@@ -559,27 +540,13 @@ except Exception as exc:  # noqa: BLE001
         raise typer.Exit(1)
 
 
-@app.command("harnesses")
-def harnesses_command() -> None:
-    """List the harnesses of the catalogue, each with its terms.
-
-    A harness — Claude Code, Codex, OpenCode, Gemini CLI, or any program
-    speaking the Agent Client Protocol — runs on this machine with
-    `agent --harness <id>`, in the directory you run from; one the catalogue
-    describes and does not offer is listed with why.
-    """
-    from agent_runtimes.chat.cli import harnesses
-
-    harnesses()
-
-
 # Register the command groups: the plugin's list, so the Datalayer CLI
 # carries every one of them (`datalayer sessions` is `agent sessions`).
 for _group in COMMAND_GROUPS:
     app.add_typer(import_module(_group).app)
 
-# `agent list`: your agents on Datalayer (the Operator's `Agent` objects).
-app.command("list")(
+# `agent ls`: your agents on Datalayer (the Operator's `Agent` objects you own).
+app.command("ls")(
     import_module("agent_runtimes.commands.agent_list").list_agents_command
 )
 
@@ -661,7 +628,7 @@ def serve(
             metavar="[local:|cloud:]SPEC",
             help="Where, and which agentspec: local:<spec> on this machine, local: "
             "with no agent, cloud:<spec> on Datalayer; a spec alone is cloud:<spec>, "
-            "nothing is cloud: with your default agentspec (`agent agentspecs get-default`).",
+            "nothing is cloud: with your default agentspec (`agent specs get-default`).",
             show_default=False,
         ),
     ] = None,
@@ -909,7 +876,7 @@ def serve(
     and --minutes is for local:. cloud:<spec> launches a runtime on Datalayer
     with that agentspec, keeps it and says its address; a spec with no
     prefix is cloud:<spec>, and `agent serve` alone serves your default
-    agentspec (`agent agentspecs get-default`) on Datalayer.
+    agentspec (`agent specs get-default`) on Datalayer.
 
     Examples:
 

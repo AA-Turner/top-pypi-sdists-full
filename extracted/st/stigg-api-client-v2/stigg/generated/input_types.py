@@ -634,13 +634,24 @@ class ConsumeCreditInput(BaseModel):
     customer_id: str = Field(alias="customerId")
     dimensions: Optional[Any] = None
     environment_id: Optional[Any] = Field(alias="environmentId", default=None)
-    idempotency_key: str = Field(alias="idempotencyKey")
+    idempotency_key: Optional[str] = Field(alias="idempotencyKey", default=None)
     resource_id: Optional[str] = Field(alias="resourceId", default=None)
 
 
 class ConsumeCreditsAsyncInput(BaseModel):
-    consumptions: List["ConsumeCreditInput"]
+    consumptions: List["ConsumeCreditsAsyncItemInput"]
     environment_id: Optional[Any] = Field(alias="environmentId", default=None)
+
+
+class ConsumeCreditsAsyncItemInput(BaseModel):
+    amount: float
+    created_at: Optional[Any] = Field(alias="createdAt", default=None)
+    currency_id: str = Field(alias="currencyId")
+    customer_id: str = Field(alias="customerId")
+    dimensions: Optional[Any] = None
+    environment_id: Optional[Any] = Field(alias="environmentId", default=None)
+    idempotency_key: str = Field(alias="idempotencyKey")
+    resource_id: Optional[str] = Field(alias="resourceId", default=None)
 
 
 class ContractDTOCustomerExternalIdFilterComparison(BaseModel):

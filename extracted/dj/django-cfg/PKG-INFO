@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: django-cfg
-Version: 2.4.160
+Version: 2.4.180
 Summary: Build SaaS apps with Django using typed settings and reusable modules.
 Project-URL: Homepage, https://djangocfg.cmdop.ai
 Project-URL: Documentation, https://djangocfg.cmdop.ai
@@ -14,8 +14,6 @@ License-File: LICENSE
 Keywords: ai-agents,configuration,django,django-environ,django-settings,enterprise-django,ide-autocomplete,modern-django,nextjs-admin,pydantic,pydantic-settings,react-admin,settings,startup-validation,type-safe-config,type-safety,typescript-generation
 Classifier: Development Status :: 4 - Beta
 Classifier: Framework :: Django
-Classifier: Framework :: Django :: 5.2
-Classifier: Framework :: Django :: 6.0
 Classifier: Framework :: Django :: 6.1
 Classifier: Intended Audience :: Developers
 Classifier: License :: OSI Approved :: MIT License
@@ -31,13 +29,15 @@ Classifier: Topic :: System :: Systems Administration
 Classifier: Typing :: Typed
 Requires-Python: <3.14,>=3.12
 Requires-Dist: adrf<0.2.0,>=0.1.11
-Requires-Dist: aiohttp<4.0,>=3.13.4
+Requires-Dist: aiohttp<4.0,>=3.14.5
 Requires-Dist: aiometer<2.0,>=1.0.0
+Requires-Dist: anyio<5.0,>=4.14.2
 Requires-Dist: beautifulsoup4<5.0,>=4.13.0
 Requires-Dist: c2pa-python!=0.38.2,>=0.38.0
 Requires-Dist: cachetools<7.0,>=5.3.0
 Requires-Dist: click<9.0,>=8.2.0
 Requires-Dist: coolname<3.0,>=2.2.0
+Requires-Dist: countrystatecity-countries==3.1.0
 Requires-Dist: cryptography>=46.0.7
 Requires-Dist: django-admin-rangefilter<1.0,>=0.13.0
 Requires-Dist: django-axes[ipware]<10.0.0,>=8.0.0
@@ -51,9 +51,9 @@ Requires-Dist: django-ratelimit<5.0.0,>=4.1.0
 Requires-Dist: django-redis<8.0,>=6.0.0
 Requires-Dist: django-simple-history<4.0,>=3.7.0
 Requires-Dist: django-tailwind[reload]<5.0.0,>=4.2.0
-Requires-Dist: django<6.2,>=5.2.14
+Requires-Dist: django<6.2,>=6.1.4
 Requires-Dist: djangorestframework-simplejwt<6.0,>=5.5.1
-Requires-Dist: djangorestframework<4.0,>=3.16.0
+Requires-Dist: djangorestframework<4.0,>=3.18.3
 Requires-Dist: drf-nested-routers<1.0,>=0.95.0
 Requires-Dist: drf-spectacular-sidecar<2026.0,>=2025.8.0
 Requires-Dist: drf-spectacular<1.0,>=0.28.0
@@ -65,11 +65,12 @@ Requires-Dist: jinja2<4.0.0,>=3.1.6
 Requires-Dist: json-repair<1.0,>=0.30
 Requires-Dist: lxml<7.0,>=6.1.0
 Requires-Dist: mistune<4.0,>=3.2.1
+Requires-Dist: multidict<8.0,>=6.9.1
 Requires-Dist: notion-client<4.0,>=3.1.0
-Requires-Dist: openai<3.0,>=2.45.0
+Requires-Dist: openai<4.0,>=3.50.0
 Requires-Dist: opencv-python-headless>=5.0.0.93
 Requires-Dist: pgvector<1.0,>=0.4.2
-Requires-Dist: pillow<13.0,>=12.2.0
+Requires-Dist: pillow<14.0,>=13.0.0
 Requires-Dist: platformdirs<5.0,>=4.0
 Requires-Dist: psutil>=7.0.0
 Requires-Dist: psycopg[binary,pool]<4.0,>=3.2.0
@@ -78,6 +79,7 @@ Requires-Dist: pydantic-yaml<2.0,>=1.6.0
 Requires-Dist: pydantic<3.0,>=2.11.0
 Requires-Dist: pydantic[email]<3.0,>=2.11.0
 Requires-Dist: pygments<3.0,>=2.20.0
+Requires-Dist: pyjwt<3.0,>=2.15.1
 Requires-Dist: pyotp<3.0,>=2.9.0
 Requires-Dist: pytelegrambotapi<5.0,>=4.28.0
 Requires-Dist: pyyaml<7.0,>=6.0
@@ -88,23 +90,25 @@ Requires-Dist: remove-ai-watermarks<1.0,>=0.58.1
 Requires-Dist: requests<3.0,>=2.33.0
 Requires-Dist: rich<15.0,>=14.0.0
 Requires-Dist: setuptools>=75.0.0; python_version >= '3.13'
+Requires-Dist: sqlparse<0.7,>=0.6.1
 Requires-Dist: tenacity<10.0.0,>=9.1.2
 Requires-Dist: tiktoken<1.0,>=0.12.0
 Requires-Dist: tzlocal<6.0,>=5.3.1
 Requires-Dist: ua-parser[regex]<2.0,>=1.0.0
+Requires-Dist: urllib3<3.0,>=2.8.0
 Requires-Dist: whitenoise<7.0,>=6.8.0
 Provides-Extra: ai
 Requires-Dist: openrouter==1.3.244; extra == 'ai'
-Requires-Dist: pydantic-ai-harness[code-mode]<0.7,>=0.6.0; extra == 'ai'
-Requires-Dist: pydantic-ai-slim[openai]<3.0,>=2.10.0; extra == 'ai'
-Requires-Dist: pydantic-monty<0.0.19,>=0.0.16; extra == 'ai'
+Requires-Dist: pydantic-ai-harness[code-mode]<0.80,>=0.79.0; extra == 'ai'
+Requires-Dist: pydantic-ai-slim[openai]<3.0,>=2.79.0; extra == 'ai'
+Requires-Dist: pydantic-monty<2.0,>=1.7.0; extra == 'ai'
 Requires-Dist: toon-format<2.0,>=1.0.0; extra == 'ai'
 Provides-Extra: dev
 Requires-Dist: betterproto2-compiler<1.0,>=0.9.0; extra == 'dev'
 Requires-Dist: black>=23.0; extra == 'dev'
 Requires-Dist: build>=1.0; extra == 'dev'
 Requires-Dist: django-stubs[compatible-mypy]<7.0,>=5.2.9; extra == 'dev'
-Requires-Dist: django<6.2,>=5.2.14; extra == 'dev'
+Requires-Dist: django<6.2,>=6.1.4; extra == 'dev'
 Requires-Dist: djangorestframework-stubs[compatible-mypy]<4.0,>=3.16.8; extra == 'dev'
 Requires-Dist: factory-boy>=3.0; extra == 'dev'
 Requires-Dist: fakeredis>=2.0; extra == 'dev'
@@ -124,8 +128,6 @@ Requires-Dist: redis>=5.0; extra == 'dev'
 Requires-Dist: rich>=13.0; extra == 'dev'
 Requires-Dist: tomlkit>=0.11; extra == 'dev'
 Requires-Dist: twine>=4.0; extra == 'dev'
-Provides-Extra: django52
-Requires-Dist: django<6.2,>=5.2.14; extra == 'django52'
 Provides-Extra: docs
 Requires-Dist: mkdocs-material>=9.0; extra == 'docs'
 Requires-Dist: mkdocs>=1.5; extra == 'docs'
@@ -137,13 +139,13 @@ Requires-Dist: asyncpg<1.0,>=0.29; extra == 'full'
 Requires-Dist: boto3<2.0,>=1.34; extra == 'full'
 Requires-Dist: django-rq>=4.2.0; extra == 'full'
 Requires-Dist: django-storages<2.0,>=1.14; extra == 'full'
-Requires-Dist: django<6.2,>=5.2.14; extra == 'full'
+Requires-Dist: django<6.2,>=6.1.4; extra == 'full'
 Requires-Dist: hiredis>=2.0; extra == 'full'
 Requires-Dist: openapi-python-client<1,>=0.21; extra == 'full'
 Requires-Dist: openrouter==1.3.244; extra == 'full'
-Requires-Dist: pydantic-ai-harness[code-mode]<0.7,>=0.6.0; extra == 'full'
-Requires-Dist: pydantic-ai-slim[openai]<3.0,>=2.10.0; extra == 'full'
-Requires-Dist: pydantic-monty<0.0.19,>=0.0.16; extra == 'full'
+Requires-Dist: pydantic-ai-harness[code-mode]<0.80,>=0.79.0; extra == 'full'
+Requires-Dist: pydantic-ai-slim[openai]<3.0,>=2.79.0; extra == 'full'
+Requires-Dist: pydantic-monty<2.0,>=1.7.0; extra == 'full'
 Requires-Dist: pytest-django>=4.5; extra == 'full'
 Requires-Dist: pytest-mock>=3.0; extra == 'full'
 Requires-Dist: pytest>=7.0; extra == 'full'
@@ -184,7 +186,7 @@ Provides-Extra: s3
 Requires-Dist: boto3<2.0,>=1.34; extra == 's3'
 Requires-Dist: django-storages<2.0,>=1.14; extra == 's3'
 Provides-Extra: test
-Requires-Dist: django<6.2,>=5.2.14; extra == 'test'
+Requires-Dist: django<6.2,>=6.1.4; extra == 'test'
 Requires-Dist: factory-boy>=3.0; extra == 'test'
 Requires-Dist: fakeredis>=2.0; extra == 'test'
 Requires-Dist: import-linter>=2.0; extra == 'test'
@@ -373,8 +375,10 @@ use the [configuration reference](https://djangocfg.cmdop.ai/configuration/).
 
 ## Install the framework
 
-Requires **Python 3.12 or 3.13** and supports **Django 5.2.14+, 6.0 and 6.1**
-within the package's declared dependency range.
+Requires **Python 3.12 or 3.13** and **Django 6.1.4+ within the 6.1 series**
+(`django>=6.1.4,<6.2`). The canonical lock selects 6.1.4. Earlier Django
+lines are not supported by the current release; upgrade the host before
+installing it.
 
 ~~~bash
 python -m pip install django-cfg

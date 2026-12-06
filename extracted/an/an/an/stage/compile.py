@@ -210,6 +210,7 @@ def compile_args(
     default_easing: Any = None,
     frame_samples: Sequence[Sequence[float]] | None = None,
     light: Any = None,
+    px_per_metre: float | None = None,
 ) -> dict[str, Any]:
     """:func:`compile_shot`'s keywords for ``shot`` from settled values: the
     ONE place they are spelled out (an#713). The render path calls it with its
@@ -239,6 +240,7 @@ def compile_args(
         frame_samples=frame_samples,
         sample_fps=float(fps) if frame_samples is not None else None,
         light=light,
+        px_per_metre=px_per_metre,
     )
 
 
@@ -292,6 +294,7 @@ def rendered_compile_args(
         style_pack=resolve_pack(meta, (mall or {}).get("styles") or {}),
         default_easing=meta.default_easing,
         light=meta.light,
+        px_per_metre=meta.px_per_metre,
     )
 
 
@@ -907,6 +910,7 @@ def compile_shot(
     frame_samples: Sequence[Sequence[float]] | None = None,
     sample_fps: float | None = None,
     light: Any = None,
+    px_per_metre: float | None = None,
 ) -> CutoutSceneJSON:
     """Compile a single cutout-style `Shot` to its JS-runtime JSON form.
 
@@ -930,6 +934,10 @@ def compile_shot(
     (``shadow: contact``, :mod:`an.stage.shadow`) is cast. It reaches nothing
     else, so the document of a shot with no shadow is byte-identical with it
     or without it.
+
+    ``px_per_metre`` (an#805) is the scene's ``meta.px_per_metre``: the scale a
+    ``release`` or a ``topple`` derives its gravity from when neither the shot
+    nor the style pack names one. It reaches nothing else.
 
     ``expression_provider`` (an#98) is the seam that turns authored
     ``expression`` leaves and dialogue ``[emotion]`` sugar into per-axis
@@ -964,6 +972,14 @@ def compile_shot(
     measures pixels, where a stand-in is a wrong answer wearing a right one's
     clothes (an#33).
     """
+    kwargs = dict(locals())  # the arguments, before any other local exists
+    kwargs.pop("shot")
+    from an.action_anchors import compile_with_anchors, has_action_anchors
+
+    if has_action_anchors(shot):
+        # Actions timed by an event (an#814): compiled without them, then with
+        # the seconds the events happened at, then checked not to have moved.
+        return compile_with_anchors(shot, lambda s: compile_shot(s, **kwargs), fps=fps)
     from an.stage import STAGE_RENDERER_NAMES, draws_on_stage
 
     if not draws_on_stage(shot):
@@ -1008,6 +1024,7 @@ def compile_shot(
         ),
         sample_fps=sample_fps,
         light=light,
+        px_per_metre=px_per_metre,
     )
     replaced = stage_replacements()
     if replaced:
@@ -1044,6 +1061,8 @@ class CompileState:
     sample_fps: float | None = None
     #: The scene's light (``meta.light``, an#519): where a contact shadow is cast.
     light: Any = None
+    #: The scene's ``meta.px_per_metre`` (an#805): the falls' gravity scale.
+    px_per_metre: float | None = None
     textures: dict[str, AssetJSON] = field(default_factory=dict)
     resolutions: list[AssetResolutionJSON] = field(default_factory=list)
     overlay_children: list[NodeJSON] = field(default_factory=list)

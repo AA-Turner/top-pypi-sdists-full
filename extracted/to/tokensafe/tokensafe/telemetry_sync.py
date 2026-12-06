@@ -46,6 +46,19 @@ _DEFAULT_METRICS_DB_PATH = METRICS_DB_PATH
 _DEFAULT_SYNC_STATE_PATH = SYNC_STATE_PATH
 _DEFAULT_SYNC_LOCK_PATH = SYNC_LOCK_PATH
 
+# Provenance stamped on every event. The API refreshes licenses.client_version /
+# platform from the last event carrying them, so the admin seat row stops
+# depending on a separate `version --check` run to notice an upgrade.
+try:
+    from tokensafe.version_checker import CURRENT_VERSION as _CLIENT_VERSION
+except Exception:
+    _CLIENT_VERSION = ""
+try:
+    import platform as _platform_mod
+    _PLATFORM_TAG = f"{_platform_mod.system().lower()}-{_platform_mod.machine().lower()}"
+except Exception:
+    _PLATFORM_TAG = ""
+
 
 def _data_dir() -> str:
     if DATA_DIR != _DEFAULT_DATA_DIR:
@@ -239,8 +252,8 @@ class TelemetrySync:
         license_key: Optional[str] = None,
         email: Optional[str] = None,
         force: bool = False,
-        batch_size: int = 200,
-        timeout: float = 10.0,
+        batch_size: int = 100,
+        timeout: float = 30.0,
         verbose: bool = False
     ) -> Dict[str, Any]:
         """
@@ -327,6 +340,11 @@ class TelemetrySync:
             machine_fp = "" if os.environ.get("TOKENSAFE_TELEMETRY_DISABLED") in ("1", "true", "yes") else LicenseManager.get_machine_fingerprint()
 
             total_sent = 0
+            # Rows the server actually inserted (vs positional acks). A sync that
+            # re-sends already-stored events reports many "sent" and zero new
+            # rows; the dashboard does not move for those.
+            total_new_rows = 0
+            total_duplicates = 0
             cumulative_synced = state.get("total_synced_events", 0)
             rollup_synced = bool(state.get("lifetime_rollup_synced", False))
             has_rollup_watermark = "last_synced_rollup_tokens" in state
@@ -339,7 +357,7 @@ class TelemetrySync:
             current_last_id = last_id
             headers = {
                 "Content-Type": "application/json",
-                "User-Agent": "TokenSafe-Sync/5.9.0"
+                "User-Agent": "TokenSafe-Sync/5.10.3"
             }
             if active_key:
                 headers["Authorization"] = f"Bearer {active_key}"
@@ -367,6 +385,12 @@ class TelemetrySync:
             page_limit = 2000
             max_pages = 25
             batch_size = min(max(1, int(batch_size or 50)), 200)
+            if verbose:
+                print(
+                    f"  Syncing events after #{last_id} in batches of {batch_size} "
+                    f"(timeout {timeout:g}s)…",
+                    flush=True,
+                )
             for page_idx in range(max_pages):
                 try:
                     with closing(sqlite3.connect(db_path, timeout=5.0)) as conn:
@@ -517,9 +541,20 @@ class TelemetrySync:
                         "timestamp": ts_int,
                         "measurement": resolve_measurement(str(r["event_type"] or "PROMPT"), r["measurement"]),
                         "client_event_id": f"ev:{install_id}:{ev_id}",
+                        "client_version": _CLIENT_VERSION,
+                        "platform": _PLATFORM_TAG,
                     }))
 
+                _first_batch = True
                 for i in range(0, len(formatted_items), batch_size):
+                    if not _first_batch:
+                        # Bunny's edge closes bursts without a response ("remote
+                        # end closed connection without response") — a client
+                        # draining 500 events at 20/batch tripped it after ~4
+                        # requests. 3 req/s is plenty for a backlog and safe for
+                        # the edge.
+                        time.sleep(0.35)
+                    _first_batch = False
                     batch_items = formatted_items[i:i + batch_size]
                     chunk = [item[1] for item in batch_items if item[1] is not None]
                     body_dict = {
@@ -541,16 +576,22 @@ class TelemetrySync:
                         with urllib.request.urlopen(req, timeout=timeout, context=shared_ssl_context()) as resp:
                             if resp.status == 200:
                                 processed_n = len(chunk)
+                                new_n = 0
+                                dup_n = 0
                                 try:
                                     resp_body = json.loads(resp.read().decode("utf-8") or "{}")
                                     if "processed" in resp_body and resp_body["processed"] is not None:
                                         processed_n = max(0, min(len(chunk), int(resp_body["processed"])))
+                                    new_n = max(0, int(resp_body.get("records_saved") or 0))
+                                    dup_n = max(0, int(resp_body.get("duplicates") or 0))
                                     srv_measured = int(resp_body.get("server_monthly_measured_saved") or 0)
                                     if srv_measured > 0:
                                         from tokensafe.metrics import MetricsTracker
                                         MetricsTracker(db_path=db_path).record_server_quota_floor(srv_measured)
                                 except Exception:
                                     pass
+                                total_new_rows += new_n
+                                total_duplicates += dup_n
                                 acked_count = processed_n if chunk else 0
                                 total_sent += acked_count
                                 committed_items = batch_items[:processed_n] if chunk else batch_items
@@ -585,6 +626,8 @@ class TelemetrySync:
                                     "last_synced_rollup_orig": last_synced_rollup_orig,
                                     "last_synced_rollup_usd": last_synced_rollup_usd,
                                 })
+                                if verbose:
+                                    print(f"  … {total_sent:,} sent", flush=True)
                                 if current_last_id > prev_last_id:
                                     _sync_meta_write(db_path, {"last_synced_event_id": current_last_id})
                                 if chunk and processed_n < len(chunk):
@@ -615,6 +658,8 @@ class TelemetrySync:
             return {
                 "success": True,
                 "synced_events": total_sent,
+                "records_saved": total_new_rows,
+                "duplicates": total_duplicates,
                 "total_synced": cumulative_synced,
                 "message": f"Successfully synchronized {total_sent:,} events to TokenSafe Cloud."
             }

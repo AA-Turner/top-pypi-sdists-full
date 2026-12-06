@@ -51,9 +51,9 @@ META_TABLE = "lab_meta"
 
 # --- compose の version 固定イメージ（drift はテストで検出） ---
 LAB_IMAGES = {
-    "lab-postgres": "postgres:16.6-alpine",
+    "lab-postgres": "postgres:16.16-alpine",
     "lab-qdrant": "qdrant/qdrant:v1.12.5",
-    "lab-minio": "minio/minio:RELEASE.2024-01-16T16-07-38Z",
+    "lab-minio": "cgr.dev/chainguard/minio@sha256:7cba7a29c46ea160cf4680fec4071732fb46837c2ef403bd322cd8ed8a7c2589",
 }
 
 # service ごとの公開 host port（port 競合検査はこの全 port を対象にする）

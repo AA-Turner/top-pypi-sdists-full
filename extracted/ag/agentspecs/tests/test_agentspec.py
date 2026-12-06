@@ -953,7 +953,6 @@ EXAMPLES = {
     "deck-maker": AgentKind.CHAT,
     "player": AgentKind.CHAT,
     "sheet-maker": AgentKind.CHAT,
-    "shop-at-online-shop": AgentKind.CHAT,
     # The home page's live demos: chats on
     # example data that a visitor signed out may talk to, each its agent's variant.
     "marketer-demo": AgentKind.CHAT,
@@ -1135,12 +1134,12 @@ def test_accounting_only_reads_the_books_and_asks_before_anything_that_would_cha
 
 def test_the_python_examples_sit_beside_their_spec() -> None:
     """An example built in Python keeps its `app.py` in a folder named
-    for it, and its spec is the one `agent agentspecs build` wrote from it."""
+    for it, and its spec is the one `agent specs build` wrote from it."""
     built = sorted(path.parent.name for path in AGENTS_DIR.glob("*/app.py"))
     assert built == ["customer-interview", "exchange-desk", "report-from-a-file"]
     for identity in built:
         text = (AGENTS_DIR / f"{identity}.yaml").read_text()
-        assert text.startswith("# Built from app.py by `agent agentspecs build`"), identity
+        assert text.startswith("# Built from app.py by `agent specs build`"), identity
         assert "# agent:code " in text, identity
 
 

@@ -6,9 +6,13 @@ from typing import Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.email_marketing_sender_managed_type_0_records_item_status import (
+    EmailMarketingSenderManagedType0RecordsItemStatus,
+)
 from ..models.email_marketing_sender_managed_type_0_records_item_type import (
     EmailMarketingSenderManagedType0RecordsItemType,
 )
+from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="EmailMarketingSenderManagedType0RecordsItem")
 
@@ -22,6 +26,9 @@ class EmailMarketingSenderManagedType0RecordsItem:
         value (str):
         purpose (str): ownership, spf, dkim, dmarc, return_path, or the provider's own label.
         required (bool):
+        status (EmailMarketingSenderManagedType0RecordsItemStatus | Unset): This record's own state where the provider
+            reports one (P5-016: the EU route reports DKIM and the bounce domain separately). Absent or null = not reported
+            on its own; the domain `status` covers it.
     """
 
     name: str
@@ -29,6 +36,7 @@ class EmailMarketingSenderManagedType0RecordsItem:
     value: str
     purpose: str
     required: bool
+    status: EmailMarketingSenderManagedType0RecordsItemStatus | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -42,6 +50,10 @@ class EmailMarketingSenderManagedType0RecordsItem:
 
         required = self.required
 
+        status: str | Unset = UNSET
+        if not isinstance(self.status, Unset):
+            status = self.status.value
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -53,6 +65,8 @@ class EmailMarketingSenderManagedType0RecordsItem:
                 "required": required,
             }
         )
+        if status is not UNSET:
+            field_dict["status"] = status
 
         return field_dict
 
@@ -69,12 +83,20 @@ class EmailMarketingSenderManagedType0RecordsItem:
 
         required = d.pop("required")
 
+        _status = d.pop("status", UNSET)
+        status: EmailMarketingSenderManagedType0RecordsItemStatus | Unset
+        if isinstance(_status, Unset):
+            status = UNSET
+        else:
+            status = EmailMarketingSenderManagedType0RecordsItemStatus(_status)
+
         email_marketing_sender_managed_type_0_records_item = cls(
             name=name,
             type_=type_,
             value=value,
             purpose=purpose,
             required=required,
+            status=status,
         )
 
         email_marketing_sender_managed_type_0_records_item.additional_properties = d

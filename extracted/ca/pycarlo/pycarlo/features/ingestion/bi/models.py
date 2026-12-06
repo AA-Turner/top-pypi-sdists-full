@@ -2,8 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from dataclasses_json import DataClassJsonMixin, config
-
+from pycarlo.common.dataclass_json import DataClassJsonMixin, config
 from pycarlo.features.ingestion.models import (
     AssetRef,
     Tag,

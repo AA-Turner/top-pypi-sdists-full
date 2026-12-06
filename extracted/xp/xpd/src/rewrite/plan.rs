@@ -12,6 +12,13 @@ use sha2::{Digest, Sha256};
 
 use super::call_edit::target_call;
 use super::move_module::importers_of;
+use super::plan_ops::{
+    ArgSlotSpec, BindingTargetMode, ChainMethodMode, RewriteTargetMode, add_newtypes_details,
+    cast_binary_details, chain_method_details, enum_dtype_details, extract_lookup_details,
+    inject_binding_arg_details, insert_stmt_before_details, prepend_prefix_details,
+    rename_symbol_details, replace_call_args_details, rewrite_call_target_details,
+    route_sample_weight_details, scale_comparison_details,
+};
 use super::rng_migrate::summarize_scope;
 use crate::catalog::Filters;
 use crate::source::File;
@@ -28,6 +35,15 @@ pub(crate) enum EvidenceKind {
     ScopeVariables,
 }
 
+/// Target mode for [`FixPlanSpec::ExtractTypedSchema`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum SchemaTargetMode {
+    #[default]
+    Annotation,
+    WrapJsonReturn,
+}
+
 /// Rule-level declaration of a typed-hole fix plan in `metadata.fixPlan`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
@@ -35,21 +51,85 @@ pub(crate) enum FixPlanSpec {
     InjectCallArg {
         #[serde(default, rename = "targetKwarg")]
         target_kwarg: Option<String>,
+        #[serde(default, rename = "altKwarg")]
+        alt_kwarg: Option<String>,
         #[serde(default, rename = "positionalIndex")]
         positional_index: Option<usize>,
+        #[serde(default, rename = "replaceExisting")]
+        replace_existing: bool,
+        #[serde(default, rename = "defaultValue")]
+        default_value: Option<String>,
         #[serde(default = "default_evidence")]
         evidence: EvidenceKind,
     },
     ChooseKwargEnum {
         kwarg: String,
+        #[serde(default, rename = "positionalIndex")]
+        positional_index: Option<usize>,
         choices: Vec<String>,
         #[serde(default, rename = "replaceExisting")]
         replace_existing: bool,
+        #[serde(default)]
+        upsert: bool,
+    },
+    ReplaceCallArgs {
+        slots: Vec<ArgSlotSpec>,
+        #[serde(default, rename = "extraKwargs")]
+        extra_kwargs: BTreeMap<String, String>,
+        #[serde(default, rename = "deleteKwargs")]
+        delete_kwargs: Vec<String>,
+        #[serde(default = "default_evidence")]
+        evidence: EvidenceKind,
+    },
+    InsertStatementBefore {
+        template: String,
+        #[serde(default, rename = "defaultValue")]
+        default_value: Option<String>,
+        #[serde(default = "default_evidence")]
+        evidence: EvidenceKind,
+    },
+    InjectBindingArg {
+        #[serde(rename = "targetKwarg")]
+        target_kwarg: String,
+        #[serde(rename = "targetMode")]
+        target_mode: BindingTargetMode,
+        #[serde(default, rename = "defaultValue")]
+        default_value: Option<String>,
+        #[serde(default = "default_evidence")]
+        evidence: EvidenceKind,
+    },
+    ChainReceiverMethod {
+        mode: ChainMethodMode,
+        #[serde(default)]
+        method: Option<String>,
+        #[serde(default = "default_evidence")]
+        evidence: EvidenceKind,
     },
     RenameModule,
-    ExtractTypedSchema,
+    RenameSymbol,
+    ExtractTypedSchema {
+        #[serde(default)]
+        mode: SchemaTargetMode,
+    },
+    AddNewTypes,
+    ReplaceKwargEnumDtype,
+    CastBinaryOperand,
+    PrependStringPrefix,
+    ExtractLookupTable,
+    ScaleComparisonSide,
+    RouteSampleWeight,
+    RewriteCallTarget {
+        mode: RewriteTargetMode,
+        #[serde(default = "default_evidence")]
+        evidence: EvidenceKind,
+    },
     DeferImportSideEffect,
     MigrateScopeRng,
+    AddProjectDependency {
+        package: String,
+        #[serde(default)]
+        group: Option<String>,
+    },
     RefactorBrief {
         contract: String,
         #[serde(default)]
@@ -67,10 +147,24 @@ impl FixPlanSpec {
         match self {
             Self::InjectCallArg { .. } => "inject-call-arg",
             Self::ChooseKwargEnum { .. } => "choose-kwarg-enum",
+            Self::ReplaceCallArgs { .. } => "replace-call-args",
+            Self::InsertStatementBefore { .. } => "insert-statement-before",
+            Self::InjectBindingArg { .. } => "inject-binding-arg",
+            Self::ChainReceiverMethod { .. } => "chain-receiver-method",
             Self::RenameModule => "rename-module",
-            Self::ExtractTypedSchema => "extract-typed-schema",
+            Self::RenameSymbol => "rename-symbol",
+            Self::ExtractTypedSchema { .. } => "extract-typed-schema",
+            Self::AddNewTypes => "add-new-types",
+            Self::ReplaceKwargEnumDtype => "replace-kwarg-enum-dtype",
+            Self::CastBinaryOperand => "cast-binary-operand",
+            Self::PrependStringPrefix => "prepend-string-prefix",
+            Self::ExtractLookupTable => "extract-lookup-table",
+            Self::ScaleComparisonSide => "scale-comparison-side",
+            Self::RouteSampleWeight => "route-sample-weight",
+            Self::RewriteCallTarget { .. } => "rewrite-call-target",
             Self::DeferImportSideEffect => "defer-import-side-effect",
             Self::MigrateScopeRng => "migrate-scope-rng",
+            Self::AddProjectDependency { .. } => "add-project-dependency",
             Self::RefactorBrief { .. } => "refactor-brief",
         }
     }
@@ -158,13 +252,20 @@ pub(crate) fn collect_plans(
         paths,
         |file, source, cache, settings, _| {
             let Some(source) = source else {
-                return Ok(Vec::new());
+                return Ok((Vec::new(), crate::package_check::Calls::default()));
             };
-            let plans = extract_file_plans(root, file, source, cache, settings);
-            Ok(plans)
+            Ok(extract_file_plans_with_calls(
+                root, file, source, cache, settings,
+            ))
         },
     )?;
-    let mut plans: Vec<PlanItem> = per_file.into_iter().flatten().collect();
+    let mut plans: Vec<PlanItem> = Vec::new();
+    let mut merged_calls = crate::package_check::Calls::default();
+    for (file_plans, calls) in per_file {
+        plans.extend(file_plans);
+        merged_calls.merge(calls);
+    }
+    plans.extend(collect_package_check_plans(&workspace, &merged_calls)?);
     plans.sort_by(|a, b| (&a.file, a.range.start, &a.rule).cmp(&(&b.file, b.range.start, &b.rule)));
     let total_plans = plans.len();
     Ok(PlanBundle {
@@ -172,6 +273,78 @@ pub(crate) fn collect_plans(
         total_plans,
         plans,
     })
+}
+
+fn collect_package_check_plans(
+    workspace: &Workspace,
+    calls: &crate::package_check::Calls,
+) -> Result<Vec<PlanItem>> {
+    let issues = workspace.package_issues(calls)?;
+    if issues.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Some(pyproject_path) = crate::package_check::nearest_pyproject(&workspace.root) else {
+        return Ok(Vec::new());
+    };
+    let Ok(toml_src) = fs::read_to_string(&pyproject_path) else {
+        return Ok(Vec::new());
+    };
+    let rel_path = pyproject_path
+        .strip_prefix(&workspace.root)
+        .unwrap_or(&pyproject_path)
+        .to_path_buf();
+    let file_hash = sha256_hex(toml_src.as_bytes());
+    let mut out = Vec::new();
+    for issue in issues {
+        let Some(check) = workspace
+            .catalog
+            .packs
+            .iter()
+            .filter(|pack| pack.module == issue.id.package())
+            .flat_map(|pack| pack.package_checks.iter())
+            .find(|check| check.id == issue.id.name())
+        else {
+            continue;
+        };
+        let group = check.target_dep_group().to_owned();
+        let rule_name = issue.id.to_string();
+        let pid = plan_id_for(&rule_name, &rel_path, &(0..0));
+        let holes = vec![
+            HoleSpec {
+                name: "package".to_owned(),
+                kind: "string".to_owned(),
+                choices: Vec::new(),
+                default: Some(json!(check.package)),
+            },
+            HoleSpec {
+                name: "group".to_owned(),
+                kind: "enum".to_owned(),
+                choices: vec!["dependencies".to_owned(), "dev".to_owned()],
+                default: Some(json!(group)),
+            },
+        ];
+        let candidates = vec![json!({ "package": check.package, "group": group })];
+        let evidence = json!({
+            "manifest": rel_path.display().to_string(),
+            "package": check.package,
+            "group": group,
+        });
+        out.push(PlanItem {
+            plan_id: pid,
+            kind: "add-project-dependency",
+            rule: rule_name,
+            file: rel_path.clone(),
+            file_sha256: file_hash.clone(),
+            line: 1,
+            column: 1,
+            range: 0..0,
+            message: issue.message,
+            holes,
+            evidence,
+            candidates,
+        });
+    }
+    Ok(out)
 }
 
 /// Extracts all [`PlanItem`] entries for one scanned source file.
@@ -182,12 +355,23 @@ pub(crate) fn extract_file_plans(
     cache: &crate::scan::ScanCache<'_>,
     settings: &crate::settings::Settings,
 ) -> Vec<PlanItem> {
+    extract_file_plans_with_calls(workspace_root, file, source, cache, settings).0
+}
+
+fn extract_file_plans_with_calls(
+    workspace_root: &Path,
+    file: File<'_>,
+    source: &str,
+    cache: &crate::scan::ScanCache<'_>,
+    settings: &crate::settings::Settings,
+) -> (Vec<PlanItem>, crate::package_check::Calls) {
     let language = crate::source::language_of(file.path);
     if language != ast_grep_language::SupportLang::Python {
-        return Vec::new();
+        return (Vec::new(), crate::package_check::Calls::default());
     }
     let tree = syntax::parse(source);
     let linted = cache.report_parsed(file, source, &tree, settings, crate::scan::ReportMode::Full);
+    let calls = linted.calls;
     let file_hash = sha256_hex(source.as_bytes());
     let mut out = Vec::new();
     let mut seen_scopes: BTreeSet<(String, usize)> = BTreeSet::new();
@@ -230,7 +414,7 @@ pub(crate) fn extract_file_plans(
             candidates,
         });
     }
-    out
+    (out, calls)
 }
 
 /// Finds the innermost AST node in `tree` matching exact byte range `range`.
@@ -250,12 +434,21 @@ fn build_plan_details(
         FixPlanSpec::InjectCallArg {
             target_kwarg,
             positional_index,
+            default_value,
             evidence,
-        } => inject_call_arg_details(node, target_kwarg.as_deref(), *positional_index, *evidence),
+            ..
+        } => inject_call_arg_details(
+            node,
+            target_kwarg.as_deref(),
+            *positional_index,
+            default_value.as_deref(),
+            *evidence,
+        ),
         FixPlanSpec::ChooseKwargEnum {
             kwarg,
             choices,
             replace_existing,
+            ..
         } => {
             let mode = if *replace_existing {
                 KwargEditMode::Replace
@@ -264,10 +457,70 @@ fn build_plan_details(
             };
             choose_kwarg_enum_details(node, kwarg, choices, mode)
         }
+        FixPlanSpec::ReplaceCallArgs {
+            slots,
+            extra_kwargs,
+            evidence,
+            ..
+        } => replace_call_args_details(node, slots, extra_kwargs, *evidence),
+        FixPlanSpec::InsertStatementBefore {
+            template,
+            default_value,
+            evidence,
+        } => insert_stmt_before_details(node, template, default_value.as_deref(), *evidence),
+        FixPlanSpec::InjectBindingArg {
+            target_kwarg,
+            target_mode,
+            default_value,
+            evidence,
+        } => inject_binding_arg_details(
+            node,
+            target_kwarg,
+            *target_mode,
+            default_value.as_deref(),
+            *evidence,
+        ),
+        FixPlanSpec::ChainReceiverMethod {
+            mode,
+            method,
+            evidence,
+        } => chain_method_details(node, *mode, method.as_deref(), *evidence),
         FixPlanSpec::RenameModule => rename_module_details(workspace_root, file, tree),
-        FixPlanSpec::ExtractTypedSchema => extract_typed_schema_details(node),
+        FixPlanSpec::RenameSymbol => rename_symbol_details(node),
+        FixPlanSpec::ExtractTypedSchema { .. } => extract_typed_schema_details(node),
+        FixPlanSpec::AddNewTypes => add_newtypes_details(node),
+        FixPlanSpec::ReplaceKwargEnumDtype => enum_dtype_details(node),
+        FixPlanSpec::CastBinaryOperand => cast_binary_details(node),
+        FixPlanSpec::PrependStringPrefix => prepend_prefix_details(node),
+        FixPlanSpec::ExtractLookupTable => extract_lookup_details(node),
+        FixPlanSpec::ScaleComparisonSide => scale_comparison_details(node),
+        FixPlanSpec::RouteSampleWeight => route_sample_weight_details(node),
+        FixPlanSpec::RewriteCallTarget { mode, evidence } => {
+            rewrite_call_target_details(node, *mode, *evidence)
+        }
         FixPlanSpec::DeferImportSideEffect => defer_side_effect_details(tree, source, node),
         FixPlanSpec::MigrateScopeRng => migrate_rng_details(node),
+        FixPlanSpec::AddProjectDependency { package, group } => {
+            let grp = group.as_deref().unwrap_or("dependencies");
+            (
+                vec![
+                    HoleSpec {
+                        name: "package".to_owned(),
+                        kind: "string".to_owned(),
+                        choices: Vec::new(),
+                        default: Some(json!(package)),
+                    },
+                    HoleSpec {
+                        name: "group".to_owned(),
+                        kind: "enum".to_owned(),
+                        choices: vec!["dependencies".to_owned(), "dev".to_owned()],
+                        default: Some(json!(grp)),
+                    },
+                ],
+                json!({ "package": package, "group": grp }),
+                vec![json!({ "package": package, "group": grp })],
+            )
+        }
         FixPlanSpec::RefactorBrief { contract, verify } => {
             refactor_brief_details(node, contract, verify.as_deref())
         }
@@ -278,17 +531,28 @@ fn inject_call_arg_details(
     node: &Node<'_>,
     target_kwarg: Option<&str>,
     positional_index: Option<usize>,
+    default_value: Option<&str>,
     evidence: EvidenceKind,
 ) -> (Vec<HoleSpec>, Value, Vec<Value>) {
-    let ranked = extract_expr_candidates(node, evidence);
-    let default = ranked.first().map(|c| json!(c));
+    let mut ranked = extract_expr_candidates(node, evidence);
+    if let Some(def) = default_value
+        && !ranked.iter().any(|c| c == def)
+    {
+        ranked.push(def.to_owned());
+    }
+    let default = default_value
+        .map(|d| json!(d))
+        .or_else(|| ranked.first().map(|c| json!(c)));
     let holes = vec![HoleSpec {
         name: "expr".to_owned(),
         kind: "python-expr".to_owned(),
         choices: Vec::new(),
         default,
     }];
-    let candidates = ranked.iter().map(|c| json!({ "expr": c })).collect();
+    let mut candidates: Vec<Value> = ranked.iter().map(|c| json!({ "expr": c })).collect();
+    if let Some(def) = default_value {
+        candidates.insert(0, json!({ "expr": def }));
+    }
     let ev = json!({
         "target_kwarg": target_kwarg,
         "positional_index": positional_index,
@@ -508,7 +772,7 @@ fn refactor_brief_details(
     (holes, ev, Vec::new())
 }
 
-fn extract_expr_candidates(node: &Node<'_>, kind: EvidenceKind) -> Vec<String> {
+pub(crate) fn extract_expr_candidates(node: &Node<'_>, kind: EvidenceKind) -> Vec<String> {
     let scope = super::scope::enclosing_scope(node).unwrap_or_else(|| node.root().root());
     let mut names = BTreeSet::new();
     for n in scope.dfs() {

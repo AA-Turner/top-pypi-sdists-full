@@ -64,7 +64,16 @@ TQ_MIRROR(TqFinal, TqHostFinal, lse_stride_n);
 TQ_MIRROR(TqFinal, TqHostFinal, plan);
 TQ_MIRROR(TqFinal, TqHostFinal, plan_rows);
 TQ_MIRROR(TqFinal, TqHostFinal, plan_counter);
+TQ_MIRROR(TqFinal, TqHostFinal, o_float);
 TQ_MIRROR(TqSink, TqHostSink, row_stride);
+static_assert(sizeof(TqRotGate) == sizeof(TqHostRotGate) && alignof(TqRotGate) == alignof(TqHostRotGate),
+              "TqHostRotGate does not mirror TqRotGate");
+TQ_MIRROR(TqRotGate, TqHostRotGate, rot);
+TQ_MIRROR(TqRotGate, TqHostRotGate, gate);
+TQ_MIRROR(TqRotGate, TqHostRotGate, gate_stride);
+TQ_MIRROR(TqRotGate, TqHostRotGate, rot_fp32);
+TQ_MIRROR(TqRotGate, TqHostRotGate, rot_head_stride);
+TQ_MIRROR(TqRotGate, TqHostRotGate, rot_gqa);
 TQ_MIRROR(TkvDecodeLoader::LoaderTensors, TqHostCodecTensors, k_centroids);
 TQ_MIRROR(TkvDecodeLoader::LoaderTensors, TqHostCodecTensors, v_centroids);
 TQ_MIRROR(TkvDecodeLoader::LoaderTensors, TqHostCodecTensors, k_packed_off);
@@ -133,6 +142,22 @@ static_assert(sizeof(TqOscarProblems) == sizeof(TqHostOscarProblems), "TqHostOsc
 TQ_MIRROR(TqOscarProblems, TqHostOscarProblems, p);
 TQ_MIRROR(TqOscarProblems, TqHostOscarProblems, count);
 #undef TQ_MIRROR
+
+#if TQ_TABLE_MLA
+// The single-token kernel's SMEM ahead of an MLA build's codec table: the
+// wide body's slice tiles and rings (an fp16-exact table), else one K(=V)
+// tile plus the score tail. A template, so the branch not taken is never
+// instantiated.
+template <typename L>
+__host__ __device__ constexpr int tq_shared_latent_kv_bytes()
+{
+    if constexpr (tq_decode_mma_wide_on<L>())
+        return tq_decode_mma_kv_bytes<L>();
+    else
+        return TILE_TOKENS * (HEAD_DIM_V + SMEM_PAD_FLOATS + HEAD_DIM_R)
+             * (int)sizeof(typename L::SmemDtype);
+}
+#endif
 
 // ── the variant's constants ─────────────────────────────────────────
 constexpr TqDecodeMeta tq_decode_meta_value()
@@ -225,12 +250,17 @@ constexpr TqDecodeMeta tq_decode_meta_value()
         constexpr int floats = L::codec_smem_floats<K_BIT_WIDTH, V_BIT_WIDTH>();
         m.cm_wide = kWide ? 1 : 0;
         m.cm_verify_mma = kVerify ? 1 : 0;
+        m.c_streamk = tq_verify_streamk_gqa_on<L>() ? 1 : 0;
         m.cm_block_y = (kWide || kVerify) ? tq_mtp_block_size<L>() / BDX : BDY;
         m.cm_smem = kVerify ? tq_verify_mma_smem_bytes()
                             : (kWide ? tq_verify_mma_wide_kv_bytes<L>()
                                      : 2 * TILE_TOKENS * (TQ_HEAD_DIM + SMEM_PAD_FLOATS)
                                            * (int)sizeof(typename L::SmemDtype))
                                   + floats * (int)sizeof(float);
+        if constexpr (tq_verify_packed_on<L>()) {
+            m.cm_block_y = TqSkvShape::kThreads / BDX;
+            m.cm_smem = TqSkvShape::kSmem;
+        }
         m.cm_mma_warps = tq_decode_mma_warps();
         m.cm_k_row = L::row_bytes<K_BIT_WIDTH, VEC_SIZE>();
         m.cm_v_row = L::row_bytes<V_BIT_WIDTH, VEC_SIZE>();
@@ -259,8 +289,7 @@ constexpr TqDecodeMeta tq_decode_meta_value()
     // HEAD_DIM_R are multiples of 32, so the bf16 region ends fp32-aligned.
     static_assert(((HEAD_DIM_V + HEAD_DIM_R) * 2) % 4 == 0,
                   "codec table must land fp32-aligned after the bf16 tiles");
-    constexpr int kSlSmem = TILE_TOKENS * (HEAD_DIM_V + SMEM_PAD_FLOATS + HEAD_DIM_R)
-                              * (int)sizeof(typename SL::SmemDtype)
+    constexpr int kSlSmem = tq_shared_latent_kv_bytes<SL>()
                           + SL::codec_smem_floats<K_BIT_WIDTH, V_BIT_WIDTH>() * (int)sizeof(float);
 #else
     using SL = BypassLatentMqaDecodeLoader;
@@ -275,6 +304,11 @@ constexpr TqDecodeMeta tq_decode_meta_value()
     m.sl_block = tq_decode_block_size<SL>();
     m.sl_smem = kSlSmem;
     m.sl_mma = tq_decode_latent_mma_on<SL>() ? 1 : 0;
+    if constexpr (tq_decode_streamk_on<SL>()) {
+        m.sl_streamk = 1;
+        m.sl_block = TqSkShape::kThreads;
+        m.sl_smem = TqSkShape::kSmem;
+    }
     if constexpr (tq_decode_latent_mma_on<SL>()) {
         using T = TqLatentMma<1>;
         static_assert(SL::codec_smem_floats<K_BIT_WIDTH, V_BIT_WIDTH>() * 4 <= T::kCodecBytes,
@@ -317,8 +351,12 @@ inline TqDecodeKernels tq_decode_kernel_table()
 #if TQ_BLOCK_M > 1
     using Policy = OutputPolicy_MTP<TQ_BLOCK_M, MTP_ROW_TILE>;
 #if TQ_TABLE_CODEC
-    t.k[kTqMtpAttendCodec] = (const void*)
-        tq_decode_unified_splitk_mtp_kernel<TkvDecodeLoader, ActiveRangePolicy, Policy>;
+    if constexpr (tq_verify_streamk_gqa_on<TkvDecodeLoader>())
+        t.k[kTqMtpAttendCodec] = (const void*)
+            tq_verify_streamk_gqa_kernel<TkvDecodeLoader, ActiveRangePolicy, Policy>;
+    else
+        t.k[kTqMtpAttendCodec] = (const void*)
+            tq_decode_unified_splitk_mtp_kernel<TkvDecodeLoader, ActiveRangePolicy, Policy>;
     if constexpr (tq_verify_mma_wide_on<TkvDecodeLoader>() && EMIT_AGING_SCORES)
         t.k[kTqMtpAgingSum] = (const void*)tq_verify_wide_aging_sum<ActiveRangePolicy, TQ_BLOCK_M>;
 #endif
@@ -327,8 +365,13 @@ inline TqDecodeKernels tq_decode_kernel_table()
         tq_decode_unified_splitk_mtp_kernel<BypassDecodeLoader, ActiveRangePolicy, Policy>;
 #endif
 #if TQ_TABLE_MLA
-    t.k[kTqMtpAttendMla] = (const void*)
-        tq_decode_unified_splitk_mtp_kernel<MlaDecodeLoader, ActiveRangePolicy, Policy>;
+    // Verify rows run through the stream-K body as packed (row, head) columns.
+    if constexpr (tq_decode_streamk_on<MlaDecodeLoader>())
+        t.k[kTqMtpAttendMla] =
+            (const void*)tq_decode_streamk_kernel<MlaDecodeLoader, ActiveRangePolicy>;
+    else
+        t.k[kTqMtpAttendMla] = (const void*)
+            tq_decode_unified_splitk_mtp_kernel<MlaDecodeLoader, ActiveRangePolicy, Policy>;
 #endif
     t.k[kTqMtpReduce] =
         (const void*)tq_splitk_reduce_kernel_split_mtp<TQ_HEAD_DIM, REDUCE_NWARPS, false>;
@@ -343,7 +386,8 @@ inline TqDecodeKernels tq_decode_kernel_table()
 #if TQ_TABLE_SINGLE
 #if TQ_TABLE_CODEC
     // The head-packed build checks its SMEM against the plain kernel too.
-    t.k[kTqAttendCodec] = (const void*)tq_decode_unified_splitk_kernel<TkvDecodeLoader, ActiveRangePolicy>;
+    t.k[kTqAttendCodec] =
+        (const void*)tq_decode_unified_splitk_kernel<TkvDecodeLoader, ActiveRangePolicy>;
 #if TQ_HEADPACK
     t.k[kTqAttendHeadpack] = (const void*)tq_decode_headpack_splitk_kernel<ActiveRangePolicy>;
 #endif
@@ -360,8 +404,12 @@ inline TqDecodeKernels tq_decode_kernel_table()
         TQ_HEAD_DIM, false, TQ_REDUCE_NCHUNK, kTqRoundedFloatStore>;
     t.k[kTqReduceMlaRoundedFloatLse] = (const void*)tq_splitk_reduce_kernel_split<
         TQ_HEAD_DIM, true, TQ_REDUCE_NCHUNK, kTqRoundedFloatStore>;
-    t.k[kTqAttendMla] =
-        (const void*)tq_decode_unified_splitk_kernel<MlaDecodeLoader, ActiveRangePolicy>;
+    if constexpr (tq_decode_streamk_on<MlaDecodeLoader>())
+        t.k[kTqAttendMla] =
+            (const void*)tq_decode_streamk_kernel<MlaDecodeLoader, ActiveRangePolicy>;
+    else
+        t.k[kTqAttendMla] =
+            (const void*)tq_decode_unified_splitk_kernel<MlaDecodeLoader, ActiveRangePolicy>;
 #endif
 #if TQ_TABLE_LATENT_MQA
     t.k[kTqAttendLatentMqa] = (const void*)
@@ -383,6 +431,10 @@ inline TqDecodeKernels tq_decode_kernel_table()
     t.k[kTqReduceSplitLse] = (const void*)tq_splitk_reduce_kernel_split<TQ_HEAD_DIM, true, 1>;
     t.k[kTqReduceSplitChunkedLse] = (const void*)tq_splitk_reduce_kernel_split<TQ_HEAD_DIM, true>;
     t.k[kTqReduceGroup] = (const void*)tq_splitk_reduce_kernel_split<TQ_HEAD_DIM, false, 1, true>;
+#if TQ_RELBIAS
+    if constexpr (TQ_HEAD_DIM == 128 && LOGICAL_HEAD_DIM == 128)
+        t.k[kTqReduceSplitRot] = (const void*)tq_splitk_reduce_rot_kernel<TQ_HEAD_DIM, EMIT_LSE>;
+#endif
 #endif  // TQ_TABLE_SINGLE
     return t;
 }

@@ -22,7 +22,7 @@ test('the API surface is exactly the documented one', () => {
     'getRenderer',
     'newChat',
     'on',
-    'openSession',
+    'openChat',
     'openView',
     'provideContext',
     'ready',
@@ -30,7 +30,7 @@ test('the API surface is exactly the documented one', () => {
     'registerCommand',
     'registerMessageAction',
     'registerRenderer',
-    'registerToolView',
+    'registerToolCard',
     'registerView',
     'send',
     'setDraft',
@@ -40,7 +40,7 @@ test('the API surface is exactly the documented one', () => {
     'url',
     'version',
   ]);
-  assert.deepEqual([...EVENTS], ['session', 'agent', 'run-start', 'run-end', 'theme', 'view']);
+  assert.deepEqual([...EVENTS], ['chat', 'agent', 'run-start', 'run-end', 'theme', 'view']);
   assert.ok(Object.isFrozen(lovia));
 });
 
@@ -130,7 +130,7 @@ test('actions reach the page, normalized', async () => {
     send: (t) => calls.push(['send', t]),
     setDraft: (t) => calls.push(['setDraft', t]),
     newChat: () => calls.push(['newChat']),
-    openSession: async (id) => void calls.push(['openSession', id]),
+    openChat: async (id) => void calls.push(['openChat', id]),
     toast: (t, o) => calls.push(['toast', t, o.type]),
     state: () => ({ sessionId: 's1', agent: 'bot', theme: 'dark', lang: 'zh', busy: true }),
   });
@@ -138,14 +138,14 @@ test('actions reach the page, normalized', async () => {
   lovia.send('   '); // nothing to send
   lovia.setDraft('draft');
   lovia.newChat();
-  await lovia.openSession('s9');
+  await lovia.openChat('s9');
   lovia.toast('saved');
   lovia.toast('oops', { type: 'error' });
   assert.deepEqual(calls, [
     ['send', 'hi'],
     ['setDraft', 'draft'],
     ['newChat'],
-    ['openSession', 's9'],
+    ['openChat', 's9'],
     ['toast', 'saved', 'info'],
     ['toast', 'oops', 'error'],
   ]);
@@ -153,6 +153,37 @@ test('actions reach the page, normalized', async () => {
   assert.equal(state.sessionId, 's1');
   assert.equal(state.busy, true);
   assert.ok(Object.isFrozen(state));
+});
+
+test('toast() passes a timeout and an action through, and nothing else', () => {
+  const calls = [];
+  configureLovia({ toast: (text, opts) => calls.push([text, opts]) });
+  const ran = [];
+  const action = { label: 'Undo', run() { ran.push(this === action); } };
+  lovia.toast('Archived', { timeout: 0, action, key: 'k', type: 'success' });
+  lovia.toast('Saved', { type: 'error' });
+  const [[text, opts], [, plain]] = calls;
+  assert.equal(text, 'Archived');
+  assert.deepEqual(Object.keys(opts), ['type', 'timeout', 'action']);
+  assert.equal(opts.type, 'info');
+  assert.equal(opts.timeout, 0);
+  assert.equal(opts.action.label, 'Undo');
+  opts.action.run();
+  assert.deepEqual(ran, [true]); // called as the caller's method
+  assert.deepEqual(plain, { type: 'error' });
+  assert.throws(() => lovia.toast('x', { action: { label: 'Go' } }), /expected action \{ label, run \}/);
+});
+
+test('toast() takes a timeout setTimeout can keep, and throws on any other', () => {
+  const timeouts = [];
+  configureLovia({ toast: (_text, opts) => timeouts.push(opts.timeout) });
+  for (const ok of [0, 1, 1500, 2_147_483_647]) lovia.toast('x', { timeout: ok });
+  assert.deepEqual(timeouts, [0, 1, 1500, 2_147_483_647]);
+  // Past setTimeout's 32-bit limit it fires at once; below 1 but not 0, too.
+  for (const bad of [2_147_483_648, Infinity, -1, -Infinity, 0.5, NaN, '1000', null]) {
+    assert.throws(() => lovia.toast('x', { timeout: bad }), TypeError, String(bad));
+  }
+  assert.equal(timeouts.length, 4); // none of them reached the page
 });
 
 test('url() turns an app path into a URL under the mount prefix', () => {

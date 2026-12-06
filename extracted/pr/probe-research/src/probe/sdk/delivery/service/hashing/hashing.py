@@ -24,6 +24,12 @@ MAX_CHILDREN = 2
 #: A child with no job this long exits (its thread with it).
 IDLE_S = 60.0
 CHILD_MODULE = "probe.sdk.delivery.service.hashing.child"
+#: Jobs waiting for a child, at most: past it a job is answered busy at once, so a stalled child never queues
+#: callers' passed fds without limit (memory-leak audit B7).
+MAX_QUEUED_JOBS = 64
+#: Descriptors those waiting jobs hold, at most (a job passes up to 250): past it a job is answered busy too, so
+#: a burst of many-file jobs never takes the service's descriptors from its other callers.
+MAX_QUEUED_FDS = 1024
 #: A child's answer is one line of at most this many bytes.
 MAX_ANSWER_BYTES = 4 << 20
 
@@ -32,7 +38,7 @@ class HashPool:
     def __init__(self, *, log: Callable[[str], None] = lambda message: None, max_children: int = MAX_CHILDREN) -> None:
         self.log = log
         self.max_children = max_children
-        self._jobs: queue.Queue = queue.Queue()
+        self._jobs: queue.Queue = queue.Queue()  # bounded by `submit` (MAX_QUEUED_JOBS); `close` always fits
         self._lock = threading.Lock()
         self._threads: list[threading.Thread] = []
         self._busy = 0
@@ -43,12 +49,18 @@ class HashPool:
 
     def submit(self, job: HashJob) -> concurrent.futures.Future:
         """Queue `job`; its future answers `{results: [...]}` (per file: `sha256`/`edges`, `cut`
-        or `error`), or `{expired: true}` when its deadline passed while it waited."""
+        or `error`), `{expired: true}` when its deadline passed while it waited, or `{expired: true, busy: true}`
+        when MAX_QUEUED_JOBS (or MAX_QUEUED_FDS) wait already: nothing read, so the SDK gives its budget back and
+        keeps a hash it had, as for an expired job."""
         future: concurrent.futures.Future = concurrent.futures.Future()
         with self._lock:
             if self._is_closed:
                 job.close()
                 future.set_result({"expired": True})
+                return future
+            if self._jobs.qsize() >= MAX_QUEUED_JOBS or self._count_queued_fds() + len(job.fds) > MAX_QUEUED_FDS:
+                job.close()
+                future.set_result({"expired": True, "busy": True})
                 return future
             self._jobs.put((job, future))
             self._threads = [t for t in self._threads if t.is_alive()]
@@ -62,6 +74,9 @@ class HashPool:
         """Jobs running or queued."""
         with self._lock:
             return self._busy + self._jobs.qsize()
+
+    def _count_queued_fds(self) -> int:
+        return sum(len(item[0].fds) for item in list(self._jobs.queue) if item is not None)
 
     def _count_idle_threads(self) -> int:
         return len(self._threads) - self._busy

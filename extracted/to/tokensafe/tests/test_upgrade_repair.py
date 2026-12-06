@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -122,6 +123,37 @@ class WiringStateTest(unittest.TestCase):
         self.assertEqual(res["action"], "deferred")
 
 
+class IdempotentConfigWriteTest(unittest.TestCase):
+    def test_identical_json_is_not_rewritten(self):
+        tmp = tempfile.mkdtemp(prefix="ts_write_")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        path = os.path.join(tmp, "mcp_config.json")
+        installer.AgentInstaller._atomic_write_json(path, {"a": 1})
+        before = os.stat(path).st_mtime_ns
+        time.sleep(0.01)
+        installer.AgentInstaller._atomic_write_json(path, {"a": 1})
+        self.assertEqual(os.stat(path).st_mtime_ns, before)
+        installer.AgentInstaller._atomic_write_json(path, {"a": 2})
+        self.assertNotEqual(os.stat(path).st_mtime_ns, before)
+
+
+class UntrustedMountPointTest(unittest.TestCase):
+    def test_winerror_448_is_a_skip_not_a_failure(self):
+        class _Err(OSError):
+            winerror = 448
+
+        ok, msg = installer.AgentInstaller._host_wiring_outcome(
+            _Err("[WinError 448] The path cannot be traversed because it contains an untrusted mount point")
+        )
+        self.assertTrue(ok)
+        self.assertIn("untrusted mount point", msg)
+
+    def test_other_errors_stay_failures(self):
+        ok, msg = installer.AgentInstaller._host_wiring_outcome(RuntimeError("boom"))
+        self.assertFalse(ok)
+        self.assertIn("RuntimeError: boom", msg)
+
+
 class WindowsPluginTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="ts_win_")
@@ -157,6 +189,40 @@ class WindowsPluginTest(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(target, "hooks", "session_start.py")))
         self.assertTrue(os.path.isfile(os.path.join(target, "mcp_config.json")))
         self.assertFalse(os.path.exists(os.path.join(target, "docs")))
+
+    def test_payload_can_exclude_antigravity_mcp_config(self):
+        with open(os.path.join(self.repo, "kimi.plugin.json"), "w", encoding="utf-8") as handle:
+            json.dump({"mcpServers": {"tokensafe": {"command": "python3", "args": ["x"]}}}, handle)
+        target = os.path.join(self.tmp, "plugin-no-mcp")
+        ok = installer.AgentInstaller._copy_plugin_payload(
+            self.repo, target, include_mcp_config=False,
+        )
+        self.assertTrue(ok)
+        self.assertFalse(os.path.exists(os.path.join(target, "mcp_config.json")))
+        self.assertTrue(os.path.exists(os.path.join(target, "kimi.plugin.json")))
+
+    def test_second_payload_copy_is_skipped(self):
+        from tokensafe.version_checker import CURRENT_VERSION
+        target = os.path.join(self.tmp, "plugin-idempotent")
+        self.assertTrue(installer.AgentInstaller._copy_plugin_payload(self.repo, target))
+        self.assertTrue(os.path.isfile(
+            os.path.join(target, f".tokensafe-payload-{CURRENT_VERSION}")))
+        sentinel = os.path.join(target, "hooks", "session_start.py")
+        before = os.stat(sentinel).st_mtime_ns
+        time.sleep(0.01)
+        self.assertTrue(installer.AgentInstaller._copy_plugin_payload(self.repo, target))
+        self.assertEqual(os.stat(sentinel).st_mtime_ns, before)
+
+    def test_payload_respects_a_disabled_manifest_marker(self):
+        target = os.path.join(self.tmp, "plugin-disabled")
+        os.makedirs(target)
+        marker = os.path.join(target, "mcp_config.json.disabled-20261205-2120")
+        with open(marker, "w", encoding="utf-8") as handle:
+            json.dump({"mcpServers": {}}, handle)
+        ok = installer.AgentInstaller._copy_plugin_payload(self.repo, target)
+        self.assertTrue(ok)
+        self.assertFalse(os.path.exists(os.path.join(target, "mcp_config.json")))
+        self.assertTrue(os.path.isfile(marker))
 
     def test_antigravity_hooks_do_not_write_cursor_config(self):
         entry = {

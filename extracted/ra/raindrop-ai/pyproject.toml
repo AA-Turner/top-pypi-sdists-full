@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "raindrop-ai"
-version = "2.0.6"
+version = "2.0.7"
 description = "Raindrop AI (Python SDK)"
 authors = ["Raindrop AI <sdk@raindrop.ai>"]
 license = "MIT"
@@ -25,7 +25,11 @@ httpx = ">=0.24,<1"
 rfc8785 = ">=0.1.4,<1"
 quickjs = {version = ">=1.19.4,<2", optional = true}
 pytest = {version = ">=7.4,<10", optional = true}
-opentelemetry-sdk = ">=1.36.0"
+# ``opentelemetry-sdk`` 1.46.0 removed ``LogExporter`` from
+# ``opentelemetry.sdk._logs.export``, and ``traceloop-sdk`` (0.63.1 and
+# earlier) still imports it, so fresh installs crash with ``ImportError`` at
+# ``import raindrop.analytics``. Cap until traceloop ships a compatible release.
+opentelemetry-sdk = ">=1.36.0,<1.46"
 # ``urllib3`` is pulled in transitively by ``requests`` (>=1.26,<3). We do
 # not import it directly anywhere in the SDK, so we deliberately do not
 # add a tighter floor here — that lets downstream apps pin urllib3 to

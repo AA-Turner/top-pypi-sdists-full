@@ -96,12 +96,16 @@ def mla_bake_entries(
     from tkv.kernels.turbo_attn_decode_mla import (
         _DECODE_MMA,
         _RANGE_FULL,
+        MLA_WIDE_TILE_TOKENS,
         _get_mla_module,
         _mla_defines,
         _single_stage_geometry,
         default_mla_gqa_ratio,
         default_mla_mtp_gqa_ratio,
         mla_cache_name,
+        mla_streamk_geometry,
+        mla_streamk_verify_gqa_ratio,
+        mla_wide_geometry,
     )
 
     bake_single_stage = "89" in target_archs and _DECODE_MMA and not tkv_flags().latent_mma_dev
@@ -126,6 +130,24 @@ def mla_bake_entries(
                 "range_policy": _RANGE_FULL,
                 "emit_lse": False,
             }
+            sk_g = g if block_m == 1 else mla_streamk_verify_gqa_ratio(geom.num_heads, block_m)
+            if mla_streamk_geometry(
+                gqa_ratio=sk_g,
+                nope_head_dim=geom.kv_lora_rank,
+                rope_head_dim=geom.qk_rope_head_dim,
+                k_bit_width=k,
+                page_size=16,  # All supported page sizes select the same module.
+                block_m=block_m,
+            ):
+                sk = {**kw, "gqa_ratio": sk_g, "tile_tokens": 16, "streamk": True}
+                entries.append(
+                    MlaBakeEntry(
+                        label=f"  MLA stream-K g{sk_g} v{vec_size} r{geom.qk_rope_head_dim} k{k} m{block_m}",
+                        cache_name=mla_cache_name(**sk),
+                        defines=_mla_defines(**sk),
+                        build=partial(_get_mla_module, **sk),
+                    )
+                )
             stages = [False]
             if (
                 bake_single_stage
@@ -148,6 +170,27 @@ def mla_bake_entries(
                         build=partial(_get_mla_module, **kw),
                     )
                 )
+            # The wide body's tile cells, for a layer whose table is exact in
+            # fp16 (the launch decides; a bake cannot see the table).
+            if mla_wide_geometry(
+                gqa_ratio=g,
+                nope_head_dim=geom.kv_lora_rank,
+                rope_head_dim=geom.qk_rope_head_dim,
+                block_m=block_m,
+            ):
+                for tt in MLA_WIDE_TILE_TOKENS:
+                    wkw = {**kw, "tile_tokens": tt, "single_stage": False, "wide": True}
+                    entries.append(
+                        MlaBakeEntry(
+                            label=(
+                                f"  MLA decode g{g} v{vec_size} r{geom.qk_rope_head_dim} k{k}"
+                                f" m1 wide tt{tt}"
+                            ),
+                            cache_name=mla_cache_name(**wkw),
+                            defines=_mla_defines(**wkw),
+                            build=partial(_get_mla_module, **wkw),
+                        )
+                    )
         gkw = {
             "nope_head_dim": geom.kv_lora_rank,
             "rope_head_dim": geom.qk_rope_head_dim,

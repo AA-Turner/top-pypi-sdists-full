@@ -49,8 +49,6 @@ from trilogy.core.processing.condition_utility import (
 from trilogy.core.processing.join_resolution import (
     OUTER_JOIN_TYPES,
     complete_key_domain,
-    deep_extent_free_carried,
-    deep_extent_free_spans,
     held_region_spans,
     preserved_sources,
 )
@@ -468,7 +466,10 @@ class JoinProofs:
     ``filtered_ids`` are the sources that applied an
     atom of the request WHERE this merge does not re-render, so each final
     row must have a match there; ``coalescing_keys`` are authored union/full
-    relation keys whose preserving typing is row intent and stands."""
+    relation keys whose preserving typing is row intent and stands, except
+    beside a side whose ``padding_proofs`` reject its padding.
+    ``accepts_null`` is set when some atom of the request WHERE passes a NULL
+    (`t.k is null`)."""
 
     proofs: set[str] = field(default_factory=set)
     branch_proofs: set[str] = field(default_factory=set)
@@ -477,8 +478,15 @@ class JoinProofs:
     key_proofs: set[str] = field(default_factory=set)
     key_sources: Mapping[str, str] = field(default_factory=dict)
     filtered_ids: set[str] = field(default_factory=set)
+    # per filtered source, each request atom it applied as the proof sets of
+    # its disjuncts (`padding_disjuncts`)
+    padding_proofs: Mapping[str, list[list[set[str]]]] = field(default_factory=dict)
     coalescing_keys: set[str] = field(default_factory=set)
+    # every statement-scoped relation key: a `subset` one reads as the joined
+    # key too, so a WHERE on it proves no endpoint present
+    relation_keys: set[str] = field(default_factory=set)
     domain_keys: set[str] = field(default_factory=set)
+    accepts_null: bool = False
 
 
 @dataclass(frozen=True)
@@ -562,11 +570,7 @@ def _is_filter_population(
     anything else. A side joined on a region's span to a partner holding that
     region's rows covers only the members its facts bound: a row missing there
     is a member nobody referenced, not a row the WHERE rejected, and the
-    partner stays preserved. The same for an extent-free branch
-    (docs/extent_ownership.md) and what the span's region domain carries (the
-    names of customers WITH an order), which only matters when the other side
-    binds the axis complete; a partner partial on it carries no extension
-    member to preserve. A partner that applied the WHERE itself and holds a
+    partner stays preserved. A partner that applied the WHERE itself and holds a
     region's rows this side lacks keeps them on any key: they passed the
     WHERE there, and are NULL on a key absent on the region (`count(customer_id)
     by status where name = 'cat'` beside `sum(amount) by status`). A partner
@@ -600,14 +604,7 @@ def _is_filter_population(
     held = held_region_spans(source)
     if join_addresses & partner.regions and not join_addresses & held:
         return False
-    if partner.filtered_regions - held:
-        return False
-    suppressed = partial & (
-        deep_extent_free_spans(source) | deep_extent_free_carried(source)
-    )
-    if not (join_addresses & suppressed):
-        return True
-    return bool(join_addresses & partner.partial)
+    return not partner.filtered_regions - held
 
 
 def _join_key_addresses(join: SourceJoin) -> tuple[set[str], set[str]]:
@@ -926,19 +923,33 @@ def _joins_a_coalescing_relation(join: SourceJoin, coalescing_keys: set[str]) ->
     )
 
 
+def _rejects_own_padding(atoms: list[list[set[str]]] | None, keys: set[str]) -> bool:
+    """Some atom fails on a row where this side is padding: each of its
+    disjuncts needs a column of the side other than the coalesced `keys`,
+    which a padded row reads off its partner."""
+    return any(
+        bool(disjuncts) and all(proof - keys for proof in disjuncts)
+        for disjuncts in atoms or []
+    )
+
+
 def tighten_join_for_filtered_branch(
     join: SourceJoin | UnnestJoin,
     filtered_ids: set[str],
     coalescing_keys: set[str],
     by_id: dict[str, GrainSource],
     stream: frozenset[str] = frozenset(),
+    padding_proofs: Mapping[str, list[list[set[str]]]] | None = None,
 ) -> None:
     """A side that IS the request WHERE's population must match every final
     row, so a join that null-extends it resurrects rows the WHERE rejected.
-    Authored coalescing relations keep their preserving typing. `stream` is
-    everything joined before: a region an earlier join brought in holds rows
-    the right side never has (a bucket no order references, beside a total
-    per customer), whichever side the keys are read off."""
+    Authored coalescing relations keep their preserving typing unless the
+    WHERE that side applied rejects its padding off the key: a union keeps
+    both sides' rows, then the WHERE filters them (`Rowsets.lean`,
+    `where_filters_a_union_join`). `stream` is everything joined before: a
+    region an earlier join brought in holds rows the right side never has
+    (a bucket no order references, beside a total per customer), whichever
+    side the keys are read off."""
     if not isinstance(join, Join) or not filtered_ids:
         return
     join_addresses = {
@@ -947,6 +958,15 @@ def tighten_join_for_filtered_branch(
         for address in (pair.left.address, pair.right.address)
     } | {concept.address for concept in join.concepts or []}
     if _joins_a_coalescing_relation(join, coalescing_keys):
+        proofs = padding_proofs or {}
+        join.join_type = unpadded_join_type(
+            join.join_type,
+            any(
+                _rejects_own_padding(proofs.get(source.identifier), join_addresses)
+                for source in join_left_sources(join)
+            ),
+            _rejects_own_padding(proofs.get(join.right.identifier), join_addresses),
+        )
         return
     left_ids = {source.identifier for source in join_left_sources(join)}
     left = _partner_facts(
@@ -1107,6 +1127,37 @@ def force_domain_sides(
     join.join_type = unpadded_join_type(join.join_type, left_forced, right_forced)
 
 
+def _relation_proofs(join: SourceJoin | UnnestJoin, proofs: JoinProofs) -> JoinProofs:
+    """The proofs that may narrow `join`. An authored union/full relation's own
+    pairing reads its key as the coalesce of the two endpoints, so a WHERE on
+    that key (`r.k = 'y'`) proves neither endpoint present there; it still
+    rejects a row a later join pads with no key at all. Beside a WHERE atom
+    that passes a NULL the merge re-joins its sides FULL above the aggregate
+    and leaves that atom below it, so the key proof still narrows."""
+    relation = proofs.coalescing_keys | proofs.relation_keys
+    if (
+        proofs.accepts_null
+        or not isinstance(join, Join)
+        or not _joins_a_coalescing_relation(join, relation)
+    ):
+        return proofs
+    keys = {
+        address
+        for pair in join.pairs or []
+        for address in (pair.left.address, pair.right.address)
+    } & relation
+    if not keys:
+        return proofs
+    groups = [[d - keys for d in group] for group in proofs.or_groups]
+    return replace(
+        proofs,
+        proofs=proofs.proofs - keys,
+        branch_proofs=proofs.branch_proofs - keys,
+        side_proofs=proofs.side_proofs - keys,
+        or_groups=[group for group in groups if all(group)],
+    )
+
+
 def narrow_join_types(
     joins: list[SourceJoin | UnnestJoin],
     proofs: JoinProofs,
@@ -1127,17 +1178,18 @@ def narrow_join_types(
             proofs.coalescing_keys,
             joins[:index],
         )
+        own = _relation_proofs(join, proofs)
         downgrade_join_for_proofs(
             join,
-            proofs.proofs,
+            own.proofs,
             final_datasets,
-            proofs.side_proofs,
-            proofs.or_groups,
+            own.side_proofs,
+            own.or_groups,
             stream,
             proofs.key_proofs,
             proofs.key_sources,
         )
-        downgrade_join_for_proofs(join, proofs.branch_proofs, final_datasets)
+        downgrade_join_for_proofs(join, own.branch_proofs, final_datasets)
         force_domain_sides(join, proofs.domain_keys, stream)
         tighten_join_for_filtered_branch(
             join,
@@ -1145,6 +1197,7 @@ def narrow_join_types(
             proofs.coalescing_keys,
             by_id,
             stream,
+            proofs.padding_proofs,
         )
         if isinstance(join, Join):
             padded |= padded_by(join, stream)
@@ -1161,10 +1214,11 @@ def narrow_directional_join_types(
     full harvest forces present is INNER."""
     streams = {id(join): left for join, left in left_deep_joins(joins)}
     for join in joins:
+        own = _relation_proofs(join, proofs)
         downgrade_directional_join_for_proofs(
             join,
-            proofs.side_proofs,
-            proofs.or_groups,
+            own.side_proofs,
+            own.or_groups,
             final_datasets,
             streams.get(id(join), frozenset()),
             proofs.key_proofs,

@@ -188,6 +188,10 @@ class UnifiedSplitKCodecLaunchArgs:
     # The relative bias' factors and table (tkv.rel_bias.RelBias, prepared): the last
     # two arguments of a relative-bias build's entry, absent from every other build's.
     rb_t: RelBias | None = None
+    # The reduce epilogue's operands (tkv.kernels.reduce_epilogue): the entry's last two arguments on a
+    # relative-bias build; None folds nothing.
+    rot: torch.Tensor | None = None
+    gate: torch.Tensor | None = None
 
     def call_args(self, q: torch.Tensor) -> tuple:
         ld = self.loader
@@ -229,7 +233,11 @@ class UnifiedSplitKCodecLaunchArgs:
             int(ld.norm_stride),
             self.plan,
             *(() if self.alibi_t is None else (self.alibi_t,)),
-            *(() if self.rb_t is None else (self.rb_t.factors, self.rb_t.table)),
+            *(
+                ()
+                if self.rb_t is None
+                else (self.rb_t.factors, self.rb_t.table, self.rot, self.gate)
+            ),
         )
 
 
@@ -252,6 +260,10 @@ class UnifiedSplitKBypassLaunchArgs:
     # The relative bias' factors and table (tkv.rel_bias.RelBias, prepared): the last
     # two arguments of a relative-bias build's entry, absent from every other build's.
     rb_t: RelBias | None = None
+    # The reduce epilogue's operands (tkv.kernels.reduce_epilogue): the entry's last two arguments on a
+    # relative-bias build; None folds nothing.
+    rot: torch.Tensor | None = None
+    gate: torch.Tensor | None = None
 
     def call_args(self, q: torch.Tensor) -> tuple:
         ld = self.loader
@@ -274,7 +286,11 @@ class UnifiedSplitKBypassLaunchArgs:
             int(self.reduce_groups),
             self.plan,
             *(() if self.alibi_t is None else (self.alibi_t,)),
-            *(() if self.rb_t is None else (self.rb_t.factors, self.rb_t.table)),
+            *(
+                ()
+                if self.rb_t is None
+                else (self.rb_t.factors, self.rb_t.table, self.rot, self.gate)
+            ),
         )
 
 
@@ -390,6 +406,10 @@ class MtpUnifiedSplitKCodecLaunchArgs:
     # The relative bias' factors and table (tkv.rel_bias.RelBias, prepared): the last
     # two arguments of a relative-bias build's entry, absent from every other build's.
     rb_t: RelBias | None = None
+    # The reduce epilogue's operands (tkv.kernels.reduce_epilogue): the entry's last two arguments on a
+    # relative-bias build; None folds nothing.
+    rot: torch.Tensor | None = None
+    gate: torch.Tensor | None = None
 
     def call_args(self, q: torch.Tensor) -> tuple:
         ld = self.loader
@@ -428,7 +448,11 @@ class MtpUnifiedSplitKCodecLaunchArgs:
             int(ld.ring_entries),
             int(ld.norm_stride),
             *(() if self.alibi_t is None else (self.alibi_t,)),
-            *(() if self.rb_t is None else (self.rb_t.factors, self.rb_t.table)),
+            *(
+                ()
+                if self.rb_t is None
+                else (self.rb_t.factors, self.rb_t.table, self.rot, self.gate)
+            ),
         )
 
 
@@ -447,6 +471,10 @@ class MtpUnifiedSplitKBypassLaunchArgs:
     # The relative bias' factors and table (tkv.rel_bias.RelBias, prepared): the last
     # two arguments of a relative-bias build's entry, absent from every other build's.
     rb_t: RelBias | None = None
+    # The reduce epilogue's operands (tkv.kernels.reduce_epilogue): the entry's last two arguments on a
+    # relative-bias build; None folds nothing.
+    rot: torch.Tensor | None = None
+    gate: torch.Tensor | None = None
 
     def call_args(self, q: torch.Tensor) -> tuple:
         ld = self.loader
@@ -467,5 +495,9 @@ class MtpUnifiedSplitKBypassLaunchArgs:
             self.sink_t,
             self.prescale_t,
             *(() if self.alibi_t is None else (self.alibi_t,)),
-            *(() if self.rb_t is None else (self.rb_t.factors, self.rb_t.table)),
+            *(
+                ()
+                if self.rb_t is None
+                else (self.rb_t.factors, self.rb_t.table, self.rot, self.gate)
+            ),
         )

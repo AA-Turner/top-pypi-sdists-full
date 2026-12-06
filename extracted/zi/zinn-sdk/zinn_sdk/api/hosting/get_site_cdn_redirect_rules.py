@@ -93,7 +93,9 @@ def sync_detailed(
     listed here.
 
     `supported` is `false` when the site's network zone is shared with other sites or the provider has
-    no redirect rules. Requires `sites.view`.
+    no redirect rules, unless the site runs on the customer's own cloud server: then the rules live at
+    the server itself (the site's `.htaccess`, live on the next request) and `supported` is `true`.
+    Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -130,7 +132,9 @@ def sync(
     listed here.
 
     `supported` is `false` when the site's network zone is shared with other sites or the provider has
-    no redirect rules. Requires `sites.view`.
+    no redirect rules, unless the site runs on the customer's own cloud server: then the rules live at
+    the server itself (the site's `.htaccess`, live on the next request) and `supported` is `true`.
+    Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -162,7 +166,9 @@ async def asyncio_detailed(
     listed here.
 
     `supported` is `false` when the site's network zone is shared with other sites or the provider has
-    no redirect rules. Requires `sites.view`.
+    no redirect rules, unless the site runs on the customer's own cloud server: then the rules live at
+    the server itself (the site's `.htaccess`, live on the next request) and `supported` is `true`.
+    Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -197,7 +203,9 @@ async def asyncio(
     listed here.
 
     `supported` is `false` when the site's network zone is shared with other sites or the provider has
-    no redirect rules. Requires `sites.view`.
+    no redirect rules, unless the site runs on the customer's own cloud server: then the rules live at
+    the server itself (the site's `.htaccess`, live on the next request) and `supported` is `true`.
+    Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

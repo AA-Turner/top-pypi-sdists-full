@@ -168,7 +168,9 @@ from bitfab.sandbox import (
 )
 from bitfab.sandbox_modes import (
     gmail_sandbox,
+    jira_sandbox,
     linear_sandbox,
+    notion_sandbox,
     postgres_sandbox,
     slack_sandbox,
 )
@@ -457,7 +459,9 @@ __all__ = [
     "gmail_sandbox",
     "gmail_sandbox_accounts",
     "google_sandbox_http",
+    "jira_sandbox",
     "linear_sandbox",
+    "notion_sandbox",
     "postgres_sandbox",
     "postgres_sandbox_url",
     "record_github_refs",

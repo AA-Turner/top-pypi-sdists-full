@@ -1,4 +1,6 @@
-# flake8: noqa
+# ruff: noqa: F401
+
+"""Models for Member Audit."""
 
 from memberaudit.models.character_sections_1 import (
     CharacterAsset,

@@ -54,7 +54,7 @@ _T = TypeVar("_T")
 _META_COLS = (
     "id, title, agent, created_at, updated_at, pinned, parent_id, "
     "origin_kind, origin_session_id, origin_ref, workspace_root, workspace_mode, "
-    "workspace_mode_rev, archived, model"
+    "workspace_mode_rev, archived, model, background_cleared"
 )
 
 # Column order shared by every ``ScheduleRow`` SELECT (and ``from_row``).
@@ -375,6 +375,14 @@ def _run_error_code(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE chat_runs ADD COLUMN error_code TEXT")
 
 
+def _background_cleared(conn: sqlite3.Connection) -> None:
+    """Clear finished (0.9.362): the ended tasks and commands the Background
+    tab hides, a JSON list of their marks; NULL hides nothing."""
+    present = {r[1] for r in conn.execute("PRAGMA table_info(chat_sessions)")}
+    if "background_cleared" not in present:
+        conn.execute("ALTER TABLE chat_sessions ADD COLUMN background_cleared TEXT")
+
+
 _MIGRATIONS: tuple[Migration, ...] = (
     _reconcile_unversioned,
     _fork_origin,
@@ -390,6 +398,7 @@ _MIGRATIONS: tuple[Migration, ...] = (
     _attachments_id,
     _run_limits,
     _run_error_code,
+    _background_cleared,
 )
 
 # What may name an attachment folder: the hex of a minted chat id. A
@@ -510,6 +519,10 @@ class ChatMeta:
     """The model this chat picked — the serving layer's name for one (a
     ``config.json`` model id under ``default_app``) — or None to run on the
     server's default, whatever that is at the time."""
+    background_cleared: tuple[str, ...] = ()
+    """Clear finished: the marks of the chat's ended tasks and commands the
+    Background tab hides (the page's to make and read). Hidden only —
+    nothing is deleted."""
 
     @classmethod
     def from_row(cls, row: Any) -> "ChatMeta":
@@ -530,6 +543,7 @@ class ChatMeta:
             row[12] or 0,
             bool(row[13]),
             row[14],
+            tuple(json.loads(row[15])) if row[15] else (),
         )
 
     def to_dict(self) -> JsonObject:
@@ -549,6 +563,7 @@ class ChatMeta:
             "workspace_mode_rev": self.workspace_mode_rev,
             "archived": self.archived,
             "model": self.model,
+            "background_cleared": list(self.background_cleared),
         }
 
 
@@ -1164,6 +1179,16 @@ class ChatStore:
             "UPDATE chat_sessions SET model = ? WHERE id = ?", (model, session_id)
         )
 
+    async def set_background_cleared(
+        self, session_id: str, marks: Sequence[str]
+    ) -> None:
+        """Hide the chat's ended background work with these marks (empty:
+        hide nothing). Not a change to the chat: ``updated_at`` stays."""
+        await self._write(
+            "UPDATE chat_sessions SET background_cleared = ? WHERE id = ?",
+            (json.dumps(list(marks)) if marks else None, session_id),
+        )
+
     async def associate(self, session_ids: Sequence[str], root: str) -> Sequence[str]:
         """Bind each chat of ``session_ids`` that has no directory yet (from
         before chats had one) to ``root``; return the ids it bound. A chat's
@@ -1773,6 +1798,16 @@ class ChatStore:
         )
         return json.loads(raw) if raw else None
 
+    async def run_pointers(self) -> Sequence[tuple[str, str, bool]]:
+        """``(session_id, run_id, is_task)`` for every chat that has an
+        active-run pointer; ``is_task``: a subagent task chat."""
+        return await self._read_all(
+            "SELECT id, active_run_id, parent_id IS NOT NULL FROM chat_sessions "
+            "WHERE active_run_id IS NOT NULL",
+            (),
+            lambda row: (row[0], row[1], bool(row[2])),
+        )
+
     async def clear_active_run_id(
         self, session_id: str, *, expected: str | None = None
     ) -> None:
@@ -1961,33 +1996,48 @@ class ChatStore:
     # survives eviction and restarts (schedule history, missed-completion
     # notices, a future runs view).
 
-    async def start_run(self, row: RunRow) -> None:
+    async def start_run(self, row: RunRow) -> Sequence[JsonObject]:
         """Insert a run record.
 
         Re-inserting an existing id — resuming an interrupted run — flips the
         row back to the new status while keeping the original ``started_at``
-        and ``source``, so the whole run stays one record.
+        and ``source``, so the whole run stays one record. Returns the
+        messages that waited with it (:meth:`queue_for_run`), oldest first:
+        they leave the record in this same write, and are the caller's to
+        deliver.
         """
-        await self._write(
-            f"INSERT INTO chat_runs ({_RUN_COLS}) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
-            "ON CONFLICT(id) DO UPDATE SET status = excluded.status, "
-            "error = excluded.error, finished_at = excluded.finished_at, "
-            "waiting_for = excluded.waiting_for, error_code = excluded.error_code",
-            (
-                row.id,
-                row.session_id,
-                row.agent,
-                row.source,
-                row.status,
-                row.error,
-                row.started_at,
-                row.finished_at,
-                json.dumps(row.usage) if row.usage is not None else None,
-                json.dumps(row.waiting_for) if row.waiting_for is not None else None,
-                row.error_code,
-            ),
+        params = (
+            row.id,
+            row.session_id,
+            row.agent,
+            row.source,
+            row.status,
+            row.error,
+            row.started_at,
+            row.finished_at,
+            json.dumps(row.usage) if row.usage is not None else None,
+            json.dumps(row.waiting_for) if row.waiting_for is not None else None,
+            row.error_code,
         )
+
+        def _impl() -> Sequence[JsonObject]:
+            with self._meta._tx() as conn:
+                old = conn.execute(
+                    "SELECT waiting_for FROM chat_runs WHERE id = ?", (row.id,)
+                ).fetchone()
+                conn.execute(
+                    f"INSERT INTO chat_runs ({_RUN_COLS}) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                    "ON CONFLICT(id) DO UPDATE SET status = excluded.status, "
+                    "error = excluded.error, finished_at = excluded.finished_at, "
+                    "waiting_for = excluded.waiting_for, "
+                    "error_code = excluded.error_code",
+                    params,
+                )
+                waited = json.loads(old[0]) if old and old[0] else {}
+                return cast("Sequence[JsonObject]", waited.get("queued") or [])
+
+        return await self._meta._run(_impl)
 
     async def finish_run(
         self,
@@ -2065,15 +2115,18 @@ class ChatStore:
             (time.time(), json.dumps(waiting_for), run_id),
         )
 
-    async def queue_for_waiting(self, run_id: str, entry: JsonObject) -> bool:
-        """Add a message to what a ``waiting`` run reads once resumed; False
-        when it no longer waits (a resume took it meanwhile)."""
+    async def queue_for_run(self, run_id: str, entry: JsonObject) -> bool:
+        """Add a message to what a run stopped unfinished (``waiting`` or
+        ``interrupted``) reads once it starts again (:meth:`start_run` hands
+        it over); False when it is no longer stopped (a resume took it
+        meanwhile). The caller checks the chat still points at the run: one
+        discarded since never starts again, and its queue goes with it."""
 
         def _impl() -> bool:
             with self._meta._tx() as conn:
                 row = conn.execute(
                     "SELECT waiting_for FROM chat_runs "
-                    "WHERE id = ? AND status = 'waiting'",
+                    "WHERE id = ? AND status IN ('waiting', 'interrupted')",
                     (run_id,),
                 ).fetchone()
                 if row is None:
